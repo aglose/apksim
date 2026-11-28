@@ -892,9 +892,9 @@ months apart in either direction.
   which) downloads that release into `~/.apksim-versions` and has the installed launcher hand everything to it
   (`~/.apksim-versions/use`), ending the agent, its sessions and the standbys. Homebrew's or install.sh's copy is not
   touched; `beam install|uninstall` stay with it, so launchd's jobs follow the pin. The folder is outside `~/.apksim`
-  because apps' sandboxes may write that, and the launcher runs what the pin names unsandboxed. Releases before 0.37.0
-  are refused; that floor is only what the two commands need, and an older release lacks later fixes, security ones
-  included. An agent started by hand (no `beam install`) is ended too: start `apksim beam` again. A `brew upgrade` or reinstall keeps the pin (`apksim use default` drops it); downloaded releases stay
+  because apps' sandboxes may write that, and the launcher runs what the pin names unsandboxed. Releases before 0.71.0
+  are refused, and a pin made to one earlier is not run (the launcher says so): their sandbox lets an app rewrite a
+  Homebrew install of apksim. A release from 0.71.0 on still lacks whatever was fixed after it. An agent started by hand (no `beam install`) is ended too: start `apksim beam` again. A `brew upgrade` or reinstall keeps the pin (`apksim use default` drops it); downloaded releases stay
   until you delete their folders. Versions share `~/.apksim`, so the startup cache is rebuilt after a switch, and an
   older release may drop settings it does not know when it writes the beam config. `scripts/use.sh`.
 - **The network inspector**: `apksim inspect [optional|on|off]` is `beam config inspect-network` (`optional` by

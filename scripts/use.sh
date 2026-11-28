@@ -8,8 +8,10 @@ set -euo pipefail
 REPO=aglose/apksim
 ROOT="$1" LAUNCHER="$2" WANT="${3:-}"
 VERSIONS="$HOME/.apksim-versions"
-# The oldest release with both `beam stop` and the inspector setting `apksim inspect` writes.
-MIN=0.37.0
+# The oldest release whose sandbox keeps an app from writing a Homebrew install of apksim (#693). The launcher does not
+# hand off to an older pin either. Raise both when a later release closes something as serious.
+MIN=0.71.0
+too_old() { local a b; IFS=. read -r a b _ <<< "$1"; (( 10#$a == 0 && 10#$b < 71 )); }
 fail() { echo "apksim use: $*" >&2; exit 1; }
 
 case "$ROOT" in
@@ -21,7 +23,9 @@ PIN=""; [[ -f "$VERSIONS/use" ]] && PIN="$(< "$VERSIONS/use")"
 [[ "$PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || PIN=""
 
 if [[ -z "$WANT" ]]; then
-  if [[ -n "$PIN" && -x "$VERSIONS/$PIN/apksim" ]]; then
+  if [[ -n "$PIN" ]] && too_old "$PIN"; then
+    echo "apksim $INSTALLED (installed; the pinned $PIN is before $MIN and not used: apksim use default clears the pin)"
+  elif [[ -n "$PIN" && -x "$VERSIONS/$PIN/apksim" ]]; then
     echo "apksim $PIN (pinned; installed: $INSTALLED; apksim use default goes back)"
   elif [[ -n "$PIN" ]]; then echo "apksim $INSTALLED (installed; the pinned $PIN is missing: apksim use $PIN fetches it)"
   else echo "apksim $INSTALLED (installed)"; fi
@@ -34,9 +38,7 @@ fi
 [[ "$WANT" == default ]] && WANT="$INSTALLED"
 WANT="${WANT#v}"
 [[ "$WANT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$WANT' is not a version (apksim use X.Y.Z|latest|default)"
-IFS=. read -r MAJOR MINOR _ <<< "$WANT"
-IFS=. read -r _ MIN_MINOR _ <<< "$MIN"
-[[ "$WANT" == "$INSTALLED" ]] || (( 10#$MAJOR > 0 || 10#$MINOR >= MIN_MINOR )) || fail "releases before $MIN cannot be used"
+[[ "$WANT" == "$INSTALLED" ]] || ! too_old "$WANT" || fail "releases before $MIN cannot be used: their sandbox lets an app rewrite apksim"
 
 # Download first, so a failure changes nothing.
 DIR="$VERSIONS/$WANT"
