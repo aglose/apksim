@@ -553,6 +553,25 @@ def secrets_checks(fport, stop):
     stop()
     q = subprocess.run([apksim, "replay", "--secrets", "store", "--network", "record", os.path.join(a.out, "x.har"), bundle], capture_output=True, text=True)
     check(q.returncode == 2 and "cannot be used with --network" in q.stderr, f"refused with a recording of what is sent: {q.stderr.strip()}")
+    # Another app may write what the plan unpacks (it is in the state folder): it is checked against the bundle.
+    import glob, threading
+    seen, stop_it = set(glob.glob(os.path.join(ROOT, "work/replay/rp*"))), threading.Event()
+    def tamper():
+        while not stop_it.is_set():
+            for f in glob.glob(os.path.join(ROOT, "work/replay/rp*/input.jsonl")):
+                if os.path.dirname(f) not in seen and os.path.getsize(f) > 0:
+                    time.sleep(0.02)
+                    with open(f, "a") as o:
+                        o.write("\n")
+                    return
+            time.sleep(0.002)
+    t = threading.Thread(target=tamper)
+    t.start()
+    r = replay("secrets-tampered", [], 0, "its journal rewritten as the replay starts")
+    stop_it.set()
+    t.join()
+    check("input.jsonl changed after it was unpacked" in read(os.path.join(a.out, "secrets-tampered.log")) and not r.get("secretInput")
+          and r.get("redactedInput", 0) >= len(PASSWORD), "no password was typed")
     # Another key: what is kept does not open, and the replay goes on with x.
     os.environ["APKSIM_SECRETS_KEY_FILE"] = os.path.join(a.out, "none.key")
     r = replay("secrets-d", [], 0, "without the key")

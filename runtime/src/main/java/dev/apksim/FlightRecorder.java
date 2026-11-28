@@ -453,7 +453,9 @@ final class FlightRecorder {
       m.put("redacted", true);
       redacted++;
       // A modifier's own key event (Shift going down) types nothing.
-      if (t == SimWindow.CHAR || !android.view.KeyEvent.isModifierKey((int) e.value())) {
+      if (t == SimWindow.KEY && android.view.KeyEvent.isModifierKey((int) e.value())) {
+        m.put("modifier", true);
+      } else {
         m.put("secret", leftOut(false, true, t == SimWindow.CHAR ? (int) e.value() : keyChar((int) e.value(), (int) e.x())));
       }
     } else {
@@ -1622,6 +1624,10 @@ final class FlightRecorder {
     Map<String, Object> m = new LinkedHashMap<>();
     m.put("items", items);
     manifest.put("secrets", m);
+    if (values.size() < used.size() && Secrets.sealingKey() != null) {
+      System.err.println("[apksim] rec: " + (used.size() - values.size()) + " of " + used.size() + " typed passwords cannot be kept for a replay"
+          + " (typed across a checkpoint or the window's start, or with keys of no known character)");
+    }
     return values.isEmpty() || Secrets.sealingKey() == null ? null : Secrets.json(values);
   }
 

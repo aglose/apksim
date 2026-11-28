@@ -60,6 +60,26 @@ public final class SecretsCheck {
       check(!e.getMessage().contains("hunter22"), "a file with another name is refused, its value not shown");
     }
     Files.delete(f);
+    // What the launcher hands the instance: the values, and what the unpacked files must still be.
+    java.util.HexFormat hex = java.util.HexFormat.of();
+    java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+    Map<String, byte[]> files = new java.util.LinkedHashMap<>();
+    Map<String, String> pipe = new java.util.LinkedHashMap<>(Map.of("s1", "hunter22"));
+    for (String n : Secrets.CHECKED) {
+      files.put(n, n.equals("checkpoint/state.bin") ? null : n.getBytes(StandardCharsets.UTF_8));
+      pipe.put(n, files.get(n) == null ? "" : hex.formatHex(sha.digest(files.get(n))));
+    }
+    Secrets.accept(Secrets.json(pipe));
+    check(Secrets.take(files).equals(Map.of("s1", "hunter22")), "the values, for the files the plan unpacked (one missing on both sides)");
+    check(Secrets.take(files).isEmpty(), "once");
+    for (String n : Secrets.CHECKED) {
+      Map<String, byte[]> other2 = new java.util.LinkedHashMap<>(files);
+      other2.put(n, "changed".getBytes(StandardCharsets.UTF_8));
+      Secrets.accept(Secrets.json(pipe));
+      check(Secrets.take(other2).isEmpty(), "none when " + n + " is another");
+    }
+    Secrets.accept(Secrets.json(Map.of("s1", "hunter22")));
+    check(Secrets.take(files).isEmpty(), "none without the digests");
     check(Secrets.kept(Path.of("/nonexistent"), "../../etc", "p", "c").isEmpty(), "an id that is a path is not looked for");
     if (bad > 0) System.exit(1);
   }

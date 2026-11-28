@@ -25,4 +25,25 @@ check "list" "$(run list)" "0123456789abcdef0123456789abcdef"
 check "forget refuses a path" "$(run forget ../x)" "usage"
 check "forget all" "$(run forget all)" "forgot 1 and the key"
 check "and the key is gone" "$(ls "$T/key" "$T/dir/public.key" 2>&1 || true)" "No such file"
+if [[ "$(uname -s)" == Darwin ]]; then
+  # An instance does not learn where the key file is; in the launcher's own sandbox (a stand-in checkout).
+  CO="$T/checkout"; mkdir -p "$CO/scripts" "$CO/work/runtime" "$CO/work/lib"; cp "$ROOT/apksim" "$CO/"
+  printf '#!/bin/sh\n' > "$CO/work/runtime/apksim-client"; chmod +x "$CO/work/runtime/apksim-client"
+  : > "$CO/work/apksim.jar"; : > "$CO/work/lib/a.jar"; : > "$T/a.apk"
+  inside() { APKSIM_STANDBY=0 APKSIM_SECRETS_KEY_FILE="$T/key" APKSIM_SANDBOX_TEST="$1" "$CO/apksim" "$T/a.apk" 2>&1 || true; }
+  check "an instance is not told where the key file is" "$(inside 'echo "key=[${APKSIM_SECRETS_KEY_FILE:-}]"')" "key=[]"
+  if [[ "${1:-}" == --keychain ]]; then
+    # By hand: a throwaway item in the login Keychain must not be readable from the app sandbox (removed after).
+    S="apksim-probe-$$"; printf 'add-generic-password -a probe -s %s -w probe-value\n' "$S" | security -i
+    trap 'security delete-generic-password -a probe -s "$S" >/dev/null 2>&1; rm -rf "$T"' EXIT
+    KC="$HOME/Library/Keychains/login.keychain-db"
+    check "outside the sandbox the probe item is read" "$(security find-generic-password -a probe -s "$S" -w 2>&1)" "probe-value"
+    for c in "find-generic-password -a probe -s $S -w" "find-generic-password -a probe -s $S -w $KC" "dump-keychain -d $KC"; do
+      r="$(inside "security $c; echo \"done\"")"
+      if [[ "$r" == *probe-value* || "$r" != *done* ]]; then echo "FAIL inside it: security ${c%% *}"; fails=1; else echo "ok   inside it: refused (security ${c%% *})"; fi
+    done
+    check "nor is the Keychain's file" "$(inside "cp '$KC' '$T/kc' && echo copied || echo refused")" "refused"
+  fi
+fi
+rm -f "${TMPDIR:-/tmp}/apksim-$(printf '%s' "${CO:-none}" | shasum | cut -c1-12)"
 exit "$fails"

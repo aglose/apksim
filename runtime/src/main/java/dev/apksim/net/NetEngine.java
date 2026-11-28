@@ -1346,12 +1346,13 @@ final class NetEngine {
       long startWall = System.currentTimeMillis();
       if ("100-continue".equalsIgnoreCase(req.header("Expect"))) {
         // Recorded answered before its body (the server refused it at once): answered the same way, no body read.
-        Recording.Entry early = Net.recording.findExpectAnswered(req.method, req.url, req.headers);
+        Request seen = req.blanked();
+        Recording.Entry early = Net.recording.findExpectAnswered(seen.method, seen.url, seen.headers);
         if (early != null) {
           Conditions.sleep(Net.conditions.rtt());
           replayed.incrementAndGet();
           writeRecorded(req, early);
-          inspectReplay(req, startWall, early.status, redacted(early.respHeaders), early.respBody);
+          inspectReplay(seen, startWall, early.status, redacted(early.respHeaders), early.respBody);
           return false;
         }
         cout.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));

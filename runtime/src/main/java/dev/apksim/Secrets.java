@@ -176,6 +176,9 @@ public final class Secrets {
     }
   }
 
+  /** The unpacked files a replay that types passwords must read as the plan unpacked them. */
+  static final List<String> CHECKED = List.of("manifest.json", "input.jsonl", "checkpoint/state.bin", "plan.properties");
+
   private static Map<String, String> given = Map.of();
   private static Map<String, String> digests = Map.of();
 
@@ -187,18 +190,21 @@ public final class Secrets {
     String fd = System.getProperty("apksim.replay.secrets");
     if (fd == null || !fd.matches("[0-9]+")) return;
     try (InputStream in = Files.newInputStream(Path.of("/dev/fd/" + fd))) {
-      byte[] b = in.readNBytes(MAX_FILE);
-      if (b.length == 0) throw new IOException("nothing came");
-      given = parse(b);
-      Map<String, String> d = new LinkedHashMap<>();
-      if (Json.parse(new String(b, StandardCharsets.UTF_8)) instanceof Map<?, ?> m) {
-        for (String f : List.of("manifest.json", "input.jsonl")) d.put(f, String.valueOf(m.get(f)));
-      }
-      digests = d;
+      accept(in.readNBytes(MAX_FILE));
     } catch (IOException | RuntimeException e) {
       given = Map.of();
       System.err.println("[apksim] replay: x is typed for the passwords, which could not be read: " + e.getClass().getSimpleName());
     }
+  }
+
+  static void accept(byte[] b) throws IOException {
+    if (b.length == 0) throw new IOException("nothing came");
+    Map<String, String> d = new LinkedHashMap<>();
+    if (Json.parse(new String(b, StandardCharsets.UTF_8)) instanceof Map<?, ?> m) {
+      for (String f : CHECKED) d.put(f, String.valueOf(m.get(f)));
+    }
+    digests = d;
+    given = parse(b);
   }
 
   /** The values, if these files are still what the plan read; `files`: their bytes, the ones the replay goes by. */
@@ -206,6 +212,7 @@ public final class Secrets {
     Map<String, String> v = given;
     given = Map.of();
     if (v.isEmpty()) return v;
+    if (digests.size() != CHECKED.size()) return Map.of();
     for (Map.Entry<String, String> d : digests.entrySet()) {
       byte[] b = files.get(d.getKey());
       String sha;
@@ -315,6 +322,10 @@ public final class Secrets {
       System.out.println(command(a, Path.of(System.getProperty("apksim.state")), Path.of(System.getProperty("apksim.secrets.dir"))));
     } catch (IOException e) {
       System.err.println("apksim rec secrets: " + e.getMessage());
+      System.exit(2);
+    } catch (RuntimeException e) {
+      // No message of its own: it could hold part of the key.
+      System.err.println("apksim rec secrets: the key is damaged (apksim rec secrets forget all starts over)");
       System.exit(2);
     }
   }

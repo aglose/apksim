@@ -110,7 +110,10 @@ final class Replay {
 
   private Replay(Path dir) throws IOException {
     this.dir = dir;
-    try (InputStream in = Files.newInputStream(dir.resolve("plan.properties"))) {
+    byte[] planBytes = Files.readAllBytes(dir.resolve("plan.properties"));
+    Path stateFile = dir.resolve("checkpoint/state.bin");
+    state = Files.isRegularFile(stateFile) ? Files.readAllBytes(stateFile) : null;
+    try (InputStream in = new java.io.ByteArrayInputStream(planBytes)) {
       plan.load(in);
     }
     out = Path.of(plan.getProperty("out"));
@@ -139,6 +142,8 @@ final class Replay {
     Map<String, byte[]> read = new LinkedHashMap<>();
     read.put("manifest.json", manifestBytes);
     read.put("input.jsonl", journal);
+    read.put("checkpoint/state.bin", state);
+    read.put("plan.properties", planBytes);
     Map<String, String> values = Secrets.take(read);
     Map<String, int[]> typedOf = new LinkedHashMap<>();
     Map<String, Integer> eventsOf = new LinkedHashMap<>();
@@ -171,6 +176,7 @@ final class Replay {
           float x = (float) num(m.get("x"));
           float y = (float) num(m.get("y"));
           float v = (float) num(m.get("v"));
+          if (Boolean.TRUE.equals(m.get("modifier"))) continue;  // Shift going down in a password field types nothing
           String value = m.get("secret") instanceof String s ? values.get(s) : null;
           if (m.get("secretDelete") instanceof String s && values.containsKey(s)) continue;  // its final text is typed
           int[] chars = {};
@@ -221,6 +227,8 @@ final class Replay {
   }
 
   private int kept;
+  /** checkpoint/state.bin as it was read (and checked, when passwords are typed). */
+  private byte[] state;
 
   /** What the app sends that carries these, written as the recording has it: as many x as the recorded one was long. */
   private void blank(Map<String, String> values) {
@@ -290,7 +298,7 @@ final class Replay {
     List<String> names = new ArrayList<>();
     List<Intent> intents = new ArrayList<>();
     List<Bundle> states = new ArrayList<>();
-    try (DataInputStream in = new DataInputStream(Files.newInputStream(dir.resolve("checkpoint/state.bin")))) {
+    try (DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(state))) {
       int n = in.readInt();
       for (int i = 0; i < n; i++) {
         String name = in.readUTF();
