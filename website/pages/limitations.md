@@ -57,6 +57,6 @@ AGSL shaders, layer effects, and scaled bitmaps run on Metal, while HWUI rasteri
 
 ## Security &amp; sandboxing
 
-An APK executes native and translated bytecode inside the apksim process. On macOS, `sandbox-exec` confines writes inside your home directory to apksim's state folder and blocks reads of `~/.ssh`, `~/Documents`, `~/Desktop`, keychains, and browser profiles.
+An APK executes native and translated bytecode inside the apksim process. On macOS, `sandbox-exec` confines writes inside your home directory to apksim's state folder, denies them to apksim's own install, Homebrew's prefix, `/usr/local` and `/Applications`, and blocks reads of `~/.ssh`, `~/Documents`, `~/Desktop`, keychains, and browser profiles.
 
 Treat the sandbox as a guardrail for your own builds — not a security boundary for untrusted or hostile APKs. In Linux Docker containers there is no `sandbox-exec`, so pass `docker run --network none` when you want network isolation.
