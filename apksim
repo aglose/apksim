@@ -50,7 +50,7 @@ if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
   PIN=""; { read -r PIN < "$VERSIONS/use"; } 2>/dev/null || true
   # Not one before 0.71.0 (MIN in scripts/use.sh), pinned while `use` still took it: its sandbox lets an app rewrite a
   # Homebrew install of apksim.
-  if [[ "$PIN" =~ ^0\.0*([0-9]+)\.[0-9]+$ ]] && (( 10#${BASH_REMATCH[1]} < 71 )); then
+  if [[ "$PIN" =~ ^0+\.0*([0-9]+)\.[0-9]+$ ]] && (( 10#${BASH_REMATCH[1]} < 71 )); then
     echo "[apksim] the pinned release $PIN is before 0.71.0 and no longer used: running the installed one (apksim use default clears the pin)" >&2
   elif [[ "$PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -x "$VERSIONS/$PIN/apksim" ]]; then exec "$VERSIONS/$PIN/apksim" "$@"
   else echo "[apksim] the pinned release ${PIN:-?} is missing: running the installed one (apksim use default clears the pin)" >&2; fi
