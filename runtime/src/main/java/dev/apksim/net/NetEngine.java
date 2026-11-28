@@ -1346,18 +1346,20 @@ final class NetEngine {
       long startWall = System.currentTimeMillis();
       if ("100-continue".equalsIgnoreCase(req.header("Expect"))) {
         // Recorded answered before its body (the server refused it at once): answered the same way, no body read.
-        Recording.Entry early = Net.recording.findExpectAnswered(req.method, req.url, req.headers);
+        Request seen = req.blanked();
+        Recording.Entry early = Net.recording.findExpectAnswered(seen.method, seen.url, seen.headers);
         if (early != null) {
           Conditions.sleep(Net.conditions.rtt());
           replayed.incrementAndGet();
           writeRecorded(req, early);
-          inspectReplay(req, startWall, early.status, redacted(early.respHeaders), early.respBody);
+          inspectReplay(seen, startWall, early.status, redacted(early.respHeaders), early.respBody);
           return false;
         }
         cout.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
         cout.flush();
       }
       streamRequestBody(req, OutputStream.nullOutputStream());
+      req = req.blanked();
       Recording.Entry e = Net.recording.find(req.method, req.url, req.headers, req.bodySha);
       if (e == null && Net.fetched != null) return fetch(req, startWall);
       Conditions.sleep(Net.conditions.rtt() + (e != null && Net.recordedTiming ? e.wait : 0));
@@ -1785,6 +1787,37 @@ final class NetEngine {
     boolean hasBody, bodyTruncated;
     /** For the app's own proxy (an absolute target, or CONNECT, that reached the proxy through here). */
     boolean toProxy;
+
+    /** The request as a recording would hold it: the passwords this replay types as x (Net.blank); itself without any. */
+    Request blanked() {
+      Request req = this;
+      String url = req.url;
+      byte[] body = req.bodyTruncated ? null : req.body;
+      boolean changed = false;
+      for (Net.Blank b : Net.blanks) {
+        byte[] u = Recording.scrub(url.getBytes(StandardCharsets.UTF_8), b.text(), b.length());
+        byte[] d = Recording.scrub(body, b.text(), b.length());
+        if (u != null) url = new String(u, StandardCharsets.UTF_8);
+        if (d != null) body = d;
+        changed |= u != null || d != null;
+      }
+      if (!changed) return req;
+      Request r = new Request();
+      r.method = req.method;
+      r.target = req.target;
+      r.version = req.version;
+      r.url = url;
+      for (String[] h : req.headers) {
+        boolean length = body != null && h[0].equalsIgnoreCase("Content-Length");
+        r.headers.add(length ? new String[] {h[0], String.valueOf(body.length)} : h);
+      }
+      r.body = req.bodyTruncated ? req.body : body;
+      r.bodySha = body == null ? req.bodySha : Recording.sha256(body);
+      r.hasBody = req.hasBody;
+      r.bodyTruncated = req.bodyTruncated;
+      r.toProxy = req.toProxy;
+      return r;
+    }
 
     String header(String name) {
       for (String[] h : headers) if (h[0].equalsIgnoreCase(name)) return h[1];

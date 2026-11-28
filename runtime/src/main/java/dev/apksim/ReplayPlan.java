@@ -28,7 +28,7 @@ import java.util.zip.ZipFile;
  * reads the bundle, finds the APK it was recorded with (or takes `--apk` for another build of it from the same
  * signer), unpacks the checkpoint's data folder and `.device` folder into a data slot of its own (`rp<12 hex>-0`, as
  * apksim beam unpacks a handed-off slot), puts the rest of the bundle in `STATE/replay/rp<12 hex>/`, and prints the
- * launch, one argument a line, which the launcher then runs: the device, appearance, locale, font scale, time zone and
+ * passwords to type (one line, mostly empty) and the launch, one argument a line, which the launcher then runs: the device, appearance, locale, font scale, time zone and
  * animator scale of the checkpoint, `--network replay` of the bundle's HAR, and `--replay-dir`, which {@link Replay}
  * reads inside the app's process. Options it does not know are passed on to that launch as they are (`--headless`,
  * `--control auto`, `--network-trust CERT`...), after its own, so they win.
@@ -56,6 +56,8 @@ public final class ReplayPlan {
           throw new Refused("an argument holds a line break: " + a.replace("\n", "\\n").replace("\r", "\\r"));
         }
       }
+      // First line: the passwords (base64 JSON, or nothing), which the launcher puts on a pipe the instance reads once.
+      System.out.println(typed.isEmpty() ? "" : java.util.Base64.getEncoder().encodeToString(Secrets.json(typed)));
       for (String a : launch) System.out.println(a);
     } catch (Refused e) {
       System.err.println("apksim replay: " + e.getMessage());
@@ -68,7 +70,7 @@ public final class ReplayPlan {
   }
 
   static final String USAGE = "usage: apksim replay [--apk APK] [--live-network] [--loose] [--out DIR] [--compare all|end|none]"
-      + " [--threshold N] [--journey] [--input all|none] [APKSIM OPTIONS...] BUNDLE.apkrec";
+      + " [--threshold N] [--journey] [--input all|none] [--secrets store|FILE|off] [APKSIM OPTIONS...] BUNDLE.apkrec";
 
   static List<String> plan(String[] args, Path state) throws Exception {
     String apkArg = null;
@@ -79,6 +81,7 @@ public final class ReplayPlan {
     boolean journey = false;
     boolean loose = false;
     String input = "all";
+    String secrets = null;
     List<String> pass = new ArrayList<>();
     for (int i = 0; i < args.length; i++) {
       switch (args[i]) {
@@ -91,6 +94,7 @@ public final class ReplayPlan {
           if (!input.matches("all|none")) throw new Refused("--input takes all or none");
         }
         case "--out" -> outArg = need(args, ++i);
+        case "--secrets" -> secrets = need(args, ++i);
         case "--compare" -> {
           compare = need(args, ++i);
           if (!compare.matches("all|end|none")) throw new Refused("--compare takes all, end or none");
@@ -124,6 +128,9 @@ public final class ReplayPlan {
       String id = "rp" + HexFormat.of().formatHex(random(6));
       Path dir = state.resolve("replay").resolve(id);
       Files.createDirectories(dir);
+      // Of what the replay goes by, from the bundle itself: once unpacked (into STATE), another running app may write it.
+      Map<String, String> digests = new java.util.LinkedHashMap<>();
+      for (String f : Secrets.CHECKED) digests.put(f, "");
       for (ZipEntry e : java.util.Collections.list(z.entries())) {
         String name = e.getName();
         if (e.isDirectory() || name.equals("checkpoint/data.zip")) continue;
@@ -131,9 +138,13 @@ public final class ReplayPlan {
         Path to = dir.resolve(name.replace('\\', '/')).normalize();
         if (!to.startsWith(dir) || to.equals(dir)) throw new Refused("the bundle has an entry outside its folder: " + name);
         Files.createDirectories(to.getParent());
-        try (InputStream in = z.getInputStream(e)) {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.security.DigestInputStream(z.getInputStream(e), md)) {
           Files.copy(in, to, StandardCopyOption.REPLACE_EXISTING);
         }
+        // By where it lands, so two names for one file cannot differ (the last one unpacked is the one there).
+        String at = dir.relativize(to).toString();
+        if (digests.containsKey(at)) digests.put(at, HexFormat.of().formatHex(md.digest()));
       }
       Path slot = state.resolve("cache").resolve("data").resolve(pkg).resolve(id + "-0");
       ZipEntry data = z.getEntry("checkpoint/data.zip");
@@ -174,9 +185,10 @@ public final class ReplayPlan {
       p.setProperty("input", input);
       p.setProperty("network", har ? "har" : live ? "live" : "live (the recording has no net channel)");
       p.setProperty("data", data != null ? "restored" : "none in the bundle");
-      try (OutputStream o = Files.newOutputStream(dir.resolve("plan.properties"))) {
-        p.store(o, "apksim replay");
-      }
+      java.io.ByteArrayOutputStream planned = new java.io.ByteArrayOutputStream();
+      p.store(planned, "apksim replay");
+      Files.write(dir.resolve("plan.properties"), planned.toByteArray());
+      digests.put("plan.properties", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(planned.toByteArray())));
       Files.writeString(dir.resolve("started"), String.valueOf(System.currentTimeMillis()));
 
       List<String> launch = new ArrayList<>();
@@ -217,10 +229,72 @@ public final class ReplayPlan {
         // --loose: a request that differs from a recorded one only in query values (made at run time) gets its answer.
         if (loose) launch.add("--network-loose");
       }
+      passwords(secrets, m, pkg, apk, state, live || !har, input, pass);
+      if (!typed.isEmpty()) {
+        typed.putAll(digests);
+        // The recording answers: nothing needs the network, through which a client apksim does not read could send one.
+        if (har && System.getProperty("os.name", "").startsWith("Mac")) launch.add("--no-network");
+      }
       launch.addAll(pass);
       launch.add(apk.toString());
       return launch;
     }
+  }
+
+  /** The passwords to type, which main() hands to the launcher on a pipe, never in the launch's arguments. */
+  private static Map<String, String> typed = new java.util.LinkedHashMap<>();
+
+  /** Options with which what the app sends is kept or shown somewhere: no real password is typed then. */
+  private static final java.util.Set<String> KEEPS = java.util.Set.of("--network", "--network-unmatched", "--network-inspect", "--rec", "--jvm", "--debug");
+
+  /**
+   * `--secrets store` (the default when the recording's answers are replayed): what `apksim rec secrets` kept for this
+   * recording; FILE: its `s1=VALUE` lines; off: x for each. A live replay sends them to the real server, so it types
+   * them only when asked by name.
+   */
+  private static void passwords(String how, Map<String, Object> m, String pkg, Path apk, Path state, boolean live, String input, List<String> pass)
+      throws Refused, IOException {
+    Map<String, Object> s = map(m.get("secrets"));
+    if (s == null && how != null && !how.equals("off")) System.err.println("apksim replay: the recording types no password: --secrets is not used");
+    if (s == null || input.equals("none") || "off".equals(how) || how == null && live) {
+      if (s != null && how == null && live && !input.equals("none")) System.err.println("apksim replay: x is typed for passwords (a live replay types them only with --secrets store or --secrets FILE)");
+      return;
+    }
+    String keeps = null;
+    for (String p : pass) if (KEEPS.contains(p)) keeps = p;
+    if (keeps != null) {
+      if (how != null) throw new Refused("--secrets cannot be used with " + keeps + ", which can keep or show what the app sends");
+      System.err.println("apksim replay: x is typed for passwords (" + keeps + " can keep or show what the app sends)");
+      return;
+    }
+    if (how != null && !how.equals("store")) {
+      try {
+        typed = Secrets.file(Path.of(how).toAbsolutePath());
+      } catch (java.nio.charset.CharacterCodingException e) {
+        throw new Refused("--secrets " + how + " is not UTF-8 text");
+      } catch (java.nio.file.NoSuchFileException e) {
+        throw new Refused("no file at " + how);
+      } catch (IOException e) {
+        throw new Refused("--secrets: " + e.getMessage());
+      }
+      return;
+    }
+    String id = s.get("id") instanceof String i ? i : null;
+    boolean here = id != null && id.matches(Secrets.ID) && Files.exists(Secrets.sealed(state, id));
+    String signers = here ? signers(apk) : null;  // the build about to run, not what the bundle says of it
+    String why = id == null ? "none were kept for it" : !here ? "they are not on this machine" : !pkg.equals(packageOf(apk)) ? "the APK is another app"
+        : signers == null ? "the APK's signer cannot be read" : null;
+    if (why == null) {
+      try {
+        typed = Secrets.kept(state, id, pkg, certs(signers));
+        if (typed.isEmpty()) why = "they are not on this machine";
+      } catch (IOException e) {
+        why = e.getMessage();
+      }
+    }
+    if (why == null) return;
+    if (how != null) throw new Refused("no passwords for this recording: " + why);
+    System.err.println("apksim replay: x is typed for the recording's passwords: " + why + " (docs/replay.md \"Passwords in a recording\")");
   }
 
   /**
@@ -281,6 +355,14 @@ public final class ReplayPlan {
   /** The certificate digests of a "scheme:certs" signer string: a v2 and a v3 signature by one key are one signer. */
   private static String certs(String signers) {
     return signers.substring(signers.indexOf(':') + 1);
+  }
+
+  private static String packageOf(Path apk) {
+    try {
+      return ApkCache.manifestPackage(apk);
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
   }
 
   private static String signers(Path apk) {
