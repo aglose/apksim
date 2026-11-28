@@ -51,7 +51,7 @@ done
 
 echo "Installed apksim $VERSION in $PREFIX/$VERSION"
 if [[ "$PREFIX" == "$HOME/.local/share/apksim" && -f "$HOME/.apksim-versions/use" ]]; then
-  echo "apksim is still pinned to $(< "$HOME/.apksim-versions/use"): apksim use default runs $VERSION"
+  echo "apksim is pinned to $(< "$HOME/.apksim-versions/use"), which it runs if that is 0.71.0 or later: apksim use default runs $VERSION"
 fi
 case ":$PATH:" in
   *":$BIN:"*) echo "Try:  apksim app.apk" ;;
