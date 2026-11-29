@@ -84,6 +84,19 @@ Replays a `.apkrec` recording onto a connected Android phone or emulator over `a
     scripts/journey.py out/journey.json --apk app-new.apk --xml results.xml -- --device tablet
     ```
 
+=== "Replay a sign-in"
+
+    ```bash
+    # Once, before recording: keep typed passwords apart from the recordings, sealed
+    apksim rec secrets on          # off | list | forget ID|all
+
+    # Types the kept password, on this machine
+    apksim replay session.apkrec
+
+    # Another account's: s1=VALUE lines, named as the bundle's manifest names them
+    apksim replay --secrets test.properties session.apkrec
+    ```
+
 === "Replay on a physical device"
 
     ```bash
@@ -93,6 +106,8 @@ Replays a `.apkrec` recording onto a connected Android phone or emulator over `a
     # Execute on the device (backs up existing app data first)
     scripts/replay-adb.py session.apkrec -s SERIAL --yes
     ```
+
+A recording never holds a password typed into a password field, so by default a replay types `x` for each character. With `apksim rec secrets on` the passwords are kept outside the bundle, encrypted for a key in your login Keychain that apps cannot read, and only a replay on your machine types them. Apps run outside `apksim beam` share one sandbox, so use a test account where you can ([details](https://github.com/aglose/apksim/blob/main/docs/replay.md#passwords-in-a-recording)).
 
 ## Options &amp; exit codes
 
@@ -105,6 +120,7 @@ Pass replay options before the bundle path, and any standard `apksim` launch fla
 | `--out DIR` | Write `report.json`, recorded/replayed frames, and diff images into `DIR` |
 | `--compare all\|end\|none` | Compare frames before every gesture (`all`, default), only at the end (`end`), or never (`none`) |
 | `--threshold N` | Max differing pixels (or fraction `< 1`) before marking a point diverged |
+| `--secrets store\|off\|FILE` | Type the kept passwords (the default when the recording answers), `x` instead of them, or another account's |
 | `--journey` | Also write `journey.json` with element-targeted steps and assertions |
 
 | Exit code | Meaning |
