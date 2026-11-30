@@ -109,6 +109,7 @@ nav:
       - 'Automation': automation.md
       - 'adb Device': adb-device.md
       - 'Debugging': debugging.md
+      - 'App Restarts': restart.md
       - 'Skins':
           - 'Using Skins': using-skins.md
           - 'Skin Format and Store': skins.md

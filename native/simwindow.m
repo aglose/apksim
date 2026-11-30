@@ -614,6 +614,10 @@ static void onMain(dispatch_block_t block) {
   CFRunLoopWakeUp(main);
 }
 
+// Where the window's content opens (screen points, from the bottom left), when a launch says: a restarted app's.
+static BOOL haveOpenOrigin;
+static NSPoint openOrigin;
+
 static void openWindow(int w, int h, float scale, NSString *title, int xOffset, int mode) {
   [NSApplication sharedApplication];
   launchMode = mode;
@@ -641,6 +645,8 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   NSApp.delegate = menuTarget;
 
   NSRect frame = NSMakeRect(80 + xOffset, 80, w / scale, h / scale);
+  // An app that restarted its process comes back where its window was (nativeSetOpenOrigin; issue 658).
+  if (haveOpenOrigin) frame.origin = openOrigin;
   NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
                                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                                                            NSWindowStyleMaskResizable
@@ -678,6 +684,27 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   simWindow = window;
   // Shown now in front mode, as before; the others wait for applicationDidFinishLaunching (above).
   if (mode == WIN_FRONT) applyWindowMode(mode);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetOpenOrigin(JNIEnv *env, jclass c, jint x, jint y) {
+  openOrigin = NSMakePoint(x, y);
+  haveOpenOrigin = YES;
+}
+
+// The window's content origin in screen points, "X:Y", or null without a window (or while the main thread is busy).
+JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeOrigin(JNIEnv *env, jclass c) {
+  __block NSString *at = nil;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  onMain(^{
+    NSWindow *w = simWindow;
+    if (w) {
+      NSRect r = [w contentRectForFrameRect:w.frame];
+      at = [NSString stringWithFormat:@"%d:%d", (int) lround(r.origin.x), (int) lround(r.origin.y)];
+    }
+    dispatch_semaphore_signal(done);
+  });
+  if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2))) return NULL;
+  return at ? (*env)->NewStringUTF(env, at.UTF8String) : NULL;
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jfloat scale, jstring title, jint xOffset, jint mode) {

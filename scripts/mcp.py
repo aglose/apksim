@@ -23,7 +23,7 @@ LAUNCH_OPTIONS = {"--activity", "--build", "--setting", "--feature", "--timezone
                   "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video", "--audio", "--biometrics", "--camera",
                   "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--sdcard-file", "--appearance", "--locale", "--font-scale",
                   "--permissions"}
-LAUNCH_FLAGS = {"--soft-keyboard"}
+LAUNCH_FLAGS = {"--soft-keyboard", "--no-relaunch-on-exit"}
 # Device controls: setting -> allowed first words/values. Values are checked against SAFE (no spaces, no paths).
 DEVICE = {"appearance": r"dark|light|toggle", "locale": r"[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*",
           "fontscale": r"[0-9.]+|\+|-", "rotate": r"left|right|portrait|landscape",
@@ -281,10 +281,17 @@ class Instance:
 
     def reconnect(self):
         self.drop()
-        try:
-            self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
-        except OSError as e:
-            raise Fail("instance %s: cannot reach its control port: %s" % (self.id, e))
+        # An app that restarted its own process is launched again on the same port (docs/restart.md): a few seconds
+        # for it to come back.
+        until = time.time() + 8
+        while True:
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+                break
+            except OSError as e:
+                if not self.alive() or time.time() > until:
+                    raise Fail("instance %s: cannot reach its control port: %s" % (self.id, e))
+                time.sleep(0.2)
         self.rf = self.sock.makefile("r")
 
     def drop(self):
@@ -323,7 +330,8 @@ class Instance:
             raise Fail("instance %s did not answer %r (%s): the app may be hung; try nodes, or quit and launch again"
                        % (self.id, text.split()[0], "timed out" if isinstance(e, socket.timeout) else e))
         if not r:
-            raise Fail("instance %s closed its control channel" % self.id)
+            self.drop()  # the next command connects again: the app may have restarted its process
+            raise Fail("instance %s closed its control channel (if the app restarted its process, it is being launched again: call nodes)" % self.id)
         return r.rstrip("\n")
 
     def close(self):

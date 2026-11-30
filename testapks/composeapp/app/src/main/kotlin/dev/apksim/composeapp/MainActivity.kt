@@ -56,6 +56,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "trips.db", null, 1) {
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    ExitActivity.backFromRestart(this)  // `restart-once` (ci-smoke.sh): the app launched again after restarting its process
     // Edge to edge, as every app targeting Android 15 and up is drawn: the bars' insets reach the Scaffold.
     enableEdgeToEdge()
     // No scrim behind a three-button navigation bar: the navigation bar's own container reaches the screen's edge.

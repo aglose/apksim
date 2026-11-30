@@ -59,6 +59,8 @@ final class SimWindow {
       System.err.println("apksim: unknown --window " + mode + " (" + String.join("|", MODES) + "), using front");
       m = 0;
     }
+    int[] at = Restarts.windowAt();  // an app that restarted its process comes back where its window was
+    if (at != null) nativeSetOpenOrigin(at[0], at[1]);
     nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), m);
     synchronized (SimWindow.class) {
       windowOpen = true;
@@ -250,6 +252,22 @@ final class SimWindow {
   static String displayInfo() {
     return headless ? "headless" : nativeDisplayInfo();
   }
+
+  /** The window's content origin in screen points, "X:Y", for the launch a restarting app comes back in; else null. */
+  static String origin() {
+    try {
+      synchronized (SimWindow.class) {
+        if (headless || !windowOpen) return null;
+      }
+      return nativeOrigin();
+    } catch (Throwable t) {
+      return null;
+    }
+  }
+
+  private static native void nativeSetOpenOrigin(int x, int y);
+
+  private static native String nativeOrigin();
 
   private static native void nativeOpen(int w, int h, float scale, String title, int xOffset, int mode);
 

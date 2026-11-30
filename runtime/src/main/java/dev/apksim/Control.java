@@ -183,6 +183,13 @@ final class Control {
     return t;
   }
 
+  private static volatile int listening;
+
+  /** The port the channel listens on, or 0 without one. */
+  static int port() {
+    return listening;
+  }
+
   static void start(int port) throws IOException {
     start(port, System.getProperty("apksim.controlTokenFile"));
   }
@@ -197,6 +204,7 @@ final class Control {
     java.nio.file.Files.writeString(java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "control.port"),
         String.valueOf(server.getLocalPort()));
     if (port == 0) System.err.println("[apksim] control port " + server.getLocalPort());
+    listening = server.getLocalPort();
     Thread t = new Thread(() -> {
       // Each connection on its own thread: a tool can watch (`stream`) while another drives the instance.
       while (true) {

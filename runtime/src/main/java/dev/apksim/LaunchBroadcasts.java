@@ -42,6 +42,7 @@ public final class LaunchBroadcasts {
    * delivered. A bad spec or a receiver that throws is logged and the launch goes on.
    */
   static void send(android.app.Application app) {
+    if (Restarts.restarted()) return;  // sent once, to the launch: not again when the app restarts its process
     for (int i = 0; ; i++) {
       String s = System.getProperty("apksim.broadcast." + i);
       if (s == null) return;

@@ -5,13 +5,17 @@
 // sends the exit code back, which the client exits with. If the client goes away (Ctrl-C, terminal closed), the
 // connection's end of file tells the instance to quit.
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -158,4 +162,55 @@ JNIEXPORT void JNICALL Java_dev_apksim_Standby_nativeSendExit(JNIEnv *env, jclas
                         (unsigned char) code};
   ssize_t r;
   do r = write(conn, b, sizeof b); while (r < 0 && errno == EINTR);
+}
+
+// The app restarted its process (Restarts.java, issue 658): tells the client, which waits for this process to end and
+// runs the launch again with PAYLOAD in APKSIM_RESTART. 'R', the length, the bytes.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_Standby_nativeSendRestart(JNIEnv *env, jclass c, jbyteArray jpayload) {
+  if (conn < 0) return JNI_FALSE;
+  jsize n = (*env)->GetArrayLength(env, jpayload);
+  if (n < 0 || n > 4096) return JNI_FALSE;
+  unsigned char b[5 + 4096] = {'R', (unsigned char) (n >> 24), (unsigned char) (n >> 16), (unsigned char) (n >> 8), (unsigned char) n};
+  (*env)->GetByteArrayRegion(env, jpayload, 0, n, (jbyte *) (b + 5));
+  size_t sent = 0, len = (size_t) n + 5;
+  while (sent < len) {
+    ssize_t r = write(conn, b + sent, len - sent);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return JNI_FALSE;
+    sent += (size_t) r;
+  }
+  return JNI_TRUE;
+}
+
+// A cold launch restarting (no client stands in for it): this process becomes the new JVM, so the shell that waits for
+// it, its terminal, its PID (the scratch folder and the sandbox's rules name it) and its sandbox all stay. Every
+// descriptor but stdin, stdout and stderr closes at the exec (the control port's listener, the data slot's lock).
+// Returns errno when the exec failed; never returns otherwise.
+JNIEXPORT jint JNICALL Java_dev_apksim_Standby_nativeExec(JNIEnv *env, jclass c, jobjectArray jargv) {
+  jsize n = (*env)->GetArrayLength(env, jargv);
+  char **argv = calloc((size_t) n + 1, sizeof(char *));
+  if (!argv || n < 1) return ENOMEM;
+  for (jsize i = 0; i < n; i++) {
+    jstring js = (jstring) (*env)->GetObjectArrayElement(env, jargv, i);
+    const char *u = (*env)->GetStringUTFChars(env, js, NULL);
+    argv[i] = strdup(u);
+    (*env)->ReleaseStringUTFChars(env, js, u);
+  }
+  // Launch times count from here (Timing reads APKSIM_T0), not from the first launch's start.
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  char t0[32];
+  snprintf(t0, sizeof t0, "%lld", (long long) tv.tv_sec * 1000 + tv.tv_usec / 1000);
+  setenv("APKSIM_T0", t0, 1);
+  struct rlimit rl;
+  int max = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 65536 ? (int) rl.rlim_cur : 65536;
+  for (int fd = 3; fd < max; fd++) {
+    int f = fcntl(fd, F_GETFD);
+    if (f >= 0) fcntl(fd, F_SETFD, f | FD_CLOEXEC);
+  }
+  sigset_t none;
+  sigemptyset(&none);
+  sigprocmask(SIG_SETMASK, &none, NULL);
+  execv(argv[0], argv);
+  return errno;
 }

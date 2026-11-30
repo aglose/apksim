@@ -104,11 +104,14 @@ final class SlotDevice {
       ShadowEnvironment.setExternalStorageRemovable(p.toFile(), false);
     }
 
-    seedFiles(sd);
+    // The launch's seeds set the device up once: an app that restarted its process (Restarts) finds /sdcard and the
+    // settings as it left them.
+    boolean restarted = Restarts.restarted();
+    if (!restarted) seedFiles(sd);
     defaults = snapshot();
     Map<String, String> stored = read(d.resolve(SETTINGS));
     stored.forEach(SlotDevice::apply);
-    applySeeds(app);
+    if (!restarted) applySeeds(app);
     dir = d;
     saved = stored;
     flush();

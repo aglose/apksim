@@ -82,7 +82,7 @@ final class Catalog {
     return b.append(']').toString();
   }
 
-  static final Set<String> LAUNCH_FLAGS = Set.of("--soft-keyboard", "--move-shared-data");
+  static final Set<String> LAUNCH_FLAGS = Set.of("--soft-keyboard", "--move-shared-data", "--no-relaunch-on-exit");
 
   /** An app being downloaded from a URL added at run time: its id is answered at once, the APK comes later. */
   static final class Download {

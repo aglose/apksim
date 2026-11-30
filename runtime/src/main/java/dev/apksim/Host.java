@@ -1242,9 +1242,11 @@ public class Host {
     String pkg = System.getProperty("apksim.package");
     Path data = Storage.dataDir(Path.of(System.getProperty("apksim.cacheRoot")), pkg);
     // --fresh: start as a just-installed app (as `ctl.py erase` would, but for the slot this instance holds).
-    if (Boolean.getBoolean("apksim.fresh")) Storage.clearDataDir(data);
+    // Not when the app restarted its process (Restarts): it comes back to the data it just wrote.
+    boolean fresh = Boolean.getBoolean("apksim.fresh") && !Restarts.restarted();
+    if (fresh) Storage.clearDataDir(data);
     // The slot's /sdcard and Settings values (SlotDevice), before onCreate reads them, as a device has them at app start.
-    SlotDevice.take(data, Boolean.getBoolean("apksim.fresh"), app);
+    SlotDevice.take(data, fresh, app);
     SysFiles.seed();
     dataDir = data;
     // apksim serve learns the slot from here (not from `stats`, which waits for the activity to start): it empties the

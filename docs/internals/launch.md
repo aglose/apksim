@@ -67,6 +67,12 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   ~0.22 s from a standby against 0.94-1.7 s cold; an idle standby is ~175 MB of anonymous memory (~290 MB resident).
   A JVM a standby became is not the launching process's child: the container's PID 1 must reap it, or it stays a
   zombie (`docker run --init`; `apksim serve` re-runs itself under the image's tini when it is PID 1).
+- The client's answer from the instance is `X` + the exit code, or `R` + a length + state when the app restarted its
+  own process (`Standby.relaunch`, host.md "An app's restart"): the client waits for the connection's end (the old
+  instance gone, at most 10 s), sets `APKSIM_RESTART` and `APKSIM_T0` and `execv`s the launcher with the launch's own
+  arguments (the ones it keeps for a cold fallback), so the shell still waits for the same PID. `-Dapksim.relaunch`
+  and `-Dapksim.restart` are on the warm list. macOS's bash 3.2 refuses a regex repeat count above 255, hence the
+  launcher's `+` and a length test for `APKSIM_RESTART`.
 - An instance from a standby has the standby's environment and PID, not the launcher's: `scripts/ctl.py` reads the
   APK from `work/tmp/<pid>/launch.info`. Resolve paths from commands with `Storage.absolute`, not
   `Path.toAbsolutePath` (the JDK fixes that at JVM start).

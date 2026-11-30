@@ -727,6 +727,8 @@ function onText(t) {
     }
     if ("hold" in d) { held(d); return; }
     if ("adb" in d) { log("adb device on this Mac: adb connect localhost:" + d.adb); adbPort = d.adb; return; }
+    // The app restarted its own process (docs/restart.md): the session launches it again; the next frame clears this.
+    if ("restart" in d) { overlay("The app is restarting…"); log("the app restarted its process: launching it again"); return; }
     const said = { reopened: "it starts on its kept data", copied: "it starts on a copy of the data an earlier build kept",
       new: "nothing kept under this key yet: its data is kept when it ends", restored: "its data is kept when it ends",
       busy: "another session has this key: it starts without the kept data, and keeps nothing",

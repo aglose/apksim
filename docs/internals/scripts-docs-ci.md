@@ -73,7 +73,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   over its own, so the recording is made without that flag; `docs/skills/apksim-bug-to-pr/SKILL.md` is a Claude Code
   skill a user's repository copies),
   `serve-check.py` (a running `apksim serve` driven as a browser tab, see
-  "apksim serve"), `slot-check.sh` (a data slot's /sdcard and Settings across launches, `SlotDevice`), `relaunch.sh`,
+  "apksim serve"), `restart-check.py APK` (an app restarting its own process is launched again, docs/restart.md: a plain
+  launch cold and warm, a serve session and, on a Mac, a beam session with an agent and state folder of its own;
+  `--serve-url URL` checks a running server's session only, which ci-smoke's serve leg runs), `slot-check.sh` (a data slot's /sdcard and Settings across launches, `SlotDevice`), `relaunch.sh`,
   `both.py`/`vshift.py` (emulator comparison),
   `prof.py` (summarise macOS `sample` output), `so-imports.py` (native import audit), `prepare-runtime.sh`,
   `gen-gles-shadows.py` (writes `gl/ShadowSimGLES20/30`), `jdi/Trace.java` and `jdi/Ret.java` (breakpoints and return

@@ -130,7 +130,8 @@ final class Session {
   boolean ending() {
     return ended;
   }
-  private final CompletableFuture<Integer> port = new CompletableFuture<>();
+  /** The running instance's control port, once its output names it; a new one for each launch (an app's restart). */
+  private volatile CompletableFuture<Integer> port = new CompletableFuture<>();
   // Frame relay: the newest frame not sent yet, and how many the tab has not acknowledged. Guarded by this.
   // JPEG: at most one frame waits, the newest. H.264: every frame from a keyframe on waits (each needs the one before),
   // and a tab that falls behind drops to the next keyframe, which is then asked for.
@@ -293,7 +294,6 @@ final class Session {
     try {
       start();
       if (!ended) {
-        reader = Thread.ofVirtual().name("serve-frames-" + id).start(this::readFrames);
         sender = Thread.ofVirtual().name("serve-send-" + id).start(this::sendFrames);
       }
     } catch (Exception e) {
@@ -329,6 +329,7 @@ final class Session {
         }
       }
     }
+    reader = frameReader;  // started by launch(): the running instance's
     if (reader != null) reader.interrupt();
     if (sender != null) sender.interrupt();
     stop(null);
@@ -419,6 +420,14 @@ final class Session {
     // Its own data slots (serve-0, serve-1...): --fresh then never empties data an ordinary launch keeps.
     // A beamed instance has a window, hidden, which "Show in Simulator" brings up (docs/beam.md, phase 3): the same
     // display, a second view of it.
+    List<String> cmd = instanceCommand(apk);
+    ws.sendText("p launching " + app.name());
+    if (viewers != null) viewers.text("p launching " + app.name());
+    launch(cmd, null, true);
+  }
+
+  /** The instance's command line: the launcher, what the session and its app ask for, the APK. */
+  private List<String> instanceCommand(Path apk) throws Exception {
     List<String> cmd;
     if (deviceSerial() != null) {
       // Issue 626: a real device's screen and input, through a bridge that serves the instance's own protocol.
@@ -510,8 +519,15 @@ final class Session {
       cmd.add(apk.toString());
       ws.sendText("d {\"skin\":" + (skin == null ? "null" : Http.q(skin)) + ",\"device\":" + Http.q(device) + "}");
     }
-    ws.sendText("p launching " + app.name());
-    if (viewers != null) viewers.text("p launching " + app.name());
+    return cmd;
+  }
+
+  /**
+   * Starts the instance and connects to it: its control port from its output, the command and stream connections, and
+   * the watchers. {@code restart}: what an app that restarted its process keeps (APKSIM_RESTART: its data slot), else
+   * null. {@code first}: the session's first launch, which also does what the link asked (its deep link).
+   */
+  private void launch(List<String> cmd, String restart, boolean first) throws Exception {
     ProcessBuilder pb = new ProcessBuilder(cmd).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
         .redirectErrorStream(true);
     // Where the JVM writes a crash report (hs_err_pid<N>.log), found and removed by exited(). A beamed instance may not
@@ -520,14 +536,25 @@ final class Session {
     pb.directory(serve.beam ? serve.state.resolve("tmp").toFile() : serve.logs.toFile());
     serve.instanceEnvironment(pb);
     if (deviceSerial() != null) pb.environment().put("APKSIM_BRIDGE_TOKEN", bridgeToken);
+    // An app that restarts its own process exits, and this session starts it again (restart(); issue 658).
+    pb.environment().remove("APKSIM_RESTART");
+    if (deviceSerial() == null) pb.environment().put("APKSIM_RELAUNCH", "session");
+    if (restart != null) pb.environment().put("APKSIM_RESTART", restart);
+    CompletableFuture<Integer> port = this.port = new CompletableFuture<>();
     // Under the lifecycle lock: a stop() that came first (idle while a configured URL downloaded) must not leave a
     // process it never saw.
-    synchronized (this) {
-      if (ended) throw new IOException("the session ended before the app started");
-      process = pb.start();
+    Process started;
+    // exitLock first, as exited() takes them: this process's exit is its own to explain.
+    synchronized (exitLock) {
+      synchronized (this) {
+        if (ended) throw new IOException("the session ended before the app started");
+        exitHandled = false;
+        restartAsked = false;
+        slotSeen = false;
+        started = process = pb.start();
+      }
     }
-    logReader = Thread.ofVirtual().name("serve-log-" + id).start(this::readLog);
-    Process started = process;
+    logReader = Thread.ofVirtual().name("serve-log-" + id).start(() -> readLog(started, port));
     started.onExit().thenRun(() -> {
       if (!ended) Thread.ofVirtual().start(() -> exited(started));
     });
@@ -549,13 +576,13 @@ final class Session {
     Thread.ofVirtual().name("serve-replies-" + id).start(this::readReplies);
     // First what the link asked for (its deep link, its orientation), then what the tab sent meanwhile, in order: a
     // rotation or deep link chosen during startup comes after the link's and stays.
-    List<Map.Entry<String, Consumer<String>>> first = new ArrayList<>();
-    first.add(Map.entry("stats", this::onStats));
-    if ("1".equals(options.get("logcat")) && logcatAllowed()) first.add(Map.entry("logcat on", r -> {}));
-    String open = options.get("open");
-    if (open != null && check("open " + open) != null) first.add(Map.entry("open " + open, r -> ws.sendText("r open: " + r)));
+    List<Map.Entry<String, Consumer<String>>> todo = new ArrayList<>();
+    todo.add(Map.entry("stats", this::onStats));
+    if ("1".equals(options.get("logcat")) && logcatAllowed()) todo.add(Map.entry("logcat on", r -> {}));
+    String open = first ? options.get("open") : null;  // the link's deep link, once: a restarted app starts at its launcher
+    if (open != null && check("open " + open) != null) todo.add(Map.entry("open " + open, r -> ws.sendText("r open: " + r)));
     String orientation = options.get("orientation");
-    if ("landscape".equals(orientation) || "portrait".equals(orientation)) first.add(Map.entry("rotate " + orientation, r -> {}));
+    if ("landscape".equals(orientation) || "portrait".equals(orientation)) todo.add(Map.entry("rotate " + orientation, r -> {}));
     synchronized (replies) {
       controlOut = new PrintWriter(new java.io.OutputStreamWriter(control.getOutputStream(), StandardCharsets.UTF_8), true);
       // A hidden tab's one frame a second, asked for before the app was up: not while anyone watches (viewersChanged
@@ -572,16 +599,16 @@ final class Session {
           it.remove();
         }
       }
-      first.addAll(0, rules);
-      first.addAll(early);
+      todo.addAll(0, rules);
+      todo.addAll(early);
       early.clear();
-      for (Map.Entry<String, Consumer<String>> e : first) {
+      for (Map.Entry<String, Consumer<String>> e : todo) {
         replies.add(e.getValue());
         controlOut.println(e.getKey());
       }
     }
     if (fileKey != null) ws.sendText("f " + fileKey);  // the key its file requests carry (beam)
-    stream = connect(p);
+    Socket frames = stream = connect(p);
     // H.264 when the tab can decode it (it says so with codec=h264) and serve allows it; the instance answers which.
     String ask = serve.allowH264 && "h264".equals(options.get("codec")) ? " h264 " + serve.bitrateKbps : "";
     stream.getOutputStream().write(("stream " + serve.quality + ask + "\n").getBytes(StandardCharsets.US_ASCII));
@@ -591,6 +618,7 @@ final class Session {
     if (serve.beam && inspecting()) watchForward(p);
     watchLinks(p);
     if ("1".equals(options.get("audiostream"))) watchAudio(p);
+    frameReader = Thread.ofVirtual().name("serve-frames-" + id).start(() -> readFrames(started, frames));
   }
 
   // ---------------------------------------------------------------- the app's sound for the tab (issue 532)
@@ -1346,8 +1374,155 @@ final class Session {
     // the second must wait for the first (which takes the crash report and ends the session) rather than race it.
     synchronized (exitLock) {
       if (exitHandled) return;
+      synchronized (this) {
+        if (p != process) return;  // an instance before an app's restart: its exit was that restart
+      }
       exitHandled = true;
-      explainExit(p);
+      long exitNanos = System.nanoTime();
+      joinLog();
+      // The line counts only for the exit it announces: an app that printed it earlier and ended some other way
+      // (its window closed, a crash, an exit of its own) is explained as any other.
+      boolean restarting = restartAsked && exitNanos - restartAskedNanos < RESTART_EXIT_NANOS;
+      if (!restarting || ended || handingOff || deviceSerial() != null || app.launch().contains("--no-relaunch-on-exit")) {
+        explainExit(p);
+        return;
+      }
+    }
+    restart(p);
+  }
+
+  /** What ends an instance's restart line when this session is to start the next (dev.apksim.Restarts.SESSION_MARK). */
+  private static final String RESTART_MARK = "; the session launches it again";
+  /** The running instance said its app is restarting its process. Its output's to say: all it gets is a new launch. */
+  private volatile boolean restartAsked;
+  private volatile long restartAskedNanos;
+  /** How long after its restart line an instance's exit is still that restart (it exits at once; the log is read live). */
+  private static final long RESTART_EXIT_NANOS = 3_000_000_000L;
+  /** One restart at a time, to its end: the next instance's own restart waits for this launch's connections. */
+  private final Object restartLock = new Object();
+  /** The running instance's data slot line has been read (the first counts; later ones may be the app's own). */
+  private volatile boolean slotSeen;
+  /** When the running instance was launched: the session's start, or its app's last restart. */
+  private volatile long launchedAt = started;
+  private volatile Thread frameReader;
+  /** When the app's last restarts were. Guarded by restartLock. */
+  private final ArrayDeque<Long> restarts = new ArrayDeque<>();
+  private volatile int restartCount;
+
+  /**
+   * The app restarted its own process (issue 658: a start of one of its activities, then System.exit or killProcess;
+   * the instance said so and exited). A device starts a new process; so does this: a new instance with the session's
+   * options as they are now, in the same data slot, for the same tab and viewers, whose connections stay open. The tab
+   * hears `d {"restart": N}` now and the usual first-frame line when the app is back; what it set over the socket
+   * since the start that a launch option does not carry (network rules, logcat) is its to send again. More than three
+   * restarts within a minute, or a launch that fails, end the session saying so.
+   */
+  private void restart(Process old) {
+    synchronized (restartLock) {
+      restartLocked(old);
+    }
+  }
+
+  private void restartLocked(Process old) {
+    if (ended) return;
+    long now = System.currentTimeMillis();
+    while (!restarts.isEmpty() && now - restarts.peek() > 60_000) restarts.poll();
+    if (restarts.size() >= 3) {
+      abnormal = true;
+      stop("other", "the app restarted its process " + (restarts.size() + 1) + " times within a minute");
+      return;
+    }
+    restarts.add(now);
+    int n = ++restartCount;
+    logLine("[serve] the app restarted its process: launching it again (restart " + n + ")");
+    System.err.printf("[serve] session %s: %s restarted its process, launching it again (restart %d)%n", id, app.name(), n);
+    try {
+      ws.sendText("d {\"restart\":" + n + "}");
+      if (viewers != null) viewers.text("p restarting " + app.name());
+      // The instance's connections ended with it. Commands it owed an answer get one; those sent from now wait for the
+      // next instance (send() keeps them while there is no control connection).
+      List<Consumer<String>> owed;
+      synchronized (replies) {
+        controlOut = null;
+        owed = new ArrayList<>(replies);
+        replies.clear();
+      }
+      for (Consumer<String> c : owed) {
+        try {
+          c.accept("error: the app restarted its process");
+        } catch (RuntimeException e) {
+          // a reply's handler of the instance that has gone
+        }
+      }
+      controlPort = 0;
+      streamReady = false;
+      for (Socket s : new Socket[] {control, stream, netwatch, relaywatch, fwdwatch, hostwatch, audiowatch}) closeQuietly(s);
+      synchronized (this) {
+        audiowatch = null;  // watchAudio opens one per instance
+        waiting.clear();
+        dropToKey = false;
+        notifyAll();
+      }
+      // A warm launch's JVM is not the process that exited (the launcher's client was): it holds the data slot until
+      // it has gone, and a beamed one's caches are moved only then.
+      long jvm = instancePid;
+      if (jvm > 0) {
+        ProcessHandle.of(jvm).ifPresent(h -> {
+          try {
+            h.onExit().get(10, TimeUnit.SECONDS);
+          } catch (Exception e) {
+            // the next instance waits for the slot itself
+          }
+        });
+      }
+      if (serve.beam) beamCaches();
+      instancePid = -1;
+      adbPort = 0;
+      firstFrameMillis = -1;
+      launchedAt = System.currentTimeMillis();
+      Path slot = dataDir;
+      String name = slot == null ? null : slot.getFileName().toString();
+      String keeps = name != null && name.matches("[a-z][a-z0-9]{0,15}-[0-9]{1,6}") ? "slot=" + name : null;
+      launch(instanceCommand(launchApk), keeps, false);
+      if (detached) {
+        // Issue 334: apksim's window owns the session, and the new instance's starts hidden. Shown again; and with
+        // the tab gone, no stream or watcher is kept for it (tabLeftDetached), so the window's close button closes it.
+        send("window front", r -> {});
+        if (tabGone) {
+          for (Socket s : new Socket[] {stream, netwatch, fwdwatch, relaywatch, audiowatch}) closeQuietly(s);
+        }
+      }
+    } catch (Exception e) {
+      if (ended) return;  // the tab left, or the session was stopped, while the app came back
+      logLine("[serve] " + e);
+      abnormal = true;
+      Process dead;
+      synchronized (this) {
+        dead = process;
+      }
+      try {
+        // The new instance died before its control port: its own exit says how.
+        if (dead != null && dead != old && dead.waitFor(3, TimeUnit.SECONDS)) {
+          exited(dead);
+          synchronized (this) {
+            if (ended || process != dead) return;  // explained, or it was a restart of its own and is running again
+          }
+        }
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+      }
+      stop("error", "the app restarted its process and could not be launched again: " + e.getMessage());
+    }
+  }
+
+  private void joinLog() {
+    Thread reading = logReader;
+    if (reading != null) {
+      try {
+        reading.join(2000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
     }
   }
 
@@ -1380,7 +1555,12 @@ final class Session {
       return;
     }
     synchronized (exitLock) {
-      if (exitHandled) return;
+      if (exitHandled) {
+        // The instance has just exited (a crash being explained, or the app restarting its process): nothing to pack.
+        handingOff = false;
+        ws.sendText("h {\"error\":\"the app is not running\"}");
+        return;
+      }
       exitHandled = true;  // its quit below is not an exit to report: this ends the session itself
     }
     try {
@@ -1644,7 +1824,7 @@ final class Session {
   /** This session's bridge token (a device session), given to the bridge in its environment. */
   private final String bridgeToken = java.util.HexFormat.of().formatHex(secureBytes()) + java.util.HexFormat.of().formatHex(secureBytes());
 
-  private void readLog() {
+  private void readLog(Process process, CompletableFuture<Integer> port) {
     boolean onDevice = deviceSerial() != null;
     try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
       for (String line; (line = r.readLine()) != null; ) {
@@ -1682,15 +1862,22 @@ final class Session {
         if (m.find()) port.complete(Integer.parseInt(m.group(1)));
         // A beamed session's adb device (issue 397): the first such line, and only before the data slot's, so before any
         // app code runs (what the app prints later is never taken for it).
-        if (wantsAdb() && adbPort == 0 && dataDir == null && (m = ADB_PORT.matcher(line)).find()) {
+        if (wantsAdb() && adbPort == 0 && !slotSeen && (m = ADB_PORT.matcher(line)).find()) {
           int ap = Integer.parseInt(m.group(1));
           adbPort = ap;
           Thread.ofVirtual().start(() -> ws.sendText("d {\"adb\":" + ap + "}"));
         }
         m = DATA_SLOT.matcher(line);
-        if (m.find() && dataDir == null) {  // the first only: later lines may be the app's own output
-          dataDir = Path.of(m.group(1));
+        if (m.find() && !slotSeen) {  // each launch's first only: later lines may be the app's own output
+          slotSeen = true;
+          // A restarted app is back in the slot it left (its launch was told which): the session's slot stays the first.
+          if (dataDir == null) dataDir = Path.of(m.group(1));
           pid = Long.parseLong(m.group(2));
+        }
+        // An app restarting its own process (dev.apksim.Restarts): the instance exits, and exited() starts the next.
+        if (line.startsWith("[apksim] restart: ") && line.endsWith(RESTART_MARK)) {
+          restartAsked = true;
+          restartAskedNanos = System.nanoTime();
         }
         m = PERMISSION.matcher(line);
         if (m.find()) {
@@ -1940,7 +2127,7 @@ final class Session {
 
   // ---------------------------------------------------------------- frames
 
-  private void readFrames() {
+  private void readFrames(Process instance, Socket stream) {
     try {
       DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(stream.getInputStream(), 1 << 16));
       // "ok stream", or "ok stream h264|jpeg" when a codec was asked for: the tab is told which before any frame.
@@ -1961,7 +2148,7 @@ final class Session {
       sendViewport();
       if (viewers != null) viewers.codec(h264);
       if (options.containsKey("codec")) ws.sendText("c " + (h264 ? "h264" : "jpeg"));
-      while (!ended) {
+      while (!ended && stream == this.stream) {
         int len = in.readInt();
         if (len < 20 || len > 64 << 20) throw new IOException("a frame of " + len + " bytes");
         byte[] frame = new byte[len];
@@ -1969,7 +2156,7 @@ final class Session {
         // The viewers first, and whatever the tab's own state: one that has fallen behind drops frames they still get.
         if (viewers != null) viewers.frame(frame);
         if (firstFrameMillis < 0) {
-          firstFrameMillis = System.currentTimeMillis() - started;
+          firstFrameMillis = System.currentTimeMillis() - launchedAt;
           ws.sendText("p first frame after " + firstFrameMillis + " ms");
           // A beamed instance starts no standby itself (it would inherit this one's sandbox): the agent does.
           if (serve.beam) Thread.ofVirtual().name("beam-standby").start(() -> {
@@ -2019,16 +2206,15 @@ final class Session {
     } catch (IOException e) {
       // the instance went away, or ended the stream (H.264 that kept failing)
     }
-    streamEnded();
+    streamEnded(instance);
   }
 
   /**
    * The frame stream ended while the session runs: the tab would wait on its last frame (or "Starting...") for good,
    * so the session stops and says so. An instance that exited says why itself (onExit), so it is given a moment.
    */
-  private void streamEnded() {
+  private void streamEnded(Process p) {
     if (ended || tabGone) return;  // a detached session's stream goes with its tab
-    Process p = process;
     try {
       if (p != null && p.waitFor(2, TimeUnit.SECONDS)) return;  // onExit's stop has the reason
     } catch (InterruptedException e) {

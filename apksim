@@ -116,6 +116,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --appearance dark|light, --locale xx-YY, --timezone ZONE, --font-scale N
   --control PORT|auto           command channel (scripts/drive.py, scripts/ctl.py)
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
+  --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
   --adb PORT|auto               adb device (adb connect localhost:PORT)
   --headless, --window front|nofocus|background|minimized|hidden
   --network record|replay FILE, --network-profile offline|3g|lossy
@@ -439,6 +440,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --fresh) EXTRA+=("-Dapksim.fresh=true"); shift ;;
     # Never fill a sign-in form from work/autofill (apksim serve's instances: other people use them).
     --no-autofill) EXTRA+=("-Dapksim.noAutofill=true"); shift ;;
+    --no-relaunch-on-exit) NO_RELAUNCH=1; shift ;;
     # App data in slots NAME-0, NAME-1... instead of default, instance-N (apksim serve: never the owner's own data).
     --data-slots) EXTRA+=("-Dapksim.dataSlots=$2"); shift 2 ;;
     # Set by `apksim replay` (ReplayPlan): the unpacked bundle, and where its report goes.
@@ -526,12 +528,24 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       DOWNLOAD_HEADERS+=("$2"); HEADER_N=$((${HEADER_N:-0} + 1)); shift 2 ;;
     # Not for users: a warm launch's client passes the headers file on in place of --header pairs (below), so a cold
     # fallback re-run of this script reads the same file rather than having the values on any command line.
-    --header-file) [[ -f "$2" ]] || { echo "--header-file: no file $2" >&2; exit 2; }; HEADERS_FILE="$2"; shift 2 ;;
+    # (An app's restart of its process repeats the launch, whose headers file Main has read and deleted: the APK is in
+    # the download cache by then.)
+    --header-file) [[ -f "$2" || -n "${APKSIM_RESTART:-}" ]] || { echo "--header-file: no file $2" >&2; exit 2; }; [[ -f "$2" ]] && HEADERS_FILE="$2"; shift 2 ;;
     --netrc) EXTRA+=("-Dapksim.downloadNetrc=true"); shift ;;
     --no-sandbox) NO_SANDBOX=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+# An app that restarts its own process (a start of one of its activities, then System.exit or killProcess) is launched
+# again, as a device does (Restarts.java, issue 658). --no-relaunch-on-exit: the exit ends the instance. A serve or
+# beam session launches it again itself (APKSIM_RELAUNCH=session). APKSIM_RESTART is what such a launch keeps of the
+# instance before it (data slot, control port, window position): from the warm launch's client, or the session.
+if [[ -z "${STANDBY_SOCK:-}" ]]; then
+  if [[ -n "${NO_RELAUNCH:-}" ]]; then EXTRA+=("-Dapksim.relaunch=off")
+  elif [[ "${APKSIM_RELAUNCH:-}" == session ]]; then EXTRA+=("-Dapksim.relaunch=session"); fi
+  RESTART_RE='^[a-z0-9=;:.-]+$'  # (no {1,400}: macOS's bash takes a repeat count up to 255)
+  if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then EXTRA+=("-Dapksim.restart=$APKSIM_RESTART"); fi
+fi
 [[ -n "${RECORD_MODE:-}" && -z "${RECORD_DIR:-}" ]] && { echo "--record needs --record-dir DIR" >&2; exit 2; }
 [[ -n "${NET_HOSTS:-}" ]] && EXTRA+=("-Dapksim.networkHost=$NET_HOSTS")
 [[ -n "${FEATURES:-}" ]] && EXTRA+=("-Dapksim.features=$FEATURES")
@@ -633,7 +647,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
       -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).
@@ -762,6 +776,9 @@ fi
 if [[ -n "$WARM_OK" && "${APKSIM_STANDBY:-}" != cold ]]; then
   exec "$CLIENT" launch "$ROOT/apksim" "$KEY" "$FLAGS" -- "${EXTRA[@]+"${EXTRA[@]}"}" "$APK" -- "${CLIENT_ARGS[@]}"
 fi
+# (The JVM below is the instance: what an app's restart handed this launch is its -Dapksim.restart now, and nothing it
+# starts, a standby or its own restart, takes it from the environment.)
+unset APKSIM_RESTART APKSIM_RELAUNCH
 # macOS's date has no milliseconds; there Timing takes this process's start time instead (exec keeps the PID), which
 # spares starting python3 just to read the clock.
 [[ "$OS" == Darwin ]] || export APKSIM_T0=${APKSIM_T0:-$(date +%s%3N)}
