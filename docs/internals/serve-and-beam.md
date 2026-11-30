@@ -110,6 +110,23 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
 
 ## Code notes
+- **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md
+  "An app's restart"): every instance is launched with `APKSIM_RELAUNCH=session`, so a restarting app prints
+  `[apksim] restart: ...; the session launches it again` and exits. `Session.readLog` notes the line (`restartAsked`;
+  the app can print it too, which gets it a relaunch and nothing else), and `exited` then calls `restart` instead of
+  `explainExit`, unless the session is ending, handing off, on a real device, or its app carries
+  `--no-relaunch-on-exit`. `restart`: the guard (a fourth within 60 s stops the session), `d {"restart": N}` to the
+  tab, owed replies answered with an error and `controlOut` cleared (so `send` queues into `early` until the new
+  control connection), the old sockets closed, a wait for the old JVM (a warm launch's is not the child that exited)
+  and a beamed one's caches moved, then `launch(instanceCommand(apk), "slot=NAME", false)`: the command is built again
+  from the session's options as they are now, and the launcher passes the slot on. `start` was split for this into
+  `instanceCommand` (the command line) and `launch` (process, log reader, control port, connections, watchers, the
+  frame reader, which now belongs to one instance and stream: `readFrames(Process, Socket)`). `port`, `exitHandled`,
+  `restartAsked` and `slotSeen` are per launch; `dataDir` stays the first launch's (the slot is pinned), `pid`,
+  `instancePid`, `adbPort` and `firstFrameMillis` are the running instance's. Lock order: `exitLock`, then the
+  session. Checked by `scripts/restart-check.py` (serve, and beam on a Mac) and in ci-smoke's serve leg. Not done: the
+  session does not replay what the tab set over the socket (inspector rules, logcat, sysfs), a handoff asked for
+  during a restart is dropped, and a detached beam session's window closes and opens again with the instance.
 - `serve/`: `apksim serve` itself (`Serve`, `Session`, `Catalog`, `Http`, `WebSocket`; `Beam`: `apksim beam`, the
   loopback agent that runs a browser session's app on the visitor's Mac, docs/beam.md, with the sites its owner
   allowed, the consent dialog (`/beam/hello`'s `asking` while it is up, issue 178) and the addresses it may download a

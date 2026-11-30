@@ -153,6 +153,31 @@ final class Storage {
   static Path dataDir(Path root, String pkg) throws IOException {
     String name = System.getProperty("apksim.dataSlots");
     if (name != null && !name.matches("[a-z][a-z0-9]{0,15}")) throw new IOException("bad --data-slots name: " + name);
+    // An app that restarted its process comes back in the slot it left (Restarts), and in no other: the instance that
+    // held it is ending (a session starts the next one as soon as the launcher's client has gone), so it is waited for.
+    String kept = Restarts.slot();
+    if (kept != null) {
+      boolean ours = name != null ? kept.startsWith(name + "-") : kept.equals("default") || kept.startsWith("instance-");
+      if (!ours) throw new IOException("the restarted app's data slot " + kept + " is not one of this launch's");
+      Path dir = root.resolve("data").resolve(pkg).resolve(kept);
+      Files.createDirectories(dir);
+      for (long until = System.nanoTime() + 10_000_000_000L; ; ) {
+        FileChannel lock = FileChannel.open(dir.resolve(".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        FileLock l = lock.tryLock();
+        if (l != null) {
+          held = l;
+          heldSlot = kept;
+          return dir;
+        }
+        lock.close();
+        if (System.nanoTime() > until) throw new IOException("the restarted app's data slot " + kept + " is still held");
+        try {
+          Thread.sleep(50);
+        } catch (InterruptedException e) {
+          throw new IOException("interrupted waiting for the data slot " + kept);
+        }
+      }
+    }
     for (int slot = 0; ; slot++) {
       String slotName = name != null ? name + "-" + slot : slot == 0 ? "default" : "instance-" + slot;
       Path dir = root.resolve("data").resolve(pkg).resolve(slotName);

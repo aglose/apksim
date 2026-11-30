@@ -156,6 +156,38 @@ static int launch(int argc, char **argv) {
       // instance, seeing the connection close, quits too.
       unsigned char x[5];
       if (read_full(fd, x, 5) == 0 && x[0] == 'X') return (x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4];
+      if (x[0] == 'R') {
+        // The app restarted its process (Restarts.java, issue 658): the same launch again, from this process, which
+        // the shell and the terminal still know as the launch. What the new instance keeps of the old one (its data
+        // slot, control port, window position) travels in APKSIM_RESTART, which the launcher passes on.
+        uint32_t plen = ((uint32_t) x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4];
+        char payload[4097];
+        if (plen > 4096 || read_full(fd, payload, plen) != 0) return 134;
+        payload[plen] = 0;
+        // Until the old instance has gone (its end closes the connection): it holds the data slot and the port. At
+        // most 10 s; the new instance then waits for the slot itself.
+        struct pollfd pf = {fd, POLLIN, 0};
+        long long until = now_ms() + 10000;
+        char b;
+        while (now_ms() < until) {
+          if (poll(&pf, 1, 200) <= 0) continue;
+          ssize_t r = read(fd, &b, 1);
+          if (r == 0 || (r < 0 && errno != EINTR)) break;
+        }
+        close(fd);
+        setenv("APKSIM_RESTART", payload, 1);
+        char now[32];
+        snprintf(now, sizeof now, "%lld", now_ms());
+        setenv("APKSIM_T0", now, 1);
+        char **again = calloc((size_t) argc + 2, sizeof(char *));
+        int n = 0;
+        again[n++] = (char *) launcher;
+        for (int i = sep + 1; i < argc; i++) again[n++] = argv[i];
+        again[n] = NULL;
+        execv(launcher, again);
+        perror("apksim-client: exec launcher");
+        return 127;
+      }
       return 134;  // the instance died without an exit code (crashed)
     }
     free(body);

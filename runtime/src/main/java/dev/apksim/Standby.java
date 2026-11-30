@@ -199,6 +199,50 @@ final class Standby {
     }
   }
 
+  /**
+   * The app restarted its process (Restarts): this instance ends and the launch runs again, as a new process. From a
+   * standby, the launcher's client is told and runs the launcher again once this process has gone; a cold launch is
+   * the process its shell waits for, so it becomes the new JVM itself (the same command line, with {@code state} as
+   * {@code -Dapksim.restart}). Returns only when that failed, with why.
+   */
+  static String relaunch(String state) {
+    try {
+      dev.apksim.net.Net.flush();
+    } catch (Throwable ignored) {
+      // A fetch file in progress loses its end.
+    }
+    try {
+      System.err.flush();
+      System.out.flush();
+      System.load(HostOs.runtimeLib("libstandby").toString());
+      if (adopted) {
+        spawnNext();
+        exiting = true;
+        if (!nativeSendRestart(state.getBytes(StandardCharsets.UTF_8))) {
+          exiting = false;
+          return "the launcher's client did not take it";
+        }
+        Runtime.getRuntime().halt(0);
+      }
+      String[] main = Main.launchArgs;
+      if (main == null) return "the launch's arguments are not known";
+      List<String> cmd = new ArrayList<>();
+      cmd.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+      for (String a : java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+        if (!a.startsWith("-Dapksim.restart=")) cmd.add(a);
+      }
+      cmd.add("-Dapksim.restart=" + state);
+      cmd.add("-cp");
+      cmd.add(System.getProperty("java.class.path"));
+      cmd.add(Main.class.getName());
+      cmd.addAll(List.of(main));
+      int errno = nativeExec(cmd.toArray(new String[0]));
+      return "exec " + cmd.get(0) + ": errno " + errno;
+    } catch (Throwable t) {
+      return t.toString();
+    }
+  }
+
   /** Ends the process, passing the exit code to the launcher's client when this instance came from a standby. */
   static void halt(int code) {
     long t0 = System.nanoTime();
@@ -314,4 +358,8 @@ final class Standby {
   private static native void nativeSendExit(int code);
 
   private static native boolean nativeChdir(String dir);
+
+  private static native boolean nativeSendRestart(byte[] state);
+
+  private static native int nativeExec(String[] argv);
 }

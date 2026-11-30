@@ -621,8 +621,8 @@ crashed crash-attach.log 'thrown in attachBaseContext' \
 # and nothing in the log). The test app's ExitActivity: finishAffinity() on the only activity names the call and
 # exits 0; finish() then a start 200 ms later from a posted message lands, as a device's process lingers (that
 # ExitActivity calls System.exit(3)); Runtime.halt(4); Process.killProcess(myPid()) ends the process (137).
-exit_run() {  # exit_run KIND STATUS LINE
-  crash_run "exit-$1.log" --activity .ExitActivity --jvm "-Ddev.apksim.testapp.exit_kind=$1"
+exit_run() {  # exit_run KIND STATUS LINE [APKSIM_ARGS...]
+  crash_run "exit-$1.log" --activity .ExitActivity --jvm "-Ddev.apksim.testapp.exit_kind=$1" "${@:4}"
   echo "ExitActivity $1: exit $code"
   [[ "$code" == "$2" ]] && grep -qF "[apksim] exit $2: $3" "$OUT/exit-$1.log" \
     || { echo "ExitActivity $1 did not exit $2 saying '$3'" >&2; tail -40 "$OUT/exit-$1.log" >&2; exit 1; }
@@ -631,13 +631,22 @@ exit_run affinity 0 'the last activity, dev.apksim.composeapp.ExitActivity, fini
 exit_run handoff 3 'the app called System.exit(3) on thread'
 exit_run halt 4 'the app called Runtime.halt(4) on thread'
 exit_run kill 137 'the app called Process.killProcess(myPid()) on thread'
-# An app restarting its own process (issue 658): a start of its launcher activity just before the exit is named.
-exit_run restart 0 'the app called Runtime.exit(0) on thread'
+# An app restarting its own process (issue 658, docs/restart.md): a start of its launcher activity just before the
+# exit is named. With --no-relaunch-on-exit the exit stands, as it did before apksim launched such an app again.
+exit_run restart 0 'the app called Runtime.exit(0) on thread' --no-relaunch-on-exit
 grep -qF '[apksim] restart: the app started .MainActivity (NEW_TASK|CLEAR_TASK) ' "$OUT/exit-restart.log" \
+  && grep -qF 'not launched again (--no-relaunch-on-exit)' "$OUT/exit-restart.log" \
   || { echo "ExitActivity restart: no restart line" >&2; tail -40 "$OUT/exit-restart.log" >&2; exit 1; }
-exit_run restart-kill 137 'the app called Process.killProcess(myPid()) on thread'
+exit_run restart-kill 137 'the app called Process.killProcess(myPid()) on thread' --no-relaunch-on-exit
 grep -qF 'ms before Process.killProcess(myPid()), restarting its process' "$OUT/exit-restart-kill.log" \
   || { echo "ExitActivity restart-kill: no restart line" >&2; tail -40 "$OUT/exit-restart-kill.log" >&2; exit 1; }
+# By default it is launched again, as a new process (here the JVM replaces itself: the same container). The test app's
+# restart-once writes a file, restarts, and the launch after it, at the launcher activity whatever --activity said,
+# finds the file (--fresh did not empty the slot again) and exits 7.
+exit_run restart-once 7 'the app called System.exit(7) on thread' --fresh
+grep -qF 'ms before Runtime.exit(0), restarting its process; launching it again' "$OUT/exit-restart-once.log" \
+  && [[ "$(grep -c '^\[apksim\] exit ' "$OUT/exit-restart-once.log")" == 1 ]] \
+  || { echo "ExitActivity restart-once: the app was not launched again" >&2; tail -40 "$OUT/exit-restart-once.log" >&2; exit 1; }
 # Neither a kill with no start nor a start that landed before the exit (handoff) is a restart.
 for k in kill handoff; do
   grep -qF '[apksim] restart:' "$OUT/exit-$k.log" && { echo "ExitActivity $k: a restart line for no restart" >&2; exit 1; }
@@ -727,6 +736,8 @@ trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/
 for _ in $(seq 1 60); do curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.token")" "http://127.0.0.1:$SERVE_PORT/api/health" >/dev/null && break; sleep 1; done
 python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --max-upload-mb 64 \
   --allow-origin https://dash.example --device-size hd720=1280x720@1.5 --h264 required --rejoin | tee "$OUT/serve-check.log"
+# An app that restarts its own process comes back for the same tab (docs/restart.md).
+python3 "$ROOT/scripts/restart-check.py" --serve-url "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" | tee "$OUT/restart-check.log"
 # Issue 336: a web link the app opens (a browser sign-in) reaches the tab, and its final address comes back as `open URL`.
 python3 "$ROOT/scripts/serve-link-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" | tee "$OUT/serve-link-check.log"
 # Issue 397: a tab's `shell` message: am start, am broadcast and settings in its own session, everything else refused.

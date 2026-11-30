@@ -162,6 +162,11 @@ the Mac with the test app), instead of a new session.
   {"skin","device"}`, `f KEY` and `k on|off` on the agent, `d {"kept"}`, `d {"viewers"}`, `d {"adb"}`, `c h264|jpeg`:
   the session's codec, whatever the new socket asked), then frames from a keyframe (H.264) or the last JPEG picture
   again (a still screen sends nothing new). The frame window and the pace start over. The rejoined tab may hold again.
+- **An app that restarts its own process** (a start of its launcher activity, then `System.exit` or `killProcess`:
+  docs/restart.md) is launched again for the same session: the tab gets `d {"restart": N}`, then `p first frame after
+  N ms` and frames again on the same socket; viewers stay connected. What the tab set over the socket that no launch
+  option carries (inspector rules, `logcat on`) is its to send again. A fourth restart within a minute, or a launch
+  that fails, ends the session with that reason.
 - No rejoin in time: the session ends exactly as a plain close would (a kept session packed, a beam session saved,
   the slot emptied). A close without an armed hold ends it at once, as before.
 - Whether a server or agent holds sessions, and for how long: `"rejoinS": N` in `/api/status`, `/beam/hello` and
@@ -416,7 +421,8 @@ inline, at most 64 KB a file and 72 KB in all, `..` refused), `--broadcast` (`AC
 `--status-bar`, `--nav-bar`, `--max-fps`, `--video`, `--audio`, `--biometrics`, `--camera` (`off` or `fake`, not
 `fake=IMAGE`: no host files), `--network-profile`, `--device`, `--skin` (a stored skin's name, never a path; an unknown
 one is refused naming the known ones: see "Skins"), and the flags
-`--soft-keyboard` and `--move-shared-data` (macOS: load a 4 KB-aligned native library whose data shares a page with its
+`--soft-keyboard`, `--no-relaunch-on-exit` (an app that restarts its own process ends the session instead of being
+launched again for the same tab, which is the default: docs/restart.md) and `--move-shared-data` (macOS: load a 4 KB-aligned native library whose data shares a page with its
 code, experimental; it only changes how the app's own libraries are mapped, and does nothing on Linux).
 `serve --move-shared-data` gives it to every app, since apps rarely control how their third-party libraries are aligned. A
 session that ends because the loader refused such a library says so in the tab, and names these two places to set it (the

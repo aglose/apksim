@@ -60,6 +60,7 @@ option	value	cli	serve	beam	mcp	note
 --network-trust	value	yes	yes	yes	no: needs an address allow-list the MCP server has none of	
 --network-unmatched	value	yes	no: only with --network replay	no: only with --network replay	no: only with --network replay	
 --no-autofill	flag	yes	server-only	server-only	server-only	
+--no-relaunch-on-exit	flag	yes	yes	yes	yes	the session ends when the app restarts its process
 --no-network	flag	yes	server-only	server-only	no: undecided	
 --no-network-inspect	flag	yes	no: the beam agent's own	server-only	no: the serve and beam servers' own	
 --no-sandbox	flag	yes	no: loosens the sandbox	no: loosens the sandbox	no: loosens the sandbox	

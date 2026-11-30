@@ -12,6 +12,9 @@ public final class Main {
 
   private Main() {}
 
+  /** What this launch was started with (the APK), for the launch a restarting app comes back in (Standby.relaunch). */
+  static volatile String[] launchArgs;
+
   public static void main(String[] args) throws Exception {
     if (Standby.requested()) {
       args = Standby.await();
@@ -23,6 +26,7 @@ public final class Main {
     if (Boolean.getBoolean("apksim.profile")) Sampler.start();
     java.util.Map<String, String> downloadHeaders = takeDownloadHeaders();
     boolean downloadNetrc = Boolean.parseBoolean(System.clearProperty("apksim.downloadNetrc"));
+    launchArgs = args;
     String targetArg = args[0];
     boolean isUrl = ApkDownloader.isUrl(targetArg);
     java.util.concurrent.CompletableFuture<ApkDownloader.Result> downloadFuture = null;
@@ -32,7 +36,8 @@ public final class Main {
         Standby.halt(2);
         return;
       }
-      boolean freshDl = Boolean.getBoolean("apksim.freshDownload") || Boolean.getBoolean("apksim.fresh");
+      // (Not again for an app's restart of its process: the build it runs is the one it restarted in.)
+      boolean freshDl = !Restarts.restarted() && (Boolean.getBoolean("apksim.freshDownload") || Boolean.getBoolean("apksim.fresh"));
       downloadFuture = ApkDownloader.downloadToCacheAsync(targetArg, Path.of(System.getProperty("apksim.cacheRoot")),
           freshDl, downloadHeaders, downloadNetrc);
     }
@@ -74,7 +79,18 @@ public final class Main {
     if (control != null) {
       String tokenFile = System.getProperty("apksim.controlTokenFile");
       try {
-        Control.start(control.equals("auto") ? 0 : Integer.parseInt(control), tokenFile);
+        // An app that restarted its process keeps its port's number, a picked one too (issue 658): tools holding it
+        // connect again. Taken by something else meanwhile, any port, announced as always.
+        int kept = control.equals("auto") ? Restarts.controlPort() : 0;
+        if (kept > 0) {
+          try {
+            Control.start(kept, tokenFile);
+            System.err.println("[apksim] control port " + kept);
+          } catch (java.net.BindException e) {
+            kept = 0;
+          }
+        }
+        if (kept == 0) Control.start(control.equals("auto") ? 0 : Integer.parseInt(control), tokenFile);
       } catch (java.io.IOException e) {
         if (tokenFile == null) throw e;
         // No channel without its token. In a warm launch the standby's sandbox may be what keeps the file unread

@@ -128,7 +128,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   reaches a warm launch's client (the standby's shutdown hook sent 0 for every exit, and a halt sent nothing: 134).
   `Process.killProcess(myPid())` and `sendSignal(myPid, SIGNAL_KILL)` end a running instance with 137, as a device
   kills the process (Robolectric only recorded the pid and the app ran on; test runs keep that). The test app's
-  `apksim://exit?kind=finish|affinity|handoff|exit|halt|kill|restart|restart-kill` does each (`ci-smoke.sh`). An exit or kill within 1 s of a start of one of the app's activities that has not landed yet (no resume since) is the app restarting its process (`Restarts`, issue 658: ProcessPhoenix and the like): `[apksim] restart: the app started .Act (NEW_TASK|CLEAR_TASK) N ms before CALL` comes before the exit line. Not relaunched yet; running instances only. `-Dapksim.traceExit=true`
+  `apksim://exit?kind=finish|affinity|handoff|exit|halt|kill|restart|restart-kill` does each (`ci-smoke.sh`). An exit or kill within 1 s of a start of one of the app's activities that has not landed yet (no resume since) is the app restarting its process (`Restarts`, issue 658: ProcessPhoenix and the like): `[apksim] restart: the app started .Act (NEW_TASK|CLEAR_TASK) N ms before CALL, restarting its process; ...` comes first, and the app is launched again as a new process (docs/restart.md; "An app's restart" below). Running instances only. `-Dapksim.traceExit=true`
   still prints every thread's stack at a JVM shutdown.
 - Screenshot tests (docs/snapshots.md): `Snapshot` (`--snapshot`: CPU-only drawing, carets drawn and not
   blinking, the top window focused), `SimClock` (`clock`, `--clock`), `ImageDiff` (`diff`), and in `Host` the
@@ -150,6 +150,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `--realtime-clock`, where frames come at vsyncs. Robolectric's shadow makes it 1, so an endless View animation
   stopped after two cycles. Default test runs keep that cap: their unpaused Choreographer would never let the looper
   go idle. `-Dapksim.repeatForever=false` keeps the cap everywhere (docs/conformance.md, cause 4).
+- **An app's restart** (`Restarts`, issue 658, docs/restart.md): `Restarts.started` (every `execStartActivity` of one
+  of the app's activities) and `resumed` keep the last start that has not landed; `Exits.appExit`/`killed` call
+  `Restarts.exiting(CALL)` before the exit line. Within 1 s of such a start it prints the restart line and, by
+  `-Dapksim.relaunch`: nothing more for `off` (`--no-relaunch-on-exit`) and `session` (serve and beam set
+  `APKSIM_RELAUNCH=session`; `Session.restart` launches the next instance, serve-and-beam.md), else `Standby.relaunch`:
+  an adopted standby sends the client `R` + the state and halts (launch.md "Warm launches"), a cold JVM `execv`s the same
+  `java` with its own input arguments (RuntimeMXBean), class path and `Main.launchArgs`, plus `-Dapksim.restart=STATE`
+  (`nativeExec` in standby.c sets FD_CLOEXEC on every descriptor from 3 up, clears the signal mask and sets APKSIM_T0,
+  so Timing counts from the restart). No shutdown hooks run on either path: what they would save is flushed first
+  (`SlotDevice`, `ClassCache`, `Net`). STATE is `slot=NAME;control=PORT;at=X:Y;times=T1:T2` (the launcher passes
+  `APKSIM_RESTART` on only if it is made of `[a-z0-9=;:.-]`): `Storage.dataDir` takes exactly that slot (waiting up to
+  10 s for its lock, and refusing one outside the launch's `--data-slots` name), `Host` skips `--fresh`, `SlotDevice`
+  the `--sdcard-file` and `--setting` seeds, `LaunchBroadcasts` its broadcasts, `AppInfo` `--activity`, `Main` binds the
+  kept control port for `--control auto` (any port if it was taken meanwhile) and `SimWindow` opens at the old content
+  origin (`nativeOrigin`/`nativeSetOpenOrigin`; the screen may still move it to fit). More than `Restarts.MAX` (3)
+  restarts within 60 s, `apksim replay`, `--network record` and first-frame launches are not launched again. Checked:
+  `scripts/restart-check.py` (cold and warm on the Mac: same port, PID kept cold and new warm, slot and a file kept
+  under `--fresh`, the guard, the opt-out; a windowed launch by hand: `at=512:65` carried over two restarts) and
+  ci-smoke's `restart-once`. Not done: the started intent is only named (the launcher intent is what starts); control
+  state set after the launch is not replayed; the flight recorder starts empty; an `--adb auto` port changes; crawl.py
+  and fleet.py treat the relaunched app as the same instance without knowing it restarted.
 
 ## Rules
 - Robolectric's looper clock has **1 ms resolution and drops fractions**. Always advance by whole ms (see

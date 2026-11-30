@@ -28,10 +28,14 @@ import androidx.compose.ui.unit.dp
  * - `restart`: starts the launcher activity with Intent.makeRestartActivityTask, then Runtime.exit(0), as ProcessPhoenix
  *   and other restart helpers do (issue 658): apksim adds `[apksim] restart: ...` before the exit line.
  * - `restart-kill`: the same start, then Process.killProcess(myPid()).
+ * - `restart-once`: as `restart`, after writing a marker file; the process apksim launches again finds it in
+ *   MainActivity ([backFromRestart]), says so and exits 7: a check with no control channel (ci-smoke.sh) sees the
+ *   app come back in a new process with the data it wrote.
  */
 class ExitActivity : androidx.activity.ComponentActivity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
+    STARTS++
     // `--activity .ExitActivity --jvm -Ddev.apksim.testapp.exit_kind=KIND` for a launch of its own (ci-smoke.sh).
     val kind = intent.data?.getQueryParameter("kind") ?: System.getProperty("dev.apksim.testapp.exit_kind") ?: "finish"
     val handler = Handler(Looper.getMainLooper())
@@ -52,10 +56,11 @@ class ExitActivity : androidx.activity.ComponentActivity() {
         "exit" -> System.exit(3)
         "halt" -> Runtime.getRuntime().halt(4)
         "kill" -> android.os.Process.killProcess(android.os.Process.myPid())
-        "restart", "restart-kill" -> {
+        "restart", "restart-kill", "restart-once" -> {
+          if (kind == "restart-once") java.io.File(filesDir, MARKER).writeText("pid " + android.os.Process.myPid() + " starts " + STARTS)
           val launch = packageManager.getLaunchIntentForPackage(packageName)!!
           startActivity(Intent.makeRestartActivityTask(launch.component))
-          if (kind == "restart") Runtime.getRuntime().exit(0)
+          if (kind != "restart-kill") Runtime.getRuntime().exit(0)
           else android.os.Process.killProcess(android.os.Process.myPid())
         }
         else -> Log.e(TAG, "exit: unknown kind $kind")
@@ -73,7 +78,22 @@ class ExitActivity : androidx.activity.ComponentActivity() {
     }
   }
 
-  private companion object {
-    const val TAG = "ExitActivity"
+  companion object {
+    private const val TAG = "ExitActivity"
+    private const val MARKER = "restart-once"
+
+    /** Activities this process has created: 1 in a process that has only just started. */
+    @JvmStatic var STARTS = 0
+
+    /** From MainActivity.onCreate: the launch after `restart-once` says what it found and exits 7. */
+    fun backFromRestart(activity: android.app.Activity) {
+      STARTS++
+      if (System.getProperty("dev.apksim.testapp.exit_kind") != "restart-once") return
+      val marker = java.io.File(activity.filesDir, MARKER)
+      if (!marker.exists()) return
+      Log.i(TAG, "restart-once: back in a new process (starts $STARTS), the marker says: " + marker.readText())
+      marker.delete()
+      System.exit(7)
+    }
   }
 }

@@ -162,7 +162,8 @@ final class AppInfo {
     }
     // A test run needs none: a library's test APK (KMP androidDeviceTest, a library's androidTest) is its own app.
     boolean testRun = System.getProperty("apksim.instrument") != null;
-    String asked = System.getProperty("apksim.activity", "");
+    // An app that restarted its process comes back at its launcher activity, as its restart helper starts it (issue 658).
+    String asked = Restarts.restarted() ? "" : System.getProperty("apksim.activity", "");
     ActivityEntry start = launcher;
     if (!asked.isEmpty()) {
       if (testRun) throw new LaunchError("--activity is for running the app: a test run starts what its tests start");
