@@ -19,6 +19,9 @@ full guide.
 - **Sessions:** a session ends when its tab closes or after 10 minutes idle, and its app data is erased. If the
     server keeps sessions (`--keep-max N`) and the session named a key (`keep=KEY`), the next session with that key
     starts signed in where the last one left off.
+- **App restarts:** an app that restarts its own process (a developer screen switching a flag or backend, say) is
+    launched again for the same tab, in the same data slot. The app option `--no-relaunch-on-exit` ends the session
+    instead ([App restarts](restart.md)).
 
 ## For a page that drives the stream itself
 
