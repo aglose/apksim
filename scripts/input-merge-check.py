@@ -66,13 +66,15 @@ def main():
     seen = top
     deadline = time.monotonic() + 0.3
     while seen == top and time.monotonic() < deadline:
-        seen = first_item()
+        read = first_item()
+        if read[0] > 0:  # a read that found no row says nothing about the list
+            seen = read
     settled = ctl("settle 10000")
     check(settled.startswith("settled"), f"the screen settles after the burst ({settled})")
     n = merged() - before
     check(10 <= n <= 199, f"queued moves merged ({n} of 200)")
     now = first_item()
-    check(seen != top or now != top, "the list moved, so the moves and the up arrived "
+    check(top[0] > 0 and now[0] > 0 and (seen != top or now != top), "the list moved, so the moves and the up arrived "
           f"(Item {top[0]} at y {-top[1]} -> Item {seen[0]} at y {-seen[1]} -> Item {now[0]} at y {-now[1]})")
 
     before = merged()
