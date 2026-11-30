@@ -112,9 +112,10 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md
   "An app's restart"): every instance is launched with `APKSIM_RELAUNCH=session`, so a restarting app prints
-  `[apksim] restart: ...; the session launches it again` and exits. `Session.readLog` notes the line (`restartAsked`;
-  the app can print it too, which gets it a relaunch and nothing else), and `exited` then calls `restart` instead of
-  `explainExit`, unless the session is ending, handing off, on a real device, or its app carries
+  `[apksim] restart: ...; the session launches it again` and exits. `Session.readLog` notes the line and when (`restartAsked`;
+  the app can print it too: it counts only for an exit within 3 s of it, so an app that printed it earlier cannot turn
+  its window's close or a crash into a relaunch), and `exited` then calls `restart` (one at a time, `restartLock`,
+  held to the end of its launch) instead of `explainExit`, unless the session is ending, handing off, on a real device, or its app carries
   `--no-relaunch-on-exit`. `restart`: the guard (a fourth within 60 s stops the session), `d {"restart": N}` to the
   tab, owed replies answered with an error and `controlOut` cleared (so `send` queues into `early` until the new
   control connection), the old sockets closed, a wait for the old JVM (a warm launch's is not the child that exited)
@@ -126,7 +127,9 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
   `instancePid`, `adbPort` and `firstFrameMillis` are the running instance's. Lock order: `exitLock`, then the
   session. Checked by `scripts/restart-check.py` (serve, and beam on a Mac) and in ci-smoke's serve leg. Not done: the
   session does not replay what the tab set over the socket (inspector rules, logcat, sysfs), a handoff asked for
-  during a restart is dropped, and a detached beam session's window closes and opens again with the instance.
+  during a restart is refused (`h {"error"}`). A detached beam session (issue 334) gets `window front` again for the
+  new instance, and with its tab gone the stream and watchers are closed again as `tabLeftDetached` does (read from
+  the code, not run: no check drives a detached session's restart).
 - `serve/`: `apksim serve` itself (`Serve`, `Session`, `Catalog`, `Http`, `WebSocket`; `Beam`: `apksim beam`, the
   loopback agent that runs a browser session's app on the visitor's Mac, docs/beam.md, with the sites its owner
   allowed, the consent dialog (`/beam/hello`'s `asking` while it is up, issue 178) and the addresses it may download a

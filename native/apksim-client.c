@@ -155,7 +155,8 @@ static int launch(int argc, char **argv) {
       // The launch is the standby's now. Wait for its exit code; Ctrl-C or a kill ends this process, and the
       // instance, seeing the connection close, quits too.
       unsigned char x[5];
-      if (read_full(fd, x, 5) == 0 && x[0] == 'X') return (x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4];
+      if (read_full(fd, x, 5) != 0) return 134;  // the instance died without an exit code (crashed)
+      if (x[0] == 'X') return (x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4];
       if (x[0] == 'R') {
         // The app restarted its process (Restarts.java, issue 658): the same launch again, from this process, which
         // the shell and the terminal still know as the launch. What the new instance keeps of the old one (its data
@@ -188,7 +189,7 @@ static int launch(int argc, char **argv) {
         perror("apksim-client: exec launcher");
         return 127;
       }
-      return 134;  // the instance died without an exit code (crashed)
+      return 134;
     }
     free(body);
     close(fd);

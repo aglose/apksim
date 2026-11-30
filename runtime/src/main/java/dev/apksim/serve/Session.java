@@ -1378,8 +1378,12 @@ final class Session {
         if (p != process) return;  // an instance before an app's restart: its exit was that restart
       }
       exitHandled = true;
+      long exitNanos = System.nanoTime();
       joinLog();
-      if (!restartAsked || ended || handingOff || deviceSerial() != null || app.launch().contains("--no-relaunch-on-exit")) {
+      // The line counts only for the exit it announces: an app that printed it earlier and ended some other way
+      // (its window closed, a crash, an exit of its own) is explained as any other.
+      boolean restarting = restartAsked && exitNanos - restartAskedNanos < RESTART_EXIT_NANOS;
+      if (!restarting || ended || handingOff || deviceSerial() != null || app.launch().contains("--no-relaunch-on-exit")) {
         explainExit(p);
         return;
       }
@@ -1391,12 +1395,17 @@ final class Session {
   private static final String RESTART_MARK = "; the session launches it again";
   /** The running instance said its app is restarting its process. Its output's to say: all it gets is a new launch. */
   private volatile boolean restartAsked;
+  private volatile long restartAskedNanos;
+  /** How long after its restart line an instance's exit is still that restart (it exits at once; the log is read live). */
+  private static final long RESTART_EXIT_NANOS = 3_000_000_000L;
+  /** One restart at a time, to its end: the next instance's own restart waits for this launch's connections. */
+  private final Object restartLock = new Object();
   /** The running instance's data slot line has been read (the first counts; later ones may be the app's own). */
   private volatile boolean slotSeen;
   /** When the running instance was launched: the session's start, or its app's last restart. */
   private volatile long launchedAt = started;
   private volatile Thread frameReader;
-  /** When the app's last restarts were. Guarded by exitLock's caller (one exit is handled at a time). */
+  /** When the app's last restarts were. Guarded by restartLock. */
   private final ArrayDeque<Long> restarts = new ArrayDeque<>();
   private volatile int restartCount;
 
@@ -1409,6 +1418,13 @@ final class Session {
    * restarts within a minute, or a launch that fails, end the session saying so.
    */
   private void restart(Process old) {
+    synchronized (restartLock) {
+      restartLocked(old);
+    }
+  }
+
+  private void restartLocked(Process old) {
+    if (ended) return;
     long now = System.currentTimeMillis();
     while (!restarts.isEmpty() && now - restarts.peek() > 60_000) restarts.poll();
     if (restarts.size() >= 3) {
@@ -1468,6 +1484,14 @@ final class Session {
       String name = slot == null ? null : slot.getFileName().toString();
       String keeps = name != null && name.matches("[a-z][a-z0-9]{0,15}-[0-9]{1,6}") ? "slot=" + name : null;
       launch(instanceCommand(launchApk), keeps, false);
+      if (detached) {
+        // Issue 334: apksim's window owns the session, and the new instance's starts hidden. Shown again; and with
+        // the tab gone, no stream or watcher is kept for it (tabLeftDetached), so the window's close button closes it.
+        send("window front", r -> {});
+        if (tabGone) {
+          for (Socket s : new Socket[] {stream, netwatch, fwdwatch, relaywatch, audiowatch}) closeQuietly(s);
+        }
+      }
     } catch (Exception e) {
       if (ended) return;  // the tab left, or the session was stopped, while the app came back
       logLine("[serve] " + e);
@@ -1480,7 +1504,9 @@ final class Session {
         // The new instance died before its control port: its own exit says how.
         if (dead != null && dead != old && dead.waitFor(3, TimeUnit.SECONDS)) {
           exited(dead);
-          if (ended) return;
+          synchronized (this) {
+            if (ended || process != dead) return;  // explained, or it was a restart of its own and is running again
+          }
         }
       } catch (InterruptedException ie) {
         Thread.currentThread().interrupt();
@@ -1529,7 +1555,12 @@ final class Session {
       return;
     }
     synchronized (exitLock) {
-      if (exitHandled) return;
+      if (exitHandled) {
+        // The instance has just exited (a crash being explained, or the app restarting its process): nothing to pack.
+        handingOff = false;
+        ws.sendText("h {\"error\":\"the app is not running\"}");
+        return;
+      }
       exitHandled = true;  // its quit below is not an exit to report: this ends the session itself
     }
     try {
@@ -1844,7 +1875,10 @@ final class Session {
           pid = Long.parseLong(m.group(2));
         }
         // An app restarting its own process (dev.apksim.Restarts): the instance exits, and exited() starts the next.
-        if (line.startsWith("[apksim] restart: ") && line.endsWith(RESTART_MARK)) restartAsked = true;
+        if (line.startsWith("[apksim] restart: ") && line.endsWith(RESTART_MARK)) {
+          restartAsked = true;
+          restartAskedNanos = System.nanoTime();
+        }
         m = PERMISSION.matcher(line);
         if (m.find()) {
           String perms = m.group(1);
