@@ -15,7 +15,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   out 7 ms apart, and scripted input that queued up meanwhile is batched as a device's input dispatcher does
   (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest, consecutive `wheel`s at one point
   as their sum, nothing else is merged or reordered (`stats` inputMerged counts them; `scripts/input-merge-check.py`).
-  A burst sent with no time between its moves is therefore a down, one move and an up: pace moves for a real drag. When nothing is wanted (no frame, no input for 100 ms, no command or `settle`), it sleeps in
+  A burst sent with no time between its moves is therefore a down, a few moves (1-10 of 200 measured, whichever were queued at each dispatch) and an up, and its fling follows from those few, backwards when they bunch at the end: pace moves for a real drag. When nothing is wanted (no frame, no input for 100 ms, no command or `settle`), it sleeps in
   Robolectric's `ShadowPausedLooper.poll` until the next main-queue message is due, at most 40 ms: a post to the main
   queue ends it, as do `Control.submit` and window input (`apksim-input-wait` thread); `-Dapksim.idleSleep=false`
   keeps the old 2 ms poll. `Host.Memory`: once the screen has been still for 2 s and the footprint has grown by
