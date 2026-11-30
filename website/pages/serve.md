@@ -125,6 +125,8 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 | `--allow-origin ORIGIN` | none | Allow embedding in an `<iframe>` on `ORIGIN` (repeatable) |
 | `--trust-proxy`, `--public-origin`, `--base-path` | — | Configure when running behind nginx, Caddy, or an OAuth proxy |
 
+An app that restarts its own process (a developer screen switching a flag or backend, say) is launched again for the same tab, in the same data slot; the app option `--no-relaunch-on-exit` ends the session instead ([App restarts](restart.md)).
+
 ## Security defaults
 
 Every session runs inside its own isolated `--fresh` data slot (`serve-N`), never touches your local `default` app data or saved autofill credentials (`--no-autofill`), and deletes its slot when the tab closes. Sensitive capabilities — flight recordings (`--allow-rec`), logcat (`--allow-logcat`), network inspection (`--inspect-network`), view-only sharing (`--allow-share`), and host remapping (`--network-host-allow`) — are all **off by default**.

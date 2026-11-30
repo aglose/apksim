@@ -67,6 +67,7 @@ Options are grouped by what they set. A long explanation sits under its table.
 | Option | Effect |
 |---|---|
 | `--activity PKG/.Act\|.Act\|CLASS` | Start this activity instead of the manifest's first launcher one, as `am start -n` would |
+| `--no-relaunch-on-exit` | An app that restarts its own process ends the instance instead of being launched again ([App restarts](restart.md)) |
 
 **`--activity`** takes an activity that is exported or not, named by package and class, as `.Act`, by its full
 class name, or by a simple name when only one activity has it. It is for a home app whose debug manifest lists a
