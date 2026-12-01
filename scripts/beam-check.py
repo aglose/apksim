@@ -63,18 +63,21 @@ WRITE = (130, 824)
 
 
 def write_point(nodes_line):
-    """Where the slot screen's "Write" button is now, from a `nodes` answer of its instance: the centre of its text."""
-    m = re.search(r'\[(\d+),(\d+),(\d+),(\d+)\] text="Write"', nodes_line or "")
+    """Where the slot screen's "Write" button is now, from a `nodes` answer of its instance: the centre of the record
+    with that text (the text's own node, or a clickable one that carries it), and whether it was found there."""
+    m = re.search(r'\[(\d+),(\d+),(\d+),(\d+)\] [^;]*text="Write"', nodes_line or "")
     if not m:
-        return WRITE
+        return WRITE[0], WRITE[1], False
     left, top, right, bottom = map(int, m.groups())
-    return ((left + right) // 2, (top + bottom) // 2)
+    return (left + right) // 2, (top + bottom) // 2, True
 
 
 def tap_write(sess, nodes_line):
-    """Taps "Write" as the tab would (touch down and up through the session's socket); the frames that followed."""
-    x, y = write_point(nodes_line)
-    return sess.after([f"touch down {x} {y}", f"touch up {x} {y}"], 2)
+    """Taps "Write" as the tab would (touch down and up through the session's socket): the frames that followed, and
+    where it tapped, for the check's line (a tap at the fixed point says so: the screen could not be read)."""
+    x, y, found = write_point(nodes_line)
+    after = sess.after([f"touch down {x} {y}", f"touch up {x} {y}"], 2)
+    return after, f"at {x},{y}" + ("" if found else ", the fixed point: the screen's nodes had no Write")
 
 
 def empty(folder):
@@ -846,13 +849,16 @@ def data_checks(apksim, apk, sha, size):
         f = os.path.join(st, "tmp", str(pid), "control.port")
         if not os.path.exists(f):
             return ""
-        c = socket.create_connection(("127.0.0.1", int(open(f).read().strip())), timeout=30)
-        io = c.makefile("rw")
-        io.write("nodes\n")
-        io.flush()
-        out = io.readline()
-        c.close()
-        return out
+        try:
+            c = socket.create_connection(("127.0.0.1", int(open(f).read().strip())), timeout=30)
+            io = c.makefile("rw")
+            io.write("nodes\n")
+            io.flush()
+            out = io.readline()
+            c.close()
+            return out
+        except (OSError, ValueError):
+            return ""  # the instance going, or its port file half written: read as nothing, as a missing file
     try:
         procs.append(subprocess.Popen([apksim, "serve", "--port", str(sp), "--allow-beam", "--beam-port", str(gp), "--apps", apk],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env))
@@ -864,8 +870,8 @@ def data_checks(apksim, apk, sha, size):
         check(len(srv.frames) > 0, "data: a session on the server, on the slot screen")
         srv.pump(3, until=lambda: srv.stats.get("pid", 0) > 0)
         srv.pump(2)
-        after = tap_write(srv, nodes(state, srv.stats.get("pid", 0)))
-        check(len(after) > 0, "data: Write on the server's slot screen")
+        after, where = tap_write(srv, nodes(state, srv.stats.get("pid", 0)))
+        check(len(after) > 0, f"data: Write on the server's slot screen ({where})")
         srv.pump(1.5)
         srv.ws.send("handoff")
         try:
@@ -2071,8 +2077,8 @@ def main():
         check("k on" in s5.texts, "keep: the tab's keep on is answered")
         s5.pump(2)
         s5.pump(3, until=lambda: s5.stats.get("pid", 0) > 0)
-        after = tap_write(s5, slot_nodes(s5.stats.get("pid", 0)))
-        check(len(after) > 0, "keep: Write on the slot screen changes it")
+        after, where = tap_write(s5, slot_nodes(s5.stats.get("pid", 0)))
+        check(len(after) > 0, f"keep: Write on the slot screen changes it ({where})")
         s5.ws.send("appearance dark")  # a setting changed in the tab: the record keeps what the session ended with
         s5.pump(1.5)
         check(close_session(s5), "keep: the kept session ends")
