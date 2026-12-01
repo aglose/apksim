@@ -35,6 +35,7 @@ import io
 import json
 import os
 import glob
+import re
 import shutil
 import signal
 import socket
@@ -55,8 +56,39 @@ A, B = "https://beam-check-a.example", "https://beam-check-b.example"
 STATE = tempfile.mkdtemp(prefix="beam-check-")
 ENV = dict(os.environ, APKSIM_HOME=STATE)
 PKG = "dev.apksim.composeapp"
-# The test app's slot screen (--activity SlotStateActivity) on the phone: its "Write" button.
-WRITE = (130, 680)
+# The test app's slot screen (--activity SlotStateActivity) on the phone: its "Write" button on a fresh screen, used
+# only when the screen cannot be read (write_point). The button moves whenever the screen gains a line or one wraps
+# (saved values are longer than a fresh slot's), so a fixed point went stale: 680 was right until the screen grew.
+WRITE = (130, 824)
+
+
+def write_point(nodes_line):
+    """Where the slot screen's "Write" button is now, from a `nodes` answer of its instance: the centre of the record
+    with that text (the text's own node, or a clickable one that carries it), and whether it was found there."""
+    m = re.search(r'\[(\d+),(\d+),(\d+),(\d+)\] [^;]*text="Write"', nodes_line or "")
+    if not m:
+        return WRITE[0], WRITE[1], False
+    left, top, right, bottom = map(int, m.groups())
+    return (left + right) // 2, (top + bottom) // 2, True
+
+
+def tap_write(sess, nodes_line):
+    """Taps "Write" as the tab would (touch down and up through the session's socket): the frames that followed, and
+    where it tapped, for the check's line (a tap at the fixed point says so: the screen could not be read)."""
+    x, y, found = write_point(nodes_line)
+    after = sess.after([f"touch down {x} {y}", f"touch up {x} {y}"], 2)
+    return after, f"at {x},{y}" + ("" if found else ", the fixed point: the screen's nodes had no Write")
+
+
+def empty(folder):
+    """Removes a folder's files, as a check that wants the agent without a build again. The agent sweeps its uploads
+    itself after each start's answer (an id whose build is gone goes too), so a file listed here may be gone by the
+    time it is removed: that is the same end."""
+    for f in glob.glob(os.path.join(folder, "*")):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
 
 
 def req(port, method, path, origin=None, body=None, headers=None, host=None):
@@ -357,8 +389,7 @@ def download_checks(apksim, apk, sha, size):
         check(g.get("need") == "upload" and "401" in g.get("why", ""), f"download: behind a sign-in the agent asks the tab ({g.get('why')})")
         st, _, body = req(gp, "POST", f"/beam/upload?upload={g.get('upload')}", P, open(apk, "rb").read())
         check(st == 200 and "token" in json.loads(body), "download: and the tab's upload starts the session")
-        for f in glob.glob(os.path.join(uploads, "*")):
-            os.remove(f)  # the agent has no build again
+        empty(uploads)  # the agent has no build again
 
         # From the page's own server: the agent downloads it itself, then finds it by its hash.
         st, _, body = req(gp, "POST", "/beam/start", S, dict(start, url=S + "/api/beam/apk"))
@@ -380,8 +411,7 @@ def download_checks(apksim, apk, sha, size):
         g = json.loads(body) if st == 200 else {}
         check(g.get("need") == "upload" and g.get("why"), f"download: nor any other address of it ({g.get('why')})")
         # An expired ticket.
-        for f in glob.glob(os.path.join(uploads, "*")):
-            os.remove(f)
+        empty(uploads)
         time.sleep(5)
         check(req(sp, "GET", f"/api/beam/apk?ticket={ticket}")[0] == 403, "download: an expired ticket is refused")
         st, _, body = req(gp, "POST", "/beam/start", S, dict(start, url=S + "/api/beam/apk"))
@@ -450,8 +480,7 @@ def source_checks(apksim, apk, sha, size):
         return json.loads(body) if st == 200 else {"status": st, "body": body[:200]}
 
     def clear():
-        for f in glob.glob(os.path.join(uploads, "*")):
-            os.remove(f)
+        empty(uploads)
     procs = []
     try:
         r = cfg("allow-download", "http://artifacts.example/builds/")
@@ -820,13 +849,16 @@ def data_checks(apksim, apk, sha, size):
         f = os.path.join(st, "tmp", str(pid), "control.port")
         if not os.path.exists(f):
             return ""
-        c = socket.create_connection(("127.0.0.1", int(open(f).read().strip())), timeout=30)
-        io = c.makefile("rw")
-        io.write("nodes\n")
-        io.flush()
-        out = io.readline()
-        c.close()
-        return out
+        try:
+            c = socket.create_connection(("127.0.0.1", int(open(f).read().strip())), timeout=30)
+            io = c.makefile("rw")
+            io.write("nodes\n")
+            io.flush()
+            out = io.readline()
+            c.close()
+            return out
+        except (OSError, ValueError):
+            return ""  # the instance going, or its port file half written: read as nothing, as a missing file
     try:
         procs.append(subprocess.Popen([apksim, "serve", "--port", str(sp), "--allow-beam", "--beam-port", str(gp), "--apps", apk],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env))
@@ -838,8 +870,8 @@ def data_checks(apksim, apk, sha, size):
         check(len(srv.frames) > 0, "data: a session on the server, on the slot screen")
         srv.pump(3, until=lambda: srv.stats.get("pid", 0) > 0)
         srv.pump(2)
-        after = srv.after([f"touch down {WRITE[0]} {WRITE[1]}", f"touch up {WRITE[0]} {WRITE[1]}"], 2)
-        check(len(after) > 0, "data: Write on the server's slot screen")
+        after, where = tap_write(srv, nodes(state, srv.stats.get("pid", 0)))
+        check(len(after) > 0, f"data: Write on the server's slot screen ({where})")
         srv.pump(1.5)
         srv.ws.send("handoff")
         try:
@@ -882,16 +914,14 @@ def data_checks(apksim, apk, sha, size):
         # Behind a sign-in the agent cannot pass (issue 173): a protocol 1 page still gets the 502 it understands; in
         # protocol 2 the agent asks the tab for the APK, then for the data, which the tab fetched with its own
         # credentials (here: straight from the server), and the app starts with it.
-        for f in glob.glob(os.path.join(state, "beam", "uploads", "*")):
-            os.remove(f)  # the agent has no build again
+        empty(os.path.join(state, "beam", "uploads"))  # the agent has no build again
         sso = dict(start, url=P + "/api/beam/apk", data={"ticket": h.get("ticket"), "url": P + "/api/beam/data"})
         st, _, body = req(gp, "POST", "/beam/start", P, sso)
         g = json.loads(body) if st == 200 else {}
         st, _, body = req(gp, "POST", f"/beam/upload?upload={g.get('upload')}", P, open(apk, "rb").read())
         check(g.get("need") == "upload" and st == 502 and b"did not reach" in body,
               f"sign-in: in protocol 1 the data the agent cannot download still refuses the start ({st}, {body[:60]!r})")
-        for f in glob.glob(os.path.join(state, "beam", "uploads", "*")):
-            os.remove(f)
+        empty(os.path.join(state, "beam", "uploads"))
         st, _, body = req(gp, "POST", "/beam/start", P, dict(sso, protocol=2))
         g = json.loads(body) if st == 200 else {}
         check(g.get("need") == "upload" and "401" in g.get("why", ""), f"sign-in: in protocol 2 the agent asks the tab for the APK ({g.get('why')})")
@@ -934,7 +964,7 @@ def data_checks(apksim, apk, sha, size):
         srv = ws_session(sp, f"/ws?app={app}{slot_link}", S)
         srv.pump(3, until=lambda: srv.stats.get("pid", 0) > 0)
         srv.pump(2)
-        srv.after([f"touch down {WRITE[0]} {WRITE[1]}", f"touch up {WRITE[0]} {WRITE[1]}"], 2)
+        tap_write(srv, nodes(state, srv.stats.get("pid", 0)))
         srv.pump(1.5)
         srv.ws.send("handoff")
         try:
@@ -2046,8 +2076,9 @@ def main():
         s5.pump(3, until=lambda: "k on" in s5.texts)
         check("k on" in s5.texts, "keep: the tab's keep on is answered")
         s5.pump(2)
-        after = s5.after([f"touch down {WRITE[0]} {WRITE[1]}", f"touch up {WRITE[0]} {WRITE[1]}"], 2)
-        check(len(after) > 0, "keep: Write on the slot screen changes it")
+        s5.pump(3, until=lambda: s5.stats.get("pid", 0) > 0)
+        after, where = tap_write(s5, slot_nodes(s5.stats.get("pid", 0)))
+        check(len(after) > 0, f"keep: Write on the slot screen changes it ({where})")
         s5.ws.send("appearance dark")  # a setting changed in the tab: the record keeps what the session ended with
         s5.pump(1.5)
         check(close_session(s5), "keep: the kept session ends")
