@@ -70,7 +70,7 @@ connections stay open, and the picture continues.
    again where they apply), and frames from a keyframe.
 
 The session keeps the network inspector's rules and `logcat on` itself and gives them to the new instance before its
-first activity (`d {"restart": N, "kept": {"rules": R, "logcat": true}}`; rule ids are new; `/ws?keeprules=0` opts out).
+first activity (`d {"restart": N, "kept": {"rules": R, "logcat": true}}`; rule ids are new; `/ws?keeprules=0` keeps no rules).
 The rest of what the tab set over the socket that no launch option carries is the tab's to send again: `sysfs` values, a rotation other than the link's. The link's deep link
 (`open=`) is not opened again.
 

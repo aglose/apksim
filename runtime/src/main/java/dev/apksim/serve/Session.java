@@ -578,9 +578,8 @@ final class Session {
     // First what the link asked for (its deep link, its orientation), then what the tab sent meanwhile, in order: a
     // rotation or deep link chosen during startup comes after the link's and stays.
     List<Map.Entry<String, Consumer<String>>> todo = new ArrayList<>();
-    int[] keptCount = {0};
     todo.add(Map.entry("stats", this::onStats));
-    if ("1".equals(options.get("logcat")) && logcatAllowed() && (restart == null || keepsRules())) todo.add(Map.entry("logcat on", r -> {}));
+    if ("1".equals(options.get("logcat")) && logcatAllowed()) todo.add(Map.entry("logcat on", r -> {}));
     String open = first ? options.get("open") : null;  // the link's deep link, once: a restarted app starts at its launcher
     if (open != null && check("open " + open) != null) todo.add(Map.entry("open " + open, r -> ws.sendText("r open: " + r)));
     String orientation = options.get("orientation");
@@ -601,11 +600,11 @@ final class Session {
           it.remove();
         }
       }
-      if (restart != null && inspecting() && keepsRules()) {
-        // Issue 710: what the app's last instance held, before anything else: the new process's first requests meet it.
-        Map.Entry<String, Consumer<String>> k = keptRules(keptCount);
-        if (k != null) rules.add(0, k);
-      }
+      // Issue 710: what the app's last instance held, before anything else: the new process's first requests meet it.
+      // Worked out by restartLocked (no file read under this lock).
+      Map.Entry<String, Consumer<String>> k = restart != null ? pendingKept : null;
+      pendingKept = null;
+      if (k != null) rules.add(0, k);
       todo.addAll(0, rules);
       todo.addAll(early);
       early.clear();
@@ -1370,7 +1369,9 @@ final class Session {
    * model (ids are new, and hits start from 0), forwards checked against what may be forwarded to now. Null when there
    * is nothing to keep. {@code kept} gets the number.
    */
-  private Map.Entry<String, Consumer<String>> keptRules(int[] kept) {
+  private volatile Map.Entry<String, Consumer<String>> pendingKept;
+
+  private Map.Entry<String, Consumer<String>> keptRules() {
     List<String> words;
     synchronized (ruleModel) {
       words = new ArrayList<>(ruleModel.values());
@@ -1389,7 +1390,6 @@ final class Session {
       }
       use.add(w);
     }
-    kept[0] = use.size();
     if (use.isEmpty()) {
       synchronized (ruleModel) {
         ruleModel.clear();
@@ -1398,8 +1398,10 @@ final class Session {
     }
     String cmd = "network rule set " + use.size() + " " + String.join(" ", use);
     return Map.entry(cmd, r -> {
-      if (r.startsWith("[")) modelSet(use, r);
-      else {
+      if (r.startsWith("[")) {
+        modelSet(use, r);
+        ws.sendText("n r rule " + r);  // the tab's list has the old instance's ids: this is the new one
+      } else {
         logLine("[serve] the rules were not kept across the app's restart: " + r);
         synchronized (ruleModel) {
           ruleModel.clear();
@@ -1543,7 +1545,7 @@ final class Session {
    * the instance said so and exited). A device starts a new process; so does this: a new instance with the session's
    * options as they are now, in the same data slot, for the same tab and viewers, whose connections stay open. The tab
    * hears `d {"restart": N}` now and the usual first-frame line when the app is back; what it set over the socket
-   * since the start that a launch option does not carry (network rules, logcat) is its to send again. More than three
+   * since the start that a launch option does not carry is kept by the session (the inspector's rules, logcat: issue 710) or is its to send again. More than three
    * restarts within a minute, or a launch that fails, end the session saying so.
    */
   private void restart(Process old) {
@@ -1566,11 +1568,10 @@ final class Session {
     logLine("[serve] the app restarted its process: launching it again (restart " + n + ")");
     System.err.printf("[serve] session %s: %s restarted its process, launching it again (restart %d)%n", id, app.name(), n);
     try {
-      int keptRules;
-      synchronized (ruleModel) {
-        keptRules = inspecting() && keepsRules() ? ruleModel.size() : 0;
-      }
-      boolean keptLogcat = keepsRules() && "1".equals(options.get("logcat")) && logcatAllowed();
+      Map.Entry<String, Consumer<String>> kept = inspecting() && keepsRules() ? keptRules() : null;
+      pendingKept = kept;
+      int keptRules = kept == null ? 0 : Integer.parseInt(kept.getKey().split(" ")[3]);
+      boolean keptLogcat = "1".equals(options.get("logcat")) && logcatAllowed();
       ws.sendText("d {\"restart\":" + n + (keptRules > 0 || keptLogcat ? ",\"kept\":{\"rules\":" + keptRules + ",\"logcat\":" + keptLogcat + "}" : "") + "}");
       if (viewers != null) viewers.text("p restarting " + app.name());
       // The instance's connections ended with it. Commands it owed an answer get one; those sent from now wait for the

@@ -298,11 +298,12 @@ def main():
     ap.add_argument("--out", help="where the logs go (default: a temporary folder)")
     ap.add_argument("--serve-url", help="check a session of this running server instead")
     ap.add_argument("--token", help="that server's token file")
+    ap.add_argument("--inspect", action="store_true", help="that server runs --inspect-network and --allow-logcat: check they are kept")
     ap.add_argument("--app", help="that server's app id (default: the first listed)")
     a = ap.parse_args()
     if a.serve_url:
         token = open(a.token).read().strip() if a.token else None
-        serve_session(a.serve_url.rstrip("/"), token, a.app)
+        serve_session(a.serve_url.rstrip("/"), token, a.app, a.inspect)
     else:
         if not a.apk:
             ap.error("an APK, or --serve-url")

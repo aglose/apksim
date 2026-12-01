@@ -168,8 +168,8 @@ the Mac with the test app), instead of a new session.
   included, as the session last made them) and `logcat on` are kept by the session and given to the new instance before
   its first activity starts (issue 710): `d {"restart": N, "kept": {"rules": 3, "logcat": true}}` says so (`kept` is left
   out when there was nothing). Rule ids are new and hit counts start from 0 (`inspect rule list`); a forward whose target
-  is no longer allowed is dropped. A client that sends them again gets the same set. `/ws?keeprules=0` starts a session
-  that keeps neither (a clean slate). A fourth restart within a minute, or a launch
+  is no longer allowed is dropped (`kept.rules` counts those applied; the tab also gets the new list as `n r rule [...]`). A client that sends them again gets the same set. `/ws?keeprules=0` starts a session
+  that keeps no rules (logcat stays as the tab last set it). A fourth restart within a minute, or a launch
   that fails, ends the session with that reason.
 - No rejoin in time: the session ends exactly as a plain close would (a kept session packed, a beam session saved,
   the slot emptied). A close without an armed hold ends it at once, as before.
