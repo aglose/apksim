@@ -55,7 +55,7 @@ issue 701: the window at NSFloatingWindowLevel, on every Space, with FullScreenA
 every `--window` mode, so `background` then only puts it behind other floating windows and `hidden` stays hidden; toggled
 by the menu and `window float on|off|toggle`, kept when an app restarts its process, not across launches; sheets move
 with the window, alerts, menus and popovers have higher levels, the fold overlay takes the window's Spaces; while on,
-the window cannot go full-screen itself, and one already full-screen floats once it leaves; windows of other processes
+the window cannot go full-screen itself, and one already full-screen floats once it leaves (until then `window` does not say `floating`, though the menu is checked); windows of other processes
 (the browser's sign-in page, a share target's) can open behind it), and device identity (`DeviceIdentity`, set just before Application.onCreate in running instances,
 warm or cold, and in test runs): `--serial VALUE` (Build.getSerial() and Build.SERIAL; by default 16 letters and
 digits hashed from the data slot's name, so one slot keeps one serial and `instance-1` gets another, and test runs get
