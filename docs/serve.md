@@ -164,8 +164,12 @@ the Mac with the test app), instead of a new session.
   again (a still screen sends nothing new). The frame window and the pace start over. The rejoined tab may hold again.
 - **An app that restarts its own process** (a start of its launcher activity, then `System.exit` or `killProcess`:
   docs/restart.md) is launched again for the same session: the tab gets `d {"restart": N}`, then `p first frame after
-  N ms` and frames again on the same socket; viewers stay connected. What the tab set over the socket that no launch
-  option carries (inspector rules, `logcat on`) is its to send again. A fourth restart within a minute, or a launch
+  N ms` and frames again on the same socket; viewers stay connected. The inspector's rules (every client's, forwards
+  included, as the session last made them) and `logcat on` are kept by the session and given to the new instance before
+  its first activity starts (issue 710): `d {"restart": N, "kept": {"rules": 3, "logcat": true}}` says so (`kept` is left
+  out when there was nothing). Rule ids are new and hit counts start from 0 (`inspect rule list`); a forward whose target
+  is no longer allowed is dropped (`kept.rules` counts those applied; the tab also gets the new list as `n r rule [...]`). A client that sends them again gets the same set. `/ws?keeprules=0` starts a session
+  that keeps no rules (logcat stays as the tab last set it). A fourth restart within a minute, or a launch
   that fails, ends the session with that reason.
 - No rejoin in time: the session ends exactly as a plain close would (a kept session packed, a beam session saved,
   the slot emptied). A close without an armed hold ends it at once, as before.
