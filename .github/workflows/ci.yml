@@ -155,6 +155,8 @@ jobs:
         run: scripts/check-inspector-rules.sh
       - name: network host allow list (serve and beam launch options)
         run: scripts/check-host-allow.sh
+      - name: device cat check (the files a device session's limited shell may read)
+        run: scripts/check-device-cat.sh
       - name: network tap check (the app's own connections read as they pass; HTTP/1.1, HTTP/2, WebSocket, failures, routing)
         run: scripts/check-net-tap.sh
       - name: h2 check (a client offering h2 gets the server's ALPN choice, and inspector rules reach its streams)
