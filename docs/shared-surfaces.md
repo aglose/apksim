@@ -75,8 +75,10 @@ does.
   the spike, with the JVM cold and from a warm standby). A profile that denied `mach-lookup` would need
   `(allow mach-lookup (global-name-prefix "dev.apksim.surfaces."))`.
 - **The raster thread never waits.** It copies into a free surface and queues the lines and the ring message for a
-  thread of the watch's own (`apksim-surfacewatch`), which sends the ring with a 100 ms timeout. A host that stops
-  reading until 32 lines wait, or whose service refuses the ring, ends the watch; the instance draws on.
+  thread of the watch's own (`apksim-surfacewatch`), which sends the ring with a 100 ms timeout. A host whose
+  service refuses a ring (its port's queue full: the client raises it from 2 messages to 16) or that leaves 32 lines
+  unread beyond what the socket buffers hold (minutes of frames, measured) ends the watch; a host that only stops
+  releasing holds the ring and gets no new frames, which is back-pressure, not an end; the instance draws on.
 - **One copy.** HWUI draws headless frames into Robolectric's ImageReader, not an IOSurface, so the ring costs one
   `memcpy` per frame (0.16 ms at 822x1782, about 0.45 ms by bandwidth for a 2560x1600 tablet). Nothing is copied while
   no host watches.

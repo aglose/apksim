@@ -201,35 +201,38 @@ final class SharedSurface {
     }
   }
 
-  /** `surfacewatch NAME`: runs on the control connection's thread until it closes. */
-  static void serve(String[] args, Socket socket, BufferedReader in, PrintWriter out) throws IOException {
+  /**
+   * `surfacewatch NAME`: runs on the control connection's thread until it closes. Returns false at once, having
+   * answered with the error, when there is no watch, so the connection stays a control connection.
+   */
+  static boolean serve(String[] args, Socket socket, BufferedReader in, PrintWriter out) throws IOException {
     if (!HostOs.MAC) {
       out.println("error: surfacewatch is Mac only (use `stream` for frames over the connection)");
-      return;
+      return false;
     }
     if (args.length != 2) {
       out.println("error: usage: surfacewatch NAME (a Mach service the host checked in)");
-      return;
+      return false;
     }
     Watch watch;
     synchronized (LOCK) {
       if (current != null) {
         out.println("error: another surfacewatch is attached");
-        return;
+        return false;
       }
       if (!loaded) {
         try {
           System.load(HostOs.runtimeLib("libsharedsurface").toString());
         } catch (UnsatisfiedLinkError e) {
           out.println("error: surfacewatch: libsharedsurface is not built (scripts/build-native.sh)");
-          return;
+          return false;
         }
         loaded = true;
       }
       int port = nativeLookup(args[1]);
       if (port <= 0) {
         out.println("error: surfacewatch: no Mach service " + args[1] + " (bootstrap_look_up " + -port + ")");
-        return;
+        return false;
       }
       watch = new Watch(++ids, port, socket, out);
       nativeStart(watch.id);
@@ -258,5 +261,6 @@ final class SharedSurface {
       end(watch);
       writer.interrupt();
     }
+    return true;
   }
 }

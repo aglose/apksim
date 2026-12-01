@@ -198,6 +198,11 @@ ApksimSurfaceClient *apksim_surface_attach(int controlPort, const char *token, c
     c->recv = MACH_PORT_NULL;
     goto bad;
   }
+  // A port queues 2 messages by default (measured), so a host busy across three quick size changes (a live resize
+  // can change it every 100 ms) would have the instance's send time out and the feed end.
+  mach_port_limits_t limits = {.mpl_qlimit = 16};
+  mach_port_set_attributes(mach_task_self(), c->recv, MACH_PORT_LIMITS_INFO, (mach_port_info_t)&limits,
+                           MACH_PORT_LIMITS_INFO_COUNT);
   snprintf(line, sizeof line, "surfacewatch %s\n", name);
   if (sendLine(c, line) || readLine(c, line, sizeof line, 10000) != 1 || strcmp(line, "ok surfacewatch") != 0) {
     fail(err, errLen, "instance: %s", line);

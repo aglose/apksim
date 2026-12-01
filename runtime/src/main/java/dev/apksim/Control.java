@@ -82,7 +82,7 @@ final class Control {
         if (args[0].equals("surfacewatch")) {
           // surfacewatch NAME: this connection becomes a feed of the screen as shared IOSurfaces, their Mach rights sent
           // to the host's service NAME (SharedSurface; Mac only).
-          SharedSurface.serve(args, s, in, out);
+          if (!SharedSurface.serve(args, s, in, out)) continue;  // refused: still a control connection
           return;
         }
         if (args[0].equals("netwatch")) {

@@ -211,10 +211,10 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeSendRing(JNIEnv *env,
       mach_msg(&m.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
   if (kr != KERN_SUCCESS) {
     // A send that failed leaves the rights with us: untouched for an error before the kernel copied the message in,
-    // or put back by a pseudo-receive (MACH_SEND_TIMED_OUT), which writes their names into the message again. Either
-    // way the message holds the names to free.
-    for (int i = 0; i < RING; i++)
-      if (m.ports[i].name) mach_port_deallocate(mach_task_self(), m.ports[i].name);
+    // or put back by a pseudo-receive (MACH_SEND_TIMED_OUT), which also hands back a reference on the destination
+    // (measured: the host port's references went 1 -> 2) and rewrites the header to say so. mach_msg_destroy frees
+    // whatever the message holds, the destination's extra reference included.
+    mach_msg_destroy(&m.header);
     return kr;
   }
   return 0;
