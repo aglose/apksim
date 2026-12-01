@@ -1920,6 +1920,8 @@ public final class Serve {
     // Issue 554: `logcat=1` starts the session with the app's Log output in its log, where it may (the tab can say `logcat on` later).
     if ("1".equals(r.param("logcat")) && (beam || allowLogcat)) options.put("logcat", "1");
     else if ("1".equals(r.param("logcat"))) ws.sendText("r refused: logcat (this server does not allow the app's log in the session's log: --allow-logcat): it starts without");
+    // Issue 710: an app that restarts its process gets the inspector's rules and logcat state its tab set; `keeprules=0` declines.
+    if ("0".equals(r.param("keeprules"))) options.put("keeprules", "0");
     // Issue 371: the network inspector for this session alone, where the server allows it (`--inspect-network optional`).
     // The agent's sessions ask in `/beam/start` instead (the grant's launch), never here.
     // The page's own query carries inspect=1 to the agent too: said only when the start did not get it.

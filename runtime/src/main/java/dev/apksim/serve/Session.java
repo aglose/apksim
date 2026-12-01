@@ -19,6 +19,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.Iterator;
@@ -577,8 +578,9 @@ final class Session {
     // First what the link asked for (its deep link, its orientation), then what the tab sent meanwhile, in order: a
     // rotation or deep link chosen during startup comes after the link's and stays.
     List<Map.Entry<String, Consumer<String>>> todo = new ArrayList<>();
+    int[] keptCount = {0};
     todo.add(Map.entry("stats", this::onStats));
-    if ("1".equals(options.get("logcat")) && logcatAllowed()) todo.add(Map.entry("logcat on", r -> {}));
+    if ("1".equals(options.get("logcat")) && logcatAllowed() && (restart == null || keepsRules())) todo.add(Map.entry("logcat on", r -> {}));
     String open = first ? options.get("open") : null;  // the link's deep link, once: a restarted app starts at its launcher
     if (open != null && check("open " + open) != null) todo.add(Map.entry("open " + open, r -> ws.sendText("r open: " + r)));
     String orientation = options.get("orientation");
@@ -598,6 +600,11 @@ final class Session {
           rules.add(e);
           it.remove();
         }
+      }
+      if (restart != null && inspecting() && keepsRules()) {
+        // Issue 710: what the app's last instance held, before anything else: the new process's first requests meet it.
+        Map.Entry<String, Consumer<String>> k = keptRules(keptCount);
+        if (k != null) rules.add(0, k);
       }
       todo.addAll(0, rules);
       todo.addAll(early);
@@ -1276,7 +1283,129 @@ final class Session {
     }
     lastInput = System.currentTimeMillis();
     String kind = verb.equals("detail") ? "detail" : "rule";
-    send(cmd, r -> to.accept("n r " + kind + " " + r));
+    Consumer<String> track = ruleTracker(cmd);
+    send(cmd, r -> {
+      track.accept(r);
+      to.accept("n r " + kind + " " + r);
+    });
+  }
+
+  // ---------------------------------------------------------------- rules kept across an app's restart (issue 710)
+
+  private static final java.util.regex.Pattern RULE_ID = java.util.regex.Pattern.compile("\\{\"id\":([0-9]{1,9}),\"method\"");
+  /** The inspector's rules as the session last made them, id (the instance's) to the seven words `network rule set` takes. Guarded by itself. */
+  private final java.util.LinkedHashMap<Integer, String> ruleModel = new java.util.LinkedHashMap<>();
+
+  /** Whether a restarted app gets the rules and logcat state its tab set (`/ws?keeprules=0` declines). */
+  private boolean keepsRules() {
+    return !"0".equals(options.get("keeprules"));
+  }
+
+  /** The words of the rules in a `network rule add|set` line, seven each (headers `-` when none). */
+  private static List<String> ruleWords(String cmd) {
+    String[] w = cmd.split(" ");
+    List<String> out = new ArrayList<>();
+    if (cmd.startsWith("network rule add ") && (w.length == 9 || w.length == 10)) {
+      out.add(String.join(" ", Arrays.copyOfRange(w, 3, w.length)) + (w.length == 9 ? " -" : ""));
+    } else if (cmd.startsWith("network rule set ") && w.length >= 4 && w[3].matches("[0-9]{1,4}") && w.length == 4 + 7 * Integer.parseInt(w[3])) {
+      for (int i = 4; i < w.length; i += 7) out.add(String.join(" ", Arrays.copyOfRange(w, i, i + 7)));
+    }
+    return out;
+  }
+
+  /** What to do with the instance's answer to a rule command so {@link #ruleModel} follows the rules it holds. */
+  private Consumer<String> ruleTracker(String cmd) {
+    if (!cmd.startsWith("network rule ")) return r -> {};
+    String[] w = cmd.split(" ");
+    String sub = w.length > 2 ? w[2] : "";
+    switch (sub) {
+      case "add" -> {
+        List<String> words = ruleWords(cmd);
+        return r -> {
+          java.util.regex.Matcher m = RULE_ID.matcher(r);
+          if (words.size() == 1 && m.find()) synchronized (ruleModel) {
+            ruleModel.put(Integer.parseInt(m.group(1)), words.get(0));
+          }
+        };
+      }
+      case "set" -> {
+        List<String> words = ruleWords(cmd);
+        return r -> modelSet(words, r);
+      }
+      case "remove" -> {
+        return r -> {
+          if (r.equals("ok") && w.length == 4) synchronized (ruleModel) {
+            ruleModel.remove(Integer.parseInt(w[3]));
+          }
+        };
+      }
+      case "clear" -> {
+        return r -> {
+          if (r.equals("ok")) synchronized (ruleModel) {
+            ruleModel.clear();
+          }
+        };
+      }
+      default -> {
+        return r -> {};
+      }
+    }
+  }
+
+  /** The answer to a `set` (the new list, ids in order) makes the model those rules; an error leaves it. */
+  private void modelSet(List<String> words, String reply) {
+    if (!reply.startsWith("[")) return;
+    java.util.regex.Matcher m = RULE_ID.matcher(reply);
+    List<Integer> ids = new ArrayList<>();
+    while (m.find()) ids.add(Integer.parseInt(m.group(1)));
+    if (ids.size() != words.size()) return;
+    synchronized (ruleModel) {
+      ruleModel.clear();
+      for (int i = 0; i < ids.size(); i++) ruleModel.put(ids.get(i), words.get(i));
+    }
+  }
+
+  /**
+   * The rules to give a restarted app's new instance before its first activity starts: one `network rule set` of the
+   * model (ids are new, and hits start from 0), forwards checked against what may be forwarded to now. Null when there
+   * is nothing to keep. {@code kept} gets the number.
+   */
+  private Map.Entry<String, Consumer<String>> keptRules(int[] kept) {
+    List<String> words;
+    synchronized (ruleModel) {
+      words = new ArrayList<>(ruleModel.values());
+    }
+    List<String> use = new ArrayList<>();
+    for (String w : words) {
+      String[] f = w.split(" ");
+      if (f.length == 7 && f[2].equals("forward")) {
+        String target;
+        try {
+          target = new String(java.util.Base64.getDecoder().decode(f[5]), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+          continue;
+        }
+        if (!forwardAllow().allows(target)) continue;
+      }
+      use.add(w);
+    }
+    kept[0] = use.size();
+    if (use.isEmpty()) {
+      synchronized (ruleModel) {
+        ruleModel.clear();
+      }
+      return null;
+    }
+    String cmd = "network rule set " + use.size() + " " + String.join(" ", use);
+    return Map.entry(cmd, r -> {
+      if (r.startsWith("[")) modelSet(use, r);
+      else {
+        logLine("[serve] the rules were not kept across the app's restart: " + r);
+        synchronized (ruleModel) {
+          ruleModel.clear();
+        }
+      }
+    });
   }
 
   /** The targets a forward rule may name now: the server's list, or on the agent the owner's, read from the config at each use. */
@@ -1437,7 +1566,12 @@ final class Session {
     logLine("[serve] the app restarted its process: launching it again (restart " + n + ")");
     System.err.printf("[serve] session %s: %s restarted its process, launching it again (restart %d)%n", id, app.name(), n);
     try {
-      ws.sendText("d {\"restart\":" + n + "}");
+      int keptRules;
+      synchronized (ruleModel) {
+        keptRules = inspecting() && keepsRules() ? ruleModel.size() : 0;
+      }
+      boolean keptLogcat = keepsRules() && "1".equals(options.get("logcat")) && logcatAllowed();
+      ws.sendText("d {\"restart\":" + n + (keptRules > 0 || keptLogcat ? ",\"kept\":{\"rules\":" + keptRules + ",\"logcat\":" + keptLogcat + "}" : "") + "}");
       if (viewers != null) viewers.text("p restarting " + app.name());
       // The instance's connections ended with it. Commands it owed an answer get one; those sent from now wait for the
       // next instance (send() keeps them while there is no control connection).
@@ -3028,6 +3162,8 @@ final class Session {
       options.put(cmd.substring(0, sep), cmd.substring(sep + 1));
     } else if (cmd.startsWith("animscale ")) {
       options.put("animscale", cmd.substring(10));
+    } else if (cmd.equals("logcat on") || cmd.equals("logcat off")) {
+      options.put("logcat", cmd.equals("logcat on") ? "1" : "0");  // an app's restart keeps it (issue 710)
     }
   }
 

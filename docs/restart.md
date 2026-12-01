@@ -69,8 +69,9 @@ connections stay open, and the picture continues.
 4. The tab gets `p first frame after N ms`, as at the start (and `c h264|jpeg`, `d {"skin","device"}`, `d {"adb"}`
    again where they apply), and frames from a keyframe.
 
-What the tab set over the socket that no launch option carries is the tab's to send again: network inspector rules,
-`logcat on` (unless the link asked for it), `sysfs` values, a rotation other than the link's. The link's deep link
+The session keeps the network inspector's rules and `logcat on` itself and gives them to the new instance before its
+first activity (`d {"restart": N, "kept": {"rules": R, "logcat": true}}`; rule ids are new; `/ws?keeprules=0` opts out).
+The rest of what the tab set over the socket that no launch option carries is the tab's to send again: `sysfs` values, a rotation other than the link's. The link's deep link
 (`open=`) is not opened again.
 
 If the new instance cannot start, the session ends as any other does, saying `the app restarted its process and could

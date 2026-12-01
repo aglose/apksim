@@ -172,13 +172,19 @@ def plain(apksim, apk, out, warm):
             b.quit()
 
 
-def session_restarts(s, what):
+def session_restarts(s, what, inspect=False):
     """A session at its first frame: its app restarts and comes back for the same socket."""
     s.pump(10, until=lambda: s.stats.get("pid", 0) > 0)
     pid = s.stats.get("pid")
     n, t = len(s.frames), len(s.texts)
+    rules = inspect and s.ws is not None
+    if rules:
+        # Issue 710: rules (and logcat) set before the restart are the session's to keep.
+        s.ws.send("inspect rule add GET /kept/* 200 0 text/plain a2VwdA==")
+        s.ws.send("logcat on")
+        s.pump(10, until=lambda: any(x.startswith("n r rule {") for x in s.texts[t:]))
     s.ws.send(RESTART)
-    check(s.pump(60, until=lambda: any(x.startswith('d {"restart":1}') for x in s.texts[t:])), f"{what}: the tab hears d {{\"restart\":1}}")
+    check(s.pump(60, until=lambda: any(x.startswith('d {"restart":1') for x in s.texts[t:])), f"{what}: the tab hears d {{\"restart\":1}}")
     at = len(s.frames)
     ok = s.pump(120, until=lambda: any(x.startswith("p first frame after ") for x in s.texts[t:]) and len(s.frames) > at)
     check(ok, f"{what}: frames again and a first-frame line, on the same socket")
@@ -190,10 +196,17 @@ def session_restarts(s, what):
     # Home, Trips, back: the app is at its launcher activity and takes input.
     got = s.after(["touch down 350 1690", "touch up 350 1690"], 3)
     check(len(got) > 0, f"{what}: a touch after the restart draws frames ({len(got)})")
+    if rules:
+        check(any(x.startswith('d {"restart":1,"kept":{"rules":1,"logcat":true}}') for x in s.texts[t:]), f"{what}: the restart says what was kept")
+        u = len(s.texts)
+        s.ws.send("inspect rule list")
+        s.pump(10, until=lambda: any(x.startswith("n r rule [") for x in s.texts[u:]))
+        lst = [x for x in s.texts[u:] if x.startswith("n r rule [")]
+        check(bool(lst) and "/kept/*" in lst[0], f"{what}: the rule is in the new instance's list ({lst[:1]})")
     return pid
 
 
-def serve_session(url, token, app):
+def serve_session(url, token, app, inspect=False):
     if app is None:
         st, body = sc.http(url, "/api/apps", token)
         apps = json.loads(body) if st == 200 else []
@@ -205,7 +218,7 @@ def serve_session(url, token, app):
     check(s.ws.status == 101 and s.pump(180, until=lambda: len(s.frames) > 0), "serve: a session's first frame")
     if not s.frames:
         return
-    session_restarts(s, "serve")
+    session_restarts(s, "serve", inspect)
     s.ws.send("", op=8, raw=b"")
 
 
@@ -213,14 +226,14 @@ def serve(apksim, apk, out):
     port = free_port()
     log = open(os.path.join(out, "serve.log"), "w")
     state = tempfile.mkdtemp(prefix="restart-check-serve-")
-    p = subprocess.Popen([apksim, "serve", "--port", str(port), "--apps", apk], stdout=subprocess.DEVNULL, stderr=log,
+    p = subprocess.Popen([apksim, "serve", "--port", str(port), "--apps", apk, "--inspect-network", "--allow-logcat"], stdout=subprocess.DEVNULL, stderr=log,
                          env=dict(os.environ, APKSIM_HOME=state))
     try:
         url = f"http://127.0.0.1:{port}"
         up = until(lambda: p.poll() is None and sc.http(url, "/api/health")[0] == 200 if listening(port) else False, 60, 0.3)
         check(bool(up), f"serve: the server is up ({log.name})")
         if up:
-            serve_session(url, None, None)
+            serve_session(url, None, None, True)
     finally:
         p.terminate()
         try:
