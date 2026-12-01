@@ -8,9 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+// A low-latency session opened here and then failed its first frame: no more of them in this process.
+static _Atomic int lowLatencyFails;
+
 typedef struct {
   VTCompressionSessionRef session;
-  int w, h;
+  int w, h, kbps;
+  int lowLatency;  // the session is the low-latency encoder's
+  int delivered;   // it has given a frame
   uint8_t *out;  // [0] keyframe flag, then Annex B
   size_t outLen, outCap;
   int ok;
@@ -82,53 +87,88 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeAvailable(JNI
   return JNI_TRUE;
 }
 
-JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
-  Encoder *e = calloc(1, sizeof(Encoder));
-  if (!e) return 0;  // H264Encoder.open reports no encoder
-  e->w = w;
-  e->h = h;
+// Opens e->session, the low-latency encoder's or the ordinary one, both set up the same way.
+static OSStatus openSession(Encoder *e, int lowLatency) {
   // Low-latency rate control: no frame reordering, and frames come out as they go in.
-  const void *specKeys[] = {kVTVideoEncoderSpecification_EnableLowLatencyRateControl};
-  const void *specValues[] = {kCFBooleanTrue};
-  CFDictionaryRef spec = CFDictionaryCreate(NULL, specKeys, specValues, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CFDictionaryRef spec = NULL;
+  if (lowLatency) {
+    const void *specKeys[] = {kVTVideoEncoderSpecification_EnableLowLatencyRateControl};
+    const void *specValues[] = {kCFBooleanTrue};
+    spec = CFDictionaryCreate(NULL, specKeys, specValues, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  }
   int fmt = kCVPixelFormatType_32BGRA;
   CFNumberRef fmtNum = CFNumberCreate(NULL, kCFNumberIntType, &fmt);
   const void *pbKeys[] = {kCVPixelBufferPixelFormatTypeKey};
   const void *pbValues[] = {fmtNum};
   CFDictionaryRef pb = CFDictionaryCreate(NULL, pbKeys, pbValues, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-  OSStatus s = VTCompressionSessionCreate(NULL, w, h, kCMVideoCodecType_H264, spec, pb, NULL, onEncoded, e, &e->session);
-  if (s != noErr) {
-    // Without the low-latency encoder (older macOS, or a size it refuses): the ordinary one, set up the same way.
-    s = VTCompressionSessionCreate(NULL, w, h, kCMVideoCodecType_H264, NULL, pb, NULL, onEncoded, e, &e->session);
-  }
-  CFRelease(spec);
+  VTCompressionSessionRef session = NULL;
+  OSStatus s = VTCompressionSessionCreate(NULL, e->w, e->h, kCMVideoCodecType_H264, spec, pb, NULL, onEncoded, e, &session);
+  if (spec) CFRelease(spec);
   CFRelease(pb);
   CFRelease(fmtNum);
-  if (s != noErr) {
+  if (s != noErr) return s;
+  e->session = session;
+  e->lowLatency = lowLatency;
+  e->delivered = 0;
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel);
+  setInt(session, kVTCompressionPropertyKey_AverageBitRate, e->kbps * 1000);
+  // Keyframes only when asked for (a new viewer, a decoder that lost its place) and at a size change (a new session).
+  setInt(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, 0x7fffffff);
+  setInt(session, kVTCompressionPropertyKey_ExpectedFrameRate, 60);
+  // BT.709, limited range, written into the stream's VUI: the browser converts back with it.
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2);
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2);
+  VTSessionSetProperty(session, kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+  VTCompressionSessionPrepareToEncodeFrames(session);
+  return noErr;
+}
+
+static void closeSession(Encoder *e) {
+  if (!e->session) return;
+  VTCompressionSessionCompleteFrames(e->session, kCMTimeInvalid);
+  VTCompressionSessionInvalidate(e->session);
+  CFRelease(e->session);
+  e->session = NULL;
+}
+
+// Encodes buf and waits for it: 1 when the frame came out (it is in e->out).
+static int encodeFrame(Encoder *e, CVPixelBufferRef buf, jlong micros, jboolean key) {
+  CFDictionaryRef props = NULL;
+  if (key) {
+    const void *k[] = {kVTEncodeFrameOptionKey_ForceKeyFrame};
+    const void *v[] = {kCFBooleanTrue};
+    props = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  }
+  e->ok = 0;
+  CMTime pts = CMTimeMake(micros, 1000000);
+  OSStatus s = VTCompressionSessionEncodeFrame(e->session, buf, pts, kCMTimeInvalid, props, NULL, NULL);
+  if (props) CFRelease(props);
+  if (s != noErr) return 0;
+  VTCompressionSessionCompleteFrames(e->session, pts);
+  if (e->ok) e->delivered = 1;
+  return e->ok;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
+  Encoder *e = calloc(1, sizeof(Encoder));
+  if (!e) return 0;  // H264Encoder.open reports no encoder
+  e->w = w;
+  e->h = h;
+  e->kbps = kbps;
+  // Without the low-latency encoder (older macOS, or a size it refuses): the ordinary one.
+  if ((lowLatencyFails || openSession(e, 1) != noErr) && openSession(e, 0) != noErr) {
     free(e);
     return 0;
   }
-  VTSessionSetProperty(e->session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
-  VTSessionSetProperty(e->session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
-  VTSessionSetProperty(e->session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel);
-  setInt(e->session, kVTCompressionPropertyKey_AverageBitRate, kbps * 1000);
-  // Keyframes only when asked for (a new viewer, a decoder that lost its place) and at a size change (a new session).
-  setInt(e->session, kVTCompressionPropertyKey_MaxKeyFrameInterval, 0x7fffffff);
-  setInt(e->session, kVTCompressionPropertyKey_ExpectedFrameRate, 60);
-  // BT.709, limited range, written into the stream's VUI: the browser converts back with it.
-  VTSessionSetProperty(e->session, kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2);
-  VTSessionSetProperty(e->session, kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2);
-  VTSessionSetProperty(e->session, kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2);
-  VTCompressionSessionPrepareToEncodeFrames(e->session);
   return (jlong)e;
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_video_H264Encoder_nativeClose(JNIEnv *env, jclass c, jlong h) {
   Encoder *e = (Encoder *)h;
   if (!e) return;
-  VTCompressionSessionCompleteFrames(e->session, kCMTimeInvalid);
-  VTCompressionSessionInvalidate(e->session);
-  CFRelease(e->session);
+  closeSession(e);
   free(e->out);
   free(e);
 }
@@ -141,6 +181,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
                                                                             jint stride, jboolean bgra, jlong micros,
                                                                             jboolean key) {
   Encoder *e = (Encoder *)h;
+  if (!e->session) return NULL;  // neither encoder opened when the low-latency one failed
   CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(e->session);
   CVPixelBufferRef buf = NULL;
   if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buf) != kCVReturnSuccess) return NULL;
@@ -175,20 +216,19 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
   }
   (*env)->ReleasePrimitiveArrayCritical(env, pixels, src, JNI_ABORT);
   CVPixelBufferUnlockBaseAddress(buf, 0);
-  CFDictionaryRef props = NULL;
-  if (key) {
-    const void *k[] = {kVTEncodeFrameOptionKey_ForceKeyFrame};
-    const void *v[] = {kCFBooleanTrue};
-    props = CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  int ok = encodeFrame(e, buf, micros, key);
+  // In a macOS VM (seen with macOS 15 and 26 guests on a macOS 26 host) the paravirtualized encoder opens a low-latency
+  // session and then fails each frame (-12908); an ordinary session encodes there. So the first frame decides, and
+  // is encoded again: the new session's first frame is a keyframe whatever was asked for.
+  if (!ok && e->lowLatency && !e->delivered) {
+    closeSession(e);
+    if (openSession(e, 0) == noErr) {
+      ok = encodeFrame(e, buf, micros, 1);
+      if (ok) lowLatencyFails = 1;
+    }
   }
-  e->ok = 0;
-  CMTime pts = CMTimeMake(micros, 1000000);
-  OSStatus s = VTCompressionSessionEncodeFrame(e->session, buf, pts, kCMTimeInvalid, props, NULL, NULL);
-  if (props) CFRelease(props);
   CVPixelBufferRelease(buf);
-  if (s != noErr) return NULL;
-  VTCompressionSessionCompleteFrames(e->session, pts);
-  if (!e->ok) return NULL;
+  if (!ok) return NULL;
   jbyteArray out = (*env)->NewByteArray(env, (jsize)e->outLen);
   if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)e->outLen, (const jbyte *)e->out);
   return out;
