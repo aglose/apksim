@@ -161,6 +161,8 @@ jobs:
         run: scripts/check-net-tap.sh
       - name: h2 check (a client offering h2 gets the server's ALPN choice, and inspector rules reach its streams)
         run: scripts/check-h2-tunnel.sh
+      - name: device inspector check (the proxy a device session's inspector uses; the device's proxy setting put back on every end, against a stand-in adb)
+        run: scripts/check-device-proxy.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk=yes
       - name: network fetch check (a replay fetches and records what its recording lacks; repeats fetched once; failures unmatched)
         run: scripts/check-net-fetch.sh
       - name: replay match check (left-out input in requests, loose query values, failed connects, the per-request report)

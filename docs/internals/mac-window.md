@@ -96,6 +96,8 @@ plays through); Trips has a "Trip note" field with
 imePadding; the app follows dark mode and handles `apksim://composeapp/<tab>` deep links. `apksim://network` opens
 `NetworkActivity` (HTTPS fetches with OkHttp and HttpURLConnection, ConnectivityManager's state; see "Network";
 `apksim://network?url=URL` adds "Get" and "Get URL" for any address and shows the protocol OkHttp got;
+the app's network security config (`res/xml/network_security_config.xml`) permits cleartext as before and, in its
+debug-overrides, trusts user-installed CAs, which a device session's inspector needs (issue 707);
 `apksim://network?signin=1` adds a User and a Password field, "Sign in" (a POST with both in its JSON body, then a GET
 with an id made at run time in its query) and "Ping down" (a connect to down.apksim.test, which a check maps to a port
 nothing listens on): replay-check.py's session with a typed sign-in;

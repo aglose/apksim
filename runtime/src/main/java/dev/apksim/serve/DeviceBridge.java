@@ -63,6 +63,20 @@ public final class DeviceBridge {
   /** Guards writes to scrcpy's control socket only, so a slow adb call (rotate, logcat) never holds up input. */
   private final Object controlLock = new Object();
 
+  // The network inspector (issue 707): asked for with --inspect, where the Mac's owner allows it.
+  /** The agent's state folder (its `inspector-ca` and `device-proxy` folders), the build, and the most rules; null without --inspect. */
+  private java.nio.file.Path inspectState, apk;
+  private int inspectRules = dev.apksim.net.Inspector.MAX_RULES;
+  private volatile dev.apksim.net.DeviceProxy proxy;
+  private volatile dev.apksim.net.DeviceCa ca;
+  private volatile DeviceProxyGuard.Marker proxyMarker;
+  private volatile DeviceOwners owners;
+  private volatile boolean watchdog, caPushed;
+  private volatile String inspectOff, scopeWhy, caInstalled = "unknown";
+  /** This Mac's loopback ports forwarded to the device's own (a target on the device's loopback), by device port. */
+  private final Map<Integer, Integer> loopbacks = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final String CA_ON_DEVICE = "/sdcard/Download/apksim-inspector-ca.crt";
+
   private DeviceBridge(String serial, String pkg, String activity, DeviceTarget.Server server, String token, boolean fullShell) {
     this.token = token;
     this.fullShell = fullShell;
@@ -77,7 +91,7 @@ public final class DeviceBridge {
 
   /** `DeviceBridge --serial S --package P [--activity A]`: scrcpy's server is found as {@link DeviceTarget#server}. */
   public static void main(String[] args) {
-    String serial = null, pkg = null, activity = null;
+    String serial = null, pkg = null, activity = null, inspectState = null, apk = null, rules = null;
     boolean full = false;
     for (int i = 0; i < args.length; i += 2) {
       if (args[i].equals("--full-shell")) {
@@ -90,6 +104,9 @@ public final class DeviceBridge {
         case "--serial" -> serial = args[i + 1];
         case "--package" -> pkg = args[i + 1];
         case "--activity" -> activity = args[i + 1];
+        case "--inspect" -> inspectState = args[i + 1];
+        case "--apk" -> apk = args[i + 1];
+        case "--inspect-rules" -> rules = args[i + 1];
         default -> {
           System.out.println("[apksim] exit 2: device bridge: unknown option " + args[i]);
           System.exit(2);
@@ -109,6 +126,11 @@ public final class DeviceBridge {
     DeviceTarget.Server s = DeviceTarget.server();
     if (s == null) die(DeviceTarget.SERVER_MISSING);
     DeviceBridge b = new DeviceBridge(serial, pkg, activity, s, token, full);
+    if (inspectState != null && apk != null) {
+      b.inspectState = java.nio.file.Path.of(inspectState);
+      b.apk = java.nio.file.Path.of(apk);
+      if (rules != null && rules.matches("[0-9]{1,3}")) b.inspectRules = Integer.parseInt(rules);
+    }
     // The agent that started it gone without a quit (killed, crashed): the device must not stay mirrored and driven.
     ProcessHandle.current().parent().ifPresent(parent -> parent.onExit().thenRun(() -> die("the agent that started this session ended")));
     Runtime.getRuntime().addShutdownHook(new Thread(b::cleanup, "apksim-device-cleanup"));
@@ -199,6 +221,8 @@ public final class DeviceBridge {
         // ended
       }
     });
+    // Before the app: its first requests are the ones a person looks for.
+    if (inspectState != null) startInspector();
     launchApp();
     ServerSocket listen = new ServerSocket(0, 16, InetAddress.getLoopbackAddress());
     System.out.println("[apksim] control port " + listen.getLocalPort());
@@ -381,6 +405,13 @@ public final class DeviceBridge {
         if (subscriber == sub) subscriber = null;
         return;
       }
+      if (first.equals("netwatch") && proxy != null) {
+        // The inspector's events, as an instance's `netwatch` connection gives them (dev.apksim.net.Inspector).
+        java.io.PrintWriter pw = new java.io.PrintWriter(new java.io.OutputStreamWriter(out, StandardCharsets.UTF_8), true);
+        pw.println("ok netwatch");
+        dev.apksim.net.Net.watch(s, pw);
+        return;
+      }
       PrintLines w = new PrintLines(out);
       for (String l = first; l != null; l = readLine(in)) {
         String a = answer(l.strip());
@@ -393,7 +424,7 @@ public final class DeviceBridge {
           });
           return;
         }
-        // The instance's other watch connections (hostwatch, audiowatch, netwatch...) end here: none apply to a device.
+        // The instance's other watch connections (hostwatch, audiowatch...) end here: none apply to a device.
         if (WATCHES.contains(l.strip())) return;
       }
     } catch (IOException e) {
@@ -507,6 +538,14 @@ public final class DeviceBridge {
         }
         case "tabshell" -> {
           return tabshell(a);
+        }
+        case "network" -> {
+          // The inspector's rules and details, answered by the engine's own code (as an instance's Control passes them on).
+          if (proxy == null || a.length < 2 || !(a[1].equals("rule") || a[1].equals("detail"))) return "error: network: not on a device session";
+          return dev.apksim.net.Net.command(a);
+        }
+        case "inspecttls" -> {
+          return a.length == 2 ? inspectTls(a[1]) : "error: usage: inspecttls retry|install|status";
         }
         // The tab's pace and visibility: the device's encoder keeps its own (scrcpy sends only changed frames).
         case "vsync", "maxfps", "redraw" -> {
@@ -772,6 +811,198 @@ public final class DeviceBridge {
     return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
   }
 
+  // ---------------------------------------------------------------- the network inspector (issue 707)
+
+  /**
+   * The inspector's proxy, and the device pointed at it: the proxy on this Mac's loopback, `adb reverse` to it, the
+   * device's proxy setting (DeviceProxyGuard, with its marker and the watchdog on the device), whose connections are
+   * the app's (DeviceOwners), and whether its TLS can be answered (UserCaTrust, the CA on the device). Anything that
+   * fails leaves the session without an inspector and says why: the device is never left half set up.
+   */
+  private void startInspector() {
+    java.nio.file.Path markers = inspectState.resolve("device-proxy");
+    try {
+      ca = dev.apksim.net.DeviceCa.ensure(inspectState.resolve("inspector-ca"));
+      dev.apksim.UserCaTrust.Verdict trust = dev.apksim.UserCaTrust.of(apk);
+      dev.apksim.net.DeviceProxy p = dev.apksim.net.DeviceProxy.start(ca, trust.trusts(), trust.why(), inspectRules, new dev.apksim.net.DeviceProxy.Device() {
+        @Override
+        public boolean mine() {
+          DeviceOwners o = owners;
+          return o == null || o.mine();
+        }
+
+        @Override
+        public int loopback(int port) throws IOException {
+          return deviceLoopback(port);
+        }
+
+        @Override
+        public void changed() {
+          sayInspect();
+        }
+      });
+      try {
+        proxyMarker = DeviceProxyGuard.set(markers, serial, p.port());
+      } catch (IOException e) {
+        p.close();
+        throw e;
+      }
+      proxy = p;
+      watchdog = DeviceProxyGuard.watchdog(proxyMarker, p.alivePath());
+      int uid = DeviceOwners.uidOf(serial, pkg);
+      DeviceOwners o = new DeviceOwners(serial, uid, p.port());
+      if (o.usable()) owners = o;
+      else scopeWhy = uid <= 0 ? "the app's uid on the device could not be read" : "the device does not let adb read its socket table (/proc/net/tcp)";
+      if (trust.trusts()) {
+        caInstalled = caOnDevice();
+        if (!caInstalled.equals("yes")) pushCa();
+        if (caInstalled.equals("no")) {
+          p.plain("the inspector's CA is not installed on the device yet: install " + CA_ON_DEVICE + " as a CA certificate in the device's security"
+              + " settings (Encryption & credentials > Install a certificate > CA certificate), then send `inspect tls retry`");
+        }
+      }
+      say("network inspector: the device's proxy is " + proxyMarker.ours() + " (it was " + proxyMarker.was() + "), TLS " + p.tls()
+          + (owners == null ? ", every app's traffic is shown" : ", only " + pkg + "'s traffic is shown") + (watchdog ? "" : ", no watchdog on the device"));
+    } catch (IOException | RuntimeException e) {
+      inspectOff = String.valueOf(e.getMessage());
+      say("network inspector: off (" + inspectOff + ")");
+    }
+    sayInspect();
+  }
+
+  /** The inspector's state for the session's page, as one JSON object. */
+  private String inspectJson() {
+    dev.apksim.net.DeviceProxy p = proxy;
+    if (p == null) return "{\"state\":\"off\",\"why\":" + Http.q(inspectOff == null ? "not started" : inspectOff) + "}";
+    StringBuilder b = new StringBuilder("{\"state\":\"on\",\"tls\":").append(Http.q(p.tls()));
+    if (p.plainWhy() != null) b.append(",\"tlsWhy\":").append(Http.q(p.plainWhy()));
+    DeviceOwners o = owners;
+    b.append(",\"scope\":").append(o != null ? "\"app\"" : "\"all\"");
+    if (o == null && scopeWhy != null) b.append(",\"scopeWhy\":").append(Http.q(scopeWhy));
+    if (o != null) b.append(",\"unsure\":").append(o.unsure.get());
+    b.append(",\"watchdog\":").append(watchdog);
+    dev.apksim.net.DeviceCa c = ca;
+    if (c != null) {
+      b.append(",\"ca\":{\"installed\":").append(Http.q(caInstalled)).append(",\"fingerprint\":").append(Http.q(c.fingerprint()));
+      if (caPushed) b.append(",\"path\":").append(Http.q(CA_ON_DEVICE));
+      b.append('}');
+    }
+    Map<String, String> pass = p.passthrough();
+    if (!pass.isEmpty()) {
+      b.append(",\"untouched\":[");
+      int n = 0;
+      for (String h : pass.keySet()) {
+        if (n++ == 50) break;
+        b.append(n > 1 ? "," : "").append(Http.q(h));
+      }
+      b.append(']');
+    }
+    return b.append(",\"decrypted\":").append(p.decrypted.get()).append(",\"carried\":").append(p.carried.get()).append(",\"others\":").append(p.others.get()).append('}').toString();
+  }
+
+  /** Told to the session, which tells its page: a line of its own kind, so nothing the app logs can stand in for it. */
+  private void sayInspect() {
+    System.out.println("[device-inspect] " + inspectJson());
+    System.out.flush();
+  }
+
+  /**
+   * Whether the device has the CA among its user's certificates: "yes", "no" or "unknown". Only a debuggable build can
+   * be asked (`run-as`, as the app, may list the folder Android keeps them in); the file's name is the old OpenSSL hash
+   * of the CA's subject.
+   */
+  private String caOnDevice() {
+    try {
+      DeviceTarget.Result r = DeviceTarget.run(serial, List.of("shell", "run-as " + pkg + " ls /data/misc/user/0/cacerts-added/ 2>&1"), 15, 256 * 1024);
+      String out = r.out();
+      if (out.contains(ca.subjectHashOld() + ".")) return "yes";
+      if (r.code() == 0 || out.contains("No such file")) return out.contains("ermission denied") || out.contains("run-as:") ? "unknown" : "no";
+    } catch (IOException e) {
+      // unknown
+    }
+    return "unknown";
+  }
+
+  private void pushCa() {
+    try {
+      java.nio.file.Path tmp = java.nio.file.Files.createTempFile("apksim-ca-", ".crt");
+      try {
+        java.nio.file.Files.writeString(tmp, ca.pem());
+        caPushed = DeviceTarget.run(serial, List.of("push", tmp.toString(), CA_ON_DEVICE), 30).code() == 0;
+      } finally {
+        java.nio.file.Files.deleteIfExists(tmp);
+      }
+    } catch (IOException e) {
+      caPushed = false;
+    }
+  }
+
+  /** `inspecttls retry|install|status` (the page's `inspect tls ...`). */
+  private String inspectTls(String how) {
+    dev.apksim.net.DeviceProxy p = proxy;
+    if (p == null) return "error: inspect tls: this session runs without the network inspector";
+    switch (how) {
+      case "status" -> {
+        return inspectJson();
+      }
+      case "retry" -> {
+        caInstalled = caOnDevice();
+        p.retryTls();
+        return inspectJson();
+      }
+      case "install" -> {
+        // The CA where the device's own installer finds it, and that screen opened: a person confirms it there, with the
+        // device's lock; nothing here can install a CA for them.
+        pushCa();
+        if (!caPushed) return "error: inspect tls: the CA could not be put on the device";
+        DeviceTarget.shell(serial, "am start -a android.settings.SECURITY_SETTINGS");
+        sayInspect();
+        return inspectJson();
+      }
+      default -> {
+        return "error: usage: inspecttls retry|install|status";
+      }
+    }
+  }
+
+  /** A loopback port here that reaches the device's own loopback `port` (`adb forward`), made once a port. */
+  private int deviceLoopback(int port) throws IOException {
+    Integer have = loopbacks.get(port);
+    if (have != null) return have;
+    synchronized (loopbacks) {
+      have = loopbacks.get(port);
+      if (have != null) return have;
+      if (loopbacks.size() >= 64) throw new IOException("too many of the device's own ports asked for");
+      DeviceTarget.Result f = DeviceTarget.run(serial, List.of("forward", "tcp:0", "tcp:" + port), 15);
+      try {
+        int local = Integer.parseInt(f.out().strip());
+        loopbacks.put(port, local);
+        return local;
+      } catch (NumberFormatException e) {
+        throw new IOException("adb forward failed: " + f.out().strip());
+      }
+    }
+  }
+
+  /** The device's proxy setting back as found, then the proxy, the CA file and the forwards this made. */
+  private void endInspector() {
+    DeviceProxyGuard.Marker m = proxyMarker;
+    if (m != null) {
+      proxyMarker = null;
+      boolean back = DeviceProxyGuard.restore(inspectState.resolve("device-proxy"), serial);
+      say(back ? "network inspector: the device's proxy setting is back as it was (" + m.was() + ")"
+          : "network inspector: the device's proxy setting could not be put back now; this Mac's agent does it when the device is attached again");
+    }
+    dev.apksim.net.DeviceProxy p = proxy;
+    if (p != null) p.close();
+    try {
+      if (caPushed) DeviceTarget.run(serial, List.of("shell", "rm -f " + CA_ON_DEVICE), 10);
+      for (int local : loopbacks.values()) DeviceTarget.run(serial, List.of("forward", "--remove", "tcp:" + local), 10);
+    } catch (IOException e) {
+      // the device is gone: its forwards went with it
+    }
+  }
+
   // ---------------------------------------------------------------- the end
 
   private static String restoreSetting(String key, String was, String valid) {
@@ -782,6 +1013,9 @@ public final class DeviceBridge {
   /** The server, its forward and jar, logcat, and the rotation settings as they were: the device as it was found. */
   private void cleanup() {
     ending = true;
+    // First, and by itself: the device's proxy setting back as found. A device that is gone keeps its marker, and the
+    // agent (or the watchdog on the device) puts it back.
+    endInspector();
     Process lc = logcat;
     if (lc != null) lc.destroy();
     try {

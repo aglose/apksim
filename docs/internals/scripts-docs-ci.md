@@ -50,7 +50,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
   back, the saved bundle, a crash bundle), `replay-adb.py` (a flight recording replayed on a device over adb, shipped in
   releases; `replay-adb-check.py` checks its plan on a synthetic bundle, no device), `beam-device-check.py` (`apksim beam
-  to-device` against a stand-in `adb` and a temporary state folder), `tabfiles-check.py` (a tab's file pushes and their
+  to-device` against a stand-in `adb` and a temporary state folder), `check-device-proxy.sh [APK[=yes|no]...]` (a device
+  session's network inspector without a device, CI quick checks: the proxy driven by the JDK's HTTP client, the device's
+  proxy setting put back on every end against `standin-adb.sh`, a stand-in `adb` with one device kept in a folder, and
+  whether each APK trusts user CAs; docs/beam.md "The inspector on a device"), `tabfiles-check.py` (a tab's file pushes and their
   refusals, and a recording saved and downloaded, against a running `apksim serve --allow-rec`), `kept-check.py` (kept
   sessions on a running `apksim serve --keep-max N`),
   `crawl.py` (explores an APK's screens breadth-first over the control channel: graph, replayable paths, a capture per

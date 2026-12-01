@@ -52,39 +52,43 @@ final class BeamStore {
    * (`off` by default): the network inspector shows the page that started a session the app's traffic. `on`: every session
    * runs it; `optional` (issue 371): a start that asks (`/beam/start`'s `"inspect": true`) gets it, the others do not.
    */
-  record Config(double keepDays, boolean saveSessions, double keepSavedDays, String rec, String inspectNetwork, boolean allowAdb, List<String> forwardAllow, String allowLoopback, int max, boolean devices) {
-    static final Config DEFAULT = new Config(2, false, DEFAULT_KEEP_SAVED_DAYS, "input", "off", false, List.of(), "", 0, false);
+  record Config(double keepDays, boolean saveSessions, double keepSavedDays, String rec, String inspectNetwork, boolean allowAdb, List<String> forwardAllow, String allowLoopback, int max, boolean devices, boolean devicesInspect) {
+    static final Config DEFAULT = new Config(2, false, DEFAULT_KEEP_SAVED_DAYS, "input", "off", false, List.of(), "", 0, false, false);
 
     Config(double keepDays, boolean saveSessions, double keepSavedDays) {
-      this(keepDays, saveSessions, keepSavedDays, DEFAULT_REC, "off", false, List.of(), "", 0, false);
+      this(keepDays, saveSessions, keepSavedDays, DEFAULT_REC, "off", false, List.of(), "", 0, false, false);
     }
 
     Config withRec(String r) {
-      return new Config(keepDays, saveSessions, keepSavedDays, r, inspectNetwork, allowAdb, forwardAllow, allowLoopback, max, devices);
+      return new Config(keepDays, saveSessions, keepSavedDays, r, inspectNetwork, allowAdb, forwardAllow, allowLoopback, max, devices, devicesInspect);
     }
 
     Config withInspect(String mode) {
-      return new Config(keepDays, saveSessions, keepSavedDays, rec, mode, allowAdb, forwardAllow, allowLoopback, max, devices);
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, mode, allowAdb, forwardAllow, allowLoopback, max, devices, devicesInspect);
     }
 
     Config withAdb(boolean on) {
-      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, on, forwardAllow, allowLoopback, max, devices);
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, on, forwardAllow, allowLoopback, max, devices, devicesInspect);
     }
 
     Config withLoopback(String ports) {
-      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, ports, max, devices);
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, ports, max, devices, devicesInspect);
     }
 
     Config withForwardAllow(List<String> prefixes) {
-      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, List.copyOf(prefixes), allowLoopback, max, devices);
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, List.copyOf(prefixes), allowLoopback, max, devices, devicesInspect);
     }
 
     Config withDevices(boolean on) {
-      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, allowLoopback, max, on);
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, allowLoopback, max, on, devicesInspect);
+    }
+
+    Config withDevicesInspect(boolean on) {
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, allowLoopback, max, devices, on);
     }
 
     Config withMax(int n) {
-      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, allowLoopback, n, devices);
+      return new Config(keepDays, saveSessions, keepSavedDays, rec, inspectNetwork, allowAdb, forwardAllow, allowLoopback, n, devices, devicesInspect);
     }
 
     /** The sessions the agent runs at once (issue 569): `max`, else {@link #DEFAULT_MAX}. */
@@ -97,7 +101,8 @@ final class BeamStore {
           + (keepSavedDays < 0 ? "never" : num(keepSavedDays)) + ", rec " + rec
           + ", inspect-network " + inspectNetwork + ", allow-adb " + (allowAdb ? "on" : "off")
           + ", forward-allow " + (forwardAllow.isEmpty() ? "none" : String.join(" ", forwardAllow))
-          + ", allow-loopback " + (allowLoopback.isEmpty() ? "off" : allowLoopback) + ", devices " + (devices ? "on" : "off");
+          + ", allow-loopback " + (allowLoopback.isEmpty() ? "off" : allowLoopback) + ", devices " + (devices ? "on" : "off")
+          + ", devices-inspect " + (devicesInspect ? "on" : "off");
     }
   }
 
@@ -196,6 +201,16 @@ final class BeamStore {
     return readConfig().devices();
   }
 
+  /**
+   * Whether a device session may run the network inspector (issue 707), read at each start. Apart from `devices`: the
+   * inspector changes the device's proxy setting for as long as the session runs, and a proxy on a real device carries
+   * every app's traffic, not only the session's.
+   */
+  boolean devicesInspectNow() {
+    Config c = readConfig();
+    return c.devices() && c.devicesInspect();
+  }
+
   Config readConfig() {
     Config c = Config.DEFAULT;
     try {
@@ -209,7 +224,7 @@ final class BeamStore {
         c = new Config(keep, save, saved, rec, inspectMode(m.get("inspect-network"), c.inspectNetwork()), Boolean.TRUE.equals(m.get("allow-adb")), forwardList(m.get("forward-allow")),
             m.get("allow-loopback") instanceof String l && ports(l) != null ? ports(l) : "",
             m.get("max") instanceof Number mx && mx.intValue() >= 1 && mx.intValue() <= MAX_LIMIT ? mx.intValue() : 0,
-            Boolean.TRUE.equals(m.get("devices")));
+            Boolean.TRUE.equals(m.get("devices")), Boolean.TRUE.equals(m.get("devices-inspect")));
       }
     } catch (IOException | RuntimeException e) {
       System.err.println("[beam] cannot read " + configFile + " (using the defaults): " + e.getMessage());
@@ -228,7 +243,7 @@ final class BeamStore {
         + ",\n  \"keep-saved-days\": " + (c.keepSavedDays() < 0 ? "\"never\"" : num(c.keepSavedDays())) + ",\n  \"rec\": \"" + c.rec() + "\",\n  \"inspect-network\": \"" + c.inspectNetwork() + "\",\n  \"allow-adb\": " + c.allowAdb()
         + ",\n  \"forward-allow\": [" + c.forwardAllow().stream().map(Http::q).collect(java.util.stream.Collectors.joining(", ")) + "]"
         + ",\n  \"allow-loopback\": \"" + c.allowLoopback() + "\""
-        + (c.max() > 0 ? ",\n  \"max\": " + c.max() : "") + ",\n  \"devices\": " + c.devices() + "\n}\n";
+        + (c.max() > 0 ? ",\n  \"max\": " + c.max() : "") + ",\n  \"devices\": " + c.devices() + ",\n  \"devices-inspect\": " + c.devicesInspect() + "\n}\n";
     writeAtomically(configFile, json);
   }
 
@@ -1042,6 +1057,28 @@ final class BeamStore {
       case "to-device" -> {
         return DeviceHandoff.command(store, catalog, args);
       }
+      case "device-proxy" -> {
+        // Issue 707: devices whose proxy setting a session's inspector holds, and those of sessions that are gone put back.
+        Path dir = state.resolve("beam").resolve("device-proxy");
+        List<DeviceProxyGuard.Marker> all = DeviceProxyGuard.markers(dir);
+        if (all.isEmpty()) {
+          System.out.println("no device's proxy setting is held by a session's network inspector");
+          return 0;
+        }
+        for (DeviceProxyGuard.Marker m : all) {
+          System.out.printf("%s: proxy %s (it was %s), %s%n", m.serial(), m.ours(), m.was(), m.ownerAlive() ? "its session runs (pid " + m.pid() + ")" : "its session is gone");
+        }
+        int waiting = DeviceProxyGuard.recover(dir);
+        for (DeviceProxyGuard.Marker m : all) {
+          if (!m.ownerAlive() && !Files.exists(DeviceProxyGuard.file(dir, m.serial()))) System.out.println(m.serial() + ": put back to " + m.was());
+        }
+        if (waiting > 0) {
+          System.out.println(waiting + " not attached now: attach the device and run this again (the agent does it by itself while it runs), or on the device's own"
+              + " shell: settings put global http_proxy :0");
+          return 1;
+        }
+        return 0;
+      }
       case "forget" -> {
         if (!args.isEmpty() && args.get(0).equals("--all")) return forgetAllCommand(store, catalog, args.subList(1, args.size()));
         if (args.size() != 1) return usage();
@@ -1090,19 +1127,19 @@ final class BeamStore {
             case "keep-days" -> {
               Double d = days(v, false);
               if (d == null) return usage();
-              c = new Config(d, c.saveSessions(), c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices());
+              c = new Config(d, c.saveSessions(), c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices(), c.devicesInspect());
               changed = true;
             }
             case "save-sessions" -> {
               Boolean b = onOff(v);
               if (b == null) return usage();
-              c = new Config(c.keepDays(), b, c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices());
+              c = new Config(c.keepDays(), b, c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices(), c.devicesInspect());
               changed = true;
             }
             case "keep-saved-days" -> {
               Double d = days(v, true);
               if (d == null) return usage();
-              c = new Config(c.keepDays(), c.saveSessions(), d, c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices());
+              c = new Config(c.keepDays(), c.saveSessions(), d, c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices(), c.devicesInspect());
               changed = true;
             }
             case "inspect-network" -> {
@@ -1129,6 +1166,13 @@ final class BeamStore {
               Boolean b = onOff(v);
               if (b == null) return usage();
               c = c.withDevices(b);
+              changed = true;
+            }
+            // Issue 707: a device session may run the network inspector (the device's proxy setting is changed meanwhile).
+            case "devices-inspect" -> {
+              Boolean b = onOff(v);
+              if (b == null) return usage();
+              c = c.withDevicesInspect(b);
               changed = true;
             }
             // Issue 426: where a session's forward rules (a page's `inspect rule add ... forward`) may send the app's requests.
@@ -1342,6 +1386,8 @@ final class BeamStore {
              apksim beam run ID [OPTIONS]       opens one in apksim's window, with the data it left
              apksim beam to-device ID [-s SERIAL] [--data] [--settings KEYS|all] [--install replace|skip] [--yes] [--dry-run]
                                                 moves one onto an attached adb device (docs/beam.md "Moving a session to a device")
+             apksim beam device-proxy           devices whose proxy setting a device session's network inspector holds; puts back those
+                                                whose session is gone (the agent does so by itself; docs/beam.md "The inspector on a device")
              apksim beam forget ID              erases one (its build then gets the keep-days hold)
              apksim beam forget --all [--site ORIGIN] [--app PREFIX] [--builds]
                                                 erases every saved session (of one site, or whose app starts with PREFIX); one a tab has
@@ -1350,6 +1396,7 @@ final class BeamStore {
                                 [inspect-network on|optional|off]   (a trusted page sees the app's HTTP(S) traffic: of every session, or only of a start that asks)
                                 [allow-adb on|off]   (every trusted site's page may ask for an adb device on this Mac's loopback and run any adb shell command in its session)
                                 [devices on|off]   (every trusted site's page may list this Mac's adb devices and mirror and drive one in a session: issue 626)
+                                [devices-inspect on|off]   (a device session may run the network inspector: the device's proxy setting points at this Mac while it runs and is put back when it ends, and every app on the device goes through it: issue 707)
                                 [forward-allow URL_PREFIX|none] [forward-disallow URL_PREFIX]   (where a page's forward rules may send the app's requests: http://127.0.0.1:PORT/api for a backend on this Mac)
                                 [allow-loopback PORT[,PORT...]|off]   (every trusted site's app may connect to these ports on this Mac's loopback, e.g. a backend run here; never the agent's or an instance's own)
                                 [allow-download URL] [disallow-download URL]   (where it may fetch a build a page names)
