@@ -1468,7 +1468,11 @@ full (as typed) only for a start with `"adb": true` while `allow-adb` is on (the
 `--full-shell`); else limited: the simulated session's rules (`TabShell.refusal`), nothing the device's shell would read
 as more than one command, and two more for a real phone, where they would reach the whole device: `settings put` only of
 the animation and font scales, `am start`/`am broadcast` only with the app's `-n` or `-p`; `cat` only of a file in the
-app's own folders (through `run-as`, so a debuggable build). Output is kept to 256 KB (adb is stopped past it).
+app's own folders: internal data through `run-as` (so a debuggable build), and the `files/` and `cache/` folders under
+`/sdcard/Android/data/PKG/` (or `/storage/emulated/0/...`) as a plain `cat`, which the shell user may read where
+`run-as` is refused (issue 708; the check is on the path as written and relies on `/sdcard` not supporting symlinks,
+as on stock Android). Output is kept to 256 KB (adb is stopped past it). `scripts/check-device-cat.sh` checks the
+paths.
 
 **Session info.** `i` has `"target": "device"` and `"targetDevice": {"serial", "model", "sdk", "width", "height"}` (the size as `GET /beam/devices` lists it, left out when unknown), `device` the device's own size as `wm size` gives it (`"1920x1080"`, never the simulator's preset name; left out when unknown; a turned device's picture size is in each frame's header), `rec: false`,
 `inspect: false`, `inspectAllowed: false`, `audio: "off"` and no `keep`. Only the bridge's own lines (at the start of a
