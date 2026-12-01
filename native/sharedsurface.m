@@ -21,8 +21,8 @@
 #define MSG_ID 0x51u  // msgh_id of the ring message, so a host can tell it from anything else on its port
 
 static IOSurfaceRef ring[RING];
-static int64_t seqOf[RING];
-static int used[RING];      // whether a frame was ever copied into it: until then only our own Mach port can hold it in use  // the frame last copied into each surface, 0 for none; cleared by the host's release
+static int64_t seqOf[RING];  // the frame last copied into each surface, 0 for none; cleared by the host's release
+static int used[RING];       // whether a frame was ever copied into it: until then only its own Mach port holds it in use
 static int ringW, ringH, next;
 static jint watch;           // the watch the ring belongs to (0: none), so a late release from an old one is ignored
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
