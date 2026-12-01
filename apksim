@@ -119,6 +119,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
   --adb PORT|auto               adb device (adb connect localhost:PORT)
   --headless, --window front|nofocus|background|minimized|hidden
+  --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
   --rec CHANNELS                flight recorder: input,logcat,net,db,screen or all (docs/flight-recorder.md)
   --rec-window S, --rec-checkpoint S   seconds it keeps (120), between checkpoints (30; 0: when asked)
@@ -436,6 +437,9 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # How the Mac window shows itself: front (default), nofocus, background, minimized, hidden. APKSIM_WINDOW sets a
     # default for every launch.
     --window) WINDOW_MODE="$2"; shift 2 ;;
+    # Window > Float on Top from the start: the Mac window stays above other apps'. APKSIM_FLOAT_ON_TOP=1 makes it every
+    # launch's default.
+    --float-on-top) FLOAT_ON_TOP=1; shift ;;
     # Erase the app's data first, so it starts as just installed (reproducible runs).
     --fresh) EXTRA+=("-Dapksim.fresh=true"); shift ;;
     # Never fill a sign-in form from work/autofill (apksim serve's instances: other people use them).
@@ -589,6 +593,7 @@ if [[ -n "${BUNDLES:-}" ]]; then
 fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-front}}")
+[[ "${FLOAT_ON_TOP:-${APKSIM_FLOAT_ON_TOP:-0}}" == 1 ]] && EXTRA+=("-Dapksim.floatOnTop=true") || EXTRA+=("-Dapksim.floatOnTop=false")
 FLAGS="${NO_NET:+n}${NO_SANDBOX:+s}${APKSIM_NO_CORE:+k}${APKSIM_CRAWL_MEM:+m}"
 if [[ "${APKSIM_STANDBY_SLOT:-}" =~ ^[0-9]+$ && -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
   FLAGS="${FLAGS}w${APKSIM_STANDBY_SLOT}"
@@ -647,7 +652,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
       -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).

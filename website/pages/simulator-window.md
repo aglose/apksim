@@ -148,6 +148,8 @@ Toggle **Dark Appearance** (`⌘⇧A`) and scale **font size** (`⌘⇧=`) live 
 <div class="mac-row mac-row--highlight"><span>Actual Size</span><span class="mac-keys"><kbd>⌘</kbd><kbd>1</kbd></span></div>
 <div class="mac-row"><span>Fit Screen</span><span class="mac-keys"><kbd>⌘</kbd><kbd>3</kbd></span></div>
 <div class="mac-row"><span>Zoom In / Out</span><span class="mac-keys"><kbd>⌘</kbd><kbd>=</kbd> <kbd>-</kbd></span></div>
+<div class="mac-sep"></div>
+<div class="mac-row"><span>Float on Top</span><span class="mac-keys"><kbd>⌘</kbd><kbd>⌥</kbd><kbd>T</kbd></span></div>
 </div>
 <div class="menu-preview menu-preview--zoom">
 <div class="zoom-diagram" aria-hidden="true">
@@ -156,7 +158,7 @@ Toggle **Dark Appearance** (`⌘⇧A`) and scale **font size** (`⌘⇧=`) live 
 <div class="zoom-box zoom-box--lg"><span>Zoomed</span><kbd>⌘=</kbd></div>
 </div>
 <div class="menu-preview-meta">
-Zooming scales the window on your Mac's display without changing the Android device's resolution or density in dp.
+Zooming scales the window on your Mac's display without changing the Android device's resolution or density in dp. <strong>Float on Top</strong> keeps the window above other apps' windows (<code>--float-on-top</code> at launch, <code>APKSIM_FLOAT_ON_TOP=1</code> for every launch).
 </div>
 </div>
 </div>

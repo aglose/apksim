@@ -183,12 +183,35 @@ static void applyWindowMode(int mode) {
   }
 }
 
+// Window > Float on Top (--float-on-top, `window float`): above other apps' windows, on every Space and beside
+// full-screen apps (issue 701). Its sheets move with it, and menus, alerts and popovers have levels above a floating
+// window's. A window on every Space cannot be a full-screen one itself, so one that is full-screen floats once it leaves
+// (windowDidExitFullScreen). Setting a level shows no hidden window.
+static BOOL floatOnTop;
+static NSMenuItem *floatItem;
+static void applyFloat(void) {
+  floatItem.state = floatOnTop ? NSControlStateValueOn : NSControlStateValueOff;
+  NSWindow *w = simWindow;
+  if (!w || (w.styleMask & NSWindowStyleMaskFullScreen)) return;
+  NSWindowCollectionBehavior b = NSWindowCollectionBehaviorDefault;
+  if (floatOnTop) {
+    b = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    if (@available(macOS 13.0, *)) b |= NSWindowCollectionBehaviorCanJoinAllApplications;  // Stage Manager too
+  }
+  w.collectionBehavior = b;
+  w.level = floatOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+}
+
 @interface MenuTarget : NSObject <NSApplicationDelegate>
 @end
 static void setZoom(int how);
 @implementation MenuTarget
 - (void)fire:(NSMenuItem *)item { post(EV_COMMAND, (float)item.tag, 0, 0); }
 - (void)zoom:(NSMenuItem *)item { setZoom((int)item.tag); }
+- (void)toggleFloat:(NSMenuItem *)item {
+  floatOnTop = !floatOnTop;
+  applyFloat();
+}
 // Quit as closing the window does, so the app's main thread exits on its own path (it saves caches first).
 - (void)quit:(id)sender { post(EV_CLOSE, 0, 0, 0); }
 // The window server activates a newly launched regular app (one with a Dock icon) just after it finishes launching,
@@ -368,6 +391,11 @@ static void buildMenus(NSMenu *bar) {
     z.tag = i;
     [window addItem:z];
   }
+  [window addItem:[NSMenuItem separatorItem]];
+  floatItem = [[NSMenuItem alloc] initWithTitle:@"Float on Top" action:@selector(toggleFloat:) keyEquivalent:@"t"];
+  floatItem.keyEquivalentModifierMask = cmd | opt;
+  floatItem.target = menuTarget;
+  [window addItem:floatItem];
   NSMenu *debug = submenu(bar, @"Debug");
   addItem(debug, @"Slow Animations", TAG_SLOW_ANIMATIONS, @"t", cmd);
   addItem(debug, @"Simulate Memory Warning", TAG_MEMORY, @"m", cmd | shift);
@@ -604,6 +632,7 @@ static int androidMeta(NSEventModifierFlags f) {
 }
 - (void)windowDidResize:(NSNotification *)n { [self postResize:!(self.window.inLiveResize || scriptedLive)]; }
 - (void)windowDidEndLiveResize:(NSNotification *)n { [self postResize:YES]; }
+- (void)windowDidExitFullScreen:(NSNotification *)n { applyFloat(); }
 @end
 
 // Not the GCD main queue: [NSApp run] never returns, and that queue is serial, so anything queued
@@ -682,9 +711,16 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   [vsyncLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
   [window makeFirstResponder:view];
   simWindow = window;
+  applyFloat();
   // Shown now in front mode, as before; the others wait for applicationDidFinishLaunching (above).
   if (mode == WIN_FRONT) applyWindowMode(mode);
 }
+
+// Before nativeOpen: the window opens floating (--float-on-top).
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenFloating(JNIEnv *env, jclass c) { floatOnTop = YES; }
+
+// Whether Float on Top is on, for the launch a restarting app comes back in.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_SimWindow_nativeFloating(JNIEnv *env, jclass c) { return floatOnTop; }
 
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetOpenOrigin(JNIEnv *env, jclass c, jint x, jint y) {
   openOrigin = NSMakePoint(x, y);
@@ -1552,6 +1588,7 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_SimWindow_nativeFoldBegin(JNIEnv *env
         // resized about its centre under an overlay whose rectangles must stay put.
         // Over the menu bar and the Dock: the device may swing past them for a moment (it nears the viewer as it turns).
         foldWindow.level = NSMainMenuWindowLevel + 1;
+        foldWindow.collectionBehavior = win.collectionBehavior;  // a floating window may be on another app's full-screen Space
         [foldWindow orderWindow:NSWindowAbove relativeTo:win.windowNumber];
         [CATransaction flush];
         [foldWindow displayIfNeeded];
@@ -2444,6 +2481,14 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeWindowMode(JNIEnv *env, j
   onMain(^{ applyWindowMode(mode); });
 }
 
+// `window float on|off|toggle`: 1, 0, or -1 to toggle.
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetFloat(JNIEnv *env, jclass c, jint on) {
+  onMain(^{
+    floatOnTop = on < 0 ? !floatOnTop : on != 0;
+    applyFloat();
+  });
+}
+
 // What the window is doing: visible/minimized/hidden, and whether apksim is the active app.
 JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeWindowState(JNIEnv *env, jclass c) {
   __block NSString *state = @"no window";
@@ -2454,8 +2499,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeWindowState(JNIEnv *en
       NSString *shown = NSApp.hidden ? @"hidden (app)" : w.miniaturized ? @"minimized" : w.visible ? @"visible" : @"hidden";
       // The content's size in points and the device pixels per point (the zoom), for `window click`.
       NSSize content = w.contentView.bounds.size;
-      state = [NSString stringWithFormat:@"%@, %@%@, content %.0fx%.0f pt, %.3f px/pt", shown, NSApp.active ? @"active" : @"not active",
-                                         w.visible && w.isKeyWindow && NSApp.active ? @", key" : @"", content.width, content.height,
+      state = [NSString stringWithFormat:@"%@, %@%@%@, content %.0fx%.0f pt, %.3f px/pt", shown, NSApp.active ? @"active" : @"not active",
+                                         w.visible && w.isKeyWindow && NSApp.active ? @", key" : @"",
+                                         w.level == NSFloatingWindowLevel ? @", floating" : @"", content.width, content.height,
                                          deviceScale];
     }
     dispatch_semaphore_signal(done);
