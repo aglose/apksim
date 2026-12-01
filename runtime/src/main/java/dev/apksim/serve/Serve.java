@@ -624,7 +624,21 @@ public final class Serve {
     timer.scheduleWithFixedDelay(() -> sessions.values().forEach(Session::tick), 2, 2, TimeUnit.SECONDS);
     // Issue 707: a device whose proxy setting a session's inspector left set (its bridge was killed, the device was
     // unplugged) gets it back as soon as adb has the device again; at once when the agent starts.
-    if (beam) timer.scheduleWithFixedDelay(() -> DeviceProxyGuard.recover(deviceProxyDir()), 0, 5, TimeUnit.SECONDS);
+    // On a thread of its own: it waits for adb, and the timer's other work (sessions' idle limits, pings) must not.
+    if (beam) {
+      ScheduledExecutorService proxies = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "serve-device-proxy");
+        t.setDaemon(true);
+        return t;
+      });
+      proxies.scheduleWithFixedDelay(() -> {
+        try {
+          DeviceProxyGuard.recover(deviceProxyDir());
+        } catch (RuntimeException e) {
+          System.err.println("[beam] device proxy recovery: " + e);  // and again in 5 s: a task that throws is not run again
+        }
+      }, 0, 5, TimeUnit.SECONDS);
+    }
     timer.scheduleWithFixedDelay(() -> {
       if (beam) sweepBeam();
       else {
@@ -674,7 +688,10 @@ public final class Serve {
       // page's request meanwhile calls the exit off.
       long[] exitingSince = {0};
       timer.scheduleWithFixedDelay(() -> {
-        boolean idle = sessions.isEmpty() && busy.get() == 0 && System.currentTimeMillis() - lastActivity > agentIdleSeconds * 1000L;
+        // Issue 707: not while a device still has a proxy setting to get back (its marker under a day old): launchd
+        // starts the agent again only for a page, and the device may be plugged in again long before one asks.
+        boolean idle = sessions.isEmpty() && busy.get() == 0 && System.currentTimeMillis() - lastActivity > agentIdleSeconds * 1000L
+            && !DeviceProxyGuard.waiting(deviceProxyDir(), 24 * 3_600_000L);
         if (!idle) {
           if (exitingSince[0] != 0) store.agentState(Integer.toString(port));
           exitingSince[0] = 0;
@@ -2826,7 +2843,13 @@ public final class Serve {
   }
 
   private void ensureInspectorCa() throws IOException {
-    dev.apksim.net.DeviceCa.ensure(inspectorCaDir());
+    try {
+      dev.apksim.net.DeviceCa.ensure(inspectorCaDir());
+    } catch (IOException e) {
+      // The page gets the reason without this Mac's folder names; the agent's log has them.
+      System.err.println("[beam] the inspector's CA: " + e);
+      throw new IOException("this Mac's inspector CA could not be made or read (the agent's log says why; its files are in the agent's state folder, beam/inspector-ca)");
+    }
   }
 
   /** What GET /beam/devices last said of each ready device, for the session's `i` message. */

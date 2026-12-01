@@ -65,7 +65,7 @@ public final class DeviceCa {
       byte[] sig = s.sign();
       s.initVerify(c.getPublicKey());
       s.update(new byte[] {1});
-      if (!s.verify(sig)) throw new IOException(crt + " and " + p8 + " do not belong together (remove both for a new CA)");
+      if (!s.verify(sig)) throw new IOException("ca.crt and ca.p8 in " + dir + " do not belong together (remove both for a new CA)");
       return new DeviceCa(c, k);
     } catch (GeneralSecurityException e) {
       throw new IOException("the inspector's CA in " + dir + " cannot be read: " + e.getMessage(), e);
@@ -74,6 +74,11 @@ public final class DeviceCa {
 
   private static synchronized void create(Path dir, Path crt, Path p8) throws IOException, GeneralSecurityException {
     Files.createDirectories(dir);
+    try {
+      Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
+    } catch (UnsupportedOperationException e) {
+      // a file system without them
+    }
     KeyPair kp = keys();
     byte[] id = new byte[4];
     new SecureRandom().nextBytes(id);

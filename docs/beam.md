@@ -1430,7 +1430,7 @@ options (400, naming them: they are the simulator's), `saved`/`dataFrom`/`data` 
 `"inspect": true` while `devices-inspect` is off (409; "The inspector on a device", below). A device session counts toward `max`. `"adb": true` gives it the whole shell where `allow-adb` is on, as for a
 simulated session; no adb device is published (the device is one already).
 
-**The bridge.** A device session's "instance" is `DeviceBridge`, a small JVM (`-Xmx64m`, C1) the agent starts with its
+**The bridge.** A device session's "instance" is `DeviceBridge`, a small JVM (`-Xmx64m`, 256 MB with the inspector, C1) the agent starts with its
 own java and class path in place of the launcher. It runs scrcpy's server on the device and serves the instance's own
 control protocol on a loopback port, printed as `[apksim] control port N`, so `Session` relays it as it relays a
 simulated screen (acks, the in-flight window, viewers). Unlike an instance, whose port reaches a sandboxed app, the
@@ -1521,7 +1521,10 @@ tells the session app's connections from the others' (`serve/DeviceOwners`): onl
 the rest are carried untouched and counted, never shown. The table is read once per batch of new connections; a
 connection whose owner cannot be told (the table changed between the connection and the look, or two apps connected
 in the same instant) counts as not the app's (`unsure` counts those). Where the table cannot be read (`"scope": "all"`,
-with `scopeWhy`) every app's traffic through the proxy is listed, and the page must say so.
+with `scopeWhy`) every app's traffic through the proxy is listed, and decrypted where that app trusts the CA; the page
+must say so. The scope is settled before the device's setting changes, so no other app's first connections slip in.
+While the setting is in force any app on the device can reach, through the proxy, what this Mac can reach (its VPN, its
+local network), except this Mac's own loopback: run it on a device whose apps you trust that far.
 
 **TLS.** Reading TLS needs the app to trust a CA of this Mac's. The agent makes one per Mac (`net/DeviceCa`:
 `STATE/beam/inspector-ca/ca.crt` and the key beside it, mode 600; EC P-256, named "apksim inspector CA" with 8 hex
@@ -1541,9 +1544,13 @@ security config, or its config lists `<certificates src="user"/>` (in `<debug-ov
   status` answers the state. Each is answered `n r tls {inspectDevice}`. For a debuggable build the bridge can see
   whether the CA is installed (`run-as PKG ls /data/misc/user/0/cacerts-added/`, by the CA's subject hash): `ca.installed`
   is `yes`, `no` or `unknown`, and decryption starts off while it is `no`.
+- The CA stays installed after the session, until its owner removes it (Settings > Security > Encryption & credentials >
+  User credentials or Trusted credentials > User). It is valid for ten years and for any name, and whoever reads its key
+  on this Mac (`ca.p8`) can read the traffic of every app on that device that trusts user CAs: remove it from a device
+  that no longer needs it, and delete `STATE/beam/inspector-ca` for a new one.
 - An app that refuses the certificate anyway (the CA removed, a pinned host): two refusals before any connection was
   accepted turn decryption off for the session (`tls: plain`, with why), so a wrong guess costs the app two failed
-  requests; after that, a host that refuses while others accept (certificate pinning) is carried untouched from then on
+  requests (not when the device was seen to have the CA: refusals are then one host's each); after that, a host that refuses while others accept (certificate pinning) is carried untouched from then on
   and named in `untouched`. A server this Mac cannot verify itself is carried untouched too, so the app's own check
   decides.
 
@@ -1569,9 +1576,12 @@ device is untouched). The inspector's own words are a simulated session's: `insp
   crash of the agent itself, and when a device that was away comes back.
 - The device unplugged, or this Mac asleep or off: nothing here can reach it, so a watchdog is left on the device (a
   shell loop in its own session: every 3 s it asks the proxy a question only this session's proxy can answer, and after
-  three misses puts the setting back itself; it ends when the setting is no longer ours). `watchdog: false` in the
-  state when the device's shell could not ask (no `nc`): the page should say that pulling the cable then leaves the
-  proxy set until the device is attached again.
+  three misses puts the setting back itself; it ends when the setting is no longer ours). A device whose shell cannot
+  ask (no `nc`) gets no inspector: the setting is put back at once and the state is `off` with why. The bridge looks at
+  the setting every 10 s, and says `off` once it is no longer its own (a Mac that slept past the watchdog's patience).
+- A reboot ends the watchdog and keeps the setting: the marker waits, and an agent that has one under a day old does not
+  take its idle exit (launchd would start it again only for a page). No answer from the device's settings service, as
+  right after a boot, is never taken for "restored".
 - By hand: `apksim beam device-proxy` lists the markers and puts back what it can (exit 1 while a device it waits for
   is not attached). On the device itself, with no Mac: `settings put global http_proxy :0` in a shell. The setting is
   global and kept, so neither Wi-Fi off and on nor a reboot clears it; the watchdog, the agent or that command do.

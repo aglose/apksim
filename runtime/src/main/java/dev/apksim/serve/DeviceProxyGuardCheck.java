@@ -123,6 +123,19 @@ final class DeviceProxyGuardCheck {
     }
     check(refused && setting("http_proxy").equals("127.0.0.1:" + port), "a second session on the device while one holds its proxy is refused");
 
+    // The settings service not answering (right after a boot): that proves nothing, so the marker stays.
+    Files.createFile(state.resolve("settings-down"));
+    check(!DeviceProxyGuard.restore(markers, SERIAL) && Files.exists(DeviceProxyGuard.file(markers, SERIAL)), "no answer from the device's settings: not taken for restored, the marker stays");
+    Files.delete(state.resolve("settings-down"));
+    check(setting("http_proxy").equals("127.0.0.1:" + port), "(the setting was still ours)");
+    // A recovery that saw an older session's marker leaves the one there now alone.
+    DeviceProxyGuard.Marker older = new DeviceProxyGuard.Marker(SERIAL, "null", port - 1, dead.pid(), 1);
+    check(DeviceProxyGuard.restore(markers, SERIAL, older) && DeviceProxyGuard.read(DeviceProxyGuard.file(markers, SERIAL)).equals(m)
+        && setting("http_proxy").equals("127.0.0.1:" + port), "a recovery acting on an older session's marker touches neither the new marker nor its setting");
+    check(DeviceProxyGuard.waiting(markers, 60_000), "a marker keeps the agent from its idle exit");
+    check(DeviceProxyGuard.notOurs("null", m) && DeviceProxyGuard.notOurs("192.0.2.99:1", m) && !DeviceProxyGuard.notOurs(m.ours(), m) && !DeviceProxyGuard.notOurs("", m)
+        && !DeviceProxyGuard.notOurs("cmd: Can't find service: settings", m), "what says the setting is no longer ours, and what says nothing");
+
     // The proxy gone with the setting still ours (the cable pulled, the Mac asleep): the device's watchdog puts it back.
     check(DeviceProxyGuard.watchdog(m, p.alivePath()), "the watchdog again");
     p.close();

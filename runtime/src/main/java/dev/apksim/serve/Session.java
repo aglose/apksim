@@ -1835,9 +1835,10 @@ final class Session {
           // which start the line, are read, and none of the instance's markers (data slot, permissions) apply.
           if (line.startsWith("[device-inspect] {") && line.length() < 20_000) {
             // The inspector's state on the device (issue 707), whenever it changes.
-            String json = line.substring("[device-inspect] ".length());
-            deviceInspect = json;
-            Thread.ofVirtual().start(() -> ws.sendText("d {\"inspectDevice\":" + json + "}"));
+            deviceInspect = line.substring("[device-inspect] ".length());
+            // Off this thread (a slow tab must not hold up the log), and always the newest state: two changes close
+            // together may be sent in either order, and each then says the same, last, thing.
+            Thread.ofVirtual().start(() -> ws.sendText("d {\"inspectDevice\":" + deviceInspect + "}"));
             continue;
           }
           if (port.isDone()) {

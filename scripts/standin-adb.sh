@@ -5,7 +5,7 @@
 # this machine's bash, with the device's own commands first on its PATH (links to this script in STATE/bin, told apart
 # by the name they are run as, so a `sh -c` or `nohup` the line starts finds them too), so the shell lines apksim sends
 # are run as they are written:
-#   settings get|put|delete global KEY [VALUE]   and, as Android's ConnectivityService does, a put of http_proxy
+#   settings get|put|delete global KEY [VALUE]   (fails while STATE/settings-down exists, as right after a boot) and, as Android's ConnectivityService does, a put of http_proxy
 #     sets the proxy in force (global_http_proxy_host), a delete does not change it
 #   cmd package list packages -U PKG             uid 10123
 #   run-as PKG ls DIR                            the files of STATE/cacerts (the user's installed CAs)
@@ -18,6 +18,7 @@ mkdir -p "$STATE"
 # The device's own commands, run from `adb shell` lines through the links in STATE/bin.
 case "$(basename "$0")" in
   settings)
+    [ -e "$STATE/settings-down" ] && { echo "cmd: Can't find service: settings"; exit 20; }
     f="$STATE/setting-$3"
     case "$1" in
       get) if [ -e "$f" ]; then /bin/cat "$f"; else echo null; fi ;;
@@ -54,6 +55,10 @@ case "$1" in
   devices)
     echo "List of devices attached"
     [ -e "$STATE/unplugged" ] || echo "$SERIAL device usb:1-1 product:standin model:Standin_Phone transport_id:1"
+    ;;
+  get-state)
+    gone
+    echo device
     ;;
   reverse)
     gone

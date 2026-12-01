@@ -82,6 +82,7 @@ public final class DeviceProxy implements java.io.Closeable {
   private volatile String plainWhy;
   private volatile boolean closed;
   private final AtomicInteger accepted = new AtomicInteger(), refused = new AtomicInteger();
+  private volatile boolean caKnown;
   /** Connections decrypted, carried unread for the app, and carried for other apps (never listed). */
   public final AtomicInteger decrypted = new AtomicInteger(), carried = new AtomicInteger(), others = new AtomicInteger();
 
@@ -156,6 +157,14 @@ public final class DeviceProxy implements java.io.Closeable {
     device.changed();
   }
 
+  /**
+   * Whether the device is known to have the CA installed (the bridge looked): refusals are then pinned hosts', one by
+   * one, and never a reason to stop decrypting for the whole session.
+   */
+  public void caKnown(boolean known) {
+    caKnown = known;
+  }
+
   /** Interception off for the session, with the reason a page shows. */
   public void plain(String why) {
     plainWhy = why;
@@ -180,6 +189,12 @@ public final class DeviceProxy implements java.io.Closeable {
         Thread.ofVirtual().name("apksim-device-proxy-conn").start(() -> serve(s));
       } catch (IOException e) {
         if (server.isClosed()) return;
+        // Out of descriptors, most likely: not a loop that takes a core while it lasts.
+        try {
+          Thread.sleep(100);
+        } catch (InterruptedException ie) {
+          return;
+        }
       }
     }
   }
@@ -215,13 +230,20 @@ public final class DeviceProxy implements java.io.Closeable {
         reply(out, 400, "not a proxy request");
         return;
       }
+      boolean connect = p[0].equals("CONNECT");
+      if (!connect && !p[1].regionMatches(true, 0, "http://", 0, 7)) {
+        // Before anything is asked of the device: a page in this Mac's browser can send this port a request, and it
+        // gets no more than this answer (no look at the device's sockets, no count).
+        reply(out, 400, "this is a proxy: it takes CONNECT and absolute http:// requests");
+        return;
+      }
       // Whose connection: asked while the device's socket is still there to be looked up.
       boolean mine = device.mine();
       if (!mine) others.incrementAndGet();
-      s.setSoTimeout(0);
-      if (p[0].equals("CONNECT")) connect(s, in, out, p[1], mine);
-      else if (p[1].regionMatches(true, 0, "http://", 0, 7)) plain(s, in, out, p, mine);
-      else reply(out, 400, "this is a proxy: it takes CONNECT and absolute http:// requests");
+      // The read timeout stays until the request's headers are in (connect and plain lift it then): a client that sends a
+      // first line and nothing more is closed after it, not held for good.
+      if (connect) connect(s, in, out, p[1], mine);
+      else plain(s, in, out, p, mine);
     } catch (IOException | RuntimeException e) {
       if (Boolean.getBoolean("apksim.networkTrace")) Net.log("device proxy: " + e);
     } finally {
@@ -294,6 +316,7 @@ public final class DeviceProxy implements java.io.Closeable {
 
   private void connect(Socket s, BufferedInputStream in, OutputStream out, String target, boolean mine) throws IOException {
     headers(in);
+    s.setSoTimeout(0);
     int colon = target.lastIndexOf(':');
     String host = colon <= 0 ? "" : target.substring(0, colon);
     if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
@@ -507,10 +530,14 @@ public final class DeviceProxy implements java.io.Closeable {
     String m = String.valueOf(e.getMessage());
     boolean alert = m.contains("certificate") || m.contains("unknown_ca") || m.contains("bad_certificate");
     if (Boolean.getBoolean("apksim.networkTrace")) Net.log("device proxy: " + name + ":" + port + " did not complete TLS: " + m);
-    // Before anything was accepted every failure counts (two of them end interception); after, a silent one alone does not.
-    if (!alert && accepted.get() > 0 && silent.merge(key, 1, Integer::sum) < 2) return;
+    // Whether the app has the CA: it accepted a certificate of it, or the device was seen to have it installed. Then a
+    // refusal is that server's own (pinning), however early: an app whose first requests go to pinned hosts must not
+    // lose interception for the rest.
+    boolean trusted = accepted.get() > 0 || caKnown;
+    // Before that every failure counts (two of them end interception); after, a silent one alone does not.
+    if (!alert && trusted && silent.merge(key, 1, Integer::sum) < 2) return;
     int n = refused.incrementAndGet();
-    if (accepted.get() == 0) {
+    if (!trusted) {
       Inspector.failure(name, port, "the app refused the inspector's certificate (" + m + ")");
       if (n >= GIVE_UP_AFTER) plain("the app does not accept the inspector's CA: it is not installed on the device as a user CA certificate, or the build does not trust user CAs");
       return;
@@ -576,6 +603,7 @@ public final class DeviceProxy implements java.io.Closeable {
       kept.add(h);
     }
     if (!upgrade) kept.add("Connection: close");
+    s.setSoTimeout(0);
     InetAddress address;
     try {
       address = resolve(host);

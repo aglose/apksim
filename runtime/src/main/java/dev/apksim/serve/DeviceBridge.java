@@ -72,7 +72,7 @@ public final class DeviceBridge {
   private volatile DeviceProxyGuard.Marker proxyMarker;
   private volatile DeviceOwners owners;
   private volatile boolean watchdog, caPushed;
-  private volatile String inspectOff, scopeWhy, caInstalled = "unknown";
+  private volatile String inspectOff, scopeWhy, proxyLost, caInstalled = "unknown";
   /** This Mac's loopback ports forwarded to the device's own (a target on the device's loopback), by device port. */
   private final Map<Integer, Integer> loopbacks = new java.util.concurrent.ConcurrentHashMap<>();
   private static final String CA_ON_DEVICE = "/sdcard/Download/apksim-inspector-ca.crt";
@@ -821,10 +821,16 @@ public final class DeviceBridge {
    */
   private void startInspector() {
     java.nio.file.Path markers = inspectState.resolve("device-proxy");
+    dev.apksim.net.DeviceProxy p = null;
     try {
-      ca = dev.apksim.net.DeviceCa.ensure(inspectState.resolve("inspector-ca"));
+      try {
+        ca = dev.apksim.net.DeviceCa.ensure(inspectState.resolve("inspector-ca"));
+      } catch (IOException e) {
+        say("network inspector: " + e.getMessage());  // the log has the folder; the page is told without it
+        throw new IOException("this Mac's inspector CA could not be read");
+      }
       dev.apksim.UserCaTrust.Verdict trust = dev.apksim.UserCaTrust.of(apk);
-      dev.apksim.net.DeviceProxy p = dev.apksim.net.DeviceProxy.start(ca, trust.trusts(), trust.why(), inspectRules, new dev.apksim.net.DeviceProxy.Device() {
+      p = dev.apksim.net.DeviceProxy.start(ca, trust.trusts(), trust.why(), inspectRules, new dev.apksim.net.DeviceProxy.Device() {
         @Override
         public boolean mine() {
           DeviceOwners o = owners;
@@ -841,39 +847,73 @@ public final class DeviceBridge {
           sayInspect();
         }
       });
-      try {
-        proxyMarker = DeviceProxyGuard.set(markers, serial, p.port());
-      } catch (IOException e) {
-        p.close();
-        throw e;
-      }
-      proxy = p;
-      watchdog = DeviceProxyGuard.watchdog(proxyMarker, p.alivePath());
+      // Everything that decides what is read and shown comes before the device's traffic does: whose connections are the
+      // app's, and whether the CA is there. Set the other way round, every app's first connections counted as the app's.
       int uid = DeviceOwners.uidOf(serial, pkg);
       DeviceOwners o = new DeviceOwners(serial, uid, p.port());
       if (o.usable()) owners = o;
       else scopeWhy = uid <= 0 ? "the app's uid on the device could not be read" : "the device does not let adb read its socket table (/proc/net/tcp)";
       if (trust.trusts()) {
         caInstalled = caOnDevice();
+        p.caKnown(caInstalled.equals("yes"));
         if (!caInstalled.equals("yes")) pushCa();
         if (caInstalled.equals("no")) {
           p.plain("the inspector's CA is not installed on the device yet: install " + CA_ON_DEVICE + " as a CA certificate in the device's security"
               + " settings (Encryption & credentials > Install a certificate > CA certificate), then send `inspect tls retry`");
         }
       }
+      proxyMarker = DeviceProxyGuard.set(markers, serial, p.port());
+      watchdog = DeviceProxyGuard.watchdog(proxyMarker, p.alivePath());
+      // Without it a pulled cable would leave the device with no network until it is plugged in here again.
+      if (!watchdog) throw new IOException("no watchdog could be left on the device (its shell has no nc that reaches this Mac), and without one a pulled cable would leave it with no network");
+      if (ending) throw new IOException("the session is ending");
+      proxy = p;
       say("network inspector: the device's proxy is " + proxyMarker.ours() + " (it was " + proxyMarker.was() + "), TLS " + p.tls()
-          + (owners == null ? ", every app's traffic is shown" : ", only " + pkg + "'s traffic is shown") + (watchdog ? "" : ", no watchdog on the device"));
+          + (owners == null ? ", every app's traffic is shown" : ", only " + pkg + "'s traffic is shown"));
+      Thread.ofVirtual().name("apksim-device-proxy-look").start(this::watchProxySetting);
     } catch (IOException | RuntimeException e) {
+      // Nothing half set up: the device's setting back first, while the proxy still answers.
+      DeviceProxyGuard.Marker m = proxyMarker;
+      if (m != null && DeviceProxyGuard.restore(markers, serial, m)) proxyMarker = null;
+      if (p != null) p.close();
       inspectOff = String.valueOf(e.getMessage());
       say("network inspector: off (" + inspectOff + ")");
     }
     sayInspect();
   }
 
+  /**
+   * Looks every 10 s whether the device still points here. The device's watchdog puts the setting back while this Mac
+   * is asleep, and a person may change it: the page must not go on saying the inspector is on.
+   */
+  private void watchProxySetting() {
+    DeviceProxyGuard.Marker m = proxyMarker;
+    try {
+      while (!ending && m != null && m == proxyMarker) {
+        Thread.sleep(10_000);
+        DeviceTarget.Result r;
+        try {
+          r = DeviceTarget.run(serial, List.of("shell", "settings get global http_proxy"), 15);
+        } catch (IOException e) {
+          continue;  // away for now
+        }
+        if (ending || r.code() != 0 || !DeviceProxyGuard.notOurs(r.out().strip(), m)) continue;
+        proxyLost = "the device's proxy setting is no longer this session's (its watchdog put it back while this Mac could not be reached, or"
+            + " someone changed it); start the session again for the inspector";
+        say("network inspector: off (" + proxyLost + ")");
+        sayInspect();
+        return;
+      }
+    } catch (InterruptedException e) {
+      // ending
+    }
+  }
+
   /** The inspector's state for the session's page, as one JSON object. */
   private String inspectJson() {
     dev.apksim.net.DeviceProxy p = proxy;
     if (p == null) return "{\"state\":\"off\",\"why\":" + Http.q(inspectOff == null ? "not started" : inspectOff) + "}";
+    if (proxyLost != null) return "{\"state\":\"off\",\"why\":" + Http.q(proxyLost) + "}";
     StringBuilder b = new StringBuilder("{\"state\":\"on\",\"tls\":").append(Http.q(p.tls()));
     if (p.plainWhy() != null) b.append(",\"tlsWhy\":").append(Http.q(p.plainWhy()));
     DeviceOwners o = owners;
@@ -947,6 +987,7 @@ public final class DeviceBridge {
       }
       case "retry" -> {
         caInstalled = caOnDevice();
+        p.caKnown(caInstalled.equals("yes"));
         p.retryTls();
         return inspectJson();
       }
@@ -987,9 +1028,15 @@ public final class DeviceBridge {
   /** The device's proxy setting back as found, then the proxy, the CA file and the forwards this made. */
   private void endInspector() {
     DeviceProxyGuard.Marker m = proxyMarker;
+    if (m == null && inspectState != null) {
+      // Ended while the setting was being made (DeviceProxyGuard.set had not returned): the marker on disk says so.
+      java.nio.file.Path f = DeviceProxyGuard.file(inspectState.resolve("device-proxy"), serial);
+      DeviceProxyGuard.Marker there = java.nio.file.Files.exists(f) ? DeviceProxyGuard.read(f) : null;
+      if (there != null && there.pid() == ProcessHandle.current().pid()) m = there;
+    }
     if (m != null) {
       proxyMarker = null;
-      boolean back = DeviceProxyGuard.restore(inspectState.resolve("device-proxy"), serial);
+      boolean back = DeviceProxyGuard.restore(inspectState.resolve("device-proxy"), serial, m);
       say(back ? "network inspector: the device's proxy setting is back as it was (" + m.was() + ")"
           : "network inspector: the device's proxy setting could not be put back now; this Mac's agent does it when the device is attached again");
     }

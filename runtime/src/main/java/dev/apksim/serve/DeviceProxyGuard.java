@@ -37,6 +37,8 @@ final class DeviceProxyGuard {
 
   /** What the device's own setting may look like for this to promise it back: `null`, empty, or host:port. */
   private static final String RESTORABLE = "null|[A-Za-z0-9._\\-\\[\\]:]{0,300}";
+  /** What `settings get` answers when it worked: `null` or a value. Empty, or an error's words, is no answer. */
+  private static final String ANSWERED = "null|[A-Za-z0-9._\\-\\[\\]:]{1,300}";
 
   record Marker(String serial, String was, int port, long pid, long started) {
     String json() {
@@ -82,7 +84,8 @@ final class DeviceProxyGuard {
     Marker old = Files.exists(f) ? read(f) : null;
     if (old != null) {
       if (old.ownerAlive()) throw new IOException("another session already holds the device's proxy setting");
-      if (!restore(dir, serial)) throw new IOException("an earlier session's proxy setting on the device could not be put back yet");
+      if (!restore(dir, serial, old)) throw new IOException("an earlier session's proxy setting on the device could not be put back yet");
+      if (Files.exists(f)) throw new IOException("another session has just taken the device's proxy setting");
     } else {
       Files.deleteIfExists(f);  // unreadable: nothing in it to put back
     }
@@ -102,7 +105,7 @@ final class DeviceProxyGuard {
       DeviceTarget.Result put = DeviceTarget.run(serial, List.of("shell", "settings put global http_proxy " + m.ours() + "; settings get global http_proxy"), 15);
       if (put.code() != 0 || !put.out().strip().equals(m.ours())) throw new IOException("the device did not take the proxy setting: " + put.out().strip());
     } catch (IOException e) {
-      restore(dir, serial);
+      restore(dir, serial, m);
       throw e;
     }
     return m;
@@ -120,14 +123,22 @@ final class DeviceProxyGuard {
     return "settings put global http_proxy " + DeviceHandoff.q(was) + ";";
   }
 
-  /**
-   * Puts the device's setting back from its marker and removes the marker. True when no marker is left: restored, or
-   * there was none. False when the device could not be reached: the marker stays for the next try.
-   */
+  /** {@link #restore(Path, String, Marker)} of whichever marker the device has. */
   static boolean restore(Path dir, String serial) {
+    return restore(dir, serial, null);
+  }
+
+  /**
+   * Puts the device's setting back from its marker and removes the marker. True when nothing is left to do: restored,
+   * or there was none. False when the device could not be reached or did not answer: the marker stays for the next
+   * try. With `expected`, only that marker is acted on and removed: a caller that saw a dead session's marker a moment
+   * ago (the agent's recovery) must not undo or forget the session that has started on the device since.
+   */
+  static boolean restore(Path dir, String serial, Marker expected) {
     Path f = file(dir, serial);
     if (!Files.exists(f)) return true;
     Marker m = read(f);
+    if (m != null && expected != null && !m.equals(expected)) return true;  // another session's by now: its own to put back
     if (m == null) {
       // Not ours to interpret: left for a person, with its name saying so, rather than tried for ever.
       try {
@@ -144,17 +155,38 @@ final class DeviceProxyGuard {
       DeviceTarget.Result r = DeviceTarget.run(serial, List.of("shell", cmd), 20);
       String now = null;
       for (String l : r.out().split("\n")) if (l.strip().startsWith("now=")) now = l.strip().substring(4);
-      if (r.code() != 0 || now == null || now.equals(m.ours())) return false;
+      // Restored only when the device said what the setting is now and it is not ours. No answer (the settings service
+      // not up yet after a reboot, an error's words) proves nothing: the marker is all that can still put it back.
+      if (r.code() != 0 || now == null || !now.matches(ANSWERED) || now.equals(m.ours())) return false;
       try {
         DeviceTarget.run(serial, List.of("reverse", "--remove", "tcp:" + m.port()), 10);
       } catch (IOException e) {
         // the proxy setting is back, which is what matters; a reverse goes with the device's adb connection anyway
       }
-      Files.deleteIfExists(f);
+      if (m.equals(read(f))) Files.deleteIfExists(f);  // still the marker acted on, not one written since
       return true;
     } catch (IOException e) {
       return false;
     }
+  }
+
+  /** Whether a marker written in the last `withinMs` is still there: something this Mac's agent has yet to put back. */
+  static boolean waiting(Path dir, long withinMs) {
+    if (!Files.isDirectory(dir)) return false;
+    try (Stream<Path> s = Files.list(dir)) {
+      long since = System.currentTimeMillis() - withinMs;
+      for (Path f : (Iterable<Path>) s::iterator) {
+        if (f.getFileName().toString().endsWith(".json") && Files.getLastModifiedTime(f).toMillis() > since) return true;
+      }
+    } catch (IOException e) {
+      // none seen
+    }
+    return false;
+  }
+
+  /** Whether `value`, what `settings get` answered, says the setting is someone else's or gone (no answer says neither). */
+  static boolean notOurs(String value, Marker m) {
+    return value.matches(ANSWERED) && !value.equals(m.ours());
   }
 
   /** The markers in `dir`. */
@@ -175,22 +207,24 @@ final class DeviceProxyGuard {
 
   /**
    * Restores every device whose marker has no living owner and which adb has now; how many are still waiting (their
-   * device is not attached). Cheap when there is no marker: one directory listing, and adb is not run.
+   * device is not attached, or did not answer). Cheap when there is no marker: one directory listing, and adb is not run.
    */
   static int recover(Path dir) {
     int waiting = 0;
     List<Marker> dead = new ArrayList<>();
     for (Marker m : markers(dir)) if (!m.ownerAlive()) dead.add(m);
     if (dead.isEmpty()) return 0;
-    List<String> ready = new ArrayList<>();
-    try {
-      for (DeviceTarget.Device d : DeviceTarget.list()) if (d.state().equals("device")) ready.add(d.serial());
-    } catch (IOException e) {
-      return dead.size();
-    }
     for (Marker m : dead) {
-      if (!ready.contains(m.serial()) || !restore(dir, m.serial())) waiting++;
-      else System.err.println("[beam] put back the proxy setting of the device " + m.serial() + " (a session's inspector left it set)");
+      boolean ready;
+      try {
+        // One short question of that device alone (not a listing, which describes every attached device).
+        DeviceTarget.Result st = DeviceTarget.run(m.serial(), List.of("get-state"), 5);
+        ready = st.code() == 0 && st.out().strip().equals("device");
+      } catch (IOException e) {
+        ready = false;
+      }
+      if (!ready || !restore(dir, m.serial(), m)) waiting++;
+      else if (!Files.exists(file(dir, m.serial()))) System.err.println("[beam] put back the proxy setting of the device " + m.serial() + " (a session's inspector left it set)");
     }
     return waiting;
   }
