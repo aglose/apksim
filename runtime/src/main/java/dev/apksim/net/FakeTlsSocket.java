@@ -33,9 +33,10 @@ import javax.net.ssl.SSLSocketFactory;
  * the engine for the server's certificates (recorded, or fetched from the real server while recording) and reports
  * a TLS 1.3 session with them, so the client's hostname check and certificate pins see the real chain; its bytes
  * then reach the engine in plain text, where HTTP is readable. No ALPN protocol, so clients speak HTTP/1.1. A client that
- * offers h2 (gRPC, HTTP/2-only servers) cannot be served that way: its connection becomes an opaque tunnel (the engine
- * relays the bytes, as it does when it only shapes the network) and the real TLS handshake runs over it, so the
- * client gets the protocol the server picks. Not while replaying, where there is no server.
+ * offers h2 alone (gRPC, HTTP/2-only servers) gets what the server picks, and the engine speaks HTTP/2 with it
+ * ({@link EngineH2}) while an inspector rule concerns the host; otherwise its connection becomes an opaque tunnel (the
+ * engine relays the bytes, as it does when it only shapes the network) and the real TLS handshake runs over it. Not
+ * while replaying, where there is no server.
  */
 public final class FakeTlsSocket extends SSLSocket {
   private static String[] defaultSuites;
@@ -55,6 +56,10 @@ public final class FakeTlsSocket extends SSLSocket {
   private volatile SSLSession session;
   /** The real TLS socket over the tunnel, when the client offered h2. */
   private volatile SSLSocket real;
+  /** The check of the server's name the app asked its socket for, if any. */
+  private volatile String endpointId;
+  /** What the engine agreed with the server for a client that offered h2 ("": nothing). */
+  private volatile String alpn = "";
   private volatile String[] appProtocols = new String[0];
   private volatile boolean closed;
   /** How the app configured this socket's TLS extensions (ALPN setters and the Android-platform calls), for the handshake's log line. */
@@ -118,9 +123,9 @@ public final class FakeTlsSocket extends SSLSocket {
       Net.log("network: " + host + ":" + port + " offers h2 only, but replaying answers without ALPN: an HTTP/2-only client will fail");
     }
     logOffer(offersH2);
-    String token = appTls == null || offersH2 ? "-" : Net.lendTls(appTls);
+    String token = appTls == null ? "-" : Net.lendTls(appTls);
     out.write(("APKSIM-TLS " + host + " " + token + " " + (protocolsSet ? String.join(",", protocols) : "-") + " "
-        + (suitesSet ? String.join(",", suites) : "-") + (offersH2 ? " tunnel" : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        + (suitesSet ? String.join(",", suites) : "-") + (offersH2 ? " h2=" + String.join(",", appProtocols) + (endpointId == null || endpointId.isEmpty() ? "" : " id=HTTPS") : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
     out.flush();
     String reply = Net.readLine(raw.getInputStream());
     if (reply == null) throw new SSLHandshakeException("Connection closed by peer");
@@ -139,6 +144,7 @@ public final class FakeTlsSocket extends SSLSocket {
     String protocol = "TLSv1.3", suite = "TLS_AES_128_GCM_SHA256";
     for (String part : reply.substring(2).trim().split(" ")) {
       if (part.startsWith("p=")) protocol = part.substring(2);
+      else if (part.startsWith("a=")) alpn = part.substring(2);
       else if (part.startsWith("c=")) suite = part.substring(2);
       else if (!part.isEmpty()) certs = part;
     }
@@ -163,10 +169,10 @@ public final class FakeTlsSocket extends SSLSocket {
    * set it up: an app whose client offers nothing here while it speaks h2 on a device took a path this socket does not
    * see (issue 395), and the line shows which calls it did make.
    */
-  private void logOffer(boolean tunnelled) {
+  private void logOffer(boolean offersH2) {
     String offer = appProtocols.length == 0 ? "none" : String.join(",", appProtocols);
     String how = Net.mode == Net.Mode.REPLAY ? "answered from the recording"
-        : tunnelled ? "asks for an h2 tunnel" : "captured as HTTP/1.1";
+        : offersH2 ? "HTTP/2 alone" : "captured as HTTP/1.1";
     String calls = configured.isEmpty() ? "none" : String.join(", ", new java.util.TreeSet<>(configured));
     if (!OFFERS.add(host + ":" + port + " " + offer + " " + calls)) return;
     Net.log("network: " + host + ":" + port + " TLS handshake offers ALPN " + offer + " (" + how + "); socket setter calls: " + calls);
@@ -215,6 +221,7 @@ public final class FakeTlsSocket extends SSLSocket {
       if (ok.length > 0) params.setCipherSuites(ok);
     }
     params.setApplicationProtocols(appProtocols);
+    if (endpointId != null && !endpointId.isEmpty()) params.setEndpointIdentificationAlgorithm(endpointId);
     s.setSSLParameters(params);
     s.startHandshake();
     real = s;
@@ -237,12 +244,14 @@ public final class FakeTlsSocket extends SSLSocket {
   public javax.net.ssl.SSLParameters getSSLParameters() {
     javax.net.ssl.SSLParameters p = super.getSSLParameters();
     p.setApplicationProtocols(appProtocols);
+    p.setEndpointIdentificationAlgorithm(endpointId);
     return p;
   }
 
   @Override
   public void setSSLParameters(javax.net.ssl.SSLParameters p) {
     super.setSSLParameters(p);
+    endpointId = p.getEndpointIdentificationAlgorithm();
     String[] a = p.getApplicationProtocols();
     appProtocols = a == null ? new String[0] : a.clone();
     configured.add("setSSLParameters");
@@ -274,7 +283,7 @@ public final class FakeTlsSocket extends SSLSocket {
 
   public byte[] getAlpnSelectedProtocol() {
     String p = getApplicationProtocol();
-    return p.isEmpty() ? null : p.getBytes(StandardCharsets.ISO_8859_1);
+    return p == null || p.isEmpty() ? null : p.getBytes(StandardCharsets.ISO_8859_1);
   }
 
   public void setUseSessionTickets(boolean on) { configured.add("setUseSessionTickets"); }
@@ -314,8 +323,10 @@ public final class FakeTlsSocket extends SSLSocket {
 
   @Override
   public String getApplicationProtocol() {
+    // Null until the handshake is over, as SSLSocket says: gRPC's Android negotiator asks before it, and takes "" for an answer.
+    if (session == null) return null;
     SSLSocket r = real;
-    if (r == null) return "";
+    if (r == null) return alpn;
     String p = r.getApplicationProtocol();
     return p == null ? "" : p;
   }

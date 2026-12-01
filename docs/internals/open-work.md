@@ -53,8 +53,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - Network recording (docs/network.md) covers OkHttp (minified too, HTTP/2, gRPC, WebSockets) and HttpURLConnection;
   Cronet's native stack and Ktor CIO (NIO) are not covered, nor is replay of WebSockets or gRPC. Not tried: the tap
   skipping the copy of bodies it will not keep (video segments: the decoder would have to tell the app's thread
-  which bytes of an HTTP/2 stream are DATA), and an engine that speaks HTTP/2 to the app, so a rule or a replay would
-  not cost the mocked host its protocol.
+  which bytes of an HTTP/2 stream are DATA), and letting the engine's HTTP/2 (`EngineH2`, for clients that speak nothing else)
+  serve clients that offer HTTP/1.1 too, and replays, so neither costs the mocked host its protocol.
 - GLES and native audio (OpenSL ES/AAudio) libraries are stubs. Java AudioTrack plays (see "Video").
 - Real mouse and keyboard in the window were first used by the owner on 2026-11-02. Scripted input goes through
   `--control` instead.

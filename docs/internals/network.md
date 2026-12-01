@@ -39,9 +39,18 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   routed to the engine goes to its loopback port instead (a first line says where it was going and `answer|relay`;
   the engine answers with the real connect's result). Answered, TLS on such a socket is a `FakeTlsSocket`: its
   handshake gets the server's certificates from the engine (the real chain, so hostname checks and pins pass) and the
-  bytes stay plain text, so HTTP/1.1 is readable (a client offering h2 without http/1.1, as gRPC does, is carried as
-  a tunnel instead: hello field `tunnel`, reply `TUNNEL`, real TLS over the relayed bytes, `Inspector.tunnel`; no
-  rule, mock or `--network-trust` applies inside it, and the tap reads it; `scripts/check-h2-tunnel.sh`). It logs `TLS handshake offers ALPN
+  bytes stay plain text, so HTTP/1.1 is readable (a client offering h2 without http/1.1, as gRPC does, sends hello
+  field `h2=LIST`: while a rule concerns its host the reply's `a=` is what the server agreed and `EngineH2` carries the
+  connection, issue 703, as it does plain h2 that begins with the preface; else it is a tunnel, reply `TUNNEL`, real
+  TLS over the relayed bytes, `Inspector.tunnel`, read by the tap and closed by `rulesChanged` once a rule concerns it).
+  `EngineH2`: one reader and one writer thread a side, a thread or two a stream, all state under one lock; connection
+  windows are given back on arrival, stream windows as the bytes go on; headers are written as plain literals with the
+  dynamic table off; a mock or forward answer is made by the HTTP/1.1 code (`Conn.answerFor`) and translated; exchanges are
+  `Tap.Ex`. An app's own TLS factory is asked to check the name there only if the app asked its
+  socket to (hello field `id=HTTPS`): else, as end to end, the app checks the chain itself (gRPC may expect another name). The socket's `getApplicationProtocol()` is null until the handshake: it was "", which gRPC's Android
+  negotiator, asking before it, took for an answer, so a rule broke every gRPC call over TLS. Not done: replay to
+  such clients, gRPC trailers through a forward rule. Checked by `scripts/check-h2-tunnel.sh` and
+  `media-protocols-check.py --rules`. It logs `TLS handshake offers ALPN
   none|h2|...` with the TLS setters the app called, once per host, port, offer and set of setter calls (issue 395); it also takes Conscrypt's
   `setApplicationProtocols(String[])`, which OkHttp's Android adapters find by reflection. The JDK's
   HttpURLConnection is not app code: its socket factory is wrapped (`Net.TrackingFactory`) and hands the JDK a

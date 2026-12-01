@@ -425,11 +425,16 @@ public final class Net {
       tapped.incrementAndGet();
       changed();
     }
+    noteFailure(e);
+    if (Boolean.getBoolean("apksim.networkTrace")) log("network tap: " + (e.error != null ? "failed (" + e.error + ")" : e.status) + " " + e.method + " " + e.url);
+    Inspector.exchange(e, 0, 0);
+  }
+
+  /** An exchange that failed, for a test run's report. */
+  static void noteFailure(Recording.Entry e) {
     // Not what the app ended itself (a socket it closed under a request, an HTTP/2 stream it reset: an image loader's
     // cancelled request, a GOAWAY it sent).
     if (e.error != null ? !e.error.startsWith("the app ") && !e.error.startsWith(Tap.CLOSED_BY_APP) : e.status >= 500) NetFailures.note(e.method + " " + e.url + ": " + (e.error != null ? e.error : String.valueOf(e.status)));
-    if (Boolean.getBoolean("apksim.networkTrace")) log("network tap: " + (e.error != null ? "failed (" + e.error + ")" : e.status) + " " + e.method + " " + e.url);
-    Inspector.exchange(e, 0, 0);
   }
 
   // ------------------------------------------------------------------ saving a recording file
@@ -582,6 +587,7 @@ public final class Net {
     int n = closeDirect(h -> route(h) != Route.DIRECT);
     NetEngine e = engine;
     if (e != null) n += e.close(h -> route(h) != Route.MITM, false);
+    if (e != null) n += e.closeTunnels(h -> Inspector.on && Inspector.concerns(h));
     if (n > 0) log("network inspector: " + n + " connection" + (n == 1 ? "" : "s") + " closed for the new rules; the app reconnects");
   }
 

@@ -165,6 +165,18 @@ final class NetEngine {
     return n;
   }
 
+  /** Closes the connections carried as tunnels (an HTTP/2 client's, when no rule concerned its host) to the hosts `which` accepts; how many. */
+  int closeTunnels(java.util.function.Predicate<String> which) {
+    int n = 0;
+    for (Conn c : open) {
+      if (c.tunnelled && !c.closed && (which.test(c.host.toLowerCase(Locale.ROOT)) || which.test(c.tlsHost.toLowerCase(Locale.ROOT)))) {
+        c.close();
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** Exchanges whose answer is going to the client but not yet recorded. */
   final AtomicInteger inFlight = new AtomicInteger();
 
@@ -246,7 +258,7 @@ final class NetEngine {
 
   // ------------------------------------------------------------------ one client connection
 
-  private final class Conn {
+  final class Conn {
     final Socket client;
     InputStream cin;
     OutputStream cout;
@@ -265,6 +277,8 @@ final class NetEngine {
     int exchanges;
     /** The connect error of an upstream that is not there while an inspector rule may still answer (see run()), else null. */
     String deferred;
+    /** Carried as a tunnel (an HTTP/2 client no rule concerned): no rule reaches it. */
+    volatile boolean tunnelled;
     /** Answered here (read as HTTP, TLS ended here) rather than carried untouched: what Net.route said for it. */
     boolean answered;
 
@@ -383,6 +397,34 @@ final class NetEngine {
       return null;
     }
 
+    /** Whether an inspector rule may concern this connection's requests: by where it goes, or by the name its TLS is for. */
+    boolean concerned() {
+      return Inspector.on && (Inspector.concerns(host.toLowerCase(Locale.ROOT)) || Inspector.concerns(tlsHost.toLowerCase(Locale.ROOT)));
+    }
+
+    /** The ALPN list of a client that offers HTTP/2 without HTTP/1.1 (else null), and what was agreed for it ("": none). */
+    String[] appAlpn;
+    /** The app asked its socket to check the server's name (its SSLParameters). */
+    boolean appChecksName;
+    /** An answer's body goes out at the link's speed; not one made here for an HTTP/2 stream, which is paced as it is sent. */
+    boolean paced = true;
+    String alpn = "";
+
+    /** `answerRule` or `answerForward` for a request read elsewhere (an HTTP/2 stream's), the answer written to `out` as HTTP/1.1. */
+    void answerFor(Request req, Inspector.Rule rule, long added, OutputStream out) throws IOException {
+      Conn c = new Conn(client);
+      c.cout = out;
+      c.paced = false;
+      c.host = host;
+      c.port = port;
+      c.tlsHost = tlsHost;
+      c.tls = tls;
+      c.ruleId = rule.id;
+      c.addedMs = added;
+      if (rule.forward != null) c.answerForward(req, rule);
+      else c.answerRule(req, rule);
+    }
+
     /** From a new connection (or a tunnel just opened through the app's proxy): TLS if asked, then the exchanges. */
     void session(byte[] pending, boolean proxied) throws IOException {
       if (pending == null) {
@@ -398,34 +440,42 @@ final class NetEngine {
           appTls = Net.takeTls(p.length > 2 && !p[2].equals("-") ? p[2] : null);
           appProtocols = p.length > 3 && !p[3].isEmpty() && !p[3].equals("-") ? p[3].split(",") : null;
           appSuites = p.length > 4 && !p[4].isEmpty() && !p[4].equals("-") ? p[4].split(",") : null;
-          if (p.length > 5 && p[5].equals("tunnel") && Net.mode != Net.Mode.REPLAY && deferred == null && up != null) {
-            // The client offered h2 alone, which this engine does not speak: the real TLS handshake runs over the
-            // relayed bytes, so the client gets the protocol the server picks. No rule reaches it; the tap reads it
-            // on the app's side, as it reads a direct connection.
+          appAlpn = p.length > 5 && p[5].startsWith("h2=") ? p[5].substring(3).split(",") : null;
+          appChecksName = p.length > 6 && p[6].equals("id=HTTPS");
+          if (appAlpn != null && !concerned() && deferred == null && up != null) {
+            // The client offers h2 alone and no rule concerns its host (a mapped host being recorded): the real TLS
+            // handshake runs over the relayed bytes, so the client gets the protocol the server picks, and the tap
+            // reads it on the app's side, as it reads a direct connection.
             if (NOT_TUNNELLED.add("tunnel " + tlsHost + ":" + port)) {
-              Net.log("network: " + tlsHost + ":" + port + " offers h2 alone: carried as a tunnel, so no inspector rule applies to it");
+              Net.log("network: " + tlsHost + ":" + port + " offers h2 alone and no inspector rule concerns it: carried as a tunnel");
             }
             if (Inspector.on) Inspector.tunnel(tlsHost, port);
             relayed.incrementAndGet();
+            tunnelled = true;
             cout.write("TUNNEL\r\n".getBytes(StandardCharsets.ISO_8859_1));
             cout.flush();
             watching = false;
             relay(cin, cout, uin, uout, client, up);
             return;
           }
-          if (p.length > 5 && p[5].equals("tunnel") && NOT_TUNNELLED.add(tlsHost + ":" + port)) {
-            // Said once per host and port: the client then gets no ALPN, and a server that speaks only h2 closes on it.
-            Net.log("network: " + tlsHost + ":" + port + " offers h2 but cannot be tunnelled ("
-                + (deferred != null ? "its connect failed" : "no upstream connection")
-                + "): answered without ALPN, so an HTTP/2-only server will refuse it");
-          }
           String reply = handshake();
           cout.write(reply.getBytes(StandardCharsets.ISO_8859_1));
           cout.flush();
           if (reply.startsWith("ERR")) return;
-          pending = nextLine();
+          // An HTTP/2 server may speak before its client: only a client of another protocol is watched for that.
+          pending = alpn.isEmpty() ? nextLine() : readStartLine();
           if (pending == null) return;
+          if (!alpn.isEmpty() && !trimEol(pending).equals(EngineH2.PREFACE_LINE)) {
+            nonHttp(pending);
+            return;
+          }
         }
+      }
+      // HTTP/2, negotiated or in the clear with prior knowledge (a plaintext gRPC client's), while a rule may concern it.
+      if (trimEol(pending).equals(EngineH2.PREFACE_LINE) && Net.mode != Net.Mode.REPLAY && (!alpn.isEmpty() || concerned())) {
+        if (NOT_TUNNELLED.add("h2 " + tlsHost + ":" + port)) Net.log("network: " + tlsHost + ":" + port + " speaks HTTP/2 alone: its streams are read one by one for the inspector's rules");
+        new EngineH2(this).run();
+        return;
       }
       exchanges(pending, proxied);
     }
@@ -671,18 +721,26 @@ final class NetEngine {
           }
         }
         if (suite == null) return "ERR SSLHandshakeException No appropriate cipher suite for " + protocol + "\r\n";
-        List<String> chain = Net.recording.certificates(tlsHost);
-        return "OK p=" + protocol + " c=" + suite + " " + (chain == null ? "" : String.join(",", chain)) + "\r\n";
+        List<String> chain = Net.recording == null ? null : Net.recording.certificates(tlsHost);
+        if (appAlpn != null && Net.mode != Net.Mode.REPLAY) alpn = "h2";
+        return "OK p=" + protocol + " c=" + suite + (alpn.isEmpty() ? "" : " a=" + alpn) + " " + (chain == null ? "" : String.join(",", chain)) + "\r\n";
       }
       try {
         List<String> chain = upgradeUpstream();
         Recording r = Net.recording;
         if (r != null) r.certificates(tlsHost, chain);
-        return "OK p=" + negotiated[0] + " c=" + negotiated[1] + " " + String.join(",", chain) + "\r\n";
+        return "OK p=" + negotiated[0] + " c=" + negotiated[1] + (alpn.isEmpty() ? "" : " a=" + alpn) + " " + String.join(",", chain) + "\r\n";
       } catch (Exception e) {
         Net.log("network record: TLS to " + tlsHost + ":" + port + " failed: " + e.getMessage());
         return Net.errorReply(e);
       }
+    }
+
+    /** The app's names the real socket has, or null (its own defaults) when it has none. */
+    static String[] some(String[] app, String[] supported) {
+      List<String> s = java.util.Arrays.asList(supported);
+      String[] out = java.util.Arrays.stream(app).filter(s::contains).toArray(String[]::new);
+      return out.length == 0 ? null : out;
     }
 
     /** The app's TLS factory for this connection (FakeTlsSocket's), or null for the engine's (JDK trust + --network-trust). */
@@ -739,12 +797,24 @@ final class NetEngine {
       up.setSoTimeout(timeout);  // the handshake gets the app's connect timeout; the watch starts after it
       SSLSocket s = (SSLSocket) factory.createSocket(up, tlsHost, port, true);
       SSLParameters params = s.getSSLParameters();
-      params.setEndpointIdentificationAlgorithm("HTTPS");
+      // An HTTP/2-only client with its own TLS checks the name itself, against the chain it is given (gRPC may expect
+      // another than the one it connects to): as end to end, its socket is asked to only if the app asked it.
+      if (appAlpn == null || factory != appTls || appChecksName) params.setEndpointIdentificationAlgorithm("HTTPS");
       // The app's restrictions on its own socket hold for the real handshake: no protocol or suite it turned off.
+      if (appAlpn != null) {
+        // Read back from FakeTlsSocket's, the JDK's, and set: a provider's socket may have none of them (issue 387).
+        if (appProtocols != null) appProtocols = some(appProtocols, s.getSupportedProtocols());
+        if (appSuites != null) appSuites = some(appSuites, s.getSupportedCipherSuites());
+        params.setApplicationProtocols(appAlpn);
+      }
       if (appProtocols != null) params.setProtocols(common(appProtocols, s.getSupportedProtocols(), "protocol"));
       if (appSuites != null) params.setCipherSuites(common(appSuites, s.getSupportedCipherSuites(), "cipher suite"));
       s.setSSLParameters(params);
       s.startHandshake();
+      if (appAlpn != null) {
+        String agreed = s.getApplicationProtocol();
+        alpn = agreed == null || agreed.equals("http/1.1") ? "" : agreed;
+      }
       negotiated[0] = s.getSession().getProtocol();
       negotiated[1] = s.getSession().getCipherSuite();
       adopt(s);
@@ -953,6 +1023,10 @@ final class NetEngine {
      * hashes all of it while keeping at most MAX_BODY: a large upload uses no more memory than without apksim.
      */
     void streamRequestBody(Request req, OutputStream sink) throws IOException {
+      if (req.read) {
+        if (req.hasBody) sink.write(req.body, 0, req.body.length);
+        return;
+      }
       String te = req.header("Transfer-Encoding");
       String cl = req.header("Content-Length");
       Capture cap = new Capture(MAX_BODY);
@@ -1240,7 +1314,7 @@ final class NetEngine {
         head.append("\r\n");
         Conditions.sleep(Net.conditions.rtt());
         cout.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
-        if (!none && !req.method.equals("HEAD")) new Paced(cout, true).write(body, 0, body.length);
+        if (!none && !req.method.equals("HEAD")) (paced ? new Paced(cout, true) : cout).write(body, 0, body.length);
         cout.flush();
         Recording.Entry e = new Recording.Entry();
         e.wallMs = startWall;
@@ -1290,7 +1364,7 @@ final class NetEngine {
     private boolean sendRule(Request req, Inspector.Rule rule, String head, boolean none, long t0, long startWall) throws IOException {
       Conditions.sleep(Net.conditions.rtt());
       cout.write(head.getBytes(StandardCharsets.ISO_8859_1));
-      if (!none && !req.method.equals("HEAD")) new Paced(cout, true).write(rule.body, 0, rule.body.length);
+      if (!none && !req.method.equals("HEAD")) (paced ? new Paced(cout, true) : cout).write(rule.body, 0, rule.body.length);
       cout.flush();
       Recording.Entry e = new Recording.Entry();
       e.wallMs = startWall;
@@ -1315,7 +1389,11 @@ final class NetEngine {
     }
 
     void add(Recording.Entry e) {
-      Inspector.exchange(e, ruleId, addedMs, forwarded, patchRule == null ? null : patchNote == null ? "the answer came from a recording, not a server" : patchNote);
+      add(e, ruleId, addedMs, forwarded, patchRule == null ? null : patchNote == null ? "the answer came from a recording, not a server" : patchNote);
+    }
+
+    void add(Recording.Entry e, int ruleId, long addedMs, boolean forwarded, String patch) {
+      Inspector.exchange(e, ruleId, addedMs, forwarded, patch);
       // Replaying, the recording is the fixture the app is answered from: a rule's answer is shown, never added to it.
       Recording r = Net.recording;
       if (Net.mode == Net.Mode.REPLAY || r == null) return;
@@ -1785,6 +1863,8 @@ final class NetEngine {
     byte[] body;
     String bodySha;
     boolean hasBody, bodyTruncated;
+    /** The body is already in (an HTTP/2 stream's request). */
+    boolean read;
     /** For the app's own proxy (an absolute target, or CONNECT, that reached the proxy through here). */
     boolean toProxy;
 

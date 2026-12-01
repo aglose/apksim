@@ -22,9 +22,9 @@ import javax.net.ssl.X509TrustManager;
 /**
  * Checks which protocol a client gets from a TLS server that picks h2 (issues 367, 387), on this machine's LAN address
  * (loopback is never touched). With the inspector on and no rule, nothing stands between: the socket is the app's own and
- * it gets h2. With a rule that concerns the host, its connections go through the engine: one offering h2 alone is carried
- * as a tunnel and still gets h2; one offering http/1.1 too is read by the engine as HTTP/1.1; one offering nothing gets
- * none. Skips when the machine has no non-loopback address. Run by scripts/check-h2-tunnel.sh; exits 1 on any failure.
+ * it gets h2. Through the engine (a mapped host being recorded), a client offering h2 alone that no rule concerns is carried
+ * as a tunnel and gets h2; one offering http/1.1 too is read as HTTP/1.1; one offering nothing gets none. With a rule that
+ * concerns the host (issue 703), the engine speaks h2 to the h2-only client and {@link H2RuleCheck}'s cases hold. Skips when the machine has no non-loopback address. Run by scripts/check-h2-tunnel.sh; exits 1 on any failure.
  */
 public final class H2TunnelCheck {
   private static int failures;
@@ -113,15 +113,19 @@ public final class H2TunnelCheck {
           "no rule: the app's own TLS socket (" + s.getClass().getSimpleName() + "), h2 as the server picks, no engine");
       s.close();
     }
-    // A rule that could match any host's requests: from here every connection goes through the engine.
-    String rule = Net.command(new String[] {"network", "rule", "add", "*", "/no-such-path", "0", "1", "-", "-"});
-    check(rule.startsWith("{") && Net.route("fixture.test") == Net.Route.MITM, "a rule that names no host: connections are answered by the engine");
+    // Through the engine with no rule: a mapped host while its exchanges are recorded.
+    Recording keptBefore = Net.recording;
+    if (Net.recording == null) Net.recording = new Recording(null, new Recording.Match(java.util.Set.of("method", "url", "body"), java.util.Set.of(), java.util.Set.of(), java.util.Set.of()));
+    Net.hostMap.put("fixture.test", new InetSocketAddress(lan, port));
+    InetAddress named = InetAddress.getByAddress("fixture.test", lan.getAddress());
+    check(Net.route("fixture.test") == Net.Route.MITM, "a mapped host being recorded: connections are answered by the engine");
     for (int mode = 0; mode < 5; mode++) {
       boolean h2 = mode == 0 || mode == 3 || mode == 4;
       // In memory (-Dapksim.netInMemory=true, the beam sandbox's path) the app's plain socket is a RelaySocket joined to the engine by pipes.
       Socket plain = Net.inMemory ? Net.createSocket(javax.net.SocketFactory.getDefault()) : new Socket();
-      Net.connect(plain, new InetSocketAddress(lan, port), 5000);
+      Net.connect(plain, new InetSocketAddress(named, port), 5000);
       SSLSocket s = (SSLSocket) Net.createSocket(client.getSocketFactory(), plain, "fixture.test", port, true);
+      check(s.getApplicationProtocol() == null, "no protocol is known before the handshake (gRPC's negotiator asks)");
       check(s instanceof FakeTlsSocket, "TLS over the engine's socket is the engine's");
       if (mode == 0) {
         SSLParameters p = s.getSSLParameters();
@@ -163,6 +167,33 @@ public final class H2TunnelCheck {
       }
       s.close();
     }
+    // A tunnel whose host a rule comes to concern closes, so the next connection meets the rule.
+    {
+      Socket plain = Net.inMemory ? Net.createSocket(javax.net.SocketFactory.getDefault()) : new Socket();
+      Net.connect(plain, new InetSocketAddress(named, port), 5000);
+      SSLSocket s = (SSLSocket) Net.createSocket(client.getSocketFactory(), plain, "fixture.test", port, true);
+      SSLParameters p = s.getSSLParameters();
+      p.setApplicationProtocols(new String[] {"h2"});
+      s.setSSLParameters(p);
+      InputStream in = s.getInputStream();
+      while (in.read() != '\n') { }
+      Net.command(new String[] {"network", "rule", "add", "*", "https://fixture.test/x", "0", "1", "-", "-"});
+      boolean ended;
+      try {
+        s.setSoTimeout(5000);
+        ended = in.read() < 0;
+      } catch (java.net.SocketTimeoutException e) {
+        ended = false;
+      } catch (java.io.IOException e) {
+        ended = true;
+      }
+      check(ended, "a rule for a tunnelled connection's host closes it");
+      s.close();
+      Net.command(new String[] {"network", "rule", "clear"});
+    }
+    Net.hostMap.clear();
+    Net.recording = keptBefore;
+    failures += H2RuleCheck.run(lan, server, client);
     System.exit(failures == 0 ? 0 : 1);
   }
 }

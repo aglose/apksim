@@ -261,7 +261,7 @@ final class TapHttp2 implements Tap.Decoder {
   }
 
   /** The fields without the pseudo-headers, which the method, URL and status already say. */
-  private static List<String[]> plain(List<String[]> fields) {
+  static List<String[]> plain(List<String[]> fields) {
     List<String[]> out = new ArrayList<>(fields.size());
     for (String[] f : fields) if (!f[0].startsWith(":")) out.add(f);
     return out;
@@ -302,7 +302,7 @@ final class TapHttp2 implements Tap.Decoder {
     for (Stream st : streams.values()) into.add(Tap.entry(st.x, now, null, true));
   }
 
-  private static String error(long code) {
+  static String error(long code) {
     String[] names = {"NO_ERROR", "PROTOCOL_ERROR", "INTERNAL_ERROR", "FLOW_CONTROL_ERROR", "SETTINGS_TIMEOUT", "STREAM_CLOSED", "FRAME_SIZE_ERROR",
         "REFUSED_STREAM", "CANCEL", "COMPRESSION_ERROR", "CONNECT_ERROR", "ENHANCE_YOUR_CALM", "INADEQUATE_SECURITY", "HTTP_1_1_REQUIRED"};
     return code >= 0 && code < names.length ? names[(int) code] : "error " + code;

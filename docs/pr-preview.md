@@ -120,7 +120,8 @@ tap's in-memory capture on (as `rec on net`: docs/network.md "Two mechanisms") a
 that opens a panel. Looking changes nothing for the app: its connections are its own, over the protocol its servers pick
 (HTTP/2, gRPC), and only read as they pass. A **rule** is the one thing that puts connections through the network engine, and
 only those to the host its pattern names (`https://api.example.com/v1/*` concerns `api.example.com`; a pattern that names no
-host, such as `/v1/items`, concerns every host): those hosts are then spoken to over HTTP/1.1 while the rule exists, and adding
+host, such as `/v1/items`, concerns every host): those hosts are then spoken to over HTTP/1.1 while the rule exists (HTTP/2 to a client
+that speaks nothing else, such as gRPC: docs/network.md "HTTP/2 clients"), and adding
 or removing a rule closes the connections it concerns, so the app reconnects the other way. The panel:
 
 - **Requests**, as they happen: time, method, status, URL, milliseconds (`*`: a rule added some), a hint with sizes and the rule that
