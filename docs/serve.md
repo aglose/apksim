@@ -824,6 +824,8 @@ an app writes itself (WAV, say) reaches it.
 - Other video codecs (VP8/VP9/AV1), a bit rate that adapts to the link, and sending only the changed region of a
   JPEG frame.
 
+- `network failures` (issue 712, serve and beam): a tab may read the app's failed-request count, answered `r network: N failed: LAST | LAST` (`NetFailures`: failed connects and lookups, replay misses, and while the tap reads, exchanges with no answer or a 5xx), with or without the network inspector. Read only: `network failures clear` is refused, as the count is the instance's. Not done: a structured `n f` message and a push when it changes.
+
 ## How it is built
 
 - `dev.apksim.serve.Serve` (in `apksim.jar`, run by the launcher's `serve` subcommand on a plain JVM, no

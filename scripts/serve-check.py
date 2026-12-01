@@ -449,6 +449,15 @@ def main():
     s.ws.send("shot /tmp/x.png")
     s.pump(0.5)
     check(any(t.startswith("r refused") for t in s.texts), "a command outside the allowed set is refused")
+    # The failed-request count (issue 712): readable by a tab with or without the inspector; `clear` stays the instance's.
+    texts = len(s.texts)
+    s.ws.send("network failures")
+    s.pump(1.5)
+    check(any(re.match(r"r network: \d+ failed", t) for t in s.texts[texts:]), "`network failures` is answered with the failed-request count")
+    texts = len(s.texts)
+    s.ws.send("network failures clear")
+    s.pump(0.5)
+    check(any(t.startswith("r refused: network") for t in s.texts[texts:]), "`network failures clear` is refused (the count is the instance's)")
     # The page's display pace (docs/beam.md "Phase 1b"): taken without a reply, and the instance then paces to it.
     texts = len(s.texts)
     s.ws.send("vsync 8333 -1200")
