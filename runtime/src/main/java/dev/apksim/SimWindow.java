@@ -61,6 +61,8 @@ final class SimWindow {
     }
     int[] at = Restarts.windowAt();  // an app that restarted its process comes back where its window was
     if (at != null) nativeSetOpenOrigin(at[0], at[1]);
+    Boolean floating = Restarts.floating();  // and floating, or not, as it was
+    if (floating != null ? floating : Boolean.getBoolean("apksim.floatOnTop")) nativeOpenFloating();
     nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), m);
     synchronized (SimWindow.class) {
       windowOpen = true;
@@ -296,6 +298,31 @@ final class SimWindow {
     nativeWindowMode(mode);
     return true;
   }
+
+  /** Window > Float on Top: above other apps' windows (1, 0, or -1 to toggle); false without a window. */
+  static boolean setFloat(int on) {
+    if (headless) return false;
+    nativeSetFloat(on);
+    return true;
+  }
+
+  /** Whether Float on Top is on, or null without a window. */
+  static Boolean floating() {
+    try {
+      synchronized (SimWindow.class) {
+        if (headless || !windowOpen) return null;
+      }
+      return nativeFloating();
+    } catch (Throwable t) {
+      return null;
+    }
+  }
+
+  private static native void nativeOpenFloating();
+
+  private static native void nativeSetFloat(int on);
+
+  private static native boolean nativeFloating();
 
   static String windowState() {
     return headless ? "headless" : nativeWindowState();

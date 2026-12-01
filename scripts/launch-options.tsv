@@ -28,6 +28,7 @@ option	value	cli	serve	beam	mcp	note
 --device-profile	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
 --exit-after-first-frame	flag	yes	no: a one-shot script mode	no: a one-shot script mode	no: a one-shot script mode	
 --feature	value	yes	yes	yes	yes	
+--float-on-top	flag	yes	no: places the Mac window	no: places the Mac window	no: places the Mac window	
 --fold	value	yes	yes	yes	no: undecided	
 --font-scale	value	yes	yes	yes	yes	as a session option on serve and beam
 --forward-link	flag	yes	no: the beam agent's own	server-only	no: the beam agent's own	

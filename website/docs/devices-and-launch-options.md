@@ -88,11 +88,12 @@ stops the launch and lists those it has. An app with no launcher activity starts
 | `--headless` | No window; the app still runs and renders |
 | `--window-x N` | The window's horizontal position on screen |
 | `--window front\|nofocus\|background\|minimized\|hidden` | How the window shows itself; `front` is the default |
+| `--float-on-top` | Keeps the Mac window above other apps' windows (Window > Float on Top) |
 
 **`--window`** modes: `front` takes focus like any app, and the others never take focus from the app you are in.
 `nofocus` shows the window on top, `background` behind your other windows, `minimized` in the Dock, and `hidden` not
 at all. The app runs and renders the same in each; click the Dock icon to bring the window forward.
-`APKSIM_WINDOW=MODE` sets a default for every launch.
+`APKSIM_WINDOW=MODE` sets a default for every launch, and `APKSIM_FLOAT_ON_TOP=1` makes every window float on top.
 
 ### Look and locale
 

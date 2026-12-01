@@ -159,7 +159,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `java` with its own input arguments (RuntimeMXBean), class path and `Main.launchArgs`, plus `-Dapksim.restart=STATE`
   (`nativeExec` in standby.c sets FD_CLOEXEC on every descriptor from 3 up, clears the signal mask and sets APKSIM_T0,
   so Timing counts from the restart). No shutdown hooks run on either path: what they would save is flushed first
-  (`SlotDevice`, `ClassCache`, `Net`). STATE is `slot=NAME;control=PORT;at=X:Y;times=T1:T2` (the launcher passes
+  (`SlotDevice`, `ClassCache`, `Net`). STATE is `slot=NAME;control=PORT;at=X:Y;float=on|off;times=T1:T2` (the launcher passes
   `APKSIM_RESTART` on only if it is made of `[a-z0-9=;:.-]`): `Storage.dataDir` takes exactly that slot (waiting up to
   10 s for its lock, and refusing one outside the launch's `--data-slots` name), `Host` skips `--fresh`, `SlotDevice`
   the `--sdcard-file` and `--setting` seeds, `LaunchBroadcasts` its broadcasts, `AppInfo` `--activity`, `Main` binds the

@@ -48,7 +48,7 @@ bars, and for TV UI_MODE_TYPE_TELEVISION, no touchscreen and a D-pad), `size WxH
 `window WxH [MS]` (the Mac window's content in points, as dragging its corner would: checks the drag path; with MS a
 live drag over that much real time, 120 steps a second: `scripts/window-resize-check.py PORT`, run by hand on the Mac),
 `window front|show|background|minimize|hide` (as `--window`, mac-window.md; `window` alone reports visible/minimized/hidden,
-whether the app is active, the content's size in points and the device pixels per point), `window click X Y` (a left
+whether the app is active, "floating" while it floats on top, the content's size in points and the device pixels per point), `window float on|off|toggle` (Window > Float on Top, as `--float-on-top`), `window click X Y` (a left
 click at a point of the window's content, in points from its top left, sent through the window as a real one: checks
 which view takes it), `skin [NAME|off]` (`Skinning`: a stored skin around the screen; alone, where it falls), `window close` (as the close button: while a stream viewer is attached, apksim beam's
 tab, it only hides the window),

@@ -102,6 +102,6 @@ statics are gone (`process-death` keeps them). `Restarts` recognises the hand-of
 - **serve and beam:** the instance is launched with `APKSIM_RELAUNCH=session`: it prints the restart line ending
   `the session launches it again` and exits as it always did. `Session.restart` starts the next instance.
 
-What the new launch keeps travels as `-Dapksim.restart=slot=NAME;control=PORT;at=X:Y;times=T1:T2` (from the client or
+What the new launch keeps travels as `-Dapksim.restart=slot=NAME;control=PORT;at=X:Y;float=on|off;times=T1:T2` (from the client or
 the session in `APKSIM_RESTART`, which the launcher checks and passes on). The slot is taken exactly, waiting up to
 10 s for the old instance to let go of it, never another one.

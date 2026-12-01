@@ -876,6 +876,7 @@ final class DeviceControls {
         // window WxH [MS]: sets the Mac window's content size in points as a drag of its corner would (checks that
         // path); with MS as a live drag over that much real time.
         // window front|show|background|minimize|hide: how the window shows itself (--window); window: its state;
+        // window float on|off|toggle: Window > Float on Top (--float-on-top).
         // window close: as its close button (while a stream viewer is attached it only hides: apksim beam).
         if (a.length == 1) return SimWindow.windowState();
         if (a[1].equals("close")) return SimWindow.close() ? "ok" : "no window";
@@ -883,10 +884,20 @@ final class DeviceControls {
           // window click X Y: a click at a point of the window's content (points, top left), through the window.
           return SimWindow.click(Float.parseFloat(a[2]), Float.parseFloat(a[3])) ? "ok" : "no window";
         }
+        if (a[1].equals("float")) {
+          int on = a.length != 3 ? -2 : switch (a[2]) {
+            case "on" -> 1;
+            case "off" -> 0;
+            case "toggle" -> -1;
+            default -> -2;
+          };
+          if (on == -2) return "usage: window float on|off|toggle";
+          return SimWindow.setFloat(on) ? "ok" : "no window";
+        }
         int mode = SimWindow.mode(a[1]);
         if (mode >= 0) return SimWindow.setMode(mode) ? "ok" : "no window";
         String[] wh = a[1].split("x");
-        if (wh.length != 2) return "usage: window [WxH (points) [MS]|front|show|background|minimize|hide]";
+        if (wh.length != 2) return "usage: window [WxH (points) [MS]|front|show|background|minimize|hide|float on|off|toggle]";
         int ms = a.length > 2 ? Integer.parseInt(a[2]) : 0;
         return SimWindow.dragResize(Integer.parseInt(wh[0]), Integer.parseInt(wh[1]), ms);
       }
