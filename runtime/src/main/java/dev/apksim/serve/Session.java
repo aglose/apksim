@@ -1836,9 +1836,16 @@ final class Session {
           if (line.startsWith("[device-inspect] {") && line.length() < 20_000) {
             // The inspector's state on the device (issue 707), whenever it changes.
             deviceInspect = line.substring("[device-inspect] ".length());
-            // Off this thread (a slow tab must not hold up the log), and always the newest state: two changes close
-            // together may be sent in either order, and each then says the same, last, thing.
-            Thread.ofVirtual().start(() -> ws.sendText("d {\"inspectDevice\":" + deviceInspect + "}"));
+            // Off this thread (a slow tab must not hold up the log), one at a time, each with the state as it is when
+            // its turn comes: the last one sent is the newest.
+            Thread.ofVirtual().start(() -> {
+              deviceInspectSend.lock();
+              try {
+                ws.sendText("d {\"inspectDevice\":" + deviceInspect + "}");
+              } finally {
+                deviceInspectSend.unlock();
+              }
+            });
             continue;
           }
           if (port.isDone()) {
@@ -2818,6 +2825,7 @@ final class Session {
   static final String DEVICE_INSPECT = "--beam-device-inspect";
   /** What the bridge last said of the device's inspector (its `[device-inspect]` line): the page's `d {"inspectDevice":...}`. */
   private volatile String deviceInspect;
+  private final java.util.concurrent.locks.ReentrantLock deviceInspectSend = new java.util.concurrent.locks.ReentrantLock();
 
   /** The device inspector's state as JSON, or null before the bridge has said. */
   String deviceInspectJson() {

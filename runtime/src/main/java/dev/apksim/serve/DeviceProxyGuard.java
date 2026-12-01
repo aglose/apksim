@@ -172,14 +172,13 @@ final class DeviceProxyGuard {
 
   /** Whether a marker written in the last `withinMs` is still there: something this Mac's agent has yet to put back. */
   static boolean waiting(Path dir, long withinMs) {
-    if (!Files.isDirectory(dir)) return false;
-    try (Stream<Path> s = Files.list(dir)) {
-      long since = System.currentTimeMillis() - withinMs;
-      for (Path f : (Iterable<Path>) s::iterator) {
-        if (f.getFileName().toString().endsWith(".json") && Files.getLastModifiedTime(f).toMillis() > since) return true;
+    long since = System.currentTimeMillis() - withinMs;
+    for (Marker m : markers(dir)) {  // readable ones: nothing can be done for another
+      try {
+        if (Files.getLastModifiedTime(file(dir, m.serial())).toMillis() > since) return true;
+      } catch (IOException e) {
+        // put back meanwhile
       }
-    } catch (IOException e) {
-      // none seen
     }
     return false;
   }

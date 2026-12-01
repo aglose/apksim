@@ -70,6 +70,8 @@ public final class DeviceBridge {
   private volatile dev.apksim.net.DeviceProxy proxy;
   private volatile dev.apksim.net.DeviceCa ca;
   private volatile DeviceProxyGuard.Marker proxyMarker;
+  /** Held while the device's proxy setting is made or put back: the two must never interleave. */
+  private final Object proxyLock = new Object();
   private volatile DeviceOwners owners;
   private volatile boolean watchdog, caPushed;
   private volatile String inspectOff, scopeWhy, proxyLost, caInstalled = "unknown";
@@ -862,24 +864,52 @@ public final class DeviceBridge {
               + " settings (Encryption & credentials > Install a certificate > CA certificate), then send `inspect tls retry`");
         }
       }
-      proxyMarker = DeviceProxyGuard.set(markers, serial, p.port());
-      watchdog = DeviceProxyGuard.watchdog(proxyMarker, p.alivePath());
-      // Without it a pulled cable would leave the device with no network until it is plugged in here again.
-      if (!watchdog) throw new IOException("no watchdog could be left on the device (its shell has no nc that reaches this Mac), and without one a pulled cable would leave it with no network");
-      if (ending) throw new IOException("the session is ending");
-      proxy = p;
+      // Not while the session's end puts the setting back (endInspector): a restore between the marker and the put would
+      // find nothing to undo, drop the marker, and the put would then land with nothing left that knows of it.
+      synchronized (proxyLock) {
+        if (ending) throw new IOException("the session is ending");
+        proxyMarker = DeviceProxyGuard.set(markers, serial, p.port());
+        watchdog = DeviceProxyGuard.watchdog(proxyMarker, p.alivePath());
+        // Without it a pulled cable would leave the device with no network until it is plugged in here again.
+        if (!watchdog) throw new IOException("no watchdog could be left on the device (its shell has no nc that reaches this Mac), and without one a pulled cable would leave it with no network");
+        proxy = p;
+      }
       say("network inspector: the device's proxy is " + proxyMarker.ours() + " (it was " + proxyMarker.was() + "), TLS " + p.tls()
           + (owners == null ? ", every app's traffic is shown" : ", only " + pkg + "'s traffic is shown"));
       Thread.ofVirtual().name("apksim-device-proxy-look").start(this::watchProxySetting);
     } catch (IOException | RuntimeException e) {
       // Nothing half set up: the device's setting back first, while the proxy still answers.
-      DeviceProxyGuard.Marker m = proxyMarker;
-      if (m != null && DeviceProxyGuard.restore(markers, serial, m)) proxyMarker = null;
+      if (!putBack(markers)) {
+        // The device does not answer now, and the agent leaves a marker whose owner (this process) runs: tried from here.
+        Thread.ofVirtual().name("apksim-device-proxy-back").start(() -> {
+          try {
+            while (!ending && !putBack(markers)) Thread.sleep(5_000);
+          } catch (InterruptedException ie) {
+            // ending: endInspector tries, then the agent
+          }
+        });
+      }
       if (p != null) p.close();
       inspectOff = String.valueOf(e.getMessage());
       say("network inspector: off (" + inspectOff + ")");
     }
     sayInspect();
+  }
+
+  /** Puts the device's setting back if this process changed it (its marker, in memory or on disk); true when nothing is left to undo. */
+  private boolean putBack(java.nio.file.Path markers) {
+    synchronized (proxyLock) {
+      DeviceProxyGuard.Marker m = proxyMarker;
+      if (m == null) {
+        java.nio.file.Path f = DeviceProxyGuard.file(markers, serial);
+        DeviceProxyGuard.Marker there = java.nio.file.Files.exists(f) ? DeviceProxyGuard.read(f) : null;
+        if (there == null || there.pid() != ProcessHandle.current().pid()) return true;
+        m = there;
+      }
+      if (!DeviceProxyGuard.restore(markers, serial, m)) return false;
+      proxyMarker = null;
+      return true;
+    }
   }
 
   /**
@@ -1027,18 +1057,13 @@ public final class DeviceBridge {
 
   /** The device's proxy setting back as found, then the proxy, the CA file and the forwards this made. */
   private void endInspector() {
-    DeviceProxyGuard.Marker m = proxyMarker;
-    if (m == null && inspectState != null) {
-      // Ended while the setting was being made (DeviceProxyGuard.set had not returned): the marker on disk says so.
-      java.nio.file.Path f = DeviceProxyGuard.file(inspectState.resolve("device-proxy"), serial);
-      DeviceProxyGuard.Marker there = java.nio.file.Files.exists(f) ? DeviceProxyGuard.read(f) : null;
-      if (there != null && there.pid() == ProcessHandle.current().pid()) m = there;
-    }
-    if (m != null) {
-      proxyMarker = null;
-      boolean back = DeviceProxyGuard.restore(inspectState.resolve("device-proxy"), serial, m);
-      say(back ? "network inspector: the device's proxy setting is back as it was (" + m.was() + ")"
-          : "network inspector: the device's proxy setting could not be put back now; this Mac's agent does it when the device is attached again");
+    if (inspectState != null) {
+      DeviceProxyGuard.Marker m = proxyMarker;
+      boolean back = putBack(inspectState.resolve("device-proxy"));
+      if (m != null || !back) {
+        say(back ? "network inspector: the device's proxy setting is back as it was (" + m.was() + ")"
+            : "network inspector: the device's proxy setting could not be put back now; this Mac's agent does it when the device is attached again");
+      }
     }
     dev.apksim.net.DeviceProxy p = proxy;
     if (p != null) p.close();
