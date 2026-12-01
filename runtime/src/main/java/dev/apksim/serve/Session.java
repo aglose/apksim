@@ -2631,8 +2631,8 @@ final class Session {
       try { cur = Float.parseFloat(options.getOrDefault("animscale", "1")); } catch (NumberFormatException e) { /* normal */ }
       cmd = cur > 1f ? "animscale 1" : "animscale 10";
     }
-    // The tab's pace and its visibility are not someone using it.
-    if (!cmd.startsWith("vsync ") && !cmd.startsWith("maxfps ")) lastInput = System.currentTimeMillis();
+    // The tab's pace and its visibility, and a read of the failure count, are not someone using it.
+    if (!cmd.startsWith("vsync ") && !cmd.startsWith("maxfps ") && !cmd.equals("network failures")) lastInput = System.currentTimeMillis();
     if (cmd.startsWith("touch ")) lastTouch = cmd.startsWith("touch down ") || cmd.startsWith("touch move ") ? cmd : null;
     trackSetting(cmd);
     if (viewers != null && cmd.startsWith("maxfps ")) {
@@ -3139,6 +3139,9 @@ final class Session {
           && u.length() - w[0].length() - w[1].length() - 2 <= 128 && !u.chars().anyMatch(c -> c < 0x20 || c == 0x7f);
       return clear || set ? u : null;
     }
+    // The count of the app's failed requests (NetFailures), whether or not the inspector runs: read only, so no `clear`
+    // (the count is the instance's, which crawl.py and the control channel read too). Answered as `r network: N failed: ...`.
+    if (t.equals("network failures")) return t;
     if (t.matches("open [a-zA-Z][a-zA-Z0-9+.-]*:[^\\s\\p{Cntrl}]{1,2000}")) return t;
     if (t.startsWith("type ")) {
       // Control commands are one line, split on spaces: runs of white space become one space.

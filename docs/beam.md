@@ -1463,7 +1463,7 @@ lock screen included, stays as it is, as in a hand), `logcat on|off` (`adb logca
 log). The tab's `device`, `viewport`, `window`, `camera`, `sensor`, `sysfs`, `fold`, `inspect`, `rec`, `keep`,
 `appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `detach` and
 `handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
-command it lacks `error: X: not on a device session`. A shell line (`shell ID LINE`) runs as `adb shell` on the device:
+command it lacks (`network failures` too) `error: X: not on a device session`. A shell line (`shell ID LINE`) runs as `adb shell` on the device:
 full (as typed) only for a start with `"adb": true` while `allow-adb` is on (the agent starts the bridge with
 `--full-shell`); else limited: the simulated session's rules (`TabShell.refusal`), nothing the device's shell would read
 as more than one command, and two more for a real phone, where they would reach the whole device: `settings put` only of
