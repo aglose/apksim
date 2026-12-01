@@ -718,18 +718,39 @@ public final class DeviceBridge {
       if (why == null) why = deviceRefusal(w);
       if (why != null) return "ok 126 " + b64("refused: " + why + "\n");
       if (w.get(0).equals("cat")) {
-        String p = w.get(1);
-        String own = null;
-        for (String root : List.of("/data/data/" + pkg + "/", "/data/user/0/" + pkg + "/")) if (p.startsWith(root)) own = p.substring(root.length());
-        if (own == null || own.isEmpty() || own.contains("..") || own.startsWith("/")) {
-          return "ok 126 " + b64("refused: cat reads a file in the app's own folders (/data/data/" + pkg + "/...)\n");
+        line = catLine(pkg, w.get(1));
+        if (line == null) {
+          return "ok 126 " + b64("refused: cat reads a file in the app's own folders (/data/data/" + pkg + "/..., /sdcard/Android/data/" + pkg + "/files|cache/...)\n");
         }
-        line = "run-as " + pkg + " cat " + own;
       }
     }
     DeviceTarget.Result r = DeviceTarget.run(serial, List.of("shell", line), 60, 256 * 1024);
     byte[] out = r.out().getBytes(StandardCharsets.UTF_8);
     return "ok " + r.code() + " " + Base64.getEncoder().encodeToString(out);
+  }
+
+  /**
+   * The device shell line for a limited `cat PATH`, or null when PATH is not a file in the app's own folders. Internal
+   * data goes through `run-as` (the app's uid); the external files and cache folders are plain `cat`, as the shell user
+   * reads them and run-as is refused there (issue 708). No `..`, nothing after the folder, and the caller's size cap.
+   */
+  static String catLine(String pkg, String p) {
+    for (String root : List.of("/data/data/" + pkg + "/", "/data/user/0/" + pkg + "/")) {
+      if (p.startsWith(root)) {
+        String own = p.substring(root.length());
+        if (own.isEmpty() || own.contains("..") || own.startsWith("/")) return null;
+        return "run-as " + pkg + " cat " + own;
+      }
+    }
+    for (String base : List.of("/sdcard/Android/data/", "/storage/emulated/0/Android/data/")) {
+      String root = base + pkg + "/";
+      if (!p.startsWith(root)) continue;
+      String own = p.substring(root.length());
+      if (own.contains("..") || own.contains("//") || own.endsWith("/")) return null;
+      if (!(own.startsWith("files/") || own.startsWith("cache/")) || own.length() <= 6) return null;
+      return "cat " + p;
+    }
+    return null;
   }
 
   /**
