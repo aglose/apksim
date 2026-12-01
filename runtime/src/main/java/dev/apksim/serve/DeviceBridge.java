@@ -738,7 +738,7 @@ public final class DeviceBridge {
     for (String root : List.of("/data/data/" + pkg + "/", "/data/user/0/" + pkg + "/")) {
       if (p.startsWith(root)) {
         String own = p.substring(root.length());
-        if (own.isEmpty() || own.contains("..") || own.startsWith("/")) return null;
+        if (own.isEmpty() || own.contains("..") || own.startsWith("/") || own.startsWith("-")) return null;
         return "run-as " + pkg + " cat " + own;
       }
     }
