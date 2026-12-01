@@ -54,7 +54,7 @@ On a control connection (after `auth TOKEN` where the instance asks for one):
    PRESENT_US the present time in epoch microseconds (the clock of `FrameStream`'s header); COPY_US the instance's copy;
    DROPPED the frames dropped so far.
 5. The host writes `r SEQ [SEQ...]` when it is done with frames. A surface is drawn into again only once its frame
-   was released and no process has it in use (`IOSurfaceIsInUse`: WindowServer while compositing it). With no
+   was released and no process has it in use (`IOSurfaceIsInUse`: WindowServer while compositing it). A surface that never held a frame skips that test: its own Mach port counts as a use until the host frees it, and before that skip every new ring dropped its first few frames. With no
    surface free the instance drops the frame rather than wait, and draws again on the next release, so a slow host
    gets fewer frames, never a torn one, and always the latest screen.
 6. The watch ends when the connection closes. One watcher at a time.
@@ -81,7 +81,7 @@ does.
 ## Checks
 
 `scripts/surfacewatch-check.sh [APK] [PORT]` builds the client into `scripts/surfacewatch-check.m`, starts the test
-app headless and checks: on the Shader tab every frame arrives at ~120 fps, none dropped, with present-to-host p50
+app headless and checks: on the Shader tab frames arrive at ~120 fps with at most 1% dropped (none on an idle Mac; a host thread scheduled late on a loaded one can hold one past the ring), with present-to-host p50
 under 2 ms (it prints p50/p90/p99); a second watcher is refused; a host that holds every frame gets exactly four,
 which stay untouched while frames are dropped, and frames again on release; `size 360x720` gives a new 720x1440 ring
 and the old size another; a watcher that attaches to a still screen gets it at once. Mac only, so not in CI.

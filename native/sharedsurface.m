@@ -21,7 +21,8 @@
 #define MSG_ID 0x51u  // msgh_id of the ring message, so a host can tell it from anything else on its port
 
 static IOSurfaceRef ring[RING];
-static int64_t seqOf[RING];  // the frame last copied into each surface, 0 for none; cleared by the host's release
+static int64_t seqOf[RING];
+static int used[RING];      // whether a frame was ever copied into it: until then only our own Mach port can hold it in use  // the frame last copied into each surface, 0 for none; cleared by the host's release
 static int ringW, ringH, next;
 static jint watch;           // the watch the ring belongs to (0: none), so a late release from an old one is ignored
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -39,6 +40,7 @@ static void freeRing(void) {
     if (ring[i]) CFRelease(ring[i]);
     ring[i] = NULL;
     seqOf[i] = 0;
+    used[i] = 0;
   }
   ringW = ringH = next = 0;
 }
@@ -62,26 +64,26 @@ JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeDeallocate(JNIEnv *en
   if (port > 0) mach_port_deallocate(mach_task_self(), (mach_port_t)port);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeStart(JNIEnv *env, jclass c, jint id) {
+JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeStart(JNIEnv *env, jclass c, jint wid) {
   pthread_mutex_lock(&lock);
   freeRing();
-  watch = id;
+  watch = wid;
   pthread_mutex_unlock(&lock);
 }
 
 // Lets go of the ring. The host keeps its own references, so a surface it still shows stays valid there.
-JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeStop(JNIEnv *env, jclass c, jint id) {
+JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeStop(JNIEnv *env, jclass c, jint wid) {
   pthread_mutex_lock(&lock);
-  if (watch == id) {
+  if (watch == wid) {
     freeRing();
     watch = 0;
   }
   pthread_mutex_unlock(&lock);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeRelease(JNIEnv *env, jclass c, jint id, jlong seq) {
+JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeRelease(JNIEnv *env, jclass c, jint wid, jlong seq) {
   pthread_mutex_lock(&lock);
-  if (watch == id && seq > 0)
+  if (watch == wid && seq > 0)
     for (int i = 0; i < RING; i++)
       if (seqOf[i] == seq) seqOf[i] = 0;
   pthread_mutex_unlock(&lock);
@@ -90,12 +92,12 @@ JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeRelease(JNIEnv *env, 
 // Copies a frame into the ring as frame SEQ. Returns the index used, with 0x100 set when the ring was made anew (first
 // frame, a new size: the caller sends it with nativeRingPorts before the frame), -2 when no surface is free (the frame
 // is dropped), or -1 when there is no watch or a surface could not be made.
-JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeFrame(JNIEnv *env, jclass c, jint id, jobject buf, jint w,
+JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeFrame(JNIEnv *env, jclass c, jint wid, jobject buf, jint w,
                                                                  jint h, jlong seq) {
   const uint8_t *src = (*env)->GetDirectBufferAddress(env, buf);
   if (!src || w <= 0 || h <= 0 || (*env)->GetDirectBufferCapacity(env, buf) < (jlong)w * h * 4) return -1;
   pthread_mutex_lock(&lock);
-  if (watch != id || !id) {
+  if (watch != wid || !wid) {
     pthread_mutex_unlock(&lock);
     return -1;
   }
@@ -122,7 +124,9 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeFrame(JNIEnv *env, jc
   int idx = -1;
   for (int k = 0; k < RING; k++) {
     int i = (next + k) % RING;
-    if (!seqOf[i] && !IOSurfaceIsInUse(ring[i])) {
+    // A live Mach port of a surface counts as a use (IOSurfaceRef.h), so a new ring is "in use" until the host has
+    // taken its message and freed the ports; a surface that never held a frame cannot be on anyone's screen.
+    if (!seqOf[i] && (!used[i] || !IOSurfaceIsInUse(ring[i]))) {
       idx = i;
       break;
     }
@@ -140,16 +144,17 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeFrame(JNIEnv *env, jc
   else for (int y = 0; y < h; y++) memcpy(dst + y * stride, src + y * row, row);
   IOSurfaceUnlock(s, 0, NULL);
   seqOf[idx] = seq;
+  used[idx] = 1;
   pthread_mutex_unlock(&lock);
   return idx | (fresh ? 0x100 : 0);
 }
 
 // A send right for each surface of the current ring, made now (on the raster thread, right after nativeFrame made the
 // ring) so that a ring made again before the writer sends this one cannot mix the two. nativeSendRing moves them.
-JNIEXPORT jintArray JNICALL Java_dev_apksim_SharedSurface_nativeRingPorts(JNIEnv *env, jclass c, jint id) {
+JNIEXPORT jintArray JNICALL Java_dev_apksim_SharedSurface_nativeRingPorts(JNIEnv *env, jclass c, jint wid) {
   jint ports[RING] = {0};
   pthread_mutex_lock(&lock);
-  int ok = watch == id && id;
+  int ok = watch == wid && wid;
   for (int i = 0; ok && i < RING; i++) ports[i] = ring[i] ? (jint)IOSurfaceCreateMachPort(ring[i]) : 0;
   pthread_mutex_unlock(&lock);
   if (!ok) return NULL;

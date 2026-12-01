@@ -15,7 +15,8 @@ clang -O2 -fobjc-arc -Wall -framework Foundation -framework IOSurface -lbsm -o "
   "$ROOT/scripts/surfacewatch-check.m" "$ROOT/native/surfaceclient.m"
 LOG="$(mktemp -t surfacewatch-check)"
 "$ROOT/apksim" --headless --control "$PORT" "$APK" > "$LOG" 2>&1 &
-trap 'python3 "$ROOT/scripts/drive.py" "$PORT" quit >/dev/null 2>&1 || true; rm -f "$LOG"' EXIT
+# The instance's log is kept when the check fails, and named.
+trap 'rc=$?; python3 "$ROOT/scripts/drive.py" "$PORT" quit >/dev/null 2>&1 || true; if [[ $rc == 0 ]]; then rm -f "$LOG"; else echo "instance log: $LOG" >&2; fi' EXIT
 for _ in $(seq 1 240); do
   grep -q "first-frame" "$LOG" && break
   grep -qE "Address already in use|fatal error" "$LOG" && { cat "$LOG" >&2; exit 1; }
