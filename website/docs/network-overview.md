@@ -18,7 +18,7 @@ Recording only reads: the app's connections are its own, made as it makes them, 
 and pins decide) and the protocol its servers pick, so HTTP/2 and gRPC work while recorded and are in the recording,
 as are WebSocket messages, requests that failed and why, and every connection with its TLS version and ALPN choice.
 A request costs about 2 microseconds more while recorded. Only what has to stand in the way does: replay, network
-conditions, a mapped host, an inspector rule for a host. The server's real certificate chain is replayed. To record against a local fixture server for an address compiled into the app, use
+conditions, a mapped host, an inspector rule for a host (gRPC and other HTTP/2-only clients keep HTTP/2 under a rule). The server's real certificate chain is replayed. To record against a local fixture server for an address compiled into the app, use
 `--network-host api.example.com=127.0.0.1:8443` and, for its throwaway certificate, `--network-trust cert.pem`.
 
 Offline is offline the whole way down. DNS fails, connections fail, open ones close, and `ConnectivityManager` loses

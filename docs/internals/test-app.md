@@ -33,7 +33,7 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
 
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
-- Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL]` (by hand; not in CI
+- Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI
   yet: it needs a LAN address and the Mac's decoders): `apksim://grpc` (grpc-okhttp: unary, server and bidi streams, a
   failing status, a deadline, 300 KB; TLS and plain h2), `apksim://websocket` (OkHttp: text, binary, a burst, 200 KB,
   close; wss with permessage-deflate and ws), `apksim://media` (every sample in `app/src/main/assets/media`, from
