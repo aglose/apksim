@@ -24,6 +24,7 @@ static IOSurfaceRef ring[RING];
 static int64_t seqOf[RING];  // the frame last copied into each surface, 0 for none; cleared by the host's release
 static int used[RING];       // whether a frame was ever copied into it: until then only its own Mach port holds it in use
 static int ringW, ringH, next;
+static int droppedSince;    // a frame was dropped since SharedSurface last asked (nativeTakeDropped)
 static jint watch;           // the watch the ring belongs to (0: none), so a late release from an old one is ignored
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -42,7 +43,7 @@ static void freeRing(void) {
     seqOf[i] = 0;
     used[i] = 0;
   }
-  ringW = ringH = next = 0;
+  ringW = ringH = next = droppedSince = 0;
 }
 
 static void throwState(JNIEnv *env, const char *msg) {
@@ -81,6 +82,16 @@ JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeStop(JNIEnv *env, jcl
   pthread_mutex_unlock(&lock);
 }
 
+// Whether a frame was dropped since the last call, clearing it. Kept under the ring's lock so that a drop and the
+// writer's check cannot pass each other (SharedSurface's redraw after a drop).
+JNIEXPORT jboolean JNICALL Java_dev_apksim_SharedSurface_nativeTakeDropped(JNIEnv *env, jclass c, jint wid) {
+  pthread_mutex_lock(&lock);
+  int d = watch == wid && droppedSince;
+  if (watch == wid) droppedSince = 0;
+  pthread_mutex_unlock(&lock);
+  return d ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_dev_apksim_SharedSurface_nativeRelease(JNIEnv *env, jclass c, jint wid, jlong seq) {
   pthread_mutex_lock(&lock);
   if (watch == wid && seq > 0)
@@ -104,14 +115,16 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeFrame(JNIEnv *env, jc
   int fresh = 0;
   if (w != ringW || h != ringH) {
     freeRing();
-    NSDictionary *props = @{
-      (id)kIOSurfaceWidth : @(w),
-      (id)kIOSurfaceHeight : @(h),
-      (id)kIOSurfaceBytesPerElement : @4,
-      (id)kIOSurfacePixelFormat : @((uint32_t)'BGRA'),
-    };
     int ok = 1;
-    for (int i = 0; i < RING; i++) ok &= (ring[i] = IOSurfaceCreate((__bridge CFDictionaryRef)props)) != NULL;
+    @autoreleasepool {  // the raster thread is a Java thread, with no pool of its own
+      NSDictionary *props = @{
+        (id)kIOSurfaceWidth : @(w),
+        (id)kIOSurfaceHeight : @(h),
+        (id)kIOSurfaceBytesPerElement : @4,
+        (id)kIOSurfacePixelFormat : @((uint32_t)'BGRA'),
+      };
+      for (int i = 0; i < RING; i++) ok &= (ring[i] = IOSurfaceCreate((__bridge CFDictionaryRef)props)) != NULL;
+    }
     if (!ok) {
       freeRing();
       pthread_mutex_unlock(&lock);
@@ -132,6 +145,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SharedSurface_nativeFrame(JNIEnv *env, jc
     }
   }
   if (idx < 0) {
+    droppedSince = 1;
     pthread_mutex_unlock(&lock);
     return -2;
   }
@@ -155,9 +169,13 @@ JNIEXPORT jintArray JNICALL Java_dev_apksim_SharedSurface_nativeRingPorts(JNIEnv
   jint ports[RING] = {0};
   pthread_mutex_lock(&lock);
   int ok = watch == wid && wid;
-  for (int i = 0; ok && i < RING; i++) ports[i] = ring[i] ? (jint)IOSurfaceCreateMachPort(ring[i]) : 0;
+  for (int i = 0; ok && i < RING; i++) ok = (ports[i] = ring[i] ? (jint)IOSurfaceCreateMachPort(ring[i]) : 0) != 0;
   pthread_mutex_unlock(&lock);
-  if (!ok) return NULL;
+  if (!ok) {  // every descriptor of a ring message must be a live right (nativeSendRing's cleanup relies on it)
+    for (int i = 0; i < RING; i++)
+      if (ports[i]) mach_port_deallocate(mach_task_self(), (mach_port_t)ports[i]);
+    return NULL;
+  }
   jintArray a = (*env)->NewIntArray(env, RING);
   if (a) (*env)->SetIntArrayRegion(env, a, 0, RING, ports);
   return a;

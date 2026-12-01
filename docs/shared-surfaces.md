@@ -55,9 +55,12 @@ On a control connection (after `auth TOKEN` where the instance asks for one):
    DROPPED the frames dropped so far.
 5. The host writes `r SEQ [SEQ...]` when it is done with frames. A surface is drawn into again only once its frame
    was released and no process has it in use (`IOSurfaceIsInUse`: WindowServer while compositing it). A surface that never held a frame skips that test: its own Mach port counts as a use until the host frees it, and before that skip every new ring dropped its first few frames. With no
-   surface free the instance drops the frame rather than wait, and draws again on the next release, so a slow host
+   surface free the instance drops the frame rather than wait, and asks for the screen again every 8 ms until a
+   surface is free, so a slow host
    gets fewer frames, never a torn one, and always the latest screen.
-6. The watch ends when the connection closes. One watcher at a time.
+6. The watch ends when the connection closes, and the instance closes the connection when it ends the watch itself
+   (the host stopped reading, or its service refused a ring), so the host's client sees the feed end (-1), not a
+   still screen. One watcher at a time.
 
 To bring the instance's presents just before the host's refresh (half a refresh of the 4.3 ms above is phase), the
 host can send its display link's timing as `vsync PERIOD_US SHIFT_US` on another control connection, as serve's page

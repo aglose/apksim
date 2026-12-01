@@ -3,9 +3,11 @@ package dev.apksim;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The screen as shared IOSurfaces, for a process on the same Mac that shows it (a system shell compositing several
@@ -17,17 +19,23 @@ import java.util.concurrent.ArrayBlockingQueue;
  * ({@code native/sharedsurface.m}), then writes `s GEN W H N` on the connection. Each frame presented is copied (one
  * memcpy, 0.16 ms at phone size) into a free surface of the ring, and the connection gets `f SEQ INDEX PRESENT_US
  * COPY_US DROPPED`. The host writes `r SEQ` when it is done with a frame (another replaced it on screen); until then
- * that surface is not drawn into again. With no surface free the frame is dropped, counted in DROPPED, and drawn again
- * once one is released, so a host that holds frames gets fewer of them, never a torn one, and always the last.
+ * that surface is not drawn into again. With no surface free the frame is dropped, counted in DROPPED, and the writer
+ * asks for it to be drawn again every {@link #REDRAW_MS} ms until one is free, so a host that holds frames gets fewer
+ * of them, never a torn one, and always the last.
  *
  * <p>The raster thread never waits: it copies, and queues the lines and ring messages for a writer thread of the
  * watch's own. A host that stops reading until that queue is full, or whose service will not take a ring message, ends
- * the watch. One watcher at a time; it ends when its connection closes. Spike S1 (PR 585) measured the path: 0.2 ms
+ * the watch, and an ended watch closes its connection, so the host sees the feed end rather than a still screen. One
+ * watcher at a time; it ends when its connection closes. Spike S1 (PR 585) measured the path: 0.2 ms
  * from present to the host against 7 ms over H.264.
  */
 final class SharedSurface {
   /** Lines and rings a watch may have waiting for its writer: about a quarter second of frames. */
   private static final int QUEUE = 32;
+  /** After a dropped frame, how often the writer asks for the screen again until a surface is free. */
+  private static final long REDRAW_MS = 8;
+  /** Queued by the raster thread at a drop: wakes the writer to start asking for redraws. */
+  private static final Object DROP = new Object();
   private static final Object LOCK = new Object();
   private static volatile Watch current;
   private static int ids;          // guarded by LOCK
@@ -38,18 +46,20 @@ final class SharedSurface {
   private static final class Watch {
     final int id;
     final int hostPort;  // a send right to the host's service, the writer's to free
+    final Socket socket;
     final PrintWriter out;
     final ArrayBlockingQueue<Object> queue = new ArrayBlockingQueue<>(QUEUE);
     volatile boolean ended;
-    volatile boolean redrawWanted;  // a frame was dropped: draw again when the host releases one
+    volatile boolean dropSignalled;  // a DROP is queued or the writer is asking for redraws
     // The raster thread's own:
     long seq;
     int gen;
     long dropped;
 
-    Watch(int id, int hostPort, PrintWriter out) {
+    Watch(int id, int hostPort, Socket socket, PrintWriter out) {
       this.id = id;
       this.hostPort = hostPort;
+      this.socket = socket;
       this.out = out;
     }
   }
@@ -69,6 +79,9 @@ final class SharedSurface {
   private static native void nativeStop(int watch);
 
   private static native void nativeRelease(int watch, long seq);
+
+  /** Whether a frame was dropped since the last call (the flag is kept with the ring, under its lock), clearing it. */
+  private static native boolean nativeTakeDropped(int watch);
 
   private static native int nativeFrame(int watch, ByteBuffer pixels, int w, int h, long seq);
 
@@ -90,25 +103,35 @@ final class SharedSurface {
     int copyUs = (int) ((System.nanoTime() - t0) / 1000);
     if (r == -2) {
       watch.dropped++;
-      watch.redrawWanted = true;
+      if (!watch.dropSignalled) {
+        watch.dropSignalled = true;
+        watch.queue.offer(DROP);  // a full queue ends the watch at the next frame line anyway
+      }
       return;
     }
     if (r < 0) return;
     watch.seq = seq;
     if ((r & 0x100) != 0) {
       int[] ports = nativeRingPorts(watch.id);
-      if (ports == null) return;  // the watch ended meanwhile
+      if (ports == null) {  // the watch ended meanwhile, or a surface had no Mach port
+        end(watch);
+        return;
+      }
       if (!watch.queue.offer(new Ring(++watch.gen, w, h, ports))) {
         nativeDropPorts(ports);
         end(watch);
         return;
       }
+      if (watch.ended) drain(watch);  // the writer may have drained and gone before the offer
     }
     String line = "f " + seq + ' ' + (r & 0xff) + ' ' + presentUs + ' ' + copyUs + ' ' + watch.dropped;
     if (!watch.queue.offer(line)) end(watch);
   }
 
-  /** Ends a watch: no more frames, and the ring is let go (the host keeps the surfaces it holds). Any thread. */
+  /**
+   * Ends a watch: no more frames, the ring is let go (the host keeps the surfaces it holds) and the connection closes,
+   * which ends the host's feed and unblocks the watch's threads. Any thread: closing a socket does not wait.
+   */
   private static void end(Watch watch) {
     synchronized (LOCK) {
       if (watch.ended) return;
@@ -116,16 +139,43 @@ final class SharedSurface {
       if (current == watch) current = null;
       nativeStop(watch.id);
     }
+    try {
+      watch.socket.close();
+    } catch (IOException e) {
+      // closed already
+    }
+  }
+
+  /** Frees the rights of rings no one will send. */
+  private static void drain(Watch watch) {
+    for (Object o; (o = watch.queue.poll()) != null; ) if (o instanceof Ring ring) nativeDropPorts(ring.ports);
   }
 
   /** The watch's writer: sends rings and lines in order until the watch ends, then frees what it still holds. */
   private static void write(Watch watch) {
     try {
+      boolean redrawing = false;  // asking for the screen again after a drop, every REDRAW_MS
       while (!watch.ended) {
-        Object o = watch.queue.take();
+        Object o = redrawing ? watch.queue.poll(REDRAW_MS, TimeUnit.MILLISECONDS) : watch.queue.take();
         if (watch.ended) {
           if (o instanceof Ring ring) nativeDropPorts(ring.ports);
           break;
+        }
+        if (o == DROP) {
+          redrawing = true;
+          continue;
+        }
+        if (o == null) {
+          // No frame for REDRAW_MS since a drop. Clear the signal before taking the flag, so a drop after this
+          // queues a new DROP and one before it is in the flag.
+          watch.dropSignalled = false;
+          if (nativeTakeDropped(watch.id)) {
+            watch.dropSignalled = true;
+            Control.submit(new Control.Pending(new String[] {"redraw"}));
+          } else {
+            redrawing = false;
+          }
+          continue;
         }
         if (o instanceof Ring ring) {
           int rc = nativeSendRing(watch.hostPort, ring.ports, ring.gen, ring.w, ring.h);
@@ -146,13 +196,13 @@ final class SharedSurface {
     } catch (InterruptedException e) {
       // the connection closed
     } finally {
-      for (Object o; (o = watch.queue.poll()) != null; ) if (o instanceof Ring ring) nativeDropPorts(ring.ports);
+      drain(watch);
       nativeDeallocate(watch.hostPort);
     }
   }
 
   /** `surfacewatch NAME`: runs on the control connection's thread until it closes. */
-  static void serve(String[] args, BufferedReader in, PrintWriter out) throws IOException {
+  static void serve(String[] args, Socket socket, BufferedReader in, PrintWriter out) throws IOException {
     if (!HostOs.MAC) {
       out.println("error: surfacewatch is Mac only (use `stream` for frames over the connection)");
       return;
@@ -181,7 +231,7 @@ final class SharedSurface {
         out.println("error: surfacewatch: no Mach service " + args[1] + " (bootstrap_look_up " + -port + ")");
         return;
       }
-      watch = new Watch(++ids, port, out);
+      watch = new Watch(++ids, port, socket, out);
       nativeStart(watch.id);
       out.println("ok surfacewatch");
       current = watch;
@@ -201,11 +251,9 @@ final class SharedSurface {
             // not a frame number: ignored, as unknown lines are
           }
         }
-        if (watch.redrawWanted) {
-          watch.redrawWanted = false;
-          Control.submit(new Control.Pending(new String[] {"redraw"}));
-        }
       }
+    } catch (IOException e) {
+      // the watch ended and closed the connection, or the host went away
     } finally {
       end(watch);
       writer.interrupt();
