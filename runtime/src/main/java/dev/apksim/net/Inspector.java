@@ -238,13 +238,13 @@ public final class Inspector {
     exchange(e, 0, 0);
   }
 
-  /** A connection the engine carries as a tunnel (the client offered h2 alone): a row, status 200, whose detail says no rule reaches it. */
+  /** A connection the engine carries as a tunnel (the client offered h2 alone and no rule concerns its host): a row, status 200, whose detail says so. */
   static void tunnel(String host, int port) {
     Recording.Entry e = new Recording.Entry();
     e.method = "CONNECT";
     e.url = host + ":" + port;
     e.status = 200;
-    e.respBody = "tunnel: the client offered h2 alone, so its TLS is end to end and it keeps HTTP/2; no rule applies to it (its exchanges are listed as they pass)".getBytes(StandardCharsets.UTF_8);
+    e.respBody = "tunnel: the client offered h2 alone and no rule concerns its host, so its TLS is end to end (its exchanges are listed as they pass)".getBytes(StandardCharsets.UTF_8);
     exchange(e, 0, 0);
   }
 

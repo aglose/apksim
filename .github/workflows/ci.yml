@@ -157,7 +157,7 @@ jobs:
         run: scripts/check-host-allow.sh
       - name: network tap check (the app's own connections read as they pass; HTTP/1.1, HTTP/2, WebSocket, failures, routing)
         run: scripts/check-net-tap.sh
-      - name: h2 tunnel check (a client offering h2 gets the server's ALPN choice, with no rule and through the engine)
+      - name: h2 check (a client offering h2 gets the server's ALPN choice, and inspector rules reach its streams)
         run: scripts/check-h2-tunnel.sh
       - name: network fetch check (a replay fetches and records what its recording lacks; repeats fetched once; failures unmatched)
         run: scripts/check-net-fetch.sh

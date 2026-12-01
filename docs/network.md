@@ -30,13 +30,25 @@ network engine, an in-process proxy, and only the connections an intervention co
 | `--network replay FILE` | all | answered by the engine from the file |
 | conditions (`3g`, `lossy`, `latency`, `bandwidth`) | all | relayed by the engine, shaped; TLS is still the app's, end to end, and the tap still reads it |
 | `--network-host H=ADDR` | to `H` | relayed to `ADDR`; while exchanges are recorded, answered by the engine, which does the TLS to the fixture (`--network-trust`) |
-| an inspector rule | to the host its pattern names (every host, if it names none) | answered by the engine, which reads each request as HTTP/1.1 |
+| an inspector rule | to the host its pattern names (every host, if it names none) | answered by the engine, which reads each request: as HTTP/1.1, or as HTTP/2 from a client that speaks nothing else |
 
 An answered connection is the one case where the app does not get the server's own protocol: the engine reads
-HTTP/1.1, so it offers no ALPN (a client that offers `h2` alone is carried as a tunnel instead, and no rule reaches
-it). That is the price of a mock, paid only by the hosts being mocked and only while the rule exists: adding a rule
+HTTP/1.1, so it offers no ALPN (a client that offers `h2` alone keeps it: "HTTP/2 clients" below). That is the price of a mock, paid only by the hosts being mocked and only while the rule exists: adding a rule
 closes the direct connections to its host so the app's next request meets it, and removing it closes the engine's so
 the app is back on its own connections.
+
+### HTTP/2 clients
+
+A client that speaks HTTP/2 alone (gRPC, OkHttp with prior knowledge; over TLS or in the clear) to a host a rule concerns
+is answered as HTTP/2 (issue 703): the engine is a server to the app and a client to the real server, and carries the
+streams one by one. A stream a rule answers (a status or a forward) never reaches the server; a slowed one goes on
+after its latency and holds back no other; a patched one's JSON answer is held, merged and sent with its trailers; any
+other is passed on as it comes, so streaming calls stream, and trailers, resets, PINGs and GOAWAY pass through. Each
+counts as a hit and is a row, as over HTTP/1.1. A rule whose content type is `application/grpc...` answers a gRPC
+call: its body is the length-prefixed message as it goes on the wire, and its `grpc-status` and `grpc-message` headers
+go into the trailers (`grpc-status: 0` when it has none); with an empty body they stay in the head, which is how
+gRPC reads a failure. Not done: a forward rule carries no gRPC trailers back, replaying to such a client,
+a patch of a gRPC message. Clients that offer HTTP/1.1 too are still read as HTTP/1.1.
 
 ## Options
 
@@ -278,11 +290,12 @@ unless it ran `apksim network unmatched clear` (a test that checks the unmatched
     TLS socket that does no TLS (`FakeTlsSocket`): its handshake asks the engine for the certificates (`APKSIM-TLS
     host`; live, the engine does the real TLS handshake with the server then, so a bad certificate fails the app's
     handshake), its session reports TLS 1.3 with that chain, and its bytes reach the engine in plain text. A client
-    that offers `h2` and not `http/1.1` (gRPC) cannot be read that way: live, its connection becomes a tunnel, the
-    real TLS handshake running over the relayed bytes with the app's own factory (`APKSIM-TLS ... tunnel`, answered
-    `TUNNEL`), so it gets the server's ALPN choice; no rule reaches it, the tap reads it, and the inspector lists a
-    `CONNECT` row saying so (`scripts/check-h2-tunnel.sh`, `H2TunnelCheck`: loopback and in memory, the JDK's TLS and
-    Conscrypt, gRPC's reflective ALPN, Conscrypt's `setApplicationProtocols(String[])`). Every handshake the engine
+    that offers `h2` and not `http/1.1` (gRPC) says so (`APKSIM-TLS ... h2=LIST`): live, while a rule concerns its
+    host, the engine offers that list to the server, the socket reports what was agreed (null before the handshake, as
+    gRPC's Android negotiator expects) and the engine speaks HTTP/2 both ways (`EngineH2`, below). With no rule (a mapped
+    host being recorded) its connection becomes a tunnel instead, the real TLS handshake running over the relayed bytes
+    with the app's own factory (answered `TUNNEL`); the tap reads it, the inspector lists a `CONNECT` row saying so, and
+    a rule added for its host closes it. Every handshake the engine
     answers logs one `TLS handshake offers ALPN none|h2|...` line per host, port, offer and set of setter calls (issue
     395), so a client whose offer never reaches the socket shows `none` and the calls it did make.
   - `Socket.getInputStream()` and `getOutputStream()` (also called on an `SSLSocket`): while the tap is on, for a
@@ -392,7 +405,8 @@ unless it ran `apksim network unmatched clear` (a test that checks the unmatched
   integration): recorded over the protocol the server picks (HTTP/2 from most servers) and replayed (over HTTP/1.1,
   which OkHttp speaks to a server that offers no ALPN). WebSockets: the upgrade and every message are recorded;
   replaying one is an unmatched request.
-- gRPC on OkHttp (`grpc-okhttp`) and any other HTTP/2-only client: recorded, each call an entry with its messages as
+- gRPC on OkHttp (`grpc-okhttp`) and any other HTTP/2-only client: inspector rules apply to its calls ("HTTP/2
+  clients"); recorded, each call an entry with its messages as
   the bodies and its status in the trailers; a stream that stays open is in a recording as it stands. Not replayed
   (the replay engine speaks HTTP/1.1).
 - `HttpURLConnection` / `HttpsURLConnection`, Ktor's Android engine, Volley's HurlStack, `URL.readText()`: recorded and
@@ -484,6 +498,11 @@ while `rec off net` has the capture paused.
   permessage-deflate, fragmented); a body cut short, a request never answered, a connect refused; HttpsURLConnection
   with no proxy in between; bytes that are not HTTP; which hosts a rule sends through the engine; a relayed
   connection keeping its own TLS; and 80 MB written in 31 ms while the decoder stood still for 4 s.
+- `scripts/check-h2-tunnel.sh` (`H2TunnelCheck`, `H2RuleCheck`; CI's quick checks): which protocol an `h2`-only client gets
+  with no rule, as a tunnel and with a rule, and the rules themselves on a small HTTP/2 server over TLS and in the
+  clear (mock, patch, delay, gRPC answers, a bidirectional stream, 600 KB each way past small windows, resets both ways,
+  PING, GOAWAY, no server); loopback and in memory, the JDK's TLS and Conscrypt. `scripts/media-protocols-check.py APK
+  --rules` (by hand) runs the test app's twelve grpc-okhttp calls against gRPC-java's server with rules in the way.
 - `scripts/check-replay-match.sh` (`ReplayMatchCheck`; CI's quick checks): left-out input taken out of requests and the
   marked entry's match, loose query values and the option named for them, failed connects recorded and failed again, and
   the per-entry report `apksim replay` writes.

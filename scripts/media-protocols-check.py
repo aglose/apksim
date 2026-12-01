@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The test app's protocol and media screens, run and compared with what each platform is expected to give.
 
-    scripts/media-protocols-check.py APK [--serial SERIAL] [--only media,grpc,ws,hls] [--out DIR] [--port N]
+    scripts/media-protocols-check.py APK [--serial SERIAL] [--only media,grpc,ws,hls] [--out DIR] [--port N] [--rules]
 
 Starts the fixture server (testapks/composeapp/fixture: gRPC-java's server, OkHttp's MockWebServer; build it once with
 `./gradlew :fixture:installDist` in testapks/composeapp), then opens, in a running app:
@@ -22,6 +22,9 @@ traffic: the gRPC calls as HTTP/2 exchanges with their trailers, the WebSocket m
 connections with their ALPN choice (docs/network.md "The tap"). With --serial the app runs on that adb device
 (an emulator reaches this machine as 10.0.2.2), installed for the run and removed after unless it was there already.
 
+With --rules only the gRPC calls run, through the network engine: a rule that slows every request must break none of them,
+then rules answer two of them (docs/network.md "HTTP/2 clients").
+
 Exits 1 on any difference. OUT (default work/media-protocols-check) gets the logs, the fixture's certificate and the
 recording.
 
@@ -30,10 +33,12 @@ alone, so a server there would not exercise the network tap): its gRPC and WebSo
 reachable from the local network meanwhile. They hold nothing but test data, and a burst is capped at 100 messages.
 """
 import argparse
+import base64
 import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -135,7 +140,7 @@ def urls(host, ports, cert, only):
 class Apksim:
     """The app in apksim, headless, its log (the app's Log lines with APKSIM_LOGCAT=1) read from its output."""
 
-    def __init__(self, apk, out, port):
+    def __init__(self, apk, out, port, extra=()):
         self.log_path = os.path.join(out, "apksim.log")
         self.port = port
         # Another instance on the port (one an earlier run left) would take every command meant for this one.
@@ -146,7 +151,7 @@ class Apksim:
             pass
         env = dict(os.environ, APKSIM_LOGCAT="1")
         self.p = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--audio", "mute", "--rec", "net",
-                                   "--control", str(port), apk], stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT, env=env, cwd=out)
+                                   *extra, "--control", str(port), apk], stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT, env=env, cwd=out)
         for _ in range(600):
             if self.p.poll() is not None:
                 raise SystemExit(f"apksim ended (status {self.p.returncode}) before opening its control port; see {self.log_path}")
@@ -303,15 +308,38 @@ def check_recording(path, host, ports):
     check(bool(h2), "recording: the TLS gRPC connection is listed, its ALPN choice h2")
 
 
+def check_rules(runner, url):
+    """gRPC calls slowed (all 12 above, in both modes), mocked and failed by rules."""
+    hits = json.loads(runner.cmd("network rule list"))[0]["hits"]
+    check(hits == 12, f"the 1 ms rule took every call ({hits} of 12)")
+    grpc = lambda m: base64.b64encode(b"\0" + struct.pack(">I", len(m)) + m).decode()
+    status = base64.b64encode(b"grpc-status: 14\ngrpc-message: mocked away").decode()
+    answer = runner.cmd(f"network rule set 2 * */Unary 200 0 application/grpc {grpc(b'mocked')} - * */Big 200 0 application/grpc - {status}")
+    if not check(answer.startswith("["), f"rules that answer Unary and Big ({answer[:80]})"):
+        return
+    start = runner.run(url)
+    got = wait_done(runner, "grpc", start, 90)
+    runner.cmd("back")
+    for mode in ("tls", "plain"):
+        check(f"grpc {mode} unary: FAIL answered 'mocked'" in got, f"{mode}: the unary call got the rule's message")
+        check(any(l.startswith(f"grpc {mode} big: FAIL UNAVAILABLE: mocked away") for l in got), f"{mode}: the big call got the rule's status")
+        for n in ("stream", "bidi", "fail", "deadline"):
+            check(any(l.startswith(f"grpc {mode} {n}: ok") for l in got), f"{mode}: {n}, which no rule takes, is the server's")
+    check([r["hits"] for r in json.loads(runner.cmd("network rule list"))] == [2, 2], "each rule counted a call over TLS and one in plain text")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("apk")
     ap.add_argument("--serial", help="run on this adb device instead of apksim")
     ap.add_argument("--only", default="grpc,ws,media,hls")
     ap.add_argument("--out", default=os.path.join(ROOT, "work/media-protocols-check"))
+    ap.add_argument("--rules", action="store_true", help="gRPC alone, with the inspector's rules in the way: its connections go through the network engine, stream by stream")
     ap.add_argument("--port", type=int, default=int(os.environ.get("MEDIACHECK_PORT", "7497")))
     a = ap.parse_args()
-    only = set(a.only.split(","))
+    only = {"grpc"} if a.rules else set(a.only.split(","))
+    if a.rules and a.serial:
+        raise SystemExit("--rules is apksim's network inspector: not with --serial")
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     if a.serial:
@@ -325,7 +353,10 @@ def main():
     runner = None
     results = []
     try:
-        runner = Device(a.apk, a.serial, out) if a.serial else Apksim(os.path.abspath(a.apk), out, a.port)
+        runner = Device(a.apk, a.serial, out) if a.serial else Apksim(os.path.abspath(a.apk), out, a.port, ["--network-inspect"] if a.rules else [])
+        if a.rules:
+            # Names no host and answers nothing: every connection goes through the engine, every call must still work.
+            check(runner.cmd("network rule add * * 0 1 - -").startswith("{"), "a 1 ms rule for every request")
         for prefix, url in urls(host, ports, cert, only):
             print(f"== {url.split('?')[0]}" + (" (hls)" if "only=hls" in url else ""))
             start = runner.run(url)
@@ -342,6 +373,8 @@ def main():
             | ({"play ", "codec ", "encode "} if "media" in only else set()) | ({"hls "} if "hls" in only else set())
         missing = [n for n in EXPECTED[platform] if any(n.startswith(p) for p in ran) and n not in seen]
         check(not missing, f"every expected check ran on {platform}" + (f": missing {missing}" if missing else ""))
+        if a.rules:
+            check_rules(runner, urls(host, ports, cert, only)[0][1])
         if not a.serial and only >= {"grpc", "ws", "hls"}:
             print("== the recording (--rec net)")
             rec = os.path.join(out, "net.apkrec")
