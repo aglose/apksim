@@ -236,14 +236,14 @@ final class EngineH2 {
       if (closed || upLost) return;
       upLost = upGone = true;
       if (appStarted && !appGoneAway) goAway(NO_ERROR, new byte[0]);
-      forwarded = !upStreams.isEmpty();
+      forwarded = upStreams.values().stream().anyMatch(st -> !st.a.sentEnd);
       for (Stream s : upStreams.values()) s.resp.add(new Ev(Kind.LOST, null, null, 0, true, 0));
       lock.notifyAll();
-      // With calls cut off, the app must see its connection go, as it would have; a stream the server never saw was
+      // Gone before its SETTINGS: nothing was said to the app, so nothing is waited for. With calls cut off, the app must see its connection go, as it would have; a stream the server never saw was
       // refused (safe to send again) and one a rule is still to answer gets its answer first.
       long until = System.nanoTime() + DRAIN_MS * 1_000_000L;
       try {
-        while (!closed && (forwarded ? !upStreams.isEmpty() : appStreams.values().stream().anyMatch(st -> !st.a.sentEnd)) && (!forwarded || System.nanoTime() < until)) lock.wait(100);
+        while (appStarted && !closed && (forwarded ? upStreams : appStreams).values().stream().anyMatch(st -> !st.a.sentEnd) && (!forwarded || System.nanoTime() < until)) lock.wait(100);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       }

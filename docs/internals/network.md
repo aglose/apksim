@@ -46,8 +46,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   `EngineH2`: one reader and one writer thread a side, a thread or two a stream, all state under one lock; connection
   windows are given back on arrival, stream windows as the bytes go on; headers are written as plain literals with the
   dynamic table off; a mock or forward answer is made by the HTTP/1.1 code (`Conn.answerFor`) and translated; exchanges are
-  `Tap.Ex`. An app's own TLS factory is not asked to check the name there (end to end it is the app that does; gRPC may
-  expect another). The socket's `getApplicationProtocol()` is null until the handshake: it was "", which gRPC's Android
+  `Tap.Ex`. An app's own TLS factory is asked to check the name there only if the app asked its
+  socket to (hello field `id=HTTPS`): else, as end to end, the app checks the chain itself (gRPC may expect another name). The socket's `getApplicationProtocol()` is null until the handshake: it was "", which gRPC's Android
   negotiator, asking before it, took for an answer, so a rule broke every gRPC call over TLS. Not done: replay to
   such clients, gRPC trailers through a forward rule. Checked by `scripts/check-h2-tunnel.sh` and
   `media-protocols-check.py --rules`. It logs `TLS handshake offers ALPN

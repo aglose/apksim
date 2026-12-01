@@ -56,6 +56,8 @@ public final class FakeTlsSocket extends SSLSocket {
   private volatile SSLSession session;
   /** The real TLS socket over the tunnel, when the client offered h2. */
   private volatile SSLSocket real;
+  /** The check of the server's name the app asked its socket for, if any. */
+  private volatile String endpointId;
   /** What the engine agreed with the server for a client that offered h2 ("": nothing). */
   private volatile String alpn = "";
   private volatile String[] appProtocols = new String[0];
@@ -123,7 +125,7 @@ public final class FakeTlsSocket extends SSLSocket {
     logOffer(offersH2);
     String token = appTls == null ? "-" : Net.lendTls(appTls);
     out.write(("APKSIM-TLS " + host + " " + token + " " + (protocolsSet ? String.join(",", protocols) : "-") + " "
-        + (suitesSet ? String.join(",", suites) : "-") + (offersH2 ? " h2=" + String.join(",", appProtocols) : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        + (suitesSet ? String.join(",", suites) : "-") + (offersH2 ? " h2=" + String.join(",", appProtocols) + (endpointId == null || endpointId.isEmpty() ? "" : " id=HTTPS") : "") + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
     out.flush();
     String reply = Net.readLine(raw.getInputStream());
     if (reply == null) throw new SSLHandshakeException("Connection closed by peer");
@@ -219,6 +221,7 @@ public final class FakeTlsSocket extends SSLSocket {
       if (ok.length > 0) params.setCipherSuites(ok);
     }
     params.setApplicationProtocols(appProtocols);
+    if (endpointId != null && !endpointId.isEmpty()) params.setEndpointIdentificationAlgorithm(endpointId);
     s.setSSLParameters(params);
     s.startHandshake();
     real = s;
@@ -241,12 +244,14 @@ public final class FakeTlsSocket extends SSLSocket {
   public javax.net.ssl.SSLParameters getSSLParameters() {
     javax.net.ssl.SSLParameters p = super.getSSLParameters();
     p.setApplicationProtocols(appProtocols);
+    p.setEndpointIdentificationAlgorithm(endpointId);
     return p;
   }
 
   @Override
   public void setSSLParameters(javax.net.ssl.SSLParameters p) {
     super.setSSLParameters(p);
+    endpointId = p.getEndpointIdentificationAlgorithm();
     String[] a = p.getApplicationProtocols();
     appProtocols = a == null ? new String[0] : a.clone();
     configured.add("setSSLParameters");

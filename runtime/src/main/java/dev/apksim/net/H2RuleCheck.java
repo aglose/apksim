@@ -28,6 +28,8 @@ final class H2RuleCheck {
   private H2RuleCheck() {}
 
   private static int failures;
+  /** The server closes before it has said anything. */
+  private static volatile boolean dieEarly;
   /** Requests that reached the server, by path. */
   private static final Map<String, AtomicInteger> served = new ConcurrentHashMap<>();
   private static final Map<String, String> resets = new ConcurrentHashMap<>();
@@ -58,6 +60,13 @@ final class H2RuleCheck {
       a.setDaemon(true);
       a.start();
       cases(lan, ss.getLocalPort(), tls ? client : null);
+      dieEarly = true;
+      try (Client c = new Client(lan, ss.getLocalPort(), tls ? client : null)) {
+        long t0 = System.nanoTime();
+        c.call("GET", "/plain", null, true);
+        check(c.closed && System.nanoTime() - t0 < 10_000_000_000L, "a server that goes before its SETTINGS: the app's connection closes");
+      }
+      dieEarly = false;
       ss.close();
       Net.command(new String[] {"network", "rule", "clear"});
       missing(lan, ss.getLocalPort(), tls ? client : null);
@@ -89,7 +98,7 @@ final class H2RuleCheck {
     String how = tls == null ? "in the clear" : "over TLS";
     int mock = rule("*/mock", "418", "0", "application/json", b64("{\"mocked\":1}"), b64("X-Extra: yes"));
     int patch = rule("*/json", "patch", "0", "-", b64("{\"b\":{\"c\":3},\"gone\":null}"), "-");
-    int slow = rule("*/slow", "0", "700", "-", "-", "-");
+    int slow = rule("*/slow", "0", "1500", "-", "-", "-");
     int grpc = rule("*/grpc", "200", "0", "application/grpc", b64("\0\0\0\0\2hi"), b64("grpc-status: 5\ngrpc-message: none"));
     int grpcFail = rule("*/grpcfail", "200", "0", "application/grpc", "-", b64("grpc-status: 14"));
     try (Client c = new Client(lan, port, tls)) {
@@ -110,8 +119,8 @@ final class H2RuleCheck {
       long fastMs = (System.nanoTime() - t0) / 1_000_000;
       Answer late = c.await(s1);
       long slowMs = (System.nanoTime() - t0) / 1_000_000;
-      check(fast.status() == 200 && late.status() == 200 && slowMs >= 700 && fastMs < 600 && hits(slow) == 1, how + ": a slowed request holds back no other (" + fastMs + " ms, " + slowMs + " ms)");
-      check(row("/slow", "\"addedMs\":700") && row("/plain", "\"status\":200"), how + ": both are rows, the latency said");
+      check(fast.status() == 200 && late.status() == 200 && slowMs >= 1500 && fastMs < 1400 && hits(slow) == 1, how + ": a slowed request holds back no other (" + fastMs + " ms, " + slowMs + " ms)");
+      check(row("/slow", "\"addedMs\":1500") && row("/plain", "\"status\":200"), how + ": both are rows, the latency said");
       Answer e = c.call("POST", "/echo", "hello h2".getBytes(), true);
       check(e.text().equals("hello h2") && "0".equals(e.trailers.get("grpc-status")), how + ": a request no rule takes keeps its body and trailers (" + e + ")");
       // A stream both sides keep open: each message comes back before the next goes.
@@ -135,6 +144,13 @@ final class H2RuleCheck {
           how + ": a gRPC mock's status is in its trailers (" + g + ")");
       Answer f = c.call("POST", "/grpcfail", "x".getBytes(), true);
       check("14".equals(f.head("grpc-status")) && f.trailers.isEmpty(), how + ": with no message, in its head (" + f + ")");
+      rule("*/sized", "200", "0", "text/plain", b64("x".repeat(25_000)), "-");
+      Net.command(new String[] {"network", "bandwidth", "100"});
+      long p0 = System.nanoTime();
+      Answer sized = c.call("GET", "/sized", null, true);
+      long sizedMs = (System.nanoTime() - p0) / 1_000_000;
+      Net.command(new String[] {"network", "online"});
+      check(sized.body.size() == 25_000 && sizedMs >= 1800 && sizedMs < 3600, how + ": a mock's body takes its time on a slow link once (" + sizedMs + " ms for 2000)");
       int open = c.begin("POST", "/mock", false);
       check(c.await(open).status() == 418, how + ": a stream the app keeps open is answered all the same");
       c.frame(6, 0, 0, "12345678".getBytes());
@@ -413,6 +429,10 @@ final class H2RuleCheck {
       InputStream in = c.getInputStream();
       OutputStream out = c.getOutputStream();
       in.readNBytes(TapHttp2.PREFACE.length);
+      if (dieEarly) {
+        Thread.sleep(300);
+        return;
+      }
       write(out, 4, 0, 0, new byte[] {0, 3, 0, 0, 0, 100});
       Windows w = new Windows();
       Hpack hp = new Hpack();
@@ -463,7 +483,7 @@ final class H2RuleCheck {
           default -> { }
         }
       }
-    } catch (IOException e) {
+    } catch (IOException | InterruptedException e) {
       // the connection ended
     }
   }

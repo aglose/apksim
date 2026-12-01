@@ -404,12 +404,17 @@ final class NetEngine {
 
     /** The ALPN list of a client that offers HTTP/2 without HTTP/1.1 (else null), and what was agreed for it ("": none). */
     String[] appAlpn;
+    /** The app asked its socket to check the server's name (its SSLParameters). */
+    boolean appChecksName;
+    /** An answer's body goes out at the link's speed; not one made here for an HTTP/2 stream, which is paced as it is sent. */
+    boolean paced = true;
     String alpn = "";
 
     /** `answerRule` or `answerForward` for a request read elsewhere (an HTTP/2 stream's), the answer written to `out` as HTTP/1.1. */
     void answerFor(Request req, Inspector.Rule rule, long added, OutputStream out) throws IOException {
       Conn c = new Conn(client);
       c.cout = out;
+      c.paced = false;
       c.host = host;
       c.port = port;
       c.tlsHost = tlsHost;
@@ -436,6 +441,7 @@ final class NetEngine {
           appProtocols = p.length > 3 && !p[3].isEmpty() && !p[3].equals("-") ? p[3].split(",") : null;
           appSuites = p.length > 4 && !p[4].isEmpty() && !p[4].equals("-") ? p[4].split(",") : null;
           appAlpn = p.length > 5 && p[5].startsWith("h2=") ? p[5].substring(3).split(",") : null;
+          appChecksName = p.length > 6 && p[6].equals("id=HTTPS");
           if (appAlpn != null && !concerned() && deferred == null && up != null) {
             // The client offers h2 alone and no rule concerns its host (a mapped host being recorded): the real TLS
             // handshake runs over the relayed bytes, so the client gets the protocol the server picks, and the tap
@@ -466,7 +472,7 @@ final class NetEngine {
         }
       }
       // HTTP/2, negotiated or in the clear with prior knowledge (a plaintext gRPC client's), while a rule may concern it.
-      if (trimEol(pending).equals(EngineH2.PREFACE_LINE) && Net.mode != Net.Mode.REPLAY && concerned()) {
+      if (trimEol(pending).equals(EngineH2.PREFACE_LINE) && Net.mode != Net.Mode.REPLAY && (!alpn.isEmpty() || concerned())) {
         if (NOT_TUNNELLED.add("h2 " + tlsHost + ":" + port)) Net.log("network: " + tlsHost + ":" + port + " speaks HTTP/2 alone: its streams are read one by one for the inspector's rules");
         new EngineH2(this).run();
         return;
@@ -792,8 +798,8 @@ final class NetEngine {
       SSLSocket s = (SSLSocket) factory.createSocket(up, tlsHost, port, true);
       SSLParameters params = s.getSSLParameters();
       // An HTTP/2-only client with its own TLS checks the name itself, against the chain it is given (gRPC may expect
-      // another than the one it connects to): as end to end, its socket is not asked to.
-      if (appAlpn == null || factory != appTls) params.setEndpointIdentificationAlgorithm("HTTPS");
+      // another than the one it connects to): as end to end, its socket is asked to only if the app asked it.
+      if (appAlpn == null || factory != appTls || appChecksName) params.setEndpointIdentificationAlgorithm("HTTPS");
       // The app's restrictions on its own socket hold for the real handshake: no protocol or suite it turned off.
       if (appAlpn != null) {
         // Read back from FakeTlsSocket's, the JDK's, and set: a provider's socket may have none of them (issue 387).
@@ -1308,7 +1314,7 @@ final class NetEngine {
         head.append("\r\n");
         Conditions.sleep(Net.conditions.rtt());
         cout.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
-        if (!none && !req.method.equals("HEAD")) new Paced(cout, true).write(body, 0, body.length);
+        if (!none && !req.method.equals("HEAD")) (paced ? new Paced(cout, true) : cout).write(body, 0, body.length);
         cout.flush();
         Recording.Entry e = new Recording.Entry();
         e.wallMs = startWall;
@@ -1358,7 +1364,7 @@ final class NetEngine {
     private boolean sendRule(Request req, Inspector.Rule rule, String head, boolean none, long t0, long startWall) throws IOException {
       Conditions.sleep(Net.conditions.rtt());
       cout.write(head.getBytes(StandardCharsets.ISO_8859_1));
-      if (!none && !req.method.equals("HEAD")) new Paced(cout, true).write(rule.body, 0, rule.body.length);
+      if (!none && !req.method.equals("HEAD")) (paced ? new Paced(cout, true) : cout).write(rule.body, 0, rule.body.length);
       cout.flush();
       Recording.Entry e = new Recording.Entry();
       e.wallMs = startWall;
