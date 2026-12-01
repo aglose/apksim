@@ -110,7 +110,7 @@ Both features are **off by default** on `apksim serve` and enabled per server:
 <div class="sim-card-label">Network inspector · <code>--inspect-network</code></div>
 
 - Streams live HTTP/1.1, HTTP/2, and gRPC request metadata, headers, and bodies into a panel (sensitive auth/cookie headers are redacted).
-- Add **response rules** to mock status codes/bodies, inject latency, apply **JSON merge patches** (RFC 7386) to live responses, or **forward** matching requests to an allow-listed mock server (`--inspect-forward-allow`).
+- Add **response rules** to mock status codes/bodies, inject latency, apply **JSON merge patches** (RFC 7386) to live responses, or **forward** matching requests to an allow-listed mock server (`--inspect-forward-allow`). Rules reach HTTP/2-only clients such as gRPC too.
 - Use `--inspect-network optional` so sessions only enable the inspector when requested (`?inspect=1`).
 </div>
 </div>
