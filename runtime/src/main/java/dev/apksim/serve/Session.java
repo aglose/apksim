@@ -2496,8 +2496,8 @@ final class Session {
       try { cur = Float.parseFloat(options.getOrDefault("animscale", "1")); } catch (NumberFormatException e) { /* normal */ }
       cmd = cur > 1f ? "animscale 1" : "animscale 10";
     }
-    // The tab's pace and its visibility are not someone using it.
-    if (!cmd.startsWith("vsync ") && !cmd.startsWith("maxfps ")) lastInput = System.currentTimeMillis();
+    // The tab's pace and its visibility, and a read of the failure count, are not someone using it.
+    if (!cmd.startsWith("vsync ") && !cmd.startsWith("maxfps ") && !cmd.equals("network failures")) lastInput = System.currentTimeMillis();
     if (cmd.startsWith("touch ")) lastTouch = cmd.startsWith("touch down ") || cmd.startsWith("touch move ") ? cmd : null;
     trackSetting(cmd);
     if (viewers != null && cmd.startsWith("maxfps ")) {

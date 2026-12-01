@@ -814,6 +814,8 @@ image's MediaCodec has AAC and MP3 decoders (libavcodec, issue 548: docs/linux-d
 decoded and reaches the tap as on the Mac; an image built with `--build-arg AUDIO_DECODERS=` (empty) has none, and only PCM
 an app writes itself (WAV, say) reaches it.
 
+- `network failures` (issue 712, serve and beam): a tab may read the app's failed-request count, answered `r network: N failed: LAST | LAST` (`NetFailures`: failed connects and lookups, replay misses, and while the tap reads, exchanges with no answer or a 5xx), with or without the network inspector. The last few lines name hosts (and, while the tap reads under `rec net`, URLs), so they reach a tab even where the inspector is off. Read only: `network failures clear` is refused, as the count is the instance's. Not done: a structured `n f` message and a push when it changes.
+
 ### Not in scope (yet)
 
 - Sound as Opus, a mix of viewers' hearing it, the tab's microphone, the Mac's own camera (an app launch option `--camera fake` gives a session the test pattern, and a tab may
@@ -823,8 +825,6 @@ an app writes itself (WAV, say) reaches it.
   session within that time launches cold).
 - Other video codecs (VP8/VP9/AV1), a bit rate that adapts to the link, and sending only the changed region of a
   JPEG frame.
-
-- `network failures` (issue 712, serve and beam): a tab may read the app's failed-request count, answered `r network: N failed: LAST | LAST` (`NetFailures`: failed connects and lookups, replay misses, and while the tap reads, exchanges with no answer or a 5xx), with or without the network inspector. Read only: `network failures clear` is refused, as the count is the instance's. Not done: a structured `n f` message and a push when it changes.
 
 ## How it is built
 
