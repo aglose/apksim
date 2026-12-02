@@ -1057,7 +1057,15 @@ final class DeviceControls {
     return out;
   }
 
-  private String system(String[] a) throws Exception {
+  private String system(String[] a) {
+    try {
+      return systemCommand(a);
+    } catch (Exception e) {
+      return "error: " + e;
+    }
+  }
+
+  private String systemCommand(String[] a) throws Exception {
     String sub = a.length > 1 ? a[1] : "";
     switch (sub) {
       case "peer" -> {
