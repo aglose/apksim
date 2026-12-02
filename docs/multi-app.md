@@ -101,8 +101,17 @@ took 94 us each on CI's x86 Linux runner and 184 us on its arm64 one, both in Do
 prints the mean and fails over 1 ms; a device's binder takes tens of microseconds). The Mac's number is in the shell's
 check (`scripts/multiapp-check.sh`).
 
-Not done yet: file descriptors in a Parcel (Robolectric's Parcel holds one as its number, so the other app reads a
-number that means nothing in its process: do not pass a ParcelFileDescriptor across apps yet), `Binder.getCallingUid()`
+A ParcelFileDescriptor crosses too, as an argument or a return value (an AIDL method that opens a file for its
+caller): the other app gets a working descriptor for the same file, in the same mode, at the same offset, and a
+descriptor returned with PARCELABLE_WRITE_RETURN_VALUE is closed in the app that returned it, as on a device.
+`RemoteFds` marks the Parcel item Robolectric's ParcelFileDescriptor writes (a number only its own app can turn back
+into a file) with the file's path, mode and offset, and the other app opens the file again by path. That works because
+every app's sandbox may read the other apps' files, and Robolectric's pipes are files. Unlike a device, the two
+descriptors' offsets move apart after the hand-over, and a file deleted while open cannot cross (the call fails).
+
+Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
+number, so the other app reads a number that means nothing in its process) and a ParcelFileDescriptor made from one
+(`fromFd`, `adoptFd`), which crosses as that number, `Binder.getCallingUid()`
 and `getCallingPid()` for the other app, bind flags other than BIND_AUTO_CREATE (the service's app always binds with
 it), broadcasts and content providers across apps, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).

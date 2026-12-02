@@ -15,7 +15,7 @@ Checked:
 - services across apps (phase 4), each app's binder endpoint closing a connection that does not open with its key; the test app binds the peer's exported PeerService (`bind` to the system, `system
   bind` to the peer, `bound` back, `system bound` to the test app) and calls it through AIDL: a return value, strings,
   a one-way call whose callback (the test app's own binder) the peer calls back on a binder thread, the callback
-  handed back as the same object, and 10,000 calls (the mean is printed, and must stay under 1 ms); a service that is
+  handed back as the same object, ParcelFileDescriptors each way (a returned one and an argument, its offset kept), and 10,000 calls (the mean is printed, and must stay under 1 ms); a service that is
   not exported is refused with SecurityException without reaching the system; unbinding reaches the peer; and when
   the peer's app ends, the test app's connection is told (onServiceDisconnected, onBindingDied) and so is its
   linkToDeath.
@@ -237,6 +237,10 @@ def main():
             ok("AIDL calls across apps: a return value, strings, the caller's own binder handed back as itself")
         else:
             fail("the calls to the peer's service did not all answer: " + re.sub(r".*(calls: [^|\n]*).*", r"\1", app.ctl("nodes"), flags=re.S))
+        if app.shows("files: note from dev.apksim.peer, peer read: Hello from the test app", 30):
+            ok("ParcelFileDescriptors across apps, each way, the offset with them")
+        else:
+            fail("a file did not cross between the apps: " + re.sub(r".*(files: [^|\n]*).*", r"\1", app.ctl("nodes"), flags=re.S))
         if app.shows("callback: 2 from dev.apksim.peer on a binder thread"):
             ok("a one-way call whose callback the peer calls back")
         else:

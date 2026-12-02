@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import dev.apksim.peer.IPeerCallback
 import dev.apksim.peer.IPeerService
 import androidx.activity.compose.setContent
@@ -50,6 +51,8 @@ import androidx.compose.ui.unit.dp
  * - "Call the service", on a worker thread as an app would: add (a return value), greet (strings both ways), ping (a
  *   one-way call whose callback, a binder of this app, the peer calls back), echo (this app's binder handed back
  *   must be the same object, not a proxy), then 10,000 calls of add: the "latency" line is the mean per call.
+ *   The "files" line: openNote returns a ParcelFileDescriptor of the peer's own file, which this app reads; readFile
+ *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on.
  * - "Bind a private one": the peer's PrivateService is not exported, so the bind throws SecurityException.
  * - "Unbind": unbindService; no onServiceDisconnected, as on a device.
  */
@@ -59,6 +62,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var calls by mutableStateOf("none yet")
   private var callback by mutableStateOf("none yet")
   private var latency by mutableStateOf("not measured")
+  private var files by mutableStateOf("none yet")
   private var privateBind by mutableStateOf("not tried")
   private var peerDied by mutableStateOf("no")
   @Volatile private var peer: IPeerService? = null
@@ -101,6 +105,12 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
         val hello = p.greet("test app")
         p.ping(1, pong)
         val same = p.echo(pong) === pong
+        val note = ParcelFileDescriptor.AutoCloseInputStream(p.openNote()).use { String(it.readBytes()) }
+        val mine = java.io.File(cacheDir, "for-peer.txt").apply { writeText("skipHello from the test app") }
+        val given = ParcelFileDescriptor.open(mine, ParcelFileDescriptor.MODE_READ_ONLY)
+        java.io.FileInputStream(given.fileDescriptor).skip(4)  // the offset goes with the descriptor
+        val read = given.use { p.readFile(it) }
+        runOnUiThread { files = "$note, peer read: $read" }
         val n = 10_000
         val start = System.nanoTime()
         var total = 0L
@@ -153,6 +163,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
             Text("calls: $calls", Modifier.padding(top = 4.dp))
             Text("callback: $callback", Modifier.padding(top = 4.dp))
             Text("latency: $latency", Modifier.padding(top = 4.dp))
+            Text("files: $files", Modifier.padding(top = 4.dp))
             Text("private service: $privateBind", Modifier.padding(top = 4.dp))
             Text("peer died: $peerDied", Modifier.padding(top = 4.dp))
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
