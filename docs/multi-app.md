@@ -33,11 +33,34 @@ Each phase is a set of pull requests that ships on its own and ends with a check
 
 ## Measured (phase 1)
 
-MEASUREMENTS
+On an Apple Silicon Mac, 2026-12-02, the test app headless, memory pressure normal (level 1), load average 4 to 6.
+
+Three launches started together, first frame in ms (two rounds each; "warm" means handed to a standby):
+
+| | app 1 | app 2 | app 3 |
+|---|---|---|---|
+| one standby (the default) | 378, 359 warm | 1454, 1374 cold | 1289, 1219 cold |
+| `APKSIM_STANDBYS=3` | 492, 419 warm | 484, 404 warm | 488, 387 warm |
+
+The slowest of the three goes from ~1.3-1.45 s to ~0.4-0.49 s. Three warm launches at once take 390-490 ms each against
+~260 ms for one alone: they share the processor. A single launch is unchanged (`bench.py 5`, interleaved with main
+twice: warm medians 258 and 268 ms against 259 and 282, cold 1046 and 1043 against 1081 and 1039).
+
+Memory (`footprint`, phys_footprint, at least 10 s after each first frame, so after the idle heap trim):
+
+| | each | total |
+|---|---|---|
+| 3 idle apps | 207, 202, 204 MB | 613 MB |
+| 5 idle apps | 210, 209, 208, 205, 197 MB | 1,029 MB |
+| one waiting standby | 152-153 MB | |
+| a pool of 3 waiting | 154, 155, 155 MB | 464 MB |
+
+So an idle app costs ~205 MB and five cost about a gigabyte; a pool of three holds ~310 MB more than the default while
+nothing runs.
 
 ## What a pool costs
 
-Each waiting standby is a booted JVM, ~190-225 MB on the Mac while it waits, so the default stays one. A standby gives
+Each waiting standby is a booted JVM, ~155 MB on the Mac while it waits (measured above), so the default stays one. A standby gives
 way when memory runs short (`Footprint.memoryShort`) and quits after an hour unused, as a lone one does. A pool fills one
 standby at a time (each starts the next once it is ready), so standbys never boot together and compete with a running
 app for the processor.

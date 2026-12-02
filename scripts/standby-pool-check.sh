@@ -86,7 +86,8 @@ for i in $(seq 1 "$N"); do
 done
 # All of them at once, each its own process answering on its own port.
 for p in "${PORTS[@]}"; do
-  [[ "$(python3 "$ROOT/scripts/drive.py" "$p" ping)" == pong ]] || fail "the instance on port $p does not answer"
+  # (drive.py prints each command with its answer: "ping -> pong".)
+  [[ "$(python3 "$ROOT/scripts/drive.py" "$p" ping)" == *"-> pong" ]] || fail "the instance on port $p does not answer"
 done
 for i in $(seq 1 "$N"); do
   echo "app$i: $(grep -E '\] (handoff|first-frame) ' "$LOGS/app$i.log" | tr -s ' ' | tr '\n' ' ')"

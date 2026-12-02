@@ -60,7 +60,7 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   on fails in microseconds), and one that loses a race for a standby (two launches connected to slot 0; the standby
   takes one and closes its socket, so the other is never answered) goes on to the next slot instead of launching
   cold. `-Dapksim.standbys` is on the warm list and always passed, since a standby keeps the value it booted with.
-  Not with a crawl worker's own slot (`wN`) or beamed instances. Each standby is ~190-225 MB while it waits, so the
+  Not with a crawl worker's own slot (`wN`) or beamed instances. Each standby is ~155 MB while it waits (docs/multi-app.md), so the
   default stays 1. `scripts/standby-pool-check.sh` (CI, device leg) starts 3 launches together after a pool of 3
   filled and fails if any went cold.
 - A beamed launch that goes cold prints `[apksim] cold launch: WHY (standby name "..")` (any launch with `APKSIM_COLD_WHY_LOG=1`;
