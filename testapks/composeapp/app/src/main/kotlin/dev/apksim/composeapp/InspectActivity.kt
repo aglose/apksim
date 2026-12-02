@@ -40,14 +40,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
- * apksim://inspect[?cells=N][&spin=1][&tick=1]: a screen for the `ui` commands (scripts/ui-inspect-check.py and the
+ * apksim://inspect[?cells=N][&spin=1][&tick=1][&depth=N]: a screen for the `ui` commands (scripts/ui-inspect-check.py and the
  * frame-pacing measurements in docs/internals/control-commands.md).
  *
  * A header inflated from XML through AndroidView (res/layout/inspect_header.xml, which includes inspect_included.xml
  * and the merge layout inspect_merged.xml: the layout each view came from is what `ui tree` must say), a "Count" button
  * whose taps recompose [Counter] alone, and a grid of N cells of four layout nodes each (250 by default: about a thousand
  * nodes in one composition). `spin=1` turns a box every frame in the draw phase (frames with no recomposition);
- * `tick=1` changes a state every frame, so one small composable recomposes at the frame rate.
+ * `tick=1` changes a state every frame, so one small composable recomposes at the frame rate. `depth=N` adds a text
+ * ("deep", test tag `inspect_deep`) inside N nested boxes: a tree deeper than any other screen here has.
  */
 class InspectActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,12 +57,13 @@ class InspectActivity : ComponentActivity() {
     val cells = uri?.getQueryParameter("cells")?.toIntOrNull() ?: 250
     val spin = uri?.getQueryParameter("spin") == "1"
     val tick = uri?.getQueryParameter("tick") == "1"
-    setContent { InspectScreen(cells, spin, tick) }
+    val depth = uri?.getQueryParameter("depth")?.toIntOrNull() ?: 0
+    setContent { InspectScreen(cells, spin, tick, depth) }
   }
 }
 
 @Composable
-private fun InspectScreen(cells: Int, spin: Boolean, tick: Boolean) {
+private fun InspectScreen(cells: Int, spin: Boolean, tick: Boolean, depth: Int) {
   Column(Modifier.statusBarsPadding().background(Color(0xFF101418))) {
     AndroidView({ ctx -> LayoutInflater.from(ctx).inflate(R.layout.inspect_header, null) }, Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth().height(40.dp)) {
@@ -69,6 +71,7 @@ private fun InspectScreen(cells: Int, spin: Boolean, tick: Boolean) {
       if (spin) Spinner()
       if (tick) Ticker()
     }
+    if (depth > 0) Nest(depth)
     Grid(cells)
   }
 }
@@ -94,6 +97,15 @@ private fun Ticker() {
   var frame by remember { mutableIntStateOf(0) }
   LaunchedEffect(Unit) { while (true) withFrameNanos { frame++ } }
   BasicText("frame $frame", Modifier.testTag("inspect_tick").padding(start = 12.dp, top = 8.dp))
+}
+
+@Composable
+private fun Nest(levels: Int) {
+  if (levels == 0) {
+    BasicText("deep", Modifier.testTag("inspect_deep"), style = androidx.compose.ui.text.TextStyle(fontSize = 8.sp, color = Color.White))
+  } else {
+    Box(Modifier.semantics {}) { Nest(levels - 1) }
+  }
 }
 
 @Composable

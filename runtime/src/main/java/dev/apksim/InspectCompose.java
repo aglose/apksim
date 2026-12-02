@@ -184,10 +184,19 @@ final class InspectCompose {
     long a11yFrame = -1;
   }
 
-  private static final WeakHashMap<View, HostState> HOSTS = new WeakHashMap<>();
+  /**
+   * Kept in a tag of the host view, not in a weak map by view: what it remembers (modifier chains, semantics) holds
+   * the app's lambdas, which reach the view again, and a weak map's value that reaches its key is never let go.
+   * The key is one no app resource has (package 0x7e), which View.setTag asks of a key.
+   */
+  static final int STATE_TAG = 0x7e0a5101;
 
   static HostState state(View host) {
-    return HOSTS.computeIfAbsent(host, h -> new HostState());
+    Object tag = host.getTag(STATE_TAG);
+    if (tag instanceof HostState s) return s;
+    HostState s = new HostState();
+    host.setTag(STATE_TAG, s);
+    return s;
   }
 
   // ---------------------------------------------------------------------------------------------- reflection
@@ -275,6 +284,8 @@ final class InspectCompose {
   static final class Api {
     /** Why layout nodes cannot be read, or null when they can. */
     String missing;
+    /** Snapshots in a row in which reading this Compose threw. */
+    int failures;
     final ArrayList<String> partial = new ArrayList<>();
     ClassLoader loader;
     Class<?> layoutNode;
@@ -453,7 +464,7 @@ final class InspectCompose {
       try {
         Object root = api.root.invokeExact((Object) host);
         if (root != null) {
-          InspectTree.N r = node(api, state, root, origin(api, host, root), c, a11y);
+          InspectTree.N r = node(api, state, root, origin(api, host, root), c, a11y, false);
           r.hostId = n.id;
           if ((r.flags & InspectTree.A11Y) != 0) r.flags |= InspectTree.A11Y_HOST;
           n.add(r);
@@ -461,12 +472,15 @@ final class InspectCompose {
           for (String p : api.partial) note(c, p);
           state.calls.attach(host, api, r, info, c);
           sweep(state, c.snap.frame);
+          api.failures = 0;
           return;
         }
         info.reason = "the host has no root layout node";
       } catch (Throwable e) {
-        // A Compose whose members are named as expected and behave otherwise: said once, and from now on the fallback.
-        api.missing = "reading Compose's layout nodes failed: " + e;
+        // This snapshot has the host's accessibility nodes instead. A Compose whose members are named as expected and
+        // behave otherwise fails every time: after a few in a row it is not tried again.
+        info.reason = "reading Compose's layout nodes failed: " + e;
+        if (++api.failures >= 5) api.missing = info.reason;
         n.kids = null;
       }
     }
@@ -479,7 +493,7 @@ final class InspectCompose {
     if (!c.snap.unavailable.contains(what)) c.snap.unavailable.add(what);
   }
 
-  private static InspectTree.N node(Api api, HostState state, Object ln, Origin o, InspectTree.Ctx c, boolean a11y)
+  private static InspectTree.N node(Api api, HostState state, Object ln, Origin o, InspectTree.Ctx c, boolean a11y, boolean dead)
       throws Throwable {
     InspectTree.N n = new InspectTree.N();
     n.type = InspectTree.COMPOSE;
@@ -488,19 +502,25 @@ final class InspectCompose {
     c.snap.composeNodes++;
     int w = (int) api.width.invokeExact(ln);
     int h = (int) api.height.invokeExact(ln);
-    boolean attached = api.attached == null || (boolean) api.attached.invokeExact(ln);
+    boolean attached = !dead && (api.attached == null || (boolean) api.attached.invokeExact(ln));
     boolean placed = api.placed == null || (boolean) api.placed.invokeExact(ln);
-    if (api.isDeactivated != null && (boolean) api.isDeactivated.invokeExact(ln)) placed = false;  // kept for reuse by a lazy list
+    // A node a lazy list keeps for reuse (and everything under it): still in the tree, its modifiers reset and its
+    // coordinates no longer valid to ask anything of.
+    if (attached && api.isDeactivated != null && (boolean) api.isDeactivated.invokeExact(ln)) attached = false;
     int f = 0;
-    if (!attached) f |= InspectTree.DETACHED;
-    else box(api, api.coordinates.invokeExact(ln), w, h, o, n);
+    if (attached && !box(api, api.coordinates.invokeExact(ln), w, h, o, n)) attached = false;
+    dead = !attached;
+    if (!attached) {
+      f |= InspectTree.DETACHED;
+      placed = false;
+    }
     if (!placed) f |= InspectTree.UNPLACED;
     if (api.zIndex != null) n.z = (float) api.zIndex.invokeExact(ln);
     Memo memo = state.memo.of(n.id);
     memo.seen = c.snap.frame;
     if (api.modifierInfo != null && api.infoModifier != null && api.modifierField != null) {
       Object modifier = api.modifierField.invokeExact(ln);
-      if (memo.mods == null || memo.modifier != modifier) {
+      if (!dead && (memo.mods == null || memo.modifier != modifier)) {
         memo.modifier = modifier;
         memo.mods = modifierNames(api, ln);
       }
@@ -527,7 +547,7 @@ final class InspectCompose {
       v.flags |= InspectTree.INTEROP;
       n.add(v);
     }
-    kids(api, state, ln, n, o, c, a11y);
+    kids(api, state, ln, n, o, c, a11y, dead);
     return n;
   }
 
@@ -536,14 +556,23 @@ final class InspectCompose {
    * scaled or turned layer reports the box it covers): its bounding box in the root's coordinates, or where a Compose
    * has no such call, its origin in the window and its far corner.
    */
-  static void box(Api api, Object coords, int w, int h, Origin o, InspectTree.N n) throws Throwable {
+  static boolean box(Api api, Object coords, int w, int h, Origin o, InspectTree.N n) throws Throwable {
+    try {
+      return boxOf(api, coords, w, h, o, n);
+    } catch (IllegalStateException e) {
+      return false;  // Compose's "not attached": the node left the layout between two of its own flags
+    }
+  }
+
+  private static boolean boxOf(Api api, Object coords, int w, int h, Origin o, InspectTree.N n) throws Throwable {
+    if (coords == null) return false;
     if (o.rootCoords != null) {
       Object rect = api.boundingBox.invokeExact(o.rootCoords, coords, false);
       n.l = o.hx + Math.round((float) api.rectLeft.invokeExact(rect));
       n.t = o.hy + Math.round((float) api.rectTop.invokeExact(rect));
       n.r = o.hx + Math.round((float) api.rectRight.invokeExact(rect));
       n.b = o.hy + Math.round((float) api.rectBottom.invokeExact(rect));
-      return;
+      return true;
     }
     int wx = o.wx, wy = o.wy;
     long at = (long) api.positionInWindow.invokeExact(coords);
@@ -558,11 +587,12 @@ final class InspectCompose {
     n.t = wy + Math.round(Math.min(y, y2));
     n.r = wx + Math.round(Math.max(x, x2));
     n.b = wy + Math.round(Math.max(y, y2));
+    return true;
   }
 
   /** A node's children in composition order; a virtual node (movable content, a multi-measure layout) stands for its own. */
-  private static void kids(Api api, HostState state, Object ln, InspectTree.N into, Origin o, InspectTree.Ctx c, boolean a11y)
-      throws Throwable {
+  private static void kids(Api api, HostState state, Object ln, InspectTree.N into, Origin o, InspectTree.Ctx c, boolean a11y,
+      boolean dead) throws Throwable {
     Object vec = api.kidsOuter == null ? api.kidsVector.invokeExact(ln) : api.kidsVector.invokeExact(api.kidsOuter.invokeExact(ln));
     if (vec == null) return;
     int size = (int) api.vecSize.invokeExact(vec);
@@ -571,8 +601,8 @@ final class InspectCompose {
     for (int i = 0; i < size && i < content.length; i++) {
       Object kid = content[i];
       if (kid == null) continue;
-      if (api.isVirtual != null && (boolean) api.isVirtual.invokeExact(kid)) kids(api, state, kid, into, o, c, a11y);
-      else into.add(node(api, state, kid, o, c, a11y));
+      if (api.isVirtual != null && (boolean) api.isVirtual.invokeExact(kid)) kids(api, state, kid, into, o, c, a11y, dead);
+      else into.add(node(api, state, kid, o, c, a11y, dead));
     }
   }
 

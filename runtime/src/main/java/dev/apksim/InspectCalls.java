@@ -39,7 +39,12 @@ final class InspectCalls {
     String name, file, pkg;
     int line, key;
     boolean inline, kept, hasKey;
-    Object scope;
+    /** The call's RecomposeScope, held weakly: it holds its composition, which this must not keep past its disposal. */
+    java.lang.ref.WeakReference<Object> scope;
+
+    Object scope() {
+      return scope == null ? null : scope.get();
+    }
     Object identity;
     /** The group, until the entry is kept or dropped. */
     Object group;
@@ -95,9 +100,15 @@ final class InspectCalls {
     /** The walk under way went on in a table that changed meanwhile: what it read first may be out of date. */
     boolean resumed;
     boolean seen;
+    java.lang.ref.WeakReference<Object> data;
   }
 
-  private final IdentityHashMap<Object, Table> tables = new IdentityHashMap<>();
+  /**
+   * By CompositionData, through a weak number for it: Compose keeps a host's compositions in a weak set, and a strong
+   * key here would hold every item composition a lazy list ever made.
+   */
+  private final HashMap<Integer, Table> tables = new HashMap<>();
+  private final WeakIds tableIds = new WeakIds();
   private final HashMap<Integer, Attr> nodeCalls = new HashMap<>();
   /** Layout nodes no table has (the host's own root): they do not ask for another walk. */
   private final java.util.HashSet<Integer> noCall = new java.util.HashSet<>();
@@ -483,8 +494,12 @@ final class InspectCalls {
     boolean complete = true, changed = false;
     for (Object data : all) {
       if (data == null) continue;
-      Table table = tables.get(data);
-      if (table == null) tables.put(data, table = new Table());
+      int tableId = tableIds.of(data);
+      Table table = tables.get(tableId);
+      if (table == null) {
+        tables.put(tableId, table = new Table());
+        table.data = new java.lang.ref.WeakReference<>(data);
+      }
       table.seen = true;
       if (!complete) continue;  // out of time: only marked as still there
       int version = t.version(data);
@@ -577,7 +592,7 @@ final class InspectCalls {
       if ((p != null && p.call && p.name != null) || scope != null) {
         e = new Entry();
         e.parent = f.enclosing;
-        e.scope = scope;
+        e.scope = scope == null ? null : new java.lang.ref.WeakReference<>(scope);
         e.group = g;
         if (p != null && p.call && p.name != null) {
           e.name = p.name;
@@ -744,8 +759,9 @@ final class InspectCalls {
     int[] out = new int[96];
     for (Table table : tables.values()) {
       for (Entry e : table.kept) {
-        if (e.scope == null) continue;
-        int[] c = InspectCounts.of(e.scope);
+        Object scope = e.scope();
+        if (scope == null) continue;
+        int[] c = InspectCounts.of(scope);
         if (c == null || (c[0] | c[1]) == 0) continue;
         if (n + 3 > out.length) out = java.util.Arrays.copyOf(out, out.length * 2);
         out[n++] = e.id;
@@ -776,7 +792,8 @@ final class InspectCalls {
       if (e.pkg != null) j.kv("pkg", e.pkg);
       if (e.inline) j.kv("inline", true);
       if (e.hasKey) j.kv("key", e.key);
-      int[] c = e.scope == null ? null : InspectCounts.of(e.scope);
+      Object scope = e.scope();
+      int[] c = scope == null ? null : InspectCounts.of(scope);
       if (c != null) j.kv("compositions", c[0]).kv("skips", c[1]);
       j.endObj();
     }
@@ -788,8 +805,8 @@ final class InspectCalls {
   }
 
   private Object tableOf(Attr a) {
-    for (java.util.Map.Entry<Object, Table> t : tables.entrySet()) {
-      if (t.getValue().nodes.containsValue(a)) return t.getKey();
+    for (Table t : tables.values()) {
+      if (t.nodes.containsValue(a)) return t.data.get();
     }
     return null;
   }

@@ -131,15 +131,17 @@ final class Inspect {
     }
     InspectTree.Snapshot s = null;
     String error = null;
-    boolean all = false;
-    for (Request r : PENDING) all |= r.all;
+    // One capture answers every request of the first one's kind (with or without the windows that are not shown);
+    // one of the other kind waits for the next turn, so that nobody is handed more or less than it asked for.
+    boolean all = first.all;
     try {
       s = capture(roots, width, height, activity, drew || frameComing, all);
     } catch (Throwable e) {
       error = "error: the snapshot failed: " + e;
     }
     if (drew) deferred++;
-    for (Request r; (r = PENDING.poll()) != null; ) {
+    for (Request r : PENDING) {
+      if (r.all != all || !PENDING.remove(r)) continue;
       waitedNanos += now - r.asked;
       r.snapshot = s;
       r.error = error;
@@ -178,7 +180,7 @@ final class Inspect {
   /** The snapshot for the current revision from a thread that is not the main one: the last one, or a new capture. */
   private static InspectTree.Snapshot current(boolean all) throws InterruptedException {
     InspectTree.Snapshot s = last;
-    if (s != null && s.rev == rev() && (s.all || !all)) return s;
+    if (s != null && s.rev == rev() && s.all == all) return s;
     Request r = new Request(all);
     PENDING.add(r);
     Host.wake();
@@ -220,12 +222,14 @@ final class Inspect {
           Tree t = Tree.parse(a);
           if (t.error != null) return t.error;
           if (t.since == rev()) return "{\"rev\":" + t.since + ",\"unchanged\":true}";
+          if (TestActivities.testRun()) return NOT_IN_TEST_RUNS;
           InspectTree.Snapshot s = current(t.all);
           return t.reply(s, json(s, t.since));
         }
         case "at" -> {
           if (a.length < 4) return "error: usage: ui at X Y";
           int x = Math.round(Float.parseFloat(a[2])), y = Math.round(Float.parseFloat(a[3]));
+          if (TestActivities.testRun()) return NOT_IN_TEST_RUNS;
           return InspectTree.hit(current(false), x, y, 16);
         }
         default -> {
@@ -239,6 +243,9 @@ final class Inspect {
       return "error: " + (e instanceof IllegalStateException && e.getMessage() != null ? e.getMessage().replaceFirst("^error: ", "") : e.toString());
     }
   }
+
+  /** A test run (--instrument) has no Host loop to take a snapshot in: said at once, not after the 10 s wait. */
+  private static final String NOT_IN_TEST_RUNS = "error: ui: not in a test run (there is no frame loop to take a snapshot in)";
 
   /** `ui tree`'s arguments. */
   private static final class Tree {
@@ -273,7 +280,14 @@ final class Inspect {
       if (file == null) return json;
       Path to = Storage.absolute(file);
       byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-      Files.write(to, bytes);
+      // Beside the file and renamed over it: a client that polls the file never reads half a tree.
+      Path part = to.resolveSibling(to.getFileName() + ".part");
+      Files.write(part, bytes);
+      try {
+        Files.move(part, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+      } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+        Files.move(part, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      }
       return "{\"rev\":" + s.rev + ",\"nodes\":" + s.nodes + ",\"bytes\":" + bytes.length + ",\"file\":" + JsonOut.quote(to.toString()) + "}";
     }
   }
@@ -350,7 +364,7 @@ final class Inspect {
 
   private static InspectTree.Snapshot fresh(List<View> roots, int width, int height, String activity, boolean all) {
     InspectTree.Snapshot s = last;
-    return s != null && s.rev == rev() && (s.all || !all) ? s : capture(roots, width, height, activity, false, all);
+    return s != null && s.rev == rev() && s.all == all ? s : capture(roots, width, height, activity, false, all);
   }
 
   private static String status() {

@@ -28,7 +28,7 @@ Every answer is one line. An answer that starts with `error:` is a message, anyt
 |---|---|
 | `ui` | The inspection's state: `rev`, the three switches, and what its snapshots cost (below) |
 | `ui rev` | `{"rev":N}`: the revision of what is on screen. Cheap, answered without the app's main thread |
-| `ui tree [all] [since=REV] [FILE]` | The tree. `since=REV`: `{"rev":REV,"unchanged":true}` when nothing changed since that revision. `all`: the views of windows that are not shown too. `FILE`: the tree goes into FILE and the answer is `{"rev","nodes","bytes","file"}` |
+| `ui tree [all] [since=REV] [FILE]` | The tree. `since=REV`: `{"rev":REV,"unchanged":true}` when nothing changed since that revision. `all`: the views of windows that are not shown too. `FILE`: the tree goes into FILE (written beside it and renamed, so a reader never sees half of one; a name without spaces) and the answer is `{"rev","nodes","bytes","file"}` |
 | `ui at X Y` | The node at a screen point, its path from the window, and the other nodes under the point |
 | `ui node ID` | Everything about one node: a view (`v12`) or a Compose layout node (`c345`) |
 | `ui names on\|off` | Composables' names and call sites. Reaches what is composed after the switch: `recreate` for the current screen |
@@ -167,7 +167,7 @@ Top level:
 | `compose.names` | `on`, `off` or `unavailable`; `namesNote` says how to turn them on or why they cannot be had |
 | `compose.namesPending` | `true` while names are still being read: ask again (the revision moves by itself until they are complete) |
 | `compose.recompositions` | `on`, `off` or `unavailable`; `recompositionsNote` when unavailable |
-| `unavailable` | A list of sentences, each naming something this app cannot give and why (a minified build's layout nodes, for example). Absent when nothing is missing |
+| `unavailable` | A list of sentences, each naming something this tree could not give and why (a minified build's layout nodes; a view whose own getter threw while it was read). Absent when nothing is missing |
 | `windows` | The windows, bottom to top |
 
 A node has only the keys that differ from a plain, visible, enabled node: a missing boolean is `false` (or `true`
@@ -214,7 +214,8 @@ A Compose layout node (`type` `compose`):
 
 | Key | Meaning |
 |---|---|
-| `placed` | `false`: the node was measured but not placed (not on screen); `attached` `false`: it is being reused or disposed |
+| `placed` | `false`: the node was measured but not placed (not on screen) |
+| `attached` | `false`: the node is in the tree but out of the layout: an item a lazy list keeps for reuse, or one being disposed. It has no bounds (`[0,0,0,0]`) and no semantics, and neither have the nodes under it |
 | `z` | Its `zIndex` among its siblings |
 | `modifiers` | The classes of its modifier chain, outermost first (`PaddingElement`, `BackgroundElement`, `ClickableElement`...). Values: `ui node` |
 | `semantics` | Present when the node has a semantics modifier. Any of `testTag`, `role`, `text`, `desc`, `stateDesc`, `toggle` (`On`, `Off`, `Indeterminate`), `paneTitle`, `selected`, `clickable`, `longClickable`, `enabled` (only `false`), `focused`, `editable`, `password`, `heading`, `scrollable`, `hidden`, `merges` (it merges its descendants' semantics: the unit accessibility and tests see), `clears` |
@@ -411,8 +412,9 @@ ui recompositions reset   zero every count
 ui recompositions off     stop counting
 ```
 
-A composition is one run of a composable's body; a skip is one time Compose came to the call and did not run it
-because its inputs had not changed. Counts are per call (per place in the composition, as Layout
+A composition is one run of a composable's body that Compose reports to its observer (in practice the
+recompositions: what a call's first composition did is usually before its host was counted); a skip is one time
+Compose came to the call and did not run it because its inputs had not changed. Counts are per call (per place in the composition, as Layout
 Inspector's are), kept in the host's `counts` by call id, and a node's `call` and the calls' `parent` links tie them
 to the tree. A host on screen at `ui recompositions on` is counted from then, a host that appears later (a new
 screen) from its first frames (within 16 frames), so its very first composition is usually not in the counts.
@@ -435,7 +437,9 @@ Nothing fails; the tree says what it could not get.
 An app with no Compose has `names` `unavailable` and loses nothing else. Reads of Compose's internals are by
 reflection, resolved once per app and checked: a class or member that is not there turns that part off with a
 sentence in `unavailable` (or a host's `note`), and an exception while reading one host is caught there and reported
-the same way; the app's own code is never called except for the getters named above.
+the same way: that snapshot has the host's accessibility nodes, and the next one tries the layout nodes again (five
+failures in a row end the trying). The app's own code is never called except for views' getters and, in `ui node`,
+`toString` of the values shown.
 
 ## What it costs
 
@@ -450,7 +454,7 @@ no client and a client polling `ui tree since=REV` ten times a second:
 | `apksim://inspect?spin=1`: 1,048 nodes, an animation that only draws | none | 8.1-8.2 / 9.6-9.9 / 10.6-11.1 | 12-22 | | |
 | | 10 Hz | 8.1 / 9.8-10.1 / 11.0 | 11-19 | 0.9-1.2 (4.7) | 141 KB |
 | The same with `&tick=1` (a recomposition every frame), names and counts on | none | 8.1-8.2 / 9.7-10.3 / 10.8-11.7 | 12-18 | | |
-| | 10 Hz | 8.1-8.2 / 9.7-10.0 / 10.5-11.0 | 12-17 | 0.9-1.7 (2.0; 11 once while the new screen's names were read) | 213 KB |
+| | 10 Hz | 8.1-8.2 / 9.7-10.0 / 10.5-11.0 | 12-17 | 0.9-1.7 (2.0 in most rounds; 6 to 12 a few times) | 213 KB |
 | | 30 Hz | 8.2 / 9.8-10.0 / 10.6-10.9 | 12-14 | 0.9-1.0 (3.1) | 211 KB |
 | The R8 build of the same screen (770 accessibility nodes) | none | 8.1-8.2 / 10.0-10.3 / 10.8-11.2 | 12-14 | | |
 | | 10 Hz | 8.2 / 10.4-10.6 / 11.5-11.7 | 13 (80 once: a host's first read) | 4.4-5.4 (7.1; 80 for the first) | 95 KB |

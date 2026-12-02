@@ -238,6 +238,7 @@ jobs:
         if: matrix.leg != 'tests'
         env:
           SMOKE_PARTS: ${{ fromJSON('{"app":"app serve","data":"device","replay":"replay","crawl":"crawl"}')[matrix.leg] }}
+          SMOKE_MINIFIED: required  # the app leg's ui-inspect-check --minified: the build job's :app:assembleMinified
         run: |
           # The runner's Android SDK has adb, for the adb device check (adb-check.py).
           export PATH="$ANDROID_HOME/platform-tools:$PATH"

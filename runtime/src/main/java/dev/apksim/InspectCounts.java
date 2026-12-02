@@ -30,8 +30,13 @@ final class InspectCounts {
   /** Scope -> {compositions, skips}. Guarded by LOCK. */
   private static IdentityHashMap<Object, int[]> counts = new IdentityHashMap<>();
   private static volatile long generation;
-  /** Root composition -> the handle that removes its observer. Main thread. */
-  private static final WeakHashMap<Object, Object> OBSERVED = new WeakHashMap<>();
+  /**
+   * The hosts being counted. Each has {its root composition, the handle that removes the observer} in a tag of its
+   * own (OBSERVER_TAG): the handle holds the composition, which reaches the view, so kept as a weak map's value it
+   * would keep its key, and every screen ever counted, alive. Main thread.
+   */
+  private static final WeakHashMap<View, Boolean> OBSERVED = new WeakHashMap<>();
+  private static final int OBSERVER_TAG = 0x7e0a5102;
   private static Object proxy;
   private static ClassLoader proxyLoader;
   private static Method skipped, setObserver, getOriginal, dispose;
@@ -65,12 +70,13 @@ final class InspectCounts {
     on = value;
     unavailable = null;
     if (!value) {
-      for (Object handle : OBSERVED.values()) {
+      for (View host : new java.util.ArrayList<>(OBSERVED.keySet())) {
         try {
-          if (dispose != null && handle != null) dispose.invoke(handle);
+          if (host.getTag(OBSERVER_TAG) instanceof Object[] tag && dispose != null && tag[1] != null) dispose.invoke(tag[1]);
         } catch (ReflectiveOperationException | RuntimeException e) {
           // the composition is gone
         }
+        host.setTag(OBSERVER_TAG, null);
       }
       OBSERVED.clear();
       reset();
@@ -95,7 +101,7 @@ final class InspectCounts {
       if (wrapped == null) return;  // not composed yet
       if (getOriginal == null || proxyLoader != loader) getOriginal = InspectCompose.method(wrapped.getClass(), "getOriginal");
       Object composition = getOriginal == null ? null : getOriginal.invoke(wrapped);
-      if (composition == null || OBSERVED.containsKey(composition)) return;
+      if (composition == null || host.getTag(OBSERVER_TAG) instanceof Object[] seen && seen[0] == composition) return;
       if (proxy == null || proxyLoader != loader) {
         Class<?> observer = Class.forName("androidx.compose.runtime.tooling.CompositionObserver", false, loader);
         // The shape counted on: scopes entered and left. Compose 1.7 and 1.8 had another (onBeginScopeComposition).
@@ -113,7 +119,8 @@ final class InspectCounts {
       }
       Object handle = setObserver.invoke(composition, proxy);
       if (handle != null && dispose == null) dispose = InspectCompose.method(handle.getClass(), "dispose");
-      OBSERVED.put(composition, handle);
+      host.setTag(OBSERVER_TAG, new Object[] {composition, handle});
+      OBSERVED.put(host, Boolean.TRUE);
     } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
       unavailable = "this app's Compose runtime has no CompositionObserver apksim can use (Compose 1.9 or later, not minified): " + e;
       on = false;

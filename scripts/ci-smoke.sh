@@ -578,6 +578,8 @@ if [[ -f "$MINIFIED" ]]; then
   python3 "$ROOT/scripts/drive.py" "$MIN_PORT" quit >/dev/null 2>&1 || true
   docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true
   trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+elif [[ "${SMOKE_MINIFIED:-}" == required ]]; then  # ci.yml's legs: a lost artifact path must not pass as "skipped"
+  echo "no $MINIFIED: ci.yml builds it (:app:assembleMinified) and the testapp artifact carries it" >&2; exit 1
 else
   echo "ui-inspect-check --minified: skipped (no $MINIFIED: gradlew :app:assembleMinified builds it)"
 fi

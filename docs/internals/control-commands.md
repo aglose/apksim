@@ -285,7 +285,12 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
   accessibility node id, renewed on reuse), the outer coordinator and `LayoutCoordinates.localBoundingBoxOf` from the
   root (one ascent a node, transforms included), `getModifierInfo`, the semantics configuration. Per node a `Memo`
   keeps the modifier chain's names and the semantics by the identity of the objects they were read from, so an
-  unchanged node costs a few field reads. An `AndroidView`'s holder is put under its layout node
+  unchanged node costs a few field reads; the per-host state is in a tag of the host view (`STATE_TAG`; a weak map
+  by view would never let go, since what is remembered reaches the view again through the app's lambdas). A node a
+  lazy list keeps for reuse (`isDeactivated`) and all under it are `attached: false` and asked nothing more: their
+  coordinates throw "not attached" (a fling on the test app's list ended layout-node reading for good before that
+  was handled; `ui-inspect-check.py` flings it). An exception while reading a host gives that snapshot the
+  accessibility nodes, and only five in a row turn the layout nodes off. An `AndroidView`'s holder is put under its layout node
   (`interopViewFactoryHolder`). A member that is not there sets `Api.missing` and the host falls back to its
   accessibility provider's virtual nodes (same ids; 1.5 ms a snapshot while drawing, the last list kept and marked
   `stale` past that): what a minified app gets. Reading minified Compose by shape was not done: a wrong guess shows a
@@ -310,9 +315,13 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
 - **Recomposition counts** are a `java.lang.reflect.Proxy` of the app's
   `androidx.compose.runtime.tooling.CompositionObserver` set on each host's root composition
   (`CompositionImpl.setObserver`, found through `wrapped_composition_tag`); `onScopeExit` counts a composition or,
-  when `RecomposeScopeImpl.getSkipped` says so, a skip, per scope object (weak). Hosts are observed at the switch
+  when `RecomposeScopeImpl.getSkipped` says so, a skip, per scope object, forgotten when Compose says the scope is disposed (`onScopeDisposed`). Hosts are observed at the switch
   and, while counts are on, looked for every 16 frames and whenever the number of windows changes (`Inspect.frame`),
   so a new screen is counted without a client asking. Nothing is registered while counts are off.
+- `JsonOut` keeps "this container has a member" per depth in an array that grows: a tree level is two containers, and
+  the first version's 64 bits made invalid JSON of a screen 31 levels deep (`apksim://inspect?depth=40` in the check).
+  `InspectCalls` holds a composition's data and its scopes weakly (Compose's own set of a host's compositions is
+  weak; a lazy list makes one per item), and the observer's handle is in a tag of the host view.
 - **Tried and not used:** `Recomposer`'s hot-reload flag to get source information (it changes how composition errors
   are handled); `Composer.setDiagnosticStackTraceMode` (changes exceptions); `CompositionTracer` and the
   `traceEventStart` strings (per function, not per place in the tree, R8 removes them, and a tracer costs every

@@ -214,13 +214,11 @@ final class InspectTree {
     }
   }
 
-  /** A view and everything under it. [a11y]: every ancestor is visible, so `nodes` reports it if it is visible too. */
-  static N view(View v, Ctx c, boolean a11y) {
-    N n = new N();
-    n.type = VIEW;
-    n.id = id(v);
-    n.cls = v.getClass();
-    c.snap.nodes++;
+  /**
+   * What the tree says of one view; the flags. Apart from view(), so that a view whose own getters throw (an app's
+   * getText, isEnabled...) is one node with what was read until then, not a failed snapshot.
+   */
+  private static int read(View v, N n, Ctx c, boolean a11y) {
     v.getBoundsOnScreen(c.rect);
     n.l = c.rect.left;
     n.t = c.rect.top;
@@ -262,6 +260,24 @@ final class InspectTree {
       CharSequence hint = tv.getHint();
       if (hint != null && hint.length() > 0) n.hint = clip(hint);
     }
+    return f;
+  }
+
+  /** A view and everything under it. [a11y]: every ancestor is visible, so `nodes` reports it if it is visible too. */
+  static N view(View v, Ctx c, boolean a11y) {
+    N n = new N();
+    n.type = VIEW;
+    n.id = id(v);
+    n.cls = v.getClass();
+    c.snap.nodes++;
+    int f;
+    try {
+      f = read(v, n, c, a11y);
+    } catch (RuntimeException | LinkageError e) {
+      f = n.flags;
+      InspectCompose.note(c, "a view: " + v.getClass().getName() + " threw while it was read (" + e + ")");
+    }
+    a11y &= n.visibility == View.VISIBLE;
     n.flags = f;
     if (ViewTree.isCompose(v)) {
       InspectCompose.host(v, n, c, a11y);

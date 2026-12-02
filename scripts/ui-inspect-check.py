@@ -5,9 +5,9 @@ Usage: ui-inspect-check.py PORT [--file REMOTE LOCAL] [--minified]
 
 On a running test app (scripts/ci-smoke.sh starts one): the tree's shape (windows, views, Compose layout nodes, an
 AndroidView's views back under their layout node), XML provenance through <include> and <merge>, ids that stay the same
-across snapshots, `since` (unchanged, and no calls table twice), the hit test over views and Compose, `ui node` for
-both, the join to `nodes tree ids`, composables' names and call sites after `ui names on` and `recreate`, recomposition
-counts after taps, their reset, and views' XML attributes.
+across snapshots, `since` (unchanged, and no calls table twice), a tree fifty levels deep, the hit test over views and
+Compose, `ui node` for both, the join to `nodes tree ids`, composables' names and call sites after `ui names on` and `recreate`, recomposition
+counts after taps, their reset, views' XML attributes, and the launcher screen's lazy list after a fling.
 --file REMOTE LOCAL: the FILE form too, where REMOTE is the path as the instance sees it (in a container, /work/...)
 and LOCAL the same file from here.
 --minified: the instance runs the test app's R8 build (:app:assembleMinified), where Compose's classes have other
@@ -126,8 +126,26 @@ def minified():
     check(say("ping") == "pong", "the instance answers")
 
 
+def lazy_list():
+    """Layout nodes a lazy list keeps for reuse must not end the reading of layout nodes (their coordinates throw)."""
+    say("restart")
+    settle()
+    say("swipe 411 1300 411 400 120")
+    seen, bad = 0, []
+    for _ in range(12):  # during the fling and after it
+        t, nodes = tree()
+        hosts = [n for n in nodes if "compose" in n]
+        seen += len(hosts)
+        bad += [n["compose"] for n in hosts if n["compose"]["source"] != "layout"] + [u for u in t.get("unavailable", []) if "failed" in u]
+        time.sleep(0.1)
+    settle()
+    t, nodes = tree()
+    bad += [n["compose"].get("note") for n in nodes if "compose" in n and n["compose"]["source"] != "layout"]
+    check(seen > 0 and not bad, f"a flung lazy list is still read as layout nodes ({str(bad)[:200]})")
+
+
 def main():
-    say("restart apksim://inspect?cells=8")
+    say("restart apksim://inspect?cells=8&depth=40")
     settle()
     status = ask("ui")
     check("rev" in status and "captures" in status, f"`ui` answers its state ({str(status)[:120]})")
@@ -158,6 +176,10 @@ def main():
     check(count is not None and count["semantics"].get("text") == "Count 0" and count["semantics"].get("clickable") is True
           and "ClickableElement" in count.get("modifiers", []), f"a layout node has its modifiers and semantics ({count and count.get('semantics')})")
     check("name" not in count and "calls" not in host["compose"], "no names or calls while names are off")
+    deep, levels = by_tag(nodes, "inspect_deep"), 0
+    while deep is not None:
+        deep, levels = deep["_parent"], levels + 1
+    check(levels > 48, f"a tree some fifty levels deep is still JSON, with its deepest node in place ({levels} levels)")
 
     still = ask(f"ui tree since={t['rev']}")
     check(still == {"rev": t["rev"], "unchanged": True}, f"`since` on a still screen answers unchanged ({str(still)[:80]})")
@@ -257,6 +279,7 @@ def main():
     check(attrs.get("text") == "Inspect header" and attrs.get("layout_width") == "wrap_content" and attrs.get("id", "").endswith(":id/inspect_title"),
           f"a view has the attributes its XML set ({str(attrs)[:140]})")
     check(ask("ui attributes off").get("attributes") == "off" and ask("ui names off").get("names") == "off", "attributes and names off again")
+    lazy_list()
 
 
 try:

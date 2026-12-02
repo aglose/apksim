@@ -769,7 +769,7 @@ class Server:
             walk(w, 0, {}, False)
         if under is not None and not lines:
             raise Fail("no node %s in the tree" % under)
-        head = "%s | %d nodes | names %s, recompositions %s" % (t["activity"].rsplit(".", 1)[-1], t["nodes"], t["compose"]["names"], t["compose"]["recompositions"])
+        head = "%s | %d nodes | names %s, recompositions %s" % (t.get("activity", "no activity").rsplit(".", 1)[-1], t["nodes"], t["compose"]["names"], t["compose"]["recompositions"])
         for u in t.get("unavailable", []):
             head += "\nunavailable: " + u
         if total[0] > len(lines):

@@ -6,8 +6,8 @@ package dev.apksim;
  */
 final class JsonOut {
   final StringBuilder b;
-  /** Bit i: the container at depth i already has a member. */
-  private long hasMember;
+  /** At i: the container at depth i already has a member. Grows with the nesting (a tree level is two containers). */
+  private boolean[] hasMember = new boolean[64];
   private int depth;
   private boolean afterKey;
 
@@ -20,24 +20,26 @@ final class JsonOut {
       afterKey = false;
       return;
     }
-    long bit = 1L << depth;
-    if ((hasMember & bit) != 0) b.append(',');
-    else hasMember |= bit;
+    if (hasMember[depth]) b.append(',');
+    else hasMember[depth] = true;
+  }
+
+  private void open() {
+    if (++depth == hasMember.length) hasMember = java.util.Arrays.copyOf(hasMember, depth * 2);
+    hasMember[depth] = false;
   }
 
   JsonOut obj() {
     comma();
     b.append('{');
-    depth++;
-    hasMember &= ~(1L << depth);
+    open();
     return this;
   }
 
   JsonOut arr() {
     comma();
     b.append('[');
-    depth++;
-    hasMember &= ~(1L << depth);
+    open();
     return this;
   }
 

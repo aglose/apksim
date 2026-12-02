@@ -20,7 +20,7 @@ final class InspectParams {
     if (e == null) return;
     try {
       Object group = table == null || t.find == null || e.identity == null ? null : t.find.invoke(table, e.identity);
-      Object scope = e.scope;
+      Object scope = e.scope();
       InspectCalls.Parsed parsed = null;
       if (group != null) {
         Object info = t.sourceInfo.invokeExact(group);
