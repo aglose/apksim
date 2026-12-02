@@ -117,6 +117,7 @@ jobs:
             testapks/composeapp/app/build/outputs/apk
             testapks/composeapp/app/build-t28/outputs/apk
             testapks/composeapp/uiserver/build/outputs/apk
+            testapks/composeapp/peer/build/outputs/apk
           retention-days: 1
       - name: Translator check (R8 and D8 fixtures)
         run: scripts/check-translator.sh

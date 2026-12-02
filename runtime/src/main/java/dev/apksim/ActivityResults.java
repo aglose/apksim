@@ -25,6 +25,11 @@ final class ActivityResults {
   private record Request(Activity requester, Intent intent) {}
 
   private final Map<Activity, Request> inApp = new IdentityHashMap<>();
+  // Across apps (SystemLink): this app's requests waiting on another app's activity, by id; and this app's activities
+  // the system started for another app's request, with the token their result goes back under.
+  private final Map<Integer, Request> elsewhere = new java.util.HashMap<>();
+  private final Map<Activity, Integer> forOther = new IdentityHashMap<>();
+  private int nextId = 1;
   private Request picking;
   private int pickTicket = -1;
   private boolean pickingMultiple;
@@ -43,7 +48,32 @@ final class ActivityResults {
     inApp.put(c.get(), new Request(requester, intent));
   }
 
+  /** A for-result intent the system starts in another app: the id its result comes back under. */
+  int elsewhere(Activity requester, Intent intent) {
+    int id = nextId++;
+    elsewhere.put(id, new Request(requester, intent));
+    return id;
+  }
+
+  /** `system result ID CODE DATA`: another app's answer to request ID. */
+  String fromElsewhere(int id, int code, Intent data) {
+    Request r = elsewhere.remove(id);
+    if (r == null) return "no request " + id;
+    deliver(r, code, data);
+    return "ok";
+  }
+
+  /** An activity started here for another app's request: its result goes back to the system under {@code token}. */
+  void startedFor(Activity a, int token) {
+    forOther.put(a, token);
+  }
+
   void finished(Activity done) {
+    Integer token = forOther.remove(done);
+    if (token != null) {
+      ShadowActivity s = shadowOf(done);
+      SystemLink.result(token, s.getResultCode(), s.getResultIntent());
+    }
     Request r = inApp.remove(done);
     if (r == null) return;
     ShadowActivity s = shadowOf(done);
@@ -82,6 +112,10 @@ final class ActivityResults {
    */
   void clear() {
     inApp.clear();
+    elsewhere.clear();
+    // The other apps' requests are answered, as a device's would be when the activity they started goes away.
+    for (int token : forOther.values()) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+    forOther.clear();
     if (pickTicket >= 0) SimWindow.dismissPick();
     pickTicket = -1;
     picking = null;

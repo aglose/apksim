@@ -2,7 +2,8 @@
 
 Running several APKs together, as Android does: each app in a process of its own, a small system process
 that owns the screen, the home screen, recents and input, and a broker for the calls between apps (intents, results,
-bound services, broadcasts, providers). Phases 1 and 2 are done (`apksim os`, below); the cross-app calls are still to come. It keeps what makes apksim fast: a one-APK launch does not change, and each
+bound services, broadcasts, providers). Phases 1 to 3 are done (`apksim os`, below, and activities across apps); bound services, broadcasts and providers
+across apps are still to come. It keeps what makes apksim fast: a one-APK launch does not change, and each
 app's process is a pre-booted JVM (a standby), so opening an app costs a warm launch, not a cold one.
 
 Why processes and not several apps in one JVM: apksim loads the Android framework once, from the app class loader, so
@@ -54,6 +55,23 @@ an app caught mid-start outlived the shell); a shell that crashes or is killed w
 also keeps its own `--control` port (`state` lists it), so scripts/drive.py works on it as on any instance.
 `scripts/multiapp-check.sh` (Mac, by hand) checks the whole flow.
 
+### Across apps
+
+Each app's PackageManager shows the other apps its manifest's `<queries>` make visible (all of them below target 30,
+or with `QUERY_ALL_PACKAGES`), as Android 11's package visibility does. An intent that resolves to another app's
+exported activity, explicit or implicit, opens that app: its activity slides in over the one that started it, and when
+it finishes, or Back leaves its last activity, the first app slides back. A result (startActivityForResult, the
+Activity Result APIs) comes back to the requester, and RESULT_CANCELED when the other app ends without answering. An
+activity that is not exported is refused, as on a device, with RESULT_CANCELED for a request.
+
+How it works: the shell tells each instance about the others (`system peer APK`); an instance prints an intent for
+another app on its output (`[apksim] system: start ID INTENT APK`, the intent as base64 of its Parcel), the shell opens
+that app and hands it over (`system deliver TOKEN INTENT`), and the answer goes back the same way (`[apksim] system:
+result TOKEN CODE DATA`, then `system result ID CODE DATA`). `dev.apksim.SystemLink` is the instance's side;
+`scripts/crossapp-check.py` stands in for the shell in CI. Extras must be classes both apps have, as on a device (a
+Parcelable of the caller's own is not one). Not done yet: `getCallingPackage()` in the other app, task flags
+(`NEW_TASK`, `CLEAR_TOP`) across apps, and a for-result activity the other app hands on with `FORWARD_RESULT`.
+
 ## Phases
 
 Each phase is a set of pull requests that ships on its own and ends with a check CI can run.
@@ -66,10 +84,11 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    shared surfaces, a built-in home screen laid out like the Pixel launcher (dock, search pill, all-apps drawer,
    gesture navigation, recents cards), Home and Back, input routing; apps run headless and hand over their frames as
    shared surfaces. No cross-app calls yet. Check: two test APKs, switching between them, 120 fps on the Shader tab while the other app idles.
-3. **Package registry and cross-app activities.** Installs go to the system process's registry, each app's
-   PackageManager sees the others (filtered by `<queries>`), an intent for another app goes to the broker
-   (`Host.updateActivityStack`), and results come back (`ActivityResults`). Check: a second fixture APK answers
-   `startActivityForResult` from the test app.
+3. **Package registry and cross-app activities (done).** Each app's PackageManager sees the others (filtered by
+   `<queries>`), an intent for another app goes to the system (`Host.updateActivityStack`, `SystemLink`), and results
+   come back (`ActivityResults`). Check: the peer fixture answers `startActivityForResult` from the test app
+   (`scripts/crossapp-check.py` in CI, `scripts/multiapp-check.sh` with the shell on a Mac). `adb install` into the
+   system's registry is not done: each instance still takes only instrumentation APKs (`Packages`).
 4. **Binder transport.** Cross-app `bindService` through generic binder proxies over a socket pair between the two
    processes, binder threads, `linkToDeath`, broadcasts, content providers and URI grants. Check: an AIDL service with
    a callback, a oneway call and a file descriptor; a 10,000-call latency number.

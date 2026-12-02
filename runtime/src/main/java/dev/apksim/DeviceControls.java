@@ -647,6 +647,11 @@ final class DeviceControls {
         // devpush DEVICE_PATH BASE64: sent by serve/beam for a tab's upload (TabFiles); never a tab's own command.
         return a.length == 3 || a.length == 2 ? TabFiles.push(a[1], a.length == 3 ? a[2] : "") : "error: usage: devpush DEVICE_PATH BASE64";
       }
+      case "system" -> {
+        // system peer APK | deliver TOKEN INTENT | result ID CODE DATA: the system process running several apps
+        // (SystemLink, docs/multi-app.md).
+        return system(a);
+      }
       case "pick" -> {
         // pick FILE... | pick cancel: answers a document or photo picker the app opened.
         return results.pick(a);
@@ -1050,6 +1055,41 @@ final class DeviceControls {
     out.rewind();
     b.recycle();
     return out;
+  }
+
+  private String system(String[] a) throws Exception {
+    String sub = a.length > 1 ? a[1] : "";
+    switch (sub) {
+      case "peer" -> {
+        if (a.length < 3) return "usage: system peer APK";
+        return SystemLink.addPeer(app, String.join(" ", java.util.Arrays.copyOfRange(a, 2, a.length)));
+      }
+      case "deliver" -> {
+        // An intent another app started for one of this app's activities: it starts here as a new task would,
+        // bringing the app forward, and a token marks it for the result.
+        if (a.length != 4) return "usage: system deliver TOKEN INTENT";
+        int token = Integer.parseInt(a[2]);
+        Intent intent = SystemLink.decode(a[3]);
+        if (intent == null || intent.getComponent() == null || !app.getPackageName().equals(intent.getComponent().getPackageName())) {
+          if (token != 0) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+          return "error: not an intent for " + app.getPackageName();
+        }
+        if (token != 0) intent.putExtra(SystemLink.TOKEN_EXTRA, token);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (hiddenBy != null) show();
+        ActivityController<? extends Activity> top = stack.peek();
+        if (top != null) top.get().startActivity(intent);
+        else app.startActivity(intent);
+        return "ok";
+      }
+      case "result" -> {
+        if (a.length != 5) return "usage: system result ID CODE DATA";
+        return results.fromElsewhere(Integer.parseInt(a[2]), Integer.parseInt(a[3]), SystemLink.decode(a[4]));
+      }
+      default -> {
+        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA";
+      }
+    }
   }
 
   private String open(String url) {

@@ -29,7 +29,10 @@ behind it: Material Components' BottomSheetDialog (the test app's only use of th
 framework Dialog with BOTTOM gravity (`ci-smoke.sh` checks it ends at the navigation bar); its sheet has a "Count" button; `--feature dev.apksim.testapp.launch_overlay` has its
 Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: the first frame still comes). `snapshots/` has its screenshot-test specs
   (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. Its `uiserver` module is an instrumentation-only APK, a
-  tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`).
+  tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`). Its `peer` module
+  (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
+  shows the question it was asked and answers or declines, one that is not exported, and no `<queries>`, so the test app
+  stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
 
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).

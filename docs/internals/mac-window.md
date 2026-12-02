@@ -110,6 +110,9 @@ still for pixel comparisons, `?video=1` adds the clip scaled up in a large Textu
 received ("broadcasts: TURNING_OFF OFF") and the Bluetooth features (`scripts/adb-check.py` switches it with `svc`); its
 text is white on the blue, so a changed line differs by more than a replay's per-channel delta of 64 (the theme's dark
 text did not: a replay "matched" with the line changed, found by `scripts/pr-evidence-check.py`).
+`apksim://crossapp` opens `CrossAppActivity`: whether PackageManager shows the peer fixture (named in the test app's
+`<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask its activity that is not
+exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3).
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py

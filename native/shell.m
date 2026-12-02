@@ -113,6 +113,10 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 @property(strong) NSThread *feed;
 @property int fps;                     // frames received in the last whole second
 @property int64_t shown;               // frames of this instance put in the window (`shown NAME`)
+// Across apps (docs/multi-app.md phase 3): the app whose intent opened this one, which Back and a result return to;
+// and intents for this app waiting for its instance to be up.
+@property(weak) ShellApp *caller;
+@property(strong) NSMutableArray<NSString *> *waiting;
 @end
 
 @interface ShellApp () {
@@ -163,6 +167,9 @@ typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
 @property CGRect releasedFrame;
 @property CGFloat releasedRadius;
 @property int controlPort;
+// Requests for a result handed to another app: token -> {requester, its request id}.
+@property(strong) NSMutableDictionary<NSNumber *, NSArray *> *requests;
+@property int lastToken;
 @end
 
 static Shell *shell;
@@ -246,11 +253,22 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   [NSThread detachNewThreadWithBlock:^{
     FILE *in = fdopen(rd, "r");
     FILE *log = fopen(logPath.UTF8String, "w");
-    char line[4096];
-    while (fgets(line, sizeof line, in)) {
+    // Whole lines however long: an intent handed to another app is one line of base64.
+    char *line = NULL;
+    size_t cap = 0;
+    while (getline(&line, &cap, in) > 0) {
       if (log) {
         fputs(line, log);
         fflush(log);
+      }
+      char *sys = strstr(line, "[apksim] system: ");
+      if (sys == line) {
+        NSString *rest = [[NSString stringWithUTF8String:line + strlen("[apksim] system: ")]
+            stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+        if (rest) dispatch_async(dispatch_get_main_queue(), ^{
+            [self system:a line:rest];
+          });
+        continue;
       }
       int port = 0;
       char *p = strstr(line, "[apksim] control port ");
@@ -260,6 +278,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
         });
       }
     }
+    free(line);
     fclose(in);
     if (log) fclose(log);
     int status;
@@ -356,6 +375,11 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   a.feed = t;
   [t start];
   if ([self iconStale:a]) [self readIcon:a];
+  // The other apps, for its PackageManager and its intents (SystemLink), then what was waiting for it.
+  for (ShellApp *o in self.apps)
+    if (o != a) [self send:a command:[@"system peer " stringByAppendingString:o.apk]];
+  for (NSString *c in a.waiting) [self send:a command:c];
+  [a.waiting removeAllObjects];
   if (a.background) [self send:a command:@"home"];  // left before it was up: `home` was not sent then
   else if (a == self.front && self.mode == ModeApp) [self send:a command:@"resume"];
 }
@@ -416,6 +440,18 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 
 - (void)ended:(ShellApp *)a {
   atomic_store(&a->stopping, YES);
+  // Requests it made go with it; ones handed to it that it will not answer now are cancelled for their requesters.
+  for (NSNumber *t in self.requests.allKeys) {
+    NSArray *r = self.requests[t];
+    if (r[0] == a) [self.requests removeObjectForKey:t];
+  }
+  for (NSString *c in a.waiting) {
+    NSArray<NSString *> *w = [c componentsSeparatedByString:@" "];
+    if (w.count > 2 && w[2].intValue) [self answer:w[2].intValue code:0 data:@"-"];
+  }
+  [a.waiting removeAllObjects];
+  for (ShellApp *o in self.apps)
+    if (o.caller == a) o.caller = nil;
   if (a.ctlFd >= 0) close(a.ctlFd);
   a.ctlFd = -1;
   a.state = AppStopped;
@@ -795,6 +831,154 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   o.duration = secs;
   o.fillMode = kCAFillModeBackwards;
   [l addAnimation:o forKey:@"fade"];
+}
+
+#pragma mark Across apps
+
+// A line an instance printed for the system (SystemLink): `start ID INTENT APK`, an intent for another app (ID 0: not
+// for a result); `result TOKEN CODE DATA`, the answer to an intent this shell handed it.
+- (void)system:(ShellApp *)a line:(NSString *)line {
+  NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
+  if ([w[0] isEqualToString:@"start"] && w.count >= 4) {
+    NSString *apk = [[w subarrayWithRange:NSMakeRange(3, w.count - 3)] componentsJoinedByString:@" "];
+    ShellApp *to = nil;
+    for (ShellApp *o in self.apps)
+      if (o != a && [o.apk isEqualToString:apk] && (!to || (to.state == AppStopped && o.state != AppStopped))) to = o;
+    int token = 0;
+    if (![w[1] isEqualToString:@"0"]) {
+      token = ++self.lastToken;
+      self.requests[@(token)] = @[ a, w[1] ];
+    }
+    if (!to) {
+      if (token) [self answer:token code:0 data:@"-"];
+      return;
+    }
+    NSString *cmd = [NSString stringWithFormat:@"system deliver %d %@", token, w[2]];
+    if (to.state == AppRunning) [self send:to command:cmd];
+    else {
+      if (!to.waiting) to.waiting = [NSMutableArray array];
+      [to.waiting addObject:cmd];
+    }
+    to.caller = a;
+    if (self.front == a && self.mode == ModeApp) [self cross:to from:a back:NO];
+    else [self open:to];
+  } else if ([w[0] isEqualToString:@"result"] && w.count == 4) {
+    [self answer:w[1].intValue code:w[2].intValue data:w[3]];
+    // The activity that answered finished: as in its caller's task on a device, the caller comes back.
+    ShellApp *caller = a.caller;
+    if (caller && caller.state == AppRunning && self.front == a && self.mode == ModeApp) {
+      a.caller = nil;
+      [self cross:caller from:a back:YES];
+    }
+  }
+}
+
+// A result for the request handed out under TOKEN, to the app that made it (RESULT_CANCELED is 0).
+- (void)answer:(int)token code:(int)code data:(NSString *)data {
+  NSArray *r = self.requests[@(token)];
+  if (!r) return;
+  [self.requests removeObjectForKey:@(token)];
+  [self send:r[0] command:[NSString stringWithFormat:@"system result %@ %d %@", r[1], code, data]];
+}
+
+// One app's activity over another's, as an activity started in the same task: the new one slides in from the right
+// edge and fades in over the old one, which drifts a little left under it; going back (BACK) reverses it. Android's
+// own activity transition, not the launcher's open from an icon.
+- (void)cross:(ShellApp *)to from:(ShellApp *)from back:(BOOL)back {
+  if (!to || to == from) return;
+  [self hideRecents];
+  [self hideDrawer:NO];
+  self.front = to;
+  to.lastUsed = nowMs();
+  self.mode = ModeApp;
+  if (!to.layer) {
+    to.layer = [CALayer layer];
+    to.layer.contentsGravity = kCAGravityResizeAspectFill;
+    to.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.11 green:0.13 blue:0.15 alpha:1].CGColor;
+    to.layer.masksToBounds = YES;
+  }
+  if (!to.last && !to.splash) {
+    to.splash = [self iconLayer:to size:96];
+    [to.layer addSublayer:to.splash];
+  }
+  CGRect full = self.rootLayer.bounds;
+  CGFloat W = full.size.width;
+  CALayer *newL = to.layer, *oldL = from.layer;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (newL.superlayer != self.rootLayer) [self.rootLayer insertSublayer:newL below:self.statusLayer];
+  for (ShellApp *o in self.apps)
+    if (o != to && o != from && o.layer) o.layer.hidden = YES;
+  for (CALayer *l in @[ newL, oldL ?: newL ]) {
+    [l removeAllAnimations];
+    l.frame = full;
+    l.cornerRadius = 0;
+    l.opacity = 1;
+    l.transform = CATransform3DIdentity;
+    l.hidden = NO;
+  }
+  // The one moving over the other is on top: the new one going forward, the old one going back.
+  newL.zPosition = back ? 9 : 10;
+  if (oldL) oldL.zPosition = back ? 10 : 9;
+  if (to.splash) to.splash.position = CGPointMake(W / 2, full.size.height / 2);
+  [CATransaction commit];
+  double secs = back ? 0.3 : 0.36;
+  CAMediaTimingFunction *curve = back ? standard() : emphasized();
+  CALayer *top = back ? oldL : newL, *under = back ? newL : oldL;
+  [CATransaction begin];
+  [CATransaction setCompletionBlock:^{
+    if (oldL && self.front != from) oldL.hidden = YES;
+    oldL.zPosition = 10;
+    newL.zPosition = 10;
+  }];
+  if (top) {
+    CABasicAnimation *x = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+    x.fromValue = @(back ? 0 : W * 0.12);
+    x.toValue = @(back ? W * 0.12 : 0);
+    x.duration = secs;
+    x.timingFunction = curve;
+    x.fillMode = kCAFillModeForwards;
+    x.removedOnCompletion = NO;
+    [top addAnimation:x forKey:@"cross"];
+    if (back) fade(top, 1, 0, secs * 0.2, secs * 0.8);
+    else fade(top, 0, 1, 0, secs * 0.55);
+  }
+  if (under) {
+    CABasicAnimation *x = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+    x.fromValue = @(back ? -W * 0.05 : 0);
+    x.toValue = @(back ? 0 : -W * 0.05);
+    x.duration = secs;
+    x.timingFunction = curve;
+    [under addAnimation:x forKey:@"cross"];
+  }
+  [CATransaction commit];
+  if (back && oldL) {
+    // The one that went: back to its model state once hidden, for when it is opened again.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((secs + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      if (self.front == from) return;
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      [oldL removeAllAnimations];
+      oldL.opacity = 1;
+      [CATransaction commit];
+    });
+  } else if (top) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((secs + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [top removeAnimationForKey:@"cross"];
+    });
+  }
+  if (from && !from.background) {
+    from.background = YES;
+    [self send:from command:@"home"];
+  }
+  if (to.state == AppStopped) {
+    [self launch:to];
+  } else if (to.background) {
+    to.background = NO;
+    [self send:to command:@"resume"];
+  }
+  [self updateBars];
+  [self pollBars];
 }
 
 #pragma mark Modes
@@ -1215,7 +1399,11 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
       }
       if ([r containsString:@"hidden=home"] && self.front == a && self.mode == ModeApp && !a.background) {
         a.background = YES;  // it went itself: no `home` to send
-        [self goHome:YES];
+        ShellApp *caller = a.caller;
+        a.caller = nil;
+        // Opened by another app's intent: Back out of it returns to that app, as in one task on a device.
+        if (caller && caller.state == AppRunning) [self cross:caller from:a back:YES];
+        else [self goHome:YES];
       }
       [self updateBars];
     });
@@ -1826,6 +2014,7 @@ int main(int argc, char **argv) {
     shell.apps = [NSMutableArray array];
     shell.controlPort = -1;
     shell.query = @"";
+    shell.requests = [NSMutableDictionary dictionary];
     NSMutableArray<NSString *> *apks = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
       NSString *a = [NSString stringWithUTF8String:argv[i]];

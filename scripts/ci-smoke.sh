@@ -689,6 +689,17 @@ APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cach
 # --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.
 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/standby-pool-check.sh /opt/apksim/work app.apk apksim 3
+
+# Cross-app activities (docs/multi-app.md phase 3): the test app and the peer fixture, each in an instance of its own,
+# with crossapp-check.py as their system process: package visibility, a result across apps, a refused activity.
+PEER_APK="$(dirname "$APK")/../../../../../peer/build/outputs/apk/debug/peer-debug.apk"
+if [[ -f "$PEER_APK" ]]; then
+  cp "$PEER_APK" "$OUT/peer.apk"
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/crossapp-check.py apksim app.apk peer.apk
+else
+  echo "ci-smoke: no peer fixture at $PEER_APK (testapks/composeapp: ./gradlew :peer:assembleDebug); cross-app check skipped" >&2
+fi
 fi  # device
 
 if part replay; then

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No <queries>: the test app stays invisible to this app's PackageManager (package visibility), while the test app,
+     which names this package in its own <queries>, sees it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Peer" android:icon="@mipmap/ic_launcher" android:theme="@style/Peer">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Answers dev.apksim.peer.ANSWER for another app's startActivityForResult. -->
+        <activity android:name=".AnswerActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="dev.apksim.peer.ANSWER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- Not exported: another app's explicit intent for it is refused (answered RESULT_CANCELED). -->
+        <activity android:name=".SecretActivity" android:exported="false" />
+    </application>
+</manifest>

@@ -34,6 +34,12 @@
     <uses-permission android:name="android.permission.health.WRITE_WEIGHT" />
     <uses-permission android:name="android.permission.health.READ_BODY_FAT" />
 
+    <!-- The peer fixture (testapks/composeapp/peer): visible to this app's PackageManager under `apksim os`
+         (apksim://crossapp). -->
+    <queries>
+        <package android:name="dev.apksim.peer" />
+    </queries>
+
     <application
         android:name=".ComposeApp"
         android:allowBackup="true"
@@ -156,6 +162,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="board" />
+            </intent-filter>
+        </activity>
+        <!-- apksim://crossapp: another app's activities under `apksim os` (scripts/crossapp-check.py). -->
+        <activity android:name=".CrossAppActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="crossapp" />
             </intent-filter>
         </activity>
         <!-- apksim://timer: SystemClock against the wall clock, and onUserInteraction per input path (scripts/timer-check.py). -->
