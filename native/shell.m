@@ -15,8 +15,8 @@
 //   apksim-shell --root APKSIM_FOLDER --cache DIR [--control PORT] [--size WxH] APK...
 //
 // --control PORT answers one-line commands (scripts/multiapp-check.sh): state, open NAME|N, home, recents, drawer,
-// back, close NAME, tap X Y, swipe X1 Y1 X2 Y2 [MS] [HOLD_MS], type TEXT, fps NAME, shot FILE.png, quit. Coordinates
-// are the device's pixels, as an instance's own commands take them.
+// back, close NAME, tap X Y, swipe X1 Y1 X2 Y2 [MS] [HOLD_MS], type TEXT, fps NAME, shot FILE.png, film DIR MS, quit.
+// Coordinates are the device's pixels, as an instance's own commands take them.
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
@@ -26,6 +26,7 @@
 #include <dlfcn.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <os/lock.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -90,6 +91,13 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
  @public
   atomic_int frames;     // frames received in the current second (the feed's thread counts, the main thread reads)
   atomic_bool stopping;  // the feed's thread stops at its next turn
+  // The frame `last` holds (its seq), which the feed must not give back to the instance: a surface given back is drawn
+  // into again, and a backgrounded app's recents card showed whatever the instance drew next (an empty screen).
+  // Both under pinLock: the feed decides what to give back and the main thread what to pin as one step each, or a
+  // frame pinned just after the feed read the old pin would be given back anyway.
+  os_unfair_lock pinLock;
+  int64_t pinned;
+  int64_t released;  // the newest frame the feed gave back: one shown after it may already be drawn over
 }
 @end
 
@@ -118,6 +126,10 @@ typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
 @property(strong) NSMutableDictionary<NSString *, NSValue *> *iconFrames;  // where each app's icon is, home or drawer
 @property(copy) NSString *query;
 @property CGFloat recentsOffset;
+// Where the gesture's card was when the finger left it (in the window), for home or recents to go on from there.
+@property BOOL released;
+@property CGRect releasedFrame;
+@property CGFloat releasedRadius;
 @property int controlPort;
 @end
 
@@ -260,21 +272,35 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
       NSLog(@"apksim-shell: %@: no screen feed: %s", a.name, err);
       return;
     }
-    int64_t shown = 0, previous = 0;
+    int64_t shown = 0, previous = 0, held = 0;
     ApksimSurfaceFrame f;
     while (!atomic_load(&a->stopping)) {
       int r = apksim_surface_next(c, &f, 250);
       if (r < 0) break;
       if (r == 0) continue;
       atomic_fetch_add(&a->frames, 1);
-      if (previous) apksim_surface_release(c, previous);
+      // The frame the shell shows last stays out of the ring until a newer one is shown (pinned): a held one that is
+      // no longer pinned goes back first, then the one before this, unless it is the pinned one.
+      int64_t give[2] = {0, 0};
+      os_unfair_lock_lock(&a->pinLock);
+      if (held && held != a->pinned) give[0] = held, held = 0;
+      if (previous) {
+        if (previous == a->pinned) held = previous;
+        else give[1] = previous;
+      }
+      for (int i = 0; i < 2; i++)
+        if (give[i] > a->released) a->released = give[i];
+      os_unfair_lock_unlock(&a->pinLock);
+      for (int i = 0; i < 2; i++)
+        if (give[i]) apksim_surface_release(c, give[i]);
       previous = shown;
       shown = f.seq;
       IOSurfaceRef s = (IOSurfaceRef)CFRetain(f.surface);
       int w = f.width, h = f.height;
+      int64_t seq = f.seq;
       dispatch_async(dispatch_get_main_queue(), ^{
         ShellApp *app = weak;
-        if (app) [self show:app surface:s width:w height:h];
+        if (app) [self show:app surface:s seq:seq width:w height:h];
         CFRelease(s);
       });
     }
@@ -288,8 +314,18 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   if (a == self.front && self.mode == ModeApp) [self send:a command:@"resume"];
 }
 
-- (void)show:(ShellApp *)a surface:(IOSurfaceRef)s width:(int)w height:(int)h {
-  if (a.background || a.state != AppRunning) return;  // a backgrounded app's placeholder: its last real frame stays
+- (void)show:(ShellApp *)a surface:(IOSurfaceRef)s seq:(int64_t)seq width:(int)w height:(int)h {
+  // A backgrounded app's frames are not shown: its last one stays, for its card and for when it comes back. One sent
+  // to the background before its first frame (opened, then left at once) keeps that first frame, or its card would
+  // stay blank until it is opened again.
+  if (a.state != AppRunning || (a.background && a.last)) return;
+  // The feed gave this frame back before the main thread got to it (a busy main thread): the instance may be drawing
+  // into it now. A newer frame follows.
+  os_unfair_lock_lock(&a->pinLock);
+  BOOL gone = seq <= a->released;
+  if (!gone) a->pinned = seq;
+  os_unfair_lock_unlock(&a->pinLock);
+  if (gone) return;
   if (w != devW || h != devH) {
     devW = w;
     devH = h;
@@ -298,13 +334,37 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   a.layer.contents = (__bridge id)s;
+  CALayer *cover = nil;
   if (a.splash) {
+    // The splash leaves as Android's does, fading off the app's first frame rather than cut away. A copy above the
+    // window fades, not the splash itself: a sublayer fading inside the window's masked layer drew the window
+    // translucent.
+    if (self.front == a && self.mode == ModeApp && !a.layer.hidden) {
+      cover = [CALayer layer];
+      cover.frame = a.layer.frame;
+      cover.zPosition = 11;
+      cover.backgroundColor = a.layer.backgroundColor;
+      CALayer *mark = [self iconLayer:a size:a.splash.bounds.size.width];
+      mark.position = CGPointMake(cover.bounds.size.width / 2, cover.bounds.size.height / 2);
+      [cover addSublayer:mark];
+      [self.rootLayer insertSublayer:cover below:self.statusLayer];
+    }
     [a.splash removeFromSuperlayer];
     a.splash = nil;
   }
   [CATransaction commit];
+  if (cover) {
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+      [cover removeFromSuperlayer];
+    }];
+    fade(cover, 1, 0, 0, 0.2);
+    [CATransaction commit];
+  }
+  BOOL first = a.last == NULL;
   if (a.last) CFRelease(a.last);
   a.last = (IOSurfaceRef)CFRetain(s);
+  if (first && a.background && self.mode == ModeRecents) [self layoutRecents:NO];  // its card had only its icon
 }
 
 - (void)ended:(ShellApp *)a {
@@ -538,6 +598,13 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   [pill addSublayer:self.searchText];
   [h addSublayer:pill];
   self.iconFrames[@"search"] = [NSValue valueWithRect:NSRectFromCGRect(pill.frame)];
+  if (self.mode == ModeRecents || self.mode == ModeDrawer) [self homeContent:0 secs:0];
+}
+
+// Recents shows the wallpaper behind its cards and nothing else of home, as Pixel's overview does: the dock and the
+// search pill sat right under the cards, and the date above them.
+- (void)homeContentShown:(BOOL)shown {
+  [self homeContent:shown ? 1 : 0 secs:0.18];
 }
 
 - (void)place:(ShellApp *)a in:(CALayer *)parent center:(CGPoint)c size:(CGFloat)size label:(BOOL)label {
@@ -588,6 +655,9 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     if ([k hasPrefix:@"drawer#"]) [self.iconFrames removeObjectForKey:k];
   CGFloat W = self.W, H = self.H;
   d.backgroundColor = [NSColor colorWithCalibratedRed:0.09 green:0.10 blue:0.12 alpha:0.97].CGColor;
+  // A sheet's rounded top, as the all-apps sheet comes up (the layer's y goes up: its top corners are the MaxY ones).
+  d.cornerRadius = 28;
+  d.maskedCorners = kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
   CALayer *pill = [CALayer layer];
   pill.frame = CGRectMake(16, H - barPt - 64, W - 32, 48);
   pill.cornerRadius = 24;
@@ -617,6 +687,59 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   [CATransaction commit];
 }
 
+#pragma mark Motion
+
+// Pixel's curves: emphasized decelerate for what opens (an app out of its icon or card), the standard curve for what
+// settles from where a finger left it (home, recents, the drawer).
+static CAMediaTimingFunction *emphasized(void) {
+  return [CAMediaTimingFunction functionWithControlPoints:0.05 :0.7 :0.1 :1];
+}
+static CAMediaTimingFunction *standard(void) {
+  return [CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1];
+}
+
+// Moves a layer from one frame and corner radius to another, the model set to the end at once. The start is given,
+// not left to Core Animation: an implicit animation starts from what the render server last drew, so an opening that
+// set its start frame (the icon's) and then its end frame in one run-loop turn went from full screen to full screen,
+// i.e. the app popped up, and a gesture's card released at its finger's place jumped back to full size first.
+static void morph(CALayer *l, CGRect from, CGFloat fromRadius, CGRect to, CGFloat toRadius, double secs,
+                  CAMediaTimingFunction *curve) {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  l.frame = to;
+  l.cornerRadius = toRadius;
+  [CATransaction commit];
+  CABasicAnimation *b = [CABasicAnimation animationWithKeyPath:@"bounds"];
+  b.fromValue = [NSValue valueWithRect:NSMakeRect(0, 0, from.size.width, from.size.height)];
+  b.toValue = [NSValue valueWithRect:NSMakeRect(0, 0, to.size.width, to.size.height)];
+  CABasicAnimation *p = [CABasicAnimation animationWithKeyPath:@"position"];
+  p.fromValue = [NSValue valueWithPoint:NSMakePoint(CGRectGetMidX(from), CGRectGetMidY(from))];
+  p.toValue = [NSValue valueWithPoint:NSMakePoint(CGRectGetMidX(to), CGRectGetMidY(to))];
+  CABasicAnimation *r = [CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+  r.fromValue = @(fromRadius);
+  r.toValue = @(toRadius);
+  CAAnimationGroup *g = [CAAnimationGroup animation];
+  g.animations = @[ b, p, r ];
+  g.duration = secs;
+  g.timingFunction = curve;
+  [l addAnimation:g forKey:@"morph"];
+}
+
+// A fade of a layer's opacity to its model value, starting `delay` s from now (the model is left as it is).
+static void fade(CALayer *l, float from, float to, double delay, double secs) {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  l.opacity = to;
+  [CATransaction commit];
+  CABasicAnimation *o = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  o.fromValue = @(from);
+  o.toValue = @(to);
+  o.beginTime = CACurrentMediaTime() + delay;
+  o.duration = secs;
+  o.fillMode = kCAFillModeBackwards;
+  [l addAnimation:o forKey:@"fade"];
+}
+
 #pragma mark Modes
 
 - (ShellApp *)appNamed:(NSString *)n {
@@ -643,8 +766,26 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   if (!a) return;
   ShellApp *old = self.front;
   if (old && old != a && self.mode == ModeApp) [self background:old animated:NO];
-  CGRect from = self.mode == ModeRecents ? [self recentsCardFrame:a] : [self iconFrameFor:a];
-  [self hideRecents];
+  BOOL fromCard = self.mode == ModeRecents;
+  CGRect from = fromCard ? [self recentsCardFrame:a] : [self iconFrameFor:a];
+  CGFloat fromRadius = fromCard ? 18 : from.size.width / 2;
+  if (fromCard) {
+    // The other cards, labels and the dim fade out under the growing card, rather than vanish as it starts.
+    CALayer *r = self.recentsLayer, *dim = self.dimLayer;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+      if (self.mode != ModeRecents) {
+        [self hideRecents];
+        r.opacity = 1;
+        dim.opacity = 1;
+      }
+    }];
+    fade(r, 1, 0, 0, 0.15);
+    fade(dim, 1, 0, 0, 0.22);
+    [CATransaction commit];
+  } else {
+    [self hideRecents];
+  }
   [self hideDrawer:NO];
   self.front = a;
   a.lastUsed = nowMs();
@@ -661,32 +802,64 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     [a.layer addSublayer:a.splash];
   }
   a.layer.zPosition = 10;
-  [self.rootLayer insertSublayer:a.layer below:self.statusLayer];
-  for (ShellApp *o in self.apps)
-    if (o != a && o.layer) o.layer.hidden = YES;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+  if (a.layer.superlayer != self.rootLayer) [self.rootLayer insertSublayer:a.layer below:self.statusLayer];
+  for (ShellApp *o in self.apps)
+    if (o != a && o.layer) o.layer.hidden = YES;
+  [a.layer removeAllAnimations];
   a.layer.hidden = NO;
   a.layer.opacity = 1;
   a.layer.transform = CATransform3DIdentity;
-  a.layer.frame = from;
-  a.layer.cornerRadius = from.size.width / 2;
-  a.splash.position = CGPointMake(from.size.width / 2, from.size.height / 2);
   [CATransaction commit];
-  [CATransaction begin];
-  [CATransaction setAnimationDuration:0.28];
-  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1]];
-  a.layer.frame = self.rootLayer.bounds;
-  a.layer.cornerRadius = 0;
-  a.splash.position = CGPointMake(self.W / 2, self.H / 2);
-  [CATransaction commit];
+  CGRect full = self.rootLayer.bounds;
+  double secs = 0.32;
+  morph(a.layer, from, fromRadius, full, 0, secs, emphasized());
+  // What grows: from an icon, the icon itself over the app's last frame, fading as the window opens, so the app comes
+  // out of the icon that was tapped; from a card, the card's own picture. The icon is a layer of its own above the
+  // window, not a sublayer: a sublayer fading inside the window's rounded, masked layer drew the whole window (its
+  // IOSurface too) translucent for as long as the fade ran, home showing through the app.
+  CALayer *icon = nil;
+  if (!fromCard && a.last) {
+    icon = [self iconLayer:a size:from.size.width];
+    icon.zPosition = 11;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    icon.position = CGPointMake(CGRectGetMidX(full), CGRectGetMidY(full));
+    [self.rootLayer insertSublayer:icon below:self.statusLayer];
+    [CATransaction commit];
+    CABasicAnimation *m = [CABasicAnimation animationWithKeyPath:@"position"];
+    m.fromValue = [NSValue valueWithPoint:NSMakePoint(CGRectGetMidX(from), CGRectGetMidY(from))];
+    m.toValue = [NSValue valueWithPoint:NSMakePoint(CGRectGetMidX(full), CGRectGetMidY(full))];
+    m.duration = secs;
+    m.timingFunction = emphasized();
+    [icon addAnimation:m forKey:@"follow"];
+    fade(icon, 1, 0, 0.04, 0.12);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(secs * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [icon removeFromSuperlayer];
+    });
+  }
+  // A first launch's splash (the icon on a plain screen) stays centred in the growing window.
+  if (a.splash) {
+    CGPoint c0 = CGPointMake(from.size.width / 2, from.size.height / 2), c1 = CGPointMake(full.size.width / 2, full.size.height / 2);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    a.splash.position = c1;
+    [CATransaction commit];
+    CABasicAnimation *m = [CABasicAnimation animationWithKeyPath:@"position"];
+    m.fromValue = [NSValue valueWithPoint:NSPointFromCGPoint(c0)];
+    m.toValue = [NSValue valueWithPoint:NSPointFromCGPoint(c1)];
+    m.duration = secs;
+    m.timingFunction = emphasized();
+    [a.splash addAnimation:m forKey:@"follow"];
+  }
   if (a.state == AppStopped) {
     [self launch:a];
   } else if (a.background) {
     a.background = NO;
     [self send:a command:@"resume"];
   }
-  [self updateBars];
+  [self updateBars];  // the bars as the app last had them, until the poll below says otherwise
   [self pollBars];
 }
 
@@ -698,36 +871,49 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     [self send:a command:@"home"];
   }
   CALayer *l = a.layer;
+  BOOL fromFinger = self.released;
+  CGRect from = fromFinger ? self.releasedFrame : self.rootLayer.bounds;
+  CGFloat fromRadius = fromFinger ? self.releasedRadius : 0;
+  self.released = NO;
   if (!l) return;
   if (!animated) {
     l.hidden = YES;
     return;
   }
+  // Into its icon: the window shrinks onto it and fades over the last third, as the launcher's closing does.
   CGRect to = [self iconFrameFor:a];
+  double secs = 0.3;
   [CATransaction begin];
-  [CATransaction setAnimationDuration:0.25];
-  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]];
   [CATransaction setCompletionBlock:^{
     if (a.background || self.front != a) l.hidden = YES;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    [l removeAllAnimations];
     l.frame = self.rootLayer.bounds;
     l.cornerRadius = 0;
     l.opacity = 1;
     [CATransaction commit];
   }];
-  l.frame = to;
-  l.cornerRadius = to.size.width / 2;
-  l.opacity = 0;
+  // A card the finger let go of is already moving: the standard curve goes on at its pace. A full window (Back, the
+  // home command) starts from rest: with that curve it lost 40% of its size in the first 30 ms, a visible jump.
+  morph(l, from, fromRadius, to, to.size.width / 2, secs,
+        fromFinger ? standard() : [CAMediaTimingFunction functionWithControlPoints:0.4 :0 :0.2 :1]);
+  fade(l, 1, 0, secs * 0.6, secs * 0.4);
   [CATransaction commit];
 }
 
 - (void)goHome:(BOOL)animated {
   ShellApp *a = self.mode == ModeApp ? self.front : nil;
+  BOOL covered = self.mode == ModeDrawer || self.mode == ModeRecents;
   [self hideRecents];
   [self hideDrawer:animated];
   self.mode = ModeHome;
   [self layoutHome];
+  // Home's content was hidden under the drawer or recents: the new layers fade in rather than appear at once.
+  if (covered && animated) {
+    NSArray<CALayer *> *ls = self.homeLayer.sublayers;
+    for (NSUInteger i = 1; i < ls.count; i++) fade(ls[i], 0, 1, 0, 0.2);
+  }
   if (a) [self background:a animated:animated];
   [self updateBars];
 }
@@ -735,20 +921,56 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 - (void)showDrawer {
   if (self.mode == ModeApp && self.front) [self background:self.front animated:NO];
   [self hideRecents];
+  // Up from where the finger left it (a swipe up on home moves it along: drawerDrag), else from below the screen.
+  BOOL dragged = self.mode == ModeHome && !self.drawerLayer.hidden;
+  CGFloat fromY = dragged ? self.drawerLayer.position.y : self.H / 2 - self.H;
   self.mode = ModeDrawer;
   self.query = @"";
-  [self layoutDrawer];
+  if (!dragged) [self layoutDrawer];
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   self.drawerLayer.hidden = NO;
-  self.drawerLayer.position = CGPointMake(self.W / 2, self.H / 2 - self.H);
-  [CATransaction commit];
-  [CATransaction begin];
-  [CATransaction setAnimationDuration:0.25];
-  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1]];
   self.drawerLayer.position = CGPointMake(self.W / 2, self.H / 2);
   [CATransaction commit];
+  double secs = 0.25 * MAX(0.4, (self.H / 2 - fromY) / self.H);  // what is left of the way, at the same speed
+  CABasicAnimation *m = [CABasicAnimation animationWithKeyPath:@"position.y"];
+  m.fromValue = @(fromY);
+  m.toValue = @(self.H / 2);
+  m.duration = secs;
+  m.timingFunction = standard();
+  [self.drawerLayer addAnimation:m forKey:@"slide"];
+  [self homeContent:0 secs:secs];
   [self updateBars];
+}
+
+// Home's content behind the drawer, faded by how far up the drawer is (0 hidden, 1 shown): at 0.97 opacity the
+// drawer still showed the date through its search field and the dock under its last row.
+- (void)homeContent:(float)shown secs:(double)secs {
+  NSArray<CALayer *> *ls = self.homeLayer.sublayers;
+  for (NSUInteger i = 1; i < ls.count; i++) {
+    if (secs > 0) fade(ls[i], ls[i].presentationLayer ? ls[i].presentationLayer.opacity : ls[i].opacity, shown, 0, secs);
+    else {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      ls[i].opacity = shown;
+      [CATransaction commit];
+    }
+  }
+}
+
+// A swipe up on home brings the drawer up with the finger (DY: how far up, in points).
+- (void)drawerDrag:(CGFloat)dy {
+  CGFloat up = MAX(0, MIN(self.H, dy));
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (self.drawerLayer.hidden) {
+    self.query = @"";
+    [self layoutDrawer];
+    self.drawerLayer.hidden = NO;
+  }
+  self.drawerLayer.position = CGPointMake(self.W / 2, self.H / 2 - self.H + up);
+  [CATransaction commit];
+  [self homeContent:(float)MAX(0, 1 - 1.6 * up / self.H) secs:0];
 }
 
 - (void)hideDrawer:(BOOL)animated {
@@ -756,15 +978,25 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   CALayer *d = self.drawerLayer;
   if (!animated) {
     d.hidden = YES;
+    [self homeContent:1 secs:0];
     return;
   }
+  CGFloat fromY = d.presentationLayer ? d.presentationLayer.position.y : d.position.y, toY = self.H / 2 - self.H;
+  double secs = 0.22 * MAX(0.4, (fromY - toY) / self.H);
   [CATransaction begin];
-  [CATransaction setAnimationDuration:0.22];
   [CATransaction setCompletionBlock:^{
     if (self.mode != ModeDrawer) d.hidden = YES;
   }];
-  d.position = CGPointMake(self.W / 2, self.H / 2 - self.H);
+  [CATransaction setDisableActions:YES];
+  d.position = CGPointMake(self.W / 2, toY);
+  CABasicAnimation *m = [CABasicAnimation animationWithKeyPath:@"position.y"];
+  m.fromValue = @(fromY);
+  m.toValue = @(toY);
+  m.duration = secs;
+  m.timingFunction = standard();
+  [d addAnimation:m forKey:@"slide"];
   [CATransaction commit];
+  [self homeContent:1 secs:secs];
 }
 
 #pragma mark Recents
@@ -793,17 +1025,58 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 }
 
 - (void)showRecents {
-  if (self.mode == ModeApp && self.front) [self background:self.front animated:NO];
+  ShellApp *a = self.mode == ModeApp ? self.front : nil;
+  CGRect from = self.released ? self.releasedFrame : self.rootLayer.bounds;
+  CGFloat fromRadius = self.released ? self.releasedRadius : 0;
+  self.released = NO;
+  if (a && !a.background) {
+    a.background = YES;
+    [self send:a command:@"home"];
+  }
   [self hideDrawer:NO];
   self.mode = ModeRecents;
   self.recentsOffset = 0;
   self.dimLayer.hidden = NO;
   self.recentsLayer.hidden = NO;
-  [self layoutRecents:YES];
+  [self homeContentShown:NO];
+  // From an app, its window becomes its card: it moves from where it is (the finger's place after a gesture) to the
+  // card's, above the cards, which fade in around it; from home, the cards come in from a little larger.
+  [self layoutRecents:a == nil];
+  if (a.layer && !a.layer.hidden) {
+    CALayer *l = a.layer;
+    double secs = 0.28;
+    // The app's own card waits under the moving window until it arrives: fading in at its place meanwhile, it showed
+    // as a second card beside the moving one.
+    CALayer *card = nil;
+    for (CALayer *c in self.recentsLayer.sublayers)
+      if ([c.name isEqualToString:a.key]) card = c;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    card.hidden = YES;
+    [CATransaction commit];
+    fade(self.recentsLayer, 0, 1, 0, secs * 0.7);
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      card.hidden = NO;
+      [CATransaction commit];
+      if (self.front != a || a.background) l.hidden = YES;
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      [l removeAllAnimations];
+      l.frame = self.rootLayer.bounds;
+      l.cornerRadius = 0;
+      [CATransaction commit];
+    }];
+    morph(l, from, fromRadius, [self recentsCardFrame:a], 18, secs, standard());
+    [CATransaction commit];
+  }
   [self updateBars];
 }
 
 - (void)hideRecents {
+  [self homeContentShown:YES];
   self.dimLayer.hidden = YES;
   self.recentsLayer.hidden = YES;
   self.recentsLayer.sublayers = nil;
@@ -829,7 +1102,13 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     card.masksToBounds = YES;
     card.backgroundColor = [NSColor colorWithCalibratedRed:0.11 green:0.13 blue:0.15 alpha:1].CGColor;
     card.contentsGravity = kCAGravityResizeAspectFill;
-    if (a.last) card.contents = (__bridge id)a.last;
+    if (a.last) {
+      card.contents = (__bridge id)a.last;
+    } else {  // no picture yet (still starting): its icon, as its splash shows it
+      CALayer *mark = [self iconLayer:a size:56];
+      mark.position = CGPointMake(f.size.width / 2, f.size.height / 2);
+      [card addSublayer:mark];
+    }
     card.name = a.key;
     [r addSublayer:card];
     CALayer *icon = [self iconLayer:a size:26];
@@ -850,11 +1129,12 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   [CATransaction commit];
   if (animated) {
     CABasicAnimation *in = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    in.fromValue = @1.4;
+    in.fromValue = @1.12;
     in.toValue = @1;
-    in.duration = 0.22;
+    in.duration = 0.25;
     in.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1];
     [r addAnimation:in forKey:@"in"];
+    fade(r, 0, 1, 0, 0.18);
   }
 }
 
@@ -870,8 +1150,12 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     NSString *r = ctl(port, @"sysbars", 1000);
     if (!r) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-      a.darkStatus = [r containsString:@"darkStatus=1"];
-      a.darkNav = [r containsString:@"darkNav=1"];
+      // A backgrounded instance has no bars to report (both answer light): the app keeps the ones it last had, so
+      // reopening it does not show white icons over a light app until the next poll.
+      if ([r containsString:@"hidden=none"]) {
+        a.darkStatus = [r containsString:@"darkStatus=1"];
+        a.darkNav = [r containsString:@"darkNav=1"];
+      }
       if ([r containsString:@"hidden=home"] && self.front == a && self.mode == ModeApp && !a.background) {
         a.background = YES;  // it went itself: no `home` to send
         [self goHome:YES];
@@ -929,14 +1213,18 @@ static int64_t downMs, lastMoveMs;
     CGPoint d = [self device:p];
     [self send:self.front command:[NSString stringWithFormat:@"touch move %.1f %.1f", d.x, d.y]];
   } else if (gesture == GNav && self.mode == ModeApp && self.front.layer) {
-    // The app's screen follows the finger and shrinks, as the gesture's preview does.
+    // The app's screen follows the finger and shrinks, as the gesture's preview does: to about a recents card's size
+    // by the time the finger has gone a third of the way up, staying whole on screen (rising by 0.6 of the finger's
+    // way, a held card had its top cut off by the window's edge).
     CGFloat t = MAX(0, MIN(1, dy / (self.H * 0.6)));
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    CATransform3D m = CATransform3DMakeTranslation(p.x - downAt.x, dy * 0.6, 0);
-    self.front.layer.transform = CATransform3DScale(m, 1 - 0.45 * t, 1 - 0.45 * t, 1);
+    CATransform3D m = CATransform3DMakeTranslation(p.x - downAt.x, dy * 0.3, 0);
+    self.front.layer.transform = CATransform3DScale(m, 1 - 0.55 * t, 1 - 0.55 * t, 1);
     self.front.layer.cornerRadius = 24 * t * 2;
     [CATransaction commit];
+  } else if (gesture == GHome && dy > 8) {
+    [self drawerDrag:dy - 8];
   } else if (gesture == GRecents && fabs(p.x - downAt.x) > fabs(p.y - downAt.y)) {
     self.recentsOffset += stepX;  // cards follow a sideways drag
     [self layoutRecents:NO];
@@ -953,18 +1241,31 @@ static int64_t downMs, lastMoveMs;
       [self send:self.front command:[NSString stringWithFormat:@"touch up %.1f %.1f", d.x, d.y]];
       break;
     }
-    case GNav:
-      if (self.front.layer) {
+    case GNav: {
+      // The card the finger dragged, as it is on screen, as a plain frame: what follows starts there.
+      CALayer *l = self.mode == ModeApp ? self.front.layer : nil;
+      if (l) {
+        CGFloat scale = l.transform.m11;
+        CGRect seen = l.frame;  // the transformed layer's frame is the box it covers on screen
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        self.front.layer.transform = CATransform3DIdentity;
-        self.front.layer.cornerRadius = 0;
+        l.transform = CATransform3DIdentity;
+        l.frame = seen;
+        l.cornerRadius = l.cornerRadius * scale;
         [CATransaction commit];
+        self.released = YES;
+        self.releasedFrame = seen;
+        self.releasedRadius = l.cornerRadius;
       }
       if (dy > 60 && held > 250) [self showRecents];  // up and hold: recents
       else if (dy > 60) [self goHome:YES];             // up: home
       else if (fabs(dx) > 60) [self switchToPrevious];  // along the bar: the previous app
+      if (self.released && l && self.mode == ModeApp) {  // not far enough: the window settles back
+        morph(l, self.releasedFrame, self.releasedRadius, self.rootLayer.bounds, 0, 0.25, standard());
+      }
+      self.released = NO;
       break;
+    }
     case GEdgeBack:
       if (fabs(dx) > 30) [self back];
       else if (tap && self.front) {
@@ -974,6 +1275,7 @@ static int64_t downMs, lastMoveMs;
       break;
     case GHome:
       if (dy > 60) [self showDrawer];
+      else if (!self.drawerLayer.hidden) [self hideDrawer:YES];  // not far enough: it goes back down
       else if (tap) [self tapIcon:downAt prefix:@"home"];
       break;
     case GDrawer:
@@ -1046,10 +1348,12 @@ static int64_t downMs, lastMoveMs;
 - (void)back {
   if (self.mode == ModeApp && self.front) {
     [self send:self.front command:@"back"];
-    // Back on its root activity sends its task back: the next poll sees it and shows home.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-      [self pollBars];
-    });
+    // Back on its root activity sends its task back: a poll sees it and shows home. The app takes its back a few ms
+    // to tens of ms: polls soon after it, not one 350 ms later, which the home animation then waited for.
+    for (int ms = 40; ms <= 640; ms *= 2)
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [self pollBars];
+      });
   } else if (self.mode == ModeDrawer || self.mode == ModeRecents) {
     [self goHome:YES];
   }
@@ -1117,6 +1421,49 @@ static int64_t downMs, lastMoveMs;
   return ok ? @"ok" : @"error: cannot write the file";
 }
 
+// film DIR MS: the window as the screen shows it, as often as it can be read (about every 8 ms) for MS ms, into
+// DIR/NNNN-TTTT.png (TTTT: ms since the start), to step through a transition frame by frame. It answers at once and
+// films on a thread of its own, so the transition can be started on another connection meanwhile; DIR/done appears at
+// the end. Its own window needs no screen-recording permission, and a frame is taken from the composited window, so
+// animations in flight are caught as they are seen.
+- (NSString *)film:(NSString *)dir ms:(int)ms {
+  typedef CGImageRef (*CaptureFn)(CGRect, uint32_t, uint32_t, uint32_t);
+  CaptureFn capture = (CaptureFn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+  if (!capture) return @"error: could not capture the window";
+  if (![NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil])
+    return @"error: cannot make the folder";
+  uint32_t win = (uint32_t)self.window.windowNumber;
+  dispatch_queue_t writer = dispatch_queue_create("film writer", DISPATCH_QUEUE_SERIAL);
+  [NSThread detachNewThreadWithBlock:^{
+    double t0 = CACurrentMediaTime();
+    for (int n = 0;; n++) {
+      double t = CACurrentMediaTime() - t0;
+      if (t * 1000 > ms) break;
+      CGImageRef img = capture(CGRectNull, 1 << 3, win, 1 << 0);
+      if (img) {
+        NSString *path = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%04d-%04d.png", n, (int)(t * 1000)]];
+        dispatch_async(writer, ^{
+          CGImageDestinationRef d = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                                                    (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+          if (d) {
+            CGImageDestinationAddImage(d, img, NULL);
+            CGImageDestinationFinalize(d);
+            CFRelease(d);
+          }
+          CGImageRelease(img);
+        });
+      }
+      double next = t0 + (n + 1) * 0.008;
+      double wait = next - CACurrentMediaTime();
+      if (wait > 0) usleep((useconds_t)(wait * 1e6));
+    }
+    dispatch_async(writer, ^{
+      [NSData.data writeToFile:[dir stringByAppendingPathComponent:@"done"] atomically:NO];
+    });
+  }];
+  return @"ok";
+}
+
 - (NSString *)command:(NSString *)line {
   NSArray<NSString *> *a = [line componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   a = [a filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
@@ -1147,6 +1494,7 @@ static int64_t downMs, lastMoveMs;
   }
   if ([c isEqualToString:@"key"] && a.count >= 2) return [self key:a[1]], @"ok";
   if ([c isEqualToString:@"shot"] && a.count >= 2) return [self shot:a[1]];
+  if ([c isEqualToString:@"film"] && a.count >= 3) return [self film:a[1] ms:a[2].intValue];
   if ([c isEqualToString:@"quit"]) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [NSApp terminate:nil];
