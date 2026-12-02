@@ -46,12 +46,20 @@ final class RemoteFds {
   /** Where a marked item's file is, and whether the writer closed its own descriptor (PARCELABLE_WRITE_RETURN_VALUE). */
   record Ref(String path, String mode, long position, boolean returned) {}
 
+  /** A file that cannot cross (deleted while open, closed): refused when it would go to another app, not before. */
+  private static final Ref UNREADABLE = new Ref(null, null, 0, false);
+
   /** Marked Parcel items (ShadowParcel's FakeEncodedItem, which compares by identity) and their files. */
   private static final Map<Object, Ref> marked = Collections.synchronizedMap(new WeakHashMap<>());
   /** The files this app opened for another app's descriptors, by path: their descriptors may be handed on again. */
-  private static final Map<RandomAccessFile, String> opened = Collections.synchronizedMap(new WeakHashMap<>());
+  private static final Map<RandomAccessFile, Ref> opened = Collections.synchronizedMap(new WeakHashMap<>());
+  /**
+   * The numbers of descriptors sent to another app as arguments: the other app opened its own, so when the sender
+   * closes its descriptor, the file is closed rather than kept in transit for a reader here that will never come.
+   */
+  private static final java.util.Set<Integer> sentAway = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber;
+  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber, pledged;
 
   private RemoteFds() {}
 
@@ -64,6 +72,7 @@ final class RemoteFds {
     lazyFileId = field(s, "lazyFileId");
     transit = field(s, "filesInTransitById");
     nextFileId = field(s, "NEXT_FILE_ID");
+    pledged = field(s, "fileIdPledgedOnClose");
     fdNumber = field(FileDescriptor.class, "fd");
   }
 
@@ -86,14 +95,27 @@ final class RemoteFds {
     @Override
     protected void writeToParcel(Parcel out, int flags) {
       int at = out.dataPosition();
-      Ref ref = null;
+      Ref ref;
       try {
         ref = describe(this, (flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0);
       } catch (Throwable e) {
-        // No file to describe (a descriptor from fromFd or adoptFd): it stays a plain number, as before.
+        ref = UNREADABLE;  // fine in this app; refused if it goes to another
       }
       super.writeToParcel(out, flags);
       if (ref != null) RemoteBinders.mark(out, at, ref);
+    }
+
+    @Implementation
+    @Override
+    protected void close() throws IOException {
+      try {
+        reflect();
+        int id = pledged.getInt(this);
+        if (id != 0 && sentAway.remove(id)) pledged.setInt(this, 0);  // closes the file itself (see sentAway)
+      } catch (ReflectiveOperationException ignored) {
+        // Kept in transit, as Robolectric does.
+      }
+      super.close();
     }
   }
 
@@ -104,10 +126,11 @@ final class RemoteFds {
       int lazy = lazyFileId.getInt(s);
       if (lazy != 0) f = transit().get(lazy);  // read from a Parcel and not opened yet: its file waits in transit
     }
-    if (f == null) return null;
+    if (f == null) return null;  // made from a bare FileDescriptor (fromFd, adoptFd): stays a plain number, as before
     File orig = (File) origFile.get(s);
-    String path = orig != null ? orig.getAbsolutePath() : opened.get(f);
-    if (path == null) path = pathOf(f.getFD());
+    Ref from = opened.get(f);
+    if (orig == null && from != null) return new Ref(from.path(), from.mode(), f.getFilePointer(), returned);
+    String path = orig != null ? orig.getAbsolutePath() : pathOf(f.getFD());
     String mode;
     if (orig != null) {
       int m = origMode.getInt(s);
@@ -129,12 +152,17 @@ final class RemoteFds {
   }
 
   /**
-   * After a marked item went to another app: a descriptor its writer closed as a return value (an AIDL method's
+   * After a marked item went to another app. An argument's descriptor is closed for real when its sender closes it
+   * (sentAway). A descriptor its writer closed as a return value (an AIDL method's
    * returned ParcelFileDescriptor) was waiting in transit for a reader here that will never come, so it is closed, as
    * a device's binder driver closes the sender's descriptor once the other process has its own.
    */
   static void sent(Ref ref, Object value) {
-    if (!ref.returned() || !(value instanceof Integer id)) return;
+    if (!(value instanceof Integer id)) return;
+    if (!ref.returned()) {
+      sentAway.add(id);
+      return;
+    }
     try {
       RandomAccessFile f = transit().remove(id);
       if (f != null) f.close();
@@ -151,7 +179,7 @@ final class RemoteFds {
       f.seek(position);
       reflect();
       int id = ((AtomicInteger) nextFileId.get(null)).incrementAndGet();
-      opened.put(f, path);
+      opened.put(f, new Ref(path, mode, 0, false));
       transit().put(id, f);
       return id;
     } catch (ReflectiveOperationException | IOException | RuntimeException e) {
