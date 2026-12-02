@@ -181,7 +181,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
                                                                             jint stride, jboolean bgra, jlong micros,
                                                                             jboolean key) {
   Encoder *e = (Encoder *)h;
-  if (!e->session) return NULL;  // neither encoder opened when the low-latency one failed
+  if (!e->session) return NULL;  // the ordinary session did not open after the low-latency one failed its first frame
   CVPixelBufferPoolRef pool = VTCompressionSessionGetPixelBufferPool(e->session);
   CVPixelBufferRef buf = NULL;
   if (!pool || CVPixelBufferPoolCreatePixelBuffer(NULL, pool, &buf) != kCVReturnSuccess) return NULL;
