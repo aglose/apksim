@@ -1,13 +1,58 @@
 # Several apps at once
 
-The plan for running several APKs together, as Android does: each app in a process of its own, a small system process
+Running several APKs together, as Android does: each app in a process of its own, a small system process
 that owns the screen, the home screen, recents and input, and a broker for the calls between apps (intents, results,
-bound services, broadcasts, providers). It keeps what makes apksim fast: a one-APK launch does not change, and each
+bound services, broadcasts, providers). Phases 1 and 2 are done (`apksim os`, below); the cross-app calls are still to come. It keeps what makes apksim fast: a one-APK launch does not change, and each
 app's process is a pre-booted JVM (a standby), so opening an app costs a warm launch, not a cold one.
 
 Why processes and not several apps in one JVM: apksim loads the Android framework once, from the app class loader, so
 the startup cache can hold it, and Robolectric keeps one Application and one main looper per JVM. Separate processes
 also keep a crash to one app and a macOS sandbox per app.
+
+## Using it
+
+```bash
+apksim os APP.apk OTHER.apk ...      # Mac only
+```
+
+One window opens on a home screen laid out like a Pixel's: the date at the top, the first four apps in the dock above
+a search pill, the rest in a grid. Click an icon to open the app: it starts in an apksim instance of its own, from the
+standby pool (the shell keeps one standby per app it was given, two at least and four at most, unless
+`APKSIM_STANDBYS` says otherwise),
+and its screen grows out of the icon. Each app keeps running when you leave it, as on a device.
+
+| On the device | In the window |
+|---|---|
+| Home | swipe up from the gesture bar at the bottom, or Device > Home (Shift-Cmd-H) |
+| Recents | swipe up from the gesture bar and hold, or Device > Recents (Shift-Cmd-R) |
+| Previous app | swipe sideways along the gesture bar |
+| Back | swipe in from the left or right edge, Esc, or Device > Back (Cmd-[) |
+| All apps | swipe up on the home screen, click the search pill, or Device > All Apps (Shift-Cmd-A); type to filter |
+| Close an app | swipe its card up in recents; "Clear all" closes every one |
+
+An app sent to the background gets what Android sends (onPause, onStop, `onTrimMemory(UI_HIDDEN)`: the instance's
+`home` command) and draws nothing until it comes back; switching to it is a `resume`, not a launch. Recents shows each
+app's last frame. The same APK given twice runs twice, each instance on its own data slot.
+
+The shell draws the status bar, the gesture handle (dark over an app that asks for light bars), home, the drawer and
+recents itself; the apps run headless and their screens reach the window as shared IOSurfaces (docs/shared-surfaces.md),
+shown as plain layers: no copy and no GPU work in the shell. Each app's icon and label are read from its running
+instance (`appicon`) and cached in `STATE/cache/shell` by the APK's path (read again when the APK is newer), so an
+app never opened yet shows its initial until then. An app that hides its system bars still has the shell's drawn over
+it: immersive mode is not followed yet.
+
+`--control PORT|auto` gives the shell a command port of its own (one-line answers, coordinates in device pixels):
+`state`, `open NAME|N`, `home`, `recents`, `drawer`, `back`, `close NAME`, `tap X Y`, `swipe X1 Y1 X2 Y2 [MS]
+[HOLD_MS]`, `type TEXT`, `key NAME`, `fps NAME` (frames from that app last second), `shown NAME` (frames of its
+current instance put in the window), `shot FILE.png`, `film DIR MS` (the window as shown, about every 8 ms, for MS ms,
+into DIR; DIR/done when it is finished), `quit`. As an instance's port does, it closes a connection whose first line
+is an HTTP request (`METHOD TARGET HTTP/N`) unanswered: a page in a browser can POST to a loopback port, and the lines
+of its body ran as commands (`shot` wrote a file from a `curl` POST). The port is off unless asked for and has no
+token option yet. The shell ends its apps when it quits or gets SIGTERM, SIGINT or SIGHUP, one that is still starting
+too (apps are spawned with every signal at its default: they inherited the shell's ignored SIGTERM, and the client of
+an app caught mid-start outlived the shell); a shell that crashes or is killed with SIGKILL leaves them running. Each app
+also keeps its own `--control` port (`state` lists it), so scripts/drive.py works on it as on any instance.
+`scripts/multiapp-check.sh` (Mac, by hand) checks the whole flow.
 
 ## Phases
 
@@ -17,10 +62,10 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    launches"): several apps opened together each launch warm, each in a JVM of its own, where before the second one
    in a row launched cold. `scripts/standby-pool-check.sh` (CI) holds it. The memory of several idle apps is below.
    The shared-surface frame hand-off the system process will composite was phase 1's other half (docs/shared-surfaces.md).
-2. **System shell.** `apksim --os A.apk B.apk ...`: the system process with the window, a compositor of the apps'
+2. **System shell (done).** `apksim os A.apk B.apk ...`: the system process with the window, a compositor of the apps'
    shared surfaces, a built-in home screen laid out like the Pixel launcher (dock, search pill, all-apps drawer,
-   gesture navigation, recents cards), Home and Back, input routing; apps run with `--window hosted`. No cross-app
-   calls yet. Check: two test APKs, switching between them, 120 fps on the Shader tab while the other app idles.
+   gesture navigation, recents cards), Home and Back, input routing; apps run headless and hand over their frames as
+   shared surfaces. No cross-app calls yet. Check: two test APKs, switching between them, 120 fps on the Shader tab while the other app idles.
 3. **Package registry and cross-app activities.** Installs go to the system process's registry, each app's
    PackageManager sees the others (filtered by `<queries>`), an intent for another app goes to the broker
    (`Host.updateActivityStack`), and results come back (`ActivityResults`). Check: a second fixture APK answers
