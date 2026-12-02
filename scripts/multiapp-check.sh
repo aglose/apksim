@@ -5,8 +5,9 @@
 # switching back is a `resume`, not a launch; the gesture bar's swipe up goes home, up and hold opens recents; the
 # apps' icons are cached for the next start; an app closed and opened again shows its new instance's frames; quitting
 # the shell ends every app, and so does SIGTERM while an app is still starting; an HTTP request to the control port
-# runs nothing. Mac only (shared IOSurfaces).
-# Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT]
+# runs nothing. With the peer fixture (testapks/composeapp: ./gradlew :peer:assembleDebug) as a third app, also the
+# test app's startActivityForResult answered by the peer across processes (phase 3). Mac only (shared IOSurfaces).
+# Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT] [PEER_APK]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APK="${1:-$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk}"
@@ -14,9 +15,11 @@ OUT="${2:-}"; [[ -n "$OUT" ]] || OUT="$(mktemp -d -t multiapp-check)"
 OUT="$(mkdir -p "$OUT" && cd "$OUT" && pwd)"
 [[ "$(uname)" == Darwin ]] || { echo "multiapp-check: Mac only" >&2; exit 2; }
 [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "multiapp-check: run scripts/build-native.sh" >&2; exit 2; }
+PEER="${3:-$ROOT/testapks/composeapp/peer/build/outputs/apk/debug/peer-debug.apk}"
+[[ -f "$PEER" ]] || PEER=""
 APP=app-debug
 LOG="$OUT/shell.log"
-"$ROOT/apksim" os --control auto "$APK" "$APK" > "$LOG" 2>&1 &
+"$ROOT/apksim" os --control auto "$APK" "$APK" ${PEER:+"$PEER"} > "$LOG" 2>&1 &
 SHELL_PID=$!
 PORT="" P1="" P2=""
 fail() {
@@ -136,6 +139,30 @@ P2="$(app "$APP-2" | cut -d: -f2)"
 shown() { (($(sh "shown $1") > 0)); }
 wait_for "the reopened app's frames in the window" 15 shown "$APP-2"
 ok "an app closed and opened again shows its new instance (port $P2)"
+
+# 6b. Across apps: the test app asks the peer (an implicit intent for its ANSWER activity); the peer opens over it
+# with the question, and its answer comes back to the test app, which returns to the front.
+if [[ -n "$PEER" ]]; then
+  sh "open $APP" >/dev/null
+  wait_for "the test app in front" 20 running "$APP"
+  P1="$(app "$APP" | cut -d: -f2)"
+  python3 "$ROOT/scripts/drive.py" "$P1" 'open apksim://crossapp' settle >/dev/null
+  python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "peer installed: yes" || fail "the test app does not see the peer"
+  python3 "$ROOT/scripts/drive.py" "$P1" 'tap-text Ask the peer' >/dev/null
+  front() { [[ "$(sh state)" == *"front=$1 "* ]]; }
+  wait_for "the peer in front" 20 front peer-debug
+  wait_for "the peer running" 120 running peer-debug
+  PP="$(app peer-debug | cut -d: -f2)"
+  asked() { python3 "$ROOT/scripts/drive.py" "$PP" nodes | grep -q "question: six times seven?"; }
+  wait_for "the question on the peer's screen" 20 asked
+  sh "shot $OUT/crossapp-asked.png" >/dev/null
+  python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Answer' >/dev/null
+  wait_for "the test app back in front" 20 front "$APP"
+  answered() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "answer: ok, 42 from dev.apksim.peer"; }
+  wait_for "the peer's answer in the test app" 20 answered
+  sh "shot $OUT/crossapp-answered.png" >/dev/null
+  ok "across apps: the peer answered the test app's request (port $PP)"
+fi
 
 # 7. Quitting the shell ends every app's instance.
 sh quit >/dev/null || true

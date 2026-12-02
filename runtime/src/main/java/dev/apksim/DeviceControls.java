@@ -647,6 +647,11 @@ final class DeviceControls {
         // devpush DEVICE_PATH BASE64: sent by serve/beam for a tab's upload (TabFiles); never a tab's own command.
         return a.length == 3 || a.length == 2 ? TabFiles.push(a[1], a.length == 3 ? a[2] : "") : "error: usage: devpush DEVICE_PATH BASE64";
       }
+      case "system" -> {
+        // system peer APK | deliver TOKEN INTENT | result ID CODE DATA: the system process running several apps
+        // (SystemLink, docs/multi-app.md).
+        return system(a);
+      }
       case "pick" -> {
         // pick FILE... | pick cancel: answers a document or photo picker the app opened.
         return results.pick(a);
@@ -1052,6 +1057,70 @@ final class DeviceControls {
     return out;
   }
 
+  private String system(String[] a) {
+    try {
+      return systemCommand(a);
+    } catch (Exception e) {
+      return "error: " + e;
+    }
+  }
+
+  private String systemCommand(String[] a) throws Exception {
+    String sub = a.length > 1 ? a[1] : "";
+    switch (sub) {
+      case "peer" -> {
+        if (a.length < 3) return "usage: system peer APK";
+        return SystemLink.addPeer(app, String.join(" ", java.util.Arrays.copyOfRange(a, 2, a.length)));
+      }
+      case "deliver" -> {
+        // An intent another app started for one of this app's activities: it starts here as a new task would,
+        // bringing the app forward, and a token marks it for the result.
+        if (a.length != 4) return "usage: system deliver TOKEN INTENT";
+        int token = Integer.parseInt(a[2]);
+        Intent intent;
+        String refused = null;
+        try {
+          intent = SystemLink.decode(a[3]);
+          // The sender's intent may carry a token of its own (one it was started with): only the system's counts here.
+          intent.removeExtra(SystemLink.TOKEN_EXTRA);  // (unparcels the extras: a class it lacks throws here)
+          if (token != 0) intent.putExtra(SystemLink.TOKEN_EXTRA, token);
+          android.content.ComponentName c = intent.getComponent();
+          // This app's own manifest decides, not the sender's check: an app can print any line on its output.
+          if (c == null || !app.getPackageName().equals(c.getPackageName())) refused = "not an intent for " + app.getPackageName();
+          else if (!app.getPackageManager().getActivityInfo(c, 0).exported) refused = c.getClassName() + " is not exported";
+        } catch (Exception e) {
+          intent = null;
+          refused = e.toString();
+        }
+        if (refused != null) {
+          if (token != 0) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+          return "error: " + refused;
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (hiddenBy != null) show();
+        ActivityController<? extends Activity> top = stack.peek();
+        if (top != null) top.get().startActivity(intent);
+        else app.startActivity(intent);
+        return "ok";
+      }
+      case "result" -> {
+        if (a.length != 5) return "usage: system result ID CODE DATA";
+        Intent data;
+        int code = Integer.parseInt(a[3]);
+        try {
+          data = SystemLink.decode(a[4]);
+        } catch (RuntimeException e) {  // unreadable data: the requester still hears, cancelled, rather than waiting for good
+          data = null;
+          code = Activity.RESULT_CANCELED;
+        }
+        return results.fromElsewhere(Integer.parseInt(a[2]), code, data);
+      }
+      default -> {
+        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA";
+      }
+    }
+  }
+
   private String open(String url) {
     Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url))
         .addCategory(Intent.CATEGORY_BROWSABLE)
@@ -1247,6 +1316,7 @@ final class DeviceControls {
   }
 
   private String rebuildFromSavedState() {
+    results.cancelForOthers();  // the activities other apps are waiting on are replaced: their requests are cancelled
     java.util.List<ActivityController<? extends Activity>> old = new java.util.ArrayList<>(stack);
     java.util.Collections.reverse(old);  // bottom first
     java.util.List<android.os.Bundle> states = new java.util.ArrayList<>();

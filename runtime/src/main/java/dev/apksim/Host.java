@@ -271,6 +271,8 @@ public class Host {
           String shown = cmd.args[0].equals("type") ? "type (" + (String.join(" ", cmd.args).length() - 5) + " characters)"
               : cmd.args[0].equals("type64") ? "type64 (" + (cmd.args.length > 1 ? cmd.args[1].length() : 0) + " Base64 characters)"
               : cmd.args[0].equals("devpush") && cmd.args.length > 1 ? "devpush " + cmd.args[1] + " (" + (cmd.args.length > 2 ? cmd.args[2].length() : 0) + " characters)"
+              : cmd.args[0].equals("system") && cmd.args.length > 3 && (cmd.args[1].equals("deliver") || cmd.args[1].equals("result"))
+                  ? String.join(" ", java.util.Arrays.copyOf(cmd.args, cmd.args.length - 1)) + " (" + cmd.args[cmd.args.length - 1].length() + " characters)"  // an intent's extras
               : String.join(" ", cmd.args);
           if (!(cmd.args[0].equals("touch") && cmd.args.length > 1 && cmd.args[1].equals("move")) && !cmd.args[0].equals("redraw") && !cmd.args[0].equals("vsync")) System.err.printf("[apksim] control %tT %s%n", System.currentTimeMillis(), shown);
           if (cmd.args[0].equals("settle")) {
@@ -1550,9 +1552,14 @@ public class Host {
       Activity requester = stack.isEmpty() ? null : stack.peek().get();
       boolean forResult = results.claim(requester, next);
       ComponentName c = next.getComponent();
+      // Delivered by the system for another app (SystemLink): the token its result goes back under.
+      int token = next.getIntExtra(SystemLink.TOKEN_EXTRA, 0);
+      if (token != 0) next.removeExtra(SystemLink.TOKEN_EXTRA);
       if (c == null) {
         android.content.pm.ResolveInfo r = app.getPackageManager().resolveActivity(next, 0);
-        if (r == null || r.activityInfo == null) {
+        if (r != null && r.activityInfo != null) c = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
+        else c = SystemLink.resolve(next);  // another app's, which this app's PackageManager may not show
+        if (c == null) {
           if (forResult) {
             results.outside(requester, next);  // a picker, or cancelled
           } else if (!"android.content.pm.action.REQUEST_PERMISSIONS".equals(next.getAction()) && !DeviceControls.openOnHost(next)) {
@@ -1561,19 +1568,23 @@ public class Host {
           }
           continue;
         }
-        c = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
       }
       if (!c.getPackageName().equals(System.getProperty("apksim.package"))) {
-        if (forResult) {
+        if (SystemLink.startable(c)) {
+          // Another app the system runs: it opens there, and a result comes back with `system result`.
+          SystemLink.start(forResult ? results.elsewhere(requester, next) : 0, next, c);
+        } else if (forResult) {
           results.outside(requester, next);
         } else if (!DeviceControls.openOnHost(next)) {
           System.err.println("[apksim] intent leaves the app, ignored: " + next);
         }
         continue;
       }
-      if (!forResult && deliverToRunning(c.getClassName(), next)) continue;
+      // (One started for another app's result is a new activity: an onNewIntent would lose its token.)
+      if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       start(c.getClassName(), next);
       if (forResult) results.started(stack.peek(), requester, next);
+      if (token != 0) results.startedFor(stack.peek().get(), token);
     }
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
       ActivityController<? extends Activity> done = stack.pop();

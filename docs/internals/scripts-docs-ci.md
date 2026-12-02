@@ -78,7 +78,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `serve-check.py` (a running `apksim serve` driven as a browser tab, see
   "apksim serve"), `restart-check.py APK` (an app restarting its own process is launched again, docs/restart.md: a plain
   launch cold and warm, a serve session and, on a Mac, a beam session with an agent and state folder of its own;
-  `--serve-url URL` checks a running server's session only, which ci-smoke's serve leg runs), `slot-check.sh` (a data slot's /sdcard and Settings across launches, `SlotDevice`), `standby-pool-check.sh` (`APKSIM_STANDBYS`: launches started together after a pool filled are all warm; ci-smoke's device leg, in a container with `--init`), `relaunch.sh`,
+  `--serve-url URL` checks a running server's session only, which ci-smoke's serve leg runs), `slot-check.sh` (a data slot's /sdcard and Settings across launches, `SlotDevice`), `standby-pool-check.sh` (`APKSIM_STANDBYS`: launches started together after a pool filled are all warm; ci-smoke's device leg, in a container with `--init`), `crossapp-check.py` (cross-app activities with the script as the system process, over `SystemLink`'s protocol: package visibility by `<queries>`, the test app's startActivityForResult answered and declined by the peer fixture, an activity that is not exported refused; ci-smoke's device leg, when the peer APK was built), `relaunch.sh`,
   `both.py`/`vshift.py` (emulator comparison),
   `prof.py` (summarise macOS `sample` output), `so-imports.py` (native import audit), `prepare-runtime.sh`,
   `gen-gles-shadows.py` (writes `gl/ShadowSimGLES20/30`), `jdi/Trace.java` and `jdi/Ret.java` (breakpoints and return
