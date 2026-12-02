@@ -1081,7 +1081,9 @@ final class DeviceControls {
         String refused = null;
         try {
           intent = SystemLink.decode(a[3]);
-          if (token != 0) intent.putExtra(SystemLink.TOKEN_EXTRA, token);  // (unparcels the extras: a class it lacks throws here)
+          // The sender's intent may carry a token of its own (one it was started with): only the system's counts here.
+          intent.removeExtra(SystemLink.TOKEN_EXTRA);  // (unparcels the extras: a class it lacks throws here)
+          if (token != 0) intent.putExtra(SystemLink.TOKEN_EXTRA, token);
           android.content.ComponentName c = intent.getComponent();
           // This app's own manifest decides, not the sender's check: an app can print any line on its output.
           if (c == null || !app.getPackageName().equals(c.getPackageName())) refused = "not an intent for " + app.getPackageName();
@@ -1103,7 +1105,15 @@ final class DeviceControls {
       }
       case "result" -> {
         if (a.length != 5) return "usage: system result ID CODE DATA";
-        return results.fromElsewhere(Integer.parseInt(a[2]), Integer.parseInt(a[3]), SystemLink.decode(a[4]));
+        Intent data;
+        int code = Integer.parseInt(a[3]);
+        try {
+          data = SystemLink.decode(a[4]);
+        } catch (RuntimeException e) {  // unreadable data: the requester still hears, cancelled, rather than waiting for good
+          data = null;
+          code = Activity.RESULT_CANCELED;
+        }
+        return results.fromElsewhere(Integer.parseInt(a[2]), code, data);
       }
       default -> {
         return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA";

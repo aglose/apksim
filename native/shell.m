@@ -117,6 +117,9 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 // and intents for this app waiting for its instance to be up.
 @property(weak) ShellApp *caller;
 @property(strong) NSMutableArray<NSString *> *waiting;
+// When `resume` was last sent (CACurrentMediaTime): a bars poll on a connection of its own can be answered before the
+// instance has run it, and its "hidden=home" then means the app is still coming back, not that it left.
+@property double resumedAt;
 @end
 
 @interface ShellApp () {
@@ -477,6 +480,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 
 - (void)send:(ShellApp *)a command:(NSString *)cmd {
   if (a.ctlFd < 0 || a.state != AppRunning) return;
+  if ([cmd isEqualToString:@"resume"]) a.resumedAt = CACurrentMediaTime();
   NSString *line = [cmd stringByAppendingString:@"\n"];
   const char *b = line.UTF8String;
   size_t n = strlen(b), done = 0;
@@ -1398,7 +1402,9 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
         a.darkStatus = [r containsString:@"darkStatus=1"];
         a.darkNav = [r containsString:@"darkNav=1"];
       }
-      if ([r containsString:@"hidden=home"] && self.front == a && self.mode == ModeApp && !a.background) {
+      // An answer within a second of a `resume` may have been read before it (another connection): later polls tell.
+      if ([r containsString:@"hidden=home"] && self.front == a && self.mode == ModeApp && !a.background &&
+          CACurrentMediaTime() - a.resumedAt > 1.0) {
         a.background = YES;  // it went itself: no `home` to send
         ShellApp *caller = a.caller;
         a.caller = nil;
