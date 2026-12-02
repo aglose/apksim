@@ -1103,6 +1103,24 @@ final class DeviceControls {
         else app.startActivity(intent);
         return "ok";
       }
+      case "bind" -> {
+        // Another app binds one of this app's exported services (RemoteServices).
+        if (a.length != 4) return "usage: system bind TOKEN INTENT";
+        return RemoteServices.serve(app, Integer.parseInt(a[2]), SystemLink.decode(a[3]));
+      }
+      case "unbind" -> {
+        if (a.length != 3) return "usage: system unbind TOKEN";
+        return RemoteServices.unserve(Integer.parseInt(a[2]));
+      }
+      case "bound" -> {
+        // This app's bind to another app's service: its binder, at that app's binder endpoint.
+        if (a.length != 5) return "usage: system bound ID PORT HANDLE";
+        return RemoteServices.bound(Integer.parseInt(a[2]), Integer.parseInt(a[3]), Integer.parseInt(a[4]));
+      }
+      case "unbound" -> {
+        if (a.length != 3) return "usage: system unbound ID";
+        return RemoteServices.ended(Integer.parseInt(a[2]));
+      }
       case "result" -> {
         if (a.length != 5) return "usage: system result ID CODE DATA";
         Intent data;
@@ -1116,7 +1134,7 @@ final class DeviceControls {
         return results.fromElsewhere(Integer.parseInt(a[2]), code, data);
       }
       default -> {
-        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA";
+        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID PORT HANDLE | unbound ID";
       }
     }
   }

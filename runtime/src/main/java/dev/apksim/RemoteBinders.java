@@ -1,0 +1,595 @@
+package dev.apksim;
+
+import android.os.IBinder;
+import android.os.IInterface;
+import android.os.Parcel;
+import android.os.RemoteException;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.FileDescriptor;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
+import java.lang.reflect.Array;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Binder calls between instances (docs/multi-app.md phase 4): what the kernel's binder driver does between two
+ * processes on a device, over a loopback TCP connection between two apksim instances.
+ *
+ * <p>Each instance that hands a binder to another app exports it from its endpoint (a server socket, started on first
+ * use) under a handle; the other instance holds a {@link Proxy} for it, whose transact sends the call's Parcel and
+ * waits for the reply's, as a BinderProxy does. Calls arrive on a pool of apksim-binder threads, as on a device's
+ * binder threads, never on the main thread; one-way calls (FLAG_ONEWAY) do not wait, and run one at a time in order
+ * for each connection. A binder inside a Parcel (a callback, writeStrongBinder) travels as a reference to the endpoint
+ * that owns it: the side that receives it gets a proxy, or its own object back when the reference is its own, so
+ * identity holds as it does with binder handles. When a connection ends, every proxy to that endpoint is dead:
+ * transact throws DeadObjectException and death recipients (linkToDeath) are told.
+ *
+ * <p>Robolectric's Parcel is a list of typed Java values, not bytes, and Parcel.marshall refuses binders; this walks
+ * that list (ShadowParcel's ByteBuffer, by reflection) and writes each value with a tag. File descriptors are not
+ * carried yet: a Parcel with one fails the call (IllegalArgumentException), not silently.
+ */
+final class RemoteBinders {
+  private static final int TX = 1, REPLY = 2;
+  private static final int OK = 0, FAILED = 1, NO_HANDLE = 2, EXCEPTION = 3;
+
+  private static ServerSocket server;
+  private static final Map<Integer, IBinder> exported = new ConcurrentHashMap<>();
+  private static final Map<IBinder, Integer> handles = new IdentityHashMap<>();
+  private static final AtomicInteger nextHandle = new AtomicInteger(1);
+  /** Connections by the endpoint port they reach (made here to call out). */
+  private static final Map<Integer, Conn> out = new ConcurrentHashMap<>();
+  /** Proxies by endpoint and handle: the same remote binder is the same proxy, as with BinderProxy. */
+  private static final Map<Long, Proxy> proxies = new HashMap<>();
+  private static final ExecutorService pool = Executors.newCachedThreadPool(r -> {
+    Thread t = new Thread(r, "apksim-binder");
+    t.setDaemon(true);
+    return t;
+  });
+
+  private RemoteBinders() {}
+
+  /** This instance's endpoint port, starting it if needed. */
+  static synchronized int port() throws IOException {
+    if (server == null) {
+      server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+      ServerSocket s = server;
+      Thread t = new Thread(() -> {
+        while (true) {
+          try {
+            Socket c = s.accept();
+            new Conn(c, -1).start();
+          } catch (IOException e) {
+            return;
+          }
+        }
+      }, "apksim-binder-accept");
+      t.setDaemon(true);
+      t.start();
+    }
+    return server.getLocalPort();
+  }
+
+  /** The handle another instance reaches a local binder by. */
+  static int export(IBinder b) throws IOException {
+    port();
+    synchronized (handles) {
+      Integer h = handles.get(b);
+      if (h != null) return h;
+      int n = nextHandle.getAndIncrement();
+      handles.put(b, n);
+      exported.put(n, b);
+      return n;
+    }
+  }
+
+  /** The binder another instance exported as HANDLE from its endpoint at PORT. */
+  static IBinder get(int port, int handle) throws IOException {
+    if (port == port()) {
+      IBinder b = exported.get(handle);
+      if (b != null) return b;
+    }
+    synchronized (proxies) {
+      return proxies.computeIfAbsent(((long) port << 32) | (handle & 0xffffffffL), k -> new Proxy(port, handle));
+    }
+  }
+
+  private static Conn connect(int port) throws IOException {
+    Conn c = out.get(port);
+    if (c != null && !c.closed) return c;
+    synchronized (out) {
+      c = out.get(port);
+      if (c != null && !c.closed) return c;
+      Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
+      c = new Conn(s, port);
+      out.put(port, c);
+      c.start();
+      return c;
+    }
+  }
+
+  // ---------------------------------------------------------------- a connection
+
+  /** One connection: calls and replies in both directions, framed; one reader thread. */
+  private static final class Conn {
+    final Socket socket;
+    final int port;  // the endpoint it reaches, or -1 for one accepted here
+    final DataOutputStream os;
+    final DataInputStream is;
+    final Map<Integer, CompletableFuture<Object[]>> waiting = new ConcurrentHashMap<>();
+    final AtomicInteger nextTx = new AtomicInteger(1);
+    /** One-way calls run one at a time, in the order they came, as a device runs them per binder node. */
+    final ExecutorService oneway = Executors.newSingleThreadExecutor(r -> {
+      Thread t = new Thread(r, "apksim-binder-oneway");
+      t.setDaemon(true);
+      return t;
+    });
+    volatile boolean closed;
+
+    Conn(Socket s, int port) throws IOException {
+      this.socket = s;
+      this.port = port;
+      s.setTcpNoDelay(true);
+      os = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
+      is = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
+    }
+
+    void start() {
+      Thread t = new Thread(this::read, "apksim-binder-reader");
+      t.setDaemon(true);
+      t.start();
+    }
+
+    void send(int type, int tx, int a, int b, int c, byte[] payload) throws IOException {
+      synchronized (os) {
+        os.writeByte(type);
+        os.writeInt(tx);
+        os.writeInt(a);
+        os.writeInt(b);
+        os.writeInt(c);
+        os.writeInt(payload.length);
+        os.write(payload);
+        os.flush();
+      }
+    }
+
+    private void read() {
+      try {
+        while (true) {
+          int type = is.readByte();
+          int tx = is.readInt(), a = is.readInt(), b = is.readInt(), c = is.readInt();
+          byte[] payload = new byte[is.readInt()];
+          is.readFully(payload);
+          if (type == REPLY) {
+            CompletableFuture<Object[]> f = waiting.remove(tx);
+            if (f != null) f.complete(new Object[] {a, payload});
+          } else {
+            int handle = a, code = b, flags = c;
+            Runnable call = () -> serve(tx, handle, code, flags, payload);
+            if ((flags & IBinder.FLAG_ONEWAY) != 0) oneway.execute(call);
+            else pool.execute(call);
+          }
+        }
+      } catch (IOException e) {
+        close();
+      }
+    }
+
+    private void serve(int tx, int handle, int code, int flags, byte[] payload) {
+      boolean oneWay = (flags & IBinder.FLAG_ONEWAY) != 0;
+      IBinder b = exported.get(handle);
+      int status;
+      byte[] answer = new byte[0];
+      if (b == null) {
+        status = NO_HANDLE;
+      } else {
+        Parcel data = Parcel.obtain(), reply = oneWay ? null : Parcel.obtain();
+        try {
+          decode(payload, data);
+          status = b.transact(code, data, reply, flags) ? OK : FAILED;
+          if (reply != null) answer = encode(reply);
+        } catch (Throwable e) {
+          // What escapes onTransact on a device is logged and the caller sees a failed call, not this exception.
+          System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
+          status = EXCEPTION;
+        } finally {
+          data.recycle();
+          if (reply != null) reply.recycle();
+        }
+      }
+      if (oneWay) return;
+      try {
+        send(REPLY, tx, status, 0, 0, answer);
+      } catch (IOException e) {
+        close();
+      }
+    }
+
+    /** A call out: its reply, or a dead connection. */
+    boolean call(int handle, int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      byte[] payload = encode(data);
+      boolean oneWay = (flags & IBinder.FLAG_ONEWAY) != 0;
+      int tx = nextTx.getAndIncrement();
+      CompletableFuture<Object[]> f = oneWay ? null : new CompletableFuture<>();
+      if (f != null) waiting.put(tx, f);
+      try {
+        if (closed) throw new IOException("closed");
+        send(TX, tx, handle, code, flags, payload);
+      } catch (IOException e) {
+        waiting.remove(tx);
+        close();
+        throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
+      }
+      if (f == null) return true;
+      Object[] r;
+      try {
+        r = f.get();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new android.os.DeadObjectException("interrupted waiting for a binder reply");
+      } catch (ExecutionException e) {
+        throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
+      }
+      int status = (Integer) r[0];
+      if (status == NO_HANDLE) throw new android.os.DeadObjectException("binder handle " + handle + " is gone");
+      if (reply != null && ((byte[]) r[1]).length > 0) decode((byte[]) r[1], reply);
+      return status == OK;
+    }
+
+    void close() {
+      if (closed) return;
+      closed = true;
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // Already closed.
+      }
+      oneway.shutdown();
+      for (CompletableFuture<Object[]> f : waiting.values()) f.completeExceptionally(new EOFException());
+      waiting.clear();
+      if (port >= 0) {
+        out.remove(port, this);
+        died(port);
+      }
+    }
+  }
+
+  /** Every proxy to the endpoint at PORT is dead: their death recipients are told, on a binder thread. */
+  private static void died(int port) {
+    List<Proxy> dead = new ArrayList<>();
+    synchronized (proxies) {
+      for (Proxy p : proxies.values()) if (p.port == port) dead.add(p);
+      proxies.values().removeAll(dead);
+    }
+    for (Proxy p : dead) p.die();
+  }
+
+  // ---------------------------------------------------------------- a proxy
+
+  /** A binder in another instance (BinderProxy). */
+  static final class Proxy implements IBinder {
+    final int port, handle;
+    private final List<DeathRecipient> recipients = new ArrayList<>();
+    private volatile boolean dead;
+
+    Proxy(int port, int handle) {
+      this.port = port;
+      this.handle = handle;
+    }
+
+    @Override
+    public boolean transact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      if (dead) throw new android.os.DeadObjectException();
+      try {
+        return connect(port).call(handle, code, data, reply, flags);
+      } catch (IOException e) {
+        die();
+        throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
+      }
+    }
+
+    @Override
+    public String getInterfaceDescriptor() throws RemoteException {
+      Parcel data = Parcel.obtain(), reply = Parcel.obtain();
+      try {
+        transact(INTERFACE_TRANSACTION, data, reply, 0);
+        return reply.readString();
+      } finally {
+        data.recycle();
+        reply.recycle();
+      }
+    }
+
+    @Override
+    public boolean pingBinder() {
+      if (dead) return false;
+      try {
+        connect(port);
+        return true;
+      } catch (IOException e) {
+        return false;
+      }
+    }
+
+    @Override
+    public boolean isBinderAlive() {
+      return !dead;
+    }
+
+    @Override
+    public IInterface queryLocalInterface(String descriptor) {
+      return null;  // never local: AIDL's asInterface then makes its Proxy over this
+    }
+
+    @Override
+    public void dump(FileDescriptor fd, String[] args) {}
+
+    @Override
+    public void dumpAsync(FileDescriptor fd, String[] args) {}
+
+    @Override
+    public void shellCommand(FileDescriptor in, FileDescriptor out, FileDescriptor err, String[] args,
+        android.os.ShellCallback callback, android.os.ResultReceiver result) {}
+
+    @Override
+    public void linkToDeath(DeathRecipient recipient, int flags) throws RemoteException {
+      if (dead) throw new android.os.DeadObjectException();
+      try {
+        connect(port);  // a connection to watch
+      } catch (IOException e) {
+        throw new android.os.DeadObjectException();
+      }
+      synchronized (recipients) {
+        recipients.add(recipient);
+      }
+    }
+
+    @Override
+    public boolean unlinkToDeath(DeathRecipient recipient, int flags) {
+      synchronized (recipients) {
+        return recipients.remove(recipient);
+      }
+    }
+
+    void die() {
+      if (dead) return;
+      dead = true;
+      List<DeathRecipient> told;
+      synchronized (recipients) {
+        told = new ArrayList<>(recipients);
+        recipients.clear();
+      }
+      for (DeathRecipient r : told) {
+        pool.execute(() -> {
+          try {
+            r.binderDied(this);
+          } catch (Throwable e) {
+            System.err.println("[apksim] binderDied threw: " + e);
+          }
+        });
+      }
+    }
+
+    @Override
+    public String toString() {
+      return "BinderProxy{apksim port " + port + " handle " + handle + "}";
+    }
+  }
+
+  // ---------------------------------------------------------------- Parcels
+
+  private static final byte T_NULL = 0, T_INT = 1, T_LONG = 2, T_FLOAT = 3, T_DOUBLE = 4, T_STRING = 5, T_BYTES = 6,
+      T_BINDER = 7, T_GAP = 8, T_OBJECT = 9, T_BOOL = 10, T_BYTE = 11, T_SHORT = 12, T_CHAR = 13;
+
+  private static Field nativePtr, registry, data, dataSize, itemSize, itemValue;
+  private static Method getNativeObject, writeItem;
+  private static Constructor<?> newItem;
+
+  private static synchronized void reflect() throws ReflectiveOperationException {
+    if (writeItem != null) return;
+    nativePtr = Parcel.class.getDeclaredField("mNativePtr");
+    nativePtr.setAccessible(true);
+    Class<?> shadow = Class.forName("org.robolectric.shadows.ShadowParcel", true, Parcel.class.getClassLoader());
+    registry = shadow.getDeclaredField("NATIVE_BYTE_BUFFER_REGISTRY");
+    registry.setAccessible(true);
+    Class<?> buffer = Class.forName("org.robolectric.shadows.ShadowParcel$ByteBuffer", true, shadow.getClassLoader());
+    Class<?> item = Class.forName("org.robolectric.shadows.ShadowParcel$ByteBuffer$FakeEncodedItem", true, shadow.getClassLoader());
+    data = buffer.getDeclaredField("data");
+    data.setAccessible(true);
+    dataSize = buffer.getDeclaredField("dataSize");
+    dataSize.setAccessible(true);
+    itemSize = item.getDeclaredField("sizeBytes");
+    itemSize.setAccessible(true);
+    itemValue = item.getDeclaredField("value");
+    itemValue.setAccessible(true);
+    newItem = item.getDeclaredConstructor(int.class, Object.class);
+    newItem.setAccessible(true);
+    writeItem = buffer.getDeclaredMethod("writeItem", item);
+    writeItem.setAccessible(true);
+    Object reg = registry.get(null);
+    getNativeObject = reg.getClass().getMethod("getNativeObject", long.class);
+  }
+
+  private static Object buffer(Parcel p) throws ReflectiveOperationException {
+    reflect();
+    return getNativeObject.invoke(registry.get(null), nativePtr.getLong(p));
+  }
+
+  /** A Parcel's whole contents as bytes, binders as references to their endpoints. */
+  static byte[] encode(Parcel p) {
+    try {
+      Object buf = buffer(p);
+      Object items = data.get(buf);
+      int size = dataSize.getInt(buf);
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      DataOutputStream o = new DataOutputStream(bytes);
+      int pos = 0;
+      while (pos < size) {
+        Object it = Array.get(items, pos);
+        if (it == null) {
+          int n = 0;
+          while (pos + n < size && Array.get(items, pos + n) == null) n++;
+          o.writeByte(T_GAP);  // never written (setDataSize past the end): zeros, as ShadowParcel reads them
+          o.writeInt(n);
+          pos += n;
+          continue;
+        }
+        int n = itemSize.getInt(it);
+        o.writeByte(T_OBJECT + 100);  // an item: its size, then its value
+        o.writeInt(n);
+        write(o, itemValue.get(it));
+        pos += Math.max(n, 1);
+      }
+      o.flush();
+      return bytes.toByteArray();
+    } catch (IOException | ReflectiveOperationException e) {
+      throw new IllegalStateException("cannot send this Parcel to another app: " + e, e);
+    }
+  }
+
+  private static void write(DataOutputStream o, Object v) throws IOException {
+    if (v == null) o.writeByte(T_NULL);
+    else if (v instanceof Integer i) {
+      o.writeByte(T_INT);
+      o.writeInt(i);
+    } else if (v instanceof Long l) {
+      o.writeByte(T_LONG);
+      o.writeLong(l);
+    } else if (v instanceof Float f) {
+      o.writeByte(T_FLOAT);
+      o.writeFloat(f);
+    } else if (v instanceof Double d) {
+      o.writeByte(T_DOUBLE);
+      o.writeDouble(d);
+    } else if (v instanceof Boolean z) {
+      o.writeByte(T_BOOL);
+      o.writeBoolean(z);
+    } else if (v instanceof Byte b) {
+      o.writeByte(T_BYTE);
+      o.writeByte(b);
+    } else if (v instanceof Short s) {
+      o.writeByte(T_SHORT);
+      o.writeShort(s);
+    } else if (v instanceof Character c) {
+      o.writeByte(T_CHAR);
+      o.writeChar(c);
+    } else if (v instanceof String s) {
+      o.writeByte(T_STRING);
+      byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      o.writeInt(b.length);
+      o.write(b);
+    } else if (v instanceof byte[] b) {
+      o.writeByte(T_BYTES);
+      o.writeInt(b.length);
+      o.write(b);
+    } else if (v instanceof IBinder b) {
+      o.writeByte(T_BINDER);
+      if (b instanceof Proxy p) {
+        o.writeInt(p.port);
+        o.writeInt(p.handle);
+      } else {
+        o.writeInt(port());
+        o.writeInt(export(b));
+      }
+    } else if (v instanceof FileDescriptor) {
+      throw new IllegalArgumentException("a file descriptor cannot go to another app yet (docs/multi-app.md)");
+    } else if (v instanceof Serializable) {
+      o.writeByte(T_OBJECT);
+      ByteArrayOutputStream b = new ByteArrayOutputStream();
+      try (ObjectOutputStream oos = new ObjectOutputStream(b)) {
+        oos.writeObject(v);
+      }
+      o.writeInt(b.size());
+      b.writeTo(o);
+    } else {
+      throw new IllegalArgumentException("a " + v.getClass().getName() + " in a Parcel cannot go to another app");
+    }
+  }
+
+  /** Fills an empty Parcel from bytes {@link #encode} wrote, its position at the start. */
+  static void decode(byte[] bytes, Parcel p) {
+    try {
+      Object buf = buffer(p);
+      DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
+      while (in.available() > 0) {
+        byte kind = in.readByte();
+        int n = in.readInt();
+        Object v = kind == T_GAP ? new byte[n] : read(in);
+        writeItem.invoke(buf, newItem.newInstance(n, v));
+      }
+      p.setDataPosition(0);
+    } catch (IOException | ReflectiveOperationException e) {
+      throw new IllegalStateException("cannot read a Parcel from another app: " + e, e);
+    }
+  }
+
+  private static Object read(DataInputStream in) throws IOException {
+    byte t = in.readByte();
+    switch (t) {
+      case T_NULL:
+        return null;
+      case T_INT:
+        return in.readInt();
+      case T_LONG:
+        return in.readLong();
+      case T_FLOAT:
+        return in.readFloat();
+      case T_DOUBLE:
+        return in.readDouble();
+      case T_BOOL:
+        return in.readBoolean();
+      case T_BYTE:
+        return in.readByte();
+      case T_SHORT:
+        return in.readShort();
+      case T_CHAR:
+        return in.readChar();
+      case T_STRING: {
+        byte[] b = new byte[in.readInt()];
+        in.readFully(b);
+        return new String(b, java.nio.charset.StandardCharsets.UTF_8);
+      }
+      case T_BYTES: {
+        byte[] b = new byte[in.readInt()];
+        in.readFully(b);
+        return b;
+      }
+      case T_BINDER:
+        return get(in.readInt(), in.readInt());
+      case T_OBJECT: {
+        byte[] b = new byte[in.readInt()];
+        in.readFully(b);
+        try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(b))) {
+          return ois.readObject();
+        } catch (ClassNotFoundException e) {
+          throw new IOException(e);
+        }
+      }
+      default:
+        throw new IOException("unknown Parcel value tag " + t);
+    }
+  }
+}

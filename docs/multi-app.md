@@ -73,6 +73,33 @@ result TOKEN CODE DATA`, then `system result ID CODE DATA`). `dev.apksim.SystemL
 Parcelable of the caller's own is not one). Not done yet: `getCallingPackage()` in the other app, task flags
 (`NEW_TASK`, `CLEAR_TOP`) across apps, and a for-result activity the other app hands on with `FORWARD_RESULT`.
 
+### Services across apps
+
+`bindService` with an intent for another app's exported service (explicit, or by its filters with the package set, as
+Android 5 and later require) binds it in that app, which the shell starts in the background if it is not running (it
+stays off recents and its window stays hidden). The connection gets `onServiceConnected` with a binder that calls into
+the other app: AIDL works unchanged, return values, strings and the other Parcel types, one-way calls, and binders in
+either direction, so a callback the caller hands over is called back from the other app, and a binder handed back to
+the app that owns it comes back as the same object. Calls arrive on binder threads in the receiving app, never on its
+main thread; one-way calls to one app run one at a time in order. When the service's app ends, the connection gets
+`onServiceDisconnected` then `onBindingDied`, and `linkToDeath` recipients are told; a call on a dead binder throws
+DeadObjectException. A service that is not exported is refused with SecurityException, as on a device, and never
+reaches the system.
+
+How it works: the bind goes through the shell (`[apksim] system: bind ID INTENT APK`; `system bind TOKEN INTENT` to
+the service's app, which binds its own service as any bind and answers `[apksim] system: bound TOKEN PORT HANDLE`;
+`system bound ID PORT HANDLE` to the client; `unbind` and `unbound` the same way), and the calls do not: each app that
+hands a binder out serves it from a loopback socket of its own (`RemoteBinders`), and the other app holds a proxy that
+sends each transaction's Parcel there and waits for the reply, as a BinderProxy does through the kernel. Robolectric's
+Parcel holds typed Java values, not bytes, so a Parcel is carried value by value, each binder in it as its app's
+endpoint and handle. `RemoteServices` is the binding's side. Measured in CI: 10,000 calls of a two-int AIDL method
+take tens of microseconds each (`scripts/crossapp-check.py` prints the mean; a device's binder takes a few).
+
+Not done yet: file descriptors in a Parcel (a call that carries one fails with IllegalArgumentException rather than
+losing it), `Binder.getCallingUid()` and `getCallingPid()` for the other app, broadcasts and content providers across
+apps, and a service's binders released when no other app holds them (an app keeps each binder it handed out until it
+ends).
+
 ## Phases
 
 Each phase is a set of pull requests that ships on its own and ends with a check CI can run.
@@ -90,9 +117,10 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    come back (`ActivityResults`). Check: the peer fixture answers `startActivityForResult` from the test app
    (`scripts/crossapp-check.py` in CI, `scripts/multiapp-check.sh` with the shell on a Mac). `adb install` into the
    system's registry is not done: each instance still takes only instrumentation APKs (`Packages`).
-4. **Binder transport.** Cross-app `bindService` through generic binder proxies over a socket pair between the two
-   processes, binder threads, `linkToDeath`, broadcasts, content providers and URI grants. Check: an AIDL service with
-   a callback, a oneway call and a file descriptor; a 10,000-call latency number.
+4. **Binder transport (in progress).** Cross-app `bindService` through generic binder proxies over loopback sockets
+   between the processes, binder threads, `linkToDeath` (done: "Services across apps" above; `scripts/crossapp-check.py`
+   binds the peer fixture's AIDL service, calls it with a callback and a one-way call, times 10,000 calls and ends the
+   peer). Still to come: file descriptors, broadcasts, content providers and URI grants.
 5. **Windows and the rest.** Split screen, picture-in-picture, overlays, the notification shade, low-memory kills, and
    a bridge for stand-in packages that are not APKs.
 
