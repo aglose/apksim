@@ -12,7 +12,7 @@ Checked:
 - Decline comes back as cancelled;
 - an explicit intent for the peer's activity that is not exported is refused in the test app (cancelled), and never
   reaches the system;
-- services across apps (phase 4): the test app binds the peer's exported PeerService (`bind` to the system, `system
+- services across apps (phase 4), each app's binder endpoint closing a connection that does not open with its key; the test app binds the peer's exported PeerService (`bind` to the system, `system
   bind` to the peer, `bound` back, `system bound` to the test app) and calls it through AIDL: a return value, strings,
   a one-way call whose callback (the test app's own binder) the peer calls back on a binder thread, the callback
   handed back as the same object, and 10,000 calls (the mean is printed, and must stay under 1 ms); a service that is
@@ -211,14 +211,26 @@ def main():
             r = app.ctl(f"system bound {ev[1]} {back[2]} {back[3]}")
             if r != "ok":
                 raise RuntimeError(f"system bound: {r}")
-            return ev[1], token
+            return ev[1], token, back[2]
 
         app.ctl("open apksim://crossapp")
         app.ctl("settle")
-        _, first = bind()
+        _, first, endpoint = bind()
         if not app.shows("service: connected to .PeerService"):
             raise RuntimeError("the test app's connection was not told its service connected")
         ok("bindService across apps")
+
+        # The peer's binder endpoint takes only connections that open with its key: a browser's request is closed.
+        with socket.create_connection(("127.0.0.1", int(endpoint.split(":")[0])), timeout=10) as s:
+            s.sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            try:
+                closed = s.recv(1) == b""
+            except (ConnectionResetError, socket.timeout):
+                closed = True
+        if closed:
+            ok("a binder endpoint closes a connection without its key")
+        else:
+            fail("the binder endpoint answered a connection without its key")
 
         app.ctl("tap-text Call the service")
         if app.shows("calls: add 13=true, hello test app from dev.apksim.peer, echo same=true", 60):

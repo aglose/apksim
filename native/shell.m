@@ -304,6 +304,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   int gen = ++a->gen;
   a->pinned = a->released = 0;
   os_unfair_lock_unlock(&a->pinLock);
+  if (a.port && a.port != port) [self dropBindsOf:a];  // restarted: the old process's bindings went with it
   a.port = port;
   a.state = AppRunning;
   // Input goes down one connection kept open; its answers are read and dropped on a thread of its own.
@@ -452,13 +453,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     else if (r[2] == a) [self answer:t.intValue code:0 data:@"-"];  // waiting, or delivered and not answered
   }
   [a.waiting removeAllObjects];
-  // Its bindings: the services it bound are unbound in their apps; its own services' clients are told they went.
-  for (NSNumber *t in self.binds.allKeys) {
-    NSArray *b = self.binds[t];
-    if (b[0] == a) [self send:b[2] command:[NSString stringWithFormat:@"system unbind %@", t]];
-    else if (b[2] == a) [self send:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]]];
-    if (b[0] == a || b[2] == a) [self.binds removeObjectForKey:t];
-  }
+  [self dropBindsOf:a];
   for (ShellApp *o in self.apps)
     if (o.caller == a) o.caller = nil;
   if (a.ctlFd >= 0) close(a.ctlFd);
@@ -889,8 +884,8 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 }
 
 // Lines about bindings to another app's service (RemoteServices): `bind ID INTENT APK` from a client, `unbind ID`
-// when it unbinds; `bound TOKEN PORT HANDLE` from the service's app once its service is bound (PORT is its binder
-// endpoint: the two apps then call each other directly, not through the shell), `unbound TOKEN` when it went. The
+// when it unbinds; `bound TOKEN ENDPOINT HANDLE` from the service's app once its service is bound (ENDPOINT is its binder
+// endpoint, port and key: the two apps then call each other directly, not through the shell), `unbound TOKEN` when it went. The
 // service's app is started if it is not running, in the background: binding to a service shows nothing.
 - (BOOL)binding:(ShellApp *)a words:(NSArray<NSString *> *)w {
   NSString *verb = w[0];
@@ -921,10 +916,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   if ([verb isEqualToString:@"unbind"] && w.count == 2) {
     for (NSNumber *t in self.binds.allKeys) {
       NSArray *b = self.binds[t];
-      if (b[0] == a && [b[1] isEqualToString:w[1]]) {
-        [self send:b[2] command:[NSString stringWithFormat:@"system unbind %@", t]];
-        [self.binds removeObjectForKey:t];
-      }
+      if (b[0] == a && [b[1] isEqualToString:w[1]]) [self unbindToken:t];
     }
     return YES;
   }
@@ -941,6 +933,37 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     return YES;
   }
   return NO;
+}
+
+// Ends the binding under TOKEN in the service's app: `system unbind` if it is up, or else the `system bind` still
+// waiting for it to start is dropped (sent later, it would bind a service nobody holds for as long as that app runs).
+- (void)unbindToken:(NSNumber *)t {
+  NSArray *b = self.binds[t];
+  if (!b) return;
+  ShellApp *to = b[2];
+  if (to.state == AppRunning) {
+    [self send:to command:[NSString stringWithFormat:@"system unbind %@", t]];
+  } else {
+    NSString *queued = [NSString stringWithFormat:@"system bind %@ ", t];
+    [to.waiting filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *c, NSDictionary *unused) {
+      return ![c hasPrefix:queued];
+    }]];
+  }
+  [self.binds removeObjectForKey:t];
+}
+
+// An app's process went (ended, or restarted): the services it bound are unbound in their apps, and its own
+// services' clients are told they went.
+- (void)dropBindsOf:(ShellApp *)a {
+  for (NSNumber *t in self.binds.allKeys) {
+    NSArray *b = self.binds[t];
+    if (b[0] == a) {
+      [self unbindToken:t];
+    } else if (b[2] == a) {
+      [self send:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]]];
+      [self.binds removeObjectForKey:t];
+    }
+  }
 }
 
 // A result for the request handed out under TOKEN, to the app that made it (RESULT_CANCELED is 0).

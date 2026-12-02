@@ -53,6 +53,8 @@ final class SystemLink {
       List<String> privateServices) {}
 
   private static final Map<String, Peer> PEERS = new LinkedHashMap<>();
+  /** The peers this app's PackageManager shows (package visibility): only their services can be bound. */
+  private static final java.util.Set<String> VISIBLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   private SystemLink() {}
 
@@ -62,6 +64,8 @@ final class SystemLink {
     if (p.pkg().equals(app.getPackageName())) return "ok " + p.pkg() + " self";
     PEERS.put(p.pkg(), p);
     boolean visible = visible(app, p);
+    if (visible) VISIBLE.add(p.pkg());
+    else VISIBLE.remove(p.pkg());
     if (visible && !installed(app, p.pkg())) install(app, p);
     return "ok " + p.pkg() + (visible ? " visible" : " hidden");
   }
@@ -93,11 +97,27 @@ final class SystemLink {
     return false;
   }
 
-  /** The exported service of another app a bindService intent goes to, or null (explicit, or by its filters). */
+  /**
+   * The exported service of another app a bindService intent goes to, or null: explicit, or by its filters with the
+   * package set (an implicit intent with neither throws, as ContextImpl's validateServiceIntent does from target 21).
+   * Unlike starting an activity, binding is limited by package visibility: a peer this app cannot see has no services
+   * for it, as the device's AppsFilter makes them unresolvable.
+   */
   static ComponentName resolveService(Intent intent) {
     if (PEERS.isEmpty()) return null;
     ComponentName c = intent.getComponent();
+    if (c == null && intent.getPackage() == null) {
+      for (Peer p : PEERS.values()) {
+        for (PeerActivity s : p.services()) {
+          for (IntentFilter f : s.filters()) {
+            if (f.match(null, intent, false, "apksim") >= 0) throw new IllegalArgumentException("Service Intent must be explicit: " + intent);
+          }
+        }
+      }
+      return null;
+    }
     for (Peer p : PEERS.values()) {
+      if (!VISIBLE.contains(p.pkg())) continue;
       if (c != null && !c.getPackageName().equals(p.pkg())) continue;
       if (c == null && intent.getPackage() != null && !intent.getPackage().equals(p.pkg())) continue;
       for (PeerActivity s : p.services()) {
@@ -116,7 +136,7 @@ final class SystemLink {
     ComponentName c = intent.getComponent();
     if (c == null) return false;
     Peer p = PEERS.get(c.getPackageName());
-    return p != null && p.privateServices().contains(c.getClassName());
+    return p != null && VISIBLE.contains(p.pkg()) && p.privateServices().contains(c.getClassName());
   }
 
   /** The APK of another app, by its package. */

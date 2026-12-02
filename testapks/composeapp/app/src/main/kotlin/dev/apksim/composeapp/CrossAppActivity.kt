@@ -63,12 +63,15 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var peerDied by mutableStateOf("no")
   @Volatile private var peer: IPeerService? = null
   private var bound = false  // bindService said yes: unbindService is owed, even after the binding died
+  private var linked: IBinder? = null
+  private val death = IBinder.DeathRecipient { runOnUiThread { peerDied = "yes" } }
 
   private val connection = object : ServiceConnection {
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
       peer = IPeerService.Stub.asInterface(binder)
       service = "connected to ${name.shortClassName}"
-      binder.linkToDeath({ runOnUiThread { peerDied = "yes" } }, 0)
+      linked = binder
+      binder.linkToDeath(death, 0)
     }
 
     override fun onServiceDisconnected(name: ComponentName) {
@@ -164,6 +167,9 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
               OutlinedButton({
                 if (bound) unbindService(connection)
                 bound = false
+                linked?.unlinkToDeath(death, 0)  // so "peer died" is about the next binding only
+                linked = null
+                peerDied = "no"
                 peer = null
                 service = "unbound"
               }, Modifier.weight(1f)) {
