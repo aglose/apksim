@@ -69,6 +69,8 @@ static NSString *ctl(int port, NSString *cmd, int timeoutMs) {
 
 // posix_spawn with only the descriptors the file actions name: without it each app's launcher inherited the shell's
 // control socket, the other apps' control connections and their log pipes, so a shell that died left its port held.
+// Every signal is back at its default in the child: the shell ignores SIGTERM, SIGINT and SIGHUP for its dispatch
+// sources, an ignored signal stays ignored across exec, and the SIGTERM that ends an app's client did nothing then.
 static int spawnClean(pid_t *pid, const char **argv, posix_spawn_file_actions_t *fa) {
   posix_spawn_file_actions_t none;
   if (!fa) {
@@ -80,7 +82,10 @@ static int spawnClean(pid_t *pid, const char **argv, posix_spawn_file_actions_t 
   }
   posix_spawnattr_t at;
   posix_spawnattr_init(&at);
-  posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+  sigset_t all;
+  sigfillset(&all);
+  posix_spawnattr_setsigdefault(&at, &all);
+  posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF);
   int err = posix_spawn(pid, argv[0], fa, &at, (char *const *)argv, environ);
   posix_spawnattr_destroy(&at);
   if (fa == &none) posix_spawn_file_actions_destroy(&none);
@@ -1582,6 +1587,17 @@ static NSString *swipe(NSArray<NSString *> *a) {
   return @"ok";
 }
 
+// Whether a connection's first line is an HTTP request line (`METHOD TARGET HTTP/N`), as Control.looksLikeHttp has
+// it for an instance: a page in the user's browser can POST to a loopback port, and the lines of its body would run
+// as commands (`shot` and `film` write files). Such a connection is closed unanswered.
+static BOOL looksLikeHttp(NSString *line) {
+  NSArray<NSString *> *words = [[line componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+      filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+  if (words.count < 3 || words[2].length < 6 || ![words[2] hasPrefix:@"HTTP/"]) return NO;
+  unichar digit = [words[2] characterAtIndex:5];
+  return digit >= '0' && digit <= '9';
+}
+
 - (void)serve:(int)port {
   int s = socket(AF_INET, SOCK_STREAM, 0);
   int one = 1;
@@ -1610,8 +1626,11 @@ static NSString *swipe(NSArray<NSString *> *a) {
           return;
         }
         char buf[4096];
+        BOOL first = YES;
         while (fgets(buf, sizeof buf, in)) {
           NSString *line = [[NSString stringWithUTF8String:buf] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+          if (first && line && looksLikeHttp(line)) break;
+          first = NO;
           __block NSString *answer;
           if ([line hasPrefix:@"swipe"]) {
             answer = swipe([[line componentsSeparatedByString:@" "] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]);

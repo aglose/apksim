@@ -4,7 +4,8 @@
 # own process; the first on its Shader tab keeps ~120 fps in the window while the second idles in the background;
 # switching back is a `resume`, not a launch; the gesture bar's swipe up goes home, up and hold opens recents; the
 # apps' icons are cached for the next start; an app closed and opened again shows its new instance's frames; quitting
-# the shell ends every app. Mac only (shared IOSurfaces).
+# the shell ends every app, and so does SIGTERM while an app is still starting; an HTTP request to the control port
+# runs nothing. Mac only (shared IOSurfaces).
 # Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -63,6 +64,16 @@ done
 [[ "$(sh state)" == mode=home* ]] || fail "the shell does not start on its home screen: $(sh state)"
 ok "home screen up (control port $PORT)"
 sh "shot $OUT/home.png" >/dev/null
+
+# A page in a browser can POST to a loopback port: an HTTP request is closed unanswered, and its body's lines (here a
+# `shot`, which writes a file) do not run as commands.
+rm -f "$OUT/http.png"
+curl -s -m 3 -o /dev/null -X POST -H 'Content-Type: text/plain' --data-binary "shot $OUT/http.png
+" "http://127.0.0.1:$PORT/" || true
+sleep 1
+[[ ! -e "$OUT/http.png" ]] || fail "a command in an HTTP POST's body ran"
+[[ "$(sh state)" == mode=home* ]] || fail "the shell does not answer after an HTTP request: $(sh state)"
+ok "an HTTP request to the control port runs nothing"
 
 # 1. The first app, from its home icon (the dock's first: the shell taps it as a click would).
 running() { [[ "$(app "$1")" == running:* ]]; }
@@ -134,4 +145,32 @@ for p in "$P1" "$P2"; do
   python3 "$ROOT/scripts/drive.py" "$p" ping >/dev/null 2>&1 && fail "the app on port $p outlived the shell"
 done
 ok "the shell's quit ended both apps"
+
+# 8. SIGTERM while an app is still starting: it has no control port yet to send `quit` to, so the shell ends its
+# launcher's client, and the instance with it. (The shell ignores the signals it watches; its children must not
+# inherit that, or the SIGTERM does nothing and the instance stays, holding its port and data slot.)
+for _ in $(seq 1 20); do kill -0 "$SHELL_PID" 2>/dev/null || break; sleep 0.25; done
+LOG="$OUT/shell-2.log"
+"$ROOT/apksim" os --control auto "$APK" > "$LOG" 2>&1 &
+SHELL_PID=$!
+for _ in $(seq 1 80); do
+  PORT="$(sed -n 's/.*\[apksim\] shell control port \([0-9]*\).*/\1/p' "$LOG" | head -1)"
+  [[ -n "$PORT" ]] && break
+  kill -0 "$SHELL_PID" 2>/dev/null || fail "the second shell ended"
+  sleep 0.25
+done
+[[ -n "$PORT" ]] || fail "no control port from the second shell"
+sh "open $APP" >/dev/null
+sleep 0.15
+kids="$(pgrep -P "$SHELL_PID" || true)"
+[[ -n "$kids" ]] || fail "the starting app has no process under the shell"
+kill -TERM "$SHELL_PID"
+PORT=""
+gone() { local k; for k in $kids; do kill -0 "$k" 2>/dev/null && return 1; done; return 0; }
+end=$((SECONDS + 8))
+until gone; do
+  ((SECONDS < end)) || { kill -KILL $kids 2>/dev/null || true; fail "an app that was starting outlived a shell ended by SIGTERM"; }
+  sleep 0.25
+done
+ok "SIGTERM while an app starts ends that app too"
 echo "multiapp-check: passed (screenshots in $OUT)"

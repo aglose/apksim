@@ -45,7 +45,12 @@ it: immersive mode is not followed yet.
 `state`, `open NAME|N`, `home`, `recents`, `drawer`, `back`, `close NAME`, `tap X Y`, `swipe X1 Y1 X2 Y2 [MS]
 [HOLD_MS]`, `type TEXT`, `key NAME`, `fps NAME` (frames from that app last second), `shown NAME` (frames of its
 current instance put in the window), `shot FILE.png`, `film DIR MS` (the window as shown, about every 8 ms, for MS ms,
-into DIR; DIR/done when it is finished), `quit`. The shell ends its apps when it quits or gets SIGTERM, SIGINT or SIGHUP. Each app
+into DIR; DIR/done when it is finished), `quit`. As an instance's port does, it closes a connection whose first line
+is an HTTP request (`METHOD TARGET HTTP/N`) unanswered: a page in a browser can POST to a loopback port, and the lines
+of its body ran as commands (`shot` wrote a file from a `curl` POST). The port is off unless asked for and has no
+token option yet. The shell ends its apps when it quits or gets SIGTERM, SIGINT or SIGHUP, one that is still starting
+too (apps are spawned with every signal at its default: they inherited the shell's ignored SIGTERM, and the client of
+an app caught mid-start outlived the shell); a shell that crashes or is killed with SIGKILL leaves them running. Each app
 also keeps its own `--control` port (`state` lists it), so scripts/drive.py works on it as on any instance.
 `scripts/multiapp-check.sh` (Mac, by hand) checks the whole flow.
 
