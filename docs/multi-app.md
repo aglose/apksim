@@ -62,5 +62,5 @@ nothing runs.
 
 Each waiting standby is a booted JVM, ~155 MB on the Mac while it waits (measured above), so the default stays one. A standby gives
 way when memory runs short (`Footprint.memoryShort`) and quits after an hour unused, as a lone one does. A pool fills one
-standby at a time (each starts the next once it is ready), so standbys never boot together and compete with a running
-app for the processor.
+standby at a time (each starts the next once it is ready), so its first fill never boots two together. A refill after
+several launches taken together can: each instance starts one a second after its first frame.

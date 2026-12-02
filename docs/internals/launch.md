@@ -55,8 +55,8 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   same name, so several apps opened one after another, or together, each launch warm in a JVM of its own. Slot 0 has
   the name a lone standby always had; slot K's socket name also hashes `pK` (`apksim-client sock ROOT FLAGS N` prints
   all N). `--spawn-standby FLAGS N` starts the first empty slot's standby; a standby that is ready starts the next
-  (`Standby.await`), so a pool fills one standby at a time and standbys never boot together; an instance refills the
-  slot it took, as before. A launch tries every slot (`POOL_MAX` 8, slot 0 first: a connect to a name nobody listens
+  (`Standby.await`), so a pool's first fill boots one standby at a time; an instance refills the slot it took, as before
+  (several launches taken together then refill together, a second after their first frames). A launch tries every slot (`POOL_MAX` 8, slot 0 first: a connect to a name nobody listens
   on fails in microseconds), and one that loses a race for a standby (two launches connected to slot 0; the standby
   takes one and closes its socket, so the other is never answered) goes on to the next slot instead of launching
   cold. `-Dapksim.standbys` is on the warm list and always passed, since a standby keeps the value it booted with.

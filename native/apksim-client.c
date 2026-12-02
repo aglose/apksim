@@ -102,7 +102,7 @@ static int read_full(int fd, void *buf, size_t n) {
 // Hands the launch to the standby at the other end of fd. Returns -1 if it did not take it (it declined, or another
 // launch got it first: a standby accepts one connection and closes its socket, so a second launch that connected in
 // the meantime is never answered), and the instance's exit code once it has; an app's restart execs the launcher.
-static int handoff(int fd, long long t0, const char *launcher, int argc, char **argv, int sep) {
+static int handoff(int fd, long long t0, const char *launcher, int argc, char **argv, int sep, int *code) {
   // Message: T0, the working directory, then the launch's arguments, NUL-separated.
   char cwd[4096];
   if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0;
@@ -139,15 +139,15 @@ static int handoff(int fd, long long t0, const char *launcher, int argc, char **
     // The launch is the standby's now. Wait for its exit code; Ctrl-C or a kill ends this process, and the
     // instance, seeing the connection close, quits too.
     unsigned char x[5];
-    if (read_full(fd, x, 5) != 0) return 134;  // the instance died without an exit code (crashed)
-    if (x[0] == 'X') return (x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4];
+    if (read_full(fd, x, 5) != 0) return *code = 134, 1;  // the instance died without an exit code (crashed)
+    if (x[0] == 'X') return *code = (x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4], 1;
     if (x[0] == 'R') {
       // The app restarted its process (Restarts.java, issue 658): the same launch again, from this process, which
       // the shell and the terminal still know as the launch. What the new instance keeps of the old one (its data
       // slot, control port, window position) travels in APKSIM_RESTART, which the launcher passes on.
       uint32_t plen = ((uint32_t) x[1] << 24) | (x[2] << 16) | (x[3] << 8) | x[4];
       char payload[4097];
-      if (plen > 4096 || read_full(fd, payload, plen) != 0) return 134;
+      if (plen > 4096 || read_full(fd, payload, plen) != 0) return *code = 134, 1;
       payload[plen] = 0;
       // Until the old instance has gone (its end closes the connection): it holds the data slot and the port. At
       // most 10 s; the new instance then waits for the slot itself.
@@ -171,13 +171,13 @@ static int handoff(int fd, long long t0, const char *launcher, int argc, char **
       again[n] = NULL;
       execv(launcher, again);
       perror("apksim-client: exec launcher");
-      return 127;
+      return *code = 127, 1;
     }
-    return 134;
+    return *code = 134, 1;
   }
   free(body);
   close(fd);
-  return -1;
+  return 0;
 }
 
 static int launch(int argc, char **argv) {
@@ -202,8 +202,8 @@ static int launch(int argc, char **argv) {
   int fd = -1, declined = 0;
   for (int s = 0; s < POOL_MAX; s++) {
     if ((fd = try_connect(path[s])) < 0) continue;
-    int code = handoff(fd, t0, launcher, argc, argv, sep);
-    if (code >= 0) return code;
+    int code;
+    if (handoff(fd, t0, launcher, argc, argv, sep, &code)) return code;
     fd = -1, declined = 1;
   }
   // None ready, but one booting (~2.2 s to ready, a cold launch ~1.3 s): wait for the oldest that is past the first
@@ -222,8 +222,8 @@ static int launch(int argc, char **argv) {
       fd = try_connect(path[booting]);
     }
     if (fd >= 0) {
-      int code = handoff(fd, t0, launcher, argc, argv, sep);
-      if (code >= 0) return code;
+      int code;
+      if (handoff(fd, t0, launcher, argc, argv, sep, &code)) return code;
       declined = 1;
     }
   }
