@@ -184,8 +184,8 @@ class SystemSourcesTest {
    * have run the timeout: offline, a 500 ms request on a blocked handler, the network back 600 ms of uptime later, it
    * hears only onUnavailable, as Android's request had expired.
    *
-   * The deadline is on the uptime clock, which in a test run lags real time while the main thread waits (only the
-   * parked time is added): 600 ms of `delay` moved it 550-580 ms, less on a slow runner, and the request was then still
+   * The deadline is on the uptime clock, which in a default test run lags real time while the main thread waits (only
+   * the parked time is added): 600 ms of `delay` moved it 550-580 ms, less on a slow runner, and the request was then still
    * open (issue 725). So the test moves that clock itself, and holds the handler until the network is back.
    */
   @Test
