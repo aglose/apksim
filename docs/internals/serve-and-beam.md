@@ -150,7 +150,9 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
   `resources/dev/apksim/serve/serve.html`). Runs on a plain JVM with only apksim.jar: no Robolectric or Android there.
 - `FrameStream`: the screen as JPEG or H.264 frames for `apksim serve` (see "apksim serve"; H.264 is
   `video/H264Encoder`: VideoToolbox in `native/h264enc.m`, OpenH264 opened at run time in
-  `native/linux/h264enc_linux.c`, `libh264enc`). `Control` serves each connection
+  `native/linux/h264enc_linux.c`, `libh264enc`). On the Mac it opens a low-latency session, or an ordinary one when
+  that does not open or fails its first frame: a macOS VM's paravirtualized encoder opens a low-latency session and
+  then fails every frame (-12908), which used to leave the stream on JPEG there. `Control` serves each connection
   on its own thread, so one can stream while another drives.
 - `TabShell`: `tabshell limited|full BASE64`, an `adb shell` line a browser tab sent (`apksim serve` and `beam`,
   issue 397; docs/serve.md "Shell commands", docs/beam.md "adb commands in a session"), run by `AdbShell.runForTab` on
