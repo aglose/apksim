@@ -528,6 +528,7 @@ final class RemoteBinders {
         if (file == null) {
           write(o, v);
         } else {  // a ParcelFileDescriptor: the other app opens the same file
+          if (file.path() == null) throw new IllegalArgumentException("a ParcelFileDescriptor of a deleted or closed file cannot go to another app");
           o.writeByte(T_FILE);
           o.writeUTF(file.path());
           o.writeUTF(file.mode());
