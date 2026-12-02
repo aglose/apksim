@@ -609,7 +609,7 @@ if [[ "${APKSIM_STANDBY_SLOT:-}" =~ ^[0-9]+$ && -z "${APKSIM_BEAM_SANDBOX:-}" ]]
   FLAGS="${FLAGS}w${APKSIM_STANDBY_SLOT}"
   EXTRA+=("-Dapksim.standbySpawnDelayMs=${APKSIM_STANDBY_SPAWN_DELAY_MS:-400}" "-Dapksim.standbyJitIdle=false")
 # How many standbys to keep ready for this folder (APKSIM_STANDBYS, 1 to 8, default 1): with 2 or more, several apps
-# opened one after another all launch warm, each in a JVM of its own (docs/multi-app.md). Always passed, as a standby
+# opened one after another all launch warm, each in a JVM of its own (docs/multi-app.md, phase 1). Always passed, as a standby
 # keeps the value it booted with. (Not with a crawl worker's own slot above, nor for beamed instances, whose agent
 # starts their standbys.)
 elif [[ -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then

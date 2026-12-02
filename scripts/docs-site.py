@@ -64,6 +64,7 @@ DOCS_HIDDEN = {
     "conformance.md",
     "ci-testbed.md",
     "uiautomator-engine.md",
+    "multi-app.md",
 }
 # Docs under docs/ that have a concise, user-facing page in website/pages/ (links still point on-site).
 DOCS_REPLACED = {

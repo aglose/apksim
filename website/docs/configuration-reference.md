@@ -6,6 +6,7 @@
 |---|---|
 | `APKSIM_HOME` | Where apksim keeps its state: caches, app data, screenshots (default `~/.apksim` for a release, `work/` for a checkout) |
 | `APKSIM_STANDBY=0` | Launch cold and start no warm-launch standby |
+| `APKSIM_STANDBYS=N` | Keep up to N warm-launch standbys ready (1 to 8, default 1), so several apps opened one after another all launch warm, each in its own process. Each waiting standby uses about 200 MB |
 | `APKSIM_LOGCAT=1` | Copy the app's log output to stderr from the start |
 | `APKSIM_FLAT_FRAMEWORK=0` | Use the stock `android-all-instrumented-*.jar` instead of the B2-flattened `work/runtime/android-all-flat.jar` (source checkouts) |
 | `APKSIM_JDK` | The JDK 24 that build scripts use (from-source builds) |

@@ -51,6 +51,18 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   instances, which the agent starts itself: docs/beam.md "The beam sandbox"), not per working directory.
   Instances start the next one 1 s after their first frame (`--spawn-standby`, inside their own sandbox) or on exit.
   A launch waits for a booting standby only past its first second (a cold launch is ~1.3 s), else launches cold.
+- **A pool** (`APKSIM_STANDBYS=N`, 1 to 8, default 1; phase 1 of docs/multi-app.md): up to N standbys wait for the
+  same name, so several apps opened one after another, or together, each launch warm in a JVM of its own. Slot 0 has
+  the name a lone standby always had; slot K's socket name also hashes `pK` (`apksim-client sock ROOT FLAGS N` prints
+  all N). `--spawn-standby FLAGS N` starts the first empty slot's standby; a standby that is ready starts the next
+  (`Standby.await`), so a pool fills one standby at a time and standbys never boot together; an instance refills the
+  slot it took, as before. A launch tries every slot (`POOL_MAX` 8, slot 0 first: a connect to a name nobody listens
+  on fails in microseconds), and one that loses a race for a standby (two launches connected to slot 0; the standby
+  takes one and closes its socket, so the other is never answered) goes on to the next slot instead of launching
+  cold. `-Dapksim.standbys` is on the warm list and always passed, since a standby keeps the value it booted with.
+  Not with a crawl worker's own slot (`wN`) or beamed instances. Each standby is ~190-225 MB while it waits, so the
+  default stays 1. `scripts/standby-pool-check.sh` (CI, device leg) starts 3 launches together after a pool of 3
+  filled and fails if any went cold.
 - A beamed launch that goes cold prints `[apksim] cold launch: WHY (standby name "..")` (any launch with `APKSIM_COLD_WHY_LOG=1`;
   the agent echoes it as `[serve] session ID: cold launch: ...`; issue 577), and `/beam/hello` from a trusted page boots a
   standby (docs/beam.md "Standbys").
