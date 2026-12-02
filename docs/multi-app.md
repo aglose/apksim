@@ -97,7 +97,9 @@ endpoint takes only connections that open with its random key (ENDPOINT is "PORT
 on), caps each frame, and reads Serializable values through a filter of JDK value classes. Robolectric's
 Parcel holds typed Java values, not bytes, so a Parcel is carried value by value, each binder in it as its app's
 endpoint and handle. `RemoteServices` is the binding's side. Measured in CI: 10,000 calls of a two-int AIDL method
-take tens of microseconds each (`scripts/crossapp-check.py` prints the mean; a device's binder takes a few).
+took 94 us each on CI's x86 Linux runner and 184 us on its arm64 one, both in Docker (`scripts/crossapp-check.py`
+prints the mean and fails over 1 ms; a device's binder takes tens of microseconds). The Mac's number is in the shell's
+check (`scripts/multiapp-check.sh`).
 
 Not done yet: file descriptors in a Parcel (Robolectric's Parcel holds one as its number, so the other app reads a
 number that means nothing in its process: do not pass a ParcelFileDescriptor across apps yet), `Binder.getCallingUid()`
