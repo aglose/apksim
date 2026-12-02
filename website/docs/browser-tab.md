@@ -20,7 +20,8 @@ full guide.
     server keeps sessions (`--keep-max N`) and the session named a key (`keep=KEY`), the next session with that key
     starts signed in where the last one left off.
 - **App restarts:** an app that restarts its own process (a developer screen switching a flag or backend, say) is
-    launched again for the same tab, in the same data slot. The app option `--no-relaunch-on-exit` ends the session
+    launched again for the same tab, in the same data slot, with the inspector's rules and the tab's `logcat` setting
+    kept (`/ws?keeprules=0` drops the rules). The app option `--no-relaunch-on-exit` ends the session
     instead ([App restarts](restart.md)).
 
 ## For a page that drives the stream itself
@@ -61,7 +62,10 @@ The report button and the inspector are off by default, and forwarding reaches o
     `--issue-url` it opens an issue in the reviewer's own browser.
 - **Network inspector (`--inspect-network`):** a panel lists the app's requests as they happen, and can rewrite a
     response or merge a JSON patch into a real one. `--inspect-network optional` (and
-    `apksim beam config inspect-network optional`) gives it only to a session that asks.
+    `apksim beam config inspect-network optional`) gives it only to a session that asks. A tab may also send
+    `network failures` for the app's failed requests so far, with or without the inspector. On `apksim beam` a session
+    on a real phone gets the inspector through the phone's proxy setting, where the Mac's owner allows it
+    (`apksim beam config devices-inspect on`; docs/beam.md "The inspector on a device").
 - **Forwarding:** a page can forward chosen requests to another server. On `apksim beam` the Mac's owner lists the
     allowed targets with `apksim beam config forward-allow URL_PREFIX` and the agent sends them, so a backend on that
     Mac's loopback works (docs/beam.md "Forward rules").

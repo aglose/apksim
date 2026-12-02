@@ -82,7 +82,7 @@ Builds are cached by hash, and a new build of the same signed app automatically 
 <div class="sim-card-label">Continuity</div>
 **Save or push to a real device**
 
-Sessions are erased on close by default. Opt in with **Keep on this Mac** to reopen locally (`apksim beam run`), or transfer the session's data and settings straight to a physical phone over `adb` (`apksim beam to-device`).
+Sessions are erased on close by default. Opt in with **Keep on this Mac** to reopen locally (`apksim beam run`), or transfer the session's data and settings straight to a physical phone over `adb` (`apksim beam to-device`). A tab can also drive a phone attached to the Mac (`apksim beam config devices on`), with the network inspector too where you allow it (`devices-inspect on`).
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Developer tools</div>
@@ -166,6 +166,7 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 - **Per-site trust:** review or revoke site permissions anytime with `apksim beam trust list` and `apksim beam trust revoke ORIGIN`.
 - **Local backend forwarding:** allow a beamed app to hit your local dev API with `apksim beam config forward-allow http://127.0.0.1:8080/api` (or approve a one-time native prompt from a trusted site).
 - **Network inspector & adb:** both are off by default; enable on demand with `apksim inspect` (sets `inspect-network optional` and stops the agent and its sessions, for launchd to start again) or `apksim beam config allow-adb on`.
+- **Real devices:** driving a phone attached over `adb` needs `apksim beam config devices on`, and its network inspector also needs `devices-inspect on`: it points the phone's proxy setting at this Mac for the session and puts it back when the session ends, or later through a watchdog left on the phone, the agent once the phone is attached again, or `apksim beam device-proxy` by hand (a phone that reboots keeps the setting until one of those runs). Not yet run on a real phone.
 - **Retention settings:** tune `keep-days`, `save-sessions`, and `keep-saved-days` in `apksim beam config`.
 </div>
 </div>
@@ -183,7 +184,8 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 | `apksim beam to-device ID` | Transfer a saved session's build, data, and settings to a connected Android device over `adb` |
 | `apksim beam forget ID` / `--all` | Erase saved session data (add `--builds` to clear unused cached APKs) |
 | `apksim beam trust list` / `revoke` | Inspect or revoke sites allowed to launch apps on your Mac |
-| `apksim beam config [KEY VALUE...]` | Configure `max`, `keep-days`, `save-sessions`, `inspect-network`, `forward-allow`, `allow-loopback`, `allow-adb`, and `rec` |
+| `apksim beam config [KEY VALUE...]` | Configure `max`, `keep-days`, `save-sessions`, `inspect-network`, `forward-allow`, `allow-loopback`, `allow-adb`, `devices`, `devices-inspect`, and `rec` |
+| `apksim beam device-proxy` | List the devices whose proxy setting a session's inspector holds, and put back those whose session has gone |
 | `apksim beam sweep` | Clean up expired cached builds and unused caches immediately |
 | `apksim use [X.Y.Z\|latest\|default]` | Switch to another release, older or newer, without reinstalling (`default` goes back) |
 | `apksim inspect [optional\|on\|off]` | Set the network inspector and stop the agent and its sessions (launchd starts it again; one started by hand, start again) |
