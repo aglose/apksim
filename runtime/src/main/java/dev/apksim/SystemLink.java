@@ -45,8 +45,12 @@ final class SystemLink {
   /** An exported activity of another app and the filters it declares. */
   record PeerActivity(ComponentName name, List<IntentFilter> filters) {}
 
-  /** Another app the system runs: its package, APK, label and exported activities. */
-  record Peer(String pkg, String apk, String label, List<PeerActivity> activities) {}
+  /**
+   * Another app the system runs: its package, APK, label, its exported activities and services, and the class names of
+   * its services that are not exported (binding one is refused with a SecurityException, as on a device).
+   */
+  record Peer(String pkg, String apk, String label, List<PeerActivity> activities, List<PeerActivity> services,
+      List<String> privateServices) {}
 
   private static final Map<String, Peer> PEERS = new LinkedHashMap<>();
 
@@ -87,6 +91,42 @@ final class SystemLink {
     if (p == null) return false;
     for (PeerActivity a : p.activities()) if (a.name().getClassName().equals(c.getClassName())) return true;
     return false;
+  }
+
+  /** The exported service of another app a bindService intent goes to, or null (explicit, or by its filters). */
+  static ComponentName resolveService(Intent intent) {
+    if (PEERS.isEmpty()) return null;
+    ComponentName c = intent.getComponent();
+    for (Peer p : PEERS.values()) {
+      if (c != null && !c.getPackageName().equals(p.pkg())) continue;
+      if (c == null && intent.getPackage() != null && !intent.getPackage().equals(p.pkg())) continue;
+      for (PeerActivity s : p.services()) {
+        if (c != null) {
+          if (s.name().getClassName().equals(c.getClassName())) return s.name();
+          continue;
+        }
+        for (IntentFilter f : s.filters()) if (f.match(null, intent, false, "apksim") >= 0) return s.name();
+      }
+    }
+    return null;
+  }
+
+  /** Whether an explicit intent names a service of another app that is not exported. */
+  static boolean privateService(Intent intent) {
+    ComponentName c = intent.getComponent();
+    if (c == null) return false;
+    Peer p = PEERS.get(c.getPackageName());
+    return p != null && p.privateServices().contains(c.getClassName());
+  }
+
+  /** The APK of another app, by its package. */
+  static String apkOf(String pkg) {
+    return PEERS.get(pkg).apk();
+  }
+
+  /** A line for the system process, which reads this instance's output. */
+  static void send(String line) {
+    System.err.println(MARK + line);
   }
 
   /** Hands an intent for another app to the system. {@code id} is this app's request (0: not for a result). */
@@ -144,6 +184,16 @@ final class SystemLink {
     pi.packageName = p.pkg();
     pi.applicationInfo = ai;
     pm.installPackage(pi);
+    for (PeerActivity a : p.services()) {
+      android.content.pm.ServiceInfo info = new android.content.pm.ServiceInfo();
+      info.name = a.name().getClassName();
+      info.packageName = p.pkg();
+      info.exported = true;
+      info.enabled = true;
+      info.applicationInfo = ai;
+      pm.addOrUpdateService(info);
+      for (IntentFilter f : a.filters()) pm.addIntentFilterForService(a.name(), f);
+    }
     for (PeerActivity a : p.activities()) {
       ActivityInfo info = new ActivityInfo();
       info.name = a.name().getClassName();
@@ -179,7 +229,9 @@ final class SystemLink {
         android.net.Uri data = asked.countDataSchemes() > 0 ? android.net.Uri.parse(asked.getDataScheme(0) + "://x") : null;
         String type = asked.countDataTypes() > 0 ? asked.getDataType(0) : null;
         probe.setDataAndType(data, type);  // (setType alone would clear the data)
-        for (PeerActivity a : p.activities()) {
+        List<PeerActivity> components = new ArrayList<>(p.activities());
+        components.addAll(p.services());
+        for (PeerActivity a : components) {
           for (IntentFilter f : a.filters()) if (f.match(null, probe, false, "apksim") >= 0) return true;
         }
       }
@@ -194,7 +246,8 @@ final class SystemLink {
     NodeList sdk = root.getElementsByTagName("uses-sdk");
     if (sdk.getLength() > 0) target = intOr(((Element) sdk.item(0)).getAttribute("android:targetSdkVersion"), 0);
     String label = pkg;
-    List<PeerActivity> activities = new ArrayList<>();
+    List<PeerActivity> activities = new ArrayList<>(), services = new ArrayList<>();
+    List<String> privateServices = new ArrayList<>();
     NodeList apps = root.getElementsByTagName("application");
     if (apps.getLength() > 0) {
       Element application = (Element) apps.item(0);
@@ -202,7 +255,8 @@ final class SystemLink {
       if (!l.isEmpty() && !l.startsWith("@")) label = l;
       for (Element e : children(application)) {
         boolean alias = e.getTagName().equals("activity-alias");
-        if (!e.getTagName().equals("activity") && !alias) continue;
+        boolean service = e.getTagName().equals("service");
+        if (!e.getTagName().equals("activity") && !alias && !service) continue;
         if ("false".equals(e.getAttribute("android:enabled"))) continue;
         List<IntentFilter> filters = new ArrayList<>();
         for (Element f : children(e)) if (f.getTagName().equals("intent-filter")) filters.add(filter(f));
@@ -210,12 +264,15 @@ final class SystemLink {
         // declare it, so this is the older rule).
         String exported = e.getAttribute("android:exported");
         boolean isExported = exported.isEmpty() ? !filters.isEmpty() && target < 31 : exported.equals("true");
-        if (!isExported) continue;
         String name = qualify(pkg, e.getAttribute(alias ? "android:targetActivity" : "android:name"));
-        activities.add(new PeerActivity(new ComponentName(pkg, name), filters));
+        if (!isExported) {
+          if (service) privateServices.add(name);
+          continue;
+        }
+        (service ? services : activities).add(new PeerActivity(new ComponentName(pkg, name), filters));
       }
     }
-    return new Peer(pkg, apk.toString(), label, activities);
+    return new Peer(pkg, apk.toString(), label, activities, services, privateServices);
   }
 
   private static IntentFilter filter(Element f) {

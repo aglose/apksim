@@ -112,7 +112,10 @@ text is white on the blue, so a changed line differs by more than a replay's per
 text did not: a replay "matched" with the line changed, found by `scripts/pr-evidence-check.py`).
 `apksim://crossapp` opens `CrossAppActivity`: whether PackageManager shows the peer fixture (named in the test app's
 `<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask its activity that is not
-exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3).
+exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3); below them the peer's
+service (phase 4): bind and unbind it, call it through AIDL on a worker thread (a sum, a greeting, a one-way ping
+whose callback the peer calls back, the callback echoed back as itself, then 10,000 timed calls), bind its service
+that is not exported (refused), and lines for the connection's state and whether `linkToDeath` was told.
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py

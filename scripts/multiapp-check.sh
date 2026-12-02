@@ -6,7 +6,9 @@
 # apps' icons are cached for the next start; an app closed and opened again shows its new instance's frames; quitting
 # the shell ends every app, and so does SIGTERM while an app is still starting; an HTTP request to the control port
 # runs nothing. With the peer fixture (testapks/composeapp: ./gradlew :peer:assembleDebug) as a third app, also the
-# test app's startActivityForResult answered by the peer across processes (phase 3). Mac only (shared IOSurfaces).
+# test app's startActivityForResult answered by the peer across processes (phase 3), and the peer's service bound and
+# called through AIDL, its app started in the background, and its death seen by the test app (phase 4). Mac only (shared
+# IOSurfaces).
 # Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT] [PEER_APK]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -162,6 +164,29 @@ if [[ -n "$PEER" ]]; then
   wait_for "the peer's answer in the test app" 20 answered
   sh "shot $OUT/crossapp-answered.png" >/dev/null
   ok "across apps: the peer answered the test app's request (port $PP)"
+
+  # 6c. A service across apps (phase 4): with the peer closed, the test app binds its service; the shell starts the
+  # peer in the background (the test app stays in front, and the peer stays out of recents), the two call each other
+  # through AIDL directly, and closing the peer tells the test app its binding died.
+  sh "close peer-debug" >/dev/null
+  wait_for "the peer closed" 20 stopped peer-debug
+  python3 "$ROOT/scripts/drive.py" "$P1" 'open apksim://crossapp' settle 'tap-text Bind the service' >/dev/null
+  connected() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "service: connected to .PeerService"; }
+  wait_for "the peer's service bound (its app started in the background)" 120 connected
+  [[ "$(sh state)" == *"front=$APP "* ]] || fail "binding a service brought its app to the front: $(sh state)"
+  python3 "$ROOT/scripts/drive.py" "$P1" 'tap-text Call the service' >/dev/null
+  latency() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "latency: 10000 calls"; }
+  wait_for "10,000 calls to the peer's service" 60 latency
+  nodes="$(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+  grep -q "calls: add 13=true, hello test app from dev.apksim.peer, echo same=true" <<<"$nodes" || fail "the calls to the peer's service"
+  grep -q "callback: 2 from dev.apksim.peer on a binder thread" <<<"$nodes" || fail "the peer's callback"
+  each="$(grep -o 'latency: 10000 calls, [0-9.]* us each' <<<"$nodes" | head -1)"
+  sh "shot $OUT/crossapp-service.png" >/dev/null
+  sh "close peer-debug" >/dev/null
+  died() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "service: disconnected, binding died"; }
+  wait_for "the test app told the peer's app ended" 20 died
+  sh "shot $OUT/crossapp-service-died.png" >/dev/null
+  ok "a service across apps: bound with its app in the background, AIDL calls and a callback, death ($each)"
 fi
 
 # 7. Quitting the shell ends every app's instance.

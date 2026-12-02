@@ -60,10 +60,12 @@ android {
   }
   buildFeatures {
     compose = true
-    aidl = false
+    aidl = true  // the peer's IPeerService, for apksim://crossapp (its .aidl files are the peer's own, below)
     buildConfig = false
     shaders = false
   }
+
+  sourceSets.getByName("main").aidl.srcDir("../peer/src/main/aidl")
 
   packaging {
     resources {

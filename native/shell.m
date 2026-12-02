@@ -172,6 +172,8 @@ typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
 @property int controlPort;
 // Requests for a result handed to another app: token -> {requester, its request id}.
 @property(strong) NSMutableDictionary<NSNumber *, NSArray *> *requests;
+// Bindings to another app's service: token -> {client, its binding id, the service's app}.
+@property(strong) NSMutableDictionary<NSNumber *, NSArray *> *binds;
 @property int lastToken;
 @end
 
@@ -450,6 +452,13 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     else if (r[2] == a) [self answer:t.intValue code:0 data:@"-"];  // waiting, or delivered and not answered
   }
   [a.waiting removeAllObjects];
+  // Its bindings: the services it bound are unbound in their apps; its own services' clients are told they went.
+  for (NSNumber *t in self.binds.allKeys) {
+    NSArray *b = self.binds[t];
+    if (b[0] == a) [self send:b[2] command:[NSString stringWithFormat:@"system unbind %@", t]];
+    else if (b[2] == a) [self send:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]]];
+    if (b[0] == a || b[2] == a) [self.binds removeObjectForKey:t];
+  }
   for (ShellApp *o in self.apps)
     if (o.caller == a) o.caller = nil;
   if (a.ctlFd >= 0) close(a.ctlFd);
@@ -840,6 +849,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 // for a result); `result TOKEN CODE DATA`, the answer to an intent this shell handed it.
 - (void)system:(ShellApp *)a line:(NSString *)line {
   NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
+  if ([self binding:a words:w]) return;
   if ([w[0] isEqualToString:@"start"] && w.count >= 4) {
     NSString *apk = [[w subarrayWithRange:NSMakeRange(3, w.count - 3)] componentsJoinedByString:@" "];
     ShellApp *to = nil;
@@ -876,6 +886,61 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
       [self cross:caller from:a back:YES];
     }
   }
+}
+
+// Lines about bindings to another app's service (RemoteServices): `bind ID INTENT APK` from a client, `unbind ID`
+// when it unbinds; `bound TOKEN PORT HANDLE` from the service's app once its service is bound (PORT is its binder
+// endpoint: the two apps then call each other directly, not through the shell), `unbound TOKEN` when it went. The
+// service's app is started if it is not running, in the background: binding to a service shows nothing.
+- (BOOL)binding:(ShellApp *)a words:(NSArray<NSString *> *)w {
+  NSString *verb = w[0];
+  if ([verb isEqualToString:@"bind"] && w.count >= 4) {
+    NSString *apk = [[w subarrayWithRange:NSMakeRange(3, w.count - 3)] componentsJoinedByString:@" "];
+    ShellApp *to = nil;
+    for (ShellApp *o in self.apps)
+      if (o != a && [o.apk isEqualToString:apk] && (!to || (to.state == AppStopped && o.state != AppStopped))) to = o;
+    if (!to) {
+      [self send:a command:[NSString stringWithFormat:@"system unbound %@", w[1]]];
+      return YES;
+    }
+    int token = ++self.lastToken;
+    self.binds[@(token)] = @[ a, w[1], to ];
+    NSString *cmd = [NSString stringWithFormat:@"system bind %d %@", token, w[2]];
+    if (to.state == AppRunning) {
+      [self send:to command:cmd];
+    } else {
+      if (!to.waiting) to.waiting = [NSMutableArray array];
+      [to.waiting addObject:cmd];
+      if (to.state == AppStopped) {
+        [self launch:to];
+        to.background = YES;  // sent `home` once it is up (attach)
+      }
+    }
+    return YES;
+  }
+  if ([verb isEqualToString:@"unbind"] && w.count == 2) {
+    for (NSNumber *t in self.binds.allKeys) {
+      NSArray *b = self.binds[t];
+      if (b[0] == a && [b[1] isEqualToString:w[1]]) {
+        [self send:b[2] command:[NSString stringWithFormat:@"system unbind %@", t]];
+        [self.binds removeObjectForKey:t];
+      }
+    }
+    return YES;
+  }
+  if (([verb isEqualToString:@"bound"] && w.count == 4) || ([verb isEqualToString:@"unbound"] && w.count == 2)) {
+    NSNumber *t = @(w[1].intValue);
+    NSArray *b = self.binds[t];
+    if (!b || b[2] != a) return YES;  // not a binding this app was asked for
+    if ([verb isEqualToString:@"bound"]) {
+      [self send:b[0] command:[NSString stringWithFormat:@"system bound %@ %@ %@", b[1], w[2], w[3]]];
+    } else {
+      [self send:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]]];
+      [self.binds removeObjectForKey:t];
+    }
+    return YES;
+  }
+  return NO;
 }
 
 // A result for the request handed out under TOKEN, to the app that made it (RESULT_CANCELED is 0).
@@ -1250,7 +1315,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 - (NSArray<ShellApp *> *)recentApps {
   NSMutableArray *list = [NSMutableArray array];
   for (ShellApp *a in self.apps)
-    if (a.state != AppStopped) [list addObject:a];
+    if (a.state != AppStopped && a.lastUsed) [list addObject:a];  // (one only started for a bound service: never shown)
   [list sortUsingComparator:^NSComparisonResult(ShellApp *x, ShellApp *y) {
     return x.lastUsed < y.lastUsed ? NSOrderedAscending : x.lastUsed > y.lastUsed ? NSOrderedDescending : NSOrderedSame;
   }];
@@ -2022,6 +2087,7 @@ int main(int argc, char **argv) {
     shell.controlPort = -1;
     shell.query = @"";
     shell.requests = [NSMutableDictionary dictionary];
+    shell.binds = [NSMutableDictionary dictionary];
     NSMutableArray<NSString *> *apks = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
       NSString *a = [NSString stringWithUTF8String:argv[i]];

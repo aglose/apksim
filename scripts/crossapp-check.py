@@ -11,7 +11,14 @@ Checked:
   question, and its answer comes back to the test app ("answer: ok, 42 from dev.apksim.peer");
 - Decline comes back as cancelled;
 - an explicit intent for the peer's activity that is not exported is refused in the test app (cancelled), and never
-  reaches the system.
+  reaches the system;
+- services across apps (phase 4): the test app binds the peer's exported PeerService (`bind` to the system, `system
+  bind` to the peer, `bound` back, `system bound` to the test app) and calls it through AIDL: a return value, strings,
+  a one-way call whose callback (the test app's own binder) the peer calls back on a binder thread, the callback
+  handed back as the same object, and 10,000 calls (the mean is printed, and must stay under 1 ms); a service that is
+  not exported is refused with SecurityException without reaching the system; unbinding reaches the peer; and when
+  the peer's app ends, the test app's connection is told (onServiceDisconnected, onBindingDied) and so is its
+  linkToDeath.
 
 Usage: crossapp-check.py LAUNCHER APP_APK PEER_APK   (in the Linux image: apksim app.apk peer.apk)
 Exit 0 when it passes, 1 otherwise.
@@ -180,6 +187,92 @@ def main():
             fail("the intent for an activity that is not exported was not answered cancelled")
         else:
             ok("an activity that is not exported is refused")
+
+        # 5. Services across apps.
+        tokens = iter(range(11, 100))
+
+        def bind():
+            """Taps Bind; carries the bind to the peer and its binder back; returns (the test app's id, the token)."""
+            app.ctl("tap-text Bind the service")
+            ev = app.next_event(20)
+            if not ev or ev[0] != "bind" or len(ev) < 4:
+                raise RuntimeError(f"no bind from the test app: {ev}")
+            if " ".join(ev[3:]) != peer.apk:
+                raise RuntimeError(f"the bind went to {' '.join(ev[3:])}, not the peer's APK")
+            token = next(tokens)
+            r = peer.ctl(f"system bind {token} {ev[2]}")
+            if r != "ok":
+                raise RuntimeError(f"system bind: {r}")
+            back = peer.next_event(20)
+            if not back or back[0] != "bound" or back[1] != str(token) or len(back) != 4:
+                raise RuntimeError(f"no bound from the peer: {back}")
+            if back[2] == "0":
+                raise RuntimeError("the peer's service returned no binder")
+            r = app.ctl(f"system bound {ev[1]} {back[2]} {back[3]}")
+            if r != "ok":
+                raise RuntimeError(f"system bound: {r}")
+            return ev[1], token
+
+        app.ctl("open apksim://crossapp")
+        app.ctl("settle")
+        _, first = bind()
+        if not app.shows("service: connected to .PeerService"):
+            raise RuntimeError("the test app's connection was not told its service connected")
+        ok("bindService across apps")
+
+        app.ctl("tap-text Call the service")
+        if app.shows("calls: add 13=true, hello test app from dev.apksim.peer, echo same=true", 60):
+            ok("AIDL calls across apps: a return value, strings, the caller's own binder handed back as itself")
+        else:
+            fail("the calls to the peer's service did not all answer: " + re.sub(r".*(calls: [^|\n]*).*", r"\1", app.ctl("nodes"), flags=re.S))
+        if app.shows("callback: 2 from dev.apksim.peer on a binder thread"):
+            ok("a one-way call whose callback the peer calls back")
+        else:
+            fail("the peer did not call the test app's callback back")
+        if app.shows("latency: 10000 calls", 60):
+            m = re.search(r"latency: 10000 calls, ([0-9.]+) us each(, WRONG SUM)?", app.ctl("nodes"))
+            if not m or m.group(2):
+                fail(f"the 10,000 calls: {m.group(0) if m else 'no latency line'}")
+            elif float(m.group(1)) > 1000:
+                fail(f"a call across apps takes {m.group(1)} us, over 1 ms")
+            else:
+                ok(f"10,000 calls across apps, {m.group(1)} us each")
+        else:
+            fail("the 10,000 calls did not finish")
+
+        app.ctl("tap-text Bind a private one")
+        app.ctl("settle")
+        ev = app.next_event(2)
+        if ev:
+            fail(f"a bind to a service that is not exported reached the system: {ev[:2]}")
+        elif not app.shows("private service: refused"):
+            fail("a bind to a service that is not exported was not refused")
+        else:
+            ok("a service that is not exported is refused")
+
+        app.ctl("tap-text Unbind")
+        ev = app.next_event(20)
+        if not ev or ev[0] != "unbind":
+            fail(f"no unbind from the test app: {ev}")
+        else:
+            r = peer.ctl(f"system unbind {first}")
+            if r != "ok":
+                fail(f"the peer's `system unbind`: {r}")
+            elif app.shows("service: unbound"):
+                ok("unbindService across apps")
+            else:
+                fail("the test app did not show the service unbound")
+
+        # Last: the peer's app ends while the test app is bound to its service.
+        bind()
+        if not app.shows("service: connected to .PeerService"):
+            raise RuntimeError("the second bind did not connect")
+        peer.quit()
+        if app.shows("service: disconnected, binding died") and app.shows("peer died: yes"):
+            ok("the peer's app ending: onServiceDisconnected, onBindingDied and linkToDeath")
+        else:
+            fail("the test app was not told that the peer's app ended: " + ", ".join(
+                l for l in re.findall(r"(?:service|peer died): [^|\n\"]*", app.ctl("nodes"))))
     except Exception as e:
         fail(str(e))
     finally:

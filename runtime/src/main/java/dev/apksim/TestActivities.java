@@ -1011,7 +1011,9 @@ public final class TestActivities {
       // A refused connection may also hold a binding that succeeded (the same connection bound before or after); that
       // one is unbound as usual. Only a connection whose every bind was refused has nothing to call back.
       boolean wasRefused = refused.remove(connection);
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection)) {
+      // (Both: one connection may be bound to a service here and to another app's.)
+      boolean remote = RemoteServices.unbind(connection);
+      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote) {
         List<android.content.ServiceConnection> robolectric = ReflectionHelpers.getField(this, "boundServiceConnections");
         if (wasRefused && !robolectric.contains(connection)) return;  // its binds returned false: nothing to call back
         super.unbindService(connection);
@@ -1036,7 +1038,8 @@ public final class TestActivities {
     private boolean bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
       // What a test set up through ShadowApplication stays Robolectric's.
       if (setUpByTest(intent)) return false;
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)) return false;
+      if (!BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)
+          && !RemoteServices.bind(intent, flags, executor, connection)) return false;  // (another app's, under `apksim os`)
       refused.remove(connection);
       List<android.content.ServiceConnection> bound = ReflectionHelpers.getField(this, "boundServiceConnections");
       List<android.content.ServiceConnection> unbound = ReflectionHelpers.getField(this, "unboundServiceConnections");
