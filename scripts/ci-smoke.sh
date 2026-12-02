@@ -690,8 +690,9 @@ APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cach
 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/standby-pool-check.sh /opt/apksim/work app.apk apksim 3
 
-# Cross-app activities (docs/multi-app.md phase 3): the test app and the peer fixture, each in an instance of its own,
-# with crossapp-check.py as their system process: package visibility, a result across apps, a refused activity.
+# Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
+# instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a
+# refused activity; the peer's AIDL service bound and called (a callback, 10,000 timed calls), unbound, and its death.
 PEER_APK="$(dirname "$APK")/../../../../../peer/build/outputs/apk/debug/peer-debug.apk"
 if [[ -f "$PEER_APK" ]]; then
   cp "$PEER_APK" "$OUT/peer.apk"

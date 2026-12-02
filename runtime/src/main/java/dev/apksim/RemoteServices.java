@@ -18,10 +18,10 @@ import org.robolectric.RuntimeEnvironment;
 /**
  * bindService across apps under `apksim os` (docs/multi-app.md phase 4). The client's side: a bind that resolves to
  * another app's exported service goes to the system (`[apksim] system: bind ID INTENT APK`); the system has that app
- * bind its own service and export the binder (RemoteBinders), and answers `system bound ID PORT HANDLE`, upon which
+ * bind its own service and export the binder (RemoteBinders), and answers `system bound ID ENDPOINT HANDLE`, upon which
  * the connection gets onServiceConnected with a proxy, on the main thread (or the bind's Executor). The service's
  * side: `system bind TOKEN INTENT` binds the app's own service as any bind here (BoundServices) and prints `[apksim]
- * system: bound TOKEN PORT HANDLE`. When the service's app ends, the proxy dies: the connection gets
+ * system: bound TOKEN ENDPOINT HANDLE` (ENDPOINT: RemoteBinders.endpoint, the port and its key). When the service's app ends, the proxy dies: the connection gets
  * onServiceDisconnected and onBindingDied, as on a device when the service's process goes.
  */
 final class RemoteServices {
@@ -33,7 +33,9 @@ final class RemoteServices {
     final ServiceConnection connection;
     final Executor executor;
     final ComponentName name;
-    IBinder binder;
+    volatile IBinder binder;
+    /** Its service went (onBindingDied was called); kept until unbindService, which then calls nothing back. */
+    volatile boolean ended;
 
     Binding(int id, ServiceConnection connection, Executor executor, ComponentName name) {
       this.id = id;
@@ -70,43 +72,52 @@ final class RemoteServices {
     return true;
   }
 
-  /** Unbinds every binding of a connection to another app's service; false if it has none. */
+  /**
+   * Unbinds every binding of a connection to another app's service; false if it has none. One whose service already
+   * went still counts (the app owes unbindService after onBindingDied), and nothing is called back for it.
+   */
   static boolean unbind(ServiceConnection connection) {
     List<Binding> gone = new ArrayList<>();
     synchronized (bindings) {
       for (Binding b : bindings.values()) if (b.connection == connection) gone.add(b);
       for (Binding b : gone) bindings.remove(b.id);
     }
-    for (Binding b : gone) SystemLink.send("unbind " + b.id);
+    for (Binding b : gone) if (!b.ended) SystemLink.send("unbind " + b.id);
     return !gone.isEmpty();
   }
 
-  /** `system bound ID PORT HANDLE`: the other app's binder (PORT 0: its onBind returned null). */
-  static String bound(int id, int port, int handle) throws Exception {
+  /** `system bound ID ENDPOINT HANDLE`: the other app's binder (ENDPOINT 0: its onBind returned null). */
+  static String bound(int id, String endpoint, int handle) throws Exception {
     Binding b;
     synchronized (bindings) {
       b = bindings.get(id);
     }
-    if (b == null) return "no binding " + id;  // unbound meanwhile: the system unbinds it there
-    if (port == 0) {
+    if (b == null || b.ended) return "no binding " + id;  // unbound meanwhile: the system unbinds it there
+    if (endpoint.equals("0")) {
       run(b, () -> b.connection.onNullBinding(b.name));
       return "ok";
     }
-    IBinder binder = RemoteBinders.get(port, handle);
-    b.binder = binder;
-    // The service's process going is the binding dying, as LoadedApk's ServiceDispatcher sees it.
+    IBinder binder = RemoteBinders.get(endpoint, handle);
+    // The service's process going is the binding dying, as LoadedApk's ServiceDispatcher sees it. Linked first: if
+    // it is already gone, the system's `unbound` follows and only the failure is logged (no disconnect without a
+    // connect).
     binder.linkToDeath(() -> ended(id), 0);
+    b.binder = binder;
     run(b, () -> b.connection.onServiceConnected(b.name, binder));
     return "ok";
   }
 
-  /** `system unbound ID`, or a proxy's death: the service went (its app ended, or it refused the bind). */
+  /**
+   * `system unbound ID`, or a proxy's death: the service went (its app ended, or it refused the bind). Called back
+   * once, whichever comes first; the binding stays until unbindService.
+   */
   static String ended(int id) {
     Binding b;
     synchronized (bindings) {
-      b = bindings.remove(id);
+      b = bindings.get(id);
+      if (b == null || b.ended) return "no binding " + id;
+      b.ended = true;
     }
-    if (b == null) return "no binding " + id;
     if (b.binder != null) {
       run(b, () -> {
         b.connection.onServiceDisconnected(b.name);
@@ -143,7 +154,7 @@ final class RemoteServices {
       @Override
       public void onServiceConnected(ComponentName name, IBinder service) {
         try {
-          SystemLink.send("bound " + token + " " + RemoteBinders.port() + " " + RemoteBinders.export(service));
+          SystemLink.send("bound " + token + " " + RemoteBinders.endpoint() + " " + RemoteBinders.export(service));
         } catch (Exception e) {
           System.err.println("[apksim] cannot hand " + name.flattenToShortString() + " to another app: " + e);
           SystemLink.send("unbound " + token);

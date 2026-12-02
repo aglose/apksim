@@ -84,21 +84,26 @@ the app that owns it comes back as the same object. Calls arrive on binder threa
 main thread; one-way calls to one app run one at a time in order. When the service's app ends, the connection gets
 `onServiceDisconnected` then `onBindingDied`, and `linkToDeath` recipients are told; a call on a dead binder throws
 DeadObjectException. A service that is not exported is refused with SecurityException, as on a device, and never
-reaches the system.
+reaches the system; an implicit intent with neither a component nor a package throws IllegalArgumentException ("Service
+Intent must be explicit"); and an app binds only the services of apps its package visibility shows, as a device's
+AppsFilter makes the others unresolvable.
 
 How it works: the bind goes through the shell (`[apksim] system: bind ID INTENT APK`; `system bind TOKEN INTENT` to
-the service's app, which binds its own service as any bind and answers `[apksim] system: bound TOKEN PORT HANDLE`;
-`system bound ID PORT HANDLE` to the client; `unbind` and `unbound` the same way), and the calls do not: each app that
-hands a binder out serves it from a loopback socket of its own (`RemoteBinders`), and the other app holds a proxy that
-sends each transaction's Parcel there and waits for the reply, as a BinderProxy does through the kernel. Robolectric's
+the service's app, which binds its own service as any bind and answers `[apksim] system: bound TOKEN ENDPOINT HANDLE`;
+`system bound ID ENDPOINT HANDLE` to the client; `unbind` and `unbound` the same way), and the calls do not: each app
+that hands a binder out serves it from a loopback socket of its own (`RemoteBinders`), and the other app holds a proxy
+that sends each transaction's Parcel there and waits for the reply, as a BinderProxy does through the kernel. An
+endpoint takes only connections that open with its random key (ENDPOINT is "PORT:KEY", which only the system hands
+on), caps each frame, and reads Serializable values through a filter of JDK value classes. Robolectric's
 Parcel holds typed Java values, not bytes, so a Parcel is carried value by value, each binder in it as its app's
 endpoint and handle. `RemoteServices` is the binding's side. Measured in CI: 10,000 calls of a two-int AIDL method
 take tens of microseconds each (`scripts/crossapp-check.py` prints the mean; a device's binder takes a few).
 
-Not done yet: file descriptors in a Parcel (a call that carries one fails with IllegalArgumentException rather than
-losing it), `Binder.getCallingUid()` and `getCallingPid()` for the other app, broadcasts and content providers across
-apps, and a service's binders released when no other app holds them (an app keeps each binder it handed out until it
-ends).
+Not done yet: file descriptors in a Parcel (Robolectric's Parcel holds one as its number, so the other app reads a
+number that means nothing in its process: do not pass a ParcelFileDescriptor across apps yet), `Binder.getCallingUid()`
+and `getCallingPid()` for the other app, bind flags other than BIND_AUTO_CREATE (the service's app always binds with
+it), broadcasts and content providers across apps, and a service's binders released when no other app holds them (an
+app keeps each binder it handed out until it ends).
 
 ## Phases
 

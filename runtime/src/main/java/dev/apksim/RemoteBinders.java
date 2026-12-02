@@ -48,13 +48,24 @@ import java.util.concurrent.atomic.AtomicInteger;
  * identity holds as it does with binder handles. When a connection ends, every proxy to that endpoint is dead:
  * transact throws DeadObjectException and death recipients (linkToDeath) are told.
  *
+ * <p>An endpoint is open to anything on loopback, so a connection first sends the endpoint's key (64 random bits, made
+ * at start and handed to other apps only through the system, with the port: "PORT:KEY"); a connection without it is
+ * closed before anything is read from it. Frames are capped (binder's own limit is 1 MB a transaction), and a
+ * Serializable value is read with a filter that admits only JDK value classes.
+ *
  * <p>Robolectric's Parcel is a list of typed Java values, not bytes, and Parcel.marshall refuses binders; this walks
- * that list (ShadowParcel's ByteBuffer, by reflection) and writes each value with a tag. File descriptors are not
- * carried yet: a Parcel with one fails the call (IllegalArgumentException), not silently.
+ * that list (ShadowParcel's ByteBuffer, by reflection: robolectric-overrides.md) and writes each value with a tag.
+ * File descriptors are not carried yet, and cannot be told apart: ShadowParcel stores one as its int, so the other app
+ * reads a number that means nothing in its process (docs/multi-app.md "Not done yet").
  */
 final class RemoteBinders {
   private static final int TX = 1, REPLY = 2;
   private static final int OK = 0, FAILED = 1, NO_HANDLE = 2, EXCEPTION = 3;
+  /** The largest frame read: past it the connection is closed (a stray client's bytes, not a transaction). */
+  private static final int MAX_FRAME = 16 << 20;
+  private static final long KEY = new java.security.SecureRandom().nextLong();
+  private static final java.io.ObjectInputFilter VALUES = java.io.ObjectInputFilter.Config.createFilter(
+      "maxdepth=20;maxrefs=100000;maxbytes=" + MAX_FRAME + ";java.lang.*;java.util.*;java.math.*;java.time.*;!*");
 
   private static ServerSocket server;
   private static final Map<Integer, IBinder> exported = new ConcurrentHashMap<>();
@@ -81,7 +92,7 @@ final class RemoteBinders {
         while (true) {
           try {
             Socket c = s.accept();
-            new Conn(c, -1).start();
+            pool.execute(() -> admit(c));
           } catch (IOException e) {
             return;
           }
@@ -91,6 +102,32 @@ final class RemoteBinders {
       t.start();
     }
     return server.getLocalPort();
+  }
+
+  /** This instance's endpoint as other instances reach it: "PORT:KEY". */
+  static String endpoint() throws IOException {
+    return port() + ":" + Long.toHexString(KEY);
+  }
+
+  /** A connection from another instance, once it has sent this endpoint's key; any other is closed. */
+  private static void admit(Socket c) {
+    try {
+      c.setSoTimeout(5000);
+      long key = new DataInputStream(c.getInputStream()).readLong();
+      if (!java.security.MessageDigest.isEqual(longBytes(key), longBytes(KEY))) throw new IOException("wrong key");
+      c.setSoTimeout(0);
+      new Conn(c, -1, 0).start();
+    } catch (IOException e) {
+      try {
+        c.close();
+      } catch (IOException ignored) {
+        // Closed.
+      }
+    }
+  }
+
+  private static byte[] longBytes(long v) {
+    return java.nio.ByteBuffer.allocate(8).putLong(v).array();
   }
 
   /** The handle another instance reaches a local binder by. */
@@ -106,25 +143,31 @@ final class RemoteBinders {
     }
   }
 
-  /** The binder another instance exported as HANDLE from its endpoint at PORT. */
-  static IBinder get(int port, int handle) throws IOException {
-    if (port == port()) {
+  /** The binder another instance exported as HANDLE from its ENDPOINT ("PORT:KEY", from {@link #endpoint}). */
+  static IBinder get(String endpoint, int handle) throws IOException {
+    int colon = endpoint.indexOf(':');
+    if (colon < 0) throw new IOException("not a binder endpoint: " + endpoint);
+    return get(Integer.parseInt(endpoint.substring(0, colon)), Long.parseUnsignedLong(endpoint.substring(colon + 1), 16), handle);
+  }
+
+  private static IBinder get(int port, long key, int handle) throws IOException {
+    if (port == port() && key == KEY) {
       IBinder b = exported.get(handle);
       if (b != null) return b;
     }
     synchronized (proxies) {
-      return proxies.computeIfAbsent(((long) port << 32) | (handle & 0xffffffffL), k -> new Proxy(port, handle));
+      return proxies.computeIfAbsent(((long) port << 32) | (handle & 0xffffffffL), k -> new Proxy(port, key, handle));
     }
   }
 
-  private static Conn connect(int port) throws IOException {
+  private static Conn connect(int port, long key) throws IOException {
     Conn c = out.get(port);
     if (c != null && !c.closed) return c;
     synchronized (out) {
       c = out.get(port);
       if (c != null && !c.closed) return c;
       Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
-      c = new Conn(s, port);
+      c = new Conn(s, port, key);
       out.put(port, c);
       c.start();
       return c;
@@ -149,12 +192,17 @@ final class RemoteBinders {
     });
     volatile boolean closed;
 
-    Conn(Socket s, int port) throws IOException {
+    /** KEY: the endpoint's key, sent first on a connection made here (0 for one accepted here, already admitted). */
+    Conn(Socket s, int port, long key) throws IOException {
       this.socket = s;
       this.port = port;
       s.setTcpNoDelay(true);
       os = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
       is = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
+      if (port >= 0) {
+        os.writeLong(key);
+        os.flush();
+      }
     }
 
     void start() {
@@ -181,7 +229,9 @@ final class RemoteBinders {
         while (true) {
           int type = is.readByte();
           int tx = is.readInt(), a = is.readInt(), b = is.readInt(), c = is.readInt();
-          byte[] payload = new byte[is.readInt()];
+          int length = is.readInt();
+          if (length < 0 || length > MAX_FRAME) throw new IOException("a frame of " + length + " bytes");
+          byte[] payload = new byte[length];
           is.readFully(payload);
           if (type == REPLY) {
             CompletableFuture<Object[]> f = waiting.remove(tx);
@@ -193,8 +243,8 @@ final class RemoteBinders {
             else pool.execute(call);
           }
         }
-      } catch (IOException e) {
-        close();
+      } catch (IOException | RuntimeException | OutOfMemoryError e) {
+        close();  // (a waiting call is then told its other side is gone, not left waiting)
       }
     }
 
@@ -212,7 +262,9 @@ final class RemoteBinders {
           status = b.transact(code, data, reply, flags) ? OK : FAILED;
           if (reply != null) answer = encode(reply);
         } catch (Throwable e) {
-          // What escapes onTransact on a device is logged and the caller sees a failed call, not this exception.
+          // ShadowBinder already writes an app's exception into the reply, as a device does. What escapes is a
+          // RemoteException of the service's own (a dead callback) or a Parcel this cannot carry: logged here, and the
+          // caller gets a RemoteException rather than an empty reply read as zeros.
           System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
           status = EXCEPTION;
         } finally {
@@ -255,6 +307,7 @@ final class RemoteBinders {
       }
       int status = (Integer) r[0];
       if (status == NO_HANDLE) throw new android.os.DeadObjectException("binder handle " + handle + " is gone");
+      if (status == EXCEPTION) throw new RemoteException("the call " + code + " failed in the app at binder port " + port);
       if (reply != null && ((byte[]) r[1]).length > 0) decode((byte[]) r[1], reply);
       return status == OK;
     }
@@ -292,11 +345,13 @@ final class RemoteBinders {
   /** A binder in another instance (BinderProxy). */
   static final class Proxy implements IBinder {
     final int port, handle;
+    final long key;
     private final List<DeathRecipient> recipients = new ArrayList<>();
     private volatile boolean dead;
 
-    Proxy(int port, int handle) {
+    Proxy(int port, long key, int handle) {
       this.port = port;
+      this.key = key;
       this.handle = handle;
     }
 
@@ -304,7 +359,7 @@ final class RemoteBinders {
     public boolean transact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
       if (dead) throw new android.os.DeadObjectException();
       try {
-        return connect(port).call(handle, code, data, reply, flags);
+        return connect(port, key).call(handle, code, data, reply, flags);
       } catch (IOException e) {
         die();
         throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
@@ -327,7 +382,7 @@ final class RemoteBinders {
     public boolean pingBinder() {
       if (dead) return false;
       try {
-        connect(port);
+        connect(port, key);
         return true;
       } catch (IOException e) {
         return false;
@@ -358,12 +413,18 @@ final class RemoteBinders {
     public void linkToDeath(DeathRecipient recipient, int flags) throws RemoteException {
       if (dead) throw new android.os.DeadObjectException();
       try {
-        connect(port);  // a connection to watch
+        connect(port, key);  // a connection to watch
       } catch (IOException e) {
         throw new android.os.DeadObjectException();
       }
       synchronized (recipients) {
         recipients.add(recipient);
+      }
+      if (dead) {  // died meanwhile: die() may have taken the list before the add
+        synchronized (recipients) {
+          recipients.remove(recipient);
+        }
+        throw new android.os.DeadObjectException();
       }
     }
 
@@ -509,9 +570,11 @@ final class RemoteBinders {
       o.writeByte(T_BINDER);
       if (b instanceof Proxy p) {
         o.writeInt(p.port);
+        o.writeLong(p.key);
         o.writeInt(p.handle);
       } else {
         o.writeInt(port());
+        o.writeLong(KEY);
         o.writeInt(export(b));
       }
     } else if (v instanceof FileDescriptor) {
@@ -578,11 +641,12 @@ final class RemoteBinders {
         return b;
       }
       case T_BINDER:
-        return get(in.readInt(), in.readInt());
+        return get(in.readInt(), in.readLong(), in.readInt());
       case T_OBJECT: {
         byte[] b = new byte[in.readInt()];
         in.readFully(b);
         try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(b))) {
+          ois.setObjectInputFilter(VALUES);
           return ois.readObject();
         } catch (ClassNotFoundException e) {
           throw new IOException(e);
