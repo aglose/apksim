@@ -1077,12 +1077,23 @@ final class DeviceControls {
         // bringing the app forward, and a token marks it for the result.
         if (a.length != 4) return "usage: system deliver TOKEN INTENT";
         int token = Integer.parseInt(a[2]);
-        Intent intent = SystemLink.decode(a[3]);
-        if (intent == null || intent.getComponent() == null || !app.getPackageName().equals(intent.getComponent().getPackageName())) {
-          if (token != 0) SystemLink.result(token, Activity.RESULT_CANCELED, null);
-          return "error: not an intent for " + app.getPackageName();
+        Intent intent;
+        String refused = null;
+        try {
+          intent = SystemLink.decode(a[3]);
+          if (token != 0) intent.putExtra(SystemLink.TOKEN_EXTRA, token);  // (unparcels the extras: a class it lacks throws here)
+          android.content.ComponentName c = intent.getComponent();
+          // This app's own manifest decides, not the sender's check: an app can print any line on its output.
+          if (c == null || !app.getPackageName().equals(c.getPackageName())) refused = "not an intent for " + app.getPackageName();
+          else if (!app.getPackageManager().getActivityInfo(c, 0).exported) refused = c.getClassName() + " is not exported";
+        } catch (Exception e) {
+          intent = null;
+          refused = e.toString();
         }
-        if (token != 0) intent.putExtra(SystemLink.TOKEN_EXTRA, token);
+        if (refused != null) {
+          if (token != 0) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+          return "error: " + refused;
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (hiddenBy != null) show();
         ActivityController<? extends Activity> top = stack.peek();
@@ -1295,6 +1306,7 @@ final class DeviceControls {
   }
 
   private String rebuildFromSavedState() {
+    results.cancelForOthers();  // the activities other apps are waiting on are replaced: their requests are cancelled
     java.util.List<ActivityController<? extends Activity>> old = new java.util.ArrayList<>(stack);
     java.util.Collections.reverse(old);  // bottom first
     java.util.List<android.os.Bundle> states = new java.util.ArrayList<>();

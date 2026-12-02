@@ -50,9 +50,8 @@ class Instance:
                 self.port = int(m.group(1))
             if "first-frame" in line or ("[apksim]" in line and "first frame" in line):
                 self.ready.set()
-            i = line.find(MARK)
-            if i >= 0:
-                self.lines.put(line[i + len(MARK):].split(" "))
+            if line.startswith(MARK):  # as the shell reads them: a line of its own
+                self.lines.put(line[len(MARK):].split(" "))
         self.ready.set()
 
     def ctl(self, cmd, timeout=60.0):

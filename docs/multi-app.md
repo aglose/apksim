@@ -62,7 +62,8 @@ or with `QUERY_ALL_PACKAGES`), as Android 11's package visibility does. An inten
 exported activity, explicit or implicit, opens that app: its activity slides in over the one that started it, and when
 it finishes, or Back leaves its last activity, the first app slides back. A result (startActivityForResult, the
 Activity Result APIs) comes back to the requester, and RESULT_CANCELED when the other app ends without answering. An
-activity that is not exported is refused, as on a device, with RESULT_CANCELED for a request.
+activity that is not exported is refused (by the app that has it too, whatever the sender says): a request is answered
+RESULT_CANCELED, where a device would throw SecurityException. Only the app a request went to can answer it.
 
 How it works: the shell tells each instance about the others (`system peer APK`); an instance prints an intent for
 another app on its output (`[apksim] system: start ID INTENT APK`, the intent as base64 of its Parcel), the shell opens

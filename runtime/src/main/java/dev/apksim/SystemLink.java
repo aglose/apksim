@@ -52,14 +52,6 @@ final class SystemLink {
 
   private SystemLink() {}
 
-  static boolean linked() {
-    return !PEERS.isEmpty();
-  }
-
-  static Peer peer(String pkg) {
-    return PEERS.get(pkg);
-  }
-
   /** `system peer APK`: another app the system runs. Answers "ok PACKAGE visible|hidden". */
   static String addPeer(Application app, String apk) throws Exception {
     Peer p = parse(Path.of(apk));
@@ -184,8 +176,9 @@ final class SystemLink {
         if (!e.getTagName().equals("intent")) continue;
         IntentFilter asked = filter(e);
         Intent probe = new Intent(asked.countActions() > 0 ? asked.getAction(0) : null);
-        if (asked.countDataSchemes() > 0) probe.setData(android.net.Uri.parse(asked.getDataScheme(0) + "://x"));
-        if (asked.countDataTypes() > 0) probe.setType(asked.getDataType(0));
+        android.net.Uri data = asked.countDataSchemes() > 0 ? android.net.Uri.parse(asked.getDataScheme(0) + "://x") : null;
+        String type = asked.countDataTypes() > 0 ? asked.getDataType(0) : null;
+        probe.setDataAndType(data, type);  // (setType alone would clear the data)
         for (PeerActivity a : p.activities()) {
           for (IntentFilter f : a.filters()) if (f.match(null, probe, false, "apksim") >= 0) return true;
         }

@@ -63,6 +63,12 @@ final class ActivityResults {
     return "ok";
   }
 
+  /** Answers other apps' requests RESULT_CANCELED, as when the activities they started go away (restart, rebuild). */
+  void cancelForOthers() {
+    for (int token : forOther.values()) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+    forOther.clear();
+  }
+
   /** An activity started here for another app's request: its result goes back to the system under {@code token}. */
   void startedFor(Activity a, int token) {
     forOther.put(a, token);
@@ -113,9 +119,7 @@ final class ActivityResults {
   void clear() {
     inApp.clear();
     elsewhere.clear();
-    // The other apps' requests are answered, as a device's would be when the activity they started goes away.
-    for (int token : forOther.values()) SystemLink.result(token, Activity.RESULT_CANCELED, null);
-    forOther.clear();
+    cancelForOthers();
     if (pickTicket >= 0) SimWindow.dismissPick();
     pickTicket = -1;
     picking = null;

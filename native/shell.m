@@ -444,10 +444,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   for (NSNumber *t in self.requests.allKeys) {
     NSArray *r = self.requests[t];
     if (r[0] == a) [self.requests removeObjectForKey:t];
-  }
-  for (NSString *c in a.waiting) {
-    NSArray<NSString *> *w = [c componentsSeparatedByString:@" "];
-    if (w.count > 2 && w[2].intValue) [self answer:w[2].intValue code:0 data:@"-"];
+    else if (r[2] == a) [self answer:t.intValue code:0 data:@"-"];  // waiting, or delivered and not answered
   }
   [a.waiting removeAllObjects];
   for (ShellApp *o in self.apps)
@@ -844,14 +841,16 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     ShellApp *to = nil;
     for (ShellApp *o in self.apps)
       if (o != a && [o.apk isEqualToString:apk] && (!to || (to.state == AppStopped && o.state != AppStopped))) to = o;
+    if (!to) {
+      if (![w[1] isEqualToString:@"0"]) [self send:a command:[NSString stringWithFormat:@"system result %@ 0 -", w[1]]];
+      return;
+    }
+    // A request remembers who made it and who it went to: only that app may answer it, and if it ends first the
+    // requester gets RESULT_CANCELED.
     int token = 0;
     if (![w[1] isEqualToString:@"0"]) {
       token = ++self.lastToken;
-      self.requests[@(token)] = @[ a, w[1] ];
-    }
-    if (!to) {
-      if (token) [self answer:token code:0 data:@"-"];
-      return;
+      self.requests[@(token)] = @[ a, w[1], to ];
     }
     NSString *cmd = [NSString stringWithFormat:@"system deliver %d %@", token, w[2]];
     if (to.state == AppRunning) [self send:to command:cmd];
@@ -863,6 +862,8 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     if (self.front == a && self.mode == ModeApp) [self cross:to from:a back:NO];
     else [self open:to];
   } else if ([w[0] isEqualToString:@"result"] && w.count == 4) {
+    NSArray *r = self.requests[@(w[1].intValue)];
+    if (!r || r[2] != a) return;  // not a request this app was given
     [self answer:w[1].intValue code:w[2].intValue data:w[3]];
     // The activity that answered finished: as in its caller's task on a device, the caller comes back.
     ShellApp *caller = a.caller;

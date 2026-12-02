@@ -697,6 +697,9 @@ if [[ -f "$PEER_APK" ]]; then
   cp "$PEER_APK" "$OUT/peer.apk"
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
     /checks/crossapp-check.py apksim app.apk peer.apk
+elif [[ -n "${CI:-}" ]]; then
+  echo "ci-smoke: no peer fixture at $PEER_APK: CI builds it (:peer:assembleDebug)" >&2
+  exit 1
 else
   echo "ci-smoke: no peer fixture at $PEER_APK (testapks/composeapp: ./gradlew :peer:assembleDebug); cross-app check skipped" >&2
 fi
