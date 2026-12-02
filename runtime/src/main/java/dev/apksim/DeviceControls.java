@@ -418,16 +418,18 @@ final class DeviceControls {
       SimWindow.setSystemBars(0, 0, false, false);
       return;
     }
-    boolean darkStatus = false;
-    boolean darkNav = false;
+    boolean[] dark = darkBars();
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1]);
+  }
+
+  /** Whether the top activity asks for dark status bar icons and a dark navigation handle (light bars). */
+  private boolean[] darkBars() {
     ActivityController<? extends Activity> top = stack.peek();
-    if (hiddenBy == null && top != null) {
-      android.view.WindowInsetsController c = top.get().getWindow().getDecorView().getWindowInsetsController();
-      int appearance = c == null ? 0 : c.getSystemBarsAppearance();
-      darkStatus = (appearance & android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0;
-      darkNav = (appearance & android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) != 0;
-    }
-    SimWindow.setSystemBars(bars[0], bars[1], darkStatus, darkNav);
+    if (hiddenBy != null || top == null) return new boolean[2];
+    android.view.WindowInsetsController c = top.get().getWindow().getDecorView().getWindowInsetsController();
+    int appearance = c == null ? 0 : c.getSystemBarsAppearance();
+    return new boolean[] {(appearance & android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0,
+        (appearance & android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) != 0};
   }
 
   private void appCopied() {
@@ -548,6 +550,21 @@ final class DeviceControls {
       }
       case "resume", "unlock" -> {
         return show();
+      }
+      case "sysbars" -> {
+        // sysbars: the system bars as a window that draws them must (the system shell, native/shell.m, draws them over
+        // a headless instance's frames): their heights in display pixels, and whether their icons are dark.
+        int[] bars = SystemBars.drawn(hiddenBy != null);
+        boolean[] dark = darkBars();
+        // hidden: home when the app went to the background (`home`, or Back on its root activity), lock, or none.
+        return "status=" + bars[0] + " nav=" + bars[1] + " darkStatus=" + (dark[0] ? 1 : 0) + " darkNav=" + (dark[1] ? 1 : 0)
+            + " hidden=" + (hiddenBy == null ? "none" : hiddenBy);
+      }
+      case "appicon" -> {
+        // appicon FILE.png [SIZE]: the app's launcher icon, SIZE px square (default 192), and its label in the answer
+        // ("ok LABEL"). The system shell (`apksim --os`, native/shell.m) caches it for its home screen.
+        if (a.length < 2) return "error: appicon FILE.png [SIZE]";
+        return appIcon(Storage.absolute(a[1]).toString(), a.length > 2 ? Integer.parseInt(a[2]) : 192);
       }
       case "record" -> {
         // record start [FILE.mov|FILE.mp4] | stop | toggle: the screen as a movie (Mac window only). Default file: work/screenshots.
@@ -973,6 +990,29 @@ final class DeviceControls {
       top.get().getWindow().getDecorView().invalidate();
     }
     return "ok";
+  }
+
+  private String appIcon(String path, int size) {
+    if (size < 16 || size > 1024) return "error: SIZE is 16 to 1024";
+    Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+    try {
+      try {
+        Drawable icon = app.getPackageManager().getApplicationIcon(app.getApplicationInfo());
+        icon.setBounds(0, 0, size, size);
+        icon.draw(new Canvas(b));
+      } catch (RuntimeException e) {
+        // No usable icon: a transparent square, and the shell draws the label's first letter.
+      }
+      try (java.io.FileOutputStream out = new java.io.FileOutputStream(path)) {
+        b.compress(Bitmap.CompressFormat.PNG, 100, out);
+      } catch (java.io.IOException e) {
+        return "error: " + e.getMessage();
+      }
+    } finally {
+      b.recycle();
+    }
+    // One line: a label with a line break would end the answer early.
+    return "ok " + String.valueOf(app.getApplicationInfo().loadLabel(app.getPackageManager())).replaceAll("\\s+", " ").trim();
   }
 
   /** The home screen (the app's icon and name; tap to return) or a dark lock screen. */
