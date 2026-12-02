@@ -17,8 +17,10 @@ import org.junit.runner.notification.Failure;
  * hands it the APK and its own stdin, stdout and stderr (native/apksim-client.c), and this process becomes that
  * instance, minus the half of a cold start that does not depend on the APK. No app code runs before the launch.
  *
- * <p>Each instance starts the next standby once its first frame is up ({@link #spawnNext}). A standby quits when
- * apksim.jar changes (it would run the old build) and after {@code -Dapksim.standbyIdle} seconds unused.
+ * <p>Each instance starts the next standby once its first frame is up ({@link #spawnNext}). With a pool
+ * ({@code APKSIM_STANDBYS}, {@code -Dapksim.standbys}), each standby that is ready starts the next empty slot's.
+ * A standby quits when apksim.jar changes (it would run the old build) and after {@code -Dapksim.standbyIdle} seconds
+ * unused.
  */
 final class Standby {
   private static boolean adopted;
@@ -65,6 +67,9 @@ final class Standby {
       quit(pidFile, null);
     }
     Timing.mark("standby-ready");
+    // A pool (APKSIM_STANDBYS above 1): the next empty slot boots now, after this one, so standbys never boot together
+    // and a pool fills one at a time. Several apps opened one after another then each find one ready.
+    if (Integer.getInteger("apksim.standbys", 1) > 1) spawnNext();
     long idleMs = Long.getLong("apksim.standbyIdle", 3600) * 1000;
     long until = System.currentTimeMillis() + idleMs;
     while (true) {
@@ -93,6 +98,10 @@ final class Standby {
       nativeClose(listen);
       if (!nativeAdopt()) Runtime.getRuntime().halt(1);  // the client went away
       adopted = true;
+      // The instance this becomes refills the slot it leaves (spawnNextSoon), even if the standby started another.
+      synchronized (Standby.class) {
+        spawned = false;
+      }
       // Relative paths (in control commands, say) are the launch's, wherever this JVM started.
       if (nativeChdir(parts.get(1))) System.setProperty("user.dir", parts.get(1));
       System.clearProperty("apksim.standby");
@@ -296,8 +305,10 @@ final class Standby {
     // limit and get the running instance killed.
     if (Footprint.memoryShort()) return;
     try {
-      List<String> cmd = new ArrayList<>(List.of(System.getProperty("apksim.root") + "/apksim", "--spawn-standby"));
-      if (!flags.isEmpty()) cmd.add(flags);
+      // FLAGS (possibly empty), then the pool's size: the launcher fills its first empty slot.
+      int pool = Math.max(1, Math.min(8, Integer.getInteger("apksim.standbys", 1)));
+      List<String> cmd = new ArrayList<>(
+          List.of(System.getProperty("apksim.root") + "/apksim", "--spawn-standby", flags, String.valueOf(pool)));
       new ProcessBuilder(cmd).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
           .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
     } catch (Exception e) {

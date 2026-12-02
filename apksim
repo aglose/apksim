@@ -209,16 +209,24 @@ esac
 # none. APKSIM_STANDBY=0 turns this off.
 if [[ "${1:-}" == --spawn-standby ]]; then
   FLAGS="${2:-}"
-  SOCK="$("$CLIENT" sock "$KEY" "$FLAGS")"
-  # Alive (booting, or ready on its socket), or there and out of reach: a beamed instance (this runs in its sandbox)
-  # may signal only itself, so kill -0 on its booting standby answers "not permitted", which is not a dead one.
-  if [[ -f "$SOCK.pid" ]]; then
-    ALIVE="$(kill -0 "$(cat "$SOCK.pid" 2>/dev/null)" 2>&1)" && exit 0
-    [[ "$ALIVE" == *"not permitted"* ]] && exit 0
-  fi
+  # A pool of N standbys (APKSIM_STANDBYS, passed on by the instance or standby that runs this): the first empty slot
+  # gets one. A standby that is ready starts the next one itself (Standby.await), so a pool fills one standby at a time.
+  POOL="${3:-1}"; [[ "$POOL" =~ ^[1-8]$ ]] || POOL=1
+  SOCK=""
+  while read -r S; do
+    # Alive (booting, or ready on its socket), or there and out of reach: a beamed instance (this runs in its sandbox)
+    # may signal only itself, so kill -0 on its booting standby answers "not permitted", which is not a dead one.
+    if [[ -f "$S.pid" ]]; then
+      ALIVE="$(kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>&1)" && continue
+      [[ "$ALIVE" == *"not permitted"* ]] && continue
+    fi
+    SOCK="$S"; break
+  done < <("$CLIENT" sock "$KEY" "$FLAGS" "$POOL")
+  [[ -n "$SOCK" ]] || exit 0
   # Dead (killed, OOM-killed, or a container restarted with its /tmp): its socket, if left, would keep every later
   # spawn from starting one and every launch cold.
   rm -f "$SOCK" "$SOCK.pid"
+  export APKSIM_STANDBYS="$POOL"
   ARGS=(--standby "$SOCK")
   [[ "$FLAGS" == *n* ]] && ARGS+=(--no-network)
   [[ "$FLAGS" == *s* ]] && ARGS+=(--no-sandbox)
@@ -238,10 +246,12 @@ if [[ "${1:-}" == --spawn-standby ]]; then
 fi
 if [[ "${1:-}" == --stop-standbys ]]; then
   # This folder's standbys (they also quit after an hour unused, or when work/apksim.jar or work/app.aot change).
+  # Every pool slot (APKSIM_STANDBYS) of each name.
   for FLAGS in "" n s ns k nk sk nsk b nb kb nkb; do
-    SOCK="$("$CLIENT" sock "$KEY" "$FLAGS")"
-    [[ -f "$SOCK.pid" ]] && kill "$(cat "$SOCK.pid")" 2>/dev/null && echo "stopped standby $(cat "$SOCK.pid")"
-    rm -f "$SOCK" "$SOCK.pid"
+    while read -r SOCK; do
+      [[ -f "$SOCK.pid" ]] && kill "$(cat "$SOCK.pid")" 2>/dev/null && echo "stopped standby $(cat "$SOCK.pid")"
+      rm -f "$SOCK" "$SOCK.pid"
+    done < <("$CLIENT" sock "$KEY" "$FLAGS" 8)
   done
   for S in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     for BASE in "" n s ns m nm sm nsm; do
@@ -598,6 +608,13 @@ FLAGS="${NO_NET:+n}${NO_SANDBOX:+s}${APKSIM_NO_CORE:+k}${APKSIM_CRAWL_MEM:+m}"
 if [[ "${APKSIM_STANDBY_SLOT:-}" =~ ^[0-9]+$ && -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
   FLAGS="${FLAGS}w${APKSIM_STANDBY_SLOT}"
   EXTRA+=("-Dapksim.standbySpawnDelayMs=${APKSIM_STANDBY_SPAWN_DELAY_MS:-400}" "-Dapksim.standbyJitIdle=false")
+# How many standbys to keep ready for this folder (APKSIM_STANDBYS, 1 to 8, default 1): with 2 or more, several apps
+# opened one after another all launch warm, each in a JVM of its own (docs/multi-app.md). Always passed, as a standby
+# keeps the value it booted with. (Not with a crawl worker's own slot above, nor for beamed instances, whose agent
+# starts their standbys.)
+elif [[ -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
+  STANDBYS="${APKSIM_STANDBYS:-1}"; [[ "$STANDBYS" =~ ^[1-8]$ ]] || STANDBYS=1
+  EXTRA+=("-Dapksim.standbys=$STANDBYS")
 fi
 # A beamed instance (the agent sets APKSIM_BEAM_SANDBOX, docs/beam.md): a sandbox of its own, so standbys of its own.
 if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then
@@ -664,7 +681,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.networkUnmatched=fetch:*) [[ "${e#*=fetch:}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="--network-unmatched fetch: (its file is outside the state folder)"; } ;;
       -Dapksim.networkIgnoreQuery=*|-Dapksim.networkIgnoreHeader=*|-Dapksim.networkUnmatched=*|-Dapksim.networkLoose=*) ;;
       # Class probes and resource hits (crawl.py --record-deps): Probes.reload reads them as the standby takes the launch.
-      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*) ;;
+      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*) ;;
       -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*) ;;
       *) WARM_OK=""; COLD_OPT="the option ${e%%=*}" ;;
     esac

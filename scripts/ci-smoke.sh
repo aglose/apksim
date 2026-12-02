@@ -17,7 +17,7 @@ cp "$APK" "$OUT/app.apk"
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
 # over the control channel, the adb device, --activity, the camera, crashes and exits), device (network, data slot, APK
-# cache), replay (replay, bisect, journeys, coverage, screenshot tests), crawl and serve.
+# cache, standby pool), replay (replay, bisect, journeys, coverage, screenshot tests), crawl and serve.
 part() { [[ " ${SMOKE_PARTS:-all} " == *" all "* || " ${SMOKE_PARTS:-all} " == *" $1 "* ]]; }
 
 if part app; then
@@ -660,6 +660,10 @@ NETCHECK_PORT=7470 "$ROOT/scripts/network-check.sh" "$APK" "$OUT/network" "$IMAG
 # A data slot's /sdcard and Settings values across launches, a container each, the app data on a shared volume.
 SLOTCHECK_PORT=7480 "$ROOT/scripts/slot-check.sh" "$APK" "$OUT/slot" "$IMAGE"
 APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cache" "$IMAGE"
+# A pool of standbys: several apps launched together all launch warm, each in a JVM of its own (APKSIM_STANDBYS).
+# --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.
+docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
+  /checks/standby-pool-check.sh /opt/apksim/work app.apk apksim 3
 fi  # device
 
 if part replay; then
