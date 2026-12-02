@@ -856,7 +856,14 @@ def rejoin_check(url, token, app, device, first_frame_timeout):
         check(nt.status == 401, f"rejoin: without the server's token it is refused ({nt.status})")
         nt.s.close()
     check((session_state(url, token, sid) or {}).get("held") is True, "rejoin: refused tries leave it held")
-    status, lg = http(url, f"/api/sessions/{sid}/log", token)
+    # The lift goes out when the session is marked held and reaches the log once the instance's loop has run it, so
+    # it can land after the poll that saw `held` (it did on CI): wait for it.
+    end = time.time() + 5
+    while True:
+        status, lg = http(url, f"/api/sessions/{sid}/log", token)
+        if (status == 200 and b"touch up 400 900" in lg) or time.time() > end:
+            break
+        time.sleep(0.2)
     check(status == 200 and b"touch up 400 900" in lg, f"rejoin: the finger left down was lifted ({status})")
 
     t0 = time.time()

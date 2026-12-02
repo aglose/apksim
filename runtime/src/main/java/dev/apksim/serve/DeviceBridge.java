@@ -427,7 +427,8 @@ public final class DeviceBridge {
           return;
         }
         // The instance's other watch connections (hostwatch, audiowatch...) end here: none apply to a device.
-        if (WATCHES.contains(l.strip())) return;
+        String word = l.strip().split("\\s+", 2)[0];  // `surfacewatch NAME` has an argument
+        if (WATCHES.contains(word)) return;
       }
     } catch (IOException e) {
       // the session went away
@@ -435,7 +436,7 @@ public final class DeviceBridge {
   }
 
   /** The first lines of an instance's event connections, none of which a device has. */
-  private static final java.util.Set<String> WATCHES = java.util.Set.of("hostwatch", "audiowatch", "netwatch", "relaywatch", "fwdwatch");
+  private static final java.util.Set<String> WATCHES = java.util.Set.of("hostwatch", "audiowatch", "netwatch", "relaywatch", "fwdwatch", "surfacewatch");
 
   private static final class PrintLines {
     final OutputStream out;

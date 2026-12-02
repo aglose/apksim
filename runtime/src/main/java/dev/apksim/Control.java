@@ -79,6 +79,12 @@ final class Control {
               h264, args.length > 3 ? Integer.parseInt(args[3]) : 4000);
           return;
         }
+        if (args[0].equals("surfacewatch")) {
+          // surfacewatch NAME: this connection becomes a feed of the screen as shared IOSurfaces, their Mach rights sent
+          // to the host's service NAME (SharedSurface; Mac only).
+          if (!SharedSurface.serve(args, s, in, out)) continue;  // refused: still a control connection
+          return;
+        }
         if (args[0].equals("netwatch")) {
           // netwatch: this connection becomes the network inspector's event stream (dev.apksim.net.Inspector).
           out.println(dev.apksim.net.Net.inspecting() ? "ok netwatch" : "error: the network inspector is off (--network-inspect)");

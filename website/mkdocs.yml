@@ -150,6 +150,7 @@ nav:
   - 'Reference':
       - 'Configuration': configuration-reference.md
       - 'Performance': performance.md
+      - 'Shared Surfaces': shared-surfaces.md
   - 'Changelog': changelog.md
   - 'Project':
       - 'System Design': system-design.md
