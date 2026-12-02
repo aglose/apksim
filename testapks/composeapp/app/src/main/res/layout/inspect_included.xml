@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Included by inspect_header.xml. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/inspect_included"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="#FF37474F">
+
+    <TextView
+        android:id="@+id/inspect_included_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:contentDescription="included text"
+        android:text="from inspect_included"
+        android:textColor="#FFFFFFFF"
+        android:textSize="12sp" />
+</FrameLayout>

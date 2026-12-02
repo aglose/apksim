@@ -43,6 +43,7 @@ first request. Only tools are offered.
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
 | `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`. Values are matched against a pattern per setting. |
 | `nodes` | The screen, filtered by `text`; `bounds` adds coordinates. |
+| `inspect` | The UI hierarchy for layout questions, views and Compose layout nodes together (docs/ui-inspection.md). `action` `tree` (default): an outline, a line a node (`id`, composable or class, `#resource-id` or test tag, text, bounds, state, `(File.kt:line)` or the layout XML, recompositions), at most `max_lines` (150), narrowed by `under` (an id), `depth`, `text`; `node`: everything about one `id` as JSON; `at`: the node at `x`,`y` and its path; `names` `on`/`off`: composables' names and call sites (on composes the screen again); `recompositions` `on`/`off`/`reset`. |
 | `screenshot` | An image, long side 640 px unless `max_size` says otherwise (0: full size). Only when called. |
 | `logcat`, `activity` | Tail of the app's log (`filter`, `lines`), top activity. |
 | `record` | `start`/`stop`/`status` of the flight recorder; `save` writes a `.apkrec` into `--out` (`docs/flight-recorder.md`; the replay lane plays it). |

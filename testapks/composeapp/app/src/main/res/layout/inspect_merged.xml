@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Included by inspect_header.xml: its views become the header's own children. -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <TextView
+        android:id="@+id/inspect_merged_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="from inspect_merged"
+        android:textColor="#FFB0BEC5"
+        android:textSize="12sp" />
+</merge>

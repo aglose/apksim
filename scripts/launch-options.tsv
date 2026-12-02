@@ -97,6 +97,7 @@ option	value	cli	serve	beam	mcp	note
 --tab-relay	flag	yes	no: the beam agent's own	server-only	no: the beam agent's own	
 --test-outputs	value	yes	no: writes files	no: writes files	no: writes files	
 --timezone	value	yes	yes	yes	yes	
+--ui-inspect	value	yes	no: a tab has no `ui` command to read it with	no: a tab has no `ui` command to read it with	yes	
 --uia	value	yes	no: test runs only	no: test runs only	no: test runs only	
 --video	value	yes	yes	yes	yes	
 --wifi	value	yes	yes	yes	yes	

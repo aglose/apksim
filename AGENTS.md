@@ -113,8 +113,8 @@ repo): read it before working with that app.
 Control commands (`drive.py PORT CMD...`, `ctl.py [@PID|@PORT] CMD`, `adb shell apksim CMD`; every answer is one
 line; the main ones, with arguments and behaviour in control-commands.md): input `tap x y`, `swipe`, `drag`, `wheel`, `pinch`, `type`,
 `key`, `back`, `paste`, `touch`, `tap-text`; reading `shot FILE.png`, `wshot`, `nodes [tree|all]`, `viewtree`,
-`activity`, `windows`, `insets`, `config`, `display`, `stats`, `frames`, `fps`, `shaders`, `video`, `gaps`, `deps`,
-`compat`, `logcat on|off`; waiting `settle`, `ping`; app lifecycle `restart [URL]`, `open URL`, `recreate`,
+`ui tree|at|node` (docs/ui-inspection.md), `activity`, `windows`, `insets`, `config`, `display`, `stats`, `frames`,
+`fps`, `shaders`, `video`, `gaps`, `deps`, `compat`, `logcat on|off`; waiting `settle`, `ping`; app lifecycle `restart [URL]`, `open URL`, `recreate`,
 `process-death`, `home`/`resume`, `lock`/`unlock`, `memory`, `quit`; device `appearance`, `locale`, `fontscale`,
 `timezone`, `clock`, `device`, `size`, `rotate`, `fold`, `skin`, `bars`, `keyboard`, `touchmode`, `animscale`,
 `maxfps`, `window`, `zoom`; simulated hardware and services `network`, `location`, `sensor`, `camera`, `bluetooth`,

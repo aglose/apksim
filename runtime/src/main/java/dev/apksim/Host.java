@@ -381,6 +381,7 @@ public class Host {
         looperNanos += System.nanoTime() - looperStart;
         updateActivityStack();
         if (stack.isEmpty()) {
+          if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
           // next activity from a posted message or a coroutine: the app runs on for a moment before apksim ends.
           if (emptySince == 0) emptySince = System.nanoTime();
@@ -421,6 +422,12 @@ public class Host {
             }
           }
         }
+        // A `ui tree` asked for from the control channel is captured here, after this turn's frame: the main thread has
+        // the rest of the frame interval for it (Inspect).
+        if (Inspect.wanted()) {
+          Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && ShadowChoreographer.getNextVsyncTimeNanos() != 0,
+              System.nanoTime() - looperStart, w, h, stack.peek().get().getClass().getName());
+        }
         if (settle != null) settle.roots = roots;
         if (settle != null && settle.check(firstFrame ? "no first frame yet" : busy(looper, roots),
             !firstFrame && pendingScript.isEmpty() && drag == null,
@@ -430,7 +437,8 @@ public class Host {
             looper.isIdle() && !anyNeedsLayout(roots))) waitTree = null;
         // Nothing to do until a message is due or something arrives: sleep (idleWait) rather than poll every 2 ms.
         boolean still = !firstFrame && settle == null && waitTree == null && drag == null && pendingScript.isEmpty()
-            && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && (controls.hidden() || !needsFrame(roots));
+            && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && !Inspect.wanted()
+            && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
         // until it is done (a sleep of up to 40 ms would delay events recorded closer together than that).
         boolean quiet = idleSleep && still && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
@@ -2163,6 +2171,7 @@ public class Host {
       rasterDirty = false;
     }
     frames++;
+    Inspect.frame(frames, roots);  // `ui rev`
     if (postInputFrames > 0) postInputFrames--;
   }
 
@@ -2584,6 +2593,12 @@ public class Host {
       case "ping" -> {
         return "pong";
       }
+      case "ui" -> {
+        // ui [rev | tree | node ID | at X Y | names | recompositions | attributes]: the UI hierarchy for an inspector
+        // (Inspect). From the control channel, `rev`, `tree` and `at` are answered without waiting for this loop.
+        ClassLoader loader = stack.isEmpty() ? app.getClassLoader() : stack.peek().get().getClass().getClassLoader();
+        return Inspect.command(a, rootViews(), w, h, stack.isEmpty() ? null : stack.peek().get().getClass().getName(), loader);
+      }
       case "activity" -> {
         return stack.isEmpty() ? "none" : stack.peek().get().getClass().getName();
       }
@@ -2643,11 +2658,16 @@ public class Host {
       }
       case "nodes" -> {
         // The windows accessibility reports (none a touch-modal or full-screen window covers); `nodes all`: every one.
-        // `nodes tree [all]`: every node with its depth, class, id and flags (Nodes.tree), for scripts/crawl.py.
+        // `nodes tree [all] [ids]`: every node with its depth, class, id and flags (Nodes.tree), for scripts/crawl.py;
+        // `ids` adds each node's id in `ui tree`.
         boolean tree = a.length > 1 && a[1].equals("tree");
-        boolean all = a.length > (tree ? 2 : 1) && a[tree ? 2 : 1].equals("all");
+        boolean all = false, ids = false;
+        for (int i = tree ? 2 : 1; i < a.length; i++) {
+          all |= a[i].equals("all");
+          ids |= tree && a[i].equals("ids");
+        }
         java.util.List<View> roots = all ? rootViews() : AccessibleWindows.reported(rootViews());
-        return tree ? Nodes.tree(roots) : Nodes.dump(roots);
+        return tree ? Nodes.tree(roots, true, ids) : Nodes.dump(roots);
       }
       case "logcat" -> {
         // logcat on|off: the app's android.util.Log output to this process's stderr (Robolectric drops it otherwise).

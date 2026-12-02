@@ -22,7 +22,7 @@ SERVER_INFO = {"name": "apksim", "title": "apksim", "version": "1"}
 LAUNCH_OPTIONS = {"--activity", "--build", "--setting", "--feature", "--timezone", "--clock", "--anim-scale", "--serial",
                   "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video", "--audio", "--biometrics", "--camera",
                   "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--sdcard-file", "--appearance", "--locale", "--font-scale",
-                  "--permissions"}
+                  "--permissions", "--ui-inspect"}
 LAUNCH_FLAGS = {"--soft-keyboard", "--no-relaunch-on-exit"}
 # Device controls: setting -> allowed first words/values. Values are checked against SAFE (no spaces, no paths).
 DEVICE = {"appearance": r"dark|light|toggle", "locale": r"[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*",
@@ -106,6 +106,36 @@ def line(n):
     if n["field"] and n["hint"] and n["text"]:
         s += " hint=" + json.dumps(n["hint"], ensure_ascii=False)
     return s + (" " + kind if kind else "")
+
+
+def inspect_line(n, depth, counts):
+    """One `ui tree` node as a line: id, what it is, its resource id or test tag, text, box, state, source."""
+    sem = n.get("semantics", {})
+    what = n.get("name") or n.get("class", "").rsplit(".", 1)[-1] or ("node" if n["type"] == "compose" else n["type"])
+    out = "%s%s %s" % ("  " * depth, n["id"], what)
+    tag = n.get("resId", "").rsplit("/", 1)[-1] or sem.get("testTag")
+    if tag:
+        out += " #" + tag
+    text = n.get("text") or sem.get("text") or n.get("desc") or sem.get("desc") or n.get("title")
+    if text:
+        out += " " + json.dumps(str(text)[:60], ensure_ascii=False)
+    out += " [%d,%d,%d,%d]" % tuple(n["bounds"])
+    flags = [k for k in ("clickable", "focused", "selected", "interop") if n.get(k) or sem.get(k)]
+    if n.get("visibility"):
+        flags.append(n["visibility"])
+    if n.get("enabled") is False or sem.get("enabled") is False:
+        flags.append("disabled")
+    if n.get("placed") is False:
+        flags.append("unplaced")
+    if flags:
+        out += " " + ",".join(flags)
+    src = n.get("src") or n.get("layout")
+    if src:
+        out += " (" + src + ")"
+    c = counts.get(n.get("call")) if counts else None
+    if c:
+        out += " recomposed %d, skipped %d" % (c[0], c[1])
+    return out
 
 
 def center(n):
@@ -679,6 +709,73 @@ class Server:
         out = [line(n) + (" @%d,%d,%d,%d" % n["b"] if bounds else "") for n in rows]
         return "%s | %d nodes\n%s" % (self.activity(i), len(rows), "\n".join(out))
 
+    def t_inspect(self, a):
+        """The `ui` commands (docs/ui-inspection.md) as an outline an agent can read: the JSON tree is 100+ KB a screen."""
+        i = self.get(a)
+        act = a.get("action", "tree")
+        if act in ("names", "recompositions"):
+            v = a.get("value", "on")
+            if v not in (("on", "off") if act == "names" else ("on", "off", "reset")):
+                raise Fail("value: on, off" + ("" if act == "names" else ", reset"))
+            r = json.loads(i.cmd("ui %s %s" % (act, v)))
+            if v == "on" and r.get(act) == "on":
+                # Names reach only what is composed after the switch: compose the screen again.
+                i.cmd("recreate")
+                self.settle(i)
+                i.tree.update(self.nodes(i))
+            return "%s %s%s" % (act, r.get(act), ": " + r["note"] if r.get(act) == "unavailable" and r.get("note") else "")
+        if act == "at":
+            if a.get("x") is None or a.get("y") is None:
+                raise Fail("at needs x and y (screen pixels)")
+            r = json.loads(i.cmd("ui at %d %d" % (int(a["x"]), int(a["y"]))))
+            if not r.get("id"):
+                return "nothing at %d,%d" % (int(a["x"]), int(a["y"]))
+            return "%s\npath: %s%s" % (inspect_line(r["node"], 0, None), " > ".join(r["path"]),
+                                       "\nalso there: " + ", ".join(o["id"] for o in r["others"]) if r.get("others") else "")
+        if act == "node":
+            if not re.fullmatch(r"[vcw][0-9]+", str(a.get("id", ""))):
+                raise Fail("node needs id (v12 or c345, from the tree)")
+            r = i.cmd("ui node " + a["id"])
+            if r.startswith("error"):
+                raise Fail(r)
+            return json.dumps(json.loads(r), indent=1, ensure_ascii=False)[:16000]
+        if act != "tree":
+            raise Fail("action: tree, node, at, names, recompositions")
+        self.settle(i)
+        r = i.cmd("ui tree")
+        if r.startswith("error"):
+            raise Fail(r)
+        t = json.loads(r)
+        under, depth, q = a.get("under"), a.get("depth"), (a.get("text") or "").lower()
+        limit = max(1, min(int(a.get("max_lines", 150)), 600))
+        lines, total = [], [0]
+
+        def walk(n, d, counts, on):
+            if "compose" in n:
+                counts = n["compose"].get("counts", {})
+            on = on or under is None or n["id"] == under
+            if on:
+                row = inspect_line(n, d, counts)
+                if not q or q in row.lower():
+                    total[0] += 1
+                    if len(lines) < limit:
+                        lines.append(row)
+                if depth is not None and d >= int(depth):
+                    return
+            for k in n.get("children", []):
+                walk(k, d + 1 if on else 0, counts, on)
+
+        for w in t["windows"]:
+            walk(w, 0, {}, False)
+        if under is not None and not lines:
+            raise Fail("no node %s in the tree" % under)
+        head = "%s | %d nodes | names %s, recompositions %s" % (t.get("activity", "no activity").rsplit(".", 1)[-1], t["nodes"], t["compose"]["names"], t["compose"]["recompositions"])
+        for u in t.get("unavailable", []):
+            head += "\nunavailable: " + u
+        if total[0] > len(lines):
+            head += "\n%d of %d lines: narrow with under=ID, depth or text" % (len(lines), total[0])
+        return head + "\n" + "\n".join(lines)
+
     def t_screenshot(self, a):
         i = self.get(a)
         self.settle(i)
@@ -803,13 +900,20 @@ TOOLS = [
         {"text": STR, "bounds": {"type": "boolean"}})),
     ("screenshot", "An image of the screen (downscaled to max_size px, 0 for full size).", S(
         {"max_size": INT, "save": {"type": "boolean", "description": "also keep the PNG in the output folder"}})),
+    ("inspect", "The UI hierarchy for layout debugging, views and Compose layout nodes together (nodes is the short list "
+                "for acting). tree: an outline, one line a node (under=ID for one subtree, depth, text to filter); "
+                "node: everything about one id (layout params, modifiers with values, semantics, a composable's "
+                "parameters); at: the node at x,y; names on|off: composables' names and file:line (composes the screen "
+                "again); recompositions on|off|reset: counts per composable, shown in tree.", S(
+        {"action": {"type": "string", "enum": ["tree", "node", "at", "names", "recompositions"]}, "id": STR, "under": STR,
+         "depth": INT, "text": STR, "max_lines": INT, "x": INT, "y": INT, "value": {"type": "string", "enum": ["on", "off", "reset"]}})),
     ("logcat", "Tail of the app's log.", S({"lines": INT, "filter": STR})),
     ("activity", "The top activity.", S()),
     ("record", "Flight recorder: start, stop, status, or save a .apkrec bundle to the output folder (for replay).", S(
         {"action": {"type": "string", "enum": ["start", "stop", "save", "status"]}, "name": STR}, ["action"])),
 ]
 # Tools that only read: hints for clients that ask before acting.
-READ_ONLY = {"instances", "nodes", "screenshot", "logcat", "activity"}
+READ_ONLY = {"instances", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
 
 
 def tool_list():
