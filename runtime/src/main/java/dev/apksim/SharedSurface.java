@@ -20,8 +20,9 @@ import java.util.concurrent.TimeUnit;
  * memcpy, 0.16 ms at phone size) into a free surface of the ring, and the connection gets `f SEQ INDEX PRESENT_US
  * COPY_US DROPPED`. The host writes `r SEQ` when it is done with a frame (another replaced it on screen); until then
  * that surface is not drawn into again. With no surface free the frame is dropped, counted in DROPPED, and the writer
- * asks for it to be drawn again every {@link #REDRAW_MS} ms until one is free, so a host that holds frames gets fewer
- * of them, never a torn one, and always the last.
+ * asks for it to be drawn again, after {@link #REDRAW_MS} ms and then backing off to {@link #REDRAW_MAX_MS} ms, until
+ * one is free, so a host that holds frames gets fewer of them, never a torn one, and always the last, and a host that
+ * holds every surface for long does not cost a full frame every 8 ms.
  *
  * <p>The raster thread never waits: it copies, and queues the lines and ring messages for a writer thread of the
  * watch's own. A host that stops reading until that queue is full, or whose service will not take a ring message, ends
@@ -34,6 +35,8 @@ final class SharedSurface {
   private static final int QUEUE = 32;
   /** After a dropped frame, how often the writer asks for the screen again until a surface is free. */
   private static final long REDRAW_MS = 8;
+  /** The longest wait between those redraws, reached by doubling while no surface comes free. */
+  private static final long REDRAW_MAX_MS = 250;
   /** Queued by the raster thread at a drop: wakes the writer to start asking for redraws. */
   private static final Object DROP = new Object();
   private static final Object LOCK = new Object();
@@ -105,7 +108,9 @@ final class SharedSurface {
       watch.dropped++;
       if (!watch.dropSignalled) {
         watch.dropSignalled = true;
-        watch.queue.offer(DROP);  // a full queue ends the watch at the next frame line anyway
+        // A full queue usually ends the watch at the next frame line; if the writer drains a slot first, the next drop
+        // must queue a DROP again.
+        if (!watch.queue.offer(DROP)) watch.dropSignalled = false;
       }
       return;
     }
@@ -154,24 +159,27 @@ final class SharedSurface {
   /** The watch's writer: sends rings and lines in order until the watch ends, then frees what it still holds. */
   private static void write(Watch watch) {
     try {
-      boolean redrawing = false;  // asking for the screen again after a drop, every REDRAW_MS
+      boolean redrawing = false;  // asking for the screen again after a drop, every `wait` ms
+      long wait = REDRAW_MS;
       while (!watch.ended) {
-        Object o = redrawing ? watch.queue.poll(REDRAW_MS, TimeUnit.MILLISECONDS) : watch.queue.take();
+        Object o = redrawing ? watch.queue.poll(wait, TimeUnit.MILLISECONDS) : watch.queue.take();
         if (watch.ended) {
           if (o instanceof Ring ring) nativeDropPorts(ring.ports);
           break;
         }
         if (o == DROP) {
+          if (!redrawing) wait = REDRAW_MS;
           redrawing = true;
           continue;
         }
         if (o == null) {
-          // No frame for REDRAW_MS since a drop. Clear the signal before taking the flag, so a drop after this
+          // No frame for `wait` ms since a drop. Clear the signal before taking the flag, so a drop after this
           // queues a new DROP and one before it is in the flag.
           watch.dropSignalled = false;
           if (nativeTakeDropped(watch.id)) {
             watch.dropSignalled = true;
             Control.submit(new Control.Pending(new String[] {"redraw"}));
+            wait = Math.min(wait * 2, REDRAW_MAX_MS);
           } else {
             redrawing = false;
           }
@@ -187,6 +195,7 @@ final class SharedSurface {
           watch.out.println("s " + ring.gen + ' ' + ring.w + ' ' + ring.h + ' ' + ring.ports.length);
         } else {
           watch.out.println((String) o);
+          wait = REDRAW_MS;  // a frame went out, so surfaces come free again: ask quickly at the next drop
         }
         if (watch.out.checkError()) {
           end(watch);
