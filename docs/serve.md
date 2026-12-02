@@ -95,7 +95,8 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
 - `--bitrate KBPS` (default 4000): the H.264 stream's average bit rate (see "Stream").
 - `--in-flight N` (default 8, 1-32): the most frames in flight to a tab (below); 2 is the old fixed window.
 - `--codec auto|jpeg` (default `auto`): `auto` gives a tab H.264 when it asks and the instance has an encoder;
-  `jpeg` always streams JPEG.
+  `jpeg` always streams JPEG. In a macOS virtual machine, where VideoToolbox's low-latency H.264 session opens but
+  fails every frame, the encoder falls back to an ordinary session on the first frame, so the stream is still H.264.
 - `--no-network`: instances run with `--no-network` (Mac only, as for a launch).
 - `--warm auto|on|off` (default `auto`): warm each APK's cache in the background (below). `auto` is on for Linux,
   where a first launch translates the app's classes, and off on the Mac, where a launch is already fast and a warm-up
