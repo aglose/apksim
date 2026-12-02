@@ -9,6 +9,41 @@ Why processes and not several apps in one JVM: apksim loads the Android framewor
 the startup cache can hold it, and Robolectric keeps one Application and one main looper per JVM. Separate processes
 also keep a crash to one app and a macOS sandbox per app.
 
+## Using it
+
+```bash
+apksim os APP.apk OTHER.apk ...      # Mac only
+```
+
+One window opens on a home screen laid out like a Pixel's: the date at the top, the first four apps in the dock above
+a search pill, the rest in a grid. Click an icon to open the app: it starts in an apksim instance of its own, from the
+standby pool (the shell keeps one standby per app it was given, up to four, unless `APKSIM_STANDBYS` says otherwise),
+and its screen grows out of the icon. Each app keeps running when you leave it, as on a device.
+
+| On the device | In the window |
+|---|---|
+| Home | swipe up from the gesture bar at the bottom, or Device > Home (Shift-Cmd-H) |
+| Recents | swipe up from the gesture bar and hold, or Device > Recents (Shift-Cmd-R) |
+| Previous app | swipe sideways along the gesture bar |
+| Back | swipe in from the left or right edge, Esc, or Device > Back (Cmd-[) |
+| All apps | swipe up on the home screen, click the search pill, or Device > All Apps (Shift-Cmd-A); type to filter |
+| Close an app | swipe its card up in recents; "Clear all" closes every one |
+
+An app sent to the background gets what Android sends (onPause, onStop, `onTrimMemory(UI_HIDDEN)`: the instance's
+`home` command) and draws nothing until it comes back; switching to it is a `resume`, not a launch. Recents shows each
+app's last frame. The same APK given twice runs twice, each instance on its own data slot.
+
+The shell draws the status bar, the gesture handle (dark over an app that asks for light bars), home, the drawer and
+recents itself; the apps run headless and their screens reach the window as shared IOSurfaces (docs/shared-surfaces.md),
+shown as plain layers: no copy and no GPU work in the shell. Each app's icon and label are read from its running
+instance (`appicon`) and cached in `STATE/cache/shell`, so an app never opened yet shows its initial until then.
+
+`--control PORT|auto` gives the shell a command port of its own (one-line answers, coordinates in device pixels):
+`state`, `open NAME|N`, `home`, `recents`, `drawer`, `back`, `close NAME`, `tap X Y`, `swipe X1 Y1 X2 Y2 [MS]
+[HOLD_MS]`, `type TEXT`, `key NAME`, `fps NAME` (frames from that app last second), `shot FILE.png`, `quit`. Each app
+also keeps its own `--control` port (`state` lists it), so scripts/drive.py works on it as on any instance.
+`scripts/multiapp-check.sh` (Mac, by hand) checks the whole flow.
+
 ## Phases
 
 Each phase is a set of pull requests that ships on its own and ends with a check CI can run.

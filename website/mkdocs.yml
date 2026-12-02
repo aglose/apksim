@@ -110,6 +110,7 @@ nav:
       - 'adb Device': adb-device.md
       - 'Debugging': debugging.md
       - 'App Restarts': restart.md
+      - 'Several Apps at Once': multi-app.md
       - 'Skins':
           - 'Using Skins': using-skins.md
           - 'Skin Format and Store': skins.md
