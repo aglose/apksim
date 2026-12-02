@@ -55,8 +55,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Robolectric's Parcel is a list of typed Java values, not bytes, and Parcel.marshall refuses binders; this walks
  * that list (ShadowParcel's ByteBuffer, by reflection: robolectric-overrides.md) and writes each value with a tag.
- * File descriptors are not carried yet, and cannot be told apart: ShadowParcel stores one as its int, so the other app
- * reads a number that means nothing in its process (docs/multi-app.md "Not done yet").
+ * A ParcelFileDescriptor is an item {@link RemoteFds} marked with its file, which the other app opens again; a bare
+ * file descriptor is not carried: ShadowParcel stores one as its int, so the other app reads a number that means
+ * nothing in its process (docs/multi-app.md "Not done yet").
  */
 final class RemoteBinders {
   private static final int TX = 1, REPLY = 2;
@@ -463,7 +464,8 @@ final class RemoteBinders {
   // ---------------------------------------------------------------- Parcels
 
   private static final byte T_NULL = 0, T_INT = 1, T_LONG = 2, T_FLOAT = 3, T_DOUBLE = 4, T_STRING = 5, T_BYTES = 6,
-      T_BINDER = 7, T_GAP = 8, T_OBJECT = 9, T_BOOL = 10, T_BYTE = 11, T_SHORT = 12, T_CHAR = 13;
+      T_BINDER = 7, T_GAP = 8, T_OBJECT = 9, T_BOOL = 10, T_BYTE = 11, T_SHORT = 12, T_CHAR = 13,
+      T_FILE = 14;
 
   private static Field nativePtr, registry, data, dataSize, itemSize, itemValue;
   private static Method getNativeObject, writeItem;
@@ -521,7 +523,17 @@ final class RemoteBinders {
         int n = itemSize.getInt(it);
         o.writeByte(T_OBJECT + 100);  // an item: its size, then its value
         o.writeInt(n);
-        write(o, itemValue.get(it));
+        Object v = itemValue.get(it);
+        RemoteFds.Ref file = RemoteFds.marked(it);
+        if (file == null) {
+          write(o, v);
+        } else {  // a ParcelFileDescriptor: the other app opens the same file
+          o.writeByte(T_FILE);
+          o.writeUTF(file.path());
+          o.writeUTF(file.mode());
+          o.writeLong(file.position());
+          RemoteFds.sent(file, v);
+        }
         pos += Math.max(n, 1);
       }
       o.flush();
@@ -578,7 +590,7 @@ final class RemoteBinders {
         o.writeInt(export(b));
       }
     } else if (v instanceof FileDescriptor) {
-      throw new IllegalArgumentException("a file descriptor cannot go to another app yet (docs/multi-app.md)");
+      throw new IllegalArgumentException("a bare file descriptor cannot go to another app (docs/multi-app.md)");
     } else if (v instanceof Serializable) {
       o.writeByte(T_OBJECT);
       ByteArrayOutputStream b = new ByteArrayOutputStream();
@@ -589,6 +601,22 @@ final class RemoteBinders {
       b.writeTo(o);
     } else {
       throw new IllegalArgumentException("a " + v.getClass().getName() + " in a Parcel cannot go to another app");
+    }
+  }
+
+  /** Marks the item a ParcelFileDescriptor wrote at AT with its file ({@link RemoteFds}): a copy of the item, as items compare by identity. */
+  static void mark(Parcel p, int at, RemoteFds.Ref ref) {
+    try {
+      Object buf = buffer(p);
+      Object items = data.get(buf);
+      if (at < 0 || at >= Array.getLength(items)) return;
+      Object it = Array.get(items, at);
+      if (it == null) return;
+      Object copy = newItem.newInstance(itemSize.getInt(it), itemValue.get(it));
+      for (int i = at; i < Array.getLength(items) && Array.get(items, i) == it; i++) Array.set(items, i, copy);  // every byte of it
+      RemoteFds.mark(copy, ref);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      // Unmarked: it stays a number, which only this app can read.
     }
   }
 
@@ -640,6 +668,8 @@ final class RemoteBinders {
         in.readFully(b);
         return b;
       }
+      case T_FILE:
+        return RemoteFds.open(in.readUTF(), in.readUTF(), in.readLong());
       case T_BINDER:
         return get(in.readInt(), in.readLong(), in.readInt());
       case T_OBJECT: {

@@ -1,0 +1,197 @@
+package dev.apksim;
+
+import android.os.Parcel;
+import android.os.ParcelFileDescriptor;
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowParcelFileDescriptor;
+
+/**
+ * ParcelFileDescriptors across apps (docs/multi-app.md phase 4): what the binder driver does when a Parcel with a file
+ * descriptor goes to another process, which gets a descriptor of its own for the same open file.
+ *
+ * <p>Robolectric's ParcelFileDescriptor writes a number into the Parcel that only its own process can turn back into a
+ * file (its "files in transit"), and that number cannot be told apart from any other int. So a running instance's
+ * ParcelFileDescriptor (the shadow below, which SimRunner adds outside test runs) marks the Parcel item it writes with
+ * where the file is: its path, the mode it was opened in and its offset. When {@link RemoteBinders} sends a marked
+ * item, the other app opens the file again by that path at that offset and puts it in its own files in transit under
+ * a number of its own, so Robolectric's ParcelFileDescriptor.CREATOR there reads a working descriptor. Inside one app
+ * nothing changes: the item keeps its number.
+ *
+ * <p>Reopening by path rather than handing over the descriptor itself (SCM_RIGHTS) works because every app's sandbox may
+ * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
+ * because Robolectric's pipes are files too. What differs from a device: the two apps' offsets move apart after the
+ * hand-over, and a file deleted while open (a temporary file unlinked at once) cannot be reopened, so it is refused.
+ * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd) has no file Robolectric can read in the
+ * other app either, and crosses as its number, as before. A bare Parcel.writeFileDescriptor is not carried.
+ */
+final class RemoteFds {
+  /** Where a marked item's file is, and whether the writer closed its own descriptor (PARCELABLE_WRITE_RETURN_VALUE). */
+  record Ref(String path, String mode, long position, boolean returned) {}
+
+  /** Marked Parcel items (ShadowParcel's FakeEncodedItem, which compares by identity) and their files. */
+  private static final Map<Object, Ref> marked = Collections.synchronizedMap(new WeakHashMap<>());
+  /** The files this app opened for another app's descriptors, by path: their descriptors may be handed on again. */
+  private static final Map<RandomAccessFile, String> opened = Collections.synchronizedMap(new WeakHashMap<>());
+
+  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber;
+
+  private RemoteFds() {}
+
+  private static synchronized void reflect() throws ReflectiveOperationException {
+    if (fdNumber != null) return;
+    Class<?> s = ShadowParcelFileDescriptor.class;
+    file = field(s, "file");
+    origFile = field(s, "origFile");
+    origMode = field(s, "origMode");
+    lazyFileId = field(s, "lazyFileId");
+    transit = field(s, "filesInTransitById");
+    nextFileId = field(s, "NEXT_FILE_ID");
+    fdNumber = field(FileDescriptor.class, "fd");
+  }
+
+  private static Field field(Class<?> c, String name) throws NoSuchFieldException {
+    Field f = c.getDeclaredField(name);
+    f.setAccessible(true);
+    return f;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<Integer, RandomAccessFile> transit() throws ReflectiveOperationException {
+    reflect();
+    return (Map<Integer, RandomAccessFile>) transit.get(null);
+  }
+
+  /** Running instances only (SimRunner adds it outside test runs): marks the item writeToParcel writes. */
+  @Implements(ParcelFileDescriptor.class)
+  public static class ShadowSharedParcelFileDescriptor extends ShadowParcelFileDescriptor {
+    @Implementation
+    @Override
+    protected void writeToParcel(Parcel out, int flags) {
+      int at = out.dataPosition();
+      Ref ref = null;
+      try {
+        ref = describe(this, (flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0);
+      } catch (Throwable e) {
+        // No file to describe (a descriptor from fromFd or adoptFd): it stays a plain number, as before.
+      }
+      super.writeToParcel(out, flags);
+      if (ref != null) RemoteBinders.mark(out, at, ref);
+    }
+  }
+
+  private static Ref describe(ShadowParcelFileDescriptor s, boolean returned) throws ReflectiveOperationException, IOException {
+    reflect();
+    RandomAccessFile f = (RandomAccessFile) file.get(s);
+    if (f == null) {
+      int lazy = lazyFileId.getInt(s);
+      if (lazy != 0) f = transit().get(lazy);  // read from a Parcel and not opened yet: its file waits in transit
+    }
+    if (f == null) return null;
+    File orig = (File) origFile.get(s);
+    String path = orig != null ? orig.getAbsolutePath() : opened.get(f);
+    if (path == null) path = pathOf(f.getFD());
+    String mode;
+    if (orig != null) {
+      int m = origMode.getInt(s);
+      mode = (m & ParcelFileDescriptor.MODE_CREATE) == 0
+          && (m & ParcelFileDescriptor.MODE_READ_WRITE) == ParcelFileDescriptor.MODE_READ_ONLY ? "r" : "rw";
+    } else {
+      mode = Files.isWritable(Path.of(path)) ? "rw" : "r";
+    }
+    return new Ref(path, mode, f.getFilePointer(), returned);
+  }
+
+  /** The item's file, if it is a marked one. */
+  static Ref marked(Object item) {
+    return marked.get(item);
+  }
+
+  static void mark(Object item, Ref ref) {
+    marked.put(item, ref);
+  }
+
+  /**
+   * After a marked item went to another app: a descriptor its writer closed as a return value (an AIDL method's
+   * returned ParcelFileDescriptor) was waiting in transit for a reader here that will never come, so it is closed, as
+   * a device's binder driver closes the sender's descriptor once the other process has its own.
+   */
+  static void sent(Ref ref, Object value) {
+    if (!ref.returned() || !(value instanceof Integer id)) return;
+    try {
+      RandomAccessFile f = transit().remove(id);
+      if (f != null) f.close();
+    } catch (ReflectiveOperationException | IOException ignored) {
+      // Left open: it goes with the app.
+    }
+  }
+
+  /** In the receiving app: opens a file another app passed and returns the number Robolectric's CREATOR reads here. */
+  static int open(String path, String mode, long position) throws IOException {
+    if (!Files.exists(Path.of(path))) throw new IOException("the file another app passed is gone: " + path);
+    RandomAccessFile f = new RandomAccessFile(path, mode);
+    try {
+      f.seek(position);
+      reflect();
+      int id = ((AtomicInteger) nextFileId.get(null)).incrementAndGet();
+      opened.put(f, path);
+      transit().put(id, f);
+      return id;
+    } catch (ReflectiveOperationException | IOException | RuntimeException e) {
+      f.close();
+      throw e instanceof IOException io ? io : new IOException(e);
+    }
+  }
+
+  // ---------------------------------------------------------------- a descriptor's path
+
+  private static MethodHandle fcntl;
+
+  /** The path of the file an open descriptor reads: /proc on Linux, fcntl(F_GETPATH) on macOS. */
+  static String pathOf(FileDescriptor fd) throws IOException, ReflectiveOperationException {
+    reflect();
+    int n = fdNumber.getInt(fd);
+    if (n < 0) throw new IOException("a closed descriptor");
+    Path proc = Path.of("/proc/self/fd/" + n);
+    if (Files.exists(Path.of("/proc/self/fd"))) {
+      String p = Files.readSymbolicLink(proc).toString();
+      if (p.endsWith(" (deleted)") || !p.startsWith("/")) throw new IOException("not a file another app can open: " + p);
+      return p;
+    }
+    synchronized (RemoteFds.class) {
+      if (fcntl == null) {
+        Linker l = Linker.nativeLinker();
+        fcntl = l.downcallHandle(l.defaultLookup().find("fcntl").orElseThrow(),
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+            Linker.Option.firstVariadicArg(2));
+      }
+    }
+    try (Arena a = Arena.ofConfined()) {
+      MemorySegment buf = a.allocate(1024);  // MAXPATHLEN
+      int r = (int) fcntl.invokeExact(n, 50 /* F_GETPATH */, buf);
+      if (r == -1) throw new IOException("fcntl(F_GETPATH) failed for descriptor " + n);
+      return buf.getString(0);
+    } catch (IOException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IOException(e);
+    }
+  }
+}

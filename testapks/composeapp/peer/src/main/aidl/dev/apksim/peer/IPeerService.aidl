@@ -2,6 +2,7 @@
 // The test app compiles this same file (its build.gradle.kts adds this folder).
 package dev.apksim.peer;
 
+import android.os.ParcelFileDescriptor;
 import dev.apksim.peer.IPeerCallback;
 
 interface IPeerService {
@@ -16,4 +17,10 @@ interface IPeerService {
 
     /** The callback, handed back: the caller's own binder must come back as itself, not as a proxy. */
     IBinder echo(IBinder binder);
+
+    /** A file of the peer's own, opened read-only: a ParcelFileDescriptor returned across apps. */
+    ParcelFileDescriptor openNote();
+
+    /** Reads what is left of a file the caller opened and handed over, from the descriptor's offset. */
+    String readFile(in ParcelFileDescriptor file);
 }
