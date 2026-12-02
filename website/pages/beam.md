@@ -166,7 +166,7 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 - **Per-site trust:** review or revoke site permissions anytime with `apksim beam trust list` and `apksim beam trust revoke ORIGIN`.
 - **Local backend forwarding:** allow a beamed app to hit your local dev API with `apksim beam config forward-allow http://127.0.0.1:8080/api` (or approve a one-time native prompt from a trusted site).
 - **Network inspector & adb:** both are off by default; enable on demand with `apksim inspect` (sets `inspect-network optional` and stops the agent and its sessions, for launchd to start again) or `apksim beam config allow-adb on`.
-- **Real devices:** driving a phone attached over `adb` needs `apksim beam config devices on`, and its network inspector also needs `devices-inspect on`: it points the phone's proxy setting at this Mac for the session and puts it back however the session ends (the agent, a watchdog left on the phone, or `apksim beam device-proxy` by hand).
+- **Real devices:** driving a phone attached over `adb` needs `apksim beam config devices on`, and its network inspector also needs `devices-inspect on`: it points the phone's proxy setting at this Mac for the session and puts it back when the session ends, or later through a watchdog left on the phone, the agent once the phone is attached again, or `apksim beam device-proxy` by hand (a phone that reboots keeps the setting until one of those runs). Not yet run on a real phone.
 - **Retention settings:** tune `keep-days`, `save-sessions`, and `keep-saved-days` in `apksim beam config`.
 </div>
 </div>
