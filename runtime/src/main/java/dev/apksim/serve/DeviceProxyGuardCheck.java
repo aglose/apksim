@@ -58,11 +58,11 @@ final class DeviceProxyGuardCheck {
   }
 
   /**
-   * Whether the device's watchdog comes to be running ({@code want} true) or gone ({@code want} false) within two
-   * seconds: the stand-in adb starts and ends it in the background, so one look straight away can come before it does.
+   * Whether the device's watchdog comes to be running ({@code want} true) or gone ({@code want} false) within
+   * {@code ms}: the stand-in adb starts it in the background, so one look straight away can come before it does.
    */
-  private static boolean becomes(int port, boolean want) throws IOException, InterruptedException {
-    long end = System.nanoTime() + 2_000_000_000L;
+  private static boolean becomes(int port, boolean want, long ms) throws IOException, InterruptedException {
+    long end = System.nanoTime() + ms * 1_000_000L;
     while (true) {
       if (running(port) == want) return true;
       if (System.nanoTime() > end) return false;
@@ -87,11 +87,12 @@ final class DeviceProxyGuardCheck {
     check(m.was().equals("null") && setting("http_proxy").equals("127.0.0.1:" + port) && inForce().equals("127.0.0.1"), "set: the device's proxy is this Mac's port");
     check(Files.exists(DeviceProxyGuard.file(markers, SERIAL)) && Files.exists(state.resolve("reverse-" + port)), "the marker is written and the port reversed");
     check(DeviceProxyGuard.read(DeviceProxyGuard.file(markers, SERIAL)).ownerAlive(), "the marker's owner is this process");
-    check(DeviceProxyGuard.watchdog(m, p.alivePath()) && becomes(port, true), "a watchdog runs on the device");
+    check(DeviceProxyGuard.watchdog(m, p.alivePath()) && becomes(port, true, 2_000), "a watchdog runs on the device");
     check(DeviceProxyGuard.restore(markers, SERIAL), "restore");
     check(setting("http_proxy").equals("null") && inForce().isEmpty(), "the setting is gone again and no proxy is in force (" + setting("http_proxy") + ", [" + inForce() + "])");
     check(!Files.exists(DeviceProxyGuard.file(markers, SERIAL)) && !Files.exists(state.resolve("reverse-" + port)), "the marker and the reverse are gone");
-    check(becomes(port, false), "and the watchdog");
+    // restore kills it at once; its own loop ends it within 3 s anyway, so a longer wait would hide a broken kill.
+    check(becomes(port, false, 300), "and the watchdog");
     check(DeviceProxyGuard.restore(markers, SERIAL), "a second restore has nothing to do");
 
     // A proxy the device's owner had set comes back as it was.
@@ -155,7 +156,7 @@ final class DeviceProxyGuardCheck {
     while (System.currentTimeMillis() - t0 < 30_000 && !setting("http_proxy").equals("null")) Thread.sleep(500);
     check(setting("http_proxy").equals("null") && inForce().isEmpty(), "the proxy gone: the device's watchdog put the setting back by itself in "
         + (System.currentTimeMillis() - t0) / 1000 + " s");
-    check(becomes(port, false), "and ended");
+    check(becomes(port, false, 2_000), "and ended");
     check(DeviceProxyGuard.restore(markers, SERIAL) && !Files.exists(DeviceProxyGuard.file(markers, SERIAL)), "the marker then goes without touching the device");
 
     // A value this could not promise to put back: nothing is changed.
