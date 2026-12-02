@@ -1,0 +1,1433 @@
+// The system shell (`apksim os A.apk B.apk ...`, docs/multi-app.md phase 2): one window that shows several apps, each
+// running in an apksim instance of its own (a JVM, as an Android app has a process of its own), with a home screen,
+// an all-apps drawer, recents and gesture navigation drawn here, as Android's launcher and SystemUI draw them.
+//
+// Each app runs headless (`apksim --headless --control auto APK`); its screen reaches this process as shared
+// IOSurfaces (`surfacewatch`, native/surfaceclient.m, docs/shared-surfaces.md) shown as a plain CALayer's contents, so
+// compositing costs no copy and no GPU work of its own. Input goes to the front app as `touch` control commands. A
+// backgrounded app gets `home` (onPause, onStop, onTrimMemory(UI_HIDDEN)) and stays alive with its state; switching back
+// is `resume` and a layer shown again, with no JVM work. Apps start from the folder's standby pool (APKSIM_STANDBYS,
+// which this sets to fit the apps it was given), so opening one costs a warm launch.
+//
+// Nothing here is Google's: the home screen follows the Pixel launcher's layout (date line, icon grid, dock, search
+// pill, swipe-up drawer, gesture pill, recents cards) with the apps' own icons and system fonts and symbols.
+//
+//   apksim-shell --root APKSIM_FOLDER --cache DIR [--control PORT] [--size WxH] APK...
+//
+// --control PORT answers one-line commands (scripts/multiapp-check.sh): state, open NAME|N, home, recents, drawer,
+// back, close NAME, tap X Y, swipe X1 Y1 X2 Y2 [MS] [HOLD_MS], type TEXT, fps NAME, shot FILE.png, quit. Coordinates
+// are the device's pixels, as an instance's own commands take them.
+#import <Cocoa/Cocoa.h>
+#import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include "surfaceclient.h"
+#include <arpa/inet.h>
+#include <dlfcn.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdatomic.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char **environ;
+
+static NSString *root, *cacheDir, *logDir;
+static int devW = 822, devH = 1782;  // device pixels; the window shows them at half size (density 2's points)
+static const CGFloat barPt = 24;     // status and navigation bars, as an instance's (SystemBars: 24 dp each)
+
+static int64_t nowMs(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// One control command on a connection of its own; returns the one-line answer, or nil.
+static NSString *ctl(int port, NSString *cmd, int timeoutMs) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return nil;
+  struct timeval tv = {timeoutMs / 1000, (timeoutMs % 1000) * 1000};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port)};
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+    close(fd);
+    return nil;
+  }
+  dprintf(fd, "%s\n", cmd.UTF8String);
+  NSMutableData *line = [NSMutableData data];
+  char c;
+  while (read(fd, &c, 1) == 1 && c != '\n') [line appendBytes:&c length:1];
+  close(fd);
+  return [[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding];
+}
+
+#pragma mark - An app
+
+typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
+
+@interface ShellApp : NSObject
+@property(copy) NSString *apk, *name, *label, *key;
+@property(strong) NSImage *icon;
+@property AppState state;
+@property int port;
+@property pid_t clientPid;
+@property(strong) CALayer *layer;      // the app's screen, in the window
+@property(strong) CALayer *splash;     // the icon on a plain screen until the first frame
+@property BOOL background;             // sent `home`: frames are not shown, the last one stays for recents
+@property BOOL darkStatus, darkNav;
+@property int64_t lastUsed;
+@property int ctlFd;                   // a control connection kept open for input
+@property IOSurfaceRef last;           // the surface on screen (retained), also the recents card's
+@property(strong) NSThread *feed;
+@property int fps;                     // frames received in the last whole second
+@end
+
+@interface ShellApp () {
+ @public
+  atomic_int frames;     // frames received in the current second (the feed's thread counts, the main thread reads)
+  atomic_bool stopping;  // the feed's thread stops at its next turn
+}
+@end
+
+@implementation ShellApp
+- (void)dealloc {
+  if (_last) CFRelease(_last);
+}
+@end
+
+#pragma mark - The shell
+
+typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
+
+@interface ShellView : NSView
+@end
+
+@interface Shell : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@property(strong) NSWindow *window;
+@property(strong) ShellView *view;
+@property(strong) NSMutableArray<ShellApp *> *apps;
+@property(strong) ShellApp *front;
+@property Mode mode;
+@property(strong) CALayer *rootLayer, *homeLayer, *drawerLayer, *recentsLayer, *statusLayer, *navLayer, *dimLayer;
+@property(strong) CATextLayer *clockLayer, *dateLayer, *searchText, *drawerSearchText;
+@property(strong) CALayer *wifiLayer, *batteryLayer, *handleLayer;
+@property(strong) NSMutableDictionary<NSString *, NSValue *> *iconFrames;  // where each app's icon is, home or drawer
+@property(copy) NSString *query;
+@property CGFloat recentsOffset;
+@property int controlPort;
+@end
+
+static Shell *shell;
+
+static NSColor *colorFor(NSString *s) {
+  // A stable color per app for an icon that has not been read yet: its first letter on a circle of this color.
+  NSUInteger h = s.hash;
+  return [NSColor colorWithCalibratedHue:(h % 360) / 360.0 saturation:0.45 brightness:0.75 alpha:1];
+}
+
+static CGImageRef symbolImage(NSString *name, CGFloat pt, NSColor *color) {
+  NSImage *img = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
+  if (!img) return NULL;
+  NSImageSymbolConfiguration *cfg = [[NSImageSymbolConfiguration configurationWithPointSize:pt weight:NSFontWeightRegular]
+      configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:color]];
+  img = [img imageWithSymbolConfiguration:cfg];
+  NSRect r = NSMakeRect(0, 0, img.size.width, img.size.height);
+  return [img CGImageForProposedRect:&r context:nil hints:@{NSImageHintCTM : [NSAffineTransform transform]}];
+}
+
+static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat weight) {
+  CATextLayer *t = [CATextLayer layer];
+  t.string = s ?: @"";
+  t.font = (__bridge CFTypeRef)[NSFont systemFontOfSize:size weight:weight];
+  t.fontSize = size;
+  t.foregroundColor = color.CGColor;
+  t.contentsScale = 2;
+  t.alignmentMode = kCAAlignmentCenter;
+  t.truncationMode = kCATruncationEnd;
+  return t;
+}
+
+@implementation Shell
+
+- (CGFloat)W {
+  return self.rootLayer.bounds.size.width;
+}
+- (CGFloat)H {
+  return self.rootLayer.bounds.size.height;
+}
+// Device pixels per point of the window.
+- (CGFloat)scale {
+  return devW / self.W;
+}
+
+#pragma mark Starting and stopping apps
+
+- (void)launch:(ShellApp *)a {
+  if (a.state != AppStopped) return;
+  a.state = AppStarting;
+  a.background = NO;
+  atomic_store(&a->stopping, NO);
+  int out[2];
+  if (pipe(out) != 0) {
+    a.state = AppStopped;
+    return;
+  }
+  NSString *launcher = [root stringByAppendingPathComponent:@"apksim"];
+  const char *argv[] = {launcher.UTF8String, "--headless", "--control", "auto", a.apk.UTF8String, NULL};
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+  posix_spawn_file_actions_adddup2(&fa, out[1], 2);
+  posix_spawn_file_actions_addclose(&fa, out[0]);
+  posix_spawn_file_actions_addclose(&fa, out[1]);
+  pid_t pid = 0;
+  int err = posix_spawn(&pid, argv[0], &fa, NULL, (char *const *)argv, environ);
+  posix_spawn_file_actions_destroy(&fa);
+  close(out[1]);
+  if (err != 0) {
+    close(out[0]);
+    a.state = AppStopped;
+    NSLog(@"apksim-shell: cannot start %@: %s", a.apk, strerror(err));
+    return;
+  }
+  a.clientPid = pid;
+  NSString *logPath = [logDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".log"]];
+  int rd = out[0];
+  // The instance's output: to its log, and read for its control port and its end.
+  [NSThread detachNewThreadWithBlock:^{
+    FILE *in = fdopen(rd, "r");
+    FILE *log = fopen(logPath.UTF8String, "w");
+    char line[4096];
+    while (fgets(line, sizeof line, in)) {
+      if (log) {
+        fputs(line, log);
+        fflush(log);
+      }
+      int port = 0;
+      char *p = strstr(line, "[apksim] control port ");
+      if (p && sscanf(p, "[apksim] control port %d", &port) == 1) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [self attach:a port:port];
+        });
+      }
+    }
+    fclose(in);
+    if (log) fclose(log);
+    int status;
+    waitpid(pid, &status, 0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self ended:a];
+    });
+  }];
+}
+
+- (void)attach:(ShellApp *)a port:(int)port {
+  a.port = port;
+  a.state = AppRunning;
+  // Input goes down one connection kept open; its answers are read and dropped on a thread of its own.
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in sa = {.sin_family = AF_INET, .sin_port = htons(port)};
+  sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  int one = 1;
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+  if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0) {
+    a.ctlFd = fd;
+    [NSThread detachNewThreadWithBlock:^{
+      char buf[512];
+      while (read(fd, buf, sizeof buf) > 0) {
+      }
+    }];
+  } else {
+    close(fd);
+    a.ctlFd = -1;
+  }
+  // The screen: frames on a thread of the feed's own. Two are held at a time (the one shown and the next), so the
+  // instance always has two of its ring's four surfaces free.
+  ShellApp *__weak weak = a;
+  NSThread *t = [[NSThread alloc] initWithBlock:^{
+    char err[256];
+    ApksimSurfaceClient *c = NULL;
+    for (int i = 0; i < 50 && !c && !atomic_load(&a->stopping); i++) {
+      c = apksim_surface_attach(port, NULL, err, sizeof err);
+      if (!c) usleep(100000);
+    }
+    if (!c) {
+      NSLog(@"apksim-shell: %@: no screen feed: %s", a.name, err);
+      return;
+    }
+    int64_t shown = 0, previous = 0;
+    ApksimSurfaceFrame f;
+    while (!atomic_load(&a->stopping)) {
+      int r = apksim_surface_next(c, &f, 250);
+      if (r < 0) break;
+      if (r == 0) continue;
+      atomic_fetch_add(&a->frames, 1);
+      if (previous) apksim_surface_release(c, previous);
+      previous = shown;
+      shown = f.seq;
+      IOSurfaceRef s = (IOSurfaceRef)CFRetain(f.surface);
+      int w = f.width, h = f.height;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        ShellApp *app = weak;
+        if (app) [self show:app surface:s width:w height:h];
+        CFRelease(s);
+      });
+    }
+    apksim_surface_close(c);
+  }];
+  t.name = [NSString stringWithFormat:@"feed %@", a.name];
+  t.qualityOfService = NSQualityOfServiceUserInteractive;
+  a.feed = t;
+  [t start];
+  [self readIcon:a];
+  if (a == self.front && self.mode == ModeApp) [self send:a command:@"resume"];
+}
+
+- (void)show:(ShellApp *)a surface:(IOSurfaceRef)s width:(int)w height:(int)h {
+  if (a.background || a.state != AppRunning) return;  // a backgrounded app's placeholder: its last real frame stays
+  if (w != devW || h != devH) {
+    devW = w;
+    devH = h;
+    [self layout];
+  }
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  a.layer.contents = (__bridge id)s;
+  if (a.splash) {
+    [a.splash removeFromSuperlayer];
+    a.splash = nil;
+  }
+  [CATransaction commit];
+  if (a.last) CFRelease(a.last);
+  a.last = (IOSurfaceRef)CFRetain(s);
+}
+
+- (void)ended:(ShellApp *)a {
+  atomic_store(&a->stopping, YES);
+  if (a.ctlFd >= 0) close(a.ctlFd);
+  a.ctlFd = -1;
+  a.state = AppStopped;
+  a.port = 0;
+  a.clientPid = 0;
+  [a.layer removeFromSuperlayer];
+  a.layer = nil;
+  if (a.last) CFRelease(a.last);
+  a.last = NULL;
+  if (self.front == a) {
+    self.front = nil;
+    if (self.mode == ModeApp) [self goHome:NO];
+  }
+  if (self.mode == ModeRecents) [self layoutRecents:NO];
+}
+
+- (void)closeApp:(ShellApp *)a {
+  if (a.state == AppStopped) return;
+  pid_t pid = a.clientPid;
+  if (a.port) ctl(a.port, @"quit", 2000);
+  // The launcher's client stands in for the instance: ending it ends the instance (Standby.java).
+  if (pid) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (a.clientPid == pid) kill(pid, SIGTERM);
+    });
+}
+
+- (void)send:(ShellApp *)a command:(NSString *)cmd {
+  if (a.ctlFd < 0 || a.state != AppRunning) return;
+  NSString *line = [cmd stringByAppendingString:@"\n"];
+  const char *b = line.UTF8String;
+  size_t n = strlen(b), done = 0;
+  while (done < n) {
+    ssize_t w = write(a.ctlFd, b + done, n - done);
+    if (w <= 0) break;
+    done += (size_t)w;
+  }
+}
+
+#pragma mark Icons
+
+- (NSString *)iconPath:(ShellApp *)a {
+  return [cacheDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".png"]];
+}
+
+- (void)loadCachedIcon:(ShellApp *)a {
+  NSString *png = [self iconPath:a];
+  NSImage *img = [[NSImage alloc] initWithContentsOfFile:png];
+  if (img) a.icon = img;
+  NSString *label = [NSString stringWithContentsOfFile:[cacheDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".label"]]
+                                              encoding:NSUTF8StringEncoding
+                                                 error:nil];
+  if (label.length) a.label = [label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+// The app's own launcher icon and label, which only a running instance can draw (adaptive icons, resources), kept for
+// the next start of the shell.
+- (void)readIcon:(ShellApp *)a {
+  int port = a.port;
+  NSString *png = [self iconPath:a];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSString *r = ctl(port, [NSString stringWithFormat:@"appicon %@ 192", png], 5000);
+    if (![r hasPrefix:@"ok"]) return;
+    NSString *label = r.length > 3 ? [r substringFromIndex:3] : nil;
+    if (label.length)
+      [label writeToFile:[cacheDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".label"]] atomically:YES
+                encoding:NSUTF8StringEncoding
+                   error:nil];
+    NSImage *img = [[NSImage alloc] initWithContentsOfFile:png];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (img) a.icon = img;
+      if (label.length) a.label = label;
+      [self layoutHome];
+      if (self.mode == ModeDrawer) [self layoutDrawer];
+    });
+  });
+}
+
+- (CALayer *)iconLayer:(ShellApp *)a size:(CGFloat)size {
+  CALayer *l = [CALayer layer];
+  l.bounds = CGRectMake(0, 0, size, size);
+  l.cornerRadius = size / 2;
+  l.masksToBounds = YES;
+  l.contentsScale = 2;
+  if (a.icon) {
+    l.contents = a.icon;
+    l.contentsGravity = kCAGravityResizeAspectFill;
+  } else {
+    l.backgroundColor = colorFor(a.name).CGColor;
+    CATextLayer *t = textLayer([[a.label substringToIndex:MIN(1, a.label.length)] uppercaseString], size * 0.45,
+                               NSColor.whiteColor, NSFontWeightMedium);
+    t.frame = CGRectMake(0, size * 0.22, size, size * 0.56);
+    [l addSublayer:t];
+  }
+  return l;
+}
+
+#pragma mark Layout
+
+- (void)buildLayers {
+  CALayer *r = self.rootLayer;
+  r.backgroundColor = NSColor.blackColor.CGColor;
+  r.masksToBounds = YES;
+  r.cornerRadius = 0;
+
+  // Home: the wallpaper (a plain gradient), the date line, the grid and the dock, the search pill.
+  self.homeLayer = [CALayer layer];
+  [r addSublayer:self.homeLayer];
+  self.recentsLayer = [CALayer layer];
+  self.recentsLayer.hidden = YES;
+  self.drawerLayer = [CALayer layer];
+  self.drawerLayer.hidden = YES;
+  self.dimLayer = [CALayer layer];
+  self.dimLayer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.45].CGColor;
+  self.dimLayer.hidden = YES;
+  [r addSublayer:self.dimLayer];
+  [r addSublayer:self.recentsLayer];
+  [r addSublayer:self.drawerLayer];
+
+  self.statusLayer = [CALayer layer];
+  self.statusLayer.zPosition = 100;
+  self.clockLayer = textLayer(@"", 13, NSColor.whiteColor, NSFontWeightMedium);
+  self.clockLayer.alignmentMode = kCAAlignmentLeft;
+  self.wifiLayer = [CALayer layer];
+  self.batteryLayer = [CALayer layer];
+  [self.statusLayer addSublayer:self.clockLayer];
+  [self.statusLayer addSublayer:self.wifiLayer];
+  [self.statusLayer addSublayer:self.batteryLayer];
+  [r addSublayer:self.statusLayer];
+
+  self.navLayer = [CALayer layer];
+  self.navLayer.zPosition = 100;
+  self.handleLayer = [CALayer layer];
+  self.handleLayer.cornerRadius = 2;
+  [self.navLayer addSublayer:self.handleLayer];
+  [r addSublayer:self.navLayer];
+}
+
+- (void)layout {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  CGRect b = self.rootLayer.bounds;
+  self.homeLayer.frame = b;
+  self.dimLayer.frame = b;
+  self.recentsLayer.frame = b;
+  self.drawerLayer.frame = b;
+  for (ShellApp *a in self.apps)
+    if (a.layer && !(a.background && self.mode != ModeApp)) a.layer.frame = b;
+  self.statusLayer.frame = CGRectMake(0, b.size.height - barPt, b.size.width, barPt);
+  self.clockLayer.frame = CGRectMake(20, 4, 80, 17);
+  self.navLayer.frame = CGRectMake(0, 0, b.size.width, barPt);
+  self.handleLayer.frame = CGRectMake(b.size.width / 2 - 54, barPt / 2 - 2, 108, 4);
+  [self updateBars];
+  [self layoutHome];
+  if (self.mode == ModeDrawer) [self layoutDrawer];
+  if (self.mode == ModeRecents) [self layoutRecents:NO];
+  [CATransaction commit];
+}
+
+- (void)updateBars {
+  BOOL dark = self.mode == ModeApp && self.front.darkStatus;
+  BOOL darkNav = self.mode == ModeApp && self.front.darkNav;
+  NSColor *c = dark ? [NSColor colorWithWhite:0.1 alpha:1] : NSColor.whiteColor;
+  NSDateFormatter *f = [NSDateFormatter new];
+  f.dateFormat = @"H:mm";
+  self.clockLayer.string = [f stringFromDate:[NSDate date]];
+  self.clockLayer.foregroundColor = c.CGColor;
+  CGFloat W = self.W;
+  CGImageRef wifi = symbolImage(@"wifi", 11, c), battery = symbolImage(@"battery.100percent", 12, c);
+  self.wifiLayer.contents = (__bridge id)wifi;
+  self.batteryLayer.contents = (__bridge id)battery;
+  self.wifiLayer.frame = CGRectMake(W - 58, 5, 16, 13);
+  self.batteryLayer.frame = CGRectMake(W - 38, 6, 24, 11);
+  self.handleLayer.backgroundColor = (darkNav ? [NSColor colorWithWhite:0.1 alpha:0.85] : [NSColor colorWithWhite:1 alpha:0.85]).CGColor;
+  self.navLayer.hidden = self.mode == ModeDrawer;
+}
+
+// Home's layout, in the window's points: the date at the top, the apps past the dock's four in a grid of four
+// columns, the dock above the search pill, the pill above the gesture bar.
+- (void)layoutHome {
+  CALayer *h = self.homeLayer;
+  h.sublayers = nil;
+  [self.iconFrames removeAllObjects];
+  CGFloat W = self.W, H = self.H;
+  CAGradientLayer *wall = [CAGradientLayer layer];
+  wall.frame = h.bounds;
+  wall.colors = @[
+    (id)[NSColor colorWithCalibratedRed:0.07 green:0.16 blue:0.27 alpha:1].CGColor,
+    (id)[NSColor colorWithCalibratedRed:0.16 green:0.30 blue:0.38 alpha:1].CGColor,
+    (id)[NSColor colorWithCalibratedRed:0.42 green:0.47 blue:0.52 alpha:1].CGColor
+  ];
+  wall.startPoint = CGPointMake(0.2, 0);
+  wall.endPoint = CGPointMake(0.8, 1);
+  [h addSublayer:wall];
+
+  NSDateFormatter *f = [NSDateFormatter new];
+  f.dateFormat = @"EEEE, MMM d";
+  CATextLayer *date = textLayer([f stringFromDate:[NSDate date]], 17, NSColor.whiteColor, NSFontWeightRegular);
+  date.alignmentMode = kCAAlignmentLeft;
+  date.frame = CGRectMake(24, H - barPt - 58, W - 48, 24);
+  [h addSublayer:date];
+
+  NSArray<ShellApp *> *dock = [self.apps subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)4, self.apps.count))];
+  NSArray<ShellApp *> *grid = self.apps.count > 4 ? [self.apps subarrayWithRange:NSMakeRange(4, self.apps.count - 4)] : @[];
+  CGFloat icon = 56, cell = (W - 16) / 4;
+  CGFloat pillH = 48, pillY = barPt + 14, dockY = pillY + pillH + 22;  // dock icons' bottom edge
+  for (NSUInteger i = 0; i < grid.count; i++) {
+    CGFloat cx = 8 + cell * (i % 4) + cell / 2;
+    CGFloat top = H - barPt - 120 - (i / 4) * (icon + 40);
+    [self place:grid[i] in:h center:CGPointMake(cx, top - icon / 2) size:icon label:YES];
+  }
+  for (NSUInteger i = 0; i < dock.count; i++) {
+    CGFloat cx = 8 + cell * i + cell / 2;
+    [self place:dock[i] in:h center:CGPointMake(cx, dockY + icon / 2) size:icon label:NO];
+  }
+  // The search pill: it searches the installed apps (the drawer), not the web.
+  CALayer *pill = [CALayer layer];
+  pill.frame = CGRectMake(16, pillY, W - 32, pillH);
+  pill.cornerRadius = pillH / 2;
+  pill.backgroundColor = [NSColor colorWithWhite:1 alpha:0.88].CGColor;
+  CALayer *glass = [CALayer layer];
+  glass.contents = (__bridge id)symbolImage(@"magnifyingglass", 15, [NSColor colorWithWhite:0.3 alpha:1]);
+  glass.frame = CGRectMake(18, 15, 18, 18);
+  [pill addSublayer:glass];
+  self.searchText = textLayer(@"Search apps", 15, [NSColor colorWithWhite:0.35 alpha:1], NSFontWeightRegular);
+  self.searchText.alignmentMode = kCAAlignmentLeft;
+  self.searchText.frame = CGRectMake(46, 14, W - 120, 20);
+  [pill addSublayer:self.searchText];
+  [h addSublayer:pill];
+  self.iconFrames[@"search"] = [NSValue valueWithRect:NSRectFromCGRect(pill.frame)];
+}
+
+- (void)place:(ShellApp *)a in:(CALayer *)parent center:(CGPoint)c size:(CGFloat)size label:(BOOL)label {
+  CALayer *l = [self iconLayer:a size:size];
+  l.position = c;
+  [parent addSublayer:l];
+  if (label) {
+    CATextLayer *t = textLayer(a.label, 12, NSColor.whiteColor, NSFontWeightRegular);
+    t.frame = CGRectMake(c.x - 40, c.y - size / 2 - 20, 80, 16);
+    t.shadowOpacity = 0.4;
+    t.shadowRadius = 2;
+    t.shadowOffset = CGSizeMake(0, -1);
+    [parent addSublayer:t];
+  }
+  // Running apps get a dot under the icon, as a taskbar would; Pixel shows none, but here it says which have a JVM.
+  if (a.state != AppStopped) {
+    CALayer *dot = [CALayer layer];
+    dot.frame = CGRectMake(c.x - 2, c.y - size / 2 - (label ? 24 : 7), 4, 4);
+    dot.cornerRadius = 2;
+    dot.backgroundColor = [NSColor colorWithWhite:1 alpha:0.8].CGColor;
+    [parent addSublayer:dot];
+  }
+  NSString *k = [NSString stringWithFormat:@"%@#%lu", parent == self.drawerLayer ? @"drawer" : @"home", [self.apps indexOfObject:a]];
+  self.iconFrames[k] = [NSValue valueWithRect:NSRectFromCGRect(CGRectMake(c.x - size / 2, c.y - size / 2, size, size))];
+}
+
+- (NSArray<ShellApp *> *)drawerApps {
+  NSMutableArray *list = [NSMutableArray array];
+  for (ShellApp *a in self.apps) {
+    if (self.query.length && [a.label rangeOfString:self.query options:NSCaseInsensitiveSearch].location == NSNotFound &&
+        [a.name rangeOfString:self.query options:NSCaseInsensitiveSearch].location == NSNotFound)
+      continue;
+    [list addObject:a];
+  }
+  [list sortUsingComparator:^NSComparisonResult(ShellApp *x, ShellApp *y) {
+    return [x.label localizedCaseInsensitiveCompare:y.label];
+  }];
+  return list;
+}
+
+// The all-apps drawer: the search field on top (type to filter), every app in alphabetical order below.
+- (void)layoutDrawer {
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  CALayer *d = self.drawerLayer;
+  d.sublayers = nil;
+  for (NSString *k in self.iconFrames.allKeys)
+    if ([k hasPrefix:@"drawer#"]) [self.iconFrames removeObjectForKey:k];
+  CGFloat W = self.W, H = self.H;
+  d.backgroundColor = [NSColor colorWithCalibratedRed:0.09 green:0.10 blue:0.12 alpha:0.97].CGColor;
+  CALayer *pill = [CALayer layer];
+  pill.frame = CGRectMake(16, H - barPt - 64, W - 32, 48);
+  pill.cornerRadius = 24;
+  pill.backgroundColor = [NSColor colorWithWhite:1 alpha:0.12].CGColor;
+  CALayer *glass = [CALayer layer];
+  glass.contents = (__bridge id)symbolImage(@"magnifyingglass", 15, [NSColor colorWithWhite:0.85 alpha:1]);
+  glass.frame = CGRectMake(18, 15, 18, 18);
+  [pill addSublayer:glass];
+  self.drawerSearchText = textLayer(self.query.length ? [self.query stringByAppendingString:@"|"] : @"Search apps", 15,
+                                    [NSColor colorWithWhite:self.query.length ? 1 : 0.65 alpha:1], NSFontWeightRegular);
+  self.drawerSearchText.alignmentMode = kCAAlignmentLeft;
+  self.drawerSearchText.frame = CGRectMake(46, 14, W - 120, 20);
+  [pill addSublayer:self.drawerSearchText];
+  [d addSublayer:pill];
+  NSArray<ShellApp *> *list = [self drawerApps];
+  CGFloat icon = 52, cell = (W - 16) / 4;
+  for (NSUInteger i = 0; i < list.count; i++) {
+    CGFloat cx = 8 + cell * (i % 4) + cell / 2;
+    CGFloat top = H - barPt - 100 - (i / 4) * (icon + 42);
+    [self place:list[i] in:d center:CGPointMake(cx, top - icon / 2) size:icon label:YES];
+  }
+  if (!list.count) {
+    CATextLayer *none = textLayer(@"No apps match", 14, [NSColor colorWithWhite:0.7 alpha:1], NSFontWeightRegular);
+    none.frame = CGRectMake(0, H - barPt - 140, W, 20);
+    [d addSublayer:none];
+  }
+  [CATransaction commit];
+}
+
+#pragma mark Modes
+
+- (ShellApp *)appNamed:(NSString *)n {
+  if (n.length && [n rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound) {
+    NSInteger i = n.integerValue;
+    return i >= 0 && i < (NSInteger)self.apps.count ? self.apps[i] : nil;
+  }
+  for (ShellApp *a in self.apps)
+    if ([a.name isEqualToString:n] || [a.label isEqualToString:n] || [a.key isEqualToString:n]) return a;
+  return nil;
+}
+
+- (CGRect)iconFrameFor:(ShellApp *)a {
+  NSUInteger i = [self.apps indexOfObject:a];
+  NSString *k = [NSString stringWithFormat:@"%@#%lu", self.mode == ModeDrawer ? @"drawer" : @"home", i];
+  NSValue *v = self.iconFrames[k] ?: self.iconFrames[[NSString stringWithFormat:@"home#%lu", i]];
+  if (v) return NSRectToCGRect(v.rectValue);
+  return CGRectMake(self.W / 2 - 28, self.H / 2 - 28, 56, 56);
+}
+
+// Brings an app to the front: started if it is not running (a warm launch from the standby pool), shown again if it
+// is (`resume`, its last frame already on its layer). The layer grows out of the icon, as a launcher's opening does.
+- (void)open:(ShellApp *)a {
+  if (!a) return;
+  ShellApp *old = self.front;
+  if (old && old != a && self.mode == ModeApp) [self background:old animated:NO];
+  CGRect from = self.mode == ModeRecents ? [self recentsCardFrame:a] : [self iconFrameFor:a];
+  [self hideRecents];
+  [self hideDrawer:NO];
+  self.front = a;
+  a.lastUsed = nowMs();
+  self.mode = ModeApp;
+  BOOL fresh = a.layer == nil;
+  if (fresh) {
+    a.layer = [CALayer layer];
+    a.layer.contentsGravity = kCAGravityResizeAspectFill;
+    a.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.11 green:0.13 blue:0.15 alpha:1].CGColor;
+    a.layer.masksToBounds = YES;
+  }
+  if (!a.last && !a.splash) {
+    a.splash = [self iconLayer:a size:96];
+    [a.layer addSublayer:a.splash];
+  }
+  a.layer.zPosition = 10;
+  [self.rootLayer insertSublayer:a.layer below:self.statusLayer];
+  for (ShellApp *o in self.apps)
+    if (o != a && o.layer) o.layer.hidden = YES;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  a.layer.hidden = NO;
+  a.layer.opacity = 1;
+  a.layer.transform = CATransform3DIdentity;
+  a.layer.frame = from;
+  a.layer.cornerRadius = from.size.width / 2;
+  a.splash.position = CGPointMake(from.size.width / 2, from.size.height / 2);
+  [CATransaction commit];
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:0.28];
+  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1]];
+  a.layer.frame = self.rootLayer.bounds;
+  a.layer.cornerRadius = 0;
+  a.splash.position = CGPointMake(self.W / 2, self.H / 2);
+  [CATransaction commit];
+  if (a.state == AppStopped) {
+    [self launch:a];
+  } else if (a.background) {
+    a.background = NO;
+    [self send:a command:@"resume"];
+  }
+  [self updateBars];
+  [self pollBars];
+}
+
+// The app goes to the background: `home` (onPause, onStop, onTrimMemory(UI_HIDDEN)); its process stays.
+- (void)background:(ShellApp *)a animated:(BOOL)animated {
+  if (!a) return;
+  if (!a.background) {
+    a.background = YES;
+    [self send:a command:@"home"];
+  }
+  CALayer *l = a.layer;
+  if (!l) return;
+  if (!animated) {
+    l.hidden = YES;
+    return;
+  }
+  CGRect to = [self iconFrameFor:a];
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:0.25];
+  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]];
+  [CATransaction setCompletionBlock:^{
+    if (a.background || self.front != a) l.hidden = YES;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    l.frame = self.rootLayer.bounds;
+    l.cornerRadius = 0;
+    l.opacity = 1;
+    [CATransaction commit];
+  }];
+  l.frame = to;
+  l.cornerRadius = to.size.width / 2;
+  l.opacity = 0;
+  [CATransaction commit];
+}
+
+- (void)goHome:(BOOL)animated {
+  ShellApp *a = self.mode == ModeApp ? self.front : nil;
+  [self hideRecents];
+  [self hideDrawer:animated];
+  self.mode = ModeHome;
+  [self layoutHome];
+  if (a) [self background:a animated:animated];
+  [self updateBars];
+}
+
+- (void)showDrawer {
+  if (self.mode == ModeApp && self.front) [self background:self.front animated:NO];
+  [self hideRecents];
+  self.mode = ModeDrawer;
+  self.query = @"";
+  [self layoutDrawer];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  self.drawerLayer.hidden = NO;
+  self.drawerLayer.position = CGPointMake(self.W / 2, self.H / 2 - self.H);
+  [CATransaction commit];
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:0.25];
+  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1]];
+  self.drawerLayer.position = CGPointMake(self.W / 2, self.H / 2);
+  [CATransaction commit];
+  [self updateBars];
+}
+
+- (void)hideDrawer:(BOOL)animated {
+  if (self.drawerLayer.hidden) return;
+  CALayer *d = self.drawerLayer;
+  if (!animated) {
+    d.hidden = YES;
+    return;
+  }
+  [CATransaction begin];
+  [CATransaction setAnimationDuration:0.22];
+  [CATransaction setCompletionBlock:^{
+    if (self.mode != ModeDrawer) d.hidden = YES;
+  }];
+  d.position = CGPointMake(self.W / 2, self.H / 2 - self.H);
+  [CATransaction commit];
+}
+
+#pragma mark Recents
+
+- (NSArray<ShellApp *> *)recentApps {
+  NSMutableArray *list = [NSMutableArray array];
+  for (ShellApp *a in self.apps)
+    if (a.state != AppStopped) [list addObject:a];
+  [list sortUsingComparator:^NSComparisonResult(ShellApp *x, ShellApp *y) {
+    return x.lastUsed < y.lastUsed ? NSOrderedAscending : x.lastUsed > y.lastUsed ? NSOrderedDescending : NSOrderedSame;
+  }];
+  return list;  // oldest first: the most recent is the rightmost card, the one centered when recents opens
+}
+
+- (CGSize)cardSize {
+  return CGSizeMake(self.W * 0.64, self.H * 0.64);
+}
+
+- (CGRect)recentsCardFrame:(ShellApp *)a {
+  NSArray *list = [self recentApps];
+  NSUInteger i = [list indexOfObject:a];
+  CGSize s = [self cardSize];
+  if (i == NSNotFound) return CGRectMake((self.W - s.width) / 2, (self.H - s.height) / 2, s.width, s.height);
+  CGFloat gap = 18, x = self.W / 2 - s.width / 2 + ((CGFloat)i - (CGFloat)(list.count - 1)) * (s.width + gap) + self.recentsOffset;
+  return CGRectMake(x, (self.H - s.height) / 2 + 10, s.width, s.height);
+}
+
+- (void)showRecents {
+  if (self.mode == ModeApp && self.front) [self background:self.front animated:NO];
+  [self hideDrawer:NO];
+  self.mode = ModeRecents;
+  self.recentsOffset = 0;
+  self.dimLayer.hidden = NO;
+  self.recentsLayer.hidden = NO;
+  [self layoutRecents:YES];
+  [self updateBars];
+}
+
+- (void)hideRecents {
+  self.dimLayer.hidden = YES;
+  self.recentsLayer.hidden = YES;
+  self.recentsLayer.sublayers = nil;
+}
+
+// Each running app's card shows its last frame: the surface on its layer, no copy and no new frame from the app.
+- (void)layoutRecents:(BOOL)animated {
+  CALayer *r = self.recentsLayer;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  r.sublayers = nil;
+  NSArray<ShellApp *> *list = [self recentApps];
+  if (!list.count) {
+    CATextLayer *none = textLayer(@"No recent items", 15, [NSColor colorWithWhite:0.85 alpha:1], NSFontWeightRegular);
+    none.frame = CGRectMake(0, self.H / 2 - 10, self.W, 20);
+    [r addSublayer:none];
+  }
+  for (ShellApp *a in list) {
+    CGRect f = [self recentsCardFrame:a];
+    CALayer *card = [CALayer layer];
+    card.frame = f;
+    card.cornerRadius = 18;
+    card.masksToBounds = YES;
+    card.backgroundColor = [NSColor colorWithCalibratedRed:0.11 green:0.13 blue:0.15 alpha:1].CGColor;
+    card.contentsGravity = kCAGravityResizeAspectFill;
+    if (a.last) card.contents = (__bridge id)a.last;
+    card.name = a.key;
+    [r addSublayer:card];
+    CALayer *icon = [self iconLayer:a size:26];
+    icon.position = CGPointMake(CGRectGetMidX(f) - 30, CGRectGetMaxY(f) + 22);
+    [r addSublayer:icon];
+    CATextLayer *t = textLayer(a.label, 13, NSColor.whiteColor, NSFontWeightMedium);
+    t.alignmentMode = kCAAlignmentLeft;
+    t.frame = CGRectMake(CGRectGetMidX(f) - 12, CGRectGetMaxY(f) + 14, 120, 18);
+    [r addSublayer:t];
+  }
+  if (list.count) {
+    CGRect first = [self recentsCardFrame:list[0]];
+    CATextLayer *clear = textLayer(@"Clear all", 14, NSColor.whiteColor, NSFontWeightMedium);
+    clear.frame = CGRectMake(first.origin.x - 110, self.H / 2 - 9, 90, 20);
+    clear.name = @"clear";
+    [r addSublayer:clear];
+  }
+  [CATransaction commit];
+  if (animated) {
+    CABasicAnimation *in = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    in.fromValue = @1.4;
+    in.toValue = @1;
+    in.duration = 0.22;
+    in.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.2 :0 :0 :1];
+    [r addAnimation:in forKey:@"in"];
+  }
+}
+
+#pragma mark Bars
+
+// The front app's bars: whether its status icons and the gesture handle are dark (a light app bar), and whether it
+// went to the background itself (Back on its root activity moves its task back, as Android 12 and later do).
+- (void)pollBars {
+  ShellApp *a = self.front;
+  if (!a || a.state != AppRunning || self.mode != ModeApp) return;
+  int port = a.port;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSString *r = ctl(port, @"sysbars", 1000);
+    if (!r) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      a.darkStatus = [r containsString:@"darkStatus=1"];
+      a.darkNav = [r containsString:@"darkNav=1"];
+      if ([r containsString:@"hidden=home"] && self.front == a && self.mode == ModeApp && !a.background) {
+        a.background = YES;  // it went itself: no `home` to send
+        [self goHome:YES];
+      }
+      [self updateBars];
+    });
+  });
+}
+
+- (void)tick {
+  for (ShellApp *a in self.apps) a.fps = atomic_exchange(&a->frames, 0);
+  [self updateBars];
+  [self pollBars];
+}
+
+#pragma mark Input
+
+// Device pixels of a point in the window (y down, as Android's).
+- (CGPoint)device:(CGPoint)p {
+  CGFloat s = self.scale;
+  return CGPointMake(p.x * s, (self.H - p.y) * s);
+}
+
+typedef NS_ENUM(int, Gesture) { GNone, GApp, GNav, GEdgeBack, GHome, GDrawer, GRecents };
+static Gesture gesture;
+static CGPoint downAt, lastAt;
+static int64_t downMs, lastMoveMs;
+
+- (void)pointerDown:(CGPoint)p {
+  downAt = lastAt = p;
+  downMs = lastMoveMs = nowMs();
+  gesture = GNone;
+  switch (self.mode) {
+    case ModeApp:
+      if (p.y < barPt) gesture = GNav;
+      else if (p.x < 12 || p.x > self.W - 12) gesture = GEdgeBack;
+      else {
+        gesture = GApp;
+        CGPoint d = [self device:p];
+        [self send:self.front command:[NSString stringWithFormat:@"touch down %.1f %.1f", d.x, d.y]];
+      }
+      break;
+    case ModeHome: gesture = p.y < barPt ? GNav : GHome; break;
+    case ModeDrawer: gesture = GDrawer; break;
+    case ModeRecents: gesture = p.y < barPt ? GNav : GRecents; break;
+  }
+}
+
+- (void)pointerMove:(CGPoint)p {
+  if (hypot(p.x - lastAt.x, p.y - lastAt.y) > 2) lastMoveMs = nowMs();
+  CGFloat stepX = p.x - lastAt.x;
+  lastAt = p;
+  CGFloat dy = p.y - downAt.y;
+  if (gesture == GApp) {
+    CGPoint d = [self device:p];
+    [self send:self.front command:[NSString stringWithFormat:@"touch move %.1f %.1f", d.x, d.y]];
+  } else if (gesture == GNav && self.mode == ModeApp && self.front.layer) {
+    // The app's screen follows the finger and shrinks, as the gesture's preview does.
+    CGFloat t = MAX(0, MIN(1, dy / (self.H * 0.6)));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CATransform3D m = CATransform3DMakeTranslation(p.x - downAt.x, dy * 0.6, 0);
+    self.front.layer.transform = CATransform3DScale(m, 1 - 0.45 * t, 1 - 0.45 * t, 1);
+    self.front.layer.cornerRadius = 24 * t * 2;
+    [CATransaction commit];
+  } else if (gesture == GRecents && fabs(p.x - downAt.x) > fabs(p.y - downAt.y)) {
+    self.recentsOffset += stepX;  // cards follow a sideways drag
+    [self layoutRecents:NO];
+  }
+}
+
+- (void)pointerUp:(CGPoint)p {
+  CGFloat dx = p.x - downAt.x, dy = p.y - downAt.y;
+  BOOL tap = hypot(dx, dy) < 8;
+  int64_t held = nowMs() - lastMoveMs;
+  switch (gesture) {
+    case GApp: {
+      CGPoint d = [self device:p];
+      [self send:self.front command:[NSString stringWithFormat:@"touch up %.1f %.1f", d.x, d.y]];
+      break;
+    }
+    case GNav:
+      if (self.front.layer) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.front.layer.transform = CATransform3DIdentity;
+        self.front.layer.cornerRadius = 0;
+        [CATransaction commit];
+      }
+      if (dy > 60 && held > 250) [self showRecents];  // up and hold: recents
+      else if (dy > 60) [self goHome:YES];             // up: home
+      else if (fabs(dx) > 60) [self switchToPrevious];  // along the bar: the previous app
+      break;
+    case GEdgeBack:
+      if (fabs(dx) > 30) [self back];
+      else if (tap && self.front) {
+        CGPoint d = [self device:p];
+        [self send:self.front command:[NSString stringWithFormat:@"tap %.1f %.1f", d.x, d.y]];
+      }
+      break;
+    case GHome:
+      if (dy > 60) [self showDrawer];
+      else if (tap) [self tapIcon:downAt prefix:@"home"];
+      break;
+    case GDrawer:
+      if (dy < -60) [self goHome:YES];
+      else if (tap) [self tapIcon:downAt prefix:@"drawer"];
+      break;
+    case GRecents:
+      [self recentsUp:p dx:dx dy:dy tap:tap];
+      break;
+    case GNone: break;
+  }
+  gesture = GNone;
+}
+
+- (void)tapIcon:(CGPoint)p prefix:(NSString *)prefix {
+  NSValue *search = self.iconFrames[@"search"];
+  if ([prefix isEqualToString:@"home"] && search && NSPointInRect(NSPointFromCGPoint(p), search.rectValue)) {
+    [self showDrawer];
+    return;
+  }
+  for (NSString *k in self.iconFrames) {
+    if (![k hasPrefix:[prefix stringByAppendingString:@"#"]]) continue;
+    NSRect r = NSInsetRect(self.iconFrames[k].rectValue, -14, -14);
+    if (NSPointInRect(NSPointFromCGPoint(p), r)) {
+      [self open:self.apps[[k substringFromIndex:prefix.length + 1].integerValue]];
+      return;
+    }
+  }
+}
+
+- (void)recentsUp:(CGPoint)p dx:(CGFloat)dx dy:(CGFloat)dy tap:(BOOL)tap {
+  for (CALayer *l in self.recentsLayer.sublayers) {
+    if (!CGRectContainsPoint(l.frame, downAt)) continue;
+    if ([l.name isEqualToString:@"clear"]) {
+      if (tap) {
+        for (ShellApp *a in [self recentApps]) [self closeApp:a];
+        [self goHome:NO];
+      }
+      return;
+    }
+    ShellApp *a = [self appNamed:l.name];
+    if (!a) continue;
+    if (dy > 80) {  // a card swiped up: the app's process ends, as a device's recents does
+      [CATransaction begin];
+      [CATransaction setAnimationDuration:0.2];
+      l.position = CGPointMake(l.position.x, l.position.y + self.H);
+      [CATransaction commit];
+      [self closeApp:a];
+      return;
+    }
+    if (tap) [self open:a];
+    else [self layoutRecents:NO];
+    return;
+  }
+  if (tap) [self goHome:YES];  // outside the cards
+  else [self layoutRecents:NO];
+}
+
+- (void)switchToPrevious {
+  NSArray<ShellApp *> *list = [self recentApps];
+  if (list.count < 2 && !(list.count == 1 && list[0] != self.front)) return;
+  for (NSInteger i = (NSInteger)list.count - 1; i >= 0; i--) {
+    if (list[i] != self.front) {
+      [self open:list[i]];
+      return;
+    }
+  }
+}
+
+- (void)back {
+  if (self.mode == ModeApp && self.front) {
+    [self send:self.front command:@"back"];
+    // Back on its root activity sends its task back: the next poll sees it and shows home.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [self pollBars];
+    });
+  } else if (self.mode == ModeDrawer || self.mode == ModeRecents) {
+    [self goHome:YES];
+  }
+}
+
+- (void)typeText:(NSString *)s {
+  if (self.mode == ModeDrawer) {
+    self.query = [self.query stringByAppendingString:s];
+    [self layoutDrawer];
+    return;
+  }
+  if (self.mode != ModeApp || !self.front) return;
+  NSString *b64 = [[s dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+  [self send:self.front command:[@"type64 " stringByAppendingString:b64]];
+}
+
+- (void)key:(NSString *)name {
+  if (self.mode == ModeDrawer && [name isEqualToString:@"DEL"]) {
+    if (self.query.length) self.query = [self.query substringToIndex:self.query.length - 1];
+    [self layoutDrawer];
+    return;
+  }
+  if (self.mode == ModeDrawer && [name isEqualToString:@"ENTER"]) {
+    NSArray *list = [self drawerApps];
+    if (list.count) [self open:list[0]];
+    return;
+  }
+  if (self.mode == ModeApp && self.front) [self send:self.front command:[@"key " stringByAppendingString:name]];
+}
+
+#pragma mark Control port
+
+- (NSString *)state {
+  NSMutableArray *parts = [NSMutableArray array];
+  for (ShellApp *a in self.apps) {
+    NSString *st = a.state == AppStopped ? @"stopped" : a.state == AppStarting ? @"starting" : a.background ? @"background" : @"running";
+    [parts addObject:[NSString stringWithFormat:@"%@:%@:%d:%d", a.key, st, a.port, a.fps]];
+  }
+  NSArray *modes = @[ @"home", @"app", @"recents", @"drawer" ];
+  return [NSString stringWithFormat:@"mode=%@ front=%@ apps=%@", modes[self.mode], self.mode == ModeApp ? self.front.key : @"-",
+                                    [parts componentsJoinedByString:@","]];
+}
+
+- (CGPoint)fromDevice:(CGFloat)x y:(CGFloat)y {
+  CGFloat s = self.scale;
+  return CGPointMake(x / s, self.H - y / s);
+}
+
+- (NSString *)shot:(NSString *)path {
+  typedef CGImageRef (*CaptureFn)(CGRect, uint32_t, uint32_t, uint32_t);
+  CaptureFn capture = (CaptureFn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+  // Own windows need no screen-recording permission.
+  CGImageRef img = capture ? capture(CGRectNull, 1 << 3, (uint32_t)self.window.windowNumber, 1 << 0) : NULL;
+  if (!img) return @"error: could not capture the window";
+  CGImageDestinationRef d = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                                            (__bridge CFStringRef)UTTypePNG.identifier, 1, NULL);
+  if (!d) {
+    CGImageRelease(img);
+    return @"error: cannot write the file";
+  }
+  CGImageDestinationAddImage(d, img, NULL);
+  BOOL ok = CGImageDestinationFinalize(d);
+  CFRelease(d);
+  CGImageRelease(img);
+  return ok ? @"ok" : @"error: cannot write the file";
+}
+
+- (NSString *)command:(NSString *)line {
+  NSArray<NSString *> *a = [line componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  a = [a filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+  if (!a.count) return @"";
+  NSString *c = a[0];
+  if ([c isEqualToString:@"ping"]) return @"pong";
+  if ([c isEqualToString:@"state"]) return [self state];
+  if ([c isEqualToString:@"home"]) return [self goHome:YES], @"ok";
+  if ([c isEqualToString:@"recents"]) return [self showRecents], @"ok";
+  if ([c isEqualToString:@"drawer"]) return [self showDrawer], @"ok";
+  if ([c isEqualToString:@"back"]) return [self back], @"ok";
+  if ([c isEqualToString:@"open"] || [c isEqualToString:@"close"] || [c isEqualToString:@"fps"]) {
+    ShellApp *app = a.count > 1 ? [self appNamed:a[1]] : nil;
+    if (!app) return [NSString stringWithFormat:@"error: no app %@", a.count > 1 ? a[1] : @""];
+    if ([c isEqualToString:@"open"]) return [self open:app], @"ok";
+    if ([c isEqualToString:@"close"]) return [self closeApp:app], @"ok";
+    return [NSString stringWithFormat:@"%d", app.fps];
+  }
+  if ([c isEqualToString:@"tap"] && a.count >= 3) {
+    CGPoint p = [self fromDevice:a[1].doubleValue y:a[2].doubleValue];
+    [self pointerDown:p];
+    [self pointerUp:p];
+    return @"ok";
+  }
+  if ([c isEqualToString:@"type"] && a.count >= 2) {
+    [self typeText:[line substringFromIndex:[line rangeOfString:@"type"].location + 5]];
+    return @"ok";
+  }
+  if ([c isEqualToString:@"key"] && a.count >= 2) return [self key:a[1]], @"ok";
+  if ([c isEqualToString:@"shot"] && a.count >= 2) return [self shot:a[1]];
+  if ([c isEqualToString:@"quit"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [NSApp terminate:nil];
+    });
+    return @"ok";
+  }
+  return [@"unknown command: " stringByAppendingString:c];
+}
+
+// swipe X1 Y1 X2 Y2 [MS] [HOLD_MS]: a pointer drag in device pixels, moves every 8 ms, held still at the end for
+// HOLD_MS before it lifts (a gesture's "up and hold"). Runs on the caller's thread, each step on the main thread.
+static NSString *swipe(NSArray<NSString *> *a) {
+  if (a.count < 5) return @"error: swipe X1 Y1 X2 Y2 [MS] [HOLD_MS]";
+  double x1 = a[1].doubleValue, y1 = a[2].doubleValue, x2 = a[3].doubleValue, y2 = a[4].doubleValue;
+  int ms = a.count > 5 ? a[5].intValue : 300, hold = a.count > 6 ? a[6].intValue : 0;
+  int steps = MAX(2, ms / 8);
+  for (int i = 0; i <= steps; i++) {
+    double t = (double)i / steps;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+      CGPoint p = [shell fromDevice:x1 + (x2 - x1) * t y:y1 + (y2 - y1) * t];
+      if (i == 0) [shell pointerDown:p];
+      else [shell pointerMove:p];
+    });
+    usleep(8000);
+  }
+  if (hold > 0) usleep((useconds_t)hold * 1000);
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    [shell pointerUp:[shell fromDevice:x2 y:y2]];
+  });
+  return @"ok";
+}
+
+- (void)serve:(int)port {
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int one = 1;
+  setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(port)};
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 8) != 0) {
+    fprintf(stderr, "apksim-shell: cannot listen on control port %d\n", port);
+    exit(1);
+  }
+  socklen_t len = sizeof a;
+  getsockname(s, (struct sockaddr *)&a, &len);
+  fprintf(stderr, "[apksim] shell control port %d\n", ntohs(a.sin_port));
+  [NSThread detachNewThreadWithBlock:^{
+    for (;;) {
+      int c = accept(s, NULL, NULL);
+      if (c < 0) continue;
+      [NSThread detachNewThreadWithBlock:^{
+        FILE *in = fdopen(c, "r+");
+        char buf[4096];
+        while (fgets(buf, sizeof buf, in)) {
+          NSString *line = [[NSString stringWithUTF8String:buf] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+          __block NSString *answer;
+          if ([line hasPrefix:@"swipe"]) {
+            answer = swipe([[line componentsSeparatedByString:@" "] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]]);
+          } else {
+            dispatch_sync(dispatch_get_main_queue(), ^{
+              answer = [self command:line];
+            });
+          }
+          fprintf(in, "%s\n", answer.UTF8String);
+          fflush(in);
+        }
+        fclose(in);
+      }];
+    }
+  }];
+}
+
+#pragma mark App lifecycle
+
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+  NSRect frame = NSMakeRect(0, 0, devW / 2.0, devH / 2.0);
+  self.window = [[NSWindow alloc] initWithContentRect:frame
+                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                                                      NSWindowStyleMaskResizable
+                                              backing:NSBackingStoreBuffered
+                                                defer:NO];
+  self.window.title = @"apksim";
+  self.window.contentAspectRatio = frame.size;
+  self.window.delegate = self;
+  self.view = [[ShellView alloc] initWithFrame:frame];
+  self.view.wantsLayer = YES;
+  self.window.contentView = self.view;
+  self.rootLayer = self.view.layer;
+  self.iconFrames = [NSMutableDictionary dictionary];
+  [self buildLayers];
+  [self layout];
+  [self.window center];
+  [self.window makeKeyAndOrderFront:nil];
+  [self.window makeFirstResponder:self.view];
+  [NSApp activateIgnoringOtherApps:YES];
+  [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+    [self tick];
+  }];
+  // The pool's first standby boots now, while the home screen is up, so the first app opened launches warm.
+  NSString *launcher = [root stringByAppendingPathComponent:@"apksim"];
+  const char *pool = getenv("APKSIM_STANDBYS") ?: "2";
+  const char *argv[] = {launcher.UTF8String, "--spawn-standby", "", pool, NULL};
+  pid_t pid;
+  if (posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ) == 0) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      int st;
+      waitpid(pid, &st, 0);
+    });
+  }
+  if (self.controlPort >= 0) [self serve:self.controlPort];
+}
+
+- (void)windowDidResize:(NSNotification *)n {
+  [self layout];
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
+  return YES;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)n {
+  // Every app's instance ends with the shell: `quit`, then its client (and so the instance) if it is still there.
+  for (ShellApp *a in self.apps)
+    if (a.port) ctl(a.port, @"quit", 1500);
+  usleep(300000);
+  for (ShellApp *a in self.apps)
+    if (a.clientPid) kill(a.clientPid, SIGTERM);
+}
+
+@end
+
+#pragma mark - The view: mouse and keyboard
+
+@implementation ShellView
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent *)e {
+  return YES;
+}
+- (CGPoint)at:(NSEvent *)e {
+  NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+  return CGPointMake(p.x, p.y);
+}
+- (void)mouseDown:(NSEvent *)e {
+  [shell pointerDown:[self at:e]];
+}
+- (void)mouseDragged:(NSEvent *)e {
+  [shell pointerMove:[self at:e]];
+}
+- (void)mouseUp:(NSEvent *)e {
+  [shell pointerUp:[self at:e]];
+}
+- (void)scrollWheel:(NSEvent *)e {
+  if (shell.mode == ModeApp && shell.front) {
+    CGPoint d = [shell device:[self at:e]];
+    [shell send:shell.front command:[NSString stringWithFormat:@"wheel %.1f %.1f %.2f", d.x, d.y, -e.scrollingDeltaY / 10]];
+  } else if (shell.mode == ModeRecents) {
+    shell.recentsOffset += e.scrollingDeltaX ?: e.scrollingDeltaY;
+    [shell layoutRecents:NO];
+  }
+}
+- (void)keyDown:(NSEvent *)e {
+  NSString *name = nil;
+  switch (e.keyCode) {
+    case 53: [shell back]; return;  // Escape: Back
+    case 36: case 76: name = @"ENTER"; break;
+    case 51: name = @"DEL"; break;
+    case 117: name = @"FORWARD_DEL"; break;
+    case 48: name = @"TAB"; break;
+    case 123: name = @"DPAD_LEFT"; break;
+    case 124: name = @"DPAD_RIGHT"; break;
+    case 125: name = @"DPAD_DOWN"; break;
+    case 126: name = @"DPAD_UP"; break;
+  }
+  if (name) [shell key:name];
+  else if (e.characters.length && !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)))
+    [shell typeText:e.characters];
+}
+@end
+
+#pragma mark - Menus and main
+
+@interface MenuTarget : NSObject
+@end
+@implementation MenuTarget
+- (void)home:(id)s {
+  [shell goHome:YES];
+}
+- (void)recents:(id)s {
+  [shell showRecents];
+}
+- (void)back:(id)s {
+  [shell back];
+}
+- (void)drawer:(id)s {
+  [shell showDrawer];
+}
+@end
+
+static MenuTarget *menuTarget;
+
+static NSMenuItem *item(NSString *title, SEL action, NSString *key, NSEventModifierFlags mods) {
+  NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:key];
+  i.keyEquivalentModifierMask = mods;
+  i.target = menuTarget;
+  return i;
+}
+
+static void buildMenus(void) {
+  menuTarget = [MenuTarget new];
+  NSMenu *bar = [NSMenu new];
+  NSMenuItem *appItem = [NSMenuItem new];
+  NSMenu *appMenu = [NSMenu new];
+  NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"Quit apksim" action:@selector(terminate:) keyEquivalent:@"q"];
+  [appMenu addItem:quit];
+  appItem.submenu = appMenu;
+  [bar addItem:appItem];
+  NSMenuItem *devItem = [NSMenuItem new];
+  NSMenu *dev = [[NSMenu alloc] initWithTitle:@"Device"];
+  NSEventModifierFlags cs = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  [dev addItem:item(@"Home", @selector(home:), @"h", cs)];
+  [dev addItem:item(@"Recents", @selector(recents:), @"r", cs)];
+  [dev addItem:item(@"All Apps", @selector(drawer:), @"a", cs)];
+  [dev addItem:item(@"Back", @selector(back:), @"[", NSEventModifierFlagCommand)];
+  devItem.submenu = dev;
+  [bar addItem:devItem];
+  NSApp.mainMenu = bar;
+}
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    signal(SIGPIPE, SIG_IGN);
+    shell = [Shell new];
+    shell.apps = [NSMutableArray array];
+    shell.controlPort = -1;
+    shell.query = @"";
+    NSMutableArray<NSString *> *apks = [NSMutableArray array];
+    for (int i = 1; i < argc; i++) {
+      NSString *a = [NSString stringWithUTF8String:argv[i]];
+      if ([a isEqualToString:@"--root"] && i + 1 < argc) root = [NSString stringWithUTF8String:argv[++i]];
+      else if ([a isEqualToString:@"--cache"] && i + 1 < argc) cacheDir = [NSString stringWithUTF8String:argv[++i]];
+      else if ([a isEqualToString:@"--control"] && i + 1 < argc) {
+        NSString *p = [NSString stringWithUTF8String:argv[++i]];
+        shell.controlPort = [p isEqualToString:@"auto"] ? 0 : p.intValue;
+      } else if ([a isEqualToString:@"--size"] && i + 1 < argc) {
+        sscanf(argv[++i], "%dx%d", &devW, &devH);
+      } else [apks addObject:a];
+    }
+    if (!root || !cacheDir || !apks.count) {
+      fprintf(stderr, "usage: apksim-shell --root APKSIM_FOLDER --cache DIR [--control PORT|auto] [--size WxH] APK...\n");
+      return 2;
+    }
+    [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+    logDir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"apksim-shell-%d", getpid()]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:logDir withIntermediateDirectories:YES attributes:nil error:nil];
+    fprintf(stderr, "[apksim] shell logs in %s\n", logDir.UTF8String);
+    NSMutableDictionary<NSString *, NSNumber *> *seen = [NSMutableDictionary dictionary];
+    for (NSString *apk in apks) {
+      ShellApp *a = [ShellApp new];
+      a.apk = apk;
+      a.ctlFd = -1;
+      a.name = apk.lastPathComponent.stringByDeletingPathExtension;
+      // The same APK twice runs twice (each instance takes its own data slot): its second gets a key of its own.
+      int n = seen[a.name].intValue;
+      seen[a.name] = @(n + 1);
+      a.key = n ? [NSString stringWithFormat:@"%@-%d", a.name, n + 1] : a.name;
+      a.label = a.name;
+      [shell loadCachedIcon:a];
+      [shell.apps addObject:a];
+    }
+    // Opened apps start from the standby pool: one per app, up to four, unless asked otherwise.
+    if (!getenv("APKSIM_STANDBYS")) {
+      char n[8];
+      snprintf(n, sizeof n, "%d", (int)MAX(2, MIN(4, apks.count)));
+      setenv("APKSIM_STANDBYS", n, 1);
+    }
+    NSApplication *app = [NSApplication sharedApplication];
+    app.activationPolicy = NSApplicationActivationPolicyRegular;
+    app.delegate = shell;
+    buildMenus();
+    [app run];
+  }
+  return 0;
+}
