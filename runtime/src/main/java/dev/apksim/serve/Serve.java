@@ -42,7 +42,7 @@ public final class Serve {
              apksim beam [--port N] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--quality Q] [--bitrate KBPS] [--codec auto|jpeg]
                          [--keep-days N] [--save-sessions on|off] [--keep-saved-days N|never]
              apksim beam trust [list | allow ORIGIN | deny ORIGIN | revoke ORIGIN]
-             apksim beam saved | run ID [OPTIONS] | to-device ID [OPTIONS] | forget ID | sweep | status
+             apksim beam saved | run ID [OPTIONS] | to-device ID [OPTIONS] | forget ID | sweep | status | device-proxy
              apksim beam install [--port N] [--max N] [--agent-idle SECONDS] [--trust ORIGIN]... | uninstall   (launchd starts it when a page asks)
              apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS]
                                [allow-download URL] [disallow-download URL] [allow-host ADDR[:PORT]] [disallow-host ADDR[:PORT]]""";
@@ -210,7 +210,7 @@ public final class Serve {
     if (args.length > 1 && args[0].equals("--beam") && List.of("install", "uninstall").contains(args[1])) {
       System.exit(BeamLaunchd.command(s.launcher, state, args[1], List.of(args).subList(2, args.length)));
     }
-    if (args.length > 1 && args[0].equals("--beam") && List.of("saved", "run", "to-device", "forget", "config", "sweep", "status", "stop").contains(args[1])) {
+    if (args.length > 1 && args[0].equals("--beam") && List.of("saved", "run", "to-device", "forget", "config", "sweep", "status", "stop", "device-proxy").contains(args[1])) {
       // The agent's own commands: its rules for saved options (a server skin's device, a skin it does not have).
       Catalog.agent = true;
       Catalog.checkLoopback = !args[1].equals("to-device");
@@ -529,7 +529,7 @@ public final class Serve {
       Catalog.loopbackAllowance = () -> store.loopbackNow(port);
       BeamStore.Config c = store.config;
       store.config = new BeamStore.Config(keepDays != null ? keepDays : c.keepDays(),
-          saveSessions != null ? saveSessions : c.saveSessions(), keepSavedDays != null ? keepSavedDays : c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices());
+          saveSessions != null ? saveSessions : c.saveSessions(), keepSavedDays != null ? keepSavedDays : c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices(), c.devicesInspect());
       if (!maxGiven) max = store.config.maxSessions();
       if (!store.lockAgent(port)) {
         int other = store.agentPort();
@@ -622,6 +622,23 @@ public final class Serve {
       return t;
     });
     timer.scheduleWithFixedDelay(() -> sessions.values().forEach(Session::tick), 2, 2, TimeUnit.SECONDS);
+    // Issue 707: a device whose proxy setting a session's inspector left set (its bridge was killed, the device was
+    // unplugged) gets it back as soon as adb has the device again; at once when the agent starts.
+    // On a thread of its own: it waits for adb, and the timer's other work (sessions' idle limits, pings) must not.
+    if (beam) {
+      ScheduledExecutorService proxies = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "serve-device-proxy");
+        t.setDaemon(true);
+        return t;
+      });
+      proxies.scheduleWithFixedDelay(() -> {
+        try {
+          DeviceProxyGuard.recover(deviceProxyDir());
+        } catch (RuntimeException e) {
+          System.err.println("[beam] device proxy recovery: " + e);  // and again in 5 s: a task that throws is not run again
+        }
+      }, 0, 5, TimeUnit.SECONDS);
+    }
     timer.scheduleWithFixedDelay(() -> {
       if (beam) sweepBeam();
       else {
@@ -671,7 +688,10 @@ public final class Serve {
       // page's request meanwhile calls the exit off.
       long[] exitingSince = {0};
       timer.scheduleWithFixedDelay(() -> {
-        boolean idle = sessions.isEmpty() && busy.get() == 0 && System.currentTimeMillis() - lastActivity > agentIdleSeconds * 1000L;
+        // Issue 707: not while a device still has a proxy setting to get back (its marker under a day old): launchd
+        // starts the agent again only for a page, and the device may be plugged in again long before one asks.
+        boolean idle = sessions.isEmpty() && busy.get() == 0 && System.currentTimeMillis() - lastActivity > agentIdleSeconds * 1000L
+            && !DeviceProxyGuard.waiting(deviceProxyDir(), 24 * 3_600_000L);
         if (!idle) {
           if (exitingSince[0] != 0) store.agentState(Integer.toString(port));
           exitingSince[0] = 0;
@@ -2054,6 +2074,8 @@ public final class Serve {
         // --allow-share: the key of this session's view-only link (`?join=ID&key=KEY`), for its own tab alone.
         + ((shareKey != null) ? ",\"share\":" + Http.q(shareKey) + ",\"maxViewers\":" + maxViewers : "")
         + (x.inspecting() ? ",\"inspectMaxRules\":" + inspectMaxRules : "")
+        // Issue 707: a device session's inspector, once its bridge has said (a rejoining page gets it here).
+        + (x.deviceInspectJson() != null ? ",\"inspectDevice\":" + x.deviceInspectJson() : "")
         // Issue 529: how long a hold keeps the session for a reloaded page (0: none), and whether this socket rejoined.
         + ",\"rejoinS\":" + rejoinGraceSeconds + (rejoined ? ",\"rejoined\":true" : "") + "}";
   }
@@ -2526,7 +2548,7 @@ public final class Serve {
       if (o != null && agent.trusted(o)) warmStandbyOnHello();  // only a site the owner trusts may cause a JVM to boot
       int[] pr = Beam.protocols();
       Http.json(out, 200, "{\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + ",\"trusted\":"
-          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
+          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
       return;
     }
     // `apksim beam status` (docs/beam.md, phase 6): to a local tool only, never a page (a browser always sends Origin).
@@ -2813,6 +2835,25 @@ public final class Serve {
    */
   private final Map<String, Long> uninstallAsked = new java.util.concurrent.ConcurrentHashMap<>();
 
+  /** Where the agent keeps what a device session's inspector needs (issue 707): markers of proxy settings to put back, and its CA. */
+  Path deviceProxyDir() {
+    return state.resolve("beam").resolve("device-proxy");
+  }
+
+  Path inspectorCaDir() {
+    return state.resolve("beam").resolve("inspector-ca");
+  }
+
+  private void ensureInspectorCa() throws IOException {
+    try {
+      dev.apksim.net.DeviceCa.ensure(inspectorCaDir());
+    } catch (IOException e) {
+      // The page gets the reason without this Mac's folder names; the agent's log has them.
+      System.err.println("[beam] the inspector's CA: " + e);
+      throw new IOException("this Mac's inspector CA could not be made or read (the agent's log says why; its files are in the agent's state folder, beam/inspector-ca)");
+    }
+  }
+
   /** What GET /beam/devices last said of each ready device, for the session's `i` message. */
   private final Map<String, DeviceTarget.Device> deviceInfo = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -2963,10 +3004,12 @@ public final class Serve {
       // Issue 371: the network inspector for this session, if this Mac's owner allows it (`inspect-network optional|on`).
       Object inspect = body.get("inspect");
       if (inspect != null && !(inspect instanceof Boolean)) throw new IOException("\"inspect\" takes true or false");
-      if (Boolean.TRUE.equals(inspect) && body.get("device") != null) {
-        throw new IOException("a device session has no network inspector (it would need a proxy and a certificate on the device)");
+      if (Boolean.TRUE.equals(inspect) && body.get("device") != null && !store.devicesInspectNow()) {
+        Http.text(out, 409, "this Mac's owner has not allowed the network inspector on a device (GET /beam/hello says \"devicesInspect\": \"on\" when a device start may ask for it:"
+            + " apksim beam config devices-inspect on; it points the device's proxy setting at this Mac while the session runs)");
+        return;
       }
-      if (Boolean.TRUE.equals(inspect) && store.config.inspectNetwork().equals("off")) {
+      if (Boolean.TRUE.equals(inspect) && body.get("device") == null && store.config.inspectNetwork().equals("off")) {
         Http.text(out, 409, "this Mac's owner has not allowed the network inspector (GET /beam/hello says \"inspect\": \"optional\" or \"on\" when it may be asked for: apksim beam config inspect-network optional)");
         return;
       }
@@ -3030,6 +3073,12 @@ public final class Serve {
         launch = new ArrayList<>(List.of(Session.DEVICE_MARKER, serial));
         if (Boolean.TRUE.equals(adb) && store.allowAdbNow()) launch.add(Session.ADB_MARKER);  // the whole shell, as for a simulated session
         if (Boolean.TRUE.equals(un)) launch.add(DEVICE_UNINSTALL);
+        // Issue 707: the inspector on the device, for a start that asks while the owner allows it (checked above). Its CA
+        // is made here, by the one agent, before any bridge reads it.
+        if (Boolean.TRUE.equals(inspect)) {
+          ensureInspectorCa();
+          launch.add(Session.DEVICE_INSPECT);
+        }
         inspect = Boolean.FALSE;
       }
       if (Boolean.TRUE.equals(inspect)) {

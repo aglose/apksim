@@ -201,7 +201,7 @@ keeping a session to use later is the visitor's choice.
     no; a site set to never is 403). The builds get the `keep-days` hold.
   - From the tab, by the site it came from: reopening it, or starting a newer build of the same app on a copy of its
     data (issue 181: "Saved data from the tab").
-- **Settings**: `apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS] [inspect-network on|optional|off] [allow-adb on|off] [forward-allow URL_PREFIX|none] [forward-disallow URL_PREFIX] [allow-loopback PORTS|off]`, kept in
+- **Settings**: `apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS] [inspect-network on|optional|off] [allow-adb on|off] [forward-allow URL_PREFIX|none] [forward-disallow URL_PREFIX] [allow-loopback PORTS|off] [devices on|off] [devices-inspect on|off]`, kept in
   `STATE/beam/config.json` and read at the agent's start (launchd starts it with no options, so command-line flags
   are not the place; `rec` is the flight recorder channels a session starts with, `input` by default, so a bug can be saved with `rec save` and replayed (docs/flight-recorder.md); a session's `i` message tells the page `"rec": true` and `"recChannels"` (what the instance records, the owner's choice or the app's own `--rec`), `"rec": false` when it records nothing. `inspect-network` is off by default: with `on` every session runs the network inspector unless its start declines it (`"inspect": false`, issue 389: no network engine then, for an app the inspector gets in the way of; `/beam/hello` says `"inspectOptOut": true` on an agent that honours it, and `i` says what the session got), with `optional` only a start that asks (`/beam/start`'s `"inspect": true`, issue 371; 409 when the setting is `off`, 400 when not a boolean; `/beam/hello` says `"inspect": "off|optional|on"`) and `i` says `"inspect": true`, so the page shows the app's HTTP(S) traffic as it does on a serve with `--inspect-network` (`n` messages, `inspect` commands). Only a site the owner trusted can start a session, so only it can read either. `allow-loopback PORTS|off` (issue 428, "The beam sandbox": named loopback ports the app may reach); `allow-adb on` (off by default, issue 397; a CLI setting only, not a flag of `apksim beam`) lets every trusted site's start ask for an adb device on loopback with the whole adb shell in its session: "adb commands in a session" below); the same as flags on `apksim beam` for a run in the foreground.
 - **When it is swept**: at the agent's start, hourly while it runs, and as each session ends (so `keep-days 0`
@@ -1426,11 +1426,11 @@ grant, as a replacement erases that app's data on the device. The page asks its 
 `"uninstall": true` (the build is then in the cache). `"uninstall": true` counts only after that answer, for the same
 origin, device and build within 10 minutes: sent first, it gets the answer and uninstalls nothing. Refused: a device that is not `device` to adb (409; `unauthorized`
 names the "Allow USB debugging?" prompt on the device), a device that already runs a session (409: one at a time), launch
-options (400, naming them: they are the simulator's), `saved`/`dataFrom`/`data`, `"inspect": true` and `"relay": true`
-(400). A device session counts toward `max`. `"adb": true` gives it the whole shell where `allow-adb` is on, as for a
+options (400, naming them: they are the simulator's), `saved`/`dataFrom`/`data` and `"relay": true` (400), and
+`"inspect": true` while `devices-inspect` is off (409; "The inspector on a device", below). A device session counts toward `max`. `"adb": true` gives it the whole shell where `allow-adb` is on, as for a
 simulated session; no adb device is published (the device is one already).
 
-**The bridge.** A device session's "instance" is `DeviceBridge`, a small JVM (`-Xmx64m`, C1) the agent starts with its
+**The bridge.** A device session's "instance" is `DeviceBridge`, a small JVM (`-Xmx64m`, 256 MB with the inspector, C1) the agent starts with its
 own java and class path in place of the launcher. It runs scrcpy's server on the device and serves the instance's own
 control protocol on a loopback port, printed as `[apksim] control port N`, so `Session` relays it as it relays a
 simulated screen (acks, the in-flight window, viewers). Unlike an instance, whose port reaches a sandboxed app, the
@@ -1460,7 +1460,7 @@ the screen size), `wheel X Y AMOUNT` (inject-scroll: apksim's notches over scrcp
 (back-or-screen-on), `home` (KEYCODE_HOME), `resume` (the app started again), `open URL` (`am start -a VIEW`),
 `rotate portrait|landscape|left|right` (auto-rotate off and `user_rotation` set; an app that fixes its orientation, the
 lock screen included, stays as it is, as in a hand), `logcat on|off` (`adb logcat --pid` of the app into the session's
-log). The tab's `device`, `viewport`, `window`, `camera`, `sensor`, `sysfs`, `fold`, `inspect`, `rec`, `keep`,
+log). The tab's `device`, `viewport`, `window`, `camera`, `sensor`, `sysfs`, `fold`, `inspect` (in a session without the inspector), `rec`, `keep`,
 `appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `detach` and
 `handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
 command it lacks (`network failures` too) `error: X: not on a device session`. A shell line (`shell ID LINE`) runs as `adb shell` on the device:
@@ -1475,7 +1475,7 @@ as on stock Android). Output is kept to 256 KB (adb is stopped past it). `script
 paths.
 
 **Session info.** `i` has `"target": "device"` and `"targetDevice": {"serial", "model", "sdk", "width", "height"}` (the size as `GET /beam/devices` lists it, left out when unknown), `device` the device's own size as `wm size` gives it (`"1920x1080"`, never the simulator's preset name; left out when unknown; a turned device's picture size is in each frame's header), `rec: false`,
-`inspect: false`, `inspectAllowed: false`, `audio: "off"` and no `keep`. Only the bridge's own lines (at the start of a
+`inspect` and `inspectAllowed` as below (false while `devices-inspect` is off), `audio: "off"` and no `keep`. Only the bridge's own lines (at the start of a
 line) are read from its output: the app's logcat lines there are the device's to write, so none of an instance's markers
 (data slot, permissions) is taken from them, and the bridge prints them behind `[logcat] `.
 
@@ -1493,6 +1493,118 @@ start` on its resolved launcher activity: `monkey -p PKG 1` (which `beam to-devi
 Not done: the device's sound (scrcpy's audio socket, Android 11+; `audio` is `off`), multi-pointer touch (the page sends
 one pointer), the page's own device picker and uninstall prompt, a `stats` with the device's own figures, and devices
 on another machine.
+
+### The inspector on a device (2026-12-01, issue 707)
+
+The network inspector for a device session: the same request list, details, mock, patch and forward rules as a
+simulated session's (docs/pr-preview.md), for an app running on a real phone. A simulated session's inspector sits
+inside the app's process; a phone's app is out of reach, so here the device's traffic is sent through a proxy on this
+Mac. That changes a setting on someone's phone, which is why it has a switch of its own and why most of this section is
+about putting the setting back.
+
+**Opt-in.** `apksim beam config devices-inspect on|off`, off by default, read at each start, and only in force while
+`devices` is on. `/beam/hello` says `"devicesInspect": "on"|"off"`. A device start with `"inspect": true` is answered
+409 naming the setting while it is off (`inspect-network`, the simulated sessions' setting, is not asked: the two are
+separate choices). The session's `i` message says `"inspect": true` and carries `"inspectDevice"`, below.
+
+**What happens on the device.** The bridge starts the proxy on a loopback port of this Mac (`net/DeviceProxy`), runs
+`adb reverse tcp:PORT tcp:PORT` and sets `settings put global http_proxy 127.0.0.1:PORT`. Apps that follow the system
+proxy (OkHttp, HttpURLConnection, WebView, Cronet by default) then connect through it; an app that sets
+`Proxy.NO_PROXY`, opens its own sockets or uses QUIC is not seen, and nothing here forces it. The device's connections
+leave from this Mac's network while the session runs (its VPN and DNS, not the phone's). A target on the device's own
+loopback (`127.0.0.1`, `localhost`, or a name that resolves to loopback) is carried back to the device through an `adb
+forward`, never to this Mac's loopback.
+
+**Whose traffic.** The setting is the whole device's, so every app's connections arrive. When adb's shell may read the
+device's socket table (`/proc/net/tcp`, `tcp6`: the owner uid of each socket connected to the proxy's port) the bridge
+tells the session app's connections from the others' (`serve/DeviceOwners`): only the app's are decrypted and listed,
+the rest are carried untouched and counted, never shown. The table is read once per batch of new connections; a
+connection whose owner cannot be told (the table changed between the connection and the look, or two apps connected
+in the same instant) counts as not the app's (`unsure` counts those). Where the table cannot be read (`"scope": "all"`,
+with `scopeWhy`) every app's traffic through the proxy is listed, and decrypted where that app trusts the CA; the page
+must say so. The scope is settled before the device's setting changes, so no other app's first connections slip in.
+While the setting is in force any app on the device can reach, through the proxy, what this Mac can reach (its VPN, its
+local network), except this Mac's own loopback: run it on a device whose apps you trust that far.
+
+**TLS.** Reading TLS needs the app to trust a CA of this Mac's. The agent makes one per Mac (`net/DeviceCa`:
+`STATE/beam/inspector-ca/ca.crt` and the key beside it, mode 600; EC P-256, named "apksim inspector CA" with 8 hex
+digits of its own) and the proxy answers each TLS connection with a certificate for the name the app asked for
+(SNI), signed by it, offering `h2` and `http/1.1` as the real server does: the network engine makes the connection to the
+server first, and an HTTP/2 server's streams are read one by one as for a simulated session. Whether that can work is
+read from the build (`UserCaTrust`): it trusts user-installed CAs when it targets API 23 or lower without a network
+security config, or its config lists `<certificates src="user"/>` (in `<debug-overrides>` only for a debuggable build).
+
+- A build that does not: `"tls": "plain"` with `tlsWhy` ("the build does not trust user-installed CAs ..."). Plain HTTP
+  is listed in full; each TLS connection is a `CONNECT host:port` row (host and port only, nothing of what it carried),
+  and rules reach plain HTTP alone.
+- A build that does: the CA file is pushed to `/sdcard/Download/apksim-inspector-ca.crt` and removed when the session
+  ends. Android has no way to install a user CA without its owner: a person installs it in Settings (Security >
+  Encryption & credentials > Install a certificate > CA certificate), once per device. `inspect tls install` pushes the
+  file again and opens the security settings; `inspect tls retry` looks again and turns decryption on; `inspect tls
+  status` answers the state. Each is answered `n r tls {inspectDevice}`. For a debuggable build the bridge can see
+  whether the CA is installed (`run-as PKG ls /data/misc/user/0/cacerts-added/`, by the CA's subject hash): `ca.installed`
+  is `yes`, `no` or `unknown`, and decryption starts off while it is `no`.
+- The CA stays installed after the session, until its owner removes it (Settings > Security > Encryption & credentials >
+  User credentials or Trusted credentials > User). It is valid for ten years and for any name, and whoever reads its key
+  on this Mac (`ca.p8`) can read the traffic of every app on that device that trusts user CAs: remove it from a device
+  that no longer needs it, and delete `STATE/beam/inspector-ca` for a new one.
+- An app that refuses the certificate anyway (the CA removed, a pinned host): two refusals before any connection was
+  accepted turn decryption off for the session (`tls: plain`, with why), so a wrong guess costs the app two failed
+  requests (not when the device was seen to have the CA: refusals are then one host's each); after that, a host that refuses while others accept (certificate pinning) is carried untouched from then on
+  and named in `untouched`. A server this Mac cannot verify itself is carried untouched too, so the app's own check
+  decides.
+
+**The state for the page.** `i`'s `"inspectDevice"`, sent again as `d {"inspectDevice": {...}}` when it changes:
+`{"state":"on","tls":"decrypting"|"plain","tlsWhy","scope":"app"|"all","scopeWhy","unsure":N,"watchdog":true|false,
+"ca":{"installed":"yes"|"no"|"unknown","fingerprint","path"},"untouched":["host:port"...],"decrypted":N,"carried":N,
+"others":N}`, or `{"state":"off","why"}` when the inspector could not start (the session then runs without it, and the
+device is untouched). The inspector's own words are a simulated session's: `inspect rule ...`, `inspect detail ID`,
+`inspect watch on|off`, and `/ws?inspect=SESSION&key=` for a second socket. Forward rules are sent by the bridge itself
+(it is no sandbox), to targets under `forward-allow`, checked when the rule is added.
+
+**The end, always.** A device left pointing at a proxy that is gone has no network. `serve/DeviceProxyGuard`:
+
+- Before the device is touched, a marker (`STATE/beam/device-proxy/SERIAL.json`) records the value found, the port and
+  the bridge's process. A value that is not `null`, empty or `host:port` is not replaced (the inspector does not start).
+- Put back means the value found; for none, `settings put global http_proxy :0` (what makes Android drop the proxy:
+  deleting the setting alone leaves the old proxy in force), then, once the system's own copy is empty, `settings delete`.
+  Only while the value is still ours: one changed meanwhile is its owner's and stays.
+- A session's own end (quit, the page leaving, idle, the device's app stopped, the agent ending): the bridge puts it
+  back before it exits, and the agent waits for that (30 s) and then looks at the marker itself.
+- The bridge killed, or out of memory (it ends at once then): the agent puts it back as the session ends, and every
+  5 s for any marker whose process is gone and whose device is attached; so also at the agent's next start after a
+  crash of the agent itself, and when a device that was away comes back.
+- The device unplugged, or this Mac asleep or off: nothing here can reach it, so a watchdog is left on the device (a
+  shell loop in its own session: every 3 s it asks the proxy a question only this session's proxy can answer, and after
+  three misses puts the setting back itself; it ends when the setting is no longer ours). A device whose shell cannot
+  ask (no `nc`) gets no inspector: the setting is put back at once and the state is `off` with why. The bridge looks at
+  the setting every 10 s, and says `off` once it is no longer its own (a Mac that slept past the watchdog's patience).
+- A reboot ends the watchdog and keeps the setting: the marker waits, and an agent that has one under a day old does not
+  take its idle exit (launchd would start it again only for a page). No answer from the device's settings service, as
+  right after a boot, is never taken for "restored".
+- By hand: `apksim beam device-proxy` lists the markers and puts back what it can (exit 1 while a device it waits for
+  is not attached). On the device itself, with no Mac: `settings put global http_proxy :0` in a shell. The setting is
+  global and kept, so neither Wi-Fi off and on nor a reboot clears it; the watchdog, the agent or that command do.
+
+One inspecting session per device (the marker's owner), and one device session per device as before.
+
+**Checked without a device** (`scripts/check-device-proxy.sh`, in CI's quick checks): `DeviceProxyCheck` drives the
+proxy with the JDK's HTTP client as an app drives a device's proxy setting (TLS answered with the CA, HTTP/1.1 and
+HTTP/2, a mock rule, other apps' traffic carried and not listed, an app without the CA, a pinned host, a server this
+Mac cannot verify, the device's loopback, the CA's file name against `openssl x509 -subject_hash_old`);
+`DeviceProxyGuardCheck` runs the proxy setting through every end above against `scripts/standin-adb.sh`, a stand-in
+`adb` that runs the same shell lines with Android's rule that only a put changes the proxy in force, the watchdog
+included; `UserCaTrustCheck` reads the test app (debuggable, user CAs in its debug-overrides: the build to try this
+with). `scripts/beam-device-session-check.py` checks the opt-in and the agent's recovery the same way.
+
+**Not checked on a device (2026-12-01: none was attached, and no emulator image was installed).** Everything that is
+Android's own behaviour is from its sources and documentation, not a run: that `http_proxy` set over adb takes effect
+at once and `:0` clears it on the versions in use; `adb reverse` under load; the watchdog surviving the adb connection
+(`setsid`/`nohup` under toybox) and toybox `nc -w`; the shell's access to `/proc/net/tcp` (expected on current
+Android; `scope: all` otherwise); `run-as ls` of the user's CA folder; the CA install flow in Settings; an app's real
+network stack (Conscrypt, Cronet) against the proxy's certificates. Not done: QUIC and raw sockets, a per-app proxy
+(Android has none without a VPN service), the page's own UI for the CA steps (the bundled page starts no device
+sessions), `rec net` on a device session.
 
 ## Measurements to keep (as serve's table)
 

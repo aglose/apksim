@@ -8,7 +8,9 @@ session's screen and input, driven as a page drives the agent (each request with
 The stand-in part puts a fake `adb` first on the agent's PATH, which lists one unauthorized device: hello's
 `devices` follows `apksim beam config devices on|off`, GET /beam/devices is refused while it is off and to a site the
 Mac does not trust, lists the device with its state, and a start on it is refused naming the prompt on the device; a
-start with launch options is refused naming them.
+start with launch options is refused naming them; one asking for the inspector follows `apksim beam config
+devices-inspect on|off` (issue 707). Then, with scripts/standin-adb.sh as the device: a proxy setting a dead session
+left on the device is put back by the agent's start, when the device returns, and by `apksim beam device-proxy`.
 
 The device part needs scrcpy (`brew install scrcpy`) and an authorized device. It installs the APK (the test app) and
 leaves the device as it found it: the check's server, forward and jar gone, the rotation settings as they were, and
@@ -86,8 +88,18 @@ def standin(apksim, apk):
         check(st == 409 and b"Allow USB debugging" in body, f"a start on it is refused naming the prompt on the device ({st} {body[:120]})")
         st, _, body = req(gp, "POST", "/beam/start", A, start_body(apk, sha, device="FAKE0626", options=["--anim-scale", "0"]))
         check(st == 400 and b"--anim-scale" in body, f"a device start with launch options is refused naming them ({st} {body[:120]})")
+        check(hello(gp).get("devicesInspect") == "off", "hello says devicesInspect off by default")
         st, _, body = req(gp, "POST", "/beam/start", A, start_body(apk, sha, device="FAKE0626", inspect=True))
-        check(st == 400 and b"inspector" in body, f"a device start asking for the inspector is refused ({st})")
+        check(st == 409 and b"devices-inspect on" in body, f"a device start asking for the inspector is refused while it is off, naming the setting ({st} {body[:90]})")
+        bc.beam(apksim, "config", "devices-inspect", "on")
+        check(hello(gp).get("devicesInspect") == "on", "hello says devicesInspect on after `apksim beam config devices-inspect on`")
+        st, _, body = req(gp, "POST", "/beam/start", A, start_body(apk, sha, device="FAKE0626", inspect=True))
+        check(st == 409 and b"Allow USB debugging" in body, f"allowed, the start goes on to the device (refused naming its prompt: {st} {body[:90]})")
+        bc.beam(apksim, "config", "devices", "off")
+        check(hello(gp).get("devicesInspect") == "off", "devices off turns the device inspector off with it")
+        bc.beam(apksim, "config", "devices", "on")
+        bc.beam(apksim, "config", "devices-inspect", "off")
+        check(hello(gp).get("devicesInspect") == "off", "and off again")
         st, _, body = req(gp, "POST", "/beam/start", A, start_body(apk, sha, device="no such; serial"))
         check(st == 400, f"a malformed serial is refused ({st})")
         bc.beam(apksim, "config", "devices", "off")
@@ -95,6 +107,84 @@ def standin(apksim, apk):
     finally:
         g.terminate()
         g.wait(15)
+        bc.ENV.clear()
+        bc.ENV.update(saved)
+        shutil.rmtree(fake, ignore_errors=True)
+
+
+def proxy_recovery(apksim):
+    """A device left pointing at an inspector that is gone (its session's process killed): the agent puts the device's
+    proxy setting back when it starts and when the device comes back, and `apksim beam device-proxy` does it by hand.
+    Against scripts/standin-adb.sh, whose settings follow Android's rule that only a put changes the proxy in force."""
+    print("== stand-in adb: a proxy setting left behind is put back")
+    fake = tempfile.mkdtemp(prefix="standin-adb-")
+    os.symlink(os.path.join(HERE, "standin-adb.sh"), os.path.join(fake, "adb"))
+    dev_state = os.path.join(fake, "device")
+    saved = dict(bc.ENV)
+    bc.ENV["PATH"] = fake + ":" + os.environ.get("PATH", "")
+    bc.ENV["STANDIN_ADB_STATE"] = dev_state
+    serial = "STANDIN0707"
+    env = dict(bc.ENV)
+
+    def sh(line):
+        return subprocess.run(["adb", "-s", serial, "shell", line], capture_output=True, text=True, env=env, timeout=30).stdout.strip()
+
+    markers = os.path.join(bc.STATE, "beam", "device-proxy")
+    marker = os.path.join(markers, serial + ".json")
+
+    def leave_behind(was):
+        """As a session's bridge killed mid-session leaves things: the setting ours, its marker owned by nobody."""
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        os.makedirs(markers, exist_ok=True)
+        sh("settings put global http_proxy 127.0.0.1:45707")
+        with open(marker, "w") as f:
+            json.dump({"serial": serial, "was": was, "port": 45707, "pid": gone.pid, "started": 1}, f)
+
+    def wait_gone(seconds):
+        t0 = time.time()
+        while time.time() - t0 < seconds and os.path.exists(marker):
+            time.sleep(0.25)
+        return not os.path.exists(marker)
+
+    g = None
+    try:
+        leave_behind("null")
+        check(sh("settings get global global_http_proxy_host") == "127.0.0.1", "a device left with the inspector's proxy in force")
+        gp = bc.free_port()
+        g = bc.agent(apksim, gp, "deny")
+        check(wait_gone(15) and sh("settings get global http_proxy") == "null" and sh("settings get global global_http_proxy_host") == "",
+              f"the agent's start puts it back: no setting, no proxy in force ({sh('settings get global http_proxy')})")
+        # The device away when its session died: put back when it returns, with the agent running all along.
+        open(os.path.join(dev_state, "unplugged"), "w").close()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        os.makedirs(markers, exist_ok=True)
+        with open(os.path.join(dev_state, "setting-http_proxy"), "w") as f:
+            f.write("127.0.0.1:45707\n")
+        with open(marker, "w") as f:
+            json.dump({"serial": serial, "was": "192.0.2.10:3128", "port": 45707, "pid": gone.pid, "started": 1}, f)
+        time.sleep(7)
+        check(os.path.exists(marker), "the device away: its marker waits")
+        r = bc.beam(apksim, "device-proxy")
+        check(r.returncode == 1 and serial in r.stdout + r.stderr, f"`apksim beam device-proxy` says which device waits ({r.returncode} {(r.stdout + r.stderr).strip()[:160]})")
+        os.remove(os.path.join(dev_state, "unplugged"))
+        check(wait_gone(15) and sh("settings get global http_proxy") == "192.0.2.10:3128",
+              f"the device back: the proxy its owner had set is back ({sh('settings get global http_proxy')})")
+        g.terminate()
+        g.wait(15)
+        g = None
+        # No agent running: by hand.
+        leave_behind("null")
+        r = bc.beam(apksim, "device-proxy")
+        check(r.returncode == 0 and not os.path.exists(marker) and sh("settings get global http_proxy") == "null",
+              f"`apksim beam device-proxy` puts it back without an agent ({r.returncode} {(r.stdout + r.stderr).strip()[:160]})")
+        r = bc.beam(apksim, "device-proxy")
+        check(r.returncode == 0, f"and has nothing to do afterwards ({(r.stdout + r.stderr).strip()[:120]})")
+    finally:
+        if g is not None:
+            g.terminate()
+            g.wait(15)
         bc.ENV.clear()
         bc.ENV.update(saved)
         shutil.rmtree(fake, ignore_errors=True)
@@ -312,6 +402,7 @@ def main():
     a = ap.parse_args()
     try:
         standin(a.apksim, a.apk)
+        proxy_recovery(a.apksim)
         if a.serial:
             on_device(a.apksim, a.apk, a.serial, a.keep_app)
     finally:

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext as before (the fixtures are plain HTTP). A debuggable build also trusts CAs its device's user installed,
+     so the network inspector of a device session (docs/beam.md "The inspector on a device") can read its TLS: this is
+     the build to try that with, and what UserCaTrust's check reads. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

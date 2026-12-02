@@ -621,7 +621,7 @@ final class Session {
     controlPort = p;
     if (inspecting()) watchNetwork(p);
     if (serve.beam && app.launch().contains("--tab-relay")) watchRelay(p);
-    if (serve.beam && inspecting()) watchForward(p);
+    if (serve.beam && inspecting() && deviceSerial() == null) watchForward(p);  // a device's bridge sends forwards itself: it is no sandbox
     watchLinks(p);
     if ("1".equals(options.get("audiostream"))) watchAudio(p);
     frameReader = Thread.ofVirtual().name("serve-frames-" + id).start(() -> readFrames(started, frames));
@@ -899,7 +899,8 @@ final class Session {
    * `"inspect": false`, kept as `--no-network-inspect` in its launch) runs without it, and so with no network engine.
    */
   boolean inspecting() {
-    if (deviceSerial() != null) return false;  // issue 626: no proxy or CA on a real device
+    // Issue 707: on a real device only for a start that asked while this Mac's owner allows it (the agent's own marker).
+    if (deviceSerial() != null) return app.launch().contains(DEVICE_INSPECT);
     if (serve.beam) return serve.store != null && !serve.store.config.inspectNetwork().equals("off")
           && !app.launch().contains("--no-network-inspect")
           && (serve.store.config.inspectNetwork().equals("on") || app.launch().contains("--network-inspect"));
@@ -917,7 +918,7 @@ final class Session {
 
   /** Whether a session could have the inspector (issue 371): the page offers the switch only where it works. */
   boolean inspectAllowed() {
-    if (deviceSerial() != null) return false;
+    if (deviceSerial() != null) return serve.store != null && serve.store.devicesInspectNow();
     if (serve.beam) return serve.store != null && !serve.store.config.inspectNetwork().equals("off");
     return serve.inspectNetwork || serve.inspectOptional;
   }
@@ -1967,6 +1968,21 @@ final class Session {
         if (onDevice) {
           // A device session's output holds the app's logcat lines (the device's to write): only the bridge's own lines,
           // which start the line, are read, and none of the instance's markers (data slot, permissions) apply.
+          if (line.startsWith("[device-inspect] {") && line.length() < 20_000) {
+            // The inspector's state on the device (issue 707), whenever it changes.
+            deviceInspect = line.substring("[device-inspect] ".length());
+            // Off this thread (a slow tab must not hold up the log), one at a time, each with the state as it is when
+            // its turn comes: the last one sent is the newest.
+            Thread.ofVirtual().start(() -> {
+              deviceInspectSend.lock();
+              try {
+                ws.sendText("d {\"inspectDevice\":" + deviceInspect + "}");
+              } finally {
+                deviceInspectSend.unlock();
+              }
+            });
+            continue;
+          }
           if (port.isDone()) {
             if (line.startsWith("[apksim] exit ")) deviceExit = line.replaceFirst("^\\[apksim\\] exit [0-9]+: ", "");
           } else {
@@ -2523,8 +2539,15 @@ final class Session {
       // Issue 626: words only a simulated device has meaning for.
       String w = text.strip();
       int sp = w.indexOf(' ');
-      if (SIMULATOR_ONLY.contains(sp < 0 ? w : w.substring(0, sp))) {
+      String word = sp < 0 ? w : w.substring(0, sp);
+      if (SIMULATOR_ONLY.contains(word) && !(word.equals("inspect") && inspecting())) {
         ws.sendText("r refused: not on a device session");
+        return;
+      }
+      if (inspecting() && w.matches("inspect tls (retry|install|status)")) {
+        // Issue 707: the device's CA and TLS state (DeviceBridge.inspectTls), answered as `n r tls {json}`.
+        lastInput = System.currentTimeMillis();
+        send("inspecttls " + w.substring("inspect tls ".length()), r -> ws.sendText("n r tls " + r));
         return;
       }
     }
@@ -2933,6 +2956,16 @@ final class Session {
    * page's (Catalog.launchOptions does not take it). The session's screen and input are that device's.
    */
   static final String DEVICE_MARKER = "--beam-device";
+  /** The agent's own mark of a device start that asked for the network inspector while its owner allows it (issue 707). */
+  static final String DEVICE_INSPECT = "--beam-device-inspect";
+  /** What the bridge last said of the device's inspector (its `[device-inspect]` line): the page's `d {"inspectDevice":...}`. */
+  private volatile String deviceInspect;
+  private final java.util.concurrent.locks.ReentrantLock deviceInspectSend = new java.util.concurrent.locks.ReentrantLock();
+
+  /** The device inspector's state as JSON, or null before the bridge has said. */
+  String deviceInspectJson() {
+    return deviceInspect;
+  }
 
   /** Why the device bridge ended, from its own `[apksim] exit N: REASON` line (issue 626). */
   private volatile String deviceExit;
@@ -2955,10 +2988,18 @@ final class Session {
     String java = ProcessHandle.current().info().command().orElse("java");
     String pkg = DeviceTarget.packageOf(apk);
     if (pkg == null) throw new IOException("cannot read the build's package name");
-    List<String> c = new ArrayList<>(List.of(java, "-XX:TieredStopAtLevel=1", "-Xmx64m", "-cp", System.getProperty("java.class.path"),
-        DeviceBridge.class.getName(), "--serial", deviceSerial(), "--package", pkg));
+    // With the inspector the bridge holds the network engine and the exchanges it keeps (bodies up to 32 MB together). Out
+    // of memory it ends at once rather than run on without the thread that died: a proxy that stopped answering leaves
+    // the device without network, and the agent puts the device's setting back as soon as the bridge is gone.
+    List<String> c = new ArrayList<>(List.of(java, "-XX:TieredStopAtLevel=1"));
+    c.addAll(inspecting() ? List.of("-Xmx256m", "-XX:+ExitOnOutOfMemoryError") : List.of("-Xmx64m"));
+    c.addAll(List.of("-cp", System.getProperty("java.class.path"), DeviceBridge.class.getName(), "--serial", deviceSerial(), "--package", pkg));
     // The whole shell on the device only for a start that asked for adb while the owner allows it (Session.wantsAdb).
     if (wantsAdb()) c.add("--full-shell");
+    // Issue 707: the network inspector, with the agent's folder for its CA and the proxy setting's marker.
+    if (inspecting()) {
+      c.addAll(List.of("--inspect", serve.state.resolve("beam").toString(), "--apk", apk.toString(), "--inspect-rules", String.valueOf(serve.inspectMaxRules)));
+    }
     List<String> l = app.launch();
     int a = l.indexOf("--activity");
     if (a >= 0 && a + 1 < l.size()) {
@@ -3386,10 +3427,13 @@ final class Session {
       p = process;
     }
     try {
-      if (p != null && !p.waitFor(5, TimeUnit.SECONDS)) {
+      // A device's bridge puts the device back as it found it on its way out (its proxy setting first): given the time.
+      if (p != null && !p.waitFor(deviceSerial() != null && inspecting() ? 30 : 5, TimeUnit.SECONDS)) {
         p.destroy();
         if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly();
       }
+      // Issue 707: a bridge that died without putting the device's proxy setting back left its marker: done from here.
+      if (deviceSerial() != null && inspecting()) DeviceProxyGuard.recover(serve.deviceProxyDir());
       // A warm launch runs in the standby's JVM, outside our child's process tree: make sure it has gone too. That
       // JVM as the kernel knows it (the control port's listener), else the one the instance's output named if its own
       // launch.info says it launched this APK: the output alone is the app's to write, and could name any process.

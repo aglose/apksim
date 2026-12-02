@@ -33,6 +33,11 @@ public final class Inspector {
 
   /** Set once at launch (`-Dapksim.networkInspect=true`): the engine is capturing and exchanges are reported. */
   static volatile boolean on;
+  /**
+   * A device session's inspector (issue 707, {@link DeviceProxy}): no tap reads the app's own connections there, so every
+   * host's go through the engine, rule or not, and are never carried as tunnels it cannot read.
+   */
+  static volatile boolean everyHost;
   /** Exchanges remembered for late viewers and for `detail`. */
   static final int KEEP = 300;
   /** Captured bodies `detail` shows are cut at this many bytes (a detail line carries two, base64: about 0.7 MB, and the browser decodes it). */
@@ -207,6 +212,7 @@ public final class Inspector {
    * each request; every other host's stay the app's own, only read by the tap.
    */
   static boolean concerns(String host) {
+    if (everyHost) return true;
     for (Rule r : rules) if (r.host == null || r.host.equals(host)) return true;
     return false;
   }
@@ -245,6 +251,19 @@ public final class Inspector {
     e.url = host + ":" + port;
     e.status = 200;
     e.respBody = "tunnel: the client offered h2 alone and no rule concerns its host, so its TLS is end to end (its exchanges are listed as they pass)".getBytes(StandardCharsets.UTF_8);
+    exchange(e, 0, 0);
+  }
+
+  /**
+   * A row that is no exchange: what a device session's proxy ({@link DeviceProxy}) did with a connection it did not read,
+   * told as it opens (`method`, the host and port, `status`), its detail the text.
+   */
+  static void note(String method, String url, int status, String text) {
+    Recording.Entry e = new Recording.Entry();
+    e.method = method;
+    e.url = url;
+    e.status = status;
+    e.respBody = text.getBytes(StandardCharsets.UTF_8);
     exchange(e, 0, 0);
   }
 

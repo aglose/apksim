@@ -424,7 +424,7 @@ final class H2RuleCheck {
 
   // ------------------------------------------------------------------ a server
 
-  private static void serve(Socket c) {
+  static void serve(Socket c) {
     try (c) {
       InputStream in = c.getInputStream();
       OutputStream out = c.getOutputStream();
