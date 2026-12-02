@@ -15,7 +15,8 @@
 //   apksim-shell --root APKSIM_FOLDER --cache DIR [--control PORT] [--size WxH] APK...
 //
 // --control PORT answers one-line commands (scripts/multiapp-check.sh): state, open NAME|N, home, recents, drawer,
-// back, close NAME, tap X Y, swipe X1 Y1 X2 Y2 [MS] [HOLD_MS], type TEXT, fps NAME, shot FILE.png, film DIR MS, quit.
+// back, close NAME, tap X Y, swipe X1 Y1 X2 Y2 [MS] [HOLD_MS], type TEXT, fps NAME, shown NAME,
+// shot FILE.png, film DIR MS, quit.
 // Coordinates are the device's pixels, as an instance's own commands take them.
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
@@ -66,12 +67,33 @@ static NSString *ctl(int port, NSString *cmd, int timeoutMs) {
   return [[NSString alloc] initWithData:line encoding:NSUTF8StringEncoding];
 }
 
+// posix_spawn with only the descriptors the file actions name: without it each app's launcher inherited the shell's
+// control socket, the other apps' control connections and their log pipes, so a shell that died left its port held.
+static int spawnClean(pid_t *pid, const char **argv, posix_spawn_file_actions_t *fa) {
+  posix_spawn_file_actions_t none;
+  if (!fa) {
+    posix_spawn_file_actions_init(&none);
+    posix_spawn_file_actions_addopen(&none, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addinherit_np(&none, 1);
+    posix_spawn_file_actions_addinherit_np(&none, 2);
+    fa = &none;
+  }
+  posix_spawnattr_t at;
+  posix_spawnattr_init(&at);
+  posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+  int err = posix_spawn(pid, argv[0], fa, &at, (char *const *)argv, environ);
+  posix_spawnattr_destroy(&at);
+  if (fa == &none) posix_spawn_file_actions_destroy(&none);
+  return err;
+}
+
 #pragma mark - An app
 
 typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 
 @interface ShellApp : NSObject
 @property(copy) NSString *apk, *name, *label, *key;
+@property(copy) NSString *cacheKey;  // the icon cache's file name: the APK's name and a hash of its path
 @property(strong) NSImage *icon;
 @property AppState state;
 @property int port;
@@ -85,6 +107,7 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 @property IOSurfaceRef last;           // the surface on screen (retained), also the recents card's
 @property(strong) NSThread *feed;
 @property int fps;                     // frames received in the last whole second
+@property int64_t shown;               // frames of this instance put in the window (`shown NAME`)
 @end
 
 @interface ShellApp () {
@@ -98,6 +121,10 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
   os_unfair_lock pinLock;
   int64_t pinned;
   int64_t released;  // the newest frame the feed gave back: one shown after it may already be drawn over
+  // Which instance the feed and the pin counters belong to. A new instance (reopened after a close, or restarted) counts
+  // its frames from 1 again: with the old counters every frame up to the old instance's last was taken as given back
+  // and thrown away. A frame of an older instance still on its way to the main thread is dropped by its generation.
+  int gen;
 }
 @end
 
@@ -198,7 +225,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   posix_spawn_file_actions_addclose(&fa, out[0]);
   posix_spawn_file_actions_addclose(&fa, out[1]);
   pid_t pid = 0;
-  int err = posix_spawn(&pid, argv[0], &fa, NULL, (char *const *)argv, environ);
+  int err = spawnClean(&pid, argv, &fa);
   posix_spawn_file_actions_destroy(&fa);
   close(out[1]);
   if (err != 0) {
@@ -239,6 +266,15 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 }
 
 - (void)attach:(ShellApp *)a port:(int)port {
+  // A second control port for the same app is a new instance (the app restarted its process): the old one's
+  // connection and feed go, and its frame counters start again.
+  if (a.ctlFd >= 0) close(a.ctlFd);
+  a.ctlFd = -1;
+  a.shown = 0;
+  os_unfair_lock_lock(&a->pinLock);
+  int gen = ++a->gen;
+  a->pinned = a->released = 0;
+  os_unfair_lock_unlock(&a->pinLock);
   a.port = port;
   a.state = AppRunning;
   // Input goes down one connection kept open; its answers are read and dropped on a thread of its own.
@@ -262,7 +298,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   // instance always has two of its ring's four surfaces free.
   ShellApp *__weak weak = a;
   NSThread *t = [[NSThread alloc] initWithBlock:^{
-    char err[256];
+    char err[256] = "stopped";
     ApksimSurfaceClient *c = NULL;
     for (int i = 0; i < 50 && !c && !atomic_load(&a->stopping); i++) {
       c = apksim_surface_attach(port, NULL, err, sizeof err);
@@ -274,7 +310,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     }
     int64_t shown = 0, previous = 0, held = 0;
     ApksimSurfaceFrame f;
-    while (!atomic_load(&a->stopping)) {
+    while (!atomic_load(&a->stopping) && a->gen == gen) {
       int r = apksim_surface_next(c, &f, 250);
       if (r < 0) break;
       if (r == 0) continue;
@@ -283,6 +319,10 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
       // no longer pinned goes back first, then the one before this, unless it is the pinned one.
       int64_t give[2] = {0, 0};
       os_unfair_lock_lock(&a->pinLock);
+      if (a->gen != gen) {
+        os_unfair_lock_unlock(&a->pinLock);
+        break;
+      }
       if (held && held != a->pinned) give[0] = held, held = 0;
       if (previous) {
         if (previous == a->pinned) held = previous;
@@ -300,7 +340,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
       int64_t seq = f.seq;
       dispatch_async(dispatch_get_main_queue(), ^{
         ShellApp *app = weak;
-        if (app) [self show:app surface:s seq:seq width:w height:h];
+        if (app) [self show:app surface:s seq:seq gen:gen width:w height:h];
         CFRelease(s);
       });
     }
@@ -310,11 +350,12 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   t.qualityOfService = NSQualityOfServiceUserInteractive;
   a.feed = t;
   [t start];
-  [self readIcon:a];
-  if (a == self.front && self.mode == ModeApp) [self send:a command:@"resume"];
+  if ([self iconStale:a]) [self readIcon:a];
+  if (a.background) [self send:a command:@"home"];  // left before it was up: `home` was not sent then
+  else if (a == self.front && self.mode == ModeApp) [self send:a command:@"resume"];
 }
 
-- (void)show:(ShellApp *)a surface:(IOSurfaceRef)s seq:(int64_t)seq width:(int)w height:(int)h {
+- (void)show:(ShellApp *)a surface:(IOSurfaceRef)s seq:(int64_t)seq gen:(int)gen width:(int)w height:(int)h {
   // A backgrounded app's frames are not shown: its last one stays, for its card and for when it comes back. One sent
   // to the background before its first frame (opened, then left at once) keeps that first frame, or its card would
   // stay blank until it is opened again.
@@ -322,10 +363,11 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   // The feed gave this frame back before the main thread got to it (a busy main thread): the instance may be drawing
   // into it now. A newer frame follows.
   os_unfair_lock_lock(&a->pinLock);
-  BOOL gone = seq <= a->released;
+  BOOL gone = gen != a->gen || seq <= a->released;
   if (!gone) a->pinned = seq;
   os_unfair_lock_unlock(&a->pinLock);
   if (gone) return;
+  a.shown++;
   if (w != devW || h != devH) {
     devW = w;
     devH = h;
@@ -410,17 +452,27 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 #pragma mark Icons
 
 - (NSString *)iconPath:(ShellApp *)a {
-  return [cacheDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".png"]];
+  return [cacheDir stringByAppendingPathComponent:[a.cacheKey stringByAppendingString:@".png"]];
 }
 
 - (void)loadCachedIcon:(ShellApp *)a {
   NSString *png = [self iconPath:a];
   NSImage *img = [[NSImage alloc] initWithContentsOfFile:png];
   if (img) a.icon = img;
-  NSString *label = [NSString stringWithContentsOfFile:[cacheDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".label"]]
+  NSString *label = [NSString stringWithContentsOfFile:[cacheDir stringByAppendingPathComponent:[a.cacheKey stringByAppendingString:@".label"]]
                                               encoding:NSUTF8StringEncoding
                                                  error:nil];
   if (label.length) a.label = [label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+// Whether the cached icon is missing or older than the APK. Asking a running instance for it costs a decode and an
+// encode on the app's main thread while it starts, so it is asked only then.
+- (BOOL)iconStale:(ShellApp *)a {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSDate *icon = [fm attributesOfItemAtPath:[self iconPath:a] error:nil].fileModificationDate;
+  NSDate *apk = [fm attributesOfItemAtPath:a.apk error:nil].fileModificationDate;
+  NSString *label = [cacheDir stringByAppendingPathComponent:[a.cacheKey stringByAppendingString:@".label"]];
+  return !icon || !apk || [icon compare:apk] == NSOrderedAscending || ![fm fileExistsAtPath:label];
 }
 
 // The app's own launcher icon and label, which only a running instance can draw (adaptive icons, resources), kept for
@@ -433,7 +485,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
     if (![r hasPrefix:@"ok"]) return;
     NSString *label = r.length > 3 ? [r substringFromIndex:3] : nil;
     if (label.length)
-      [label writeToFile:[cacheDir stringByAppendingPathComponent:[a.key stringByAppendingString:@".label"]] atomically:YES
+      [label writeToFile:[cacheDir stringByAppendingPathComponent:[a.cacheKey stringByAppendingString:@".label"]] atomically:YES
                 encoding:NSUTF8StringEncoding
                    error:nil];
     NSImage *img = [[NSImage alloc] initWithContentsOfFile:png];
@@ -1475,11 +1527,14 @@ static int64_t downMs, lastMoveMs;
   if ([c isEqualToString:@"recents"]) return [self showRecents], @"ok";
   if ([c isEqualToString:@"drawer"]) return [self showDrawer], @"ok";
   if ([c isEqualToString:@"back"]) return [self back], @"ok";
-  if ([c isEqualToString:@"open"] || [c isEqualToString:@"close"] || [c isEqualToString:@"fps"]) {
-    ShellApp *app = a.count > 1 ? [self appNamed:a[1]] : nil;
-    if (!app) return [NSString stringWithFormat:@"error: no app %@", a.count > 1 ? a[1] : @""];
+  if ([c isEqualToString:@"open"] || [c isEqualToString:@"close"] || [c isEqualToString:@"fps"] || [c isEqualToString:@"shown"]) {
+    // The name is the rest of the line: an app's name can have spaces.
+    NSString *name = a.count > 1 ? [[a subarrayWithRange:NSMakeRange(1, a.count - 1)] componentsJoinedByString:@" "] : @"";
+    ShellApp *app = name.length ? [self appNamed:name] : nil;
+    if (!app) return [NSString stringWithFormat:@"error: no app %@", name];
     if ([c isEqualToString:@"open"]) return [self open:app], @"ok";
     if ([c isEqualToString:@"close"]) return [self closeApp:app], @"ok";
+    if ([c isEqualToString:@"shown"]) return [NSString stringWithFormat:@"%lld", (long long)app.shown];
     return [NSString stringWithFormat:@"%d", app.fps];
   }
   if ([c isEqualToString:@"tap"] && a.count >= 3) {
@@ -1545,7 +1600,15 @@ static NSString *swipe(NSArray<NSString *> *a) {
       int c = accept(s, NULL, NULL);
       if (c < 0) continue;
       [NSThread detachNewThreadWithBlock:^{
-        FILE *in = fdopen(c, "r+");
+        // Separate streams for reading and writing: one "r+" stream drops what it has buffered of the next commands
+        // when it switches to writing, so two commands sent in one write lost the second.
+        FILE *in = fdopen(c, "r"), *out = fdopen(dup(c), "w");
+        if (!in || !out) {
+          if (in) fclose(in);
+          else close(c);
+          if (out) fclose(out);
+          return;
+        }
         char buf[4096];
         while (fgets(buf, sizeof buf, in)) {
           NSString *line = [[NSString stringWithUTF8String:buf] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
@@ -1557,9 +1620,10 @@ static NSString *swipe(NSArray<NSString *> *a) {
               answer = [self command:line];
             });
           }
-          fprintf(in, "%s\n", answer.UTF8String);
-          fflush(in);
+          fprintf(out, "%s\n", answer.UTF8String);
+          fflush(out);
         }
+        fclose(out);
         fclose(in);
       }];
     }
@@ -1597,13 +1661,25 @@ static NSString *swipe(NSArray<NSString *> *a) {
   const char *pool = getenv("APKSIM_STANDBYS") ?: "2";
   const char *argv[] = {launcher.UTF8String, "--spawn-standby", "", pool, NULL};
   pid_t pid;
-  if (posix_spawn(&pid, argv[0], NULL, NULL, (char *const *)argv, environ) == 0) {
+  if (spawnClean(&pid, argv, NULL) == 0) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
       int st;
       waitpid(pid, &st, 0);
     });
   }
   if (self.controlPort >= 0) [self serve:self.controlPort];
+  // A shell ended by a signal ends its apps too, as a quit does: nothing else watches it, and its apps' instances
+  // kept running, holding their ports and data slots.
+  static dispatch_source_t sources[3];
+  int sigs[3] = {SIGTERM, SIGINT, SIGHUP};
+  for (int i = 0; i < 3; i++) {
+    signal(sigs[i], SIG_IGN);
+    sources[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, sigs[i], 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(sources[i], ^{
+      [NSApp terminate:nil];
+    });
+    dispatch_resume(sources[i]);
+  }
 }
 
 - (void)windowDidResize:(NSNotification *)n {
@@ -1738,9 +1814,21 @@ int main(int argc, char **argv) {
       else if ([a isEqualToString:@"--cache"] && i + 1 < argc) cacheDir = [NSString stringWithUTF8String:argv[++i]];
       else if ([a isEqualToString:@"--control"] && i + 1 < argc) {
         NSString *p = [NSString stringWithUTF8String:argv[++i]];
-        shell.controlPort = [p isEqualToString:@"auto"] ? 0 : p.intValue;
+        int port = p.intValue;
+        if ([p isEqualToString:@"auto"]) port = 0;
+        else if (port < 1 || port > 65535 || ![p isEqualToString:[NSString stringWithFormat:@"%d", port]]) {
+          fprintf(stderr, "apksim-shell: --control takes a port (1-65535) or auto, not %s\n", p.UTF8String);
+          return 2;
+        }
+        shell.controlPort = port;
       } else if ([a isEqualToString:@"--size"] && i + 1 < argc) {
-        sscanf(argv[++i], "%dx%d", &devW, &devH);
+        if (sscanf(argv[++i], "%dx%d", &devW, &devH) != 2 || devW < 100 || devH < 100) {
+          fprintf(stderr, "apksim-shell: --size takes WIDTHxHEIGHT in device pixels\n");
+          return 2;
+        }
+      } else if ([a hasPrefix:@"--"]) {
+        fprintf(stderr, "apksim-shell: unknown option %s\n", a.UTF8String);
+        return 2;
       } else [apks addObject:a];
     }
     if (!root || !cacheDir || !apks.count) {
@@ -1762,10 +1850,17 @@ int main(int argc, char **argv) {
       seen[a.name] = @(n + 1);
       a.key = n ? [NSString stringWithFormat:@"%@-%d", a.name, n + 1] : a.name;
       a.label = a.name;
+      // The icon cache goes by the APK's path, not its name: every debug build is app-debug.apk. The name is kept free
+      // of spaces, since control commands are split on them.
+      NSString *abs = [apk hasPrefix:@"/"] ? apk : [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:apk];
+      uint32_t h = 2166136261u;
+      for (const char *c = abs.stringByStandardizingPath.UTF8String; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+      NSString *safe = [[a.name componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsJoinedByString:@"_"];
+      a.cacheKey = [NSString stringWithFormat:@"%@-%08x", safe, h];
       [shell loadCachedIcon:a];
       [shell.apps addObject:a];
     }
-    // Opened apps start from the standby pool: one per app, up to four, unless asked otherwise.
+    // Opened apps start from the standby pool: one per app, two at least and four at most, unless asked otherwise.
     if (!getenv("APKSIM_STANDBYS")) {
       char n[8];
       snprintf(n, sizeof n, "%d", (int)MAX(2, MIN(4, apks.count)));

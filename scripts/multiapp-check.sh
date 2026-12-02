@@ -3,7 +3,8 @@
 # port: two apps (the test app twice: each instance takes its own data slot) opened from the home screen, each in its
 # own process; the first on its Shader tab keeps ~120 fps in the window while the second idles in the background;
 # switching back is a `resume`, not a launch; the gesture bar's swipe up goes home, up and hold opens recents; the
-# apps' icons are cached for the next start; quitting the shell ends every app. Mac only (shared IOSurfaces).
+# apps' icons are cached for the next start; an app closed and opened again shows its new instance's frames; quitting
+# the shell ends every app. Mac only (shared IOSurfaces).
 # Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +17,7 @@ APP=app-debug
 LOG="$OUT/shell.log"
 "$ROOT/apksim" os --control auto "$APK" "$APK" > "$LOG" 2>&1 &
 SHELL_PID=$!
-PORT=""
+PORT="" P1="" P2=""
 fail() {
   echo "multiapp-check: FAIL $1" >&2
   echo "== shell log" >&2; tail -20 "$LOG" >&2
@@ -26,8 +27,11 @@ fail() {
 }
 cleanup() {
   [[ -n "$PORT" ]] && python3 "$ROOT/scripts/drive.py" "$PORT" quit >/dev/null 2>&1 || true
-  sleep 1
+  # The shell's quit asks each app to quit, up to 1.5 s each: give it that before ending it.
+  for _ in $(seq 1 20); do kill -0 "$SHELL_PID" 2>/dev/null || break; sleep 0.25; done
   kill "$SHELL_PID" 2>/dev/null || true
+  # An app the shell did not end (a failed run) is quit through its own port.
+  for p in $P1 $P2; do python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true; done
 }
 trap cleanup EXIT
 ok() { echo "multiapp-check: ok $1"; }
@@ -104,12 +108,25 @@ sleep 0.5
 sh "shot $OUT/recents.png" >/dev/null
 ok "gestures: home and recents"
 
-# 5. Icons cached for the next start (the instance draws its own launcher icon).
+# 5. Icons cached for the next start (the instance draws its own launcher icon), by the APK's path.
 STATE="${APKSIM_HOME:-$ROOT/work}"
-[[ -s "$STATE/cache/shell/$APP.png" ]] || fail "no cached icon at $STATE/cache/shell/$APP.png"
+icon="$(ls "$STATE/cache/shell/$APP"-*.png 2>/dev/null | head -1)"
+[[ -s "$icon" ]] || fail "no cached icon in $STATE/cache/shell for $APP"
 ok "icon cached"
 
-# 6. Quitting the shell ends every app's instance.
+# 6. Closed, then opened again: the new instance's frames reach the window (its frame numbers start again at 1, below
+# the old instance's).
+sh "close $APP-2" >/dev/null
+stopped() { [[ "$(app "$1")" == stopped:* ]]; }
+wait_for "the second app closed" 20 stopped "$APP-2"
+sh "open $APP-2" >/dev/null
+wait_for "the second app running again" 120 running "$APP-2"
+P2="$(app "$APP-2" | cut -d: -f2)"
+shown() { (($(sh "shown $1") > 0)); }
+wait_for "the reopened app's frames in the window" 15 shown "$APP-2"
+ok "an app closed and opened again shows its new instance (port $P2)"
+
+# 7. Quitting the shell ends every app's instance.
 sh quit >/dev/null || true
 PORT=""
 sleep 3

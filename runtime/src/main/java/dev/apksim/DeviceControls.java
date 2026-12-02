@@ -562,7 +562,7 @@ final class DeviceControls {
       }
       case "appicon" -> {
         // appicon FILE.png [SIZE]: the app's launcher icon, SIZE px square (default 192), and its label in the answer
-        // ("ok LABEL"). The system shell (`apksim --os`, native/shell.m) caches it for its home screen.
+        // ("ok LABEL"). The system shell (`apksim os`, native/shell.m) caches it for its home screen.
         if (a.length < 2) return "error: appicon FILE.png [SIZE]";
         return appIcon(Storage.absolute(a[1]).toString(), a.length > 2 ? Integer.parseInt(a[2]) : 192);
       }
