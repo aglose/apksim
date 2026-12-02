@@ -62,6 +62,7 @@ title: Automation
 | **Device state** | `permission [allow\|deny\|grant NAME\|revoke NAME\|reset]`, `biometrics [enroll\|unenroll\|match\|nomatch\|cancel]`, `bluetooth [on\|off\|toggle]`, `location LAT LNG\|run\|bike\|drive\|gpx FILE\|none`, `camera pattern\|image PATH\|off`, `memory [moderate\|low\|critical]` |
 | **Lifecycle &amp; background** | `open URL` (deep link), `recreate`, `process-death`, `pick FILE...\|cancel`, `jobs [run ID]`, `services`, `alarms`, `push key=value...` (FCM), `notifications [open N\|last\|clear]` |
 | **Capture &amp; recorder** | `shot FILE.png`, `shot --skin FILE.png`, `wshot FILE.ppm`, `record start [FILE]\|stop`, `clipboard [set TEXT]`, `rec [on\|off [CHANNEL...]]`, `rec save [SECONDS] [FILE]`, `rec checkpoint now\|every SEC\|off`, `rec clear` |
+| **UI hierarchy** | `ui tree [all] [since=REV] [FILE]` (windows, views and Compose layout nodes as one JSON tree), `ui rev`, `ui at X Y` (hit test), `ui node ID`, `ui names on\|off` (composables' names and file:line), `ui recompositions on\|off\|reset`, `ui attributes on\|off`, `nodes tree ids`: [UI inspection](ui-inspection.md) |
 | **Inspection** | `activity`, `windows`, `viewtree [FILE]`, `nodes`, `insets`, `display`, `a11y [show]`, `debug layout on\|off`, `logcat on\|off` |
 | **Deterministic tests** | `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]`, `restart [URL]`, `clock [ISO\|epoch-ms\|real]`, `diff GOLDEN ACTUAL [MAP] [DELTA]` |
 | **Performance &amp; misc** | `frames`, `fps`, `shaders`, `video [blank\|on]`, `maxfps [N]`, `stats`, `ping`, `quit` |

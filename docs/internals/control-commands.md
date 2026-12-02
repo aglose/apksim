@@ -259,3 +259,76 @@ there is no limit on wrong tokens: use a long random one. Any first line shaped 
 is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKSIM_CONTROL_TOKEN_FILE`; `ctl.py`,
 `mcp.py` and serve do not send a token yet (they start instances without one). `scripts/check-control-auth.sh` (CI,
 `ControlCheck`). The adb port has no such option.
+
+## UI inspection (`ui`)
+The contract (commands, every key, examples) is docs/ui-inspection.md: this is how it is made and why.
+`Inspect` (commands, the revision, the snapshot queue), `InspectTree` (the model `N`, views, JSON, hit test, `ui node`
+of a view), `InspectCompose` (layout nodes by reflection, the accessibility stand-in, `ui node` of a layout node),
+`InspectCalls` (composables: slot table walk, names, the calls table), `InspectParams` (a call's arguments),
+`InspectCounts` (recompositions), `JsonOut`, `WeakIds`.
+- **Two phases.** The main thread copies the hierarchy into plain `N` objects (`InspectTree.capture`); the thread of
+  the control connection writes the JSON (`Inspect.json`, cached per snapshot and `since`). `Control` answers `ui rev`,
+  `ui tree` and `ui at` itself (`Inspect.fromControl`) rather than queueing a `Pending`: an unchanged `since` is a
+  counter read, and a wanted snapshot is a `Request` that `Host`'s loop serves after `render` (`Inspect.serve`), in the
+  slack of the frame just drawn; with a frame on its way it waits for it (25 ms at most). One capture answers every
+  request waiting. `rev` is frames drawn plus `Inspect.bump()`s (a window or activity change is a frame; counts and
+  switches bump). Not a push channel: a poll of a still screen never reaches the main thread, a changed tree is
+  cheaper to send whole than to diff (1 ms for 140 KB), and a client cannot miss an update.
+- **Views** come from `Host.rootViews()` bottom to top, bounds from `getBoundsOnScreen`, ids from `WeakIds` (not the
+  accessibility view id: every window's root has `ROOT_ITEM_ID`). A window that is not shown is listed without its
+  views unless `all` (a stopped activity under the top one cost as much as the screen). The XML a view came from is
+  `View.getSourceLayoutResId`, which the framework fills at inflation in every build; `ui attributes on` is
+  `View.sDebugViewAttributes`.
+- **Compose layout nodes** are read by reflection, resolved once per `AndroidComposeView` class into method handles
+  (`InspectCompose.Api`; Kotlin's `$ui`/`$ui_release` and inline-class name suffixes are matched by prefix):
+  `getRoot`, `LayoutNode._foldedChildren` (virtual nodes flattened), `semanticsId` (the id: Compose's own, the
+  accessibility node id, renewed on reuse), the outer coordinator and `LayoutCoordinates.localBoundingBoxOf` from the
+  root (one ascent a node, transforms included), `getModifierInfo`, the semantics configuration. Per node a `Memo`
+  keeps the modifier chain's names and the semantics by the identity of the objects they were read from, so an
+  unchanged node costs a few field reads. An `AndroidView`'s holder is put under its layout node
+  (`interopViewFactoryHolder`). A member that is not there sets `Api.missing` and the host falls back to its
+  accessibility provider's virtual nodes (same ids; 1.5 ms a snapshot while drawing, the last list kept and marked
+  `stale` past that): what a minified app gets. Reading minified Compose by shape was not done: a wrong guess shows a
+  wrong tree.
+- **Names and call sites** need Compose to record source information, which it does for compositions made while
+  `androidx.compose.ui.platform.isDebugInspectorInfoEnabled` is true (the switch Android Studio's inspector sets):
+  `setContent` then keeps each composition's `CompositionData` in the host's `R.id.inspection_slot_table_set` tag,
+  subcompositions included. Hence `recreate` after `ui names on`, or `--ui-inspect names` (`Inspect.start`, after the
+  Application is up, on cold and warm launches: `-Dapksim.uiInspect` is on the launcher's warm list). The walk
+  (`InspectCalls.walk`) goes through `CompositionGroup`s with the public tooling API, parses `sourceInfo`
+  (`C(Name)...:File.kt#hash`, a call's line is the next location of its parent group's string, as ui-tooling-data
+  does), and attributes each layout node the chain of calls above it. It runs only when a captured node has no call
+  yet or counting met new scopes, per table by the slot table's `version` (found through the composition's
+  `slotStorage` by the object's own class: the declared type is abstract in Compose 1.12), in slices of 1.5 ms while
+  the app draws (`-Dapksim.inspectNamesBudgetUs`); a table that changed between two slices is resumed at the same
+  place (`resume`: the same number of groups in at each level, checked by the group's identity) rather than read
+  again from the top, so a screen that recomposes every frame is still named in slices. Package names come from the
+  hash (`|String.hashCode|` in base 36) over the app class loader's defined packages. A call's id is a `WeakIds`
+  number of the group's identity (an anchor; for source-information-only groups a value-equal object, hence
+  `canonical`). The calls table is copied on the main thread (`CallsTable`, arrays) and written as JSON by the first
+  thread that sends it; `callsRev` keeps it out of every later tree.
+- **Recomposition counts** are a `java.lang.reflect.Proxy` of the app's
+  `androidx.compose.runtime.tooling.CompositionObserver` set on each host's root composition
+  (`CompositionImpl.setObserver`, found through `wrapped_composition_tag`); `onScopeExit` counts a composition or,
+  when `RecomposeScopeImpl.getSkipped` says so, a skip, per scope object (weak). Hosts are observed at the switch
+  and, while counts are on, looked for every 16 frames and whenever the number of windows changes (`Inspect.frame`),
+  so a new screen is counted without a client asking. Nothing is registered while counts are off.
+- **Tried and not used:** `Recomposer`'s hot-reload flag to get source information (it changes how composition errors
+  are handled); `Composer.setDiagnosticStackTraceMode` (changes exceptions); `CompositionTracer` and the
+  `traceEventStart` strings (per function, not per place in the tree, R8 removes them, and a tracer costs every
+  composable call while set); translator hooks on `startRestartGroup` as Studio's JVMTI agent does (the observer gives
+  the same counts with no bytecode change); a diff or push protocol.
+- **Measured** (2026-12-01, M-series Mac under other load, headless, AOT cache, test app; `frames`/`fps`/`ui` over
+  8 s windows, no client and a client polling `ui tree since=REV` at 10 Hz, interleaved): docs/ui-inspection.md
+  "What it costs" has the table. A snapshot is about 1 µs a node on the main thread, after the frame.
+- A snapshot is put off, three frames at most, when the loop turn that drew the frame took over 3.5 ms
+  (`Inspect.serve`, `captures.putOff`): opening a 1,000-node screen under a 10 Hz client otherwise put the first
+  snapshot (every node new: 3 to 8 ms) right behind the frame that composed the screen.
+- **Not done:** a subtree request, diffs, minified Compose by shape, retracing with a mapping file, why a composable
+  recomposed, test runs (`--instrument` has no control loop), serve and beam tabs (`--ui-inspect` is refused there).
+  A capture is not split across frames: on an app whose every frame leaves less slack than a snapshot takes, a
+  refresh delays the next frame (open-work.md). The first snapshot of a run is cold code (15 to 45 ms once).
+- `scripts/ui-inspect-check.py PORT` (`ci-smoke.sh`, app leg; `--minified` against the test app's R8 build type,
+  `:app:assembleMinified`): tree shape, provenance through include and merge, stable ids, `since`, hit test, details,
+  the `nodes tree ids` join, names after `recreate`, counts after taps, attributes. `apksim mcp` has an `inspect`
+  tool that turns the tree into an outline (`scripts/mcp-check.py`).

@@ -31,6 +31,9 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. Its `uiserver` module is an instrumentation-only APK, a
   tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`).
 
+The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
+debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).
+
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
 - Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI

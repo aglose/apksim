@@ -207,13 +207,19 @@ final class Nodes {
    * anything to say (scripts/crawl.py hashes the structure and finds what to tap). Records are separated by \u001e,
    * fields by a tab: depth, class, id, flags (c clickable, l long-clickable, e editable, k checkable, K checked,
    * s scrollable, f focusable, p password, d disabled, v visible to the user, t text cut off: TextTruncation), l,t,r,b, text, description, hint
-   * (tabs and line breaks in them become spaces).
+   * (tabs and line breaks in them become spaces). With [ids] (`nodes tree ids`) a ninth field: the node's id in
+   * `ui tree` (Inspect), where the node is there as `a11y`: v12 for a view's own node, c345 for a node Compose publishes
+   * (its layout node's semantics id), v12:7 for another provider's virtual node 7 under view v12.
    */
   static String tree(List<View> roots) {
-    return tree(roots, true);
+    return tree(roots, true, false);
   }
 
   static String tree(List<View> roots, boolean checkTruncation) {
+    return tree(roots, checkTruncation, false);
+  }
+
+  static String tree(List<View> roots, boolean checkTruncation, boolean ids) {
     StringBuilder b = new StringBuilder();
     Rect r = new Rect();
     TextTruncation.Cache cut = checkTruncation ? new TextTruncation.Cache() : null;
@@ -236,7 +242,14 @@ final class Nodes {
           .append(i.getViewIdResourceName() == null ? "" : i.getViewIdResourceName()).append('\t').append(f).append('\t')
           .append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom).append('\t')
           .append(flat(i.isPassword() ? "" : n.text())).append('\t').append(flat(n.description())).append('\t')
-          .append(flat(n.hint())).append('\u001e');
+          .append(flat(n.hint()));
+      if (ids) {
+        b.append('\t');
+        if (n.virtualId == AccessibilityNodeProvider.HOST_VIEW_ID) b.append('v').append(InspectTree.id(n.host));
+        else if (ViewTree.isCompose(n.host)) b.append('c').append(n.virtualId);
+        else b.append('v').append(InspectTree.id(n.host)).append(':').append(n.virtualId);
+      }
+      b.append('\u001e');
     });
     return b.toString();
   }

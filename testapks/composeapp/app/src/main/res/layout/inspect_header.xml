@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- apksim://inspect: views whose source layout `ui tree` reports (this file, an included one and a merged one). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/inspect_header"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingStart="8dp"
+    android:paddingTop="4dp">
+
+    <TextView
+        android:id="@+id/inspect_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="2dp"
+        android:text="Inspect header"
+        android:textColor="#FFFFFFFF"
+        android:textSize="14sp" />
+
+    <include layout="@layout/inspect_included" />
+
+    <include layout="@layout/inspect_merged" />
+</LinearLayout>

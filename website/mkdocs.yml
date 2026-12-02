@@ -151,6 +151,7 @@ nav:
       - 'Configuration': configuration-reference.md
       - 'Performance': performance.md
       - 'Shared Surfaces': shared-surfaces.md
+      - 'UI Inspection': ui-inspection.md
   - 'Changelog': changelog.md
   - 'Project':
       - 'System Design': system-design.md

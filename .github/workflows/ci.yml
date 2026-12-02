@@ -103,6 +103,13 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         run: ./gradlew -q -Papksim.targetSdk=28 :app:assembleDebug :app:assembleDebugAndroidTest
+      # The app through R8 (app/build/outputs/apk/minified): the `app` leg checks what the `ui` inspection says of an
+      # app whose Compose classes are renamed (scripts/ui-inspect-check.py --minified).
+      - name: Build the test app's minified build
+        working-directory: testapks/composeapp
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: ./gradlew -q :app:assembleMinified
       - uses: actions/upload-artifact@v4
         with:
           name: testapp

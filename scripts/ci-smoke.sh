@@ -67,6 +67,9 @@ drive 'wait 3000' >/dev/null
 python3 "$ROOT/scripts/swipe-check.py" "$PORT"
 # A drag (screenshot specs, the crawler) scrolls a framework list by the same distance every time.
 python3 "$ROOT/scripts/drag-check.py" "$PORT"
+# The `ui` inspection (docs/ui-inspection.md): the tree of views and Compose layout nodes, XML provenance, ids, `since`,
+# the hit test, node details, composables' names and call sites, recomposition counts, on apksim://inspect.
+python3 "$ROOT/scripts/ui-inspect-check.py" "$PORT" --file /work/ui-tree.json "$OUT/ui-tree.json"
 # Touch moves and wheel events that queue up are merged at dispatch; downs, ups and typed text are not (issue 450).
 python3 "$ROOT/scripts/input-merge-check.py" "$PORT"
 # The stream is encoded at the size a tab says it shows it at, and back at full size (issue 499).
@@ -558,6 +561,26 @@ sysfs_seen="$(grep -o 'text="sysfs: [a-z0-9]*"' <<<"$sysfs_out" | tr -d '"' | se
 echo "sysfs: $sysfs_seen"
 [[ "$sysfs_seen" == "sysfs: 1 sysfs: 0 sysfs: missing " ]] && grep -q 'sysfs /etc/passwd 1 -> error' <<<"$sysfs_out" \
   || { echo "--sysfs or the sysfs command did not reach the app's FileReader" >&2; echo "$sysfs_out" >&2; cat "$OUT/sysfs.log" >&2; exit 1; }
+
+# The same inspection on the test app's R8 build (ci.yml builds :app:assembleMinified beside the debug APK): Compose's
+# classes are renamed there, so the tree must come from accessibility and say so, and nothing may fail.
+MINIFIED="$(dirname "$APK")/../minified/app-minified.apk"
+if [[ -f "$MINIFIED" ]]; then
+  MIN_PORT=7409 MIN_NAME=$NAME-minified
+  cp "$MINIFIED" "$OUT/app-minified.apk"
+  trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" "$MIN_NAME" >/dev/null 2>&1 || true' EXIT
+  docker run -d --name "$MIN_NAME" --platform "$PLATFORM" -p "127.0.0.1:$MIN_PORT:$MIN_PORT" -v "$OUT:/work" "$IMAGE" \
+    --control "$MIN_PORT" --control-bind 0.0.0.0 app-minified.apk >/dev/null
+  for _ in $(seq 1 120); do python3 "$ROOT/scripts/drive.py" "$MIN_PORT" ping 2>/dev/null | grep -q pong && break; sleep 1; done
+  python3 "$ROOT/scripts/drive.py" "$MIN_PORT" 'wait 3000' >/dev/null
+  python3 "$ROOT/scripts/ui-inspect-check.py" "$MIN_PORT" --minified \
+    || { docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true; tail -30 "$OUT/minified.log" >&2; exit 1; }
+  python3 "$ROOT/scripts/drive.py" "$MIN_PORT" quit >/dev/null 2>&1 || true
+  docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true
+  trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+else
+  echo "ui-inspect-check --minified: skipped (no $MINIFIED: gradlew :app:assembleMinified builds it)"
+fi
 
 # The simulated cameras (issue 219): with --camera fake CameraX binds the test app's apksim://camera (a Preview in a
 # SurfaceView and an ImageAnalysis on the front camera), and both get the test pattern's frames.

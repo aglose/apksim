@@ -121,6 +121,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --headless, --window front|nofocus|background|minimized|hidden
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
+  --ui-inspect names,recompositions,attributes   the `ui` inspection's switches on from the first screen (docs/ui-inspection.md)
   --rec CHANNELS                flight recorder: input,logcat,net,db,screen or all (docs/flight-recorder.md)
   --rec-window S, --rec-checkpoint S   seconds it keeps (120), between checkpoints (30; 0: when asked)
   rec view [FILE]               open a .apkrec or zipped failure bundle in the trace viewer (docs/trace-viewer.md)
@@ -500,6 +501,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       fi
       EXTRA+=("-Dapksim.network=$2:$NET_FILE"); shift 3 ;;
     --network-profile) EXTRA+=("-Dapksim.networkProfile=$2"); shift 2 ;;
+    # The `ui` inspection's switches on before the first screen (docs/ui-inspection.md): composables' names and call
+    # sites, recomposition counts, views' XML attributes. Without it each is a control command and a `recreate`.
+    --ui-inspect)
+      [[ "$2" =~ ^(names|recompositions|attributes)(,(names|recompositions|attributes))*$ ]] || { echo "--ui-inspect takes names, recompositions, attributes (comma-separated)" >&2; exit 2; }
+      EXTRA+=("-Dapksim.uiInspect=$2"); shift 2 ;;
     # The network inspector (serve --inspect-network, docs/pr-preview.md): exchanges kept in memory and reported to a viewer.
     --network-inspect) EXTRA+=("-Dapksim.networkInspect=true"); shift ;;
     # A serve or beam session that opted out of the inspector (issue 389): the server's own marker, nothing to turn on.
@@ -682,7 +688,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.networkIgnoreQuery=*|-Dapksim.networkIgnoreHeader=*|-Dapksim.networkUnmatched=*|-Dapksim.networkLoose=*) ;;
       # Class probes and resource hits (crawl.py --record-deps): Probes.reload reads them as the standby takes the launch.
       -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*) ;;
-      -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*) ;;
+      -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*|-Dapksim.uiInspect=*) ;;
       *) WARM_OK=""; COLD_OPT="the option ${e%%=*}" ;;
     esac
   done

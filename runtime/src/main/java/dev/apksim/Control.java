@@ -130,6 +130,16 @@ final class Control {
           out.println(oneLine(reply));
           continue;
         }
+        if (args[0].equals("ui")) {
+          // The UI hierarchy (Inspect): its revision, an unchanged tree and a hit test on a tree already captured are
+          // answered here without the main thread, and a new tree is captured after the loop's next frame, not on arrival.
+          // Not logged as a `control` line: a client following the screen asks ten times a second.
+          String reply = Inspect.fromControl(args);
+          if (reply != null) {
+            out.println(oneLine(reply));
+            continue;
+          }
+        }
         Pending p = new Pending(args);
         submit(p);
         out.println(oneLine(p.await()));

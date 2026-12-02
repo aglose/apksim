@@ -7,7 +7,7 @@ test app, and measures an action's answer against a full nodes dump.
 Journey: tap the FAB and read the new count from the answer, rename a trip on Trips, dark appearance, save a recording,
 and the refusals (an APK outside the allowed folders, a launch option off the allow-list, a path in a record name).
 """
-import argparse, json, os, subprocess, sys, tempfile, time, zipfile
+import argparse, json, os, re, subprocess, sys, tempfile, time, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ap = argparse.ArgumentParser()
@@ -133,6 +133,21 @@ full = c.ok("nodes", bounds=True)
 print("action answer %d bytes, nodes dump %d bytes (%.0f%%)" % (action_bytes, len(full), 100.0 * action_bytes / len(full)))
 print("rename answer %d bytes" % len(t))
 check(action_bytes < len(full) / 2, "a typical answer is under half a full dump")
+
+# The inspection outline: views and Compose layout nodes, then names and call sites after `names on`.
+t = c.ok("inspect")
+check("AndroidComposeView" in t and "DecorView" in t and re.search(r"^\s+c\d+ ", t, re.M) is not None, "inspect: an outline with views and Compose nodes")
+some = re.search(r"^\s+(c\d+) .*\[(\d+),(\d+),(\d+),(\d+)\]", t, re.M)
+t = c.ok("inspect", action="node", id=some.group(1))
+check('"modifiers"' in t or '"semantics"' in t, "inspect node: a layout node's details")
+t = c.ok("inspect", action="names", value="on")
+check(t.startswith("names on"), "inspect names on: " + t)
+t = c.ok("inspect", text=".kt:")
+check(re.search(r"\(\w+\.kt:\d+\)", t) is not None, "inspect: composables carry their file and line once names are on")
+t = c.ok("inspect", action="at", x=411, y=900)
+check("path: w" in t, "inspect at: the node at a point and its path")
+check(c.tool("inspect", action="node", id="../x")[1].get("isError"), "inspect node: an id that is not one is refused")
+c.ok("inspect", action="names", value="off")
 
 t = c.ok("device", setting="appearance", value="dark")
 check("appearance dark" in t, "dark appearance")

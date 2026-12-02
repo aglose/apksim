@@ -44,6 +44,15 @@ android {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
+    // The release build through R8 (shrunk, optimized, renamed), which no other build type here is: what apksim's
+    // inspection still says about an app whose Compose classes have no names (scripts/ui-inspect-check.py).
+    create("minified") {
+      initWith(getByName("release"))
+      isMinifyEnabled = true
+      setProguardFiles(listOf(getDefaultProguardFile("proguard-android-optimize.txt"), "minified-rules.pro"))
+      signingConfig = signingConfigs.getByName("debug")
+      matchingFallbacks += "release"
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17

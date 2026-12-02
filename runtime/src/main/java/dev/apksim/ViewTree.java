@@ -132,7 +132,7 @@ final class ViewTree {
   }
 
   /** Compose's own view, by name or, in minified apps, by the tag its composition sets on it. */
-  private static boolean isCompose(View v) {
+  static boolean isCompose(View v) {
     if (v.getClass().getName().endsWith("AndroidComposeView")) return true;
     int tag = composeTag(v);
     return tag != 0 && v.getTag(tag) != null;
