@@ -170,6 +170,7 @@ jobs:
           path: |
             testapks/composeapp/app/build/outputs/apk
             testapks/composeapp/uiserver/build/outputs/apk
+            testapks/composeapp/peer/build/outputs/apk
           retention-days: 2
 
   image:
