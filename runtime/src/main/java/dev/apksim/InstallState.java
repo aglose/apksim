@@ -26,9 +26,31 @@ final class InstallState {
       System.err.println("[apksim] install time: " + e);
     }
     grantInstallPermissions(app);
+    launchPeers(app);
     hostNetworks(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
     installProviders(app);
+  }
+
+  /**
+   * {@code --peer OTHER.apk} (repeatable, -Dapksim.peer.N): the other apps of the device this one is on, in its
+   * PackageManager as its {@code <queries>} allow before its first line runs, as installed apps are on a device. The
+   * system's `system peer` says the same once the instance takes commands, which is after Application.onCreate and
+   * the first activity's: an app that looked for a companion app or bound its service at startup found nothing
+   * (getPackageInfo threw NameNotFoundException, bindService answered false). A running instance's only: a test run
+   * has no system beside it. One that cannot be read is said and left out.
+   */
+  private static void launchPeers(Application app) {
+    if (TestActivities.testRun()) return;
+    for (int i = 0; ; i++) {
+      String apk = System.getProperty("apksim.peer." + i);
+      if (apk == null) return;
+      try {
+        SystemLink.addPeer(app, apk);
+      } catch (Exception | Error e) {
+        System.err.println("[apksim] --peer " + apk + ": " + e);
+      }
+    }
   }
 
   /**

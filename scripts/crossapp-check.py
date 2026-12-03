@@ -5,6 +5,9 @@ it tells each instance about the other (`system peer APK`), reads `[apksim] syst
 their output, and hands intents and results across (`system deliver`, `system result`).
 
 Checked:
+- the other app known from the launch (`--peer`): the test app, started with the peer's APK named, has the peer in its
+  PackageManager in Application.onCreate, before the system has said a word (an app that looks for a companion app or
+  binds its service at startup found nothing when `system peer` was the only way);
 - package visibility: the test app names the peer in <queries> and sees it; the peer, with no <queries>, does not see
   the test app (both in PackageManager, on their screens);
 - the test app's startActivityForResult with the peer's implicit ANSWER action goes to the peer, which shows the
@@ -26,7 +29,10 @@ Checked:
   test app as the caller (Binder.getCallingUid's package, getCallingPackage); a provider that is not exported is refused
   with SecurityException without reaching the system; an explicit broadcast with a URI grant reaches the peer's manifest
   receiver (`broadcast` to the system, `system broadcast` to the peer), which reads the test app's provider that is not
-  exported through the grant (and is refused another URI of it, which was not granted) and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets.
+  exported through the grant (and is refused another URI of it, which was not granted) and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets;
+- an app started with no activity (`--no-activity`, as a device starts a process for a bind, and what an app of
+  services alone runs as): the peer started so has no activity, stays past the moment an app whose last activity
+  finished is given, and the test app binds its service.
 
 Usage: crossapp-check.py LAUNCHER APP_APK PEER_APK   (in the Linux image: apksim app.apk peer.apk)
 Exit 0 when it passes, 1 otherwise.
@@ -46,13 +52,13 @@ MARK = "[apksim] system: "
 class Instance:
     """One app: its launcher process, its output read on a thread, its control port."""
 
-    def __init__(self, launcher, apk, name):
+    def __init__(self, launcher, apk, name, options=()):
         self.name, self.apk = name, apk
         self.lines = queue.Queue()  # the system lines it printed
         self.log = []
         self.port = None
         self.ready = threading.Event()
-        self.proc = subprocess.Popen([launcher, "--headless", "--control", "auto", apk], stdin=subprocess.DEVNULL,
+        self.proc = subprocess.Popen([launcher, "--headless", "--control", "auto", *options, apk], stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -109,7 +115,7 @@ class Instance:
 
 def main():
     launcher, app_apk, peer_apk = sys.argv[1:4]
-    app = Instance(launcher, os.path.abspath(app_apk), "app")
+    app = Instance(launcher, os.path.abspath(app_apk), "app", ("--peer", os.path.abspath(peer_apk)))
     peer = Instance(launcher, os.path.abspath(peer_apk), "peer")
     failures = []
 
@@ -125,6 +131,16 @@ def main():
             if not i.ready.wait(300) or i.port is None:
                 raise RuntimeError(f"{i.name} did not start:\n" + "\n".join(i.log[-30:]))
             i.ctl("settle")
+
+        # 0. The test app was started with the peer named (--peer): it had it from its first line, and has it now,
+        # before the system says anything.
+        app.ctl("open apksim://crossapp")
+        app.ctl("settle")
+        if app.shows("peer installed: yes, at the app's start: yes"):
+            ok("the other app is known from the launch (--peer), in Application.onCreate")
+        else:
+            fail("the test app, started with --peer, did not have the peer from its start: "
+                 + ", ".join(re.findall(r"peer installed: [^|\n\"]*", app.ctl("nodes"))))
 
         # 1. Each learns about the other; visibility follows <queries>.
         a = app.ctl(f"system peer {peer.apk}")
@@ -368,6 +384,26 @@ def main():
         else:
             fail("the test app was not told that the peer's app ended: " + ", ".join(
                 l for l in re.findall(r"(?:service|peer died): [^|\n\"]*", app.ctl("nodes"))))
+
+        # 7. An app started with no activity: the process alone, kept, and its service bound.
+        peer = Instance(launcher, peer.apk, "peer", ("--no-activity",))
+        end = time.time() + 300
+        while peer.port is None and peer.proc.poll() is None and time.time() < end:
+            time.sleep(0.1)
+        if peer.port is None:
+            raise RuntimeError("the peer did not start with --no-activity:\n" + "\n".join(peer.log[-30:]))
+        if peer.ctl("ping") != "pong" or peer.ctl("activity") != "none":
+            raise RuntimeError(f"the peer started with --no-activity has an activity: {peer.ctl('activity')}")
+        time.sleep(3)  # an app whose last activity finished ends after a second (Exits.LINGER_MS); this one stays
+        if peer.proc.poll() is not None or peer.ctl("activity") != "none":
+            raise RuntimeError("the peer started with --no-activity did not stay")
+        app.ctl("open apksim://crossapp")
+        app.ctl("settle")
+        bind()
+        if app.shows("service: connected to .PeerService") and peer.ctl("activity") == "none":
+            ok("an app started with no activity (--no-activity) stays, and its service is bound")
+        else:
+            fail("the service of the peer started with no activity did not connect")
     except Exception as e:
         fail(str(e))
     finally:

@@ -67,12 +67,24 @@ Options are grouped by what they set. A long explanation sits under its table.
 | Option | Effect |
 |---|---|
 | `--activity PKG/.Act\|.Act\|CLASS` | Start this activity instead of the manifest's first launcher one, as `am start -n` would |
+| `--no-activity` | Start the app's process with no activity: what an app of services alone runs as |
+| `--peer OTHER.apk` | Another app on this app's device, in its PackageManager from its first line (repeatable) |
 | `--no-relaunch-on-exit` | An app that restarts its own process ends the instance instead of being launched again ([App restarts](restart.md)) |
 
 **`--activity`** takes an activity that is exported or not, named by package and class, as `.Act`, by its full
 class name, or by a simple name when only one activity has it. It is for a home app whose debug manifest lists a
 test launcher first, or for a screen deep inside the app. `restart` starts it again. An activity the manifest lacks
 stops the launch and lists those it has. An app with no launcher activity starts its MAIN/HOME one.
+
+**`--no-activity`** starts the app as a device starts a process for a bind, a content provider or a broadcast: its
+Application and its providers, and nothing on screen. An app with no launcher activity (a companion app of services
+alone) cannot start any other way, and says so. The instance stays until it is told to quit; another app's intent for
+one of its activities, handed over by the system, starts that activity.
+
+**`--peer`** is for several apps on one device ([multi-app](https://github.com/aglose/apksim/blob/main/docs/multi-app.md)):
+the app's PackageManager shows the other app, as its `<queries>` allow, from before `Application.onCreate`, as
+installed apps are on a device. `apksim os` passes it for each of its apps. The `system peer` command tells a running
+instance the same, but only once it takes commands: an app that looks for a companion app at startup needs the option.
 
 ### Display
 

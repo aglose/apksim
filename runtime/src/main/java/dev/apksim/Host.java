@@ -184,6 +184,7 @@ public class Host {
     controls.showTitle();
     Timing.detail("controls");
 
+    boolean background = AppInfo.noActivity();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
     Replay.HostSide replaySide = replay == null ? null : replaySide();
@@ -193,7 +194,8 @@ public class Host {
         // -Dapksim.deps: the app's start (launch to here) is a span of its own, kept for `deps start` (crawl.py
         // --record-deps, docs/crawl.md); the first activity's span begins now.
         if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.endStartSpan();
-        start(System.getProperty("apksim.startActivity"), startIntent());
+        // --no-activity: the process alone. An activity comes when the system hands it an intent (`system deliver`).
+        if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
       } else {
         try {
           replay.restore(app, stack, controls);
@@ -386,8 +388,10 @@ public class Host {
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
           // next activity from a posted message or a coroutine: the app runs on for a moment before apksim ends.
+          // Started with no activity (--no-activity), it is a process a device keeps for its services and providers:
+          // it stays, before its first activity and after its last, until it is told to quit.
           if (emptySince == 0) emptySince = System.nanoTime();
-          if (System.nanoTime() - emptySince >= Exits.LINGER_MS * 1_000_000L) break;
+          if (!background && System.nanoTime() - emptySince >= Exits.LINGER_MS * 1_000_000L) break;
           pace(last, false);
           continue;
         }

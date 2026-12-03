@@ -171,7 +171,13 @@ final class AppInfo {
     } else if (start == null) {
       start = home;  // a home app with no launcher entry
     }
-    if (start == null && !testRun) throw new LaunchError("no launcher activity in " + apk + " (choose one with --activity)");
+    // --no-activity: the process alone, as a device starts one for a bind, a provider or a broadcast (Host.run keeps it).
+    boolean none = noActivity();
+    if (none && !asked.isEmpty()) throw new LaunchError("--no-activity starts no activity: leave --activity out");
+    if (none) start = null;
+    if (start == null && !testRun && !none) {
+      throw new LaunchError("no launcher activity in " + apk + " (choose one with --activity, or start it with none: --no-activity)");
+    }
     System.setProperty("apksim.cache", cache.toString());
     System.setProperty("apksim.package", pkg);
     // Last: SimRunner's manifest factory, which may run on the runner built ahead, takes it to mean all three are set.
@@ -198,6 +204,7 @@ final class AppInfo {
           : hasMain(start, false) ? "HOME" : "");
       addSeed(seeds, pkg, target(pkg, start));
     }
+    else System.clearProperty("apksim.startActivity");  // --no-activity: Host starts none
     startup = List.copyOf(seeds);
   }
 
@@ -220,6 +227,15 @@ final class AppInfo {
   }
 
   /** A launch the options or the APK rule out: the message says it all, no stack needed. */
+  /**
+   * Whether the launch starts no activity ({@code --no-activity}): an app of services, providers and receivers alone
+   * has none to start, and a device starts any app's process without one for a bind. Not in a test run, which starts
+   * what its tests start.
+   */
+  static boolean noActivity() {
+    return Boolean.getBoolean("apksim.noActivity") && System.getProperty("apksim.instrument") == null;
+  }
+
   static final class LaunchError extends IOException {
     LaunchError(String message) {
       super(message);

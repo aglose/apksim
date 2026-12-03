@@ -155,7 +155,16 @@ another app on its output (`[apksim] system: start ID INTENT APK`, the intent as
 that app and hands it over (`system deliver TOKEN INTENT`), and the answer goes back the same way (`[apksim] system:
 result TOKEN CODE DATA`, then `system result ID CODE DATA`). `dev.apksim.SystemLink` is the instance's side;
 `scripts/crossapp-check.py` stands in for the shell in CI. Extras must be classes both apps have, as on a device (a
-Parcelable of the caller's own is not one). Not done yet: `getCallingPackage()` in the other app, task flags
+Parcelable of the caller's own is not one).
+
+`system peer` reaches an instance only once it takes commands, which is after its Application.onCreate and its first
+activity's. An app that looks for a companion app at startup (`getPackageInfo`, a bind in onCreate) found none: on a
+device the other app was installed before the process started. So a system names the other apps at the launch too,
+`--peer OTHER.apk` for each (`-Dapksim.peer.N`; `InstallState.launchPeers` before Application.onCreate), and `apksim
+os` does. `system peer` stays, for an app added later and for one whose APK changed. `scripts/crossapp-check.py`
+starts the test app with it and reads what its Application.onCreate saw.
+
+Not done yet: `getCallingPackage()` in the other app, task flags
 (`NEW_TASK`, `CLEAR_TOP`) across apps, and a for-result activity the other app hands on with `FORWARD_RESULT`.
 
 ### Services across apps
@@ -172,6 +181,11 @@ DeadObjectException. A service that is not exported is refused with SecurityExce
 reaches the system; an implicit intent with neither a component nor a package throws IllegalArgumentException ("Service
 Intent must be explicit"); and an app binds only the services of apps its package visibility shows, as a device's
 AppsFilter makes the others unresolvable.
+
+An app with no launcher activity (a companion app of services alone) starts with `--no-activity`: its process, its
+Application and its providers, and no activity, as a device starts a process for a bind. It stays until it is told to
+quit, where an app whose last activity finished ends after a second. A system starts such an app that way for a bind,
+a provider or a broadcast; `apksim os` does not yet (it starts every app on its launcher activity).
 
 How it works: the bind goes through the shell (`[apksim] system: bind ID INTENT APK`; `system bind TOKEN INTENT` to
 the service's app, which binds its own service as any bind and answers `[apksim] system: bound TOKEN ENDPOINT HANDLE`;

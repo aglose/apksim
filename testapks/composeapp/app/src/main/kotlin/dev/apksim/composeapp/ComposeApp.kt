@@ -38,6 +38,8 @@ open class ComposeApp : Application() {
     super.onCreate()
     networkAtStart = GreetingClient.connectivity(getSystemService(ConnectivityManager::class.java))
     androidIdAtCreate = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+    // Another app of the device is installed before this one's first line, as on a device (apksim's --peer).
+    peerAtCreate = try { packageManager.getPackageInfo("dev.apksim.peer", 0); true } catch (e: Exception) { false }
     vibrateAtCreate = checkSelfPermission(Manifest.permission.VIBRATE)
     providerBeforeCreate = StartupProvider.created
     // A device or emulator refuses an app without privileged access (SecurityException); apksim answers.
@@ -155,6 +157,8 @@ open class ComposeApp : Application() {
     const val CRASH_IN_ATTACH = "dev.apksim.testapp.crash_in_attach"
     /** ConnectivityManager's default network in Application.onCreate, or null before it ran. */
     @JvmStatic var networkAtStart: String? = null
+    /** Whether PackageManager knew the peer fixture (dev.apksim.peer) in onCreate: CrossAppActivity shows it. */
+    @Volatile var peerAtCreate = false
     /** ValueAnimator's duration scale in onCreate (AnimScaleOptionTest: apksim's --anim-scale holds from before it). */
     @Volatile var animScaleAtCreate: Float? = null
     @Volatile var androidIdAtCreate: String? = null
