@@ -704,11 +704,20 @@ public final class TestActivities {
    * popups too) removed, as AndroidJUnitRunner's ActivityFinisherRunListener and ActivityThread do on a device
    * (issue 735). Robolectric's reset only forgets them: never destroyed, their lifecycle scopes, ViewModels and
    * observers lived on into the next test of the same process. The main queue's due tasks then run, so that what the
-   * teardown posted is not dropped by the reset. An app callback that throws here is logged, and the test's
-   * outcome stands. {@code -Dapksim.finishLeftOpenActivities=false} leaves them alive.
+   * teardown posted is not dropped by the reset. App code that throws here (a lifecycle callback, a posted task) is
+   * logged, and the test's outcome stands. {@code -Dapksim.finishLeftOpenActivities=false} leaves them alive.
    */
   static void finishLeftOpen() {
-    if (!FINISH_LEFT_OPEN || !canRunMainQueue()) return;
+    if (!FINISH_LEFT_OPEN || !canRunMainQueue() || RuntimeEnvironment.getApplication() == null) return;
+    try {
+      finishLeftOpenNow();
+    } catch (Throwable e) {  // app code the teardown ran (a posted task): logged, the test's outcome stands
+      System.err.println("[apksim] after finishing the activities the test left open: " + e);
+      e.printStackTrace();
+    }
+  }
+
+  private static void finishLeftOpenNow() {
     List<Activity> left = new ArrayList<>(alive());
     List<Activity> shown = withWindows();  // bottom to top
     left.sort(java.util.Comparator.comparingInt((Activity a) -> shown.indexOf(a)).reversed());
@@ -726,6 +735,7 @@ public final class TestActivities {
         e.printStackTrace();
       }
     }
+    if (left.isEmpty()) return;  // nothing was torn down: the queue stays as the test left it, as before
     android.view.WindowManager wm = (android.view.WindowManager)
         RuntimeEnvironment.getApplication().getSystemService(Context.WINDOW_SERVICE);
     List<View> roots = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
@@ -739,14 +749,19 @@ public final class TestActivities {
     }
     // What the teardown posted (a detached Compose view's recomposer and dispatcher work) runs before Robolectric's
     // reset empties the queue: dropped, it left Compose's process-wide main dispatcher waiting for a message that
-    // never came, and later tests' Compose screens stood still. Due tasks only, for at most 2 s (an endless frame loop).
+    // never came, and later tests' Compose screens stood still. Due tasks only, for at most 500 ms (an endless loop
+    // the app left running), and said when that cap is hit.
     org.robolectric.shadows.ShadowLooper main = Shadow.extract(Looper.getMainLooper());
-    runDue(main, () -> false, System.nanoTime() + 2_000_000_000L);
+    runDue(main, () -> false, System.nanoTime() + 500_000_000L);
+    if (!main.isIdle()) {
+      System.err.println("[apksim] the main queue was still busy 500 ms after finishing the activities the test left"
+          + " open; the reset drops the rest");
+    }
   }
 
   /**
-   * The activities not yet destroyed, as the device's runner finds them: androidx.test's lifecycle monitor, in the
-   * test APK. Without one (no androidx.test.runner), those with a window.
+   * The activities not yet destroyed, as the device's runner finds them: those with a window, and those androidx.test's
+   * lifecycle monitor (in the test APK, when it has androidx.test.runner) has in any stage but DESTROYED.
    */
   private static java.util.Collection<Activity> alive() {
     java.util.Set<Activity> out = new java.util.LinkedHashSet<>(withWindows());

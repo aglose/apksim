@@ -324,7 +324,8 @@ jobs:
         run: |
           python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
             --xml tests/junit-start.xml -e startActivities true \
-            -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest -- --start-activities
+            -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest \
+            -- --start-activities
       # Health Connect (docs/health-connect.md): with --health week every HealthConnectTest runs, the seeded week's too.
       - name: Test run with Health Connect seeded
         if: matrix.leg == 'tests'
