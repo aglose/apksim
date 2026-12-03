@@ -997,12 +997,29 @@ final class DeviceControls {
     return "ok";
   }
 
+  /**
+   * The app's own launcher icon, from its resources: Robolectric's PackageManager answers getApplicationIcon with the
+   * framework's default icon for every app, so the shell's home screen showed the same robot for all of them.
+   */
+  private Drawable launcherIcon() {
+    android.content.pm.ApplicationInfo info = app.getApplicationInfo();
+    if (info.icon != 0) {
+      try {
+        Drawable d = app.getResources().getDrawable(info.icon, app.getTheme());
+        if (d != null) return d;
+      } catch (RuntimeException e) {
+        // A resource the framework cannot load here: the PackageManager's answer.
+      }
+    }
+    return app.getPackageManager().getApplicationIcon(info);
+  }
+
   private String appIcon(String path, int size) {
     if (size < 16 || size > 1024) return "error: SIZE is 16 to 1024";
     Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
     try {
       try {
-        Drawable icon = app.getPackageManager().getApplicationIcon(app.getApplicationInfo());
+        Drawable icon = launcherIcon();
         icon.setBounds(0, 0, size, size);
         icon.draw(new Canvas(b));
       } catch (RuntimeException e) {
@@ -1032,7 +1049,7 @@ final class DeviceControls {
     if (why.equals("home")) {
       int size = (int) (64 * d);
       try {
-        Drawable icon = app.getPackageManager().getApplicationIcon(app.getApplicationInfo());
+        Drawable icon = launcherIcon();
         icon.setBounds(w / 2 - size / 2, h / 3 - size / 2, w / 2 + size / 2, h / 3 + size / 2);
         icon.draw(c);
       } catch (RuntimeException e) {

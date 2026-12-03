@@ -547,7 +547,10 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   NSDate *icon = [fm attributesOfItemAtPath:[self iconPath:a] error:nil].fileModificationDate;
   NSDate *apk = [fm attributesOfItemAtPath:a.apk error:nil].fileModificationDate;
   NSString *label = [cacheDir stringByAppendingPathComponent:[a.cacheKey stringByAppendingString:@".label"]];
-  return !icon || !apk || [icon compare:apk] == NSOrderedAscending || ![fm fileExistsAtPath:label];
+  // A newer apksim may draw icons differently (until it read the app's own resources, every app got the default one).
+  NSDate *jar = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:@"work/apksim.jar"] error:nil].fileModificationDate;
+  return !icon || !apk || [icon compare:apk] == NSOrderedAscending || (jar && [icon compare:jar] == NSOrderedAscending)
+      || ![fm fileExistsAtPath:label];
 }
 
 // The app's own launcher icon and label, which only a running instance can draw (adaptive icons, resources), kept for
@@ -1317,7 +1320,12 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   self.released = NO;
   if (!l) return;
   if (!animated) {
+    // At once: with implicit actions the old window showed through the next one's opening every other frame.
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [l removeAllAnimations];
     l.hidden = YES;
+    [CATransaction commit];
     return;
   }
   // Into its icon: the window shrinks onto it and fades over the last third, as the launcher's closing does.
