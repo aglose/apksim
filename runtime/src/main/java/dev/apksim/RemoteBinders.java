@@ -406,12 +406,6 @@ final class RemoteBinders {
     return c == null ? null : c.pkg();
   }
 
-  /** Another app's uid, once a connection with it has said it, or -1. */
-  static int uidOf(String pkg) {
-    for (Caller c : callers.values()) if (c.pkg().equals(pkg)) return c.uid();
-    return -1;
-  }
-
   /** Records another app's uid, and tells this app's PackageManager whose it is (getPackagesForUid, getNameForUid). */
   private static void known(Caller c) {
     if (c.pkg().isEmpty() || c.uid() == android.os.Process.myUid() || callers.putIfAbsent(c.uid(), c) != null) return;

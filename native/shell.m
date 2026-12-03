@@ -108,7 +108,7 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 @property BOOL background;             // sent `home`: frames are not shown, the last one stays for recents
 @property BOOL darkStatus, darkNav;
 // What the app's last frame shows under each bar (bandLuma): YES when it is light, so the bar's icons must be dark.
-// sampled says whether a frame was read since the app last came to the front.
+// sampled says whether any of its frames was read yet (until then its bars follow what it asks for).
 @property BOOL lightUnderStatus, lightUnderNav, sampled;
 @property double sampledAt;
 @property int64_t lastUsed;

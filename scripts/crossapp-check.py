@@ -26,7 +26,7 @@ Checked:
   test app as the caller (Binder.getCallingUid's package, getCallingPackage); a provider that is not exported is refused
   with SecurityException without reaching the system; an explicit broadcast with a URI grant reaches the peer's manifest
   receiver (`broadcast` to the system, `system broadcast` to the peer), which reads the test app's provider that is not
-  exported through the grant and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets.
+  exported through the grant (and is refused another URI of it, which was not granted) and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets.
 
 Usage: crossapp-check.py LAUNCHER APP_APK PEER_APK   (in the Linux image: apksim app.apk peer.apk)
 Exit 0 when it passes, 1 otherwise.
@@ -342,7 +342,7 @@ def main():
             else:
                 fail("a provider that is not exported was not refused: " + ", ".join(re.findall(r"private provider: [^|\n\"]*", app.ctl("nodes"))))
             app.ctl("tap-text Ping the peer")
-            if app.shows("broadcast: pong 2 from dev.apksim.peer (sent by dev.apksim.composeapp), peer read: shared by the test app", 60):
+            if app.shows("broadcast: pong 2 from dev.apksim.peer (sent by dev.apksim.composeapp), peer read: shared by the test app, not granted: refused", 60):
                 ok("broadcasts across apps both ways, with a URI grant for a provider that is not exported")
             else:
                 fail("the ping did not come back: " + ", ".join(re.findall(r"broadcast: [^|\n\"]*", app.ctl("nodes"))) + f" (routed: {routed})")

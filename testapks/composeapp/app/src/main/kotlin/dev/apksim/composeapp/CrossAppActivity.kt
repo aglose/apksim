@@ -83,7 +83,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private val pongReceiver = object : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       broadcast = "pong ${intent.getIntExtra("n", 0)} from ${intent.getStringExtra("from")} (sent by ${intent.getStringExtra("sender")}), " +
-        "peer read: ${intent.getStringExtra("read")}"
+        "peer read: ${intent.getStringExtra("read")}, not granted: ${intent.getStringExtra("other")}"
     }
   }
 

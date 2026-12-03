@@ -146,8 +146,10 @@ final class RemoteProviders {
 
     /** The provider's binder, asked for on first use and again after its app ended; null if the app does not answer. */
     private IBinder binder(Uri uri) {
-      boolean granted = granted(received, null, uri, 0);
-      // As acquireProvider: an app this one cannot see has no providers for it, unless it granted a URI.
+      // As acquireProvider: an app this one cannot see has no providers for it, unless it granted one of their URIs
+      // (a grant makes the granter visible), and one that is not exported is reached only by a holder of a grant of it.
+      // Which URIs a grant covers is for the provider's app to check, call by call.
+      boolean granted = grantedAny(received, null, decl.authorities());
       if (!visible && !granted) return null;
       if (!decl.exported() && !(decl.grants() && granted)) {
         throw new SecurityException("Permission Denial: opening provider " + decl.className() + " from " + getContext().getPackageName()
@@ -156,11 +158,13 @@ final class RemoteProviders {
       synchronized (this) {
         if (binder != null && binder.isBinderAlive()) return binder;
         String authority = decl.authorities().get(0);
+        IBinder[] got = new IBinder[1];
         IBinder b = RemoteServices.acquire(pkg, authority, ACQUIRE_MS, () -> {
           synchronized (this) {
-            binder = null;
+            if (binder == got[0]) binder = null;  // a late word about an older binding leaves a newer binder alone
           }
         });
+        got[0] = b;
         if (b == null) System.err.println("[apksim] content provider " + authority + ": " + pkg + " did not hand it over");
         return binder = b;
       }
@@ -169,7 +173,15 @@ final class RemoteProviders {
     /** One call: null when the provider is unknown here, or its app went during the call (as a device's resolver). */
     private Parcel call(Uri uri, int code, Parcel data) {
       IBinder b = binder(uri);
-      if (b == null) return null;
+      if (b == null) {
+        data.recycle();
+        // A provider this app cannot see is unknown to it: query and getType answer null, the rest throw, as a device's
+        // ContentResolver does for an authority it cannot resolve. (One whose app did not answer is as one that died.)
+        if (!visible && !grantedAny(received, null, decl.authorities()) && code != QUERY && code != GET_TYPE && code != OPEN) {
+          throw new IllegalArgumentException("Unknown URL " + uri);
+        }
+        return null;
+      }
       Parcel reply = Parcel.obtain();
       try {
         b.transact(code, data, reply, 0);
@@ -315,12 +327,7 @@ final class RemoteProviders {
     public AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
       Parcel data = request(uri);
       data.writeString(mode);
-      Parcel reply;
-      try {
-        reply = call(uri, OPEN, data);
-      } catch (SecurityException e) {
-        throw e;
-      }
+      Parcel reply = call(uri, OPEN, data);
       if (reply == null) throw new FileNotFoundException("No content provider: " + uri);
       try {
         if (reply.readInt() == 0) throw new FileNotFoundException(reply.readString());
@@ -371,11 +378,6 @@ final class RemoteProviders {
     return "error: " + refused;
   }
 
-  /** `system unbind TOKEN` for a provider: nothing to undo (the stub stays for the next caller). */
-  static boolean unserve(int token) {
-    return false;
-  }
-
   /** A provider of this app, as other apps call it (ContentProvider.Transport). */
   static final class Stub extends Binder {
     final ContentProvider provider;
@@ -408,6 +410,7 @@ final class RemoteProviders {
             writeCursor(reply, c);
           }
           case GET_TYPE -> {
+            reachable(caller, uri);
             String type = provider.getType(uri);
             reply.writeNoException();
             reply.writeString(type);
@@ -441,6 +444,7 @@ final class RemoteProviders {
             reply.writeInt(r);
           }
           case CALL -> {
+            reachable(caller, uri);
             String method = data.readString(), arg = data.readString();
             Bundle extras = data.readBundle(provider.getContext().getClassLoader());
             Bundle r = provider.call(uri.getAuthority(), method, arg, extras);
@@ -483,6 +487,17 @@ final class RemoteProviders {
         restoreCalling(provider, before);
       }
       return true;
+    }
+
+    /**
+     * For the calls Transport does not check (getType, call): a provider that is not exported answers only an app that
+     * holds a grant of it, as acquireProvider would have refused any other.
+     */
+    private void reachable(String caller, Uri uri) {
+      if (info.exported) return;
+      if (caller != null && grantedAny(grants, caller, java.util.Arrays.asList(info.authority.split(";")))) return;
+      throw new SecurityException("Permission Denial: opening provider " + info.name + " from " + (caller == null ? "uid " + Binder.getCallingUid() : caller)
+          + " that is not exported");
     }
 
     /** ContentProvider.Transport's checks for a call from another app's package. */
@@ -552,17 +567,35 @@ final class RemoteProviders {
     return false;
   }
 
-  /** Whether URI is one of this app's own providers' (its authority resolves to this app). */
-  private static boolean own(Context context, Uri uri) {
+  /** Whether any grant in LIST (to PKG, or to anyone) is for a URI of one of AUTHORITIES. */
+  private static boolean grantedAny(List<Grant> list, String pkg, List<String> authorities) {
+    for (Grant g : list) {
+      if (pkg != null && !pkg.equals(g.pkg())) continue;
+      if (authorities.contains(g.uri().getAuthority())) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether URI is one of this app's own providers' that may be granted: its authority resolves to this app, and the
+   * provider says grantUriPermissions (a device refuses a grant of any other: "does not allow granting of Uri
+   * permissions").
+   */
+  private static boolean grantable(Context context, Uri uri) {
     if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || uri.getAuthority() == null) return false;
     ProviderInfo info = context.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
-    return info != null && context.getPackageName().equals(info.packageName);
+    return info != null && context.getPackageName().equals(info.packageName) && info.grantUriPermissions;
   }
 
   /** Context.grantUriPermission: TO_PACKAGE may use URI, one of this app's, as MODE allows. */
   static void grant(Context context, String toPackage, Uri uri, int mode) {
     mode &= Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-    if (toPackage == null || mode == 0 || !own(context, uri)) return;
+    if (toPackage == null || mode == 0 || uri == null || uri.getAuthority() == null) return;
+    ProviderInfo info = context.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+    if (info == null || !context.getPackageName().equals(info.packageName)) return;  // another app's: not kept here
+    if (!grantable(context, uri)) {
+      throw new SecurityException("Provider " + info.packageName + "/" + info.name + " does not allow granting of Uri permissions (uri " + uri + ")");
+    }
     grants.add(new Grant(toPackage, uri, mode, false));
   }
 
@@ -583,14 +616,17 @@ final class RemoteProviders {
     grants.removeAll(gone);
   }
 
-  /** An intent leaving this app for TO_PACKAGE: the grants its flags make for this app's own URIs in it. */
-  static void grantFor(Intent intent, String toPackage) {
+  /**
+   * An intent leaving this app for TO_PACKAGE (a copy, which this may change): the grants its flags make for this app's
+   * own URIs in it. ACTIVITY: an activity's intent, whose EXTRA_STREAM moves into its ClipData first.
+   */
+  static void grantFor(Intent intent, String toPackage, boolean activity) {
     int mode = intent.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
     Context app = org.robolectric.RuntimeEnvironment.getApplication();
     // As Instrumentation.execStartActivity does before an activity starts: EXTRA_STREAM into the ClipData, with a read
     // grant for ACTION_SEND.
     try {
-      if (intent.migrateExtraStreamToClipData(app)) {
+      if (activity && intent.migrateExtraStreamToClipData(app)) {
         mode = intent.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
       }
     } catch (RuntimeException e) {
@@ -598,7 +634,7 @@ final class RemoteProviders {
     }
     if (mode == 0) return;
     boolean prefix = (intent.getFlags() & Intent.FLAG_GRANT_PREFIX_URI_PERMISSION) != 0;
-    for (Uri u : uris(intent)) if (own(app, u)) grants.add(new Grant(toPackage, u, mode, prefix));
+    for (Uri u : uris(intent)) if (grantable(app, u)) grants.add(new Grant(toPackage, u, mode, prefix));
   }
 
   /** The URIs an intent carries: its data, its ClipData's, and EXTRA_STREAM. */

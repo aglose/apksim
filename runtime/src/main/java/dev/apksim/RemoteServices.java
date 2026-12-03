@@ -273,7 +273,6 @@ final class RemoteServices {
 
   /** `system unbind TOKEN`: the other app unbound, or ended. */
   static String unserve(int token) {
-    if (RemoteProviders.unserve(token)) return "ok";
     ServiceConnection conn;
     synchronized (served) {
       conn = served.remove(token);

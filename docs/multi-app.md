@@ -160,7 +160,8 @@ URI grants: an intent with FLAG_GRANT_READ_URI_PERMISSION or FLAG_GRANT_WRITE_UR
 activity, an explicit broadcast) grants the app it goes to the intent's data and ClipData URIs that belong to the
 sender's own providers (EXTRA_STREAM is moved into the ClipData first, with a read grant for ACTION_SEND, as
 startActivity does), and FLAG_GRANT_PREFIX_URI_PERMISSION the URIs under them. `Context.grantUriPermission` and
-`revokeUriPermission` do the same by hand. So a FileProvider share works: the receiving app opens the URI and reads
+`revokeUriPermission` do the same by hand. Only a provider with grantUriPermissions can be granted: a grant of
+another's URI throws SecurityException (`grantUriPermission`) or is not made (an intent's flags), as on a device. So a FileProvider share works: the receiving app opens the URI and reads
 the file.
 
 How it works: a provider's binder is asked for as a bind of a made-up component (`[apksim] system: provider ID

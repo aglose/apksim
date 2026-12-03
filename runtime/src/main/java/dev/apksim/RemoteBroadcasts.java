@@ -70,7 +70,7 @@ final class RemoteBroadcasts {
       if (p == null) return;  // no such app: a device drops it too
       apk = p.apk();
     }
-    if (to != null) RemoteProviders.grantFor(intent, to);
+    if (to != null) RemoteProviders.grantFor(new Intent(intent), to, false);
     Intent out = new Intent(intent).putExtra(SENDER_PKG, own).putExtra(SENDER_UID, android.os.Process.myUid());
     if (receiverPermission != null) out.putExtra(PERMISSION, receiverPermission);
     try {

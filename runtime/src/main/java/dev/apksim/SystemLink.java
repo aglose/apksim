@@ -59,7 +59,8 @@ final class SystemLink {
   record PeerProvider(String className, List<String> authorities, boolean exported, boolean grants,
       String readPermission, String writePermission) {}
 
-  private static final Map<String, Peer> PEERS = new LinkedHashMap<>();
+  // Read from binder threads too (RemoteProviders, RemoteBroadcasts); written from Host's.
+  private static final Map<String, Peer> PEERS = java.util.Collections.synchronizedMap(new LinkedHashMap<>());
   /** The peers this app's PackageManager shows (package visibility): only their services can be bound. */
   private static final java.util.Set<String> VISIBLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -170,7 +171,7 @@ final class SystemLink {
   /** Hands an intent for another app to the system. {@code id} is this app's request (0: not for a result). */
   static void start(int id, Intent intent, ComponentName target) {
     Intent out = new Intent(intent).setComponent(target);
-    RemoteProviders.grantFor(out, target.getPackageName());
+    RemoteProviders.grantFor(out, target.getPackageName(), true);
     System.err.println(MARK + "start " + id + " " + encode(out) + " " + PEERS.get(target.getPackageName()).apk());
   }
 
