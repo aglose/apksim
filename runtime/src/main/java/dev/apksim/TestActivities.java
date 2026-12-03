@@ -720,6 +720,76 @@ public final class TestActivities {
    */
   @Implements(className = "android.app.ContextImpl", isInAndroidSdk = false)
   public static class ShadowSimContextImpl extends org.robolectric.shadows.ShadowContextImpl {
+    @org.robolectric.annotation.RealObject private Context self;
+
+    // Under `apksim os`, a broadcast also goes to the other apps (RemoteBroadcasts), after this app's own receivers
+    // have it queued.
+    @Implementation
+    @Override
+    protected void sendBroadcast(Intent intent) {
+      super.sendBroadcast(intent);
+      RemoteBroadcasts.sent(self, intent, null);
+    }
+
+    @Implementation
+    @Override
+    protected void sendBroadcast(Intent intent, String receiverPermission) {
+      super.sendBroadcast(intent, receiverPermission);
+      RemoteBroadcasts.sent(self, intent, receiverPermission);
+    }
+
+    @Implementation(minSdk = android.os.Build.VERSION_CODES.TIRAMISU)
+    @Override
+    protected void sendBroadcast(Intent intent, String receiverPermission, Bundle options) {
+      super.sendBroadcast(intent, receiverPermission, options);
+      RemoteBroadcasts.sent(self, intent, receiverPermission);
+    }
+
+    @Implementation
+    @Override
+    protected void sendBroadcastAsUser(Intent intent, android.os.UserHandle user) {
+      super.sendBroadcastAsUser(intent, user);
+      RemoteBroadcasts.sent(self, intent, null);
+    }
+
+    @Implementation
+    @Override
+    protected void sendBroadcastAsUser(Intent intent, android.os.UserHandle user, String receiverPermission) {
+      super.sendBroadcastAsUser(intent, user, receiverPermission);
+      RemoteBroadcasts.sent(self, intent, receiverPermission);
+    }
+
+    @Implementation
+    @Override
+    protected void sendOrderedBroadcast(Intent intent, String receiverPermission) {
+      super.sendOrderedBroadcast(intent, receiverPermission);
+      RemoteBroadcasts.sent(self, intent, receiverPermission);
+    }
+
+    @Implementation
+    @Override
+    protected void sendOrderedBroadcast(Intent intent, String receiverPermission, android.content.BroadcastReceiver resultReceiver,
+        android.os.Handler scheduler, int initialCode, String initialData, Bundle initialExtras) {
+      super.sendOrderedBroadcast(intent, receiverPermission, resultReceiver, scheduler, initialCode, initialData, initialExtras);
+      RemoteBroadcasts.sent(self, intent, receiverPermission);
+    }
+
+    // URI grants to another app (RemoteProviders): kept by the app whose provider the URI is.
+    @Implementation
+    protected void grantUriPermission(String toPackage, android.net.Uri uri, int modeFlags) {
+      RemoteProviders.grant(self, toPackage, uri, modeFlags);
+    }
+
+    @Implementation
+    protected void revokeUriPermission(android.net.Uri uri, int modeFlags) {
+      RemoteProviders.revoke(self, null, uri, modeFlags);
+    }
+
+    @Implementation
+    protected void revokeUriPermission(String targetPackage, android.net.Uri uri, int modeFlags) {
+      RemoteProviders.revoke(self, targetPackage, uri, modeFlags);
+    }
+
     @Implementation
     @Override
     protected void unregisterReceiver(android.content.BroadcastReceiver receiver) {

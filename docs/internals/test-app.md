@@ -33,7 +33,7 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
   shows the question it was asked and answers or declines, one that is not exported, an exported `PeerService` answering
   the AIDL interface `IPeerService` (its `.aidl` files in `peer/src/main/aidl`, which the test app compiles too) and a
-  `PrivateService` that is not, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
+  `PrivateService` that is not, an exported `PeerProvider` (notes, a file, `whoami`) and a `SecretProvider` that is not, a manifest `PingReceiver` answering `dev.apksim.peer.PING` with `PONG`, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
 
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).

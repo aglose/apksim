@@ -130,6 +130,20 @@ final class Control {
           out.println(oneLine(reply));
           continue;
         }
+        if (args[0].equals("system") && args.length == 5 && args[1].equals("bound") && waited(args[2])
+            || args[0].equals("system") && args.length == 3 && args[1].equals("unbound") && waited(args[2])) {
+          // Another app's content provider, which a thread here waits for (RemoteServices.acquire): answered here, not
+          // through Host's loop, since the thread waiting may be the main thread.
+          String reply;
+          try {
+            reply = args[1].equals("bound") ? RemoteServices.bound(Integer.parseInt(args[2]), args[3], Integer.parseInt(args[4]))
+                : RemoteServices.ended(Integer.parseInt(args[2]));
+          } catch (Exception e) {
+            reply = "error: " + e;
+          }
+          out.println(oneLine(reply));
+          continue;
+        }
         if (args[0].equals("ui")) {
           // The UI hierarchy (Inspect): its revision, an unchanged tree and a hit test on a tree already captured are
           // answered here without the main thread, and a new tree is captured after the loop's next frame, not on arrival.
@@ -146,6 +160,14 @@ final class Control {
       }
     } catch (IOException | InterruptedException | RuntimeException e) {
       // The client went away (or sent a bad stream request).
+    }
+  }
+
+  private static boolean waited(String id) {
+    try {
+      return RemoteServices.waited(Integer.parseInt(id));
+    } catch (NumberFormatException e) {
+      return false;
     }
   }
 

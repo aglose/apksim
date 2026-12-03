@@ -860,7 +860,8 @@ final class AdbShell {
         try {
           CompletableFuture<String> result = new CompletableFuture<>();
           onMain(() -> {
-            app().sendOrderedBroadcast(in, null, new ResultReceiver(result), null, 0, null, null);
+            // `am broadcast` here reaches this app only (RemoteBroadcasts): each app under `apksim os` has its own shell.
+            RemoteBroadcasts.locally(() -> app().sendOrderedBroadcast(in, null, new ResultReceiver(result), null, 0, null, null));
             return null;
           });
           if (main) TestActivities.runMainQueueUntil(result::isDone, TimeUnit.SECONDS.toNanos(10));

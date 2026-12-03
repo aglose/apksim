@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.app.Activity
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
@@ -55,6 +56,15 @@ import androidx.compose.ui.unit.dp
  *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on.
  * - "Bind a private one": the peer's PrivateService is not exported, so the bind throws SecurityException.
  * - "Unbind": unbindService; no onServiceDisconnected, as on a device.
+ *
+ * Its provider and broadcasts, across apps (phase 4):
+ * - "Use its provider": getType from the main thread (the peer's app is started for it while this thread waits), then
+ *   on a worker thread insert, query, update, delete and call "whoami" on content://dev.apksim.peer.notes; the
+ *   "provider" line sums them up, "who" says how the peer saw the caller (its uid's package, getCallingPackage), "provider
+ *   file" reads its file through openInputStream, and "private provider" must be refused (SecurityException).
+ * - "Ping the peer": an explicit broadcast dev.apksim.peer.PING with this app's SharedProvider URI granted for reading
+ *   (the provider is not exported); the peer's manifest receiver reads it and answers dev.apksim.peer.PONG, which this
+ *   screen's receiver (RECEIVER_EXPORTED) shows on the "broadcast" line.
  */
 class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var answer by mutableStateOf("none yet")
@@ -65,6 +75,54 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var files by mutableStateOf("none yet")
   private var privateBind by mutableStateOf("not tried")
   private var peerDied by mutableStateOf("no")
+  private var provider by mutableStateOf("none yet")
+  private var who by mutableStateOf("none yet")
+  private var providerFile by mutableStateOf("none yet")
+  private var privateProvider by mutableStateOf("not tried")
+  private var broadcast by mutableStateOf("none yet")
+  private val pongReceiver = object : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      broadcast = "pong ${intent.getIntExtra("n", 0)} from ${intent.getStringExtra("from")} (sent by ${intent.getStringExtra("sender")}), " +
+        "peer read: ${intent.getStringExtra("read")}"
+    }
+  }
+
+  private fun useProvider() {
+    val notes = android.net.Uri.parse("content://$PEER.notes/notes")
+    val type = try { contentResolver.getType(notes) } catch (e: Exception) { "failed: $e" }  // on the main thread
+    provider = "type $type"
+    Thread({
+      val text = try {
+        val r = contentResolver
+        val added = r.insert(notes, ContentValues().apply { put("text", "from the test app") })
+        val updated = r.update(added!!, ContentValues().apply { put("text", "edited by the test app") }, null, null)
+        val rows = r.query(notes, null, null, null, null)!!.use { c ->
+          generateSequence { if (c.moveToNext()) "${c.getLong(0)}:${c.getString(1)}:${c.getDouble(2)}" else null }.toList()
+        }
+        val deleted = r.delete(added, null, null)
+        val left = r.query(notes, null, null, null, null)!!.use { it.count }
+        val whoami = r.call(notes, "whoami", null, null)
+        runOnUiThread { who = "uid ${whoami?.getString("uid")}, package ${whoami?.getString("package")}, other ${whoami?.getBoolean("other")}" }
+        val file = r.openInputStream(android.net.Uri.parse("content://$PEER.notes/file"))!!.use { String(it.readBytes()) }
+        runOnUiThread { providerFile = file }
+        "type $type, inserted ${added.lastPathSegment}, updated $updated, rows ${rows.joinToString(" ")}, deleted $deleted, left $left"
+      } catch (e: Exception) {
+        "failed: $e"
+      }
+      val secret = try {
+        contentResolver.query(android.net.Uri.parse("content://$PEER.secret/x"), null, null, null, null)?.use { "read ${it.count} rows, which a device refuses" } ?: "null"
+      } catch (e: SecurityException) {
+        "refused"
+      }
+      runOnUiThread { provider = text; privateProvider = secret }
+    }, "crossapp-provider").start()
+  }
+
+  private fun ping() {
+    broadcast = "sent"
+    val shared = android.net.Uri.parse("content://$packageName.shared/note.txt")
+    sendBroadcast(Intent("$PEER.PING").setPackage(PEER).setData(shared).putExtra("n", 1).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+  }
   @Volatile private var peer: IPeerService? = null
   private var bound = false  // bindService said yes: unbindService is owed, even after the binding died
   private var linked: IBinder? = null
@@ -134,8 +192,15 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
     }
   }
 
+  override fun onDestroy() {
+    unregisterReceiver(pongReceiver)
+    super.onDestroy()
+  }
+
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
+    androidx.core.content.ContextCompat.registerReceiver(this, pongReceiver, android.content.IntentFilter("$PEER.PONG"),
+      androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     val installed = try {
       packageManager.getPackageInfo(PEER, 0)
       "yes"
@@ -203,6 +268,20 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
                 }
               }, Modifier.weight(1f)) {
                 Text("Bind a private one")
+              }
+            }
+            Text("Its provider and broadcasts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
+            Text("provider: $provider", Modifier.padding(top = 8.dp))
+            Text("who: $who", Modifier.padding(top = 4.dp))
+            Text("provider file: $providerFile", Modifier.padding(top = 4.dp))
+            Text("private provider: $privateProvider", Modifier.padding(top = 4.dp))
+            Text("broadcast: $broadcast", Modifier.padding(top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Button({ useProvider() }, Modifier.weight(1f)) {
+                Text("Use its provider")
+              }
+              OutlinedButton({ ping() }, Modifier.weight(1f)) {
+                Text("Ping the peer")
               }
             }
           }

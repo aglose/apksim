@@ -50,7 +50,14 @@ final class SystemLink {
    * its services that are not exported (binding one is refused with a SecurityException, as on a device).
    */
   record Peer(String pkg, String apk, String label, List<PeerActivity> activities, List<PeerActivity> services,
-      List<String> privateServices) {}
+      List<String> privateServices, List<PeerProvider> providers, List<String> permissions) {}
+
+  /**
+   * A content provider of another app, as its manifest declares it: its authorities, whether other apps may reach it
+   * (exported), or only through a URI grant (grantUriPermissions), and the permissions a caller must hold.
+   */
+  record PeerProvider(String className, List<String> authorities, boolean exported, boolean grants,
+      String readPermission, String writePermission) {}
 
   private static final Map<String, Peer> PEERS = new LinkedHashMap<>();
   /** The peers this app's PackageManager shows (package visibility): only their services can be bound. */
@@ -67,6 +74,7 @@ final class SystemLink {
     if (visible) VISIBLE.add(p.pkg());
     else VISIBLE.remove(p.pkg());
     if (visible && !installed(app, p.pkg())) install(app, p);
+    RemoteProviders.peer(app, p, visible);
     return "ok " + p.pkg() + (visible ? " visible" : " hidden");
   }
 
@@ -144,6 +152,16 @@ final class SystemLink {
     return PEERS.get(pkg).apk();
   }
 
+  /** Another app the system runs, by its package, or null. */
+  static Peer peer(String pkg) {
+    return PEERS.get(pkg);
+  }
+
+  /** Whether any other app runs beside this one (`apksim os`). */
+  static boolean linked() {
+    return !PEERS.isEmpty();
+  }
+
   /** A line for the system process, which reads this instance's output. */
   static void send(String line) {
     System.err.println(MARK + line);
@@ -152,6 +170,7 @@ final class SystemLink {
   /** Hands an intent for another app to the system. {@code id} is this app's request (0: not for a result). */
   static void start(int id, Intent intent, ComponentName target) {
     Intent out = new Intent(intent).setComponent(target);
+    RemoteProviders.grantFor(out, target.getPackageName());
     System.err.println(MARK + "start " + id + " " + encode(out) + " " + PEERS.get(target.getPackageName()).apk());
   }
 
@@ -268,12 +287,29 @@ final class SystemLink {
     String label = pkg;
     List<PeerActivity> activities = new ArrayList<>(), services = new ArrayList<>();
     List<String> privateServices = new ArrayList<>();
+    List<PeerProvider> providers = new ArrayList<>();
+    List<String> permissions = new ArrayList<>();
+    NodeList perms = root.getElementsByTagName("uses-permission");
+    for (int i = 0; i < perms.getLength(); i++) permissions.add(((Element) perms.item(i)).getAttribute("android:name"));
     NodeList apps = root.getElementsByTagName("application");
     if (apps.getLength() > 0) {
       Element application = (Element) apps.item(0);
       String l = application.getAttribute("android:label");
       if (!l.isEmpty() && !l.startsWith("@")) label = l;
       for (Element e : children(application)) {
+        if (e.getTagName().equals("provider")) {
+          if ("false".equals(e.getAttribute("android:enabled"))) continue;
+          // Exported as declared; undeclared, exported below target 17 (Android 4.2 made false the default).
+          String exported = e.getAttribute("android:exported");
+          String any = e.getAttribute("android:permission");
+          String read = e.getAttribute("android:readPermission"), write = e.getAttribute("android:writePermission");
+          List<String> authorities = new ArrayList<>();
+          for (String a : e.getAttribute("android:authorities").split(";")) if (!a.isBlank()) authorities.add(a.trim());
+          providers.add(new PeerProvider(qualify(pkg, e.getAttribute("android:name")), authorities,
+              exported.isEmpty() ? target < 17 : exported.equals("true"), "true".equals(e.getAttribute("android:grantUriPermissions")),
+              read.isEmpty() ? (any.isEmpty() ? null : any) : read, write.isEmpty() ? (any.isEmpty() ? null : any) : write));
+          continue;
+        }
         boolean alias = e.getTagName().equals("activity-alias");
         boolean service = e.getTagName().equals("service");
         if (!e.getTagName().equals("activity") && !alias && !service) continue;
@@ -292,7 +328,7 @@ final class SystemLink {
         (service ? services : activities).add(new PeerActivity(new ComponentName(pkg, name), filters));
       }
     }
-    return new Peer(pkg, apk.toString(), label, activities, services, privateServices);
+    return new Peer(pkg, apk.toString(), label, activities, services, privateServices, providers, permissions);
   }
 
   private static IntentFilter filter(Element f) {

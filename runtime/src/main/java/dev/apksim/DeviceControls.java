@@ -1097,6 +1097,7 @@ final class DeviceControls {
           return "error: " + refused;
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        RemoteProviders.received(intent);  // the URIs it grants this app (an app it cannot see otherwise)
         if (hiddenBy != null) show();
         ActivityController<? extends Activity> top = stack.peek();
         if (top != null) top.get().startActivity(intent);
@@ -1107,6 +1108,11 @@ final class DeviceControls {
         // Another app binds one of this app's exported services (RemoteServices).
         if (a.length != 4) return "usage: system bind TOKEN INTENT";
         return RemoteServices.serve(app, Integer.parseInt(a[2]), SystemLink.decode(a[3]));
+      }
+      case "broadcast" -> {
+        // Another app's broadcast, for this app's receivers it may reach (RemoteBroadcasts).
+        if (a.length != 3) return "usage: system broadcast INTENT";
+        return RemoteBroadcasts.receive(app, a[2]);
       }
       case "unbind" -> {
         if (a.length != 3) return "usage: system unbind TOKEN";
@@ -1134,7 +1140,7 @@ final class DeviceControls {
         return results.fromElsewhere(Integer.parseInt(a[2]), code, data);
       }
       default -> {
-        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID ENDPOINT HANDLE | unbound ID";
+        return "usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID ENDPOINT HANDLE | unbound ID | broadcast INTENT";
       }
     }
   }

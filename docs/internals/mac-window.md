@@ -115,7 +115,10 @@ text did not: a replay "matched" with the line changed, found by `scripts/pr-evi
 exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3); below them the peer's
 service (phase 4): bind and unbind it, call it through AIDL on a worker thread (a sum, a greeting, a one-way ping
 whose callback the peer calls back, the callback echoed back as itself, then 10,000 timed calls), bind its service
-that is not exported (refused), and lines for the connection's state and whether `linkToDeath` was told.
+that is not exported (refused), and lines for the connection's state and whether `linkToDeath` was told; below those
+its provider and broadcasts: "Use its provider" (getType on the main thread, then insert, update, query, delete, call
+`whoami` and a file on a worker thread; its provider that is not exported, refused) and "Ping the peer" (an explicit
+broadcast granting the test app's `SharedProvider` URI, answered by the peer's broadcast).
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py
