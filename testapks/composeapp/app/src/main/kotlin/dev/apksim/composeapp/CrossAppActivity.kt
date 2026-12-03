@@ -121,7 +121,9 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private fun ping() {
     broadcast = "sent"
     val shared = android.net.Uri.parse("content://$packageName.shared/note.txt")
-    sendBroadcast(Intent("$PEER.PING").setPackage(PEER).setData(shared).putExtra("n", 1).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    // By component: the receiver's filter names only the action, and a filter without <data> matches no intent with
+    // data, so a ping by package alone would reach no receiver (on a device too).
+    sendBroadcast(Intent("$PEER.PING").setComponent(ComponentName(PEER, "$PEER.PingReceiver")).setData(shared).putExtra("n", 1).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
   }
   @Volatile private var peer: IPeerService? = null
   private var bound = false  // bindService said yes: unbindService is owed, even after the binding died

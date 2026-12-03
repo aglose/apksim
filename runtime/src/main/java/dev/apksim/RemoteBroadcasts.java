@@ -9,9 +9,9 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowApplication;
 
@@ -107,7 +107,7 @@ final class RemoteBroadcasts {
       return "ok 0 (" + app.getPackageName() + " does not hold " + permission + ")";
     }
     int target = app.getApplicationInfo().targetSdkVersion;
-    Set<String> manifest = manifestReceivers(app);
+    Map<String, Boolean> manifest = manifestReceivers(app);
     SystemLink.Peer from = SystemLink.peer(sender);
     boolean explicit = to != null;
     int n = 0;
@@ -115,9 +115,12 @@ final class RemoteBroadcasts {
     for (ShadowApplication.Wrapper w : wrappers) {
       BroadcastReceiver r = w.broadcastReceiver;
       String cls = r.getClass().getName();
-      boolean fromManifest = manifest.contains(cls);
-      boolean exported = (w.flags & Context.RECEIVER_EXPORTED) != 0
-          || ((w.flags & Context.RECEIVER_NOT_EXPORTED) == 0 && target < 34);
+      Boolean manifestExported = manifest.get(cls);
+      boolean fromManifest = manifestExported != null;
+      // A manifest receiver is exported as its <receiver> says (Robolectric registers it with no flags); a runtime one
+      // as registerReceiver's flags say.
+      boolean exported = fromManifest ? manifestExported
+          : (w.flags & Context.RECEIVER_EXPORTED) != 0 || ((w.flags & Context.RECEIVER_NOT_EXPORTED) == 0 && target < 34);
       if (!exported) continue;
       if (fromManifest && !explicit && target >= 26) continue;
       if (c != null) {
@@ -143,15 +146,15 @@ final class RemoteBroadcasts {
     }));
   }
 
-  private static Set<String> manifest;
+  private static Map<String, Boolean> manifest;
 
   /** This app's manifest receivers (Robolectric registers them as receivers of the Application). */
-  private static synchronized Set<String> manifestReceivers(Application app) {
+  private static synchronized Map<String, Boolean> manifestReceivers(Application app) {
     if (manifest != null) return manifest;
-    Set<String> names = new HashSet<>();
+    Map<String, Boolean> names = new HashMap<>();
     try {
       PackageInfo pi = app.getPackageManager().getPackageInfo(app.getPackageName(), PackageManager.GET_RECEIVERS);
-      if (pi.receivers != null) for (var r : pi.receivers) names.add(r.name);
+      if (pi.receivers != null) for (var r : pi.receivers) names.put(r.name, r.exported);
     } catch (PackageManager.NameNotFoundException e) {
       // None.
     }

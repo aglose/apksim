@@ -322,6 +322,10 @@ def main():
         try:
             app.ctl("open apksim://crossapp")
             app.ctl("settle")
+            # The provider part is below the fold on a phone: scroll to the end (the drag does not fling).
+            for _ in range(2):
+                app.ctl("drag 411 1500 411 300")
+                app.ctl("settle")
             threading.Thread(target=lambda: app.ctl("tap-text Use its provider", 60), daemon=True).start()
             want = ("provider: type vnd.android.cursor.dir/vnd.dev.apksim.note, inserted 2, updated 1, rows "
                     "1:first note:0.5 2:edited by the test app:1.0, deleted 1, left 1")
@@ -341,7 +345,11 @@ def main():
                 ok("a provider that is not exported is refused")
             else:
                 fail("a provider that is not exported was not refused: " + ", ".join(re.findall(r"private provider: [^|\n\"]*", app.ctl("nodes"))))
-            app.ctl("tap-text Ping the peer")
+            app.ctl("drag 411 1500 411 300")  # the lines above grew as they filled in
+            app.ctl("settle")
+            r = app.ctl("tap-text Ping the peer")
+            if not r.startswith("tapped"):
+                fail(f"tap-text Ping the peer: {r}")
             if app.shows("broadcast: pong 2 from dev.apksim.peer (sent by dev.apksim.composeapp), peer read: shared by the test app, not granted: refused", 60):
                 ok("broadcasts across apps both ways, with a URI grant for a provider that is not exported")
             else:
