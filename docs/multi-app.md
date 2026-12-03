@@ -136,7 +136,10 @@ on. The sender's receiverPermission must be held by the receiving app, and a rec
 sender, as its manifest asks for it. `getSentFromPackage()` and `getSentFromUid()` name the sender. Actions under
 `android.` stay in the app that sends them: they are the system's, and each instance sends its own (time, battery,
 connectivity); a launch's `--broadcast` and `am broadcast` in an instance's adb shell stay in that instance too. An
-ordered broadcast reaches the other apps as a plain one, its result made by the sender's own receivers only.
+ordered broadcast reaches the other apps as a plain one, its result made by the sender's own receivers only. Not done:
+package visibility for an explicit broadcast (one for an app the sender cannot see is delivered, where a device drops
+it), and sticky broadcasts, sendBroadcastWithMultiplePermissions and sendOrderedBroadcast with options, which stay in
+the sending app.
 
 How it works: `[apksim] system: broadcast INTENT APK` (APK "-": every other running app) to the shell, then `system
 broadcast INTENT` to each app it is for (`dev.apksim.RemoteBroadcasts`); the sender's package, uid and permission
