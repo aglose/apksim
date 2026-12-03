@@ -204,9 +204,11 @@ final class SystemBars {
     Device d = Device.current();
     if (type == SimWindow.DOWN) {
       button = null;
-      // Only where the buttons are drawn: the Mac window. The system shell (`apksim os`) draws its own and keeps their
-      // touches; a headless instance served to a browser has none, so the strip stays the app's.
-      boolean shown = !SimWindow.isHeadless() && navButtons(d) && navBottom() && drawn(false)[1] > 0;
+      // Only where the buttons are drawn: the Mac window, or the frames of a stream that has the bars (serve, beam).
+      // The system shell (`apksim os`) draws its own and keeps their touches; a headless instance with neither has
+      // none, so the strip stays the app's.
+      boolean shown = (!SimWindow.isHeadless() || FrameStream.drawsBars()) && navButtons(d) && navBottom()
+          && drawn(false)[1] > 0;
       if (!shown || y < displayH - navPx(d)) return null;
       // Back, Home and Recents centred at 0.3, 0.5 and 0.7 of the width, each 0.2 wide, as SystemUI lays them out.
       float f = x / displayW;

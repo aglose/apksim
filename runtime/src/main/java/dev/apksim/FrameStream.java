@@ -21,6 +21,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * also ask for one itself (a `key` line: its viewer's decoder lost its place). Nothing is copied or encoded while no
  * one subscribes.
  *
+ * <p>For a subscriber that asked with `bars` (apksim serve and beam), the system bars are laid over each frame as it is
+ * encoded ({@link StreamBars}); one capture feeds every subscriber, so the others of that instance see them too.
+ *
  * <p>Wire format, per frame: int32 length of what follows, then int32 width, int32 height, int64 the present time in
  * epoch microseconds, int32 encode time in microseconds, and the JPEG; for H.264, a byte (1 for a keyframe, else 0)
  * and the access unit in Annex B. Big-endian. A `viewport W H` line (the size the tab shows the stream at) makes the
@@ -56,6 +59,25 @@ final class FrameStream {
 
   static boolean active() {
     return !SUBSCRIBERS.isEmpty();
+  }
+
+  /** Whether a subscriber asked for the system bars in its frames: DeviceControls draws them, and their buttons act. */
+  static boolean drawsBars() {
+    for (Subscriber s : SUBSCRIBERS) if (s.bars) return true;
+    return false;
+  }
+
+  private static StreamBars.Overlay bars;  // guarded by LOCK
+  private static boolean barsChanged;  // guarded by LOCK: the screen is to be sent again with them
+
+  /** The bars changed (shown, hidden, their color, the clock): the current screen goes out again, even if still. */
+  static void setBars(StreamBars.Overlay o) {
+    synchronized (LOCK) {
+      bars = o;
+      barsChanged = true;
+      wake = true;
+      LOCK.notifyAll();
+    }
   }
 
   /** Whether `stream ... h264` gets H.264 here: an encoder that opened and encoded a test frame. */
@@ -226,11 +248,11 @@ final class FrameStream {
   /**
    * Streams frames to this connection until it closes. Runs on the connection's own thread; asks the Host to draw a
    * frame at once (`redraw`), so a still screen is sent too. With h264 (only when {@link #h264Available}), the stream
-   * is H.264 at about kbps kilobits a second.
+   * is H.264 at about kbps kilobits a second. With bars, the system bars are drawn into the frames.
    */
-  static void serve(java.io.InputStream in, OutputStream out, int quality, boolean h264, int kbps)
+  static void serve(java.io.InputStream in, OutputStream out, int quality, boolean h264, int kbps, boolean bars)
       throws InterruptedException {
-    Subscriber s = new Subscriber(new DataOutputStream(new java.io.BufferedOutputStream(out, 1 << 16)), h264);
+    Subscriber s = new Subscriber(new DataOutputStream(new java.io.BufferedOutputStream(out, 1 << 16)), h264, bars);
     // The reader sends nothing more but `key` lines (H.264: a keyframe, please): its end of the stream is how a still
     // screen learns it went away.
     Thread eof = new Thread(() -> {
@@ -258,6 +280,8 @@ final class FrameStream {
     synchronized (LOCK) {
       FrameStream.quality = Math.max(10, Math.min(100, quality));
       if (h264) FrameStream.kbps = Math.max(100, Math.min(100_000, kbps));
+      // A first stream with bars: they are drawn afresh at the next tick (the overlay kept may be an old one's).
+      if (bars && !drawsBars()) StreamBars.invalidate();
       SUBSCRIBERS.add(s);
       recomputePace();
       SimWindow.closeHides(true);
@@ -272,9 +296,11 @@ final class FrameStream {
     } finally {
       synchronized (LOCK) {
         int[] before = lastW > 0 ? target(lastW, lastH) : null;
+        boolean hadBars = drawsBars();
         SUBSCRIBERS.remove(s);
-        // One that asked for the most (or for everything) went: the rest get the screen again at their own size.
-        if (before != null && !Arrays.equals(before, target(lastW, lastH))) {
+        // One that asked for the most (or for everything) went: the rest get the screen again at their own size. The
+        // last that asked for bars went: the rest get it again without them.
+        if (before != null && !Arrays.equals(before, target(lastW, lastH)) || hadBars && !drawsBars()) {
           for (Subscriber o : SUBSCRIBERS) o.needsFrame = true;
         }
         recomputePace();  // its pace goes with it
@@ -311,6 +337,8 @@ final class FrameStream {
     int videoKbps = 0;
     byte[] raw = null;
     byte[] scaled = null;  // raw divided by a whole factor, for a viewport of half the display or less
+    byte[] underTop = null;  // the app's pixels under the bars while they are laid over raw (reused: no garbage a frame)
+    byte[] underBottom = null;
     int refines = REFINES;  // H.264 re-encodes of a still screen done since the last new frame
     // When the next refinement and the next retry are due (System.nanoTime): set by the encode that calls for them,
     // and kept across frames that bring nothing new, so redraws of an unchanged screen do not put them off.
@@ -327,6 +355,8 @@ final class FrameStream {
       boolean retry = false;
       boolean repeat;
       boolean needy;
+      boolean redraw;  // the bars changed
+      StreamBars.Overlay over;
       int ew;
       int eh;
       int ek;
@@ -371,13 +401,16 @@ final class FrameStream {
         }
         wake = false;
         needy = anyNeedsFrame();
+        redraw = barsChanged;
+        barsChanged = false;
+        over = drawsBars() ? bars : null;
         key = keyWanted || retry;
         boolean source = fresh && latest != null;
         fresh = false;
         keyWanted = false;
         // The last frame encoded again: a refinement, a retry, or, on a still screen, a keyframe or a new subscriber's
-        // first frame.
-        repeat = refine || (!source && (key || needy));
+        // first frame, or new bars.
+        repeat = refine || (!source && (key || needy || redraw));
         if (!repeat) lastNewNanos = System.nanoTime();
         if (repeat) {
           if (lastEncoded == null) continue;
@@ -389,7 +422,7 @@ final class FrameStream {
         } else {
           // Presented again, unchanged (same size too: a rotated solid screen has the same bytes).
           // Kept for a subscriber that has had no frame yet.
-          if (!key && !needy && lastEncoded != null && latestW == lastW && latestH == lastH
+          if (!key && !needy && !redraw && lastEncoded != null && latestW == lastW && latestH == lastH
               && Arrays.equals(lastEncoded, latest)) {
             continue;
           }
@@ -408,6 +441,21 @@ final class FrameStream {
         rate = kbps;
       }
       if (SUBSCRIBERS.isEmpty()) continue;
+      // The bars go into raw for the encode and come out again after it: raw is kept to tell whether the app's next
+      // frame differs. Not on a frame of another size than they were drawn for (a turn they have not caught up with).
+      if (over != null && (over.width() != w || over.height() != h)) over = null;
+      int topLen = over != null && over.top() != null ? over.top().length : 0;
+      int bottomLen = over != null && over.bottom() != null ? over.bottom().length : 0;
+      if (topLen > 0) {
+        if (underTop == null || underTop.length != topLen) underTop = new byte[topLen];
+        System.arraycopy(raw, 0, underTop, 0, topLen);
+        StreamBars.blend(raw, 0, over.top());
+      }
+      if (bottomLen > 0) {
+        if (underBottom == null || underBottom.length != bottomLen) underBottom = new byte[bottomLen];
+        System.arraycopy(raw, raw.length - bottomLen, underBottom, 0, bottomLen);
+        StreamBars.blend(raw, raw.length - bottomLen, over.bottom());
+      }
       byte[] pix = raw;  // what is encoded: raw itself, or raw scaled down to the viewport
       if (ek > 1) {
         if (scaled == null || scaled.length != ew * eh * 4) scaled = new byte[ew * eh * 4];
@@ -417,7 +465,7 @@ final class FrameStream {
       refines = refine ? refines + 1 : 0;
       // JPEG for a new frame, or for a JPEG subscriber that has had none yet (it may have joined while the frame
       // before was being encoded, which then was not offered to it).
-      if (hasCodec(false) && (!repeat || (!refine && anyNeedsFrame(false)))) {
+      if (hasCodec(false) && (!repeat || (!refine && (redraw || anyNeedsFrame(false))))) {
         long t0 = System.nanoTime();
         if (bitmap == null || bitmap.getWidth() != ew || bitmap.getHeight() != eh) {
           if (bitmap != null) bitmap.recycle();
@@ -470,6 +518,8 @@ final class FrameStream {
         video.close();
         video = null;
       }
+      if (bottomLen > 0) System.arraycopy(underBottom, 0, raw, raw.length - bottomLen, bottomLen);
+      if (topLen > 0) System.arraycopy(underTop, 0, raw, 0, topLen);
       synchronized (LOCK) {
         // Kept as the reference for "unchanged": swap rather than copy.
         byte[] previous = lastEncoded;
@@ -512,6 +562,7 @@ final class FrameStream {
   private static final class Subscriber {
     private final DataOutputStream out;
     final boolean h264;
+    final boolean bars;
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();  // guarded by this
     private boolean waitKey = true;  // H.264: dropping frames until a keyframe; guarded by this
     private boolean closed;  // guarded by this
@@ -523,9 +574,10 @@ final class FrameStream {
     int viewW;
     int viewH;
 
-    Subscriber(DataOutputStream out, boolean h264) {
+    Subscriber(DataOutputStream out, boolean h264, boolean bars) {
       this.out = out;
       this.h264 = h264;
+      this.bars = bars;
     }
 
     synchronized void close() {

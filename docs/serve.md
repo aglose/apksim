@@ -588,9 +588,13 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
     limited range, named in the stream. Each frame is one access unit in Annex B, the SPS and PPS in front of every
     keyframe, so the page configures its decoder from the keyframe itself (codec string from the SPS). Once the screen
     stops changing, the last frame is encoded twice more, 120 ms apart, to sharpen what the bit rate left out of it.
-- The instance sends them over its control channel: a `stream [QUALITY] [h264 [KBPS]]` command turns that connection
-  into a frame stream (loopback only, like every control connection), answered `ok stream` (or `ok stream h264|jpeg`
-  when a codec was named). Serve relays them to the tab over a WebSocket. Each binary message is the frame's width,
+- The instance sends them over its control channel: a `stream [QUALITY] [h264 [KBPS]] [bars]` command turns that
+  connection into a frame stream (loopback only, like every control connection), answered `ok stream` (or `ok stream
+  h264|jpeg` when a codec was named). Serve and beam ask with `bars`: the instance draws the system bars into the frames
+  as the Mac window draws them over the app (the clock, Wi-Fi and battery, the gesture handle, or with `--nav-bar
+  buttons` Back, Home and Recents, which then take the touches on their bar: Back goes back, Home sends the app to its
+  home screen). A bar the device does not have, or the app has hidden, is not drawn; the frame is sent again when
+  that changes. `shot` and `--snapshot` keep the app's own pixels, without bars (issue 738). Serve relays them to the tab over a WebSocket. Each binary message is the frame's width,
   height, present time (epoch µs) and encode time (µs), big-endian, then the JPEG, or for H.264 a byte (1 for a
   keyframe) and the access unit.
 - Flow control: serve keeps a window of frames in flight to a tab, and the tab acknowledges each frame once decoded.

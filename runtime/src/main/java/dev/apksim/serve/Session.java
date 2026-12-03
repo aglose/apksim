@@ -617,7 +617,8 @@ final class Session {
     Socket frames = stream = connect(p);
     // H.264 when the tab can decode it (it says so with codec=h264) and serve allows it; the instance answers which.
     String ask = serve.allowH264 && "h264".equals(options.get("codec")) ? " h264 " + serve.bitrateKbps : "";
-    stream.getOutputStream().write(("stream " + serve.quality + ask + "\n").getBytes(StandardCharsets.US_ASCII));
+    // bars: the tab shows the frames and nothing over them, so the instance draws the system bars into them (issue 738).
+    stream.getOutputStream().write(("stream " + serve.quality + ask + " bars\n").getBytes(StandardCharsets.US_ASCII));
     controlPort = p;
     if (inspecting()) watchNetwork(p);
     if (serve.beam && app.launch().contains("--tab-relay")) watchRelay(p);
