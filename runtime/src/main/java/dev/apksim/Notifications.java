@@ -154,8 +154,18 @@ final class Notifications {
     return "opened: " + title(n);
   }
 
-  /** A notification by its number in the list (from 1) or by its key (StatusBarNotification.getKey). */
+  /**
+   * A notification by its number in the list (from 1) or by its key (StatusBarNotification.getKey), given as it is or
+   * as {@code b64:} and base64 of it (a key holds the notification's tag, which may have spaces; the shell sends that).
+   */
   private static StatusBarNotification at(List<StatusBarNotification> all, String which) {
+    if (which.startsWith("b64:")) {
+      try {
+        which = new String(java.util.Base64.getDecoder().decode(which.substring(4)), java.nio.charset.StandardCharsets.UTF_8);
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+    }
     for (StatusBarNotification sbn : all) {
       if (sbn.getKey().equals(which)) return sbn;
     }

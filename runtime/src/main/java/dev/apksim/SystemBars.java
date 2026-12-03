@@ -73,6 +73,15 @@ final class SystemBars {
     return nav != null ? !nav.equals("off") : !noPreset && d.systemBars();
   }
 
+  /** Whether a --setting names navigation_mode: the user's value stays. */
+  private static boolean settingGiven() {
+    for (int i = 0; ; i++) {
+      String s = System.getProperty("apksim.setting." + i);
+      if (s == null) return false;
+      if (s.startsWith("secure:navigation_mode=")) return true;
+    }
+  }
+
   /** Whether navigation is three buttons rather than gestures. */
   static boolean navButtons(Device d) {
     return navBar(d) && "buttons".equals(nav);
@@ -95,11 +104,17 @@ final class SystemBars {
         ClassParameter.from(robolectric("SystemUi$StatusBarBehavior"), behavior(statusBar(d) ? "STANDARD_STATUS_BAR" : "NO_STATUS_BAR")),
         ClassParameter.from(robolectric("SystemUi$NavigationBarBehavior"),
             navButtons(d) ? buttonsBehavior() : behavior(navBar(d) ? "GESTURAL_NAVIGATION" : "NO_NAVIGATION_BAR")));
-    // What apps and libraries read to tell the two apart (Settings.Secure.NAVIGATION_MODE: 0 buttons, 2 gestures).
+    // What apps and libraries read to tell the two apart (Settings.Secure.NAVIGATION_MODE: 0 buttons, 2 gestures, a
+    // device's default). Written only when it changes, so a slot keeps no setting it did not need (SlotDevice keeps
+    // those that differ from the defaults), and never over a --setting secure:navigation_mode=N.
     try {
       android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
-      if (app != null && navBar(d)) {
-        android.provider.Settings.Secure.putInt(app.getContentResolver(), "navigation_mode", navButtons(d) ? 0 : 2);
+      if (app != null && !settingGiven()) {
+        android.content.ContentResolver cr = app.getContentResolver();
+        int want = navButtons(d) ? 0 : 2;
+        if (android.provider.Settings.Secure.getInt(cr, "navigation_mode", 2) != want) {
+          android.provider.Settings.Secure.putInt(cr, "navigation_mode", want);
+        }
       }
     } catch (RuntimeException e) {
       // no application yet (a standby booting): the next apply sets it
@@ -189,7 +204,9 @@ final class SystemBars {
     Device d = Device.current();
     if (type == SimWindow.DOWN) {
       button = null;
-      boolean shown = navButtons(d) && navBottom() && drawn(false)[1] > 0;
+      // Only where the buttons are drawn: the Mac window. The system shell (`apksim os`) draws its own and keeps their
+      // touches; a headless instance served to a browser has none, so the strip stays the app's.
+      boolean shown = !SimWindow.isHeadless() && navButtons(d) && navBottom() && drawn(false)[1] > 0;
       if (!shown || y < displayH - navPx(d)) return null;
       // Back, Home and Recents centred at 0.3, 0.5 and 0.7 of the width, each 0.2 wide, as SystemUI lays them out.
       float f = x / displayW;

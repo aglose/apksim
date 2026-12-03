@@ -24,7 +24,8 @@ PEER="${3:-$ROOT/testapks/composeapp/peer/build/outputs/apk/debug/peer-debug.apk
 [[ -f "$PEER" ]] || PEER=""
 APP=app-debug
 LOG="$OUT/shell.log"
-"$ROOT/apksim" os --control auto "$APK" "$APK" ${PEER:+"$PEER"} > "$LOG" 2>&1 &
+# --weather off: the check needs no network (its weather line is set below).
+"$ROOT/apksim" os --control auto --weather off "$APK" "$APK" ${PEER:+"$PEER"} > "$LOG" 2>&1 &
 SHELL_PID=$!
 PORT="" P1="" P2=""
 fail() {

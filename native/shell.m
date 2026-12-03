@@ -175,6 +175,7 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
   // its frames from 1 again: with the old counters every frame up to the old instance's last was taken as given back
   // and thrown away. A frame of an older instance still on its way to the main thread is dropped by its generation.
   int gen;
+  int noteFetches;  // `notifications shell` fetches started (fetchNotes): only the newest is applied
 }
 @end
 
@@ -212,8 +213,8 @@ typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
 @property(copy) NSString *cardDragKey;
 @property CGFloat cardDragDy;
 @property(strong) NSTimer *recentsSettle, *holdTimer;
-@property BOOL barsOverDim;
-@property BOOL barsOverHome;
+@property BOOL barsOverDim;   // a dragged window has left the bars over recents' backdrop
+@property BOOL barsOverHome;  // a back-to-home preview shows the wallpaper around the shrunk window
 // The notification shade: whether it is open (or being pulled), how far (0 to 1), its layers, and what is where on it.
 @property BOOL shadeShown;
 @property CGFloat shadeAmount;
@@ -231,7 +232,7 @@ typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
 @property(strong) NSDictionary *weather;  // the weather line's: temp (Celsius), symbol (MET Norway's), lat, lon, fetched
 // Quick settings, as the shell keeps them for every app: Wi-Fi, mobile data, Bluetooth, airplane mode, dark theme,
 // Do Not Disturb (and the radios as they were before airplane mode).
-@property BOOL qsWifi, qsData, qsBluetooth, qsAirplane, qsDnd, qsWasWifi, qsWasData, qsWasBluetooth;  // a back-to-home preview shows the wallpaper around the shrunk window  // a dragged window has left the bars over recents' backdrop
+@property BOOL qsWifi, qsData, qsBluetooth, qsAirplane, qsDnd, qsWasWifi, qsWasData, qsWasBluetooth;
 @property int dimGen;  // counts each showing and hiding of recents' backdrop, so a finished fade hides only its own
 @property(strong) NSMutableDictionary<NSString *, NSValue *> *iconFrames;  // where each app's icon is, home or drawer
 @property(copy) NSString *query;
@@ -3040,9 +3041,25 @@ static void backSend(NSString *cmd) {
       });
     return;
   }
-  // The app moves its task back itself (Activity.onBackPressed on its last activity): no `home` to send.
+  // The app moves its task back itself (Activity.onBackPressed on its last activity): no `home` to send. The window goes
+  // at once; if the app's task has not moved back within a second (it handled Back after all), it comes back.
   a.background = YES;
   a.caller = nil;
+  int port = a.port;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSString *r = nil;
+    for (int i = 0; i < 8 && ![r containsString:@"hidden=home"]; i++) {
+      if (i) usleep(100000);
+      r = ctl(port, @"sysbars", 1000);
+    }
+    if (!r || [r containsString:@"hidden=home"]) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (a.port != port || !a.background || (self.mode == ModeApp && self.front != a && self.front != caller)) return;
+      if (self.mode != ModeHome && !(self.mode == ModeApp && self.front == caller)) return;
+      a.background = NO;  // never left: shown again without a `resume`, which it does not need
+      [self open:a];
+    });
+  });
   if (l) {
     self.releasedFrame = [self flatten:l];
     self.releasedRadius = l.cornerRadius;
@@ -3246,7 +3263,13 @@ static void backSend(NSString *cmd) {
         if (dy > 40) [self goHome:YES];
         break;
       }
-      if (self.mode != ModeApp) break;
+      if (self.mode != ModeApp) {  // the app went meanwhile (it ended, its task moved back, a command): tidy up
+        [self.holdTimer invalidate];
+        self.barsOverDim = NO;
+        [self putAwayNeighbors:nil];
+        if (self.mode != ModeRecents) [self hideDim];
+        break;
+      }
       CALayer *l = self.front.layer;
       [self releaseNavDrag];
       // Along the bar (or a flick that way): the app on that side; up and a rest: recents; up: home.
@@ -3443,6 +3466,7 @@ static void backSend(NSString *cmd) {
       if (self.drawerScroll > 0 || (dy < 0 && self.drawerMax > 0)) {
         self.drawerScroll = MAX(0, self.drawerScroll - dy);
         acc = 0;
+        atTopAtStart = NO;  // the list moved: the rest of this scroll does not close the drawer
         [self layoutDrawer];
       } else if (!momentum && !used && atTopAtStart && dy > 0) {
         acc += dy;
@@ -3512,10 +3536,18 @@ static void backSend(NSString *cmd) {
 
 #pragma mark Notifications
 
+// A notification's key for a control line: base64 (a key holds its tag, which may have spaces).
+static NSString *noteKey(NSDictionary *n) {
+  return [@"b64:" stringByAppendingString:[[n[@"key"] dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]];
+}
+
 // An app said its notifications changed (`[apksim] system: notifications`, after `notifications watch`): read them.
 - (void)fetchNotes:(ShellApp *)a {
   int port = a.port;
   if (!port) return;
+  // Fetches run side by side: only the newest one's answer is applied (an older one finishing late would bring back
+  // a notification that has gone).
+  int fetch = ++a->noteFetches;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     NSString *r = ctl(port, @"notifications shell", 3000);
     NSData *json = r.length ? [[NSData alloc] initWithBase64EncodedString:r options:0] : nil;
@@ -3535,15 +3567,17 @@ static void backSend(NSString *cmd) {
       return [y[@"when"] compare:x[@"when"]];
     }];
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (a.port != port) return;
+      if (a.port != port || a->noteFetches != fetch) return;
       NSMutableSet *old = [NSMutableSet set];
       for (NSDictionary *n in a.notes) [old addObject:[NSString stringWithFormat:@"%@@%@", n[@"key"], n[@"when"]]];
       a.notes = notes;
       // A new one that asks for attention pops up over the screen, unless Do Not Disturb is on or the shade is down.
-      for (NSDictionary *n in notes) {
+      for (NSDictionary *n in notes) {  // newest first: the newest new one that asks for it
         if ([old containsObject:[NSString stringWithFormat:@"%@@%@", n[@"key"], n[@"when"]]]) continue;
-        if ([n[@"headsUp"] boolValue] && !self.qsDnd && !self.shadeShown) [self showHeadsUp:n of:a];
-        break;
+        if ([n[@"headsUp"] boolValue] && !self.qsDnd && !self.shadeShown) {
+          [self showHeadsUp:n of:a];
+          break;
+        }
       }
       if (self.headsUpNote && self.headsUpApp == a) {  // gone (opened, cancelled by the app): its banner goes too
         BOOL still = NO;
@@ -3678,7 +3712,7 @@ static CALayer *tinted(NSImage *img, CGRect frame, NSColor *color) {
   [self shadeTo:0 animated:YES];
   if (a.state != AppRunning) return;
   [self open:a];
-  NSString *key = n[@"key"];
+  NSString *key = noteKey(n);
   int port = a.port;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     ctl(port, [@"notifications open " stringByAppendingString:key], 3000);
@@ -3709,9 +3743,16 @@ static CALayer *tinted(NSImage *img, CGRect frame, NSColor *color) {
   in.duration = 0.35;
   in.timingFunction = emphasized();
   [card addAnimation:in forKey:@"in"];
+  [self armHeadsUpHide];
+}
+
+// The banner goes after five seconds, or five seconds after a finger that held it lets go.
+- (void)armHeadsUpHide {
   int gen = ++self.headsUpGen;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-    if (self.headsUpGen == gen && gesture != GHeadsUp) [self hideHeadsUp:YES];
+    if (self.headsUpGen != gen) return;
+    if (gesture == GHeadsUp) [self armHeadsUpHide];
+    else [self hideHeadsUp:YES];
   });
 }
 
@@ -4036,7 +4077,7 @@ static CALayer *tileGlyph(NSString *t, CGFloat s, NSColor *c) {
     for (CALayer *s in card.sublayers)
       if ([s.name hasPrefix:@"action "] && CGRectContainsPoint(CGRectInset(s.frame, -8, -10), in)) {
         ShellApp *a = h[@"app"];
-        NSString *cmd = [NSString stringWithFormat:@"notifications action %@ %@", h[@"note"][@"key"], [s.name substringFromIndex:7]];
+        NSString *cmd = [NSString stringWithFormat:@"notifications action %@ %@", noteKey(h[@"note"]), [s.name substringFromIndex:7]];
         int port = a.port;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
           ctl(port, cmd, 3000);
@@ -4054,7 +4095,7 @@ static CALayer *tileGlyph(NSString *t, CGFloat s, NSColor *c) {
 }
 
 - (void)dismissNote:(NSDictionary *)n of:(ShellApp *)a {
-  NSString *cmd = [@"notifications dismiss " stringByAppendingString:n[@"key"]];
+  NSString *cmd = [@"notifications dismiss " stringByAppendingString:noteKey(n)];
   int port = a.port;
   NSMutableArray *left = [a.notes mutableCopy];
   [left removeObject:n];

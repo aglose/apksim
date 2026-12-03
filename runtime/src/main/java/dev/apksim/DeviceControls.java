@@ -415,11 +415,11 @@ final class DeviceControls {
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
     if (bars[0] == 0 && bars[1] == 0) {
-      SimWindow.setSystemBars(0, 0, false, false);
+      SimWindow.setSystemBars(0, 0, false, false, false);
       return;
     }
     boolean[] dark = darkBars();
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1]);
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], SystemBars.navButtons(Device.current()));
   }
 
   /** Whether the top activity asks for dark status bar icons and a dark navigation handle (light bars). */
@@ -637,7 +637,7 @@ final class DeviceControls {
         return r;
       }
       case "bars" -> {
-        // bars [status on|off|toggle] [nav gesture|off|toggle]: which system bars the device has (SystemBars).
+        // bars [status on|off|toggle] [nav gesture|buttons|off|toggle]: which system bars the device has (SystemBars).
         String r = SystemBars.command(a);
         showTitle();
         updateSystemBars();

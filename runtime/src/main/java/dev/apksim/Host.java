@@ -1787,13 +1787,13 @@ public class Host {
    * takes it and the activity is the task's last: the task moves back), {@code activity} (an activity under it
    * appears), or {@code app} (the app handles it), with {@code animated=1} when the app gets the gesture's progress.
    */
-  private String backGesture(String[] a) {
+  private String backGesture(String[] a) throws Exception {
     String op = a.length > 1 ? a[1] : "";
     switch (op) {
       case "start" -> {
         if (a.length < 5) return "error: backgesture start X Y left|right";
-        backGestureCallback = null;
-        backGestureDispatcher = null;
+        // A gesture still in progress (its end never came: the shell went) is cancelled first, as the system does.
+        if (backGestureCallback != null || backGestureDispatcher != null) backGesture(new String[] {"backgesture", "cancel"});
         OnBackInvokedCallback top = topBackCallback();
         Activity act = stack.isEmpty() ? null : stack.peek().get();
         Object fallback = act == null ? null : ReflectionHelpers.getField(act, "mDefaultBackCallback");
@@ -1801,7 +1801,8 @@ public class Host {
         boolean appTakes;
         if (top instanceof android.window.OnBackAnimationCallback c) {
           backGestureCallback = top;
-          c.onBackStarted(backEvent(a[2], a[3], 0, a[4]));
+          android.window.BackEvent e = backEvent(a[2], a[3], 0, a[4]);
+          Crashes.app(() -> c.onBackStarted(e));
           appTakes = true;
         } else if (androidx != null && androidxCall(androidx, "hasEnabledCallbacks") == Boolean.TRUE) {
           backGestureDispatcher = androidx;
@@ -1811,8 +1812,10 @@ public class Host {
           appTakes = true;
         } else {
           // Not opted in and no androidx callback: KEYCODE_BACK reaches Activity.onBackPressed, which moves a task's
-          // last activity back (or finishes an activity under which another one waits).
+          // last activity back (or finishes an activity under which another one waits), unless the app overrides it
+          // (a confirm-to-exit) or a window over the activity (a dialog) takes Back.
           appTakes = top != null && top != fallback && androidx == null && !isCompatBackCallback(top);
+          appTakes |= act != null && (overridesBack(act) || !isActivityWindowOnTop(act));
         }
         if (backGestureCallback != null || backGestureDispatcher != null) postInputFrames = Math.max(postInputFrames, 4);
         String target = appTakes ? "app" : stack.size() <= 1 ? "home" : "activity";
@@ -1822,7 +1825,8 @@ public class Host {
         if (a.length < 5) return "error: backgesture progress X Y P";
         float p = Math.max(0, Math.min(1, Float.parseFloat(a[4])));
         if (backGestureCallback instanceof android.window.OnBackAnimationCallback c) {
-          c.onBackProgressed(backEvent(a[2], a[3], p, backEdge));
+          android.window.BackEvent e = backEvent(a[2], a[3], p, backEdge);
+          Crashes.app(() -> c.onBackProgressed(e));
         } else if (backGestureDispatcher != null) {
           androidxCall(backGestureDispatcher, "dispatchOnBackProgressed", androidxEvent(backGestureDispatcher, a[2], a[3], p, backEdge));
         } else {
@@ -1832,10 +1836,12 @@ public class Host {
         return "ok";
       }
       case "cancel" -> {
-        if (backGestureCallback instanceof android.window.OnBackAnimationCallback c) c.onBackCancelled();
-        if (backGestureDispatcher != null) androidxCall(backGestureDispatcher, "dispatchOnBackCancelled");
+        OnBackInvokedCallback was = backGestureCallback;
+        Object d = backGestureDispatcher;
         backGestureCallback = null;
         backGestureDispatcher = null;
+        if (was instanceof android.window.OnBackAnimationCallback c) Crashes.app(c::onBackCancelled);
+        if (d != null) androidxCall(d, "dispatchOnBackCancelled");
         postInputFrames = Math.max(postInputFrames, 4);
         return "ok";
       }
@@ -1844,9 +1850,15 @@ public class Host {
         Object d = backGestureDispatcher;
         backGestureCallback = null;
         backGestureDispatcher = null;
-        if (c != null) c.onBackInvoked();
-        else if (d != null) androidxCall(d, "onBackPressed");
-        else pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
+        if (c != null || d != null) {
+          // Recorded as the Back it is, which a replay sends the same way (dispatchPredictiveBack, or the key to
+          // onBackPressed and androidx's dispatcher); the plain Back below is recorded as it is dispatched.
+          FlightRecorder.input(new SimWindow.Event(SimWindow.BACK, 0, 0, 0), android.os.SystemClock.uptimeMillis());
+          if (c != null) Crashes.app(c::onBackInvoked);
+          else androidxCall(d, "onBackPressed");
+        } else {
+          pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
+        }
         postInputFrames = Math.max(postInputFrames, 4);
         return "ok";
       }
@@ -1881,18 +1893,52 @@ public class Host {
     }
   }
 
-  /** A method of androidx's dispatcher by name (one argument at most); null when it is missing or fails. */
+  /**
+   * A method of androidx's dispatcher by name (one argument at most); null when it is missing. What the app's code
+   * throws from it is the app's crash (Crashes.app), as on a device.
+   */
   private static Object androidxCall(Object dispatcher, String name, Object... args) {
-    try {
-      for (java.lang.reflect.Method m : dispatcher.getClass().getMethods()) {
-        if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;
-        Object r = m.invoke(dispatcher, args);
+    for (java.lang.reflect.Method m : dispatcher.getClass().getMethods()) {
+      if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;
+      try {
+        Object r = Crashes.app(() -> {
+          try {
+            return m.invoke(dispatcher, args);
+          } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() instanceof Exception x ? x : new RuntimeException(e.getCause());
+          }
+        });
         return m.getReturnType() == void.class ? Boolean.TRUE : r;
+      } catch (Crashes.AppCrash c) {
+        throw c;
+      } catch (Exception e) {
+        System.err.println("[apksim] backgesture: " + name + ": " + e);
+        return null;
       }
-    } catch (ReflectiveOperationException | RuntimeException e) {
-      System.err.println("[apksim] backgesture: " + name + ": " + e);
     }
     return null;
+  }
+
+  /** Whether the activity's class (or one of the app's above Activity) overrides onBackPressed: it may not leave. */
+  private static boolean overridesBack(Activity act) {
+    try {
+      Class<?> c = act.getClass().getMethod("onBackPressed").getDeclaringClass();
+      return c != Activity.class && !c.getName().startsWith("androidx.") && !c.getName().startsWith("android.");
+    } catch (NoSuchMethodException e) {
+      return false;
+    }
+  }
+
+  /** Whether the top window that takes Back is the activity's own (a dialog over it takes Back first). */
+  private boolean isActivityWindowOnTop(Activity act) {
+    List<View> roots = rootViews();
+    for (int i = roots.size() - 1; i >= 0; i--) {
+      View r = roots.get(i);
+      if (r.getVisibility() != View.VISIBLE) continue;
+      if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && (lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) continue;
+      return r == act.getWindow().getDecorView();
+    }
+    return true;
   }
 
   /** androidx's BackEventCompat(touchX, touchY, progress, swipeEdge), from the app's class loader. */

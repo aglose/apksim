@@ -33,7 +33,7 @@ Navigation, for Back, Home and Recents as buttons instead):
 | Previous app | swipe right along the gesture bar; left goes back to the one you came from |
 | Back | swipe in from the left or right edge (an arrow follows; let go once it turns to the accent color), Esc, or Device > Back (Cmd-[) |
 | All apps | swipe up on the home screen (or scroll up on it), click the search pill, or Device > All Apps (Shift-Cmd-A); type to filter |
-| Close all apps (the drawer) | pull the list down from its top, scroll up past its top, or Back |
+| Close the drawer | pull the list down from its top, scroll up past its top, or Back |
 | Close an app | swipe its card up in recents; "Clear all", past the oldest card, closes every one |
 | Open an app from recents | click its card, or pull it down |
 | Screenshot | "Screenshot" under recents' cards: the middle card's app, as a PNG in `STATE/screenshots` |
@@ -91,6 +91,10 @@ The weather under the date is an icon and the temperature in the Mac's unit (°F
 `--weather LAT,LON` names; `--weather off` turns it off. Only those coordinates are sent, with apksim's name and
 repository as the User-Agent, as MET Norway asks; it is read at most every 30 minutes and cached in
 `STATE/cache/shell/weather.plist`, and without an answer (offline) there is no line.
+
+If Back was to leave the app (the app's answer) but the app handled it after all, its task not moved back within about a
+second, the window comes back. The app's answer counts an Activity whose class overrides onBackPressed (a
+confirm-to-exit) and a dialog over the activity as handling Back themselves, so neither is previewed as leaving.
 
 An app sent to the background gets what Android sends (onPause, onStop, `onTrimMemory(UI_HIDDEN)`: the instance's
 `home` command) and draws nothing until it comes back; switching to it is a `resume`, not a launch. Recents shows each

@@ -504,6 +504,8 @@ final class FlightRecorder {
     if (a[0].equals("sensor") && (a.length == 1 || a[1].equals("list"))) return;  // the status query
     if (a[0].equals("ambient") && a.length == 1) return;  // the status query
     if ((a[0].equals("jobs") || a[0].equals("notifications")) && a.length == 1) return;  // listings
+    // The system shell's: hearing of changes and reading them change nothing the app sees.
+    if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell"))) return;
     if (a[0].equals("skin") && a.length == 1) return;  // the status query
     // A click through the window: its DOWN and UP are recorded as input; repeating the command would tap twice.
     if (a[0].equals("window") && a.length > 1 && a[1].equals("click")) return;
