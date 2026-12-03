@@ -722,7 +722,8 @@ that no deep link names, data entered).
 
 **Failed requests** (issue 712, serve and beam): `network failures` is answered `r network: N failed: LAST | LAST`, the
 app's failed requests since launch (failed connects and lookups, replay misses and, while the tap reads, exchanges with
-no answer or a 5xx), with or without the network inspector. The last few name hosts (and URLs, while the tap reads), so
+no answer or a 5xx), with or without the network inspector. A host's address that failed is not one when its next address
+then connected (issue 740: IPv6 on a server without IPv6 routing). The last few name hosts (and URLs, while the tap reads), so
 they reach a tab even where the inspector is off. It is read only (`network failures clear` is refused: the count is the
 instance's) and does not count as input for `--idle`. On a device session it answers an error: there is no count there.
 Not done: a structured message, and a push when it changes.

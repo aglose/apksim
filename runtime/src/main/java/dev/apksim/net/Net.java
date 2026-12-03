@@ -807,25 +807,39 @@ public final class Net {
     }
     if (!(a instanceof InetSocketAddress isa) || bypass(isa)) {
       long t0 = System.nanoTime();
+      NetFailures.Attempt counted = a instanceof InetSocketAddress o ? NetFailures.attempt(hostOf(o), o.getPort(), o.getAddress()) : null;
       try {
         raw.connect(a, timeout);
+        if (counted != null) NetFailures.connected(counted);
       } catch (IOException e) {
         // Loopback is otherwise never read, but a connect that fails is a row: "nothing listens on 127.0.0.1:8971"
         // is the answer to an app that shows "can't reach the server" with no other trace (a dev server not running).
         // The inspector's row only: a recording still leaves loopback out.
         if (a instanceof InetSocketAddress o) {
-          NetFailures.note(hostOf(o) + ":" + o.getPort() + " connect failed: " + e);
+          NetFailures.failed(counted, hostOf(o) + ":" + o.getPort() + " connect failed: " + e);
           if (Inspector.on) Inspector.failure(hostOf(o), o.getPort(), "connect failed: " + e);
         }
         throw e;
+      } finally {
+        if (counted != null) NetFailures.failed(counted, null);  // whatever else ended it; done already otherwise
       }
       if (Tap.on && a instanceof InetSocketAddress o && openedLoopback(o)) Tap.connected(s, hostOf(o), o.getPort(), (System.nanoTime() - t0) / 1_000_000);
       return;
     }
-    Conditions c = conditions;
     String host = hostOf(isa);
+    NetFailures.Attempt counted = NetFailures.attempt(host, isa.getPort(), isa.getAddress());
+    try {
+      connectOut(s, raw, isa, host, timeout, counted);
+    } finally {
+      NetFailures.failed(counted, null);  // ended some other way; done already otherwise
+    }
+  }
+
+  /** {@link #connect} past loopback: directly, or through the engine; [counted] is what `network failures` hears of it. */
+  private static void connectOut(Socket s, Socket raw, InetSocketAddress isa, String host, int timeout, NetFailures.Attempt counted) throws IOException {
+    Conditions c = conditions;
     String where = host + (isa.isUnresolved() ? "" : "/" + isa.getAddress().getHostAddress()) + " (port " + isa.getPort() + ")";
-    if (c.offline()) throw failed(new ConnectException("failed to connect to " + where + ": connect failed: ENETUNREACH (Network is unreachable)"));
+    if (c.offline()) throw failed(counted, new ConnectException("failed to connect to " + where + ": connect failed: ENETUNREACH (Network is unreachable)"));
     Route route = route(host);
     if (route != Route.DIRECT && s instanceof SSLSocket) {
       // TLS from the start, named by the address it connects to: going through the engine would lose that name (SNI,
@@ -836,7 +850,7 @@ public final class Net {
             + " cannot be replayed";
         log(msg);
         unmatched.add(msg);
-        throw failed(new ConnectException(msg));
+        throw failed(counted, new ConnectException(msg));
       }
       route = Route.DIRECT;
     }
@@ -854,11 +868,12 @@ public final class Net {
       boolean chosen = route(host) == Route.DIRECT;  // not direct only for want of a way to the engine
       long t0 = System.nanoTime();
       try {
-        raw.connect(a, timeout);
+        raw.connect(isa, timeout);
+        NetFailures.connected(counted);
       } catch (IOException e) {
         Tap.connectFailed(host, isa.getPort(), e);
         // An unresolved address's failed lookup was counted as it was made (NetResolver): one request, one failure.
-        if (!(isa.isUnresolved() && e instanceof UnknownHostException)) NetFailures.note(host + ":" + isa.getPort() + " connect failed: " + e);
+        if (!(isa.isUnresolved() && e instanceof UnknownHostException)) NetFailures.failed(counted, host + ":" + isa.getPort() + " connect failed: " + e);
         throw e;
       }
       if (Tap.on) Tap.connected(s, host, isa.getPort(), (System.nanoTime() - t0) / 1_000_000);
@@ -868,19 +883,19 @@ public final class Net {
     }
     if (c.refuse()) {
       Conditions.sleep(Math.min(timeout > 0 ? timeout : 10_000, 10_000));
-      throw (SocketTimeoutException) failed(new SocketTimeoutException("failed to connect to " + where + " after " + (timeout > 0 ? timeout : 10_000) + "ms"));
+      throw (SocketTimeoutException) failed(counted, new SocketTimeoutException("failed to connect to " + where + " after " + (timeout > 0 ? timeout : 10_000) + "ms"));
     }
     // The TCP handshake's round trip counts against the caller's connect timeout, as a real one would.
     int rtt = c.rtt();
     if (timeout > 0 && rtt >= timeout) {
       Conditions.sleep(timeout);
-      throw (SocketTimeoutException) failed(new SocketTimeoutException("failed to connect to " + where + " after " + timeout + "ms"));
+      throw (SocketTimeoutException) failed(counted, new SocketTimeoutException("failed to connect to " + where + " after " + timeout + "ms"));
     }
     Conditions.sleep(rtt);
     int left = timeout > 0 ? timeout - rtt : 0;
     NetEngine engine = engine();
     if (s instanceof RelaySocket rs && inMemory) rs.connectEngine(engine, isa);
-    else raw.connect(engine.address(), left);
+    else raw.connect(engine.address(), left);  // the engine: a failure to reach it is none of the app's
     int before = s.getSoTimeout();
     try {
       OutputStream out = s.getOutputStream();
@@ -897,11 +912,12 @@ public final class Net {
       if (reply.startsWith("ERR ")) throw exception(reply.substring(4), false);
     } catch (IOException e) {
       s.close();
-      NetFailures.note(where + ": " + e);
+      NetFailures.failed(counted, where + ": " + e);
       throw e;
     } finally {
       if (!s.isClosed()) s.setSoTimeout(before);
     }
+    NetFailures.connected(counted);
     redirected.put(s, route);
     if (s instanceof RelaySocket rs && !inMemory) redirected.put(rs.real(), route);  // TLS is layered on the real one
     // Carried untouched: what the app says on it (or on the TLS it layers on it) is read by the tap, as on a direct one.
@@ -911,6 +927,11 @@ public final class Net {
   /** [e], counted as a failed request (NetFailures) on its way to being thrown. */
   private static IOException failed(IOException e) {
     NetFailures.note(e.getMessage());
+    return e;
+  }
+
+  private static IOException failed(NetFailures.Attempt counted, IOException e) {
+    NetFailures.failed(counted, e.getMessage());
     return e;
   }
 
