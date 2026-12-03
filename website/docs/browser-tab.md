@@ -10,7 +10,9 @@ screen; clicks, drags, the wheel and the keyboard go back as touches and keys. [
 full guide.
 
 - **The stream:** JPEG frames, or H.264 where the browser decodes it, sent only when the screen changes. A tab that
-    decodes slower than the app draws gets fewer frames, not freezes.
+    decodes slower than the app draws gets fewer frames, not freezes. The frames carry the system bars, as the Mac
+    window draws them: the clock, Wi-Fi and battery, and the gesture handle, or with `--nav-bar buttons` Back, Home
+    and Recents, which act when pressed.
 - **Controls:** Back, Home, rotation, dark mode, device type, text size, locale and deep links are buttons. "Copy
     link" gives a URL that opens the same app in the same settings.
 - **Speed:** on a Mac a session's first frame comes in 0.2-0.4 s, a tap shows in ~30 ms on the same machine, and
@@ -63,7 +65,9 @@ The report button and the inspector are off by default, and forwarding reaches o
 - **Network inspector (`--inspect-network`):** a panel lists the app's requests as they happen, and can rewrite a
     response or merge a JSON patch into a real one. `--inspect-network optional` (and
     `apksim beam config inspect-network optional`) gives it only to a session that asks. A tab may also send
-    `network failures` for the app's failed requests so far, with or without the inspector. On `apksim beam` a session
+    `network failures` for the app's failed requests so far, with or without the inspector (a request that failed on
+    one of a host's addresses and connected on the next, such as IPv6 on a machine without an IPv6 route, is not
+    counted). On `apksim beam` a session
     on a real phone gets the inspector through the phone's proxy setting, where the Mac's owner allows it
     (`apksim beam config devices-inspect on`; docs/beam.md "The inspector on a device").
 - **Forwarding:** a page can forward chosen requests to another server. On `apksim beam` the Mac's owner lists the
