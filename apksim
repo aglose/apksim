@@ -668,6 +668,9 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then
       unset APKSIM_BEAM_LOOPBACK
     fi
   fi
+  # Issue 743: the environment variables its owner set (`apksim beam config env`): the agent passes their tag, digits
+  # only, which goes into the standby's name, as a standby keeps the environment it booted with.
+  if [[ "${APKSIM_BEAM_ENV_TAG:-}" =~ ^[0-9]{1,10}$ ]]; then FLAGS="$FLAGS~$APKSIM_BEAM_ENV_TAG"; else unset APKSIM_BEAM_ENV_TAG; fi
   EXTRA+=("-Dapksim.beamSandbox=true")
 fi
 # A standby takes only properties read after it takes the launch: the options above and a few switches. JVM options,

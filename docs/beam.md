@@ -204,6 +204,20 @@ keeping a session to use later is the visitor's choice.
 - **Settings**: `apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS] [inspect-network on|optional|off] [allow-adb on|off] [forward-allow URL_PREFIX|none] [forward-disallow URL_PREFIX] [allow-loopback PORTS|off] [devices on|off] [devices-inspect on|off]`, kept in
   `STATE/beam/config.json` and read at the agent's start (launchd starts it with no options, so command-line flags
   are not the place; `rec` is the flight recorder channels a session starts with, `input` by default, so a bug can be saved with `rec save` and replayed (docs/flight-recorder.md); a session's `i` message tells the page `"rec": true` and `"recChannels"` (what the instance records, the owner's choice or the app's own `--rec`), `"rec": false` when it records nothing. `inspect-network` is off by default: with `on` every session runs the network inspector unless its start declines it (`"inspect": false`, issue 389: no network engine then, for an app the inspector gets in the way of; `/beam/hello` says `"inspectOptOut": true` on an agent that honours it, and `i` says what the session got), with `optional` only a start that asks (`/beam/start`'s `"inspect": true`, issue 371; 409 when the setting is `off`, 400 when not a boolean; `/beam/hello` says `"inspect": "off|optional|on"`) and `i` says `"inspect": true`, so the page shows the app's HTTP(S) traffic as it does on a serve with `--inspect-network` (`n` messages, `inspect` commands). Only a site the owner trusted can start a session, so only it can read either. `allow-loopback PORTS|off` (issue 428, "The beam sandbox": named loopback ports the app may reach); `allow-adb on` (off by default, issue 397; a CLI setting only, not a flag of `apksim beam`) lets every trusted site's start ask for an adb device on loopback with the whole adb shell in its session: "adb commands in a session" below); the same as flags on `apksim beam` for a run in the foreground.
+- **Environment variables (issue 743)**: `apksim beam config env NAME=VALUE` gives every beamed app a variable,
+  `env NAME=` or `unset-env NAME` removes one, `env none` all (kept in `STATE/beam/env.json`, read at each session's
+  start: no restart). For SDKs that read a switch from the environment, such as Flipper's Android client, which stays
+  off with `BUDDY_SONAR_DISABLED=true` instead of retrying `ws://localhost:9089` every few seconds (a refused connect
+  each time, most of the failed requests in the network inspector when no Flipper desktop app runs). A `serve` host
+  sets such a variable in serve's own environment; the agent is started by launchd, so this is its equivalent. Only
+  the Mac's owner sets them, never a page, and not by default (someone running Flipper desktop may want it to
+  connect). Names that change how apksim, the JVM, the dynamic loader or the sandbox start are refused: `APKSIM_*`,
+  `DYLD_*`, `LD_*`, `JAVA*`, `JDK_*`, `_JAVA*`, `Malloc*`, `LC_*`, PATH, HOME, TMPDIR, LANG, TZ and the like; at
+  most 32, values of printable characters up to 1024. A standby keeps the environment it booted with, so the agent
+  passes the variables' tag (`APKSIM_BEAM_ENV_TAG`, digits) and the launcher puts it in the standby's name
+  (`~TAG`, as allowed loopback ports are `+PORT`): a launch is handed only to a standby booted with the same
+  variables. `apksim beam config` and `status` list them. `apksim beam run` (the owner's own terminal) does not
+  apply them: the shell's environment reaches that app already. Checked by `scripts/beam-check.py --only env`.
 - **When it is swept**: at the agent's start, hourly while it runs, and as each session ends (so `keep-days 0`
   deletes at once). An agent that is not running deletes nothing: the LaunchAgent (phase 1) also runs `apksim beam
   sweep` once a day (`StartInterval`).

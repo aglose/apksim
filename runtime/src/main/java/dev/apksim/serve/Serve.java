@@ -45,7 +45,8 @@ public final class Serve {
              apksim beam saved | run ID [OPTIONS] | to-device ID [OPTIONS] | forget ID | sweep | status | device-proxy
              apksim beam install [--port N] [--max N] [--agent-idle SECONDS] [--trust ORIGIN]... | uninstall   (launchd starts it when a page asks)
              apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS]
-                               [allow-download URL] [disallow-download URL] [allow-host ADDR[:PORT]] [disallow-host ADDR[:PORT]]""";
+                               [allow-download URL] [disallow-download URL] [allow-host ADDR[:PORT]] [disallow-host ADDR[:PORT]]
+                               [env NAME=VALUE|NAME=|none] [unset-env NAME]""";
   private static final SecureRandom RANDOM = new SecureRandom();
 
   final Path root;
@@ -813,6 +814,9 @@ public final class Serve {
     if (!beam || store == null) return "";
     StringBuilder sb = new StringBuilder();
     for (int p : store.loopbackNow(port)) sb.append('+').append(p);
+    // Issue 743: and the variables its owner set (`apksim beam config env`), which a standby's JVM fixes at its start.
+    String tag = BeamEnv.tag(BeamEnv.read(state));
+    if (!tag.isEmpty()) sb.append('~').append(tag);
     return sb.toString();
   }
 
@@ -837,6 +841,14 @@ public final class Serve {
       // Nothing from the agent's own environment that would skip or weaken the sandbox (the launcher refuses then,
       // but the instance should never get them): it runs outside any sandbox, so none of these describe it.
       for (String k : List.of("APKSIM_SANDBOXED", "APKSIM_NOCACHE", "APKSIM_SANDBOX_TEST")) pb.environment().remove(k);
+      // Issue 743: the variables its owner set for every beamed app (`apksim beam config env`), read now like the ports,
+      // and their tag, which the launcher puts in the standby's name (a standby keeps the environment it booted with).
+      pb.environment().remove("APKSIM_BEAM_ENV_TAG");
+      if (store != null) {
+        Map<String, String> env = BeamEnv.read(state);
+        pb.environment().putAll(env);
+        if (!env.isEmpty()) pb.environment().put("APKSIM_BEAM_ENV_TAG", BeamEnv.tag(env));
+      }
     } else {
       pb.environment().remove("APKSIM_BEAM_SANDBOX");
       // The skin folders this server searches (--skins too), for an instance started with --skin (issue 246).
