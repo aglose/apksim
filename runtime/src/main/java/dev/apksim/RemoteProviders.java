@@ -132,6 +132,18 @@ final class RemoteProviders {
       return true;
     }
 
+    /**
+     * Robolectric gives instrumented framework classes this accessor as a synthetic method, which javac does not see:
+     * a subclass compiled here must declare it (as PickedFiles' provider does).
+     */
+    public Object $$robo$getData() {
+      try {
+        return ContentProvider.class.getDeclaredField("__robo_data__").get(this);
+      } catch (ReflectiveOperationException e) {
+        return null;
+      }
+    }
+
     /** The provider's binder, asked for on first use and again after its app ended; null if the app does not answer. */
     private IBinder binder(Uri uri) {
       boolean granted = granted(received, null, uri, 0);
