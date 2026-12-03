@@ -127,15 +127,6 @@ final class RemoteProviders {
       this.visible = visible;
     }
 
-    /** Robolectric's synthetic accessor, which javac does not see (as in PickedFiles). */
-    public Object $$robo$getData() {
-      try {
-        return ContentProvider.class.getDeclaredField("__robo_data__").get(this);
-      } catch (ReflectiveOperationException e) {
-        return null;
-      }
-    }
-
     @Override
     public boolean onCreate() {
       return true;
