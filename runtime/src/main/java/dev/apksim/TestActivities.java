@@ -738,7 +738,7 @@ public final class TestActivities {
       RemoteBroadcasts.sent(self, intent, receiverPermission);
     }
 
-    @Implementation(minSdk = android.os.Build.VERSION_CODES.TIRAMISU)
+    @Implementation(minSdk = 33)
     @Override
     protected void sendBroadcast(Intent intent, String receiverPermission, Bundle options) {
       super.sendBroadcast(intent, receiverPermission, options);

@@ -680,12 +680,12 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
 - (void)updateBars {
   ShellApp *f = self.front;
   BOOL app = self.mode == ModeApp && f;
-  BOOL dark = app && (f.darkStatus || (f.sampled && f.lightUnderStatus));
+  BOOL dark = app && (f.sampled ? f.lightUnderStatus : f.darkStatus);
   BOOL darkNav = app && (f.sampled ? f.lightUnderNav : f.darkNav);
   NSColor *c = dark ? [NSColor colorWithWhite:0.1 alpha:1] : NSColor.whiteColor;
-  NSDateFormatter *f = [NSDateFormatter new];
-  f.dateFormat = @"H:mm";
-  self.clockLayer.string = [f stringFromDate:[NSDate date]];
+  NSDateFormatter *df = [NSDateFormatter new];
+  df.dateFormat = @"H:mm";
+  self.clockLayer.string = [df stringFromDate:[NSDate date]];
   self.clockLayer.foregroundColor = c.CGColor;
   CGFloat W = self.W;
   CGImageRef wifi = symbolImage(@"wifi", 11, c), battery = symbolImage(@"battery.100percent", 12, c);
