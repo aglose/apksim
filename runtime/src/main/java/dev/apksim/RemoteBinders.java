@@ -53,6 +53,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * closed before anything is read from it. Frames are capped (binder's own limit is 1 MB a transaction), and a
  * Serializable value is read with a filter that admits only JDK value classes.
  *
+ * <p>Each side of a connection says who it is first (its uid, pid and package), so a call served here runs with the
+ * caller's identity, as a device's binder driver gives it: {@code Binder.getCallingUid()} and {@code getCallingPid()}
+ * on the binder thread answer the other app's, and this app's PackageManager names the package behind that uid
+ * ({@code getPackagesForUid}, {@code getNameForUid}). An app's uid is Robolectric's, a random one from 10000 to 19999
+ * fixed when its process starts, as an app's is on a device (two apps with the same one would see each other as
+ * themselves; one in ten thousand for two apps).
+ *
  * <p>Robolectric's Parcel is a list of typed Java values, not bytes, and Parcel.marshall refuses binders; this walks
  * that list (ShadowParcel's ByteBuffer, by reflection: robolectric-overrides.md) and writes each value with a tag.
  * A ParcelFileDescriptor is an item {@link RemoteFds} marked with its file, which the other app opens again; a bare
@@ -114,10 +121,14 @@ final class RemoteBinders {
   private static void admit(Socket c) {
     try {
       c.setSoTimeout(5000);
-      long key = new DataInputStream(c.getInputStream()).readLong();
+      DataInputStream in = new DataInputStream(c.getInputStream());
+      long key = in.readLong();
       if (!java.security.MessageDigest.isEqual(longBytes(key), longBytes(KEY))) throw new IOException("wrong key");
+      Caller who = Caller.read(in);
       c.setSoTimeout(0);
-      new Conn(c, -1, 0).start();
+      Conn conn = new Conn(c, -1, 0);
+      conn.peer = who;
+      conn.start();
     } catch (IOException e) {
       try {
         c.close();
@@ -192,6 +203,8 @@ final class RemoteBinders {
       return t;
     });
     volatile boolean closed;
+    /** Who is at the other end: their calls run with this identity. */
+    volatile Caller peer;
 
     /** KEY: the endpoint's key, sent first on a connection made here (0 for one accepted here, already admitted). */
     Conn(Socket s, int port, long key) throws IOException {
@@ -200,10 +213,11 @@ final class RemoteBinders {
       s.setTcpNoDelay(true);
       os = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
       is = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
-      if (port >= 0) {
-        os.writeLong(key);
-        os.flush();
-      }
+      // A connection made here opens with the key and who this is; one accepted here answers with who this is (the
+      // other side reads it before anything else, in read).
+      if (port >= 0) os.writeLong(key);
+      Caller.SELF.write(os);
+      os.flush();
     }
 
     void start() {
@@ -227,6 +241,7 @@ final class RemoteBinders {
 
     private void read() {
       try {
+        if (peer == null) peer = Caller.read(is);
         while (true) {
           int type = is.readByte();
           int tx = is.readInt(), a = is.readInt(), b = is.readInt(), c = is.readInt();
@@ -260,7 +275,15 @@ final class RemoteBinders {
         Parcel data = Parcel.obtain(), reply = oneWay ? null : Parcel.obtain();
         try {
           decode(payload, data);
-          status = b.transact(code, data, reply, flags) ? OK : FAILED;
+          // The caller's identity for the call, as the binder driver sets it (Binder.getCallingUid/Pid).
+          Caller who = peer;
+          org.robolectric.shadows.ShadowBinder.CallingIdentity before = who == null ? null
+              : org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(who.identity());
+          try {
+            status = b.transact(code, data, reply, flags) ? OK : FAILED;
+          } finally {
+            if (who != null) org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(before);
+          }
           if (reply != null) answer = encode(reply);
         } catch (Throwable e) {
           // ShadowBinder already writes an app's exception into the reply, as a device does. What escapes is a
@@ -339,6 +362,60 @@ final class RemoteBinders {
       proxies.values().removeAll(dead);
     }
     for (Proxy p : dead) p.die();
+  }
+
+  // ---------------------------------------------------------------- who is calling
+
+  /** One side of a connection: its uid, pid and package. */
+  record Caller(int uid, int pid, String pkg) {
+    static final Caller SELF = new Caller(android.os.Process.myUid(), android.os.Process.myPid(), ownPackage());
+
+    private static String ownPackage() {
+      try {
+        return org.robolectric.RuntimeEnvironment.getApplication().getPackageName();
+      } catch (RuntimeException e) {
+        String p = System.getProperty("apksim.package");
+        return p == null ? "" : p;
+      }
+    }
+
+    void write(DataOutputStream o) throws IOException {
+      o.writeInt(uid);
+      o.writeInt(pid);
+      o.writeUTF(pkg);
+    }
+
+    static Caller read(DataInputStream in) throws IOException {
+      Caller c = new Caller(in.readInt(), in.readInt(), in.readUTF());
+      known(c);
+      return c;
+    }
+
+    org.robolectric.shadows.ShadowBinder.CallingIdentity identity() {
+      return org.robolectric.shadows.ShadowBinder.CallingIdentity.newBuilder().setUid(uid).setPid(pid)
+          .setUserHandle(android.os.UserHandle.getUserHandleForUid(uid)).build();
+    }
+  }
+
+  /** Callers met so far, by uid: whose package a calling uid is (RemoteProviders' grants, PackageManager). */
+  private static final Map<Integer, Caller> callers = new ConcurrentHashMap<>();
+
+  /** The package of a uid that has called or been called here, or null. */
+  static String packageOf(int uid) {
+    Caller c = callers.get(uid);
+    return c == null ? null : c.pkg();
+  }
+
+  /** Records another app's uid, and tells this app's PackageManager whose it is (getPackagesForUid, getNameForUid). */
+  private static void known(Caller c) {
+    if (c.pkg().isEmpty() || c.uid() == android.os.Process.myUid() || callers.putIfAbsent(c.uid(), c) != null) return;
+    try {
+      var pm = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication().getPackageManager());
+      pm.setPackagesForUid(c.uid(), c.pkg());
+      pm.setNameForUid(c.uid(), c.pkg());
+    } catch (RuntimeException e) {
+      // No PackageManager to tell (a check without an app): the uid is still known here.
+    }
   }
 
   // ---------------------------------------------------------------- a proxy

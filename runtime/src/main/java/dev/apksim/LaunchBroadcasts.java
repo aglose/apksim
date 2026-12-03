@@ -56,7 +56,8 @@ public final class LaunchBroadcasts {
       try {
         Intent in = intent(spec, app.getPackageName());
         String[] result = {null};
-        app.sendOrderedBroadcast(in, null, new android.content.BroadcastReceiver() {
+        // The launch's own broadcasts are for this app, not the others under `apksim os` (RemoteBroadcasts).
+        RemoteBroadcasts.locally(() -> app.sendOrderedBroadcast(in, null, new android.content.BroadcastReceiver() {
           @Override
           public void onReceive(android.content.Context c, Intent i) {
             result[0] = "result=" + getResultCode();
@@ -70,7 +71,7 @@ public final class LaunchBroadcasts {
               throw new IllegalStateException(e);
             }
           }
-        }, null, 0, null, null);
+        }, null, 0, null, null));
         org.robolectric.shadows.ShadowLooper.idleMainLooper();
         System.err.println("[apksim] broadcast " + spec.action() + ": " + (result[0] != null ? result[0] : "result=0"));
       } catch (Throwable t) {

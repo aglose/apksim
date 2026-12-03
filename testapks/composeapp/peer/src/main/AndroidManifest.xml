@@ -26,5 +26,15 @@
         </service>
         <!-- Not exported: another app's bind is refused. -->
         <service android:name=".PrivateService" android:exported="false" />
+        <!-- Reached through another app's ContentResolver (phase 4): notes, a file, and who called. -->
+        <provider android:name=".PeerProvider" android:authorities="dev.apksim.peer.notes" android:exported="true" />
+        <!-- Not exported and no grants: another app's query is refused. -->
+        <provider android:name=".SecretProvider" android:authorities="dev.apksim.peer.secret" android:exported="false" />
+        <!-- An explicit broadcast from another app (dev.apksim.peer.PING), answered with dev.apksim.peer.PONG. -->
+        <receiver android:name=".PingReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="dev.apksim.peer.PING" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

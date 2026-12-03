@@ -2,8 +2,8 @@
 
 Running several APKs together, as Android does: each app in a process of its own, a small system process
 that owns the screen, the home screen, recents and input, and a broker for the calls between apps (intents, results,
-bound services, broadcasts, providers). Phases 1 to 3 are done (`apksim os`, below, and activities across apps); bound services, broadcasts and providers
-across apps are still to come. It keeps what makes apksim fast: a one-APK launch does not change, and each
+bound services, broadcasts, providers). Phases 1 to 4 are done (`apksim os`, below, activities, bound services, broadcasts and content providers across
+apps); windows (split screen, picture-in-picture, the notification shade) are still to come. It keeps what makes apksim fast: a one-APK launch does not change, and each
 app's process is a pre-booted JVM (a standby), so opening an app costs a warm launch, not a cold one.
 
 Why processes and not several apps in one JVM: apksim loads the Android framework once, from the app class loader, so
@@ -35,8 +35,12 @@ An app sent to the background gets what Android sends (onPause, onStop, `onTrimM
 `home` command) and draws nothing until it comes back; switching to it is a `resume`, not a launch. Recents shows each
 app's last frame. The same APK given twice runs twice, each instance on its own data slot.
 
-The shell draws the status bar, the gesture handle (dark over an app that asks for light bars), home, the drawer and
-recents itself; the apps run headless and their screens reach the window as shared IOSurfaces (docs/shared-surfaces.md),
+The shell draws the status bar, the gesture handle, home, the drawer and recents itself. The handle is dark over a
+light screen and light over a dark one, read from what the app's last frame shows under it, as a Pixel samples the
+region behind its handle; the status icons are dark when the app asks for light bars (APPEARANCE_LIGHT_STATUS_BARS,
+windowLightStatusBar) and also when it asks for none over a light screen, which a device would show white on white
+(apps targeting 35 and later are drawn behind the bars). The frame is read four times a second at most, 128 pixels a
+bar, from the surface the shell holds. The dock is centred, with each app's label under its icon; the apps run headless and their screens reach the window as shared IOSurfaces (docs/shared-surfaces.md),
 shown as plain layers: no copy and no GPU work in the shell. Each app's icon and label are read from its running
 instance (`appicon`) and cached in `STATE/cache/shell` by the APK's path (read again when the APK is newer), so an
 app never opened yet shows its initial until then. An app that hides its system bars still has the shell's drawn over
@@ -109,12 +113,69 @@ into a file) with the file's path, mode and offset, and the other app opens the 
 every app's sandbox may read the other apps' files, and Robolectric's pipes are files. Unlike a device, the two
 descriptors' offsets move apart after the hand-over, and a file deleted while open cannot cross (the call fails).
 
+Each side of a binder connection says who it is when it connects (its uid, pid and package), so a call runs in the
+receiving app with the caller's identity: `Binder.getCallingUid()` and `getCallingPid()` on the binder thread answer
+the other app's, and that app's PackageManager names the package behind the uid (`getNameForUid`,
+`getPackagesForUid`). An app's uid is Robolectric's random one from 10000 to 19999, fixed for its process. The bind's
+flags reach the service's app (they travel in the intent and are taken out before onBind sees it), so a bind without
+BIND_AUTO_CREATE waits there for the service to be created, as on a device; the service's app is still started for it.
+
 Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
 number, so the other app reads a number that means nothing in its process) and a ParcelFileDescriptor made from one
-(`fromFd`, `adoptFd`), which crosses as that number, `Binder.getCallingUid()`
-and `getCallingPid()` for the other app, bind flags other than BIND_AUTO_CREATE (the service's app always binds with
-it), broadcasts and content providers across apps, and a service's binders released when no other app holds them (an
+(`fromFd`, `adoptFd`), which crosses as that number, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).
+
+### Broadcasts across apps
+
+A broadcast an app sends (sendBroadcast, sendOrderedBroadcast, sendBroadcastAsUser) reaches the other apps too: an
+explicit one (setPackage, setComponent) the app it names, which is started in the background if it is not running, and
+an implicit one every other app that runs, as only running processes' receivers get implicit broadcasts on a device.
+The receiving app picks its receivers as the device's broadcast queue does: one registered with RECEIVER_EXPORTED (or
+with neither flag, below target 34), and an exported manifest receiver only for an explicit broadcast from target 26
+on. The sender's receiverPermission must be held by the receiving app, and a receiver's broadcastPermission by the
+sender, as its manifest asks for it. `getSentFromPackage()` and `getSentFromUid()` name the sender. Actions under
+`android.` stay in the app that sends them: they are the system's, and each instance sends its own (time, battery,
+connectivity); a launch's `--broadcast` and `am broadcast` in an instance's adb shell stay in that instance too. An
+ordered broadcast reaches the other apps as a plain one, its result made by the sender's own receivers only. Not done:
+package visibility for an explicit broadcast (one for an app the sender cannot see is delivered, where a device drops
+it), and sticky broadcasts, sendBroadcastWithMultiplePermissions and sendOrderedBroadcast with options, which stay in
+the sending app.
+
+How it works: `[apksim] system: broadcast INTENT APK` (APK "-": every other running app) to the shell, then `system
+broadcast INTENT` to each app it is for (`dev.apksim.RemoteBroadcasts`); the sender's package, uid and permission
+travel as extras that the receiving side takes out.
+
+### Content providers across apps
+
+An app's ContentResolver reaches another app's provider by its authority: query (a Cursor of any column types, as a
+MatrixCursor holding every row), insert, bulkInsert, update, delete, getType, call, applyBatch, and the file opens
+(openInputStream, openOutputStream, openFileDescriptor, openAssetFileDescriptor; the file crosses as a
+ParcelFileDescriptor does, above). The provider's app is started in the background on first use, and the caller's
+thread waits for it, as acquireProvider waits on a device: the main thread too. The provider's methods run on binder
+threads with the caller's identity, so `getCallingPackage()` and `Binder.getCallingUid()` name the other app. Each call
+is checked as ContentProvider's Transport checks it: an exported provider admits a caller that holds its read or write
+permission (as the caller's manifest asks for it), and any provider with grantUriPermissions admits one that holds a
+grant for the URI; anything else is a SecurityException in the caller. A provider that is neither exported nor
+grantUriPermissions is refused outright (SecurityException), and a provider of an app the caller cannot see (package
+visibility) is unknown to it (a query answers null) unless it was granted one of its URIs.
+
+URI grants: an intent with FLAG_GRANT_READ_URI_PERMISSION or FLAG_GRANT_WRITE_URI_PERMISSION leaving an app (an
+activity, an explicit broadcast) grants the app it goes to the intent's data and ClipData URIs that belong to the
+sender's own providers (EXTRA_STREAM is moved into the ClipData first, with a read grant for ACTION_SEND, as
+startActivity does), and FLAG_GRANT_PREFIX_URI_PERMISSION the URIs under them. `Context.grantUriPermission` and
+`revokeUriPermission` do the same by hand. Only a provider with grantUriPermissions can be granted: a grant of
+another's URI throws SecurityException (`grantUriPermission`) or is not made (an intent's flags), as on a device. So a FileProvider share works: the receiving app opens the URI and reads
+the file.
+
+How it works: a provider's binder is asked for as a bind of a made-up component (`[apksim] system: provider ID
+INTENT APK`, then `system bind TOKEN INTENT` to the provider's app, which answers `bound` with a binder for that
+provider), and the calls go straight between the apps over the binder connection (`dev.apksim.RemoteProviders`). The
+shell answers `provider` on a connection of its own: the waiting thread may be the main thread, and a command on the
+connection that carries input would wait for it first. Not done: ContentObservers across apps (notifyChange reaches only
+the provider app's own observers), grants handed on by an app that holds one (only the provider's own app grants),
+persistable grants kept across a restart, a provider's `<grant-uri-permission>` paths (any URI of a provider with
+grantUriPermissions can be granted), signature permissions (an app holds what its manifest asks for), and a Cursor
+read a window at a time (the whole result crosses at once).
 
 ## Phases
 
@@ -133,10 +194,11 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    come back (`ActivityResults`). Check: the peer fixture answers `startActivityForResult` from the test app
    (`scripts/crossapp-check.py` in CI, `scripts/multiapp-check.sh` with the shell on a Mac). `adb install` into the
    system's registry is not done: each instance still takes only instrumentation APKs (`Packages`).
-4. **Binder transport (in progress).** Cross-app `bindService` through generic binder proxies over loopback sockets
+4. **Binder transport (done).** Cross-app `bindService` through generic binder proxies over loopback sockets
    between the processes, binder threads, `linkToDeath` (done: "Services across apps" above; `scripts/crossapp-check.py`
    binds the peer fixture's AIDL service, calls it with a callback and a one-way call, times 10,000 calls and ends the
-   peer). Still to come: file descriptors, broadcasts, content providers and URI grants.
+   peer), file descriptors, the caller's identity, broadcasts, content providers and URI grants (the same check: the
+   test app uses the peer's provider and pings its receiver with a URI of its own it grants).
 5. **Windows and the rest.** Split screen, picture-in-picture, overlays, the notification shade, low-memory kills, and
    a bridge for stand-in packages that are not APKs.
 

@@ -107,6 +107,10 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 @property(strong) CALayer *splash;     // the icon on a plain screen until the first frame
 @property BOOL background;             // sent `home`: frames are not shown, the last one stays for recents
 @property BOOL darkStatus, darkNav;
+// What the app's last frame shows under each bar (bandLuma): YES when it is light, so the bar's icons must be dark.
+// sampled says whether any of its frames was read yet (until then its bars follow what it asks for).
+@property BOOL lightUnderStatus, lightUnderNav, sampled;
+@property double sampledAt;
 @property int64_t lastUsed;
 @property int ctlFd;                   // a control connection kept open for input
 @property IOSurfaceRef last;           // the surface on screen (retained), also the recents card's
@@ -183,6 +187,30 @@ static NSColor *colorFor(NSString *s) {
   // A stable color per app for an icon that has not been read yet: its first letter on a circle of this color.
   NSUInteger h = s.hash;
   return [NSColor colorWithCalibratedHue:(h % 360) / 360.0 saturation:0.45 brightness:0.75 alpha:1];
+}
+
+// The mean luma (0 dark, 1 light) of a band of a frame, from a sparse grid of its pixels, or -1 when it cannot be read.
+// The band is in fractions of the frame: x0 to x1 across, y0 to y1 down (an instance's surfaces are BGRA, row 0 at the
+// top). 128 pixels: a few microseconds, read only from a frame the shell holds (`last`), which the instance is not
+// drawing into.
+static double bandLuma(IOSurfaceRef s, double x0, double x1, double y0, double y1) {
+  if (!s || IOSurfaceLock(s, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) return -1;
+  size_t w = IOSurfaceGetWidth(s), h = IOSurfaceGetHeight(s), row = IOSurfaceGetBytesPerRow(s);
+  const uint8_t *p = IOSurfaceGetBaseAddress(s);
+  double sum = 0;
+  int n = 0;
+  for (int j = 0; j < 4; j++) {
+    size_t y = (size_t)((y0 + (y1 - y0) * (j + 0.5) / 4) * h);
+    for (int i = 0; i < 32; i++) {
+      size_t x = (size_t)((x0 + (x1 - x0) * (i + 0.5) / 32) * w);
+      if (x >= w || y >= h) continue;
+      const uint8_t *px = p + y * row + x * 4;
+      sum += 0.0722 * px[0] + 0.7152 * px[1] + 0.2126 * px[2];
+      n++;
+    }
+  }
+  IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL);
+  return n ? sum / n / 255 : -1;
 }
 
 static CGImageRef symbolImage(NSString *name, CGFloat pt, NSColor *color) {
@@ -441,6 +469,7 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   BOOL first = a.last == NULL;
   if (a.last) CFRelease(a.last);
   a.last = (IOSurfaceRef)CFRetain(s);
+  if (self.front == a && self.mode == ModeApp) [self sampleBars:a force:NO];
   if (first && a.background && self.mode == ModeRecents) [self layoutRecents:NO];  // its card had only its icon
 }
 
@@ -518,7 +547,10 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   NSDate *icon = [fm attributesOfItemAtPath:[self iconPath:a] error:nil].fileModificationDate;
   NSDate *apk = [fm attributesOfItemAtPath:a.apk error:nil].fileModificationDate;
   NSString *label = [cacheDir stringByAppendingPathComponent:[a.cacheKey stringByAppendingString:@".label"]];
-  return !icon || !apk || [icon compare:apk] == NSOrderedAscending || ![fm fileExistsAtPath:label];
+  // A newer apksim may draw icons differently (until it read the app's own resources, every app got the default one).
+  NSDate *jar = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:@"work/apksim.jar"] error:nil].fileModificationDate;
+  return !icon || !apk || [icon compare:apk] == NSOrderedAscending || (jar && [icon compare:jar] == NSOrderedAscending)
+      || ![fm fileExistsAtPath:label];
 }
 
 // The app's own launcher icon and label, which only a running instance can draw (adaptive icons, resources), kept for
@@ -625,13 +657,38 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   [CATransaction commit];
 }
 
+// What the front app shows under its bars, four times a second at most: a light screen gets dark status icons and a
+// dark gesture handle. The handle follows what is under it, as a Pixel's does (SystemUI samples the region behind
+// it). The status icons follow the app's light-bars request (APPEARANCE_LIGHT_STATUS_BARS, windowLightStatusBar) and
+// turn dark over a light screen that asked for none, which a device would show white on white: apps that target 35
+// and later are drawn behind the bars, and a light screen that sets no appearance lost its status bar here (the test
+// app's crossapp screen).
+- (void)sampleBars:(ShellApp *)a force:(BOOL)force {
+  double now = CACurrentMediaTime();
+  if (!a.last || (!force && a.sampled && now - a.sampledAt < 0.25)) return;
+  a.sampledAt = now;
+  double bar = barPt / self.H;
+  double top = bandLuma(a.last, 0.04, 0.96, 0, bar), bottom = bandLuma(a.last, 0.3, 0.7, 1 - bar, 1);
+  if (top < 0 || bottom < 0) return;
+  // Hysteresis, so a screen near the middle does not flicker its icons as it scrolls.
+  BOOL st = a.sampled && a.lightUnderStatus ? top > 0.45 : top > 0.6;
+  BOOL nv = a.sampled && a.lightUnderNav ? bottom > 0.45 : bottom > 0.6;
+  BOOL changed = !a.sampled || st != a.lightUnderStatus || nv != a.lightUnderNav;
+  a.lightUnderStatus = st;
+  a.lightUnderNav = nv;
+  a.sampled = YES;
+  if (changed) [self updateBars];
+}
+
 - (void)updateBars {
-  BOOL dark = self.mode == ModeApp && self.front.darkStatus;
-  BOOL darkNav = self.mode == ModeApp && self.front.darkNav;
+  ShellApp *f = self.front;
+  BOOL app = self.mode == ModeApp && f;
+  BOOL dark = app && (f.sampled ? f.lightUnderStatus : f.darkStatus);
+  BOOL darkNav = app && (f.sampled ? f.lightUnderNav : f.darkNav);
   NSColor *c = dark ? [NSColor colorWithWhite:0.1 alpha:1] : NSColor.whiteColor;
-  NSDateFormatter *f = [NSDateFormatter new];
-  f.dateFormat = @"H:mm";
-  self.clockLayer.string = [f stringFromDate:[NSDate date]];
+  NSDateFormatter *df = [NSDateFormatter new];
+  df.dateFormat = @"H:mm";
+  self.clockLayer.string = [df stringFromDate:[NSDate date]];
   self.clockLayer.foregroundColor = c.CGColor;
   CGFloat W = self.W;
   CGImageRef wifi = symbolImage(@"wifi", 11, c), battery = symbolImage(@"battery.100percent", 12, c);
@@ -671,15 +728,18 @@ static CATextLayer *textLayer(NSString *s, CGFloat size, NSColor *color, CGFloat
   NSArray<ShellApp *> *dock = [self.apps subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)4, self.apps.count))];
   NSArray<ShellApp *> *grid = self.apps.count > 4 ? [self.apps subarrayWithRange:NSMakeRange(4, self.apps.count - 4)] : @[];
   CGFloat icon = 56, cell = (W - 16) / 4;
-  CGFloat pillH = 48, pillY = barPt + 14, dockY = pillY + pillH + 22;  // dock icons' bottom edge
+  // The dock icons' bottom edge, with room for their labels under them.
+  CGFloat pillH = 48, pillY = barPt + 14, dockY = pillY + pillH + 40;
   for (NSUInteger i = 0; i < grid.count; i++) {
     CGFloat cx = 8 + cell * (i % 4) + cell / 2;
     CGFloat top = H - barPt - 120 - (i / 4) * (icon + 40);
     [self place:grid[i] in:h center:CGPointMake(cx, top - icon / 2) size:icon label:YES];
   }
+  // The dock is centred, so two or three apps do not crowd its left side, and labelled: Pixel's has no labels, but
+  // apps never opened yet show only their initial until their icon is read.
   for (NSUInteger i = 0; i < dock.count; i++) {
-    CGFloat cx = 8 + cell * i + cell / 2;
-    [self place:dock[i] in:h center:CGPointMake(cx, dockY + icon / 2) size:icon label:NO];
+    CGFloat cx = W / 2 + cell * ((CGFloat)i - ((CGFloat)dock.count - 1) / 2);
+    [self place:dock[i] in:h center:CGPointMake(cx, dockY + icon / 2) size:icon label:YES];
   }
   // The search pill: it searches the installed apps (the drawer), not the web.
   CALayer *pill = [CALayer layer];
@@ -842,9 +902,38 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 
 // A line an instance printed for the system (SystemLink): `start ID INTENT APK`, an intent for another app (ID 0: not
 // for a result); `result TOKEN CODE DATA`, the answer to an intent this shell handed it.
+//
+// `broadcast INTENT APK` (RemoteBroadcasts): a broadcast for the other apps. With APK "-" it goes to every other app
+// that is running, as an implicit broadcast reaches only receivers registered in running processes (a manifest receiver
+// gets none from Android 8 on); with an APK, an explicit broadcast for that app, which is started in the background for
+// it if it is not running, as a device starts a receiver's process.
 - (void)system:(ShellApp *)a line:(NSString *)line {
   NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
   if ([self binding:a words:w]) return;
+  if ([w[0] isEqualToString:@"broadcast"] && w.count >= 3) {
+    NSString *apk = [[w subarrayWithRange:NSMakeRange(2, w.count - 2)] componentsJoinedByString:@" "];
+    NSString *cmd = [NSString stringWithFormat:@"system broadcast %@", w[1]];
+    if ([apk isEqualToString:@"-"]) {
+      for (ShellApp *o in self.apps)
+        if (o != a && o.state == AppRunning) [self send:o command:cmd];
+      return;
+    }
+    ShellApp *to = nil;
+    for (ShellApp *o in self.apps)
+      if (o != a && [o.apk isEqualToString:apk] && (!to || (to.state == AppStopped && o.state != AppStopped))) to = o;
+    if (!to) return;
+    if (to.state == AppRunning) {
+      [self send:to command:cmd];
+    } else {
+      if (!to.waiting) to.waiting = [NSMutableArray array];
+      [to.waiting addObject:cmd];
+      if (to.state == AppStopped) {
+        [self launch:to];
+        to.background = YES;
+      }
+    }
+    return;
+  }
   if ([w[0] isEqualToString:@"start"] && w.count >= 4) {
     NSString *apk = [[w subarrayWithRange:NSMakeRange(3, w.count - 3)] componentsJoinedByString:@" "];
     ShellApp *to = nil;
@@ -887,19 +976,24 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 // when it unbinds; `bound TOKEN ENDPOINT HANDLE` from the service's app once its service is bound (ENDPOINT is its binder
 // endpoint, port and key: the two apps then call each other directly, not through the shell), `unbound TOKEN` when it went. The
 // service's app is started if it is not running, in the background: binding to a service shows nothing.
+//
+// `provider ID INTENT APK` is the same for another app's content provider (RemoteProviders): the client's thread, maybe
+// its main thread, waits for the answer, so `system bound` and `system unbound` for it go on a connection of their own.
+// On the one this shell sends input on, an earlier command waiting for that main thread would hold them up.
 - (BOOL)binding:(ShellApp *)a words:(NSArray<NSString *> *)w {
   NSString *verb = w[0];
-  if ([verb isEqualToString:@"bind"] && w.count >= 4) {
+  BOOL provider = [verb isEqualToString:@"provider"];
+  if (([verb isEqualToString:@"bind"] || provider) && w.count >= 4) {
     NSString *apk = [[w subarrayWithRange:NSMakeRange(3, w.count - 3)] componentsJoinedByString:@" "];
     ShellApp *to = nil;
     for (ShellApp *o in self.apps)
       if (o != a && [o.apk isEqualToString:apk] && (!to || (to.state == AppStopped && o.state != AppStopped))) to = o;
     if (!to) {
-      [self send:a command:[NSString stringWithFormat:@"system unbound %@", w[1]]];
+      [self tell:a command:[NSString stringWithFormat:@"system unbound %@", w[1]] aside:provider];
       return YES;
     }
     int token = ++self.lastToken;
-    self.binds[@(token)] = @[ a, w[1], to ];
+    self.binds[@(token)] = @[ a, w[1], to, @(provider) ];
     NSString *cmd = [NSString stringWithFormat:@"system bind %d %@", token, w[2]];
     if (to.state == AppRunning) {
       [self send:to command:cmd];
@@ -925,14 +1019,27 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     NSArray *b = self.binds[t];
     if (!b || b[2] != a) return YES;  // not a binding this app was asked for
     if ([verb isEqualToString:@"bound"]) {
-      [self send:b[0] command:[NSString stringWithFormat:@"system bound %@ %@ %@", b[1], w[2], w[3]]];
+      [self tell:b[0] command:[NSString stringWithFormat:@"system bound %@ %@ %@", b[1], w[2], w[3]] aside:[b[3] boolValue]];
     } else {
-      [self send:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]]];
+      [self tell:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]] aside:[b[3] boolValue]];
       [self.binds removeObjectForKey:t];
     }
     return YES;
   }
   return NO;
+}
+
+// A command for an app: on its input connection, or ASIDE on a connection of its own, off the main thread.
+- (void)tell:(ShellApp *)a command:(NSString *)cmd aside:(BOOL)aside {
+  if (!aside) {
+    [self send:a command:cmd];
+    return;
+  }
+  if (a.state != AppRunning) return;
+  int port = a.port;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    ctl(port, cmd, 5000);
+  });
 }
 
 // Ends the binding under TOKEN in the service's app: `system unbind` if it is up, or else the `system bind` still
@@ -960,7 +1067,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     if (b[0] == a) {
       [self unbindToken:t];
     } else if (b[2] == a) {
-      [self send:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]]];
+      [self tell:b[0] command:[NSString stringWithFormat:@"system unbound %@", b[1]] aside:[b[3] boolValue]];
       [self.binds removeObjectForKey:t];
     }
   }
@@ -1070,6 +1177,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     to.background = NO;
     [self send:to command:@"resume"];
   }
+  [self sampleBars:to force:YES];
   [self updateBars];
   [self pollBars];
 }
@@ -1193,6 +1301,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     a.background = NO;
     [self send:a command:@"resume"];
   }
+  [self sampleBars:a force:YES];
   [self updateBars];  // the bars as the app last had them, until the poll below says otherwise
   [self pollBars];
 }
@@ -1211,7 +1320,12 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   self.released = NO;
   if (!l) return;
   if (!animated) {
+    // At once: with implicit actions the old window showed through the next one's opening every other frame.
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [l removeAllAnimations];
     l.hidden = YES;
+    [CATransaction commit];
     return;
   }
   // Into its icon: the window shrinks onto it and fades over the last third, as the launcher's closing does.

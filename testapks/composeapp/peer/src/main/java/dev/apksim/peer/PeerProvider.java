@@ -1,0 +1,93 @@
+package dev.apksim.peer;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import java.io.File;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * An exported provider another app reaches through its ContentResolver (docs/multi-app.md phase 4): a table of notes
+ * at content://dev.apksim.peer.notes/notes (query, insert, update, delete, getType), a file at .../file, and call
+ * "whoami", which answers who called it as the provider sees it (Binder.getCallingUid, getCallingPackage).
+ */
+public class PeerProvider extends ContentProvider {
+  private final List<String> notes = new ArrayList<>();
+
+  @Override
+  public boolean onCreate() {
+    notes.add("first note");
+    return true;
+  }
+
+  @Override
+  public synchronized Cursor query(Uri uri, String[] projection, String selection, String[] args, String sort) {
+    MatrixCursor c = new MatrixCursor(new String[] {"_id", "text", "weight"});
+    for (int i = 0; i < notes.size(); i++) {
+      if (notes.get(i) == null) continue;
+      c.addRow(new Object[] {(long) i + 1, notes.get(i), 0.5 * (i + 1)});
+    }
+    return c;
+  }
+
+  @Override
+  public String getType(Uri uri) {
+    return uri.getPath() != null && uri.getPath().startsWith("/file") ? "text/plain" : "vnd.android.cursor.dir/vnd.dev.apksim.note";
+  }
+
+  @Override
+  public synchronized Uri insert(Uri uri, ContentValues values) {
+    notes.add(values.getAsString("text"));
+    return Uri.withAppendedPath(uri, String.valueOf(notes.size()));
+  }
+
+  @Override
+  public synchronized int update(Uri uri, ContentValues values, String selection, String[] args) {
+    int id = Integer.parseInt(uri.getLastPathSegment()) - 1;
+    if (id < 0 || id >= notes.size() || notes.get(id) == null) return 0;
+    notes.set(id, values.getAsString("text"));
+    return 1;
+  }
+
+  @Override
+  public synchronized int delete(Uri uri, String selection, String[] args) {
+    int id = Integer.parseInt(uri.getLastPathSegment()) - 1;
+    if (id < 0 || id >= notes.size() || notes.get(id) == null) return 0;
+    notes.set(id, null);
+    return 1;
+  }
+
+  @Override
+  public Bundle call(String method, String arg, Bundle extras) {
+    Bundle b = new Bundle();
+    if ("whoami".equals(method)) {
+      PackageManager pm = getContext().getPackageManager();
+      b.putString("uid", pm.getNameForUid(Binder.getCallingUid()));
+      b.putBoolean("other", Binder.getCallingUid() != android.os.Process.myUid());
+      b.putString("package", getCallingPackage());
+    }
+    return b;
+  }
+
+  @Override
+  public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+    File f = new File(getContext().getFilesDir(), "shared.txt");
+    try (FileOutputStream o = new FileOutputStream(f)) {
+      o.write("a file from the peer's provider".getBytes(StandardCharsets.UTF_8));
+    } catch (IOException e) {
+      throw new FileNotFoundException(e.toString());
+    }
+    return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+  }
+}

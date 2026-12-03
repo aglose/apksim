@@ -18,7 +18,15 @@ Checked:
   handed back as the same object, ParcelFileDescriptors each way (a returned one and an argument, its offset kept), and 10,000 calls (the mean is printed, and must stay under 1 ms); a service that is
   not exported is refused with SecurityException without reaching the system; unbinding reaches the peer; and when
   the peer's app ends, the test app's connection is told (onServiceDisconnected, onBindingDied) and so is its
-  linkToDeath.
+  linkToDeath;
+- content providers and broadcasts across apps (phase 4): the test app's ContentResolver reaches the peer's exported
+  provider (`provider` to the system, `system bind` of the made-up provider component to the peer, `system bound` back
+  to the test app on a connection of its own, since the asking thread may be the main thread, as it is for getType):
+  insert, update, query (columns of three types), delete, call, a file through openInputStream; the provider sees the
+  test app as the caller (Binder.getCallingUid's package, getCallingPackage); a provider that is not exported is refused
+  with SecurityException without reaching the system; an explicit broadcast with a URI grant reaches the peer's manifest
+  receiver (`broadcast` to the system, `system broadcast` to the peer), which reads the test app's provider that is not
+  exported through the grant (and is refused another URI of it, which was not granted) and answers with a broadcast the test app's RECEIVER_EXPORTED receiver gets.
 
 Usage: crossapp-check.py LAUNCHER APP_APK PEER_APK   (in the Linux image: apksim app.apk peer.apk)
 Exit 0 when it passes, 1 otherwise.
@@ -278,6 +286,77 @@ def main():
                 ok("unbindService across apps")
             else:
                 fail("the test app did not show the service unbound")
+
+        # 6. Content providers and broadcasts: the system's part runs on a thread of its own here, as the shell's does,
+        # since the instances wait on each other (a provider asked for from a main thread).
+        stop = threading.Event()
+        routed = []
+
+        def router():
+            owner = {}  # token: (the app that asked, its id)
+            while not stop.is_set():
+                for src, dst in ((app, peer), (peer, app)):
+                    ev = src.next_event(0.05)
+                    if not ev:
+                        continue
+                    routed.append(f"{src.name}:{ev[0]}")
+                    try:
+                        if ev[0] == "provider" and len(ev) >= 4:
+                            token = next(tokens)
+                            owner[token] = (src, ev[1])
+                            r = dst.ctl(f"system bind {token} {ev[2]}")
+                            if r != "ok":
+                                fail(f"{dst.name}'s `system bind` for a provider: {r}")
+                        elif ev[0] in ("bound", "unbound") and int(ev[1]) in owner:
+                            who, rid = owner[int(ev[1])]
+                            who.ctl(f"system bound {rid} {ev[2]} {ev[3]}" if ev[0] == "bound" else f"system unbound {rid}")
+                        elif ev[0] == "broadcast" and len(ev) >= 3:
+                            r = dst.ctl(f"system broadcast {ev[1]}")
+                            if not r.startswith("ok"):
+                                fail(f"{dst.name}'s `system broadcast`: {r}")
+                    except Exception as e:
+                        fail(f"routing {ev[0]} from {src.name}: {e}")
+
+        route = threading.Thread(target=router, daemon=True)
+        route.start()
+        try:
+            app.ctl("open apksim://crossapp")
+            app.ctl("settle")
+            # The provider part is below the fold on a phone: scroll to the end (the drag does not fling).
+            for _ in range(2):
+                app.ctl("drag 411 1500 411 300")
+                app.ctl("settle")
+            threading.Thread(target=lambda: app.ctl("tap-text Use its provider", 60), daemon=True).start()
+            want = ("provider: type vnd.android.cursor.dir/vnd.dev.apksim.note, inserted 2, updated 1, rows "
+                    "1:first note:0.5 2:edited by the test app:1.0, deleted 1, left 1")
+            if app.shows(want, 60):
+                ok("a content provider across apps: getType from the main thread, insert, update, query, delete")
+            else:
+                fail("the peer's provider did not answer: " + ", ".join(re.findall(r"provider: [^|\n\"]*", app.ctl("nodes"))))
+            if app.shows("who: uid dev.apksim.composeapp, package dev.apksim.composeapp, other true"):
+                ok("the provider sees the caller: Binder.getCallingUid and getCallingPackage")
+            else:
+                fail("the provider did not see the test app as its caller: " + ", ".join(re.findall(r"who: [^|\n\"]*", app.ctl("nodes"))))
+            if app.shows("provider file: a file from the peer's provider"):
+                ok("a file from another app's provider (openInputStream)")
+            else:
+                fail("the peer provider's file did not reach the test app")
+            if app.shows("private provider: refused"):
+                ok("a provider that is not exported is refused")
+            else:
+                fail("a provider that is not exported was not refused: " + ", ".join(re.findall(r"private provider: [^|\n\"]*", app.ctl("nodes"))))
+            app.ctl("drag 411 1500 411 300")  # the lines above grew as they filled in
+            app.ctl("settle")
+            r = app.ctl("tap-text Ping the peer")
+            if not r.startswith("tapped"):
+                fail(f"tap-text Ping the peer: {r}")
+            if app.shows("broadcast: pong 2 from dev.apksim.peer (sent by dev.apksim.composeapp), peer read: shared by the test app, not granted: refused", 60):
+                ok("broadcasts across apps both ways, with a URI grant for a provider that is not exported")
+            else:
+                fail("the ping did not come back: " + ", ".join(re.findall(r"broadcast: [^|\n\"]*", app.ctl("nodes"))) + f" (routed: {routed})")
+        finally:
+            stop.set()
+            route.join(5)
 
         # Last: the peer's app ends while the test app is bound to its service.
         bind()
