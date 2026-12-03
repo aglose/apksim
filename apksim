@@ -1023,6 +1023,22 @@ elif [[ -n "$PRELOAD" ]]; then
   for P in "${PRE_PARTS[@]+"${PRE_PARTS[@]}"}"; do [[ -n "$P" && "$P" != */libdevicepaths.so ]] && OLD_PRELOAD="${OLD_PRELOAD:+$OLD_PRELOAD:}$P"; done
   ENVP=(/usr/bin/env "LD_PRELOAD=$PRELOAD${OLD_PRELOAD:+:$OLD_PRELOAD}")
 fi
+# Issue 743: the environment variables the beam agent's owner set for every beamed app (`apksim beam config env`), as
+# one value (NAME=VALUE pairs separated by U+001F, checked by the agent): added to the JVM's command only, so none is
+# ever a variable of this shell (a SERVE or SHELLOPTS there would change what this script does before the sandbox).
+if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && -n "${APKSIM_BEAM_ENV:-}" ]]; then
+  BEAM_ENV_PAIRS=()
+  IFS=$'\x1f' read -r -a BEAM_ENV_PARTS <<< "$APKSIM_BEAM_ENV"
+  for KV in ${BEAM_ENV_PARTS[@]+"${BEAM_ENV_PARTS[@]}"}; do
+    [[ "$KV" =~ ^[A-Za-z_][A-Za-z0-9_]{0,63}= ]] || continue
+    case "${KV%%=*}" in APKSIM_*|DYLD_*|LD_*|JAVA*|JDK_*|_JAVA*) continue ;; esac
+    BEAM_ENV_PAIRS+=("$KV")
+  done
+  if [[ ${#BEAM_ENV_PAIRS[@]} -gt 0 ]]; then
+    [[ ${#ENVP[@]} -eq 0 ]] && ENVP=(/usr/bin/env)
+    ENVP+=("${BEAM_ENV_PAIRS[@]}")
+  fi
+fi
 if [[ "$OS" != Darwin && -n "${NO_NET:-}" ]]; then
   echo "[apksim] --no-network is macOS-only; in a container use docker run --network none" >&2
 fi

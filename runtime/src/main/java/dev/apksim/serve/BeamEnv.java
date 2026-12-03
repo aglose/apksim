@@ -18,7 +18,8 @@ import java.util.TreeMap;
  *
  * Only the Mac's owner sets them (the command line, never a page), and only names that change what the app reads, not
  * how apksim, the JVM, the dynamic loader or the sandbox start: no `APKSIM_*`, `DYLD_*`, `LD_*`, `JAVA*`, `JDK_*`,
- * `_JAVA*`, `Malloc*`, `LC_*`, nor PATH, HOME, TMPDIR, LANG and the like.
+ * `_JAVA*`, `Malloc*`, `LC_*`, nor PATH, HOME, TMPDIR, LANG and the like. They reach the JVM only, never the launcher's
+ * shell ({@link #encode}). Every beamed app, of every trusted site, reads them: switches, not secrets.
  *
  * A warm launch's JVM is a standby booted earlier, whose environment is fixed at its start: the variables' {@link #tag}
  * goes into the standby's name (`~DIGITS`, as allowed loopback ports do with `+PORT`), so a launch is handed only to a
@@ -31,7 +32,8 @@ final class BeamEnv {
 
   private static final List<String> REFUSED_PREFIXES = List.of("APKSIM_", "DYLD_", "LD_", "JAVA", "JDK_", "_JAVA", "MALLOC", "LC_", "__CF");
   private static final java.util.Set<String> REFUSED = java.util.Set.of("PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE",
-      "TZ", "CLASSPATH", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TERM", "IFS", "ENV", "BASH_ENV", "CDPATH", "NO_SANDBOX");
+      "TZ", "CLASSPATH", "USER", "LOGNAME", "SHELL", "PWD", "OLDPWD", "TERM", "IFS", "ENV", "BASH_ENV", "CDPATH", "NO_SANDBOX",
+      "CFFIXED_USER_HOME");
 
   private BeamEnv() {}
 
@@ -108,6 +110,17 @@ final class BeamEnv {
       h = (h ^ 0) * 1099511628211L;
     }
     return Long.toString(Long.remainderUnsigned(h, 10_000_000_000L));
+  }
+
+  /**
+   * The variables as the agent hands them to the launcher (`APKSIM_BEAM_ENV`): NAME=VALUE pairs separated by U+001F,
+   * which no value holds ({@link #refuseValue} refuses control characters). The launcher adds them to the JVM's command
+   * only, so they never become variables of its own shell.
+   */
+  static String encode(Map<String, String> env) {
+    StringBuilder b = new StringBuilder();
+    for (Map.Entry<String, String> e : new TreeMap<>(env).entrySet()) b.append(b.isEmpty() ? "" : "\u001f").append(e.getKey()).append('=').append(e.getValue());
+    return b.toString();
   }
 
   /** The variables on one line, `NAME=VALUE NAME=VALUE` (the config command's output), or `none`. */

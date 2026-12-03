@@ -694,13 +694,17 @@ def env_checks(apksim, apk):
     env = dict(os.environ, APKSIM_HOME=state, APKSIM_BEAM_CONSENT="allow")
     gp, origin = free_port(), "http://env.beam-check.test"
     for bad in ("APKSIM_BEAM_SANDBOX=", "apksim_home=/x", "DYLD_INSERT_LIBRARIES=/x", "LD_PRELOAD=/x", "JAVA_TOOL_OPTIONS=-Xmx1g",
-                "PATH=/x", "Home=/x", "MallocStackLogging=1", "LC_ALL=C", "1BAD=x", "NO_EQUALS", "A=b\tc"):
+                "PATH=/x", "Home=/x", "MallocStackLogging=1", "LC_ALL=C", "CFFIXED_USER_HOME=/x", "1BAD=x", "NO_EQUALS", "A=b\tc"):
         r = subprocess.run([apksim, "beam", "config", "env", bad], capture_output=True, text=True, env=env, timeout=60)
         check(r.returncode == 2, f"env: config env {bad!r} is refused ({r.returncode}: {r.stderr.strip()[:100]})")
-    r = subprocess.run([apksim, "beam", "config", "env", "BUDDY_SONAR_DISABLED=true", "env", "BEAM_CHECK_VAR=one two"],
+    # SERVE and SHELLOPTS/PS4 are the launcher's and bash's own: they reach the JVM only, never the launcher's shell,
+    # so the session still starts its app in the sandbox and nothing runs from PS4.
+    marker = os.path.join(state, "ps4-ran")
+    r = subprocess.run([apksim, "beam", "config", "env", "BUDDY_SONAR_DISABLED=true", "env", "BEAM_CHECK_VAR=one two",
+                        "env", "SERVE=1", "env", "SHELLOPTS=xtrace", "env", f"PS4=$(touch {marker})"],
                        capture_output=True, text=True, env=env, timeout=60)
-    check(r.returncode == 0 and "environment: BEAM_CHECK_VAR=one two BUDDY_SONAR_DISABLED=true" in r.stdout,
-          f"env: config env sets two ({r.stdout.strip().splitlines()[-1:]})")
+    check(r.returncode == 0 and "environment: BEAM_CHECK_VAR=one two BUDDY_SONAR_DISABLED=true PS4=" in r.stdout,
+          f"env: config env sets them ({r.stdout.strip().splitlines()[-1:]})")
     with open(apk, "rb") as f:
         body = f.read()
     sha, size = hashlib.sha256(body).hexdigest(), len(body)
@@ -728,8 +732,9 @@ def env_checks(apksim, apk):
             check(f"BEAM_CHECK_VAR={value}" in e and "BUDDY_SONAR_DISABLED=true" in e,
                   f"env: session {n}'s instance has BEAM_CHECK_VAR={value!r} and BUDDY_SONAR_DISABLED=true")
             check("APKSIM_BEAM_SANDBOX=1" in e and "APKSIM_SANDBOXED=beam" in e, f"env: session {n}'s instance is still in the beam sandbox")
+            check("SERVE=1" in e and not os.path.exists(marker), f"env: SERVE and PS4 reach the JVM, not the launcher's shell (marker {os.path.exists(marker)})")
             check(close_session(s), f"env: session {n} ends with its tab")
-        r = subprocess.run([apksim, "beam", "config", "unset-env", "BEAM_CHECK_VAR", "env", "BUDDY_SONAR_DISABLED="],
+        r = subprocess.run([apksim, "beam", "config", "unset-env", "BEAM_CHECK_VAR", "env", "BUDDY_SONAR_DISABLED=", "env", "none"],
                            capture_output=True, text=True, env=env, timeout=60)
         check(r.returncode == 0 and "environment: none" in r.stdout, f"env: unset-env and NAME= remove them ({r.stdout.strip().splitlines()[-1:]})")
     finally:
