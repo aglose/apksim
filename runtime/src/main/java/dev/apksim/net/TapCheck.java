@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -575,6 +576,48 @@ public final class TapCheck {
       String said = Net.command(new String[] {"network", "failures"});
       check(said.matches("\\d+ failed: .*") && said.contains(":" + dead + " connect failed") && !said.contains("the app reset"),
           "`network failures` names the connect that failed, and not the stream the app cancelled (" + said + ")");
+    }
+    nextAddress();
+  }
+
+  /** Issue 740: a host's address that fails is no failed request when the client's connect to its next one works. */
+  private static void nextAddress() throws Exception {
+    int dead;
+    try (ServerSocket closed = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      dead = closed.getLocalPort();  // a port no connect above was refused on: those would be the same request here
+    }
+    InetAddress six = InetAddress.getByAddress("localhost", InetAddress.ofLiteral("::1").getAddress());
+    InetAddress four = InetAddress.getByAddress("localhost", InetAddress.ofLiteral("127.0.0.1").getAddress());
+    try (ServerSocket only4 = new ServerSocket(0, 8, four)) {
+      int port = only4.getLocalPort();
+      long before = NetFailures.count();
+      refused(six, port);
+      try (Socket s = new Socket()) {
+        Net.connect(s, new InetSocketAddress(four, port), 5000);
+      }
+      check(NetFailures.count() == before, "an address that failed is not counted when the host's next one connects");
+      refused(six, port);
+      Thread.sleep(NetFailures.FALLBACK / 1_000_000 + 200);
+      try (Socket s = new Socket()) {
+        Net.connect(s, new InetSocketAddress(four, port), 5000);
+      }
+      check(NetFailures.count() == before + 1, "a connect long after the failure is another request: the failure stays counted");
+    }
+    long before = NetFailures.count();
+    refused(six, dead);
+    check(NetFailures.count() == before + 1, "a failure with no other address tried is counted at once");
+    refused(four, dead);
+    check(NetFailures.count() == before + 1, "a host none of whose addresses connects is one failed request");
+    refused(four, dead);
+    check(NetFailures.count() == before + 2, "the same address failing again is another request");
+  }
+
+  private static void refused(InetAddress address, int port) throws IOException {
+    try (Socket s = new Socket()) {
+      Net.connect(s, new InetSocketAddress(address, port), 5000);
+      check(false, "a connect to " + address + ":" + port + " fails");
+    } catch (ConnectException expected) {
+      // what the check is about
     }
   }
 

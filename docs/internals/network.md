@@ -30,6 +30,13 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   changes the route of (`Net.rulesChanged`), as conditions do when they begin; `network reconnect` closes all.
   `rec on net` in a running app closes nothing: connections already open stay unread (HPACK needs a connection
   from its first block) and the answer says how many.
+- `network failures` counts a failed connect per request, not per address (`NetFailures.attempt`/`connected`/`failed`,
+  issue 740: on a host with no IPv6 route every dual-stack request listed its AAAA address while IPv4 worked). The
+  socket layer sees one connect per address, so a failure is held until nothing can take it back: another address of
+  the same host:port, its connect starting within 1 s of the failure (or already under way), that connects drops it,
+  and one that fails too takes it over (one line, the last address). A read counts what is held unless such a connect
+  is under way. The same address failing again, or a connect later than that, is a request of its own. Not done:
+  inspector rows and recordings stay per connect, as they happened.
 - Where it hooks (measured: the owner's R8 build has no `okhttp3/OkHttpClient$Builder`, R8 renamed OkHttp): the
   translator sends app calls to JDK APIs, which R8 never renames, to `dev.apksim.net.Net` (`MethodTranslator.NET_HOOKS`):
   `Socket.connect`, `Socket.getInputStream`/`getOutputStream` (the tap's seam: the stream is wrapped, never the

@@ -807,17 +807,21 @@ public final class Net {
     }
     if (!(a instanceof InetSocketAddress isa) || bypass(isa)) {
       long t0 = System.nanoTime();
+      NetFailures.Attempt counted = a instanceof InetSocketAddress o ? NetFailures.attempt(hostOf(o), o.getPort(), o.getAddress()) : null;
       try {
         raw.connect(a, timeout);
+        if (counted != null) NetFailures.connected(counted);
       } catch (IOException e) {
         // Loopback is otherwise never read, but a connect that fails is a row: "nothing listens on 127.0.0.1:8971"
         // is the answer to an app that shows "can't reach the server" with no other trace (a dev server not running).
         // The inspector's row only: a recording still leaves loopback out.
         if (a instanceof InetSocketAddress o) {
-          NetFailures.note(hostOf(o) + ":" + o.getPort() + " connect failed: " + e);
+          NetFailures.failed(counted, hostOf(o) + ":" + o.getPort() + " connect failed: " + e);
           if (Inspector.on) Inspector.failure(hostOf(o), o.getPort(), "connect failed: " + e);
         }
         throw e;
+      } finally {
+        if (counted != null) NetFailures.failed(counted, null);  // whatever else ended it; done already otherwise
       }
       if (Tap.on && a instanceof InetSocketAddress o && openedLoopback(o)) Tap.connected(s, hostOf(o), o.getPort(), (System.nanoTime() - t0) / 1_000_000);
       return;
@@ -853,13 +857,17 @@ public final class Net {
     if (route == Route.DIRECT) {
       boolean chosen = route(host) == Route.DIRECT;  // not direct only for want of a way to the engine
       long t0 = System.nanoTime();
+      NetFailures.Attempt counted = NetFailures.attempt(host, isa.getPort(), isa.getAddress());
       try {
         raw.connect(a, timeout);
+        NetFailures.connected(counted);
       } catch (IOException e) {
         Tap.connectFailed(host, isa.getPort(), e);
         // An unresolved address's failed lookup was counted as it was made (NetResolver): one request, one failure.
-        if (!(isa.isUnresolved() && e instanceof UnknownHostException)) NetFailures.note(host + ":" + isa.getPort() + " connect failed: " + e);
+        if (!(isa.isUnresolved() && e instanceof UnknownHostException)) NetFailures.failed(counted, host + ":" + isa.getPort() + " connect failed: " + e);
         throw e;
+      } finally {
+        NetFailures.failed(counted, null);
       }
       if (Tap.on) Tap.connected(s, host, isa.getPort(), (System.nanoTime() - t0) / 1_000_000);
       directly(s, isa, host);
