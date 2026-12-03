@@ -214,7 +214,7 @@ Typing sends Android `KeyEvent`s, including `Control` shortcuts and hardware nav
 <div class="sim-card-label">System bars</div>
 **Status bar & gesture handle**
 
-Drawn over the app whenever the device has them (`--status-bar`, `--nav-bar`, `bars`) and the app hasn't hidden them via `WindowInsetsController.hide` or legacy fullscreen flags.
+Drawn over the app whenever the device has them (`--status-bar`, `--nav-bar`, `bars`) and the app hasn't hidden them via `WindowInsetsController.hide` or legacy fullscreen flags. Sessions in a browser tab (`apksim serve`, `apksim beam`) get them drawn into their frames too.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Immersive mode</div>

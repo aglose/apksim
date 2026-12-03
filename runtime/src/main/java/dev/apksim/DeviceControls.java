@@ -386,7 +386,8 @@ final class DeviceControls {
       keyboard.tick(rootViews(), w, h);
     }
     // Every 50 ms, so bars the app hides or shows go with it (and transient ones go away on time).
-    if (now - barsCheckNanos > 50_000_000L && now - createdNanos > 1_000_000_000L && !SimWindow.isHeadless()) {
+    if (now - barsCheckNanos > 50_000_000L && now - createdNanos > 1_000_000_000L
+        && (!SimWindow.isHeadless() || FrameStream.drawsBars())) {
       barsCheckNanos = now;
       updateSystemBars();
     }
@@ -414,12 +415,13 @@ final class DeviceControls {
   /** The bars the device has (24 dp each), less those the app hid; dark icons and handle for light bars. */
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
-    if (bars[0] == 0 && bars[1] == 0) {
-      SimWindow.setSystemBars(0, 0, false, false, false);
-      return;
+    boolean none = bars[0] == 0 && bars[1] == 0;
+    boolean[] dark = none ? new boolean[2] : darkBars();
+    boolean buttons = !none && SystemBars.navButtons(Device.current());
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons);
+    if (FrameStream.drawsBars()) {
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density());
     }
-    boolean[] dark = darkBars();
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], SystemBars.navButtons(Device.current()));
   }
 
   /** Whether the top activity asks for dark status bar icons and a dark navigation handle (light bars). */
@@ -981,7 +983,10 @@ final class DeviceControls {
       if (why.equals("home")) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
     hiddenBy = why;
-    SimWindow.present(placeholder(why));
+    ByteBuffer screen = placeholder(why);
+    // A tab that has the bars' Home button sees where it went (a touch there brings the app back, as in the window).
+    if (FrameStream.drawsBars()) FrameStream.frame(screen, w, h);
+    SimWindow.present(screen);
     return "ok";
   }
 
