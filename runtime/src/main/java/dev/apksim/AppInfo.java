@@ -164,6 +164,9 @@ final class AppInfo {
     boolean testRun = System.getProperty("apksim.instrument") != null;
     // An app that restarted its process comes back at its launcher activity, as its restart helper starts it (issue 658).
     String asked = Restarts.restarted() ? "" : System.getProperty("apksim.activity", "");
+    // --no-activity: the process alone, as a device starts one for a bind, a provider or a broadcast (Host.run keeps it).
+    boolean none = noActivity();
+    if (none && !asked.isEmpty()) throw new LaunchError("--no-activity starts no activity: leave --activity out");
     ActivityEntry start = launcher;
     if (!asked.isEmpty()) {
       if (testRun) throw new LaunchError("--activity is for running the app: a test run starts what its tests start");
@@ -171,9 +174,6 @@ final class AppInfo {
     } else if (start == null) {
       start = home;  // a home app with no launcher entry
     }
-    // --no-activity: the process alone, as a device starts one for a bind, a provider or a broadcast (Host.run keeps it).
-    boolean none = noActivity();
-    if (none && !asked.isEmpty()) throw new LaunchError("--no-activity starts no activity: leave --activity out");
     if (none) start = null;
     if (start == null && !testRun && !none) {
       throw new LaunchError("no launcher activity in " + apk + " (choose one with --activity, or start it with none: --no-activity)");
@@ -226,7 +226,6 @@ final class AppInfo {
     return aliases.substring(from, aliases.indexOf(',', from));
   }
 
-  /** A launch the options or the APK rule out: the message says it all, no stack needed. */
   /**
    * Whether the launch starts no activity ({@code --no-activity}): an app of services, providers and receivers alone
    * has none to start, and a device starts any app's process without one for a bind. Not in a test run, which starts
@@ -236,6 +235,7 @@ final class AppInfo {
     return Boolean.getBoolean("apksim.noActivity") && System.getProperty("apksim.instrument") == null;
   }
 
+  /** A launch the options or the APK rule out: the message says it all, no stack needed. */
   static final class LaunchError extends IOException {
     LaunchError(String message) {
       super(message);

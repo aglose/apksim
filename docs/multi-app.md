@@ -161,7 +161,8 @@ Parcelable of the caller's own is not one).
 activity's. An app that looks for a companion app at startup (`getPackageInfo`, a bind in onCreate) found none: on a
 device the other app was installed before the process started. So a system names the other apps at the launch too,
 `--peer OTHER.apk` for each (`-Dapksim.peer.N`; `InstallState.launchPeers` before Application.onCreate), and `apksim
-os` does. `system peer` stays, for an app added later and for one whose APK changed. `scripts/crossapp-check.py`
+os` does. `system peer` stays, for an app added later (an app already known keeps the components its
+PackageManager was given, also when its APK has changed since). `scripts/crossapp-check.py`
 starts the test app with it and reads what its Application.onCreate saw.
 
 Not done yet: `getCallingPackage()` in the other app, task flags

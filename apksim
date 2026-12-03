@@ -289,7 +289,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --activity) EXTRA+=("-Dapksim.activity=$2"); shift 2 ;;
     # The app's process with no activity, as a device starts one for a bind, a content provider or a broadcast: what
     # an app with no launcher activity (services alone) runs as. It stays until it is told to quit (AppInfo, Host).
-    --no-activity) EXTRA+=("-Dapksim.noActivity=true"); shift ;;
+    --no-activity) EXTRA+=("-Dapksim.noActivity=true"); NO_ACTIVITY=1; shift ;;
     # Another app of the device this one is on (repeatable): in its PackageManager, as its <queries> allow, before
     # Application.onCreate, where `system peer` reaches it only once it runs (SystemLink, InstallState). An absolute
     # path, since a warm launch's process started elsewhere.
@@ -811,6 +811,10 @@ if [[ "$1" == /* || "$1" == https://* || "$1" == http://* ]]; then APK="$1"; els
 for i in "${!EXTRA[@]}"; do
   # Relative to this launch's directory, whatever the working directory of the JVM that takes it.
   [[ "${EXTRA[$i]}" == -Dapksim.screenshot=* && "${EXTRA[$i]#*=}" != /* ]] && EXTRA[$i]="-Dapksim.screenshot=$PWD/${EXTRA[$i]#*=}"
+  # With no activity no frame is ever drawn: a launch that waits for the first one would wait for good.
+  if [[ -n "${NO_ACTIVITY:-}" && ( "${EXTRA[$i]}" == -Dapksim.screenshot=* || "${EXTRA[$i]}" == -Dapksim.exitAfterFirstFrame=* ) ]]; then
+    echo "--no-activity draws no frame: leave --shot and --exit-after-first-frame out" >&2; exit 2
+  fi
 done
 # The startup cache records file paths, so it fits only the install it was built for (app.aot.root). An installed
 # release builds it in the background on its first launch, and after an upgrade (a new folder); this launch goes ahead

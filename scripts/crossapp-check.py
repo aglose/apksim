@@ -397,6 +397,9 @@ def main():
         time.sleep(3)  # an app whose last activity finished ends after a second (Exits.LINGER_MS); this one stays
         if peer.proc.poll() is not None or peer.ctl("activity") != "none":
             raise RuntimeError("the peer started with --no-activity did not stay")
+        # Commands the loop answers once the screen is quiet are answered with no screen too, and `restart` says why not.
+        if peer.ctl("settle", 15) != "none" or not peer.ctl("restart").startswith("error: the app was started with no activity"):
+            raise RuntimeError(f"settle and restart with no activity: {peer.ctl('settle', 15)!r}, {peer.ctl('restart')!r}")
         app.ctl("open apksim://crossapp")
         app.ctl("settle")
         bind()
