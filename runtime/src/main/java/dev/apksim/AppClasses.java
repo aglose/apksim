@@ -99,6 +99,19 @@ final class AppClasses {
   private volatile boolean specActive;
   private final ConcurrentLinkedDeque<String> urgentQueue = new ConcurrentLinkedDeque<>();
   private final ConcurrentLinkedQueue<String> specQueue = new ConcurrentLinkedQueue<>();
+  /** The baseline profile's classes ({@link #queueProfile}), taken when the two queues above are empty. */
+  private final ConcurrentLinkedQueue<String> profileQueue = new ConcurrentLinkedQueue<>();
+  /** The same as a set once read, or null: what the other two queues keep to. */
+  private volatile Set<String> profileSet;
+  /** Classes the app asked for since the profile was read, and those of them it does not name ({@link #profileAsk}). */
+  private final AtomicInteger profileAsks = new AtomicInteger(), profileMisses = new AtomicInteger();
+  /** The manifest's classes, translated ahead whatever the profile says. */
+  private final Set<String> seedSet = ConcurrentHashMap.newKeySet();
+  /** The DEX files' names in the APK ("classes2.dex") and their zip CRCs, in {@link #dexes}' order. */
+  private final List<String> dexNames = new ArrayList<>();
+  private final List<Integer> dexCrcs = new ArrayList<>();
+  /** {@link #hints}, once worked out. */
+  private volatile List<String> usableHints;
   private final Set<String> seenSpec = ConcurrentHashMap.newKeySet();
   private final AtomicInteger specQueued = new AtomicInteger();
   private final Object specSignal = new Object();
@@ -129,11 +142,15 @@ final class AppClasses {
             a.translatedCount.get(), a.translatedAheadCount.get(), a.specQueued.get(), AppInfo.startupClasses().size());
       }
       synchronized (a.specSignal) {
+        // Under the lock: queueProfile publishes under it, after checking firstFrame.
+        a.profileSet = null;
         a.specSignal.notifyAll();
       }
       // Drop unused speculative translations and BFS state so they don't stay in heap after first frame.
+      a.seedSet.clear();
       a.urgentQueue.clear();
       a.specQueue.clear();
+      a.profileQueue.clear();
       a.seenSpec.clear();
       a.ahead.clear();
     }
@@ -228,6 +245,10 @@ final class AppClasses {
         return c != 0 ? c : x.name.compareTo(y.name);
       });
       int n = entries.size();
+      for (DexEntry e : entries) {
+        dexNames.add(e.name);
+        dexCrcs.add((int) e.crc);
+      }
       DexFile[] loadedDex = new DexFile[n];
       int[][] loadedDefs = new int[n][];
       String[] keys = new String[n];
@@ -275,7 +296,7 @@ final class AppClasses {
     ready.countDown();
     // Kick off background acceleration immediately (while the main thread is still booting the framework).
     if (cache != null) {
-      if (!cache.hints().isEmpty()) {
+      if (!hints().isEmpty()) {
         startTranslateAhead();
         startLoadAhead();
       } else if (SPECULATE && "/app/".equals(root) && System.getProperty("apksim.instrument") == null) {
@@ -376,6 +397,8 @@ final class AppClasses {
       }
       DexFile dex = new DexFile(data);
       keys[i] = String.format("%08x-%d", z.getCrc(), z.getSize());
+      dexNames.add(z.getName());
+      dexCrcs.add((int) z.getCrc());
       dexes.add(dex);
       defsByType.add(dex.classDefsByType());
     }
@@ -505,19 +528,39 @@ final class AppClasses {
     return new dev.apksim.dex.Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
   }
 
-  /** The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}. */
+  /**
+   * The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}; the same with a NUL after it
+   * holds the next bits of the answer's hash ({@link #shapeAnswer}).
+   */
   private static final char HIERARCHY = '\0';
 
-  /** One byte that changes when the answer to a hierarchy question does (a hash: a collision keeps a stale entry). */
+  /**
+   * A byte that changes when the answer to a hierarchy question does: 7 bits of a hash of the answer, and 7 more under
+   * the question's second key (the cache keeps answers as signed bytes). A changed answer then leaves a stale entry in
+   * use once in ~16,000 rather than once in 127, which matters now that packs outlive apksim's builds
+   * ({@link ClassCache#runtimeHash}).
+   */
   private int shapeAnswer(String key) {
-    int sep = key.indexOf(HIERARCHY, 1);
-    String cls = key.substring(1, sep);
-    String rest = key.substring(sep + 1);
+    boolean second = key.charAt(key.length() - 1) == HIERARCHY;
+    long h = shapeHashes.computeIfAbsent(second ? key.substring(0, key.length() - 1) : key, this::shapeHash);
+    if (h < 0) return 0;
+    return 1 + Math.floorMod((int) (second ? h >>> 16 : h) & 0xffff, 127); // 1..127
+  }
+
+  /** Each hierarchy question's {@link #shapeHash}: its two keys are checked together, for every class read from a pack. */
+  private final ConcurrentHashMap<String, Long> shapeHashes = new ConcurrentHashMap<>();
+
+  /** A hash (32 bits) of the answer to a hierarchy question ({@code NUL class NUL method descriptor}), or -1 for none. */
+  private long shapeHash(String question) {
+    int sep = question.indexOf(HIERARCHY, 1);
+    String cls = question.substring(1, sep);
+    String rest = question.substring(sep + 1);
     int paren = rest.indexOf('(');
     var sh = shape(cls, rest.substring(0, paren), rest.substring(paren));
-    if (sh == null) return 0;
-    int h = java.util.Objects.hash(sh.superclass(), java.util.Arrays.hashCode(sh.interfaces()), sh.declares());
-    return 1 + Math.floorMod(h, 127); // 1..127: the cache keeps answers as signed bytes.
+    if (sh == null) return -1;
+    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+    crc.update((sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.declares()).getBytes(StandardCharsets.UTF_8));
+    return crc.getValue();
   }
 
   /** What a translation learned about a class it calls, or (a key starting with NUL) about the hierarchy; see {@link ClassCache}. */
@@ -575,6 +618,7 @@ final class AppClasses {
     int[] at = find(internalName);
     if (at == null) return null;
     asked.add(internalName);
+    if (profileSet != null) profileAsk(internalName);
     if (cache != null) {
       if (!aheadStarted) startTranslateAhead();
       cache.loaded(internalName);
@@ -638,7 +682,9 @@ final class AppClasses {
         answers.computeIfAbsent(owner, o -> (byte) answer(o));
         return isInterface(owner);
       }, (cls, name, desc) -> {
-        answers.computeIfAbsent(HIERARCHY + cls + HIERARCHY + name + desc, o -> (byte) answer(o));
+        String question = HIERARCHY + cls + HIERARCHY + name + desc;
+        answers.computeIfAbsent(question, o -> (byte) answer(o));
+        answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
         return shape(cls, name, desc);
       }, sink).translate();
     } catch (RuntimeException e) {
@@ -652,13 +698,43 @@ final class AppClasses {
     return new Ahead(out, refArr, putCache ? null : answers, at[0], at[1]);
   }
 
+  /**
+   * The cache's load hints: the classes the last launches of this package loaded. They are kept per package, so the
+   * list can be the package's other build's (its minified one, in R8's names), which would stand in for a first
+   * launch's speculation and leave the main thread to translate nearly everything: such a list is not used. A sample of
+   * its names tells which it is. A list a launch of this build (or of an earlier one) added to holds the classes that
+   * launch loaded, a ninth to a third of the APK's in the builds measured, however many other names it has gathered
+   * (the other build's test runs add thousands, and a list only grows); another build's holds the few names its R8
+   * rules kept (the test app's debug build: 24 of its 34,818 classes in its minified build's list).
+   */
+  private List<String> hints() {
+    List<String> h = usableHints;
+    if (h == null) {
+      List<String> all = cache == null ? List.of() : cache.hints();
+      // A sample spread over the list, not every name: the threads that use the list wait for this, and they find each
+      // name anyway, in parallel.
+      int n = Math.min(all.size(), 64), found = 0;
+      for (int i = 0; i < n; i++) if (find(all.get((int) ((long) i * all.size() / n))) != null) found++;
+      long classes = 0;
+      for (DexFile d : dexes) classes += d.classDefsSize;
+      // A quarter of the sample, or enough names for one in 50 of the APK's classes.
+      h = found * 4 >= n || (long) found * all.size() * 50 >= n * classes ? all : List.of();
+      if (h.isEmpty() && !all.isEmpty() && !Boolean.getBoolean("apksim.quiet")) {
+        System.err.printf("[apksim] load hints: %d of %d sampled names are classes of this APK, about %d of its %d classes (another build's list), not used%n",
+            found, n, (long) found * all.size() / n, classes);
+      }
+      usableHints = h;
+    }
+    return h;
+  }
+
   private void startTranslateAhead() {
     if (aheadStarted || cache == null) return;
     synchronized (this) {
       if (aheadStarted) return;
       aheadStarted = true;
     }
-    if (cache.hints().isEmpty()) return;
+    if (hints().isEmpty()) return;
     Thread planner = new Thread(this::translateAhead, "apksim-translate");
     planner.setDaemon(true);
     planner.start();
@@ -670,14 +746,14 @@ final class AppClasses {
    */
   private void translateAhead() {
     List<String> todo = new ArrayList<>();
-    for (String name : cache.hints()) {
+    for (String name : hints()) {
       // Own pack only here: looking for the class by content hashes it, which the workers below do in parallel.
       int[] at = find(name);
       if (at != null && !cache.has(at[0], name, this::answer, null)) todo.add(name);
     }
     if (todo.isEmpty()) return;
     AtomicInteger next = new AtomicInteger();
-    int threads = Math.max(1, Math.min(6, Runtime.getRuntime().availableProcessors() / 2));
+    int threads = Integer.getInteger("apksim.translateAheadThreads", Math.max(1, Math.min(6, Runtime.getRuntime().availableProcessors() / 2)));
     AtomicInteger running = new AtomicInteger(threads);
     long t0 = System.nanoTime();
     for (int t = 0; t < threads; t++) {
@@ -724,7 +800,14 @@ final class AppClasses {
     List<String> seeds = AppInfo.startupClasses();
     if (seeds.isEmpty()) return;
     specActive = true;
+    seedSet.addAll(seeds);
     for (String s : seeds) enqueueSpec(s, true);
+    // Read here, not at class initialization: a standby takes the launch with the switch (the launcher's warm list).
+    if (Boolean.parseBoolean(System.getProperty("apksim.baselineProfile", "true"))) {
+      Thread profile = new Thread(this::queueProfile, "apksim-profile");
+      profile.setDaemon(true);
+      profile.start();
+    }
     int cpus = Runtime.getRuntime().availableProcessors();
     // Keep background workers well within P-core headroom so the main thread and JIT are never preempted.
     int threads = Integer.getInteger("apksim.speculateThreads", Math.max(2, Math.min(3, cpus / 4)));
@@ -743,9 +826,11 @@ final class AppClasses {
   private void enqueueUrgentBatch(String[] refs) {
     if (firstFrame) return;
     boolean added = false;
+    Set<String> ps = profileSet;
     for (int i = refs.length - 1; i >= 0; i--) {
       String ref = refs[i];
       if (ref == null || ref.isEmpty() || ref.charAt(0) == '[') continue;
+      if (ps != null && !ps.contains(ref)) continue;  // most of a class's references are never loaded; the profile knows
       if (!seenSpec.add(ref)) continue;
       if (find(ref) == null) continue;
       urgentQueue.addFirst(ref);
@@ -760,17 +845,115 @@ final class AppClasses {
 
   private void enqueueSpec(String ref, boolean urgent) {
     if (firstFrame || ref == null || ref.isEmpty() || ref.charAt(0) == '[') return;
-    if (!urgent && specQueued.get() >= SPEC_CAP) return;
+    // With a profile the walk from the manifest keeps to its classes, as far as they go: in the order references lead
+    // to them, which the profile's own order (by name) is not.
+    Set<String> ps = profileSet;
+    boolean inProfile = ps != null && ps.contains(ref);
+    if (!urgent && ps != null && !inProfile) return;
+    if (!urgent && !inProfile && specQueued.get() >= SPEC_CAP) return;
     if (!seenSpec.add(ref)) return;
     if (find(ref) == null) return;
     if (urgent) {
       urgentQueue.addLast(ref);
     } else {
-      if (specQueued.incrementAndGet() > SPEC_CAP) return;
+      if (!inProfile && specQueued.incrementAndGet() > SPEC_CAP) return;
       specQueue.add(ref);
     }
     synchronized (specSignal) {
       specSignal.notify();
+    }
+  }
+
+  /**
+   * Steers a launch with no load hints by the APK's baseline profile ({@link BaselineProfile}: release builds made with
+   * a generated profile ship one). Once it is read, the speculation keeps to the classes it names: of the references
+   * each loaded class makes (most of which a launch never loads) and of the walk from the manifest (within the profile,
+   * past its cap); and its classes, those with startup methods first, fill the threads' idle time. The large R8 app's
+   * profile names 96% of the ~3,000 classes its first frame loads (and ~2,800 it does not): its first launch with no
+   * cache went from 633 to 539 ms. A profile made of its libraries' rules alone (the test app's names 75%) would hold
+   * the app's own classes back, so one that does not name the activity the launch starts is not used, and one that
+   * misses too many of the classes the app asks for is dropped ({@link #profileAsk}). Speculative like the rest: a
+   * translation is kept only if the app asks for its class before the first frame.
+   */
+  private void queueProfile() {
+    try {
+      ZipFile zip = zipFile();
+      ZipEntry z = zip.getEntry(BaselineProfile.ENTRY);
+      if (z == null || z.getSize() > BaselineProfile.MAX_BYTES) return;
+      byte[] bytes;
+      try (InputStream in = zip.getInputStream(z)) {
+        bytes = in.readNBytes(BaselineProfile.MAX_BYTES + 1);
+      }
+      if (bytes.length > BaselineProfile.MAX_BYTES) return;
+      java.util.LinkedHashSet<String> startup = new java.util.LinkedHashSet<>(), rest = new java.util.LinkedHashSet<>();
+      for (BaselineProfile.Dex p : BaselineProfile.parse(bytes)) {
+        int i = dexNames.indexOf(p.name());
+        if (i < 0) continue;
+        if (dexCrcs.get(i) != p.checksum()) continue;  // made for another build of this DEX file (ART keeps its zip CRC)
+        DexFile d = dexes.get(i).view();
+        int types = d.i32(0x40), methods = d.i32(0x58), methodIds = d.i32(0x5c);
+        java.util.BitSet early = new java.util.BitSet();
+        for (int m : p.startupMethods()) if (m < methods) early.set(d.u16(methodIds + m * 8));
+        for (int t = early.nextSetBit(0); t >= 0 && t < types; t = early.nextSetBit(t + 1)) startup.add(d.internalType(t));
+        for (int t : p.classTypes()) if (t < types) rest.add(d.internalType(t));
+      }
+      rest.removeAll(startup);
+      int queued = 0;
+      Set<String> all = ConcurrentHashMap.newKeySet();
+      for (Set<String> group : List.of(startup, rest)) {
+        for (String n : group) {
+          if (firstFrame) return;
+          if (n.charAt(0) == '[' || find(n) == null) continue;
+          all.add(n);
+          queued++;
+        }
+      }
+      String start = AppInfo.startActivityClass();
+      if (start == null || !all.contains(start)) {
+        if (queued > 0 && !Boolean.getBoolean("apksim.quiet")) {
+          System.err.printf("[apksim] baseline profile: %d classes, not used: the activity the app starts is not one%n", queued);
+        }
+        return;
+      }
+      for (Set<String> group : List.of(startup, rest)) {
+        for (String n : group) if (all.contains(n)) profileQueue.add(n);
+      }
+      // Queued first: profileAsk can drop the profile from here on, and clears the queue when it does.
+      synchronized (specSignal) {
+        if (firstFrame) {
+          profileQueue.clear();  // onFirstFrame's clear may have come before these
+          return;
+        }
+        profileSet = all;
+        specSignal.notifyAll();
+      }
+      if (queued > 0 && !Boolean.getBoolean("apksim.quiet")) {
+        System.err.printf("[apksim] baseline profile: %d classes to translate ahead (%d with startup methods)%n", queued, startup.size());
+      }
+    } catch (IOException | RuntimeException e) {
+      // No profile, or one this does not read: the other predictions only.
+    }
+  }
+
+  /**
+   * Counts a class the app asked for against the profile: one that misses more than one in eight of them, from the
+   * 200th on, was made for other code paths (an older build's, or its libraries' alone) and stops steering the
+   * speculation. The large R8 app's misses stay under 5% all through its first launch; the test app's library-only
+   * profile misses 16% of its first 200 (it is not used anyway: it does not name the app's activity).
+   */
+  private void profileAsk(String name) {
+    Set<String> ps = profileSet;
+    if (ps == null || firstFrame) return;
+    int asks = profileAsks.incrementAndGet();
+    int misses = ps.contains(name) ? profileMisses.get() : profileMisses.incrementAndGet();
+    if (asks < 200 || misses * 8 <= asks) return;
+    synchronized (specSignal) {
+      if (profileSet != ps) return;
+      profileSet = null;
+    }
+    profileQueue.clear();
+    if (!Boolean.getBoolean("apksim.quiet")) {
+      System.err.printf("[apksim] baseline profile: dropped, %d of the %d classes asked for since it was read are not in it%n", misses, asks);
     }
   }
 
@@ -779,10 +962,15 @@ final class AppClasses {
     while (!firstFrame) {
       String name = urgentQueue.pollFirst();
       if (name == null) name = specQueue.poll();
+      boolean fromProfile = false;
+      if (name == null && (name = profileQueue.poll()) != null) {
+        if (!seenSpec.add(name)) continue;  // the queues above have had it
+        fromProfile = true;
+      }
       if (name == null) {
         synchronized (specSignal) {
           if (firstFrame) return;
-          if (urgentQueue.isEmpty() && specQueue.isEmpty()) {
+          if (urgentQueue.isEmpty() && specQueue.isEmpty() && profileQueue.isEmpty()) {
             try {
               specSignal.wait(25);
             } catch (InterruptedException e) {
@@ -792,6 +980,8 @@ final class AppClasses {
         }
         continue;
       }
+      Set<String> ps = profileSet;
+      if (!fromProfile && ps != null && !ps.contains(name) && !seedSet.contains(name)) continue;  // queued before it was read
       if (asked.contains(name) || ahead.containsKey(name)) continue;
       int[] at = find(name);
       if (at == null) continue;
@@ -809,8 +999,9 @@ final class AppClasses {
             return;
           }
           translatedAheadCount.incrementAndGet();
-          // Bounded cold BFS from manifest seeds only while specQueued < SPEC_CAP; live main-thread loads drive urgentQueue directly.
-          if (a.refs != null && specQueued.get() < SPEC_CAP) {
+          // Bounded cold BFS from manifest seeds only while specQueued < SPEC_CAP (with a profile: within its classes, see
+          // enqueueSpec); live main-thread loads drive urgentQueue directly.
+          if (a.refs != null && (profileSet != null || specQueued.get() < SPEC_CAP)) {
             for (String ref : a.refs) enqueueSpec(ref, false);
           }
         }
@@ -839,7 +1030,7 @@ final class AppClasses {
       if (loadAheadStarted) return;
       loadAheadStarted = true;
     }
-    List<String> names = cache.hints();
+    List<String> names = hints();
     if (names.isEmpty()) return;
     AtomicInteger next = new AtomicInteger();
     int threads = Integer.getInteger("apksim.loadAheadThreads", Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)));

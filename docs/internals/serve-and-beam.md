@@ -149,6 +149,21 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
   when a page asks, `--launchd` taking the socket on stdin; `SlotPack`: a session's data slot and `.device` folder
   zipped by the server (`handoff`) and unpacked by the agent into a `bm<12 hex>-0` slot, docs/beam.md phase 5; the page is
   `resources/dev/apksim/serve/serve.html`). Runs on a plain JVM with only apksim.jar: no Robolectric or Android there.
+- **Hashing uploads** (2026-12-03): the agent hashes every build a page sends (SHA-256, as it is received:
+  `Catalog.store`) and reads its v2/v3 signers, which digests the whole APK again (`ApkSigners`: SHA-256 of each 1 MB
+  chunk, then of the chunks' digests), for the build's identity and its siblings' caches (`Serve.beamSiblings`). The
+  JVM of `apksim serve` and `beam` ran C1 only (`TieredStopAtLevel=1`, as the launcher's other tools do), and C1 has no
+  SHA-256 intrinsics: a 180 MB APK took ~0.83 s a pass. It now runs full tiered compilation (~0.09 s a pass; ~4 MB more
+  idle), and `ApkSigners.digestChunks` digests the chunks on this thread and up to 7 helpers (one per 4 chunks, fewer
+  than the cores). Even with the intrinsics, hashing in the loop that copies an upload to disk ran at about the speed
+  a page sends over loopback: `Catalog.TrailingDigest` hashes on a thread of its own that reads back what has been
+  written (the page cache), so the two overlap (a 182 MB build's start 0.12 -> 0.09 s, a 69 MB one's ~0.01 s less). `scripts/beam-bench.py` measures a page's start to the first frame in the tab, with an agent of its
+  own (`--mode new|same|sibling`); A B B A against 0.82, one run each, the share that is not the instance's own first
+  frame (`total - own-ff`): a 69 MB R8 app's new build 0.13-0.14 s (main 0.67-0.73), a second build of it 0.08 s
+  (0.63-0.64); a 182 MB debug build's new build 0.20-0.21 s (1.64-1.65), a second build 0.16-0.31 s (1.64); the test
+  app's second build 0.05 s (0.16). The bench's second build is the first with one asset added, its DEX files the
+  same, so its classes come from the first build's packs by name: a rebuild after a code change looks them up by
+  content (not timed). docs/beam.md "Measurements to keep" has the totals.
 - `FrameStream`: the screen as JPEG or H.264 frames for `apksim serve` (see "apksim serve"; H.264 is
   `video/H264Encoder`: VideoToolbox in `native/h264enc.m`, OpenH264 opened at run time in
   `native/linux/h264enc_linux.c`, `libh264enc`). On the Mac it opens a low-latency session, or an ordinary one when

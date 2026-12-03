@@ -219,48 +219,96 @@ public final class ApkSigners {
   /**
    * The v2/v3 content digest: the entries (up to the signing block), the central directory and the end record (its
    * central directory offset read as the signing block's start), each in 1 MB chunks digested as 0xa5, length, bytes;
-   * then 0x5a, the chunk count and every chunk's digest.
+   * then 0x5a, the chunk count and every chunk's digest. The chunks are independent, so several threads digest them
+   * (positional reads of one channel): a 170 MB APK took ~0.8 s on one core of the agent's JVM.
    */
   private static byte[] contentDigest(FileChannel ch, Layout l, String alg) throws IOException, java.security.GeneralSecurityException {
-    MessageDigest top = MessageDigest.getInstance(alg), chunk = MessageDigest.getInstance(alg);
+    MessageDigest top = MessageDigest.getInstance(alg);
     ByteBuffer eocd = ByteBuffer.allocate((int) (l.size() - l.eocd())).order(ByteOrder.LITTLE_ENDIAN);
     ch.read(eocd, l.eocd());
     eocd.putInt(16, (int) l.blockStart());
     eocd.flip();
     long[][] sections = {{0, l.blockStart()}, {l.cd(), l.eocd()}};
-    long count = 0;
-    for (long[] s : sections) count += (s[1] - s[0] + CHUNK - 1) / CHUNK;
-    count += (eocd.remaining() + CHUNK - 1) / CHUNK;
+    long fileChunks = 0;
+    for (long[] s : sections) fileChunks += (s[1] - s[0] + CHUNK - 1) / CHUNK;
+    long count = fileChunks + (eocd.remaining() + CHUNK - 1) / CHUNK;
     if (count > Integer.MAX_VALUE) throw new IOException("too large");
+    long[] starts = new long[(int) fileChunks];
+    int[] lengths = new int[(int) fileChunks];
+    int k = 0;
+    for (long[] s : sections) {
+      for (long at = s[0]; at < s[1]; at += CHUNK) {
+        starts[k] = at;
+        lengths[k++] = (int) Math.min(CHUNK, s[1] - at);
+      }
+    }
+    byte[][] digests = new byte[(int) count][];
+    digestChunks(ch, alg, starts, lengths, digests);
+    MessageDigest chunk = MessageDigest.getInstance(alg);
+    while (eocd.hasRemaining()) {
+      int n = Math.min(CHUNK, eocd.remaining());
+      chunk.update(chunkPrefix(n));
+      chunk.update(slice(eocd, n));
+      digests[k++] = chunk.digest();
+    }
     ByteBuffer head = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN);
     head.put((byte) 0x5a).putInt((int) count);
     top.update(head.array());
-    ByteBuffer buf = ByteBuffer.allocate(CHUNK);
-    ByteBuffer prefix = ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN);
-    for (long[] s : sections) {
-      for (long at = s[0]; at < s[1]; at += CHUNK) {
-        int n = (int) Math.min(CHUNK, s[1] - at);
-        buf.clear().limit(n);
-        while (buf.hasRemaining()) {
-          if (ch.read(buf, at + buf.position()) < 0) throw new IOException("the APK ended early");
+    for (byte[] d : digests) top.update(d);
+    return top.digest();
+  }
+
+  private static byte[] chunkPrefix(int n) {
+    return new byte[] {(byte) 0xa5, (byte) n, (byte) (n >>> 8), (byte) (n >>> 16), (byte) (n >>> 24)};
+  }
+
+  /** Each file chunk's digest into `out` (same index), on up to 8 threads: this one and helpers that end with it. */
+  private static void digestChunks(FileChannel ch, String alg, long[] starts, int[] lengths, byte[][] out)
+      throws IOException, java.security.GeneralSecurityException {
+    int n = starts.length;
+    java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.atomic.AtomicReference<Throwable> failed = new java.util.concurrent.atomic.AtomicReference<>();
+    Runnable work = () -> {
+      try {
+        MessageDigest md = MessageDigest.getInstance(alg);
+        byte[] arr = new byte[CHUNK];
+        for (int i; failed.get() == null && (i = next.getAndIncrement()) < n; ) {
+          int len = lengths[i];
+          ByteBuffer buf = ByteBuffer.wrap(arr, 0, len);
+          while (buf.hasRemaining()) {
+            if (ch.read(buf, starts[i] + buf.position()) < 0) throw new IOException("the APK ended early");
+          }
+          md.update(chunkPrefix(len));
+          md.update(arr, 0, len);
+          out[i] = md.digest();
         }
-        buf.flip();
-        prefix.clear();
-        prefix.put((byte) 0xa5).putInt(n);
-        chunk.update(prefix.array());
-        chunk.update(buf);
-        top.update(chunk.digest());
+      } catch (Throwable t) {
+        failed.compareAndSet(null, t);
+      }
+    };
+    // A helper per 4 MB past the first, at most 7 (and the cores there are): small APKs stay on this thread.
+    int helpers = (int) Math.min(Math.min(7, Runtime.getRuntime().availableProcessors() - 1), n / 4);
+    Thread[] ts = new Thread[Math.max(0, helpers)];
+    for (int i = 0; i < ts.length; i++) {
+      ts[i] = new Thread(work, "apksim-apk-digest-" + i);
+      ts[i].setDaemon(true);
+      ts[i].start();
+    }
+    work.run();
+    for (Thread t : ts) {
+      try {
+        t.join();
+      } catch (InterruptedException e) {
+        failed.compareAndSet(null, e);
+        Thread.currentThread().interrupt();
       }
     }
-    while (eocd.hasRemaining()) {
-      int n = Math.min(CHUNK, eocd.remaining());
-      prefix.clear();
-      prefix.put((byte) 0xa5).putInt(n);
-      chunk.update(prefix.array());
-      chunk.update(slice(eocd, n));
-      top.update(chunk.digest());
-    }
-    return top.digest();
+    Throwable t = failed.get();
+    if (t instanceof IOException e) throw e;
+    if (t instanceof java.security.GeneralSecurityException e) throw e;
+    if (t instanceof RuntimeException e) throw e;
+    if (t instanceof Error e) throw e;
+    if (t != null) throw new IOException("the APK's digest was interrupted", t);
   }
 
   /**

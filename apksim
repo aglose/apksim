@@ -704,7 +704,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).
       -Dapksim.beamSandbox=*|-Dapksim.beamBuildCache=*|-Dapksim.beamSiblingCaches=*) ;;
-      -Dapksim.classCache=*|-Dapksim.idleSleep=*|-Dapksim.apkCacheMB=*|-Dapksim.loadAhead=*|-Dapksim.loadAheadThreads=*|-Dapksim.peephole=*|-Dapksim.compatTable=*|-Dapksim.vsync=*|-Dapksim.freshDownload=*|-Dapksim.downloadConnections=*|-Dapksim.overlapDownload=*|-Dapksim.downloadHeaders=*|-Dapksim.downloadNetrc=*|-Dapksim.netrcFile=*) ;;
+      -Dapksim.classCache=*|-Dapksim.baselineProfile=*|-Dapksim.speculateThreads=*|-Dapksim.translateAheadThreads=*|-Dapksim.idleSleep=*|-Dapksim.apkCacheMB=*|-Dapksim.loadAhead=*|-Dapksim.loadAheadThreads=*|-Dapksim.peephole=*|-Dapksim.compatTable=*|-Dapksim.vsync=*|-Dapksim.freshDownload=*|-Dapksim.downloadConnections=*|-Dapksim.overlapDownload=*|-Dapksim.downloadHeaders=*|-Dapksim.downloadNetrc=*|-Dapksim.netrcFile=*) ;;
       # Recording launches cold: its sandbox must let it write the recording's folder (a standby's is fixed).
       -Dapksim.network=replay:*|-Dapksim.networkProfile=*|-Dapksim.networkRedact=*|-Dapksim.networkMatch=*) ;;
       # fetch:OUT writes OUT, which a standby's sandbox allows only under STATE; it fetches over the network, as conditions do.
@@ -781,7 +781,9 @@ if [[ -n "${SERVE:-}" ]]; then
   if [[ "$OS" == Linux && $$ == 1 && "${1:-}" != --beam ]] && command -v tini >/dev/null; then
     exec tini -- "$ROOT/apksim" serve "$@"
   fi
-  exec "$JAVA" -XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1 -Dapksim.root="$ROOT" -Dapksim.state="$STATE" \
+  # Full tiered compilation, unlike the other tools here: only C2 has SHA-256 intrinsics, and the agent hashes every
+  # uploaded build and verifies its signers (a 180 MB APK: ~0.83 s a pass at C1, ~0.09 s with C2; ~4 MB more idle).
+  exec "$JAVA" -XX:+UseSerialGC -Xmx256m -Dapksim.root="$ROOT" -Dapksim.state="$STATE" \
     -cp "$ROOT/work/apksim.jar" dev.apksim.serve.Serve "$@"
 fi
 # From here on this is an instance (rec secrets, replay's plan and serve are above): an app must not learn where the

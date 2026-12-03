@@ -591,7 +591,7 @@ public final class Bundles {
     b.append("wall time: ").append(Instant.now()).append('\n');
     b.append("time zone: ").append(TimeZone.getDefault().getID()).append('\n');
     b.append("device: ").append(safe(Bundles::device)).append('\n');
-    b.append("runtime: ").append(safe(ClassCache::runtimeHash)).append('\n');
+    b.append("runtime: ").append(safe(ClassCache::jarHash)).append(" (translated classes: ").append(safe(ClassCache::runtimeHash)).append(")\n");
     Map<String, String> args = new TreeMap<>();
     String prefix = "apksim.instrument.";
     for (String k : System.getProperties().stringPropertyNames()) {

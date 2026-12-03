@@ -178,9 +178,10 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   other checkout's. Check `git log origin/main` before branching: a worktree cut before a history rewrite shares no
   history with main (rebuild the change on main rather than pushing it).
 - **Benchmarks:** measurements are noisy when the machine is busy (WindowServer and the Claude app use CPU). Use
-  interleaved A/B runs, not one-offs. After a build, the first launch of each APK other than the test app is cold
-  (no class cache): run each once before `bench.py`. Read an idle memory footprint after the 3 s idle trim, with
-  the machine's memory pressure beside it (launch.md "Rules").
+  interleaved A/B runs, not one-offs. After a build that changes what the class cache's key covers (the translator,
+  `ClassCache.keyPart`), the first launch of each APK other than the test app is cold: run each once before
+  `bench.py`. Read an idle memory footprint after the 3 s idle trim, with the machine's memory pressure beside it
+  (launch.md "Rules").
 - `scripts/build.sh` writes the jar beside the old one and renames it, so running instances keep their classes.
 - zsh is the shell: `==` and unquoted globs (`--include=*.kt`) break one-liners. Quote them, or use bash/python.
 - **Never read, print or edit `work/autofill/<package>.properties`** (the owner's sign-in for `Autofill`); if it is

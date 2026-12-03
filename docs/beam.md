@@ -1651,6 +1651,22 @@ Measured 2026-11-08 (test app, Apple Silicon Mac, 120 Hz display, Chrome 156; `b
 | Fill: a browser resize to frames at the new size | within the 100 ms send interval plus one frame |
 | A simulator window drag to the tab | within a moment (the next frame), no size sent back |
 
+Measured 2026-12-03 (`scripts/beam-bench.py`, an agent of its own and a page acting as a trusted site; A B B A
+against 0.82, "before", one run each; "own" is the instance's first frame, the rest is the agent's):
+
+| Page start to first frame in the tab | New build / second build of the app (its first build's caches and DEX files) |
+|---|---|
+| Test app (15 MB) | 0.60-0.61 s / 0.26 s (before: 0.71-0.72 / 0.37 s); the same build again: 0.24 s, as before |
+| A 69 MB R8 app | 0.64-0.68 s, own 0.51-0.54 / 0.32-0.33 s, own 0.24-0.25 (before: 1.33-1.40, own 0.66-0.67 / 0.87-0.88, own 0.24) |
+| A 182 MB debug build | 1.32-1.39 s, own 1.12-1.18 / 0.59-0.74 s, own 0.43 (before: 2.77-2.78, own 1.12-1.14 / 2.04, own 0.40) |
+
+The second build is the first with one asset added. A rebuild after a code change has new DEX files, whose classes
+are looked up by content in the first build's packs; that was not timed.
+
+Most of the change is the agent hashing and verifying uploads with its JIT's SHA-256 intrinsics, and on several
+threads (docs/internals/serve-and-beam.md "Hashing uploads"); the R8 app's own first frame for a new build is the
+speculation keeping to its baseline profile (docs/internals/translator-and-caches.md).
+
 ## Risks
 
 - Browsers restricting pages' access to local services keep tightening. Chrome 156 allows it behind a

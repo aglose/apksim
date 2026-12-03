@@ -121,6 +121,8 @@ jobs:
           retention-days: 1
       - name: Translator check (R8 and D8 fixtures)
         run: scripts/check-translator.sh
+      - name: Class cache key check (the translator and the keyed classes use nothing outside the key translations are kept by; what it leaves out are same-kind copies)
+        run: python3 scripts/class-cache-key-check.py
       - name: Corpus check's own proof (the link check fails on the translator fixtures without the hierarchy)
         run: python3 scripts/corpus.py --selftest
       - name: Call-site check (direct binding, re-binding after invalidation, the binding race)

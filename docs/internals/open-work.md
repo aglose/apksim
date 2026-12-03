@@ -12,6 +12,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   found within 16 frames); the first snapshot of a run, which is uncompiled code (15 to 45 ms once).
 - **The owner's app's tests in CI:** docs/plan.md phase 0 (measure on a Linux runner, the four failures that are the
   app's).
+- **First launches of an app (2026-12-03):** a launch with no load hints still trails one with exact hints: the large
+  R8 app with no class cache, ~515-540 ms speculating with its baseline profile, ~355 ms with exact hints, ~250 ms
+  cached. The speculation finds the classes in another order than the app asks for them. Measured and not kept:
+  warming the translator's JIT in each standby before the hand-off (~10% off a first launch, but CPU at every standby
+  boot); 5 speculation threads instead of 3 (534 against 539 ms); the baseline profile as a plain filler after the
+  other queues (594 against 590 ms: it helps only as a filter); reusing translated classes across apps by content (the
+  test app and a debug app share 8% of their classes by `ClassHash`). Known, rare and older than the narrower key: a
+  debug app's main code calling, by a static, super or method-handle call, an interface that only its test APK
+  defines is translated for a plain launch as a call to a class, and the entry is kept for test runs (a `NOT_APP`
+  answer is not checked again, and `ClassCache.open` gives test runs no key of their own).
 - **Frame pacing to a strict 120 Hz:** remaining stragglers come from CPU raster (~6-7 ms for busy full-screen
   frames, single core) and GPU wait on heavy shaders. Not yet tried: zero-copy GPU output (render into Bitmap memory).
 - **Display vsync pacing is the default (2026-11-03):** Host starts each animation frame 0.3 ms after the display's

@@ -30,10 +30,92 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   volume repeat PIDs. `scripts/apk-cache-check.sh` checks it (CI: `ci-smoke.sh`).
 - `ClassCache`: translated classes kept between launches in `work/cache/classes/<runtime hash>/<dex crc>.pack`.
   An entry is used only while the "is X an interface?" answers it was translated with still hold, and the
-  hierarchy answers a retargeted super call used (the translator's only inputs from other classes). `<package>.classes` lists what the app loaded, so worker threads
-  pre-translate the classes of changed DEX files once the app asks for its first class. The runtime hash covers
-  every class in `apksim.jar`, so any rebuild starts with a cold cache. `--jvm -Dapksim.classCache=false` turns
-  it off.
+  hierarchy answers a retargeted super call used (the translator's only inputs from other classes; each kept as 14
+  bits of a hash in two one-byte answers, so a changed hierarchy leaves a stale entry in use once in ~16,000).
+  `<package>.classes` lists what the app loaded, so worker threads pre-translate the classes of changed DEX files once
+  the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.
+  The runtime hash (the folder's name) covers what a translation depends on, not the whole of apksim
+  (`ClassCache.keyPart`): the entries of `dev/apksim/dex/`, `AppClasses` and `ClassCache` (and their nested classes),
+  the stand-ins outside `dev/apksim/` an app's code may call (window extensions, GLES, wearable: what a translation
+  learned about a class the app does not define, whether it is an interface, is never checked again), the class
+  path's jar names (framework, Robolectric and ASM versions), the names of `android-all*.jar` in Robolectric's
+  dependency folder (the launcher puts `android-all-flat.jar`, a constant name, on the class path in place of the
+  instrumented jar it was made from) and the JDK's release (it answers for `java.*`). Not apksim's copies of
+  Robolectric's classes, which differ from Robolectric's own (whose jar's name is keyed) only in their code and which
+  no app names, nor its copy of JUnit's (a test APK brings its own), nor the jar's manifest (the JDK that built it).
+  It used to cover every entry of the jar, so every release and every local build started every app's classes again:
+  of the 95 upgrades from one release to the next so far, 65 changed none of the classes the key now covers and no
+  dependency's version (all ten from 0.72 to 0.82, and 5 that changed only the Robolectric copies). First frame after
+  an upgrade, local, medians of 3 interleaved against 0.82 (which kept nothing): the large R8 app 565 ms on 0.82, 238
+  ms when the release keeps the translator (cached: 232), 332 ms when it changes it (hints carried over, below); its
+  debug build 1152, 401 and 696 ms (cached 399); the test app 490, 173 and 318 ms (cached 179). The rest of apksim reaches translated code only through what
+  the translator writes: it names the runtime classes its output calls (`SimClock`, `GpuCanvas`...) as strings, so
+  changing one of those calls means changing the translator. `scripts/class-cache-key-check.py` (CI quick checks)
+  reads the constant pools of the translator and of the keyed classes, and fails on an apksim class outside the key
+  that one uses (unless its `ALLOWED` table gives the reason it cannot change a translation: `AppInfo` and
+  `BaselineProfile` only choose what to translate ahead, `ResourceHits` is used at run time only...), on a system
+  property the translator reads that `ClassCache.open` adds no suffix for, and on a class or resource the translator
+  loads by name. It runs `ClassCacheKeyCheck` first, with apksim's class path, for what a reference scan cannot see:
+  each class outside `dev/apksim/` the key leaves out must be a copy of a class of another jar on the class path, of
+  the same kind (interface or class), or one of apksim's own two it lists with the reason no app names them
+  (`ApksimClock`, a thread of the `FailOnTimeout` copy); every `KEYED_CLASSES` name must be a class of the jar; and the
+  key must change with the `android-all*.jar` names and the JDK's release. Narrowing the key to the translator alone,
+  or dropping one of those inputs, fails it (each tried). Failure
+  bundles' `runtime:` line names the whole jar (`ClassCache.jarHash`) and this key. `scripts/build.sh` renames a new
+  jar over the old one while instances run, and a key read from the new jar would keep the old translator's output
+  until the translator next changed: each process notes its jar first thing (`ClassCache.noteJar`) and keeps no
+  classes if the file has changed by the time it reads the key (a rename during the JVM's own start is not seen).
+  Load hints outlive the key: which classes an app loads does not depend on the translator, so a launch with none under
+  its own key takes the newest under another (this machine's folders, or a beamed build's own cache, before its
+  siblings'; read only, saved under the new key at the first save), and `sweep` links an old key's hint files into
+  the current folder (when it has none for that app, and they are under 14 days old; a link, as a rename would replace
+  a list another process had just saved there) before deleting the rest. It judges another key's folder by the
+  folder's time, which every launch that opens the folder sets: one that finds every class cached writes nothing into
+  it, and a `--debug` or coverage launch's sweep dropped a folder in daily use that had gone a day without a save. The
+  first launch after a translator change then translates ahead what the app will load instead of speculating: the
+  test app, `translated 2824 of 2851 classes missing from their pack ahead in 133 ms`. More threads for that do not
+  help: 9 or 11 instead of 6 (`-Dapksim.translateAheadThreads`, on the launcher's warm list) made such a launch slower
+  (the debug build 646, 694 and 700 ms, the R8 app 349, 363 and 379 ms; medians of 3, interleaved). A hint file is touched when
+  read, as a pack is: a save rewrites it only when the app loaded a class it did not name, so an app that loaded the
+  same classes every launch lost its list two weeks after it last changed. Hints are kept per package, so a debug
+  build can find its minified build's list, in R8's names: the test app's debug build reached its first frame in 582 ms
+  with it, its main thread translating all but 10 of its classes itself. Such a list is not used (`AppClasses.hints`):
+  when fewer than a quarter of 64 names spread over the list are classes of the APK, and those, scaled to the whole
+  list, come to fewer than one in 50 of the APK's classes, the launch speculates as if it had none (`load hints: 1 of
+  64 sampled names are classes of this APK, about 33 of its 34818 classes (another build's list), not used`): 724 ms
+  against 711 with no list (using the list, as before: 977 against 701, in a run of its own; medians of 5,
+  interleaved, on a busy machine). The share
+  alone does not tell the two apart: a list only grows, with every class either build loaded (the debug build's test
+  runs add thousands), so a build's own names can stay a minority of its package's list for good. A list that a launch
+  of the build, or of an earlier build of it, added to holds the classes that launch loaded, a ninth to a third of
+  the APK's (the test app's debug build 4,115 of 34,818, its minified build 2,123 of 7,239, the large R8 app 2,983 of
+  11,199); another build's holds the few names its R8 rules kept (24 of the debug build's classes in the minified
+  build's list). Refusing every list under a quarter of the sample whose build had nothing cached made a rebuilt
+  build's first launch (new DEX files) slower than using it: the minified test app, its names a quarter of the list
+  behind the debug build's, 127 ms over its own list alone where using the list costs 60; the R8 app, its list four
+  fifths other names, 174 where using it costs 6 (medians of 5 differences of interleaved pairs). A sample, not every
+  name, because the threads that use the list wait for the check (and find each name anyway, in parallel): with every
+  name checked, and each hierarchy answer's hash worked out once per key instead of once per question
+  (`AppClasses.shapeHashes`), the debug build's cached launch took 427 ms against 0.82's 400 (medians of 3,
+  interleaved); with the sample and the memo, 401 against 399 (medians of 5).
+- First launches with no load hints (`AppClasses.startSpeculateAhead`): 2 threads (3 from 12 cores: cores / 4, between 2 and 3; `-Dapksim.speculateThreads`) translate
+  speculatively, a translation kept only if the app asks for its class before the first frame: the classes each class
+  the main thread loads refers to (in front), a walk from the manifest's classes (capped at 400) and, when the APK has
+  one made for it, the classes its baseline profile names (`BaselineProfile`: `assets/dexopt/baseline.prof`, ART's
+  format V010_P, which the Android Gradle plugin writes for release builds; a DEX file's checksum there is its zip CRC,
+  not its header's). With a profile, the queues keep to its classes, because most of a class's references are never
+  loaded, and the walk is not capped. The large R8 app's profile (its own: it names the app's classes) names 5,772 classes, 96%
+  of the 2,983 its first frame loads, in name order, which says nothing of load order (nor does the DEX files' class
+  order: rank correlation 0.06 with the load order). One made of the libraries' rules alone holds the app's own
+  classes back: the test app's minified build's names 75% of what it loads, and keeping to it slowed that first launch
+  (910 against 441 ms, medians of 3). So a profile that does not name the activity the launch starts is not used
+  (`baseline profile: 2726 classes, not used: ...`), and one that misses more than one in eight of the classes the app
+  asks for, from the 200th on, is dropped mid-launch (`AppClasses.profileAsk`; the R8 app's misses stay under 5%).
+  The R8 app's first launch, local, no class cache, medians of 5 interleaved: 633 ms without the profile and 539 ms
+  with it (5 threads: 534 ms) one day, 542 and 514 ms another; 355 ms with exact hints and no translations (the main
+  thread still translates 500-1,000 classes itself without them), 250 ms cached. `-Dapksim.baselineProfile=false`
+  turns it off (on the launcher's warm list, as is `-Dapksim.speculateThreads`). `ci-smoke.sh`'s minified app leg
+  checks that its first launch in the image finds, parses and matches its profile.
   A DEX file with a new CRC is not all new (issue 558): a rebuilt debug app changes nearly every file's checksum while
   ~99.7% of its classes are what they were, a string added anywhere moving every later index. Each saved class is also
   in `<package>.index` (content hash -> the pack holding it, entries whose pack is gone dropped at each save), by
@@ -71,7 +153,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   is read from the parameter, and an adjacent `xstore n; xload n` with n dead after (liveness, handlers included)
   goes, so a getter is `aload_0 getfield ireturn` rather than 7 bytecodes. ~15% fewer bytecodes, ~4% off a warm
   launch; `-Dapksim.peephole=false` for A/B (its own class cache). The translator runs on every class a launch
-  after a rebuild asks for, so its data is flat (2026-11-03, from a JFR profile of `scripts/translate-all.java`):
+  after a change to it asks for, so its data is flat (2026-11-03, from a JFR profile of `scripts/translate-all.java`):
   Peephole and liveness work per basic block over `long` words, labels exist only at block starts (every
   instruction only with debug info), DEX references sit in arrays by index shared across threads' views. That
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
@@ -88,7 +170,8 @@ register's JVM local holds the declared kind (`LocalRanges`), so a debugger neve
 Split methods (`emitSplit`) get line numbers but no locals (their registers live in arrays). Without `--debug`,
 classes are byte-identical to before: debug info cost ~30 ms of a warm launch (bigger classes to load; R8 builds
 such as the owner's app carry a line entry per instruction) and ~5% of a cold one. Debug classes have their own class
-cache (`work/cache/classes/<hash>-debug`), so the first `--debug` launch after a build translates everything.
+cache (`work/cache/classes/<hash>-debug`), so the first `--debug` launch after a build that changes the class cache's
+key (the translator, `ClassCache.keyPart`) translates everything, ahead from the load hints a new folder borrows.
 Checked with a JDI client (what IntelliJ uses): `count++` at MainActivity.kt:63 stops with `$count$delegate`.
 R8-minified apps have pc-encoded lines (retrace them with the app's mapping file) and no locals.
 

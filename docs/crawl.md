@@ -555,7 +555,8 @@ What to know:
   top level. `sources` are still written from what the DEX names, but a reader must not select screens by them then
   (walk everything again, or crawl a debug build for maps); `classes` and `resources` stand. No mapping file is read yet.
 - Cost: `--record-deps` launches can be warm (`--standby`: the standby reads `-Dapksim.deps` as it takes the launch, `Probes.reload`, before any app class is translated), and probed classes have their own class cache, so
-  the first walk with `--record-deps` after a build translates every class once more. See "Measured" for walk times.
+  the first walk with `--record-deps` after an apksim build that changes the class cache's key (the translator)
+  translates every class once more. See "Measured" for walk times.
 
 ## What a screen is
 
