@@ -695,6 +695,80 @@ public final class TestActivities {
     }
   }
 
+  private static final boolean FINISH_LEFT_OPEN =
+      Boolean.parseBoolean(System.getProperty("apksim.finishLeftOpenActivities", "true"));
+
+  /**
+   * A test ended: the activities it left alive (one it started with startActivity and nothing finished, a scenario it
+   * did not close) are finished, paused, stopped and destroyed, top first, and their windows (leaked dialogs and
+   * popups too) removed, as AndroidJUnitRunner's ActivityFinisherRunListener and ActivityThread do on a device
+   * (issue 735). Robolectric's reset only forgets them: never destroyed, their lifecycle scopes, ViewModels and
+   * observers lived on into the next test of the same process. The main queue's due tasks then run, so that what the
+   * teardown posted is not dropped by the reset. An app callback that throws here is logged, and the test's
+   * outcome stands. {@code -Dapksim.finishLeftOpenActivities=false} leaves them alive.
+   */
+  static void finishLeftOpen() {
+    if (!FINISH_LEFT_OPEN || !canRunMainQueue()) return;
+    List<Activity> left = new ArrayList<>(alive());
+    List<Activity> shown = withWindows();  // bottom to top
+    left.sort(java.util.Comparator.comparingInt((Activity a) -> shown.indexOf(a)).reversed());
+    for (Activity a : left) {
+      try {
+        ActivityController<?> c = controller(a);
+        if (c == null || a.isDestroyed()) continue;
+        Bundles.finishing(a);
+        ReflectionHelpers.setField(Activity.class, a, "mFinished", true);
+        if (a.isResumed()) c.pause();
+        if (!(boolean) ReflectionHelpers.getField(a, "mStopped")) c.stop();
+        c.destroy();
+      } catch (Throwable e) {
+        System.err.println("[apksim] finishing " + a.getClass().getName() + ", left open by the test: " + e);
+        e.printStackTrace();
+      }
+    }
+    android.view.WindowManager wm = (android.view.WindowManager)
+        RuntimeEnvironment.getApplication().getSystemService(Context.WINDOW_SERVICE);
+    List<View> roots = ReflectionHelpers.getField(android.view.WindowManagerGlobal.getInstance(), "mViews");
+    for (View root : new ArrayList<>(roots)) {
+      try {
+        Activity owner = activityOf(root);
+        if (owner != null && left.contains(owner)) wm.removeViewImmediate(root);
+      } catch (Throwable e) {
+        System.err.println("[apksim] removing a window left open by the test: " + e);
+      }
+    }
+    // What the teardown posted (a detached Compose view's recomposer and dispatcher work) runs before Robolectric's
+    // reset empties the queue: dropped, it left Compose's process-wide main dispatcher waiting for a message that
+    // never came, and later tests' Compose screens stood still. Due tasks only, for at most 2 s (an endless frame loop).
+    org.robolectric.shadows.ShadowLooper main = Shadow.extract(Looper.getMainLooper());
+    runDue(main, () -> false, System.nanoTime() + 2_000_000_000L);
+  }
+
+  /**
+   * The activities not yet destroyed, as the device's runner finds them: androidx.test's lifecycle monitor, in the
+   * test APK. Without one (no androidx.test.runner), those with a window.
+   */
+  private static java.util.Collection<Activity> alive() {
+    java.util.Set<Activity> out = new java.util.LinkedHashSet<>(withWindows());
+    try {
+      ClassLoader l = ClassLoader.getSystemClassLoader();
+      Class<?> registry = Class.forName("androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry", true, l);
+      Class<?> stage = Class.forName("androidx.test.runner.lifecycle.Stage", true, l);
+      Object monitor = registry.getMethod("getInstance").invoke(null);
+      java.lang.reflect.Method in = Class.forName("androidx.test.runner.lifecycle.ActivityLifecycleMonitor", true, l)
+          .getMethod("getActivitiesInStage", stage);
+      for (Object s : stage.getEnumConstants()) {
+        if (((Enum<?>) s).name().equals("DESTROYED")) continue;
+        for (Object a : (java.util.Collection<?>) in.invoke(monitor, s)) out.add((Activity) a);
+      }
+    } catch (ClassNotFoundException e) {
+      // no androidx.test.runner in this test APK
+    } catch (Exception e) {
+      System.err.println("[apksim] activities left open by the test: " + e);
+    }
+    return out;
+  }
+
   static void beforeReset() {
     composeIdling = null;
     parkCarryNanos = 0;

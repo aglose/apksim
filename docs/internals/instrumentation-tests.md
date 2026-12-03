@@ -237,8 +237,20 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   holds the main thread): `instrument.py` reports that test failed and runs the rest in a new process.
   The timeout failure carries a suppressed report (`TimeoutDiagnostics`, issue 604, read on a daemon thread waited for
   at most 1.5 s so a lock cannot stall the watchdog; the halt message has it too): the main looper thread's stack when it
-  is not the timed-out one, each window root's has-window-focus and is-layout-requested, and the names of Espresso's
-  registered idling resources, not asked if idle (their code must not run off the test thread).
+  is not the timed-out one, each window root's owner (`activity C@id, resumed`, `dialog of C@id, stopped`, `popup of
+  ...`, `toast of ...`; issue 735), has-window-focus and is-layout-requested, and the names of Espresso's registered
+  idling resources, not asked if idle (their code must not run off the test thread).
+- After each test (`SimRunner.afterTest`, after its rules and @After, before Robolectric's reset), the activities it
+  left alive are finished, paused, stopped and destroyed, top first, and their windows (leaked dialogs and popups too)
+  removed (`TestActivities.finishLeftOpen`; issue 735), as AndroidJUnitRunner's `ActivityFinisherRunListener` and
+  ActivityThread do: the alive ones are androidx.test's lifecycle monitor's (any stage but DESTROYED), else those
+  with a window. Robolectric's reset only forgot them, so in a shared process (`--group-size`, a shard) their
+  ViewModels, lifecycle observers and process-lifecycle counts lived on into the next test, and a group of a
+  parameterized class whose tests leave a started activity open hung on its third test in `RootViewPicker`. The main
+  queue's due tasks then run (`runDue`, at most 2 s): without that, the detached Compose views' posted work was dropped
+  by the reset and later tests' Compose screens stood still (seen as UiAutomatorTest and a Compose animation test
+  failing after `LeftOpenActivityTest`, each passing alone). An app callback that throws there is logged and the
+  test's outcome stands. `-Dapksim.finishLeftOpenActivities=false` turns it off. `LeftOpenActivityTest` checks it.
 - `UiAutomation.executeShellCommand` (UiDevice's too) runs apksim's adb shell (`AdbShell`) in the process, to the end,
   and returns what it printed: `getprop`, `settings put global animator_duration_scale 0` (as `animscale`: Views and
   Compose both follow it), `touch`/`ls`/`rm` in /sdcard, `logcat -c`/`-d` (the log is kept from the first `logcat` a

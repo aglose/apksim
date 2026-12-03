@@ -1,6 +1,9 @@
 package dev.apksim;
 
+import android.app.Activity;
 import android.os.Looper;
+import android.view.View;
+import android.view.WindowManager;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -11,7 +14,7 @@ import java.util.List;
  * timed-out thread, often the test thread blocked in Espresso's result queue, does not say whether the window never
  * became ready for Espresso (RootViewPicker gives up after 10 s per attempt), an idling resource stayed busy or the
  * main looper was busy. This reads, without running anything on the main thread: the main looper thread's stack when
- * it is not the timed-out thread, each window root's focus and layout-requested flags, and the names of the registered idling
+ * it is not the timed-out thread, each window root's owner, focus and layout-requested flags, and the names of the registered idling
  * resources (not asked: their code must not run here). Every part is best effort (reflection, plain field reads from the watchdog's thread) and
  * a part that fails is left out; it never throws.
  */
@@ -76,7 +79,13 @@ public final class TimeoutDiagnostics {
           Object lr = field(c, r, "mLayoutRequested");
           Object view = field(c, r, "mView");
           String focus = view == null ? "?" : String.valueOf(call(view.getClass(), view, "hasWindowFocus"));  // as Espresso's root matcher asks
-          out.add("window root " + i++ + " " + (view == null ? "?" : view.getClass().getName())
+          String owner = "";
+          try {
+            if (view instanceof View v) owner = " (" + owner(v) + ")";
+          } catch (Throwable t) {
+            // owner unreadable: the rest of the line stands
+          }
+          out.add("window root " + i++ + " " + (view == null ? "?" : view.getClass().getName()) + owner
               + ": has-window-focus=" + focus + " is-layout-requested=" + lr);
         } catch (Throwable t) {
           // one root unreadable
@@ -86,6 +95,28 @@ public final class TimeoutDiagnostics {
       // no window manager: nothing to report
     }
     return out;
+  }
+
+  /**
+   * Whose window a root is, so that a leftover can be told from the test's own: an activity's own window, or a
+   * dialog, popup, toast or other window and the activity it belongs to; with that activity's lifecycle state and the
+   * instance (two of one class are two).
+   */
+  private static String owner(View root) {
+    Activity a = TestActivities.activityOf(root);
+    Object params = root.getLayoutParams();
+    int type = params instanceof WindowManager.LayoutParams lp ? lp.type : -1;
+    String kind;
+    if (root.getClass().getName().equals("android.widget.PopupWindow$PopupDecorView")) kind = "popup";
+    else if (type == WindowManager.LayoutParams.TYPE_TOAST) kind = "toast";
+    else if (a != null && type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION && a.getWindow() != null
+        && a.getWindow().peekDecorView() == root) kind = "activity";
+    else if (root.getClass().getName().equals("com.android.internal.policy.DecorView")) kind = "dialog";
+    else kind = "window of type " + type;
+    if (a == null) return kind + " of no activity";
+    String state = a.isDestroyed() ? "destroyed" : a.isResumed() ? "resumed" : Host.isStopped(a) ? "stopped" : "paused";
+    return (kind.equals("activity") ? "activity " : kind + " of ") + a.getClass().getName() + "@"
+        + Integer.toHexString(System.identityHashCode(a)) + ", " + state;
   }
 
   /**

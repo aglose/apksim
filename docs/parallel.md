@@ -116,6 +116,9 @@ more slowly. Memory is not the limit: ~220-340 MB resident each.
 `--isolate` gives every test a JVM that has never run the app's code; a shard's process is warm but shares everything.
 `instrument.py --isolate --group-size N` is in between: a process runs up to N tests of one class, in the suite's
 order, then exits; `-j` processes at a time, taken from the pool (`--prewarm`) as before.
+Between two tests of a process apksim finishes and destroys the activities a test left open (a scenario it did not
+close, an activity the app started) and removes their windows, as AndroidJUnitRunner does on a device, so the next
+test does not find a leftover window holding the focus.
 
 - `--group-seconds T` (with `--timings XML`): a group also ends before its tests' measured times pass T s (a test with
   no time counts as the median), so one long group does not keep a machine waiting.
