@@ -35,7 +35,9 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   socket layer sees one connect per address, so a failure is held until nothing can take it back: another address of
   the same host:port, its connect starting within 1 s of the failure (or already under way), that connects drops it,
   and one that fails too takes it over (one line, the last address). A read counts what is held unless such a connect
-  is under way. The same address failing again, or a connect later than that, is a request of its own. Not done:
+  is under way, and what a read reported stays (the count never goes down). Direct connects, the ones conditions
+  fail and the ones through the engine are accounted alike. Two requests failing on different addresses of one host at
+  once merge into one. The same address failing again, or a connect later than that, is a request of its own. Not done:
   inspector rows and recordings stay per connect, as they happened.
 - Where it hooks (measured: the owner's R8 build has no `okhttp3/OkHttpClient$Builder`, R8 renamed OkHttp): the
   translator sends app calls to JDK APIs, which R8 never renames, to `dev.apksim.net.Net` (`MethodTranslator.NET_HOOKS`):

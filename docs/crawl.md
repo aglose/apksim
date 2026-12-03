@@ -218,9 +218,10 @@ line; "UNSTABLE" on its card) when either holds:
   cannot tell, and says at its end how many of its screens are unstable, with a hint when more than half are (an app
   that cannot reach its servers from here).
 
-A launch's own failures before it (a standby's) are not counted: the count starts at each launch (and each test). One
-request can count more than once when it fails over (a second address, a retried pooled connection), and one that
-fails over to an answer still counts.
+A launch's own failures before it (a standby's) are not counted: the count starts at each launch (and each test). A
+host's address that fails is not counted when the client's connect to its next one works. One request can still count
+more than once (a retried pooled connection, the same address tried again, a next address tried more than 1 s later),
+and one that fails over to an answer that way still counts.
 
 It is decided where the screen is explored, so a screen found and never explored (a budget) has none, and a `flaky` one
 is not checked (it is already known not to replay). A screen walked again in a `--seed` walk gets this walk's answer;

@@ -1,7 +1,6 @@
 package dev.apksim.net;
 
 import java.net.InetAddress;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -22,7 +21,8 @@ import java.util.Set;
  * (OkHttp's routes and fast fallback, an IPv6 address first on a machine with no IPv6 route) leaves no failure behind
  * when that one connects, and one when none does. What the socket layer sees is one connect per address, so "the same
  * request" is: another address of the same host:port, whose connect starts no later than {@link #FALLBACK} after the
- * failure. A retry of the same address, or one later than that, is a request of its own.
+ * failure. A retry of the same address, or one later than that, is a request of its own. A failure a read has reported
+ * stays: the count never goes down between two clears.
  *
  * <p>Counting costs next to nothing on a request that works: apart from connects (a lock and a short-lived object), each site is
  * on a path that is already throwing or failing. Not
@@ -36,8 +36,10 @@ public final class NetFailures {
   static final long FALLBACK = 1_000_000_000L;
 
   private static final int KEEP = 5;
-  private static final ArrayDeque<String> LAST = new ArrayDeque<>();
+  private static final List<Line> LAST = new ArrayList<>();
   private static long count;
+
+  private record Line(long at, String what) {}
 
   /** One connect to one address of a host, from {@link #attempt} until {@link #connected} or {@link #failed}. */
   static final class Attempt {
@@ -71,7 +73,7 @@ public final class NetFailures {
   /** One failed request, [what] one line naming the host and why. */
   public static void note(String what) {
     synchronized (LAST) {
-      add(line(what));
+      add(System.nanoTime(), line(what));
     }
   }
 
@@ -80,18 +82,21 @@ public final class NetFailures {
     return line.length() > 200 ? line.substring(0, 200) + "..." : line;
   }
 
-  private static void add(String line) {  // holding LAST
+  /** One more failure, kept among the last few by when it happened: a held one is added after later ones. */
+  private static void add(long at, String line) {  // holding LAST
     count++;
-    if (LAST.size() == KEEP) LAST.removeFirst();
-    LAST.addLast(line);
+    int i = LAST.size();
+    while (i > 0 && LAST.get(i - 1).at - at > 0) i--;
+    LAST.add(i, new Line(at, line));
+    if (LAST.size() > KEEP) LAST.remove(0);
   }
 
   /** A connect to [address] of [host] is starting; [address] null: not one of several (the JDK looks the name up itself). */
   static Attempt attempt(String host, int port, InetAddress address) {
     Attempt a = new Attempt(host + ":" + port, address);
     synchronized (LAST) {
+      connecting.add(a);  // before settling: what this connect may still take back is not counted under it
       settle();
-      connecting.add(a);
     }
     return a;
   }
@@ -110,7 +115,7 @@ public final class NetFailures {
     synchronized (LAST) {
       if (!connecting.remove(a) || what == null) return;
       if (a.address == null) {
-        add(line(what));
+        add(System.nanoTime(), line(what));
         return;
       }
       // Another address connected while this one was still trying (the loser of a race, which the client then closes).
@@ -147,7 +152,7 @@ public final class NetFailures {
     for (Iterator<Held> i = held.iterator(); i.hasNext(); ) {
       Held h = i.next();
       if (now - h.at > FALLBACK && !pending(h)) {
-        add(h.line);
+        add(h.at, h.line);
         i.remove();
       }
     }
@@ -165,29 +170,44 @@ public final class NetFailures {
   }
 
   /**
-   * The failures so far. One still held counts at once unless a connect under way may take it back, so a reader sees a
-   * failure as soon as the client has stopped trying, without waiting out {@link #FALLBACK}.
+   * Counts every held failure no connect under way may take back, whatever its age: a reader sees a failure as soon as
+   * the client has stopped trying, without waiting out {@link #FALLBACK}, and what it was told stays counted.
    */
-  public static long count() {
-    synchronized (LAST) {
-      settle();
-      return count + held.stream().filter(h -> !pending(h)).count();
+  private static void commit() {  // holding LAST
+    for (Iterator<Held> i = held.iterator(); i.hasNext(); ) {
+      Held h = i.next();
+      if (!pending(h)) {
+        add(h.at, h.line);
+        i.remove();
+      }
     }
   }
 
-  /** `network failures [clear]`: "N failed[: LAST | LAST]" (the newest last), the count kept unless cleared. */
+  /** The failures so far. */
+  public static long count() {
+    synchronized (LAST) {
+      commit();
+      return count;
+    }
+  }
+
+  /**
+   * `network failures [clear]`: "N failed[: LAST | LAST]" (the newest last), the count kept unless cleared. A failure a
+   * connect under way may still take back is in neither the answer nor the clear.
+   */
   static String command(boolean clear) {
     StringBuilder b = new StringBuilder();
     synchronized (LAST) {
-      long n = count();
-      List<String> lines = new ArrayList<>(LAST);
-      for (Held h : held) if (!pending(h)) lines.add(h.line);
-      b.append(n).append(" failed");
-      if (!lines.isEmpty()) b.append(": ").append(String.join(" | ", lines.subList(Math.max(0, lines.size() - KEEP), lines.size())));
+      commit();
+      b.append(count).append(" failed");
+      String sep = ": ";
+      for (Line l : LAST) {
+        b.append(sep).append(l.what);
+        sep = " | ";
+      }
       if (clear) {
         count = 0;
         LAST.clear();
-        held.removeIf(h -> !pending(h));
       }
     }
     return b.toString();

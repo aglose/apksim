@@ -255,6 +255,7 @@ public final class TapCheck {
     opaque();
     routing();
     neverBlocks();
+    nextAddressThroughEngine();  // last: it starts the engine
 
     System.out.println(failures == 0 ? "all ok" : failures + " FAILED");
     System.exit(failures == 0 ? 0 : 1);
@@ -605,11 +606,56 @@ public final class TapCheck {
     }
     long before = NetFailures.count();
     refused(six, dead);
-    check(NetFailures.count() == before + 1, "a failure with no other address tried is counted at once");
     refused(four, dead);
     check(NetFailures.count() == before + 1, "a host none of whose addresses connects is one failed request");
     refused(four, dead);
-    check(NetFailures.count() == before + 2, "the same address failing again is another request");
+    check(NetFailures.count() == before + 2, "an address failing again is another request, counted at once");
+    overlapping();
+  }
+
+  /** Connects under way side by side (fast fallback), driven without sockets. */
+  private static void overlapping() throws Exception {
+    InetAddress one = InetAddress.ofLiteral("192.0.2.1"), two = InetAddress.ofLiteral("192.0.2.2");
+    long before = NetFailures.count();
+    NetFailures.Attempt a = NetFailures.attempt("race.test", 443, one), b = NetFailures.attempt("race.test", 443, two);
+    NetFailures.connected(b);
+    NetFailures.failed(a, "race.test:443 lost");
+    check(NetFailures.count() == before, "the loser of a race, closed after the winner connected, is not counted");
+    a = NetFailures.attempt("slow.test", 443, one);
+    b = NetFailures.attempt("slow.test", 443, two);
+    NetFailures.failed(a, "slow.test:443 first");
+    check(NetFailures.count() == before, "a failure is not counted while another address is still connecting");
+    NetFailures.command(true);
+    NetFailures.failed(b, "slow.test:443 second");
+    String said = NetFailures.command(false);
+    check(said.equals("1 failed: slow.test:443 second"), "and is counted once when that fails too, a clear in between or not (" + said + ")");
+    a = NetFailures.attempt("order.test", 443, one);
+    NetFailures.failed(a, "order.test:443 earlier");
+    NetFailures.note("later");
+    said = NetFailures.command(false);
+    check(said.endsWith("order.test:443 earlier | later"), "a held failure is listed by when it happened (" + said + ")");
+    a = NetFailures.attempt("reset.test", 443, one);
+    NetFailures.reset();
+    NetFailures.failed(a, "reset.test:443 stale");
+    check(NetFailures.count() == 0, "a connect under way across a launch's reset is not the new launch's");
+  }
+
+  /** The same under conditions, where each connect goes through the engine (which a check before this one must not start). */
+  private static void nextAddressThroughEngine() throws Exception {
+    InetAddress six = InetAddress.getByAddress("localhost", InetAddress.ofLiteral("::1").getAddress());
+    InetAddress four = InetAddress.getByAddress("localhost", InetAddress.ofLiteral("127.0.0.1").getAddress());
+    try (ServerSocket only4 = new ServerSocket(0, 8, four)) {
+      Net.command(new String[] {"network", "latency", "20"});
+      long before = NetFailures.count();
+      refused(six, only4.getLocalPort());
+      try (Socket s = new Socket()) {
+        Net.connect(s, new InetSocketAddress(four, only4.getLocalPort()), 5000);
+      }
+      check(Net.engine != null && NetFailures.count() == before, "nor under network conditions, through the engine");
+    } finally {
+      Net.command(new String[] {"network", "online"});
+      Net.command(new String[] {"network", "latency", "0"});
+    }
   }
 
   private static void refused(InetAddress address, int port) throws IOException {
