@@ -42,6 +42,12 @@ copy, which test runs alone did not). The test app's `apksim://signin` (`SignInA
 a session finished by hand against a real provider (it starts; the consent dialog needs a person), and the session
 inside the beam sandbox. The keyboard sends Control shortcuts, Shift selection,
 Option+arrow (as Ctrl+arrow: by word), Home/End/Page/Forward Delete as Android key events. Launch options:
+`--no-activity` (`AppInfo.noActivity`: no start activity, and none asked for; `Host.run` starts none and does not end
+the instance for an empty stack, where an app whose last activity finished gets `Exits.LINGER_MS`; not in a test run;
+an APK with no launcher or home activity names it in its error) and `--peer OTHER.apk` (repeatable,
+`-Dapksim.peer.N`, an absolute path: `InstallState.launchPeers` hands each to `SystemLink.addPeer` before
+Application.onCreate; both are in the launcher's list of switches a standby takes, as they are read after the
+hand-off; docs/multi-app.md "Across apps"),
 `--activity PKG/.Act|.Act|CLASS` (`AppInfo`: start that activity, exported or not, instead of the manifest's first
 MAIN/LAUNCHER one, as `am start -n` would: a debug manifest's test LAUNCHER listed before a home app's MAIN/HOME
 entry, or a screen deep inside; a simple name such as `SecondActivity` works when one activity has it; with a MAIN

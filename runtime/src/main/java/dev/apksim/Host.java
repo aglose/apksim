@@ -184,6 +184,7 @@ public class Host {
     controls.showTitle();
     Timing.detail("controls");
 
+    boolean background = AppInfo.noActivity();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
     Replay.HostSide replaySide = replay == null ? null : replaySide();
@@ -193,7 +194,8 @@ public class Host {
         // -Dapksim.deps: the app's start (launch to here) is a span of its own, kept for `deps start` (crawl.py
         // --record-deps, docs/crawl.md); the first activity's span begins now.
         if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.endStartSpan();
-        start(System.getProperty("apksim.startActivity"), startIntent());
+        // --no-activity: the process alone. An activity comes when the system hands it an intent (`system deliver`).
+        if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
       } else {
         try {
           replay.restore(app, stack, controls);
@@ -387,8 +389,28 @@ public class Host {
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
           // next activity from a posted message or a coroutine: the app runs on for a moment before apksim ends.
           if (emptySince == 0) emptySince = System.nanoTime();
-          if (System.nanoTime() - emptySince >= Exits.LINGER_MS * 1_000_000L) break;
-          pace(last, false);
+          if (!background) {
+            if (System.nanoTime() - emptySince >= Exits.LINGER_MS * 1_000_000L) break;
+            pace(last, false);
+            continue;
+          }
+          // Started with no activity (--no-activity), it is a process a device keeps for its services and providers:
+          // it stays, before its first activity and after its last, until it is told to quit. Nothing on screen is
+          // the state it is in, not a moment between two activities: a `settle` or a `wait-tree` is answered as for
+          // an app with no window, and it sleeps until a message is due or something arrives (idleWait), where the
+          // moment's 2 ms poll would go on for as long as it runs.
+          if (settle != null) {
+            settle.pending.finish("none");
+            settle = null;
+          }
+          if (waitTree != null) {
+            waitTree.pending.finish("none");
+            waitTree = null;
+          }
+          boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
+              && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
+          memory.tick(nothing);
+          pace(last, idleSleep && nothing);
           continue;
         }
         emptySince = 0;
@@ -781,7 +803,11 @@ public class Host {
    */
   private String restart(String url) throws Exception {
     String pkg = System.getProperty("apksim.package");
-    Intent intent = startIntent();
+    // Started with no activity (--no-activity), it has none to start again: only a URL names one.
+    if (url == null && System.getProperty("apksim.startActivity") == null) {
+      return "error: the app was started with no activity (--no-activity): restart URL starts the one that handles URL";
+    }
+    Intent intent = url == null ? startIntent() : null;
     if (url != null) {
       // Resolved first: with no activity left the process would end.
       intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);

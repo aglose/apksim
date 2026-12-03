@@ -114,6 +114,8 @@ Common options (each is listed with its values in the README, "Devices and launc
   --fold open|half|closed       a folding device's posture at launch (closed: its cover display)
   --skin NAME                   a stored device skin drawn around the screen, and its device (docs/skins.md)
   --activity PKG/.Act           start this activity instead of the launcher one
+  --no-activity                 start the app with no activity: its process alone, as for a bind (docs/multi-app.md)
+  --peer OTHER.apk              another app on the device, known from the app's first line (repeatable)
   --appearance dark|light, --locale xx-YY, --timezone ZONE, --font-scale N
   --control PORT|auto           command channel (scripts/drive.py, scripts/ctl.py)
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
@@ -285,6 +287,17 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # The activity to start instead of the first MAIN/LAUNCHER one: PKG/.Act, .Act, a full or simple class name;
     # any activity in the manifest, exported or not (AppInfo).
     --activity) EXTRA+=("-Dapksim.activity=$2"); shift 2 ;;
+    # The app's process with no activity, as a device starts one for a bind, a content provider or a broadcast: what
+    # an app with no launcher activity (services alone) runs as. It stays until it is told to quit (AppInfo, Host).
+    --no-activity) EXTRA+=("-Dapksim.noActivity=true"); NO_ACTIVITY=1; shift ;;
+    # Another app of the device this one is on (repeatable): in its PackageManager, as its <queries> allow, before
+    # Application.onCreate, where `system peer` reaches it only once it runs (SystemLink, InstallState). An absolute
+    # path, since a warm launch's process started elsewhere.
+    --peer)
+      [[ "$2" == *.apk ]] || { echo "--peer takes the path of an .apk" >&2; exit 2; }
+      ((${PEER_N:-0} < 32)) || { echo "--peer: at most 32" >&2; exit 2; }
+      P="$2"; [[ "$P" == /* ]] || P="$PWD/${P#./}"
+      EXTRA+=("-Dapksim.peer.${PEER_N:-0}=$P"); PEER_N=$((${PEER_N:-0} + 1)); shift 2 ;;
     --shot) EXTRA+=("-Dapksim.screenshot=$2"); shift 2 ;;
     --exit-after-first-frame) EXTRA+=("-Dapksim.exitAfterFirstFrame=true"); shift ;;
     --control) EXTRA+=("-Dapksim.control=$2"); shift 2 ;;
@@ -674,7 +687,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
   [[ "${APKSIM_DEVICE_PATHS:-1}" == 0 ]] && { WARM_OK=""; COLD_OPT="APKSIM_DEVICE_PATHS=0"; }
   for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$e" in
-      -Dapksim.activity=*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*) ;;
+      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
@@ -798,6 +811,10 @@ if [[ "$1" == /* || "$1" == https://* || "$1" == http://* ]]; then APK="$1"; els
 for i in "${!EXTRA[@]}"; do
   # Relative to this launch's directory, whatever the working directory of the JVM that takes it.
   [[ "${EXTRA[$i]}" == -Dapksim.screenshot=* && "${EXTRA[$i]#*=}" != /* ]] && EXTRA[$i]="-Dapksim.screenshot=$PWD/${EXTRA[$i]#*=}"
+  # With no activity no frame is ever drawn: a launch that waits for the first one would wait for good.
+  if [[ -n "${NO_ACTIVITY:-}" && ( "${EXTRA[$i]}" == -Dapksim.screenshot=* || "${EXTRA[$i]}" == -Dapksim.exitAfterFirstFrame=* ) ]]; then
+    echo "--no-activity draws no frame: leave --shot and --exit-after-first-frame out" >&2; exit 2
+  fi
 done
 # The startup cache records file paths, so it fits only the install it was built for (app.aot.root). An installed
 # release builds it in the background on its first launch, and after an upgrade (a new folder); this launch goes ahead

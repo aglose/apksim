@@ -539,6 +539,10 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:launcher, @"--headless", @"--control", @"auto", @"--nav-bar",
                                                                       navButtonsMode ? @"buttons" : @"gesture", nil];
   [args addObjectsFromArray:[self launchOptions]];
+  // The other apps, known to this one from its first line: `system peer` (below, once it runs) reaches it only after
+  // its Application.onCreate and its first activity's, where an app that binds a companion's service found none.
+  for (ShellApp *o in self.apps)
+    if (o != a) [args addObjectsFromArray:@[@"--peer", o.apk]];
   [args addObject:a.apk];
   const char *argv[args.count + 1];
   for (NSUInteger i = 0; i < args.count; i++) argv[i] = args[i].UTF8String;

@@ -37,7 +37,8 @@ import androidx.compose.ui.unit.dp
  * scripts/crossapp-check.py). The peer fixture (testapks/composeapp/peer, dev.apksim.peer) is named in this app's
  * <queries>, so its PackageManager shows it.
  *
- * - "peer installed": whether PackageManager knows dev.apksim.peer.
+ * - "peer installed": whether PackageManager knows dev.apksim.peer, and whether it did in Application.onCreate
+ *   (apksim tells an instance of the other apps at its launch, `--peer`, or once it runs, `system peer`).
  * - "Ask the peer": startActivityForResult with the peer's dev.apksim.peer.ANSWER action (an implicit intent); the
  *   "answer" line shows the result code and the peer's answer.
  * - "Ask a hidden activity": an explicit intent for the peer's activity that is not exported, which must be refused
@@ -214,7 +215,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
         Surface(Modifier.fillMaxSize()) {
           Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
             Text("Another app", style = MaterialTheme.typography.headlineMedium)
-            Text("peer installed: $installed", Modifier.padding(top = 16.dp))
+            Text("peer installed: $installed, at the app's start: ${if (ComposeApp.peerAtCreate) "yes" else "no"}", Modifier.padding(top = 16.dp))
             Text("answer: $answer", Modifier.padding(top = 8.dp))
             Button({ answer = "asking"; ask.launch(Intent("$PEER.ANSWER").putExtra("question", "six times seven?")) }, Modifier.fillMaxWidth().padding(top = 24.dp)) {
               Text("Ask the peer")

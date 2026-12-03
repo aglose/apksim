@@ -60,11 +60,13 @@ option	value	cli	serve	beam	mcp	note
 --network-replay-timing	value	yes	no: only with --network replay	no: only with --network replay	no: only with --network replay	
 --network-trust	value	yes	yes	yes	no: needs an address allow-list the MCP server has none of	
 --network-unmatched	value	yes	no: only with --network replay	no: only with --network replay	no: only with --network replay	
+--no-activity	flag	yes	no: a session is one app, with no system beside it	no: a session is one app, with no system beside it	no: a session is one app, with no system beside it	for a system that runs several apps (docs/multi-app.md)
 --no-autofill	flag	yes	server-only	server-only	server-only	
 --no-relaunch-on-exit	flag	yes	yes	yes	yes	the session ends when the app restarts its process
 --no-network	flag	yes	server-only	server-only	no: undecided	
 --no-network-inspect	flag	yes	no: the beam agent's own	server-only	no: the serve and beam servers' own	
 --no-sandbox	flag	yes	no: loosens the sandbox	no: loosens the sandbox	no: loosens the sandbox	
+--peer	value	yes	no: names a host file	no: names a host file	no: names a host file	for a system that runs several apps (docs/multi-app.md)
 --permissions	value	yes	yes	yes	yes	as a session option on serve and beam
 --pooled	flag	yes	no: test runs only	no: test runs only	no: test runs only	
 --precise-waits	value	yes	no: test runs only	no: test runs only	no: test runs only	
