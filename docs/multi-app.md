@@ -16,39 +16,116 @@ also keep a crash to one app and a macOS sandbox per app.
 apksim os APP.apk OTHER.apk ...      # Mac only
 ```
 
-One window opens on a home screen laid out like a Pixel's: the date at the top, the first four apps in the dock above
-a search pill, the rest in a grid. Click an icon to open the app: it starts in an apksim instance of its own, from the
+One window opens on a home screen that looks and works like a Pixel's: the date at the top left with the weather under
+it, the first four apps in the dock (no labels there), the rest on a four-column grid above it, a search pill under the
+dock, Android's status icons and the gesture handle. Click an icon to open the app: it starts in an apksim instance of its own, from the
 standby pool (the shell keeps one standby per app it was given, two at least and four at most, unless
-`APKSIM_STANDBYS` says otherwise),
-and its screen grows out of the icon. Each app keeps running when you leave it, as on a device.
+`APKSIM_STANDBYS` says otherwise), and its screen grows out of the icon. Each app keeps running when you leave it, as
+on a device.
+
+Navigation is Android's gesture navigation, with the mouse or trackpad as the finger (`--nav buttons`, or Device > 3-Button
+Navigation, for Back, Home and Recents as buttons instead):
 
 | On the device | In the window |
 |---|---|
 | Home | swipe up from the gesture bar at the bottom, or Device > Home (Shift-Cmd-H) |
 | Recents | swipe up from the gesture bar and hold, or Device > Recents (Shift-Cmd-R) |
-| Previous app | swipe sideways along the gesture bar |
-| Back | swipe in from the left or right edge, Esc, or Device > Back (Cmd-[) |
-| All apps | swipe up on the home screen, click the search pill, or Device > All Apps (Shift-Cmd-A); type to filter |
-| Close an app | swipe its card up in recents; "Clear all" closes every one |
+| Previous app | swipe right along the gesture bar; left goes back to the one you came from |
+| Back | swipe in from the left or right edge (an arrow follows; let go once it turns to the accent color), Esc, or Device > Back (Cmd-[) |
+| All apps | swipe up on the home screen (or scroll up on it), click the search pill, or Device > All Apps (Shift-Cmd-A); type to filter |
+| Close all apps (the drawer) | pull the list down from its top, scroll up past its top, or Back |
+| Close an app | swipe its card up in recents; "Clear all", past the oldest card, closes every one |
+| Open an app from recents | click its card, or pull it down |
+| Screenshot | "Screenshot" under recents' cards: the middle card's app, as a PNG in `STATE/screenshots` |
+| Notifications and quick settings | pull down from the status bar (over an app, home, the drawer or recents), or swipe down anywhere on home; push it back up, Back, or click below its content to close it |
+| Open a notification | click it in the shade, or its heads-up banner; swipe it sideways to dismiss it; "Clear all" dismisses every one that is not ongoing |
+| Move an app's icon | press and hold it on home, then drag it to another place or onto the dock (an icon there trades places with it), or onto "Remove" at the top; press and hold one in the drawer to carry it onto home |
+| An icon's menu | press and hold, and let go without moving: Remove, Add to Home screen, Close app, Open |
+
+A window dragged up from the gesture bar follows the pointer and shrinks to a card over recents' backdrop, with the
+apps before and after it beside it; where it is let go decides: up goes home (the window shrinks into its icon), a
+rest on the way opens recents at once, sideways brings the neighbor in, and a short drag settles back. Recents keeps
+its order for 2.5 s after a switch along the bar, or until the new app is touched, so a swipe the other way returns,
+as on a device. A touch that goes down within 20 dp of a side edge goes to the app too: once it moves inward it
+becomes Back and the app's touch is cancelled (`touch cancel`, as SystemUI's edge monitor takes a touch over), and
+when it moves up or down first it stays the app's, so lists scroll along the edge. Recents' row comes to rest on a
+card, and a trackpad's scroll moves it. The drawer closes from a scroll or drag only when it starts with the list at
+its top, and a trackpad's momentum never opens or closes it: a scroll that brought the list back to the top went on
+into closing it.
+
+Back is predictive, as on Android 14 and later: when the swipe starts the shell asks the app where Back would go
+(`backgesture start`, below). If Back would leave the app (its last activity, with no callback of its own), the window
+shrinks under the finger with home showing around it, or the app that opened it behind it, and goes into its icon
+when let go past the arrow's threshold; short of it, it comes back. If the app takes Back itself, it gets the swipe's
+progress: an app opted in to platform back gets onBackStarted, onBackProgressed and onBackInvoked or onBackCancelled
+on its OnBackAnimationCallback, and an androidx app that is not (most apps: their Back still arrives as KEYCODE_BACK)
+gets the same through its OnBackPressedDispatcher, so Compose's PredictiveBackHandler, Navigation's predictive pop and
+Material's sheets animate as on a device. An activity under the top one (the system's cross-activity animation) is not
+previewed: the arrow alone shows.
+
+With three-button navigation (`--nav buttons`, or Device > 3-Button Navigation while it runs, which every running app
+follows: `bars nav buttons`) the bar is 48 dp, as a Pixel's, with Back, Home and Recents; two quick presses of Recents
+switch to the previous app, and in recents Recents opens the middle card. The side edges are the app's then, and the
+apps get the 48 dp inset and Settings.Secure `navigation_mode` 0 (2 with gestures).
+
+The notification shade shows the time and date, six quick settings tiles and every app's notifications, newest first:
+each with its small icon in a disc of its color, the app's name and its age, title, text, progress bar and actions
+(a click on an action sends it). A notification from a high-importance channel (or with a full-screen intent) pops up
+over the screen for five seconds as a heads-up; the status bar shows each app's small icon after the clock. The tiles
+act on every running app and every app started later (as launch options): Internet (`network wifi on|off`), Mobile
+data (`network cellular`), Bluetooth (`bluetooth`), Airplane mode (all three off, back as they were after), Dark
+theme (`appearance dark|light`, and the shell's own theme; apps start in the shell's theme), Do Not Disturb (no
+heads-up banners). Airplane mode and Do Not Disturb have status bar icons, and Wi-Fi's goes while it is off. How: an
+instance the shell starts gets `notifications watch` and then prints `[apksim] system: notifications` when what it
+shows changes; the shell reads them with `notifications shell` and opens, acts on and dismisses them by key
+(`dev.apksim.Notifications`). An app targeting 33 and later shows none until it has POST_NOTIFICATIONS, as on a
+device.
+
+Home's layout is the shell's: each app has a slot (one of the dock's four, or a cell of the four by four grid above
+it) or none (the drawer only). An app the shell has not placed before takes the first free slot, the dock's first, as a
+Pixel adds a newly installed app to home. Places are kept in `STATE/cache/shell/home.plist`, by APK path (and which copy
+of an APK given twice), for the next start. An app has one place: dragging it in from the drawer moves it there.
+
+The weather under the date is an icon and the temperature in the Mac's unit (°F or °C), from MET Norway's free forecast
+(api.met.no) for the principal city of the Mac's time zone (from /usr/share/zoneinfo/zone.tab), or the place
+`--weather LAT,LON` names; `--weather off` turns it off. Only those coordinates are sent, with apksim's name and
+repository as the User-Agent, as MET Norway asks; it is read at most every 30 minutes and cached in
+`STATE/cache/shell/weather.plist`, and without an answer (offline) there is no line.
 
 An app sent to the background gets what Android sends (onPause, onStop, `onTrimMemory(UI_HIDDEN)`: the instance's
 `home` command) and draws nothing until it comes back; switching to it is a `resume`, not a launch. Recents shows each
-app's last frame. The same APK given twice runs twice, each instance on its own data slot.
+app's last frame, its icon above the card. The same APK given twice runs twice, each instance on its own data slot.
 
-The shell draws the status bar, the gesture handle, home, the drawer and recents itself. The handle is dark over a
+The shell draws the status bar, the navigation bar, home, the drawer, recents and the shade itself, and nothing in it is
+Google's: the text is Roboto (the runtime's own copy), the status icons (Wi-Fi fan, signal triangle, upright
+battery), the navigation buttons, the tiles' and the weather's icons, the search glass and the back arrow are shapes
+drawn in the shell, and the wallpaper is drawn there too
+(overlapping discs; `--wallpaper IMAGE` shows a picture of yours instead). The shell's surfaces (the drawer's sheet,
+the search pill, recents' buttons and scrim, the back arrow) are tinted from the wallpaper's hue, as Material You
+tints a Pixel's launcher, light or dark as the Mac is (`--theme light|dark` to choose; it follows the Mac when it
+changes). The clock follows the Mac's 12 or 24 hours, without AM or PM. The handle is dark over a
 light screen and light over a dark one, read from what the app's last frame shows under it, as a Pixel samples the
 region behind its handle; the status icons are dark when the app asks for light bars (APPEARANCE_LIGHT_STATUS_BARS,
 windowLightStatusBar) and also when it asks for none over a light screen, which a device would show white on white
-(apps targeting 35 and later are drawn behind the bars). The frame is read four times a second at most, 128 pixels a
-bar, from the surface the shell holds. The dock is centred, with each app's label under its icon; the apps run headless and their screens reach the window as shared IOSurfaces (docs/shared-surfaces.md),
+(apps targeting 35 and later are drawn behind the bars); over home they follow the wallpaper, and over the drawer and
+recents the theme. The frame is read four times a second at most, 128 pixels a
+bar, from the surface the shell holds. The apps run headless and their screens reach the window as shared IOSurfaces (docs/shared-surfaces.md),
 shown as plain layers: no copy and no GPU work in the shell. Each app's icon and label are read from its running
 instance (`appicon`) and cached in `STATE/cache/shell` by the APK's path (read again when the APK is newer), so an
-app never opened yet shows its initial until then. An app that hides its system bars still has the shell's drawn over
-it: immersive mode is not followed yet.
+app never opened yet shows its initial until then. The drawer lists every app by name and scrolls when they do not
+fit; home holds twenty (four in the dock, sixteen above it). An app that hides its system bars still has the shell's
+drawn over it: immersive mode is not followed yet. Not done: home pages past the first, folders and widgets, the
+shade's second stage (more tiles, a brightness slider) and grouped or expandable notifications, a notification's
+reply field, three-button navigation's side bar in landscape (the shell is portrait), and the cross-activity back
+preview.
 
 `--control PORT|auto` gives the shell a command port of its own (one-line answers, coordinates in device pixels):
-`state`, `open NAME|N`, `home`, `recents`, `drawer`, `back`, `close NAME`, `tap X Y`, `swipe X1 Y1 X2 Y2 [MS]
-[HOLD_MS]`, `type TEXT`, `key NAME`, `fps NAME` (frames from that app last second), `shown NAME` (frames of its
+`state` (with `shade=open|closed`), `open NAME|N`, `home`, `recents`, `drawer`, `back`, `close NAME`, `tap X Y`,
+`swipe X1 Y1 X2 Y2 [MS] [HOLD_MS]` (the pointer held still for HOLD_MS before it lifts), `drag X1 Y1 X2 Y2 [PRESS_MS]
+[MS]` (held still for PRESS_MS, 700 by default, before it moves: a long press), `nav gestures|buttons`, `shade
+[open|close|toggle]`, `qs [TILE on|off|toggle]` (wifi, bluetooth, data, airplane, dark, dnd), `notes` (the
+notifications the shell shows), `slots` (each app's place on home), `weather [set CELSIUS SYMBOL]`, `wheel X Y DELTA` (a scroll, as an instance's: the
+front app's, or the shell's own on home, the drawer and recents), `type TEXT`, `key NAME`, `fps NAME` (frames from that app last second), `shown NAME` (frames of its
 current instance put in the window), `shot FILE.png`, `film DIR MS` (the window as shown, about every 8 ms, for MS ms,
 into DIR; DIR/done when it is finished), `quit`. As an instance's port does, it closes a connection whose first line
 is an HTTP request (`METHOD TARGET HTTP/N`) unanswered: a page in a browser can POST to a loopback port, and the lines
@@ -186,8 +263,10 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    in a row launched cold. `scripts/standby-pool-check.sh` (CI) holds it. The memory of several idle apps is below.
    The shared-surface frame hand-off the system process will composite was phase 1's other half (docs/shared-surfaces.md).
 2. **System shell (done).** `apksim os A.apk B.apk ...`: the system process with the window, a compositor of the apps'
-   shared surfaces, a built-in home screen laid out like the Pixel launcher (dock, search pill, all-apps drawer,
-   gesture navigation, recents cards), Home and Back, input routing; apps run headless and hand over their frames as
+   shared surfaces, a built-in home screen that looks like the Pixel launcher (dock, search pill, all-apps drawer,
+   recents cards, wallpaper-tinted surfaces, moving icons, the weather), Android's gesture navigation (home, recents,
+   quick switch along the bar, predictive Back from the edges) or three buttons, the notification shade with quick
+   settings and heads-up notifications, input routing; apps run headless and hand over their frames as
    shared surfaces. No cross-app calls yet. Check: two test APKs, switching between them, 120 fps on the Shader tab while the other app idles.
 3. **Package registry and cross-app activities (done).** Each app's PackageManager sees the others (filtered by
    `<queries>`), an intent for another app goes to the system (`Host.updateActivityStack`, `SystemLink`), and results
@@ -199,7 +278,7 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    binds the peer fixture's AIDL service, calls it with a callback and a one-way call, times 10,000 calls and ends the
    peer), file descriptors, the caller's identity, broadcasts, content providers and URI grants (the same check: the
    test app uses the peer's provider and pings its receiver with a URI of its own it grants).
-5. **Windows and the rest.** Split screen, picture-in-picture, overlays, the notification shade, low-memory kills, and
+5. **Windows and the rest.** Split screen, picture-in-picture, overlays, low-memory kills, and
    a bridge for stand-in packages that are not APKs.
 
 ## Measured (phase 1)

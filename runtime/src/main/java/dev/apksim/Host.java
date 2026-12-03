@@ -1766,11 +1766,174 @@ public class Host {
     return true;
   }
 
+  /** Where a back gesture in progress goes (`backgesture start`): a platform callback, androidx's dispatcher, or null. */
+  private OnBackInvokedCallback backGestureCallback;
+  private Object backGestureDispatcher;
+
+  /**
+   * {@code backgesture start X Y left|right | progress X Y P | cancel | commit}: a back swipe as the system's gesture
+   * handler sends it while the finger moves (the system shell, native/shell.m, follows the finger; X Y in display
+   * pixels, P from 0 to 1), so an app's predictive back animations run (Compose's PredictiveBackHandler, Navigation's
+   * pop, Material's sheets). It reaches the app the way its Back would:
+   * <ul>
+   *   <li>an app opted in to platform back (its top callback an OnBackAnimationCallback, as androidx registers one on
+   *       Android 14 for an enabled callback) gets onBackStarted, onBackProgressed, onBackCancelled or onBackInvoked;
+   *   <li>an androidx app that is not (back still comes as KEYCODE_BACK, ViewRootImpl's compatibility callback) and
+   *       has an enabled OnBackPressedCallback gets the same through its OnBackPressedDispatcher's dispatchOnBack*
+   *       methods, as androidx does for the platform's events;
+   *   <li>anything else gets a plain Back on commit.
+   * </ul>
+   * Start answers where Back would go, for the system's own preview: {@code target=home} (no callback of the app's
+   * takes it and the activity is the task's last: the task moves back), {@code activity} (an activity under it
+   * appears), or {@code app} (the app handles it), with {@code animated=1} when the app gets the gesture's progress.
+   */
+  private String backGesture(String[] a) {
+    String op = a.length > 1 ? a[1] : "";
+    switch (op) {
+      case "start" -> {
+        if (a.length < 5) return "error: backgesture start X Y left|right";
+        backGestureCallback = null;
+        backGestureDispatcher = null;
+        OnBackInvokedCallback top = topBackCallback();
+        Activity act = stack.isEmpty() ? null : stack.peek().get();
+        Object fallback = act == null ? null : ReflectionHelpers.getField(act, "mDefaultBackCallback");
+        Object androidx = top == null || top instanceof android.window.OnBackAnimationCallback ? null : androidxBackDispatcher(act);
+        boolean appTakes;
+        if (top instanceof android.window.OnBackAnimationCallback c) {
+          backGestureCallback = top;
+          c.onBackStarted(backEvent(a[2], a[3], 0, a[4]));
+          appTakes = true;
+        } else if (androidx != null && androidxCall(androidx, "hasEnabledCallbacks") == Boolean.TRUE) {
+          backGestureDispatcher = androidx;
+          if (androidxCall(androidx, "dispatchOnBackStarted", androidxEvent(androidx, a[2], a[3], 0, a[4])) == null) {
+            backGestureDispatcher = null;  // an app whose androidx was renamed by R8: a plain Back on commit
+          }
+          appTakes = true;
+        } else {
+          // Not opted in and no androidx callback: KEYCODE_BACK reaches Activity.onBackPressed, which moves a task's
+          // last activity back (or finishes an activity under which another one waits).
+          appTakes = top != null && top != fallback && androidx == null && !isCompatBackCallback(top);
+        }
+        if (backGestureCallback != null || backGestureDispatcher != null) postInputFrames = Math.max(postInputFrames, 4);
+        String target = appTakes ? "app" : stack.size() <= 1 ? "home" : "activity";
+        return "target=" + target + " animated=" + (backGestureCallback != null || backGestureDispatcher != null ? 1 : 0);
+      }
+      case "progress" -> {
+        if (a.length < 5) return "error: backgesture progress X Y P";
+        float p = Math.max(0, Math.min(1, Float.parseFloat(a[4])));
+        if (backGestureCallback instanceof android.window.OnBackAnimationCallback c) {
+          c.onBackProgressed(backEvent(a[2], a[3], p, backEdge));
+        } else if (backGestureDispatcher != null) {
+          androidxCall(backGestureDispatcher, "dispatchOnBackProgressed", androidxEvent(backGestureDispatcher, a[2], a[3], p, backEdge));
+        } else {
+          return "ok";
+        }
+        postInputFrames = Math.max(postInputFrames, 4);
+        return "ok";
+      }
+      case "cancel" -> {
+        if (backGestureCallback instanceof android.window.OnBackAnimationCallback c) c.onBackCancelled();
+        if (backGestureDispatcher != null) androidxCall(backGestureDispatcher, "dispatchOnBackCancelled");
+        backGestureCallback = null;
+        backGestureDispatcher = null;
+        postInputFrames = Math.max(postInputFrames, 4);
+        return "ok";
+      }
+      case "commit" -> {
+        OnBackInvokedCallback c = backGestureCallback;
+        Object d = backGestureDispatcher;
+        backGestureCallback = null;
+        backGestureDispatcher = null;
+        if (c != null) c.onBackInvoked();
+        else if (d != null) androidxCall(d, "onBackPressed");
+        else pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
+        postInputFrames = Math.max(postInputFrames, 4);
+        return "ok";
+      }
+      default -> {
+        return "error: backgesture start X Y left|right | progress X Y P | cancel | commit";
+      }
+    }
+  }
+
+  private String backEdge = "left";
+
+  private android.window.BackEvent backEvent(String x, String y, float progress, String edge) {
+    backEdge = edge;
+    int e = edge.equals("right") ? android.window.BackEvent.EDGE_RIGHT : android.window.BackEvent.EDGE_LEFT;
+    return new android.window.BackEvent(Float.parseFloat(x), Float.parseFloat(y), progress, e);
+  }
+
+  /** ViewRootImpl's compatibility callback, which sends KEYCODE_BACK (an app not opted in to platform back). */
+  private static boolean isCompatBackCallback(OnBackInvokedCallback c) {
+    String n = c.getClass().getName();
+    return n.startsWith("android.view.ViewRootImpl") || n.startsWith("android.window.CompatOnBackInvokedCallback");
+  }
+
+  /** The activity's androidx OnBackPressedDispatcher (a ComponentActivity's), or null. Only reflection: the app's own. */
+  private static Object androidxBackDispatcher(Activity act) {
+    if (act == null) return null;
+    try {
+      java.lang.reflect.Method m = act.getClass().getMethod("getOnBackPressedDispatcher");
+      return m.invoke(act);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** A method of androidx's dispatcher by name (one argument at most); null when it is missing or fails. */
+  private static Object androidxCall(Object dispatcher, String name, Object... args) {
+    try {
+      for (java.lang.reflect.Method m : dispatcher.getClass().getMethods()) {
+        if (!m.getName().equals(name) || m.getParameterCount() != args.length) continue;
+        Object r = m.invoke(dispatcher, args);
+        return m.getReturnType() == void.class ? Boolean.TRUE : r;
+      }
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("[apksim] backgesture: " + name + ": " + e);
+    }
+    return null;
+  }
+
+  /** androidx's BackEventCompat(touchX, touchY, progress, swipeEdge), from the app's class loader. */
+  private static Object androidxEvent(Object dispatcher, String x, String y, float progress, String edge) {
+    try {
+      Class<?> c = Class.forName("androidx.activity.BackEventCompat", true, dispatcher.getClass().getClassLoader());
+      return c.getConstructor(float.class, float.class, float.class, int.class)
+          .newInstance(Float.parseFloat(x), Float.parseFloat(y), progress, edge.equals("right") ? 1 : 0);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** The callback Back goes to now: the top window's dispatcher's top callback. */
+  private OnBackInvokedCallback topBackCallback() {
+    List<View> roots = rootViews();
+    if (roots.isEmpty()) return null;
+    ViewRootImpl root = roots.get(roots.size() - 1).getViewRootImpl();
+    if (root == null) return null;
+    return ReflectionHelpers.callInstanceMethod(root.getOnBackInvokedDispatcher(), "getTopCallback");
+  }
+
   /** Where the last touch went down, in display pixels (`stats` lastDown): what a window click reached. */
   private String lastDown = "none";
 
   private void dispatchTouch(SimWindow.Event e, long now) {
     if (e.type() == SimWindow.DOWN) TouchMode.set(true);  // a touch on the screen enters touch mode, as on a device
+    // Three-button navigation: the bar's window takes the touches that go down on it, as SystemUI's does.
+    String button = SystemBars.buttonTouch(e.type(), e.x(), e.y(), w, h);
+    if (button != null) {
+      if (button.equals("back")) pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
+      if (button.equals("home")) {
+        try {
+          runCommand(new String[] {"home"});
+        } catch (Exception x) {
+          System.err.println("[apksim] nav button: home: " + x);
+        }
+      }
+      // recents: a single app has none (the system shell, `apksim os`, draws its own buttons and takes their touches)
+      return;
+    }
     SystemBars.touch(e.type(), e.x(), e.y(), rootViews(), h);  // a swipe in from a bar the app hid shows it
     if (e.type() == SimWindow.DOWN) {
       downTime = now;
@@ -2513,6 +2676,9 @@ public class Host {
         });
       }
       case "back" -> pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
+      case "backgesture" -> {
+        return backGesture(a);
+      }
       case "pinch" -> {
         // pinch CX CY FROM TO [ms]: two fingers FROM px apart, moving to TO px apart around CX,CY (zoom in: TO > FROM).
         float cx = Float.parseFloat(a[1]);

@@ -921,6 +921,26 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_SimWindow_nativeRecordStop(JNIEnv *env, 
 // already gets their insets; these layers sit above its pixels (window captures show them, `shot` does not). Each bar
 // is drawn only while the device has it and the app has not hidden it (SystemBars.java).
 static CALayer *barsLayer, *statusLayer, *wifiLayer, *batteryLayer, *handleLayer;
+// Three-button navigation (--nav-bar buttons: a 48 dp bar): Back, Home and Recents in place of the handle.
+static CAShapeLayer *navButtons[3];
+
+// The buttons' shapes in a box of S points (y down, as this window's layers): a left-pointing triangle, a circle and a
+// square with rounded corners, as SystemUI's.
+static CGPathRef navButtonPath(int i, CGFloat s) {
+  CGMutablePathRef p = CGPathCreateMutable();
+  CGFloat c = s / 2;
+  if (i == 0) {
+    CGPathMoveToPoint(p, NULL, c - s * 0.24, c);
+    CGPathAddLineToPoint(p, NULL, c + s * 0.18, c - s * 0.25);
+    CGPathAddLineToPoint(p, NULL, c + s * 0.18, c + s * 0.25);
+    CGPathCloseSubpath(p);
+  } else if (i == 1) {
+    CGPathAddEllipseInRect(p, NULL, CGRectMake(c - s * 0.25, c - s * 0.25, s * 0.5, s * 0.5));
+  } else {
+    CGPathAddRoundedRect(p, NULL, CGRectMake(c - s * 0.21, c - s * 0.21, s * 0.42, s * 0.42), s * 0.05, s * 0.05);
+  }
+  return p;
+}
 static CATextLayer *clockLayer;
 static NSTimer *clockTimer;
 static int darkStatusIcons = -1, darkHandle = -1;
@@ -950,6 +970,8 @@ static void styleBars(void) {
   wifiLayer.contents = (__bridge id)symbol(@"wifi", fg, 10);
   batteryLayer.contents = (__bridge id)symbol(@"battery.100percent", fg, 11);
   handleLayer.backgroundColor = (darkHandle ? [NSColor colorWithWhite:0 alpha:0.75] : [NSColor colorWithWhite:1 alpha:0.85]).CGColor;
+  for (int i = 0; i < 3; i++)
+    navButtons[i].strokeColor = (darkHandle ? [NSColor colorWithWhite:0.1 alpha:0.85] : [NSColor colorWithWhite:1 alpha:0.9]).CGColor;
 }
 
 // statusPx/navPx: the bars' heights in device pixels (0 = not drawn). Icons dark when the app asked for light bars.
@@ -987,6 +1009,15 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       handleLayer = [CALayer layer];
       handleLayer.cornerRadius = 2;
       [barsLayer addSublayer:handleLayer];
+      for (int i = 0; i < 3; i++) {
+        navButtons[i] = [CAShapeLayer layer];
+        navButtons[i].fillColor = NULL;
+        navButtons[i].lineWidth = 1.8;
+        navButtons[i].lineJoin = kCALineJoinRound;
+        navButtons[i].contentsScale = scale;
+        [barsLayer addSublayer:navButtons[i]];
+      }
+      darkHandle = -1;  // the buttons get their color below
     }
     // Laid out again when a bar comes or goes or the display changes size (rotation, another device, resizing).
     if (sh != barsStatus || nh != barsNav || W != barsW || H != barsH) {
@@ -1000,8 +1031,17 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       clockLayer.frame = CGRectMake(16, (sh - 15) / 2, 60, 16);
       batteryLayer.frame = CGRectMake(W - 16 - 24, (sh - 12) / 2, 24, 12);
       wifiLayer.frame = CGRectMake(W - 16 - 24 - 20, (sh - 11) / 2, 15, 11);
-      handleLayer.hidden = nh == 0;
+      BOOL buttons = nh > 36;  // 48 dp: three buttons; 24 dp: the gesture handle
+      handleLayer.hidden = nh == 0 || buttons;
       handleLayer.frame = CGRectMake((W - 108) / 2, H - nh / 2 - 2, 108, 4);
+      for (int i = 0; i < 3; i++) {
+        navButtons[i].hidden = !buttons;
+        CGFloat s = 24;
+        navButtons[i].frame = CGRectMake(W * (0.3 + 0.2 * i) - s / 2, H - nh / 2 - s / 2, s, s);
+        CGPathRef path = navButtonPath(i, s);
+        navButtons[i].path = path;
+        CGPathRelease(path);
+      }
     }
     if (darkStatus != darkStatusIcons || darkNav != darkHandle) {
       darkStatusIcons = darkStatus;

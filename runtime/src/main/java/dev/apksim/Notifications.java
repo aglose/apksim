@@ -16,12 +16,21 @@ import java.util.Map;
  * heads-up banner on the window (a click opens it, as tapping a notification does) and in the log, and the
  * `notifications` command lists and opens them, headless too. As on Android 13+, an app targeting 33+ needs
  * POST_NOTIFICATIONS for its notifications to be seen.
+ *
+ * <p>For the system shell (`apksim os`, native/shell.m), which draws the status bar's icons, heads-up notifications and
+ * the notification shade: {@code notifications watch} makes each change to what is shown print
+ * {@code [apksim] system: notifications}, and {@code notifications shell} answers them all as base64 of a JSON array
+ * (key, title, text, big text, sub text, time, ongoing, progress, the small icon as a white PNG, its color, the action
+ * titles, whether it pops up as a heads-up); {@code open}, {@code action} and {@code dismiss} take a notification's key.
  */
 final class Notifications {
   private final Application app;
   private final NotificationManager manager;
   private final Map<Notification, Boolean> seen = new IdentityHashMap<>();
   private StatusBarNotification lastShown;
+  /** The shell asked to hear of changes (`notifications watch`), and what it last heard. */
+  private boolean watched;
+  private String watchedSignature = "";
 
   Notifications(Application app) {
     this.app = app;
@@ -29,6 +38,19 @@ final class Notifications {
   }
 
   void tick() {
+    if (watched) {
+      // What the shell shows: the keys and post times of those allowed, as one string; a change prints a line for it.
+      StringBuilder sig = new StringBuilder();
+      if (allowed()) {
+        for (StatusBarNotification sbn : manager.getActiveNotifications()) {
+          sig.append(sbn.getKey()).append('@').append(sbn.getPostTime()).append(';');
+        }
+      }
+      if (!sig.toString().equals(watchedSignature)) {
+        watchedSignature = sig.toString();
+        System.err.println("[apksim] system: notifications");
+      }
+    }
     for (StatusBarNotification sbn : manager.getActiveNotifications()) {
       Notification n = sbn.getNotification();
       if (seen.put(n, Boolean.TRUE) != null) continue;
@@ -57,6 +79,44 @@ final class Notifications {
         StatusBarNotification n = a.length > 2 && !a[2].equals("last") ? at(all, a[2]) : lastShown;
         if (n == null) return "no such notification";
         return open(n);
+      }
+      case "watch" -> {
+        watched = true;
+        watchedSignature = "";  // the next tick tells the shell what there is now
+        return "ok";
+      }
+      case "shell" -> {
+        return shellList(allowed() ? all : List.of());
+      }
+      case "action" -> {
+        // action KEY N: the notification's Nth action button (from 1), as tapping it in the shade.
+        StatusBarNotification n = a.length > 3 ? at(all, a[2]) : null;
+        if (n == null) return "no such notification";
+        Notification.Action[] actions = n.getNotification().actions;
+        int i = Integer.parseInt(a[3]) - 1;
+        if (actions == null || i < 0 || i >= actions.length || actions[i].actionIntent == null) return "no such action";
+        try {
+          actions[i].actionIntent.send();
+        } catch (PendingIntent.CanceledException e) {
+          return "its intent was cancelled";
+        }
+        return "ok";
+      }
+      case "dismiss" -> {
+        // dismiss KEY: swiped away in the shade (or "Clear all"): gone unless ongoing, and its deleteIntent sent.
+        StatusBarNotification n = a.length > 2 ? at(all, a[2]) : null;
+        if (n == null) return "no such notification";
+        Notification no = n.getNotification();
+        if ((no.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) != 0) return "ongoing";
+        manager.cancel(n.getTag(), n.getId());
+        if (no.deleteIntent != null) {
+          try {
+            no.deleteIntent.send();
+          } catch (PendingIntent.CanceledException e) {
+            // nothing to tell
+          }
+        }
+        return "ok";
       }
       case "clear" -> {
         manager.cancelAll();
@@ -94,9 +154,80 @@ final class Notifications {
     return "opened: " + title(n);
   }
 
-  private static StatusBarNotification at(List<StatusBarNotification> all, String number) {
-    int i = Integer.parseInt(number) - 1;
-    return i >= 0 && i < all.size() ? all.get(i) : null;
+  /** A notification by its number in the list (from 1) or by its key (StatusBarNotification.getKey). */
+  private static StatusBarNotification at(List<StatusBarNotification> all, String which) {
+    for (StatusBarNotification sbn : all) {
+      if (sbn.getKey().equals(which)) return sbn;
+    }
+    try {
+      int i = Integer.parseInt(which) - 1;
+      return i >= 0 && i < all.size() ? all.get(i) : null;
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
+  /** The notifications for the shell, as base64 of a JSON array (one line, whatever the texts hold). */
+  private String shellList(List<StatusBarNotification> all) {
+    org.json.JSONArray out = new org.json.JSONArray();
+    for (StatusBarNotification sbn : all) {
+      Notification n = sbn.getNotification();
+      try {
+        org.json.JSONObject o = new org.json.JSONObject();
+        o.put("key", sbn.getKey());
+        o.put("title", title(n));
+        o.put("text", text(n));
+        CharSequence big = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+        if (big != null) o.put("bigText", big.toString());
+        CharSequence sub = n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT);
+        if (sub != null) o.put("subText", sub.toString());
+        o.put("when", n.when != 0 ? n.when : sbn.getPostTime());
+        o.put("posted", sbn.getPostTime());
+        o.put("ongoing", (n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) != 0);
+        o.put("color", n.color);
+        int max = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
+        boolean indeterminate = n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false);
+        if (max > 0 || indeterminate) {
+          o.put("progress", indeterminate ? -1 : (double) n.extras.getInt(Notification.EXTRA_PROGRESS, 0) / max);
+        }
+        org.json.JSONArray actions = new org.json.JSONArray();
+        if (n.actions != null) {
+          for (Notification.Action action : n.actions) actions.put(String.valueOf(action.title));
+        }
+        o.put("actions", actions);
+        android.app.NotificationChannel channel = n.getChannelId() == null ? null : manager.getNotificationChannel(n.getChannelId());
+        int importance = channel != null ? channel.getImportance() : n.priority >= Notification.PRIORITY_HIGH ? 4 : 3;
+        o.put("headsUp", importance >= NotificationManager.IMPORTANCE_HIGH || n.fullScreenIntent != null);
+        String icon = smallIcon(n);
+        if (icon != null) o.put("icon", icon);
+        out.put(o);
+      } catch (org.json.JSONException | RuntimeException e) {
+        System.err.println("[apksim] notifications: cannot describe " + title(n) + ": " + e);
+      }
+    }
+    return java.util.Base64.getEncoder().encodeToString(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  /** The small icon, drawn white on transparent (status bar icons are masks) at 48 px, as base64 of a PNG; or null. */
+  private String smallIcon(Notification n) {
+    android.graphics.drawable.Icon icon = n.getSmallIcon();
+    if (icon == null) return null;
+    android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888);
+    try {
+      android.graphics.drawable.Drawable d = icon.loadDrawable(app);
+      if (d == null) return null;
+      d = d.mutate();
+      d.setColorFilter(new android.graphics.PorterDuffColorFilter(android.graphics.Color.WHITE, android.graphics.PorterDuff.Mode.SRC_IN));
+      d.setBounds(0, 0, 48, 48);
+      d.draw(new android.graphics.Canvas(b));
+      java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+      b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png);
+      return java.util.Base64.getEncoder().encodeToString(png.toByteArray());
+    } catch (RuntimeException e) {
+      return null;
+    } finally {
+      b.recycle();
+    }
   }
 
   private String label() {

@@ -11,7 +11,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * The status bar and gesture navigation bar: whether the device has them, and whether the app has hidden them.
  *
  * <p>The device's presets (phone, foldable and tablet have both, desktop and TV neither) can be overridden at launch
- * ({@code --status-bar on|off}, {@code --nav-bar gesture|off}) and while running ({@code bars}). A bar the device does not
+ * ({@code --status-bar on|off}, {@code --nav-bar gesture|buttons|off}) and while running ({@code bars}). A bar the device does not
  * have gets no inset (Robolectric's {@code SystemUi} behaviour is NO_STATUS_BAR / NO_NAVIGATION_BAR) and is not drawn in
  * the Mac window.
  *
@@ -23,13 +23,18 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * app for a while and the insets stay as they are; otherwise the window is told to show them
  * ({@code IWindow.showInsets} on a device), so its insets come back. With the deprecated "show by touch" behaviour (legacy
  * flags without IMMERSIVE) any touch does that.
+ *
+ * <p>Navigation is gestures (a 24 dp bar with a handle, Settings.Secure navigation_mode 2) or three buttons (Back, Home,
+ * Recents in a 48 dp bar, navigation_mode 0), as a Pixel's System navigation setting chooses; Robolectric's SystemUi
+ * gives each its inset. With buttons the bar is a window of the system's: a touch on it goes to its buttons, not to
+ * the app (touch).
  */
 final class SystemBars {
   private SystemBars() {}
 
   /** Overrides of the device's preset (launch options, the {@code bars} command); null follows the preset. */
   private static Boolean status;
-  private static Boolean nav;
+  private static String nav;  // "gesture", "buttons" or "off"
   /** In a test run the preset is no bars, as Robolectric has them; only the launch options add them. */
   private static boolean noPreset;
   /** Until when (System.nanoTime) bars the app hid are drawn anyway after a swipe in immersive-sticky mode. */
@@ -43,7 +48,7 @@ final class SystemBars {
   /** The launch options, read after a standby takes the launch. */
   static void launchOptions() {
     status = parse(System.getProperty("apksim.statusBar"), "on");
-    nav = parse(System.getProperty("apksim.navBar"), "gesture");
+    nav = parseNav(System.getProperty("apksim.navBar"));
   }
 
   private static Boolean parse(String v, String on) {
@@ -53,12 +58,29 @@ final class SystemBars {
     throw new IllegalArgumentException("system bar option: " + v + " (" + on + " or off)");
   }
 
+  private static String parseNav(String v) {
+    if (v == null || v.isEmpty()) return null;
+    if (v.equals("on")) return "gesture";
+    if (v.equals("gesture") || v.equals("buttons") || v.equals("off")) return v;
+    throw new IllegalArgumentException("--nav-bar: " + v + " (gesture, buttons or off)");
+  }
+
   static boolean statusBar(Device d) {
     return status != null ? status : !noPreset && d.systemBars();
   }
 
   static boolean navBar(Device d) {
-    return nav != null ? nav : !noPreset && d.systemBars();
+    return nav != null ? !nav.equals("off") : !noPreset && d.systemBars();
+  }
+
+  /** Whether navigation is three buttons rather than gestures. */
+  static boolean navButtons(Device d) {
+    return navBar(d) && "buttons".equals(nav);
+  }
+
+  /** The navigation bar's height in display pixels: 24 dp for gestures, 48 dp for buttons. */
+  static int navPx(Device d) {
+    return Math.round((navButtons(d) ? 48 : 24) * d.density());
   }
 
   /** Each bar is 24 dp tall, as Robolectric's SystemUi makes it (and the emulator's API 36 phone). */
@@ -71,7 +93,17 @@ final class SystemBars {
     Object ui = systemUi();
     ReflectionHelpers.callInstanceMethod(ui, "setBehavior",
         ClassParameter.from(robolectric("SystemUi$StatusBarBehavior"), behavior(statusBar(d) ? "STANDARD_STATUS_BAR" : "NO_STATUS_BAR")),
-        ClassParameter.from(robolectric("SystemUi$NavigationBarBehavior"), behavior(navBar(d) ? "GESTURAL_NAVIGATION" : "NO_NAVIGATION_BAR")));
+        ClassParameter.from(robolectric("SystemUi$NavigationBarBehavior"),
+            navButtons(d) ? buttonsBehavior() : behavior(navBar(d) ? "GESTURAL_NAVIGATION" : "NO_NAVIGATION_BAR")));
+    // What apps and libraries read to tell the two apart (Settings.Secure.NAVIGATION_MODE: 0 buttons, 2 gestures).
+    try {
+      android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+      if (app != null && navBar(d)) {
+        android.provider.Settings.Secure.putInt(app.getContentResolver(), "navigation_mode", navButtons(d) ? 0 : 2);
+      }
+    } catch (RuntimeException e) {
+      // no application yet (a standby booting): the next apply sets it
+    }
   }
 
   /** At each test's setup in a test run: Robolectric's no bars, or the launch options' bars, all of them showing. */
@@ -88,17 +120,17 @@ final class SystemBars {
   /** {@code bars [status on|off|toggle] [nav gesture|off|toggle]}: changes take effect in every window at once. */
   static String command(String[] a) {
     Device d = Device.current();
-    String usage = "usage: bars [status on|off|toggle] [nav gesture|off|toggle]";
+    String usage = "usage: bars [status on|off|toggle] [nav gesture|buttons|off|toggle]";
     if (a.length % 2 == 0) return usage;
     // Every argument is checked before either bar changes, so a rejected command leaves bars and insets as they were.
     Boolean newStatus = status;
-    Boolean newNav = nav;
+    String newNav = nav;
     for (int i = 1; i + 1 < a.length; i += 2) {
       String v = a[i + 1];
       try {
         switch (a[i]) {
           case "status" -> newStatus = v.equals("toggle") ? !statusBar(d) : parse(v, "on");
-          case "nav" -> newNav = v.equals("toggle") ? !navBar(d) : parse(v, "gesture");
+          case "nav" -> newNav = v.equals("toggle") ? (navBar(d) ? "off" : "gesture") : parseNav(v);
           default -> {
             return usage;
           }
@@ -121,7 +153,7 @@ final class SystemBars {
   static String describe(Device d) {
     Object ui = systemUi();
     return "status " + (statusBar(d) ? "on (" + shown(ReflectionHelpers.callInstanceMethod(ui, "getStatusBar")) + ")" : "off")
-        + ", nav " + (navBar(d) ? "gesture (" + shown(ReflectionHelpers.callInstanceMethod(ui, "getNavigationBar")) + ")" : "off")
+        + ", nav " + (navBar(d) ? (navButtons(d) ? "buttons (" : "gesture (") + shown(ReflectionHelpers.callInstanceMethod(ui, "getNavigationBar")) + ")" : "off")
         + (System.nanoTime() < transientUntil ? ", shown transiently" : "");
   }
 
@@ -136,8 +168,43 @@ final class SystemBars {
     boolean transientShown = System.nanoTime() < transientUntil;
     boolean s = statusBar(d) && (homeScreen || transientShown || visible(ReflectionHelpers.callInstanceMethod(ui, "getStatusBar")));
     boolean n = navBar(d) && (homeScreen || transientShown || visible(ReflectionHelpers.callInstanceMethod(ui, "getNavigationBar")));
-    int px = barPx(d);
-    return new int[] {s ? px : 0, n ? px : 0};
+    return new int[] {s ? barPx(d) : 0, n && navBottom() ? navPx(d) : 0};
+  }
+
+  /** Whether the navigation bar is at the bottom (buttons go to the side of a phone in landscape: not drawn here). */
+  private static boolean navBottom() {
+    Object bar = ReflectionHelpers.callInstanceMethod(systemUi(), "getNavigationBar");
+    return "BOTTOM".equals(String.valueOf((Object) ReflectionHelpers.callInstanceMethod(bar, "getSide")));
+  }
+
+  /** A touch that went down on the navigation buttons: which one ("back", "home", "recents"), until it lifts. */
+  private static String button;
+
+  /**
+   * A touch on the three-button navigation bar (display pixels), which the bar's window takes rather than the app: the
+   * button it lifts on, if it went down on that one ("back", "home" or "recents", for Host to act on), "" for a touch
+   * the bar took that does nothing, or null when the touch is the app's.
+   */
+  static String buttonTouch(int type, float x, float y, int displayW, int displayH) {
+    Device d = Device.current();
+    if (type == SimWindow.DOWN) {
+      button = null;
+      boolean shown = navButtons(d) && navBottom() && drawn(false)[1] > 0;
+      if (!shown || y < displayH - navPx(d)) return null;
+      // Back, Home and Recents centred at 0.3, 0.5 and 0.7 of the width, each 0.2 wide, as SystemUI lays them out.
+      float f = x / displayW;
+      button = f < 0.2 || f > 0.8 ? "" : f < 0.4 ? "back" : f < 0.6 ? "home" : "recents";
+      return "";
+    }
+    if (button == null) return null;
+    String b = button;
+    if (type == SimWindow.UP || type == SimWindow.CANCEL) {
+      button = null;
+      float f = x / displayW;
+      String at = f < 0.2 || f > 0.8 ? "" : f < 0.4 ? "back" : f < 0.6 ? "home" : "recents";
+      return type == SimWindow.UP && at.equals(b) && y >= displayH - navPx(d) * 2 ? b : "";
+    }
+    return "";
   }
 
   /**
@@ -251,6 +318,42 @@ final class SystemBars {
 
   private static Object behavior(String name) {
     return ReflectionHelpers.getStaticField(robolectric("SystemUi"), name);
+  }
+
+  private static Object buttons;
+
+  /**
+   * Three-button navigation as a phone has it: 48 dp at the bottom, and on a phone turned sideways (smallest width
+   * under 600 dp) at its right or left edge, 48 dp wide. Robolectric's THREE_BUTTON_NAVIGATION calls any display taller
+   * than 600 dp large and gives a phone 56 dp (a tablet's taskbar). Robolectric keeps the interface's outer class
+   * package-private, so this is a proxy of it.
+   */
+  private static Object buttonsBehavior() {
+    if (buttons != null) return buttons;
+    Class<?> type = robolectric("SystemUi$NavigationBarBehavior");
+    buttons = java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, m, args) -> {
+      switch (m.getName()) {
+        case "calculateSide", "calculateSize" -> {
+          android.view.DisplayInfo info = android.hardware.display.DisplayManagerGlobal.getInstance().getDisplayInfo((Integer) args[0]);
+          float density = info.logicalDensityDpi / 160f;
+          if (m.getName().equals("calculateSize")) return Math.round(48 * density);
+          boolean phone = Math.min(info.logicalWidth, info.logicalHeight) / density < 600;
+          String side = !phone || info.logicalWidth <= info.logicalHeight ? "BOTTOM" : info.rotation == android.view.Surface.ROTATION_270 ? "LEFT" : "RIGHT";
+          return ReflectionHelpers.getStaticField(robolectric("SystemUi$SystemBar$Side"), side);
+        }
+        case "toString" -> {
+          return "three-button navigation";
+        }
+        case "hashCode" -> {
+          return System.identityHashCode(proxy);
+        }
+        case "equals" -> {
+          return proxy == args[0];
+        }
+        default -> throw new UnsupportedOperationException(m.getName());
+      }
+    });
+    return buttons;
   }
 
   private static boolean visible(Object bar) {

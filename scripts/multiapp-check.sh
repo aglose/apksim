@@ -2,10 +2,13 @@
 # The system shell (`apksim os`, native/shell.m, docs/multi-app.md phase 2) end to end on a Mac, driven over its control
 # port: two apps (the test app twice: each instance takes its own data slot) opened from the home screen, each in its
 # own process; the first on its Shader tab keeps ~120 fps in the window while the second idles in the background;
-# switching back is a `resume`, not a launch; the gesture bar's swipe up goes home, up and hold opens recents; the
-# apps' icons are cached for the next start; an app closed and opened again shows its new instance's frames; quitting
-# the shell ends every app, and so does SIGTERM while an app is still starting; an HTTP request to the control port
-# runs nothing. With the peer fixture (testapks/composeapp: ./gradlew :peer:assembleDebug) as a third app, also the
+# switching back is a `resume`, not a launch; the gesture bar's swipe up goes home, up and hold opens recents, along
+# it switches to the previous app and back; Back is a swipe in from a side edge; the drawer opens with a swipe up on
+# home and closes pulled down; predictive back (the app's answer, a cancelled swipe, back to home); three-button
+# navigation; the notification shade with an app's notification and quick settings; an icon moved on home and saved;
+# the weather line; the apps' icons are cached for the next start; an app closed and opened again shows its
+# new instance's frames; quitting the shell ends every app, and so does SIGTERM while an app is still starting; an HTTP
+# request to the control port runs nothing. With the peer fixture (testapks/composeapp: ./gradlew :peer:assembleDebug) as a third app, also the
 # test app's startActivityForResult answered by the peer across processes (phase 3), and the peer's service bound and
 # called through AIDL, its app started in the background, and its death seen by the test app (phase 4). Mac only (shared
 # IOSurfaces).
@@ -123,6 +126,141 @@ sleep 0.5
 [[ "$(sh state)" == mode=recents* ]] || fail "swipe up and hold did not open recents: $(sh state)"
 sh "shot $OUT/recents.png" >/dev/null
 ok "gestures: home and recents"
+
+# 4b. Along the gesture bar: the app before this one in recents slides in, and a swipe back the other way returns
+# (recents keeps its order for a moment after a quick switch). Each is a `resume` of a running app, not a launch.
+sh "open $APP-2" >/dev/null
+sleep 0.8
+sh "swipe 250 1770 650 1770 200" >/dev/null
+sleep 0.6
+[[ "$(sh state)" == "mode=app front=$APP "* ]] || fail "a swipe right along the gesture bar did not bring the previous app: $(sh state)"
+[[ "$(app "$APP-2")" == background:* ]] || fail "the app a quick switch left is not in the background: $(sh state)"
+sh "swipe 650 1770 250 1770 200" >/dev/null
+sleep 0.6
+[[ "$(sh state)" == "mode=app front=$APP-2 "* ]] || fail "a swipe back along the gesture bar did not return: $(sh state)"
+# A short drag from the bar settles back, and a drag up along a side edge stays the app's (a scroll, not Back).
+sh "swipe 411 1770 411 1700 150" >/dev/null
+sh "swipe 6 1300 6 700 200" >/dev/null
+sleep 0.4
+[[ "$(sh state)" == "mode=app front=$APP-2 "* ]] || fail "a short drag from the bar or a scroll along the edge left the app: $(sh state)"
+# Back: in from a side edge. On the app's first screen it leaves the app (its task goes to the back, as on Android 12
+# and later), and from the drawer it returns home; a swipe that comes back to the edge does nothing.
+sh "swipe 4 900 200 900 150" >/dev/null
+wait_for "Back from the edge leaves the app's first screen" 5 eval '[[ "$(sh state)" == mode=home* ]]'
+sh "swipe 411 1200 411 500 250" >/dev/null
+sleep 0.5
+[[ "$(sh state)" == mode=drawer* ]] || fail "a swipe up on home did not open the drawer: $(sh state)"
+sh "shot $OUT/drawer.png" >/dev/null
+sh "swipe 818 900 600 900 150" >/dev/null
+sleep 0.5
+[[ "$(sh state)" == mode=home* ]] || fail "Back from the right edge did not close the drawer: $(sh state)"
+sh drawer >/dev/null
+sleep 0.5
+sh "swipe 411 500 411 1300 250" >/dev/null
+sleep 0.5
+[[ "$(sh state)" == mode=home* ]] || fail "pulling the drawer down did not close it: $(sh state)"
+ok "gestures: quick switch, Back from the edges, the drawer"
+
+# 4c. Predictive back: the app says where Back would go (its first screen: home), and a swipe held halfway shows the
+# window shrunk over home; let go short of the threshold, it comes back; let go past it, home.
+sh "open $APP" >/dev/null
+sleep 0.8
+back="$(python3 "$ROOT/scripts/drive.py" "$P1" 'backgesture start 10 900 left' 'backgesture cancel' 2>&1 | head -1)"
+[[ "$back" == *"target=home"* ]] || fail "the app's first screen does not say Back goes home: $back"
+sh "swipe 4 900 40 900 300" >/dev/null
+sleep 0.6
+[[ "$(sh state)" == "mode=app front=$APP "* ]] || fail "a back swipe let go short of the threshold left the app: $(sh state)"
+sh "swipe 4 900 300 900 300" >/dev/null
+wait_for "a predictive back to home" 5 eval '[[ "$(sh state)" == mode=home* ]]'
+ok "predictive back: the app's answer, cancel, back to home"
+
+# 4d. Three-button navigation: every running app gets the 48 dp bar (`bars nav buttons`), and Back, Home and Recents
+# are buttons; then gestures again.
+sh "open $APP" >/dev/null
+sleep 0.8
+sh "nav buttons" >/dev/null
+sleep 0.5
+bars="$(python3 "$ROOT/scripts/drive.py" "$P1" bars 2>&1)"
+[[ "$bars" == *"nav buttons"* ]] || fail "the app did not get three-button navigation: $bars"
+sh "tap 575 1734" >/dev/null  # Recents
+sleep 0.6
+[[ "$(sh state)" == mode=recents* ]] || fail "the Recents button did not open recents: $(sh state)"
+sh "tap 411 1734" >/dev/null  # Home
+sleep 0.6
+[[ "$(sh state)" == mode=home* ]] || fail "the Home button did not go home: $(sh state)"
+sh "nav gestures" >/dev/null
+sleep 0.3
+bars="$(python3 "$ROOT/scripts/drive.py" "$P1" bars 2>&1)"
+[[ "$bars" == *"nav gesture"* ]] || fail "the app did not get gesture navigation back: $bars"
+ok "three-button navigation: the apps' bar, Recents and Home"
+
+# 4e. The notification shade: an app's urgent notification reaches the shell (status bar, heads-up, shade); a pull from
+# the status bar opens the shade, Back closes it; airplane mode turns every app's Wi-Fi off and back on.
+python3 "$ROOT/scripts/drive.py" "$P1" 'permission grant android.permission.POST_NOTIFICATIONS' \
+  'open apksim://notify?kind=urgent' >/dev/null
+wait_for "the app's notification in the shell" 10 eval '[[ "$(sh notes)" == *"Gate change"* ]]'
+sh "shot $OUT/headsup.png" >/dev/null
+sh "swipe 411 10 411 900 250" >/dev/null
+sleep 0.5
+[[ "$(sh state)" == *"shade=open"* ]] || fail "a pull from the status bar did not open the shade: $(sh state)"
+sh "shot $OUT/shade.png" >/dev/null
+sh back >/dev/null
+sleep 0.4
+[[ "$(sh state)" == *"shade=closed"* ]] || fail "Back did not close the shade: $(sh state)"
+sh "qs airplane on" >/dev/null
+sleep 0.3
+wifi="$(python3 "$ROOT/scripts/drive.py" "$P1" 'network wifi' 2>&1)"
+[[ "$wifi" == *"wifi off"* ]] || fail "airplane mode left the app's Wi-Fi on: $wifi"
+sh "qs airplane off" >/dev/null
+sleep 0.3
+wifi="$(python3 "$ROOT/scripts/drive.py" "$P1" 'network wifi' 2>&1)"
+[[ "$wifi" == *"wifi on"* ]] || fail "the end of airplane mode left the app's Wi-Fi off: $wifi"
+python3 "$ROOT/scripts/drive.py" "$P1" 'notifications clear' >/dev/null
+wait_for "the cleared notification gone from the shell" 10 eval '[[ "$(sh notes)" == none ]]'
+ok "notifications: the shell's status bar and shade, quick settings"
+
+# 4f. Moving an icon on home: a long press picks the app's icon up, a drag puts it in an empty slot, and it is saved;
+# then it goes back where it was. Slots in device pixels, as the shell lays them out at its default size.
+slot_xy() { python3 - "$1" <<'PY'
+import sys
+s = sys.argv[1]
+cell = (411 - 28) / 4
+dock = 24 + 22 + 50 + 22 + 30
+top, bottom = 891 - 24 - 16, dock + 30 + 26
+if s.startswith("dock:"):
+    x, y = 14 + cell * (int(s[5:]) + 0.5), dock
+else:
+    c, r = map(int, s[5:].split(","))
+    x, y = 14 + cell * (c + 0.5), top - (top - bottom) / 5 * (r + 0.5) + 11
+print(round(x * 2), round((891 - y) * 2))
+PY
+}
+sh home >/dev/null
+sleep 0.4
+was="$(sh slots | tr ' ' '\n' | sed -n "s/^$APP=//p")"
+free=""
+for s in grid:0,1 grid:1,1 grid:2,1 grid:3,1 grid:0,2 grid:1,2; do
+  [[ "$(sh slots)" == *"=$s"* ]] || { free="$s"; break; }
+done
+if [[ "$was" != - && -n "$free" ]]; then
+  read -r fx fy <<<"$(slot_xy "$was")"
+  read -r tx ty <<<"$(slot_xy "$free")"
+  sh "drag $fx $fy $tx $ty 700 400" >/dev/null
+  sleep 0.5
+  [[ "$(sh slots)" == *"$APP=$free"* ]] || fail "a dragged icon did not land in $free: $(sh slots)"
+  grep -q "$free" "${APKSIM_HOME:-$ROOT/work}/cache/shell/home.plist" || fail "home.plist did not keep the icon's place"
+  sh "drag $tx $ty $fx $fy 700 400" >/dev/null
+  sleep 0.5
+  [[ "$(sh slots)" == *"$APP=$was"* ]] || fail "the icon did not go back to $was: $(sh slots)"
+  ok "home: an icon picked up, moved and saved"
+else
+  echo "multiapp-check: skipped moving an icon ($APP is not on home, or no slot is free)"
+fi
+
+# 4g. The weather line under the date: what it shows (set here, so the check does not depend on the network).
+sh "weather set 21 rain" >/dev/null
+[[ "$(sh weather)" == *"rain"* ]] || fail "the weather line did not take a value: $(sh weather)"
+ok "weather line"
 
 # 5. Icons cached for the next start (the instance draws its own launcher icon), by the APK's path.
 STATE="${APKSIM_HOME:-$ROOT/work}"

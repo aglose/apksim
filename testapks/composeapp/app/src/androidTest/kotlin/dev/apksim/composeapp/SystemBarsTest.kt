@@ -68,6 +68,22 @@ class SystemBarsTest {
   }
 
   @Test
+  fun threeButtonNavigationIsA48dpBar() {
+    shell("apksim bars status on nav off")
+    ActivityScenario.launch(SystemBarsActivity::class.java).use { scenario ->
+      assertEquals("status on (shown), nav buttons (shown)", shell("apksim bars nav buttons").trim())
+      val buttons = Math.round(48 * instrumentation.targetContext.resources.displayMetrics.density)
+      assertEquals(bar to buttons, insets(scenario))
+      // What apps and libraries read to tell three buttons from gestures.
+      val resolver = instrumentation.targetContext.contentResolver
+      assertEquals(0, android.provider.Settings.Secure.getInt(resolver, "navigation_mode", -1))
+      shell("apksim bars nav gesture")
+      assertEquals(bar to bar, insets(scenario))
+      assertEquals(2, android.provider.Settings.Secure.getInt(resolver, "navigation_mode", -1))
+    }
+  }
+
+  @Test
   fun hidingSystemBarsTakesTheirInsetsAway() {
     shell("apksim bars status on nav gesture")
     ActivityScenario.launch(SystemBarsActivity::class.java).use { scenario ->
