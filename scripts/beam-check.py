@@ -685,6 +685,72 @@ def loopback_checks(apksim, apk):
         shutil.rmtree(state, ignore_errors=True)
 
 
+def env_checks(apksim, apk):
+    """Issue 743: `apksim beam config env NAME=VALUE` gives every beamed app an environment variable (an SDK's switch,
+    such as Flipper's BUDDY_SONAR_DISABLED). Names that change how apksim, the JVM or the sandbox start are refused. A
+    session's instance has the variables; after a change, the next session's has the new value: a standby keeps the
+    environment it booted with, so the variables' tag is part of its name. A state folder and agent of its own."""
+    state = tempfile.mkdtemp(prefix="beam-check-env-")
+    env = dict(os.environ, APKSIM_HOME=state, APKSIM_BEAM_CONSENT="allow")
+    gp, origin = free_port(), "http://env.beam-check.test"
+    for bad in ("APKSIM_BEAM_SANDBOX=", "apksim_home=/x", "DYLD_INSERT_LIBRARIES=/x", "LD_PRELOAD=/x", "JAVA_TOOL_OPTIONS=-Xmx1g",
+                "PATH=/x", "Home=/x", "MallocStackLogging=1", "LC_ALL=C", "CFFIXED_USER_HOME=/x", "1BAD=x", "NO_EQUALS", "A=b\tc"):
+        r = subprocess.run([apksim, "beam", "config", "env", bad], capture_output=True, text=True, env=env, timeout=60)
+        check(r.returncode == 2, f"env: config env {bad!r} is refused ({r.returncode}: {r.stderr.strip()[:100]})")
+    # SERVE and SHELLOPTS/PS4 are the launcher's and bash's own: they reach the JVM only, never the launcher's shell,
+    # so the session still starts its app in the sandbox and nothing runs from PS4.
+    marker = os.path.join(state, "ps4-ran")
+    r = subprocess.run([apksim, "beam", "config", "env", "BUDDY_SONAR_DISABLED=true", "env", "BEAM_CHECK_VAR=one two",
+                        "env", "SERVE=1", "env", "SHELLOPTS=xtrace", "env", f"PS4=$(touch {marker})"],
+                       capture_output=True, text=True, env=env, timeout=60)
+    check(r.returncode == 0 and "environment: BEAM_CHECK_VAR=one two BUDDY_SONAR_DISABLED=true PS4=" in r.stdout,
+          f"env: config env sets them ({r.stdout.strip().splitlines()[-1:]})")
+    with open(apk, "rb") as f:
+        body = f.read()
+    sha, size = hashlib.sha256(body).hexdigest(), len(body)
+    start = {"sha256": sha, "name": "beam-check.apk", "size": size, "options": []}
+    subprocess.run([apksim, "beam", "trust", "allow", origin], capture_output=True, text=True, env=env, timeout=60)
+    log = open(os.path.join(state, "agent.log"), "w")
+    g = subprocess.Popen([apksim, "beam", "--port", str(gp)], stdout=subprocess.DEVNULL, stderr=log, env=env)
+
+    def environment(pid):
+        return subprocess.run(["ps", "eww", "-p", str(pid), "-o", "command"], capture_output=True, text=True).stdout
+
+    try:
+        check(wait_up(gp, "/beam/hello"), "env: an agent")
+        for n, value in ((1, "one two"), (2, "three")):
+            if n == 2:
+                r = subprocess.run([apksim, "beam", "config", "env", f"BEAM_CHECK_VAR={value}"], capture_output=True, text=True, env=env, timeout=60)
+                check(r.returncode == 0, f"env: config env changes a value ({r.returncode})")
+                # Let the agent's standby for the old variables finish booting, so the launch could pick the wrong one.
+                time.sleep(3)
+            grant, _ = begin(gp, origin, start, body)
+            s = open_session(gp, grant, origin)
+            pid = s.stats.get("pid", 0)
+            check(len(s.frames) > 0 and pid > 0, f"env: session {n} streams (pid {pid})")
+            e = environment(pid) if pid > 0 else ""
+            check(f"BEAM_CHECK_VAR={value}" in e and "BUDDY_SONAR_DISABLED=true" in e,
+                  f"env: session {n}'s instance has BEAM_CHECK_VAR={value!r} and BUDDY_SONAR_DISABLED=true")
+            check("APKSIM_BEAM_SANDBOX=1" in e and "APKSIM_SANDBOXED=beam" in e, f"env: session {n}'s instance is still in the beam sandbox")
+            check("SERVE=1" in e and not os.path.exists(marker), f"env: SERVE and PS4 reach the JVM, not the launcher's shell (marker {os.path.exists(marker)})")
+            check(close_session(s), f"env: session {n} ends with its tab")
+        r = subprocess.run([apksim, "beam", "config", "unset-env", "BEAM_CHECK_VAR", "env", "BUDDY_SONAR_DISABLED=", "env", "none"],
+                           capture_output=True, text=True, env=env, timeout=60)
+        check(r.returncode == 0 and "environment: none" in r.stdout, f"env: unset-env and NAME= remove them ({r.stdout.strip().splitlines()[-1:]})")
+    finally:
+        stop(g)
+        subprocess.run([apksim, "--stop-standbys"], env=env, capture_output=True)
+        # This check's standbys (their names carry the tags, which --stop-standbys does not list).
+        ps = subprocess.run(["ps", "eww", "-ax", "-o", "pid,command"], capture_output=True, text=True).stdout
+        for line in ps.split("\n"):
+            if f"APKSIM_HOME={state}" in line and "dev.apksim.Main" in line:
+                try:
+                    os.kill(int(line.split()[0]), signal.SIGTERM)
+                except (OSError, ValueError):
+                    pass
+        shutil.rmtree(state, ignore_errors=True)
+
+
 def adb_checks(apksim, apk, sha, size):
     """Issue 397: a page's `shell` message in a beamed session (am start, am broadcast and settings by default), and
     `apksim beam config allow-adb on`: a start that asks ("adb": true) gets an adb device on loopback whose port the
@@ -1679,7 +1745,7 @@ def main():
     ap.add_argument("--apksim", default=os.path.join(os.path.dirname(HERE), "apksim"))
     ap.add_argument("--server-port", type=int, default=47480)
     ap.add_argument("--agent-port", type=int, default=47481)
-    ap.add_argument("--only", choices=["adb", "forward", "loopback", "allow", "crash", "rejoin"], help="run only this part")
+    ap.add_argument("--only", choices=["adb", "forward", "loopback", "allow", "crash", "rejoin", "env"], help="run only this part")
     a = ap.parse_args()
     sp, gp, apksim = a.server_port, a.agent_port, a.apksim
     if a.only == "allow":
@@ -1695,6 +1761,13 @@ def main():
             print(f"{len(sc.FAILED)} check(s) failed")
             sys.exit(1)
         print("beam check passed (loopback)")
+        return
+    if a.only == "env":
+        env_checks(apksim, a.apk)
+        if sc.FAILED:
+            print(f"{len(sc.FAILED)} check(s) failed")
+            sys.exit(1)
+        print("beam check passed (env)")
         return
     with open(a.apk, "rb") as f:
         apk = f.read()
@@ -1743,6 +1816,7 @@ def main():
     adb_checks(apksim, a.apk, sha, size)
     crash_checks(apksim, a.apk, sha, size)
     loopback_checks(apksim, a.apk)
+    env_checks(apksim, a.apk)
     forward_checks(apksim, a.apk, sha, size)
     r = beam(apksim, "status")
     check(r.returncode == 0 and "agent: not running" in r.stdout, f"status: no agent yet ({r.stdout.splitlines()[:1]})")

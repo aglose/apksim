@@ -184,7 +184,7 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 | `apksim beam to-device ID` | Transfer a saved session's build, data, and settings to a connected Android device over `adb` |
 | `apksim beam forget ID` / `--all` | Erase saved session data (add `--builds` to clear unused cached APKs) |
 | `apksim beam trust list` / `revoke` | Inspect or revoke sites allowed to launch apps on your Mac |
-| `apksim beam config [KEY VALUE...]` | Configure `max`, `keep-days`, `save-sessions`, `inspect-network`, `forward-allow`, `allow-loopback`, `allow-adb`, `devices`, `devices-inspect`, and `rec` |
+| `apksim beam config [KEY VALUE...]` | Configure `max`, `keep-days`, `save-sessions`, `inspect-network`, `forward-allow`, `allow-loopback`, `allow-adb`, `devices`, `devices-inspect`, `rec`, and `env NAME=VALUE` (an environment variable every beamed app gets, such as Flipper's `BUDDY_SONAR_DISABLED=true`; `unset-env NAME` removes it) |
 | `apksim beam device-proxy` | List the devices whose proxy setting a session's inspector holds, and put back those whose session has gone |
 | `apksim beam sweep` | Clean up expired cached builds and unused caches immediately |
 | `apksim use [X.Y.Z\|latest\|default]` | Switch to another release, older or newer, without reinstalling (`default` goes back) |

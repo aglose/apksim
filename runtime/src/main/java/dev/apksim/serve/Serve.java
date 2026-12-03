@@ -45,7 +45,8 @@ public final class Serve {
              apksim beam saved | run ID [OPTIONS] | to-device ID [OPTIONS] | forget ID | sweep | status | device-proxy
              apksim beam install [--port N] [--max N] [--agent-idle SECONDS] [--trust ORIGIN]... | uninstall   (launchd starts it when a page asks)
              apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS]
-                               [allow-download URL] [disallow-download URL] [allow-host ADDR[:PORT]] [disallow-host ADDR[:PORT]]""";
+                               [allow-download URL] [disallow-download URL] [allow-host ADDR[:PORT]] [disallow-host ADDR[:PORT]]
+                               [env NAME=VALUE|NAME=|none] [unset-env NAME]""";
   private static final SecureRandom RANDOM = new SecureRandom();
 
   final Path root;
@@ -778,12 +779,14 @@ public final class Serve {
     try {
       // The standby is the JVM sessions' instances become: it gets the no-core policy too (APKSIM_NO_CORE reaches its flags).
       // The agent's instances run in the beam sandbox (b, the launcher's APKSIM_BEAM_SANDBOX), so their standbys too.
-      ProcessBuilder pb = new ProcessBuilder(launcher.toString(), "--spawn-standby",
-          (noNetwork ? "n" : "") + (coreDumps ? "" : "k") + (beam ? "b" : "") + loopbackFlags())
+      // The variables read once (issue 743): the name's tag and the standby's environment must be the same ones.
+      Map<String, String> env = beamEnvNow();
+      String name = (noNetwork ? "n" : "") + (coreDumps ? "" : "k") + (beam ? "b" : "") + loopbackFlags(env);
+      ProcessBuilder pb = new ProcessBuilder(launcher.toString(), "--spawn-standby", name)
           .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
-      instanceEnvironment(pb);
+      instanceEnvironment(pb, env);
       pb.start().waitFor(10, TimeUnit.SECONDS);
-      if (beam) System.err.println("[beam] standby asked for (name \"" + (noNetwork ? "n" : "") + (coreDumps ? "" : "k") + "b" + loopbackFlags() + "\"; the launcher starts none if one is there)");
+      if (beam) System.err.println("[beam] standby asked for (name \"" + name + "\"; the launcher starts none if one is there)");
     } catch (IOException | InterruptedException e) {
       System.err.println("[serve] no standby: " + e);
     }
@@ -810,14 +813,32 @@ public final class Serve {
    * launch with them), so the standby the agent boots is the one its next launch asks for.
    */
   String loopbackFlags() {
+    return loopbackFlags(beamEnvNow());
+  }
+
+  /** As {@link #loopbackFlags()}, with the variables read once by the caller (the standby's name and environment agree). */
+  String loopbackFlags(Map<String, String> env) {
     if (!beam || store == null) return "";
     StringBuilder sb = new StringBuilder();
     for (int p : store.loopbackNow(port)) sb.append('+').append(p);
+    // Issue 743: and the variables its owner set (`apksim beam config env`), which a standby's JVM fixes at its start.
+    String tag = BeamEnv.tag(env);
+    if (!tag.isEmpty()) sb.append('~').append(tag);
     return sb.toString();
+  }
+
+  /** The agent's `apksim beam config env` variables now (issue 743); none for serve. */
+  Map<String, String> beamEnvNow() {
+    return beam && store != null ? BeamEnv.read(state) : Map.of();
   }
 
   /** What every instance serve starts (a session's, a cache warm-up's) runs with: no core dumps unless `--core-dumps`. */
   void instanceEnvironment(ProcessBuilder pb) {
+    instanceEnvironment(pb, beamEnvNow());
+  }
+
+  /** As {@link #instanceEnvironment(ProcessBuilder)}, with the agent's variables read once by the caller. */
+  void instanceEnvironment(ProcessBuilder pb, Map<String, String> beamEnv) {
     if (coreDumps) pb.environment().remove("APKSIM_NO_CORE");
     else pb.environment().put("APKSIM_NO_CORE", "1");
     // Standbys (issue 561): the launcher uses them on the Mac unless told 0, on Linux only when told 1.
@@ -837,6 +858,16 @@ public final class Serve {
       // Nothing from the agent's own environment that would skip or weaken the sandbox (the launcher refuses then,
       // but the instance should never get them): it runs outside any sandbox, so none of these describe it.
       for (String k : List.of("APKSIM_SANDBOXED", "APKSIM_NOCACHE", "APKSIM_SANDBOX_TEST")) pb.environment().remove(k);
+      // Issue 743: the variables its owner set for every beamed app (`apksim beam config env`), read now like the ports,
+      // and their tag, which the launcher puts in the standby's name (a standby keeps the environment it booted with).
+      // As one value the launcher adds to the JVM's command only (/usr/bin/env NAME=VALUE ... java): never variables of
+      // the launcher's own shell, where a name such as SERVE or SHELLOPTS would change what it does before the sandbox.
+      pb.environment().remove("APKSIM_BEAM_ENV");
+      pb.environment().remove("APKSIM_BEAM_ENV_TAG");
+      if (!beamEnv.isEmpty()) {
+        pb.environment().put("APKSIM_BEAM_ENV", BeamEnv.encode(beamEnv));
+        pb.environment().put("APKSIM_BEAM_ENV_TAG", BeamEnv.tag(beamEnv));
+      }
     } else {
       pb.environment().remove("APKSIM_BEAM_SANDBOX");
       // The skin folders this server searches (--skins too), for an instance started with --skin (issue 246).

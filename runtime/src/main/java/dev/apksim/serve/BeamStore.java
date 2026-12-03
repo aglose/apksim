@@ -1124,6 +1124,35 @@ final class BeamStore {
               beam.setHost(v, k.equals("allow-host"));
               System.out.println((k.equals("allow-host") ? "apps may be pointed at " : "apps may no longer be pointed at ") + HostAllow.parse(v));
             }
+            // Issue 743: an environment variable every beamed app gets (an SDK's switch: BUDDY_SONAR_DISABLED=true keeps
+            // Flipper from retrying a desktop app that is not there), `env NAME=` or `unset-env NAME` to remove one,
+            // `env none` for none. Read at each session's start (no restart).
+            case "env", "unset-env" -> {
+              if (v == null) return usage();
+              if (k.equals("env") && v.equals("none")) {
+                BeamEnv.set(state, null, null, true);
+                System.out.println("no environment variables for beamed apps");
+                break;
+              }
+              int eq = v.indexOf('=');
+              String name = k.equals("unset-env") ? v : eq < 0 ? null : v.substring(0, eq);
+              String value = k.equals("unset-env") || eq < 0 || eq == v.length() - 1 ? null : v.substring(eq + 1);
+              if (name == null) {
+                System.err.println("apksim beam config env: takes NAME=VALUE (NAME= removes it), or none");
+                return 2;
+              }
+              String why = BeamEnv.refuse(name);
+              if (why == null && value != null) why = BeamEnv.refuseValue(value);
+              if (why == null && value != null && !BeamEnv.read(state).containsKey(name) && BeamEnv.read(state).size() >= BeamEnv.MAX_VARS) {
+                why = "at most " + BeamEnv.MAX_VARS + " variables";
+              }
+              if (why != null) {
+                System.err.println("apksim beam config " + k + ": " + why);
+                return 2;
+              }
+              BeamEnv.set(state, name, value, false);
+              System.out.println(value != null ? "beamed apps get " + name + "=" + value : "beamed apps no longer get " + name);
+            }
             case "keep-days" -> {
               Double d = days(v, false);
               if (d == null) return usage();
@@ -1242,6 +1271,7 @@ final class BeamStore {
         List<String> hosts = beam.hosts();
         System.out.println("network hosts: " + (hosts.isEmpty() ? "none (a start's --network-host is refused)" : String.join(", ", hosts)));
         System.out.println("downloads from: " + (dl.isEmpty() ? "none (the agent fetches builds only from the page's own server)" : String.join(", ", dl)));
+        System.out.println("environment: " + BeamEnv.describe(BeamEnv.read(state)));
         return 0;
       }
       case "status" -> {
@@ -1278,6 +1308,8 @@ final class BeamStore {
         if (!dl.isEmpty()) System.out.println("downloads from: " + String.join(", ", dl));
         List<String> nh = new Beam(state).hosts();
         if (!nh.isEmpty()) System.out.println("network hosts: " + String.join(", ", nh));
+        Map<String, String> env = BeamEnv.read(state);
+        if (!env.isEmpty()) System.out.println("environment: " + BeamEnv.describe(env));
         long bytes = 0;
         int builds = 0;
         Path uploads = state.resolve("beam/uploads");
@@ -1401,6 +1433,7 @@ final class BeamStore {
                                 [allow-loopback PORT[,PORT...]|off]   (every trusted site's app may connect to these ports on this Mac's loopback, e.g. a backend run here; never the agent's or an instance's own)
                                 [allow-download URL] [disallow-download URL]   (where it may fetch a build a page names)
                                 [allow-host ADDR[:PORT]] [disallow-host ADDR[:PORT]]   (where a start's --network-host may point a host)
+                                [env NAME=VALUE|NAME=|none] [unset-env NAME]   (an environment variable every beamed app gets, e.g. BUDDY_SONAR_DISABLED=true)
              apksim beam stop [--force]         ends the running agent (not while sessions run, unless --force); launchd starts it again
              apksim beam sweep                  deletes what is past its time now (the agent does it by itself)
              apksim beam status                 what the agent runs, the sites it lets in, what it keeps
