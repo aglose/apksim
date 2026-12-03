@@ -467,6 +467,19 @@ public class SimRunner extends RobolectricTestRunner {
     }
   }
 
+  /**
+   * After the test's rules and @After, before Robolectric tears the Application down: the activities it left alive are
+   * finished and destroyed (TestActivities.finishLeftOpen), as AndroidJUnitRunner does after each test.
+   */
+  @Override
+  protected void afterTest(FrameworkMethod method, java.lang.reflect.Method bootstrappedMethod) {
+    try {
+      if (TestActivities.testRun()) TestActivities.finishLeftOpen();
+    } finally {
+      super.afterTest(method, bootstrappedMethod);
+    }
+  }
+
   @Override
   protected Class<?>[] getExtraShadows(FrameworkMethod method) {
     List<Class<?>> shadows = new ArrayList<>(java.util.Arrays.asList(baseShadows()));
