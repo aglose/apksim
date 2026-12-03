@@ -49,7 +49,7 @@ filter it gets MAIN and that filter's LAUNCHER or HOME category, else the compon
 component and its targetActivity is made (the test app's `.SecondAlias`). `restart` starts it again
 and `process-death` rebuilds it; one the manifest lacks stops the launch with exit 2 and the list; not in test runs.
 With no LAUNCHER activity the first MAIN/HOME one starts), `--appearance dark`, `--locale de-DE`, `--timezone America/New_York`, `--clock 2026-01-01T09:41:00Z`, `--font-scale 1.3`, `--permissions ask|grant|deny` (grant = `adb install -g`),
-`--biometrics enrolled`, `--bluetooth on|off`, `--sensor NAME=VALUE`, `--status-bar on|off`, `--nav-bar gesture|off`, `--snapshot` (screenshot tests: cold launch), `--window front|nofocus|background|minimized|hidden` (default for every launch:
+`--biometrics enrolled`, `--bluetooth on|off`, `--sensor NAME=VALUE`, `--status-bar on|off`, `--nav-bar gesture|buttons|off` (`buttons`: three-button navigation, a 48 dp bar with Back, Home and Recents drawn in the window, which take its touches: Back and Home act, Recents does nothing in a single app; `SystemBars.buttonTouch`), `--snapshot` (screenshot tests: cold launch), `--window front|nofocus|background|minimized|hidden` (default for every launch:
 `APKSIM_WINDOW`), `--float-on-top` (every launch: `APKSIM_FLOAT_ON_TOP=1`; `floatOnTop`/`applyFloat` in `simwindow.m`,
 issue 701: the window at NSFloatingWindowLevel, on every Space, with FullScreenAuxiliary and CanJoinAllApplications, in
 every `--window` mode, so `background` then only puts it behind other floating windows and `hidden` stays hidden; toggled
@@ -110,6 +110,10 @@ still for pixel comparisons, `?video=1` adds the clip scaled up in a large Textu
 received ("broadcasts: TURNING_OFF OFF") and the Bluetooth features (`scripts/adb-check.py` switches it with `svc`); its
 text is white on the blue, so a changed line differs by more than a replay's per-channel delta of 64 (the theme's dark
 text did not: a replay "matched" with the line changed, found by `scripts/pr-evidence-check.py`).
+`apksim://notify?kind=urgent|progress|ongoing|plain` opens `NotifyActivity`, which posts one notification of that kind
+and finishes (urgent on a high-importance channel: a heads-up; progress with a bar and two actions; ongoing, which
+cannot be dismissed); each opens `apksim://composeapp/trips`. For the system shell's notification shade
+(`scripts/multiapp-check.sh`); the app needs POST_NOTIFICATIONS.
 `apksim://crossapp` opens `CrossAppActivity`: whether PackageManager shows the peer fixture (named in the test app's
 `<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask its activity that is not
 exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3); below them the peer's

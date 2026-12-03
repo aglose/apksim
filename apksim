@@ -189,7 +189,7 @@ EOF
   os) shift
     [[ "$(uname)" == Darwin ]] || { echo "apksim os: Mac only (the shell composites the apps' shared IOSurfaces)" >&2; exit 2; }
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
-    [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] APP.apk [APP.apk...]" >&2; exit 2; }
+    [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APP.apk [APP.apk...]" >&2; exit 2; }
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
   mcp) shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;

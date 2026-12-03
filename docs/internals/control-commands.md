@@ -56,7 +56,16 @@ tab, it only hides the window),
 also returns), `open URL` (deep link into the app), `clipboard [set TEXT]`, `record start [file.mov|file.mp4]|stop|toggle` (Mac
 window only; a `.mp4` name gets MP4, else QuickTime; the last picture is held to the stop time, so the file lasts as long as the recording), `reveal`, `pinch CX CY FROM TO [ms]` (two fingers), `rotate left|right|portrait|landscape`,
 `zoom actual|fit|in|out` (window size only), `permission [allow|deny|grant NAME|revoke NAME|reset]`,
-`notifications [open N|last|clear]`, `location LAT LNG|run|bike|drive|gpx FILE|none`,
+`notifications [open N|KEY|last|clear|watch|shell|action KEY N|dismiss KEY]` (`Notifications`; for the system
+shell, `apksim os`: `watch` prints `[apksim] system: notifications` at each change to what is shown, `shell` answers
+base64 of a JSON array with each one's key, texts, time, ongoing, progress, small icon as a white 48 px PNG, color,
+action titles and whether it pops up as a heads-up; `action` sends an action's intent, `dismiss` cancels one that is
+not ongoing and sends its deleteIntent; docs/multi-app.md), `backgesture start X Y left|right | progress X Y P | cancel
+| commit` (`Host.backGesture`: a back swipe as the system's gesture handler sends it; start answers
+`target=home|activity|app animated=0|1`, where Back would go, and an app whose Back takes the swipe gets its progress:
+an OnBackAnimationCallback on top of the window's dispatcher, else an androidx OnBackPressedDispatcher with an enabled
+callback through its dispatchOnBack* methods (by reflection: an R8 app's renamed ones get a plain Back); commit is the
+Back; the shell's predictive back, docs/multi-app.md), `location LAT LNG|run|bike|drive|gpx FILE|none`,
 `network [online|offline|3g|lossy|latency MS|bandwidth KBPS|unmatched [clear]|failures [clear]|save|reconnect]` (see "Network";
 `failures`: the app's failed requests since launch, counted with or without a `--network` option, `NetFailures`),
 `network wifi [on|off|toggle|signal DBM|signal level N]` and `network cellular [on|off|toggle]` (`Radios`: Wi-Fi and
@@ -218,7 +227,10 @@ ambient mode through `com.google.android.wearable.compat.WearableActivityControl
 library, which androidx.wear.ambient finds; never entered unless asked). `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
 streamed frames. Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
-`bars [status on|off|toggle] [nav gesture|off|toggle]` (`SystemBars`; Device > Status Bar / Navigation Bar,
+`bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
+48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
+so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and
+Settings.Secure navigation_mode 0, 2 with gestures; `SystemBarsTest.threeButtonNavigationIsA48dpBar`; Device > Status Bar / Navigation Bar,
 `--status-bar on|off`, `--nav-bar gesture|off`): which system bars the device has, overriding the `--device` preset
 (phone, foldable, tablet: both; desktop, TV: neither) and kept across `device` switches. A bar that is off is not drawn
 and gets no inset (Robolectric's `SystemUi` behaviour NO_STATUS_BAR / NO_NAVIGATION_BAR), as on a device without it;

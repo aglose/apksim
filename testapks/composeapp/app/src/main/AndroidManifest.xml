@@ -114,6 +114,16 @@
                 <data android:scheme="apksim" android:host="bitmaps" />
             </intent-filter>
         </activity>
+        <!-- apksim://notify?kind=urgent|progress|ongoing|plain: posts a notification and finishes (the system shell's
+             notification shade and heads-up banners, scripts/multiapp-check.sh). -->
+        <activity android:name=".NotifyActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="notify" />
+            </intent-filter>
+        </activity>
         <!-- apksim://systembars: the system bar insets this window gets, and buttons that hide the bars. -->
         <activity android:name=".SystemBarsActivity" android:exported="true">
             <intent-filter>
