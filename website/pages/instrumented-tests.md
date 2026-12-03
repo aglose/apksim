@@ -122,6 +122,8 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 
 - **Crash recovery:** if a shared process dies mid-suite (native crash or stuck test), `instrument.py` marks the running test failed and continues the remaining tests in a fresh process.
 - **Timeout watchdog (`--test-timeout SEC`):** default 900 s (`0` disables). Kills hung processes, captures a JUnit thread dump, and resumes the rest of the suite.
+- **Test timeouts:** when a test's own JUnit timeout (`@Test(timeout)`, a `Timeout` rule) fires, its report names each open window's owner (which activity, dialog, popup or toast, and its state).
+- **No leftovers between tests:** in a shared process (a shard or a `--group-size` group), the activities a test left open are finished and destroyed and their windows removed before the next test, as AndroidJUnitRunner does on a device (`-Dapksim.finishLeftOpenActivities=false` turns it off).
 
 ## What works
 
