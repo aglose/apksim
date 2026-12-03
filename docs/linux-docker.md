@@ -9,7 +9,8 @@ about half the speed of the arm64 one there.
 
 Each release publishes the image as `ghcr.io/aglose/apksim:VERSION` (and `:latest`, moved when a release is
 published), built and checked by `.github/workflows/release.yml`. The tag holds both architectures, so `docker pull`
-gets the host's own; `VERSION-amd64` and `VERSION-arm64` name one. It holds the launcher, a trained startup cache,
+gets the host's own; `VERSION-amd64` and `VERSION-arm64` name one (`candidate-amd64` and `candidate-arm64` are
+`main`'s newest build, which the next release is made from: not for pinning). It holds the launcher, a trained startup cache,
 Mesa for offscreen GLES, and `instrument.py`, `snapshot.py` and `drive.py` on the `PATH`, so another repository's CI needs nothing of
 apksim but the image. Pin a version: a new release can change how apps translate.
 

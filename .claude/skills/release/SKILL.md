@@ -68,20 +68,35 @@ origin/main`.
    "Docs for VERSION: ...", no "Generated with" line), wait for `linux-smoke`, merge as in step 2. An existing open
    docs PR for this release (e.g. `docs-0.19.0`) is merged in step 2 instead; do not duplicate it.
 
-## 5. Tag and let CI build the draft
+## 5. Tag and let CI make the draft
 ```bash
 git fetch origin && git checkout --detach origin/main   # in the release worktree
+python3 scripts/promote-release.py candidate --commit origin/main   # which candidate the tag will release
 git tag -a vX.Y.Z -m "apksim X.Y.Z" && git push origin vX.Y.Z
 ```
-The tag must point at the merged docs commit. The pre-push hook allows tags. Then watch `release.yml`:
-`gh run list --workflow release.yml --limit 3`, then wait for it in a foreground Bash call with the 10-minute timeout,
-repeated until it ends (`gh run watch RUN_ID --exit-status --interval 30`; it takes ~20-25 min: tarball, Linux images checked in parallel legs).
-It makes a **draft** release with the tarball, `SHA256SUMS` and the test app. Write the release notes (step 6.1)
-before you start waiting.
-**Never end the turn while the run is in progress.** A background watch ends the turn, and the draft then sits
+The tag must point at the merged docs commit. The pre-push hook allows tags. `release.yml` then promotes main's
+release candidate for that commit (the tarball, test app and images the last code merge's push built as
+0.0.0-ci.SHA7, given the version: docs/internals/releases-and-linux.md "Releases from candidates") and makes a
+**draft** release with the tarball, `SHA256SUMS` and the test app: ~2 min once the candidate is built, which is ~5 min
+after that merge. Write the release notes (step 6.1) while it runs. Wait for the draft, not the run: after the draft
+the run goes on checking the released images in parallel legs (~12 min), which no longer hold the release back.
+In a foreground Bash call (10-minute timeout), repeated until the draft exists or the run ends:
+```bash
+RUN=$(gh run list --workflow release.yml --event push --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')
+for i in $(seq 36); do
+  gh release view vX.Y.Z --json isDraft >/dev/null 2>&1 && { echo draft ready; break; }
+  [ "$(gh run view "$RUN" --json status --jq .status)" = completed ] && { echo run ended; break; }
+  sleep 15
+done
+```
+If `promote-release.py candidate` refused, or the run's `promote` job warns "Not promoted from main's candidate" (no
+candidate: the docs PR changed more than docs, or the candidate's build failed or was cancelled by a later merge), the
+run builds and checks everything from the tag as before (~20-25 min) and drafts only after every leg passed: keep
+repeating the wait.
+**Never end the turn before the draft is published.** A background wait ends the turn, and the draft then sits
 unpublished until the owner prompts again. Steps 5-7 (publish, tap and `:latest` checks, worktree removal, report) all
 happen in the same turn as the merges.
-**Stop** if the run fails: show the failing job's log tail (`gh run view RUN_ID --log-failed | tail -60`), fix on a
+**Stop** if the run fails before the draft: show the failing job's log tail (`gh run view RUN_ID --log-failed | tail -60`), fix on a
 branch via PR if it is a code or workflow problem, and delete and re-push the tag only after the fix is on main
 (tell the owner you are moving an unpublished tag). A failed upload can leave an incomplete draft release, and
 re-running `release.yml` then fails in `gh release create`: first check it is still a draft
@@ -105,5 +120,9 @@ then delete and re-push the tag.
 
 ## 7. Report
 Reply with: version and release URL, PRs merged (links), PRs left open and why, docs changed, whether the tap, the
-`:latest` image and the documentation site (https://apksim.web.app/VERSION/) updated, and anything not verified (the Mac-only parts CI does not cover). Remove the temporary
+`:latest` image and the documentation site (https://apksim.web.app/VERSION/) updated, whether the release was promoted
+from main's candidate (and how long tag to draft took) or built from the tag, the state of the legs on the released
+images (`gh run view RUN --json status,conclusion`: passed, failed with the leg and link, or still running with the
+link; a failure there is a bug in the published release, for a patch release), and anything not verified (the
+Mac-only parts CI does not cover). Remove the temporary
 worktrees you made (`git worktree remove`).

@@ -15,6 +15,8 @@ else
   BUILD=(/opt/homebrew/lib/docker/cli-plugins/docker-buildx build)
 fi
 CTX="$ROOT/work/docker-ctx"
+# Nothing from docs/, website/, .claude/ or README.md goes in: a commit that changes only those builds no release
+# candidate, and a tag after it promotes the one before (promote-release.py's INERT, release.yml's paths-ignore).
 rm -rf "$CTX"
 mkdir -p "$CTX/lib"
 cp -R "$ROOT/native" "$CTX/native"
