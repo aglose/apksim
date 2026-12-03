@@ -280,6 +280,8 @@ final class FrameStream {
     synchronized (LOCK) {
       FrameStream.quality = Math.max(10, Math.min(100, quality));
       if (h264) FrameStream.kbps = Math.max(100, Math.min(100_000, kbps));
+      // A first stream with bars: they are drawn afresh at the next tick (the overlay kept may be an old one's).
+      if (bars && !drawsBars()) StreamBars.invalidate();
       SUBSCRIBERS.add(s);
       recomputePace();
       SimWindow.closeHides(true);
@@ -294,9 +296,11 @@ final class FrameStream {
     } finally {
       synchronized (LOCK) {
         int[] before = lastW > 0 ? target(lastW, lastH) : null;
+        boolean hadBars = drawsBars();
         SUBSCRIBERS.remove(s);
-        // One that asked for the most (or for everything) went: the rest get the screen again at their own size.
-        if (before != null && !Arrays.equals(before, target(lastW, lastH))) {
+        // One that asked for the most (or for everything) went: the rest get the screen again at their own size. The
+        // last that asked for bars went: the rest get it again without them.
+        if (before != null && !Arrays.equals(before, target(lastW, lastH)) || hadBars && !drawsBars()) {
           for (Subscriber o : SUBSCRIBERS) o.needsFrame = true;
         }
         recomputePace();  // its pace goes with it
@@ -333,6 +337,8 @@ final class FrameStream {
     int videoKbps = 0;
     byte[] raw = null;
     byte[] scaled = null;  // raw divided by a whole factor, for a viewport of half the display or less
+    byte[] underTop = null;  // the app's pixels under the bars while they are laid over raw (reused: no garbage a frame)
+    byte[] underBottom = null;
     int refines = REFINES;  // H.264 re-encodes of a still screen done since the last new frame
     // When the next refinement and the next retry are due (System.nanoTime): set by the encode that calls for them,
     // and kept across frames that bring nothing new, so redraws of an unchanged screen do not put them off.
@@ -438,15 +444,17 @@ final class FrameStream {
       // The bars go into raw for the encode and come out again after it: raw is kept to tell whether the app's next
       // frame differs. Not on a frame of another size than they were drawn for (a turn they have not caught up with).
       if (over != null && (over.width() != w || over.height() != h)) over = null;
-      byte[] underTop = null;
-      byte[] underBottom = null;
-      if (over != null && over.top() != null) {
-        underTop = Arrays.copyOf(raw, over.top().length);
+      int topLen = over != null && over.top() != null ? over.top().length : 0;
+      int bottomLen = over != null && over.bottom() != null ? over.bottom().length : 0;
+      if (topLen > 0) {
+        if (underTop == null || underTop.length != topLen) underTop = new byte[topLen];
+        System.arraycopy(raw, 0, underTop, 0, topLen);
         StreamBars.blend(raw, 0, over.top());
       }
-      if (over != null && over.bottom() != null) {
-        underBottom = Arrays.copyOfRange(raw, raw.length - over.bottom().length, raw.length);
-        StreamBars.blend(raw, raw.length - over.bottom().length, over.bottom());
+      if (bottomLen > 0) {
+        if (underBottom == null || underBottom.length != bottomLen) underBottom = new byte[bottomLen];
+        System.arraycopy(raw, raw.length - bottomLen, underBottom, 0, bottomLen);
+        StreamBars.blend(raw, raw.length - bottomLen, over.bottom());
       }
       byte[] pix = raw;  // what is encoded: raw itself, or raw scaled down to the viewport
       if (ek > 1) {
@@ -510,8 +518,8 @@ final class FrameStream {
         video.close();
         video = null;
       }
-      if (underBottom != null) System.arraycopy(underBottom, 0, raw, raw.length - underBottom.length, underBottom.length);
-      if (underTop != null) System.arraycopy(underTop, 0, raw, 0, underTop.length);
+      if (bottomLen > 0) System.arraycopy(underBottom, 0, raw, raw.length - bottomLen, bottomLen);
+      if (topLen > 0) System.arraycopy(underTop, 0, raw, 0, topLen);
       synchronized (LOCK) {
         // Kept as the reference for "unchanged": swap rather than copy.
         byte[] previous = lastEncoded;

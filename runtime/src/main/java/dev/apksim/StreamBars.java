@@ -23,7 +23,12 @@ final class StreamBars {
   /** For a width x height display: the strip along its top and the one along its bottom (null: that bar is not drawn). */
   record Overlay(int width, int height, byte[] top, byte[] bottom) {}
 
-  private static String drawnKey;  // what the overlay was drawn for. Main thread only.
+  private static volatile String drawnKey;  // what the overlay was drawn for (null: draw it again)
+
+  /** A stream with bars joined: the next update draws them, even if nothing changed since the last one. */
+  static void invalidate() {
+    drawnKey = null;
+  }
 
   /** statusPx and navPx as SystemBars.drawn gives them (0: not drawn). Main thread. */
   static void update(int statusPx, int navPx, boolean darkStatus, boolean darkNav, boolean buttons, int width, int height,

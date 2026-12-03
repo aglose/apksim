@@ -9,7 +9,8 @@ an HTTP server whose page (one self-contained file) runs a listed or uploaded AP
 is the spec, the security model and the measurements. Each tab is an ordinary launch (`--headless --fresh --control
 auto`, warm when the standby is ready: on the Mac by default, on Linux with `--warm-standby 1`, issue 561), read from its stderr (`[apksim] control port N`;
 the rest goes to `STATE/serve/logs/<session>.log`). Serve opens two control connections: commands, pipelined, and
-`stream`, after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
+`stream ... bars` (the system bars drawn into the frames, as the Mac window draws them: `StreamBars`, issue 738),
+after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
 on its own thread; `redraw` makes the Host draw one for a new subscriber), or as H.264 when the tab asked
 (`codec=h264`, sent by the page when WebCodecs decodes it) and the instance has an encoder (VideoToolbox; OpenH264
 in the image), answered `c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
