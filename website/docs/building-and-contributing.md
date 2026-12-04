@@ -24,5 +24,6 @@ fails a pull request whose launches are slower than their budget against a fixed
 VideoToolbox), so say in the PR what you checked locally. [AGENTS.md](https://github.com/aglose/apksim/blob/main/AGENTS.md) is the guide to building,
 running and measuring, and [docs/internals](https://github.com/aglose/apksim/tree/main/docs/internals) has the notes on how each part works.
 
-`scripts/package-release.sh VERSION` packages a release. Pushing a `v*` tag builds it and makes a draft release, and
-publishing the draft updates the Homebrew tap and the image.
+`scripts/package-release.sh VERSION` packages a release. Every code push to `main` builds a release candidate (the
+tarball, the test app and both images); pushing a `v*` tag gives the candidate its version and makes a draft release
+in a few minutes, and publishing the draft updates the Homebrew tap and the image.
