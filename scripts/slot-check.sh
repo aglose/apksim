@@ -127,6 +127,19 @@ stop data-kept
 start data-again.log --data-file files/apksim-seed.txt=text:replaced
 expect "written over the slot's file" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=replaced$'
 stop data-again
+# The app changes both, leaves a .bak that SharedPreferences would restore over the seed, and restarts its own process.
+start data-restart.log --data-file "shared_prefs/apksim-seed.xml=text:$PREFS" --data-file files/apksim-seed.txt=text:again
+tap_text "Change own data"
+sleep 1
+expect "changed by the app" "$(text 'own data now:')" '^own data now: pref=by-app file=by-app$'
+drive 'open apksim://exit?kind=restart' >/dev/null
+sleep 3
+for _ in $(seq 1 60); do drive ping 2>/dev/null | grep -q pong && break; sleep 1; done
+drive 'wait 1500' 'open apksim://slot' 'wait 2000' >/dev/null
+expect "written again after the app's restart" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=again$'
+stop data-restart
+if [[ -n "$IMAGE" ]]; then RESTART_LOG="$OUT/container-data-restart.log"; else RESTART_LOG="$OUT/data-restart.log"; fi
+grep -q 'restart: the app started' "$RESTART_LOG" || { echo "the app did not restart" >&2; exit 1; }
 
 # Without the mapping (APKSIM_DEVICE_PATHS=0, a cold launch): the host folder, as before, and file calls still work.
 echo "== device paths off"
