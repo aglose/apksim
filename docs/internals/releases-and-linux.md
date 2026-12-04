@@ -99,11 +99,13 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   test app 2.0 min after that, the Mac tarball 3.7, the arm64 image 4.0 and the amd64 one, pushed, 4.5. A manual
   `promote` run started 2.75 min after the merge (the median gap from the last code merge to the tag over the last 20
   releases is 2.7) found it, waited 97 s for it, re-packed the 329 MB tarball in 15 s and promoted both images on
-  ghcr.io: its promote step ended 2.4 min after the run was created. A tag's run adds the draft step (12-16 s in each
-  of the last six releases) and the tags' three manifest writes, so ~2.7 min from tag to draft, against 20.6 on average
-  over the last four releases. All 12 legs then passed on the promoted images, pulled by digest. With
-  those times and the last 20 releases' gaps: 2.6 min from tag to draft on average, 4.6 at worst (a tag 0.9 min after
-  the merge) and 1.1 at best (the candidate already built), all under a quarter of 20.6.
+  ghcr.io: its promote step ended 2.4 min after the run was created, and all 12 legs then passed on the promoted
+  images, pulled by digest. A second one, on a docs commit after the merge (where releases are tagged), found the same
+  candidate across that commit and, with nothing to wait for, ended 1.2 min after it was created (the tarball's
+  download and re-pack 43 s, both images 16 s). A tag's run adds the draft step (12-16 s in each of the last six
+  releases) and the tags' three manifest writes: ~2.7 and ~1.5 min from tag to draft, against 20.6 on average over the
+  last four releases. With those times and the last 20 releases' gaps: 2.7 min on average, 4.6 at worst (a tag 0.9 min
+  after the merge), all under a quarter of 20.6.
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 
