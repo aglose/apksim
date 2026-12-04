@@ -806,9 +806,10 @@ final class Catalog {
   private Staged store(InputStream in, long length, LongConsumer progress) throws IOException {
     if (length > maxBytes) throw new IOException("too large: " + (length >> 20) + " MB (limit " + (maxBytes >> 20) + " MB)");
     Path tmp = Files.createTempFile(uploads, "incoming-", ".part");
-    TrailingDigest digest = new TrailingDigest(tmp);
+    TrailingDigest digest = null;
     String sha;
     try {
+      digest = new TrailingDigest(tmp);  // in here: a thread that cannot start leaves no part file
       try (OutputStream out = Files.newOutputStream(tmp)) {
         byte[] buf = new byte[1 << 18];
         long total = 0;
@@ -826,7 +827,7 @@ final class Catalog {
       }
       sha = digest.finish();
     } catch (IOException | RuntimeException | Error e) {
-      digest.abandon();
+      if (digest != null) digest.abandon();
       Files.deleteIfExists(tmp);
       throw e;
     }
@@ -848,8 +849,9 @@ final class Catalog {
    */
   private static final class TrailingDigest {
     private final Object lock = new Object();
-    private long written;  // guarded by lock, as are the three below
-    private boolean ended, abandoned, waiting;
+    private long written;  // guarded by lock, as are ended and waiting
+    private boolean ended, waiting;
+    private volatile boolean abandoned;  // set under lock; read between reads too
     private byte[] digest;
     private Throwable failed;
     private final Thread thread;
@@ -888,6 +890,7 @@ final class Catalog {
           }
           if (b == null) b = java.nio.ByteBuffer.allocate(1 << 18);
           while (pos < upTo) {
+            if (abandoned) return;  // a failed upload's file is deleted: no need to finish reading it
             b.clear().limit((int) Math.min(b.capacity(), upTo - pos));
             int n = ch.read(b, pos);
             if (n < 0) throw new IOException("the upload's file is shorter than what was written");

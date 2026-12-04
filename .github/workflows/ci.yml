@@ -131,6 +131,12 @@ jobs:
         run: scripts/check-compat-table.sh
       - name: Class-cache siblings check (a beamed build reads earlier builds' translated classes by content, read only)
         run: scripts/check-class-cache-siblings.sh
+      - name: Class-cache hints check (load hints outlive a new key, borrowed read only and linked over by the sweep, never over a folder's own; folders and lists marked in use; the key ignores the jar's folder, entry order and times; a replaced jar keeps no classes)
+        run: scripts/check-class-cache-hints.sh
+      - name: Baseline profile check (ART's V010_P read field for field; malformed files refused in time; the minified test app's profile names its DEX files by zip CRC)
+        run: scripts/check-baseline-profile.sh testapks/composeapp/app/build/outputs/apk/minified/app-minified.apk
+      - name: Upload digest check (an upload hashed while it is written is stored as its SHA-256; a wrong expected SHA-256 and every failure leave no part file and no thread)
+        run: scripts/check-upload-digest.sh
       - name: Stub census check (docs/stub-census.tsv current against the framework and shadow jars)
         run: scripts/stub-census.sh
       - name: Media probe check (MediaPlayer durations by container; the app's descriptor left open)

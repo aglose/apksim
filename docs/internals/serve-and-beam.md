@@ -157,7 +157,9 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
   idle), and `ApkSigners.digestChunks` digests the chunks on this thread and up to 7 helpers (one per 4 chunks, fewer
   than the cores). Even with the intrinsics, hashing in the loop that copies an upload to disk ran at about the speed
   a page sends over loopback: `Catalog.TrailingDigest` hashes on a thread of its own that reads back what has been
-  written (the page cache), so the two overlap (a 182 MB build's start 0.12 -> 0.09 s, a 69 MB one's ~0.01 s less). `scripts/beam-bench.py` measures a page's start to the first frame in the tab, with an agent of its
+  written (the page cache), so the two overlap (a 182 MB build's start 0.12 -> 0.09 s, a 69 MB one's ~0.01 s less);
+  `scripts/check-upload-digest.sh` (CI quick checks) checks the stored name against the bytes sent for sizes around
+  its buffers and odd read sizes, a refused SHA-256, and that a failed upload leaves no part file and no thread. `scripts/beam-bench.py` measures a page's start to the first frame in the tab, with an agent of its
   own (`--mode new|same|sibling`); A B B A against 0.82, one run each, the share that is not the instance's own first
   frame (`total - own-ff`): a 69 MB R8 app's new build 0.13-0.14 s (main 0.67-0.73), a second build of it 0.08 s
   (0.63-0.64); a 182 MB debug build's new build 0.20-0.21 s (1.64-1.65), a second build 0.16-0.31 s (1.64); the test

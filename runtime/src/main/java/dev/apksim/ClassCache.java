@@ -740,8 +740,8 @@ final class ClassCache {
 
   /** Identifies what translated classes depend on; see {@link #runtimeHash}. */
   private static String runtimeHash;
-  /** apksim.jar as this process found it when it started ({@link #noteJar}), or null. */
-  private static volatile String jarAtStart;
+  /** Whether {@link #runtimeHash} has been worked out: it may be null (no class cache) for good. */
+  private static boolean runtimeHashKnown;
 
   /**
    * Names the folder translated classes are kept in (memoized: it reads every entry name of apksim.jar, and the jar a
@@ -752,31 +752,43 @@ final class ClassCache {
    * started from.
    */
   static synchronized String runtimeHash() {
-    if (runtimeHash == null) {
+    if (!runtimeHashKnown) {
       String hash = computeRuntimeHash(ClassCache::keyPart, true);
-      String at = jarAtStart;
-      runtimeHash = at == null || at.equals(jarStamp()) ? hash : null;
+      String at = JarNote.atStart;
+      runtimeHash = at == null || at.equals(JarNote.stamp()) ? hash : null;
+      runtimeHashKnown = true;
     }
     return runtimeHash;
   }
 
   /**
-   * Notes which apksim.jar this process runs, first thing in {@link Main}. scripts/build.sh renames a new jar over the
+   * Which apksim.jar this process runs, noted first thing in {@link Main}. scripts/build.sh renames a new jar over the
    * old one, and the key read from it would file this process's translations (the old translator's) under the new
    * translator's folder, where they would stay in use until the translator next changes; a process that finds another
-   * file there by the time it reads the key keeps no classes. A rename during the JVM's own start, before this, is not
-   * seen.
+   * file there by the time it reads the key keeps no classes ({@link #runtimeHash}). A rename during the JVM's own
+   * start, before this, is not seen. A class of its own that reads only the class path and java.io: noting the jar
+   * through ClassCache's code source loaded this class and the NIO and URI classes first thing, ~9 ms on the main
+   * thread of a JVM without the startup cache.
    */
-  static void noteJar() {
-    jarAtStart = jarStamp();
-  }
+  static final class JarNote {
+    /** The jar's time and size when this process started, or null. */
+    static volatile String atStart;
 
-  private static String jarStamp() {
-    try {
-      Path jar = Path.of(ClassCache.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-      var a = Files.readAttributes(jar, java.nio.file.attribute.BasicFileAttributes.class);
-      return a.fileKey() + "/" + a.size() + "/" + a.lastModifiedTime().toMillis();
-    } catch (Exception e) {
+    private JarNote() {}
+
+    static void note() {
+      atStart = stamp();
+    }
+
+    /** The time and size of the class path's apksim.jar now, or null (none there). */
+    static String stamp() {
+      for (String e : System.getProperty("java.class.path", "").split(java.io.File.pathSeparator)) {
+        java.io.File jar = new java.io.File(e);
+        if (jar.getName().equals("apksim.jar")) {
+          long t = jar.lastModified();
+          return t == 0 ? null : t + "/" + jar.length();
+        }
+      }
       return null;
     }
   }
@@ -822,15 +834,20 @@ final class ClassCache {
       Path jar = Path.of(ClassCache.class.getProtectionDomain().getCodeSource().getLocation().toURI());
       if (!Files.isRegularFile(jar)) return null;
       CRC32 crc = new CRC32();
+      // In name order: scripts/build.sh's `jar` adds the files in the order the file system lists them, which on Linux
+      // differs from one machine to the next.
+      java.util.TreeMap<String, Long> entries = new java.util.TreeMap<>();
       try (ZipFile z = new ZipFile(jar.toFile())) {
         Enumeration<? extends ZipEntry> e = z.entries();
         while (e.hasMoreElements()) {
           ZipEntry entry = e.nextElement();
-          if (!part.test(entry.getName())) continue;
-          crc.update(entry.getName().getBytes(StandardCharsets.UTF_8));
-          long c = entry.getCrc();
-          for (int i = 0; i < 8; i++) crc.update((int) (c >>> (i * 8)));
+          if (part.test(entry.getName())) entries.put(entry.getName(), entry.getCrc());
         }
+      }
+      for (var entry : entries.entrySet()) {
+        crc.update(entry.getKey().getBytes(StandardCharsets.UTF_8));
+        long c = entry.getValue();
+        for (int i = 0; i < 8; i++) crc.update((int) (c >>> (i * 8)));
       }
       // The class path names the framework jars and their versions; link paths differ by folder, so names only.
       for (String part0 : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {

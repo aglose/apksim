@@ -717,8 +717,7 @@ final class AppClasses {
       for (int i = 0; i < n; i++) if (find(all.get((int) ((long) i * all.size() / n))) != null) found++;
       long classes = 0;
       for (DexFile d : dexes) classes += d.classDefsSize;
-      // A quarter of the sample, or enough names for one in 50 of the APK's classes.
-      h = found * 4 >= n || (long) found * all.size() * 50 >= n * classes ? all : List.of();
+      h = hintsUsable(found, n, all.size(), classes) ? all : List.of();
       if (h.isEmpty() && !all.isEmpty() && !Boolean.getBoolean("apksim.quiet")) {
         System.err.printf("[apksim] load hints: %d of %d sampled names are classes of this APK, about %d of its %d classes (another build's list), not used%n",
             found, n, (long) found * all.size() / n, classes);
@@ -726,6 +725,14 @@ final class AppClasses {
       usableHints = h;
     }
     return h;
+  }
+
+  /**
+   * Whether a list of {@code size} load hints, {@code found} of {@code sampled} names spread over it classes of the APK,
+   * is this build's ({@link #hints}): a quarter of the sample, or enough names for one in 50 of the APK's classes.
+   */
+  static boolean hintsUsable(int found, int sampled, int size, long classes) {
+    return found * 4 >= sampled || (long) found * size * 50 >= sampled * classes;
   }
 
   private void startTranslateAhead() {
@@ -981,7 +988,12 @@ final class AppClasses {
         continue;
       }
       Set<String> ps = profileSet;
-      if (!fromProfile && ps != null && !ps.contains(name) && !seedSet.contains(name)) continue;  // queued before it was read
+      if (!fromProfile && ps != null && !ps.contains(name) && !seedSet.contains(name)) {
+        // Queued before the profile was read. Not seen yet, so that a reference can queue it again if the profile is
+        // dropped (profileAsk); the queues take no class the profile does not name while it is in use.
+        seenSpec.remove(name);
+        continue;
+      }
       if (asked.contains(name) || ahead.containsKey(name)) continue;
       int[] at = find(name);
       if (at == null) continue;

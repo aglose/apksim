@@ -34,6 +34,24 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ClassCacheKeyCheck` on the built jar, that what the key leaves out outside `dev/apksim/` are same-kind copies of
   keyed jars' classes and that the key changes with the Android jar's name and the JDK's release;
   translator-and-caches.md),
+  `check-class-cache-hints.sh` (CI quick check, `ClassCacheHintsCheck`: which load-hint lists `AppClasses.hintsUsable`
+  takes, both rules at their bounds; a cache with no list of its own borrows the newest under another key by the
+  list's own time, read only, its first save writes it, and its own list wins; opening sets its folder's and its
+  list's times; a save's sweep drops lists unused for 14 days, links a day-old key folder's younger lists into the
+  current one, keeping their time and never over one it has, and leaves a folder used within the day; the key is
+  the same from a copy of the jar in another folder or with its entries reordered and re-timed; a process whose jar
+  is renamed over keeps no classes (`ClassCache.JarNote`), for a change of time or of size alone),
+  `check-baseline-profile.sh [APK...]` (CI quick check, given the minified test app: `BaselineProfileCheck` encodes
+  V010_P profiles as androidx.profileinstaller writes them and reads them back field for field, up to 255 DEX files
+  and one of 65,536 methods; malformed files (other magics and versions, every cut of the file, its zlib stream and
+  its body, sizes and counts past them, a body over 16 MB) must throw what `AppClasses.queueProfile` catches, in
+  time, without allocating what they claim; each APK's profile must name its `classes*.dex` entries by zip CRC-32
+  with indices inside their tables), `check-upload-digest.sh` (CI quick check, `CatalogDigestCheck`: `Catalog.upload`
+  and its `TrailingDigest` store an upload as `uploads/<sha256>.apk` of the bytes sent, for sizes around the 256 KB
+  buffers, with and without a length, in odd read sizes, with a body that pauses and a hash held behind; a wrong
+  expected SHA-256 is refused with nothing stored; every failure leaves no `incoming-*.part` and no digest thread).
+  Each of these three takes `--jar PATH`, for its own proof: a copy of the jar with one behaviour broken must fail
+  it.
   `adb-check.py` (the adb device as a tool's on-device server uses it, see "adb device"), `video-check.py` (recorded
   video over `--control`: selftest on the H.264 fixture clip, `apksim://video`, no HEVC decoder listed; `--hevc` for an
   image built with it: the HEVC clip and the Settings clip; CI runs it in both Linux

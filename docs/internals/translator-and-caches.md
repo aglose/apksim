@@ -63,41 +63,46 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   or dropping one of those inputs, fails it (each tried). Failure
   bundles' `runtime:` line names the whole jar (`ClassCache.jarHash`) and this key. `scripts/build.sh` renames a new
   jar over the old one while instances run, and a key read from the new jar would keep the old translator's output
-  until the translator next changed: each process notes its jar first thing (`ClassCache.noteJar`) and keeps no
+  until the translator next changed: each process notes its jar first thing (`ClassCache.JarNote`) and keeps no
   classes if the file has changed by the time it reads the key (a rename during the JVM's own start is not seen).
-  Load hints outlive the key: which classes an app loads does not depend on the translator, so a launch with none under
-  its own key takes the newest under another (this machine's folders, or a beamed build's own cache, before its
-  siblings'; read only, saved under the new key at the first save), and `sweep` links an old key's hint files into
-  the current folder (when it has none for that app, and they are under 14 days old; a link, as a rename would replace
-  a list another process had just saved there) before deleting the rest. It judges another key's folder by the
-  folder's time, which every launch that opens the folder sets: one that finds every class cached writes nothing into
-  it, and a `--debug` or coverage launch's sweep dropped a folder in daily use that had gone a day without a save. The
-  first launch after a translator change then translates ahead what the app will load instead of speculating: the
-  test app, `translated 2824 of 2851 classes missing from their pack ahead in 133 ms`. More threads for that do not
-  help: 9 or 11 instead of 6 (`-Dapksim.translateAheadThreads`, on the launcher's warm list) made such a launch slower
-  (the debug build 646, 694 and 700 ms, the R8 app 349, 363 and 379 ms; medians of 3, interleaved). A hint file is touched when
-  read, as a pack is: a save rewrites it only when the app loaded a class it did not name, so an app that loaded the
-  same classes every launch lost its list two weeks after it last changed. Hints are kept per package, so a debug
-  build can find its minified build's list, in R8's names: the test app's debug build reached its first frame in 582 ms
-  with it, its main thread translating all but 10 of its classes itself. Such a list is not used (`AppClasses.hints`):
-  when fewer than a quarter of 64 names spread over the list are classes of the APK, and those, scaled to the whole
-  list, come to fewer than one in 50 of the APK's classes, the launch speculates as if it had none (`load hints: 1 of
-  64 sampled names are classes of this APK, about 33 of its 34818 classes (another build's list), not used`): 724 ms
-  against 711 with no list (using the list, as before: 977 against 701, in a run of its own; medians of 5,
-  interleaved, on a busy machine). The share
-  alone does not tell the two apart: a list only grows, with every class either build loaded (the debug build's test
-  runs add thousands), so a build's own names can stay a minority of its package's list for good. A list that a launch
-  of the build, or of an earlier build of it, added to holds the classes that launch loaded, a ninth to a third of
-  the APK's (the test app's debug build 4,115 of 34,818, its minified build 2,123 of 7,239, the large R8 app 2,983 of
-  11,199); another build's holds the few names its R8 rules kept (24 of the debug build's classes in the minified
-  build's list). Refusing every list under a quarter of the sample whose build had nothing cached made a rebuilt
-  build's first launch (new DEX files) slower than using it: the minified test app, its names a quarter of the list
-  behind the debug build's, 127 ms over its own list alone where using the list costs 60; the R8 app, its list four
-  fifths other names, 174 where using it costs 6 (medians of 5 differences of interleaved pairs). A sample, not every
-  name, because the threads that use the list wait for the check (and find each name anyway, in parallel): with every
-  name checked, and each hierarchy answer's hash worked out once per key instead of once per question
-  (`AppClasses.shapeHashes`), the debug build's cached launch took 427 ms against 0.82's 400 (medians of 3,
-  interleaved); with the sample and the memo, 401 against 399 (medians of 5).
+  `scripts/check-class-cache-hints.sh` (CI quick checks) renames a file over a running check's jar, one of another
+  time and one of another size, and checks that the key is the same from a copy of the jar in another folder and
+  from one with its entries in another order and of another time (how two machines' builds differ).
+- Load hints outlive the key (`ClassCache`): which classes an app loads does not depend on the translator, so a launch
+  with none under its own key takes the newest under another (this machine's folders, or a beamed build's own cache,
+  before its siblings'; read only, saved under the new key at the first save), and `sweep` links an old key's hint
+  files into the current folder (when it has none for that app, and they are under 14 days old; a link, as a rename
+  would replace a list another process had just saved there) before deleting the rest. It judges another key's folder
+  by the folder's time, which every launch that opens the folder sets: one that finds every class cached writes
+  nothing into it, and a `--debug` or coverage launch's sweep dropped a folder in daily use that had gone a day
+  without a save. The first launch after a translator change then translates ahead what the app will load instead of
+  speculating: the test app, `translated 2824 of 2851 classes missing from their pack ahead in 133 ms`. More threads
+  for that do not help: 9 or 11 instead of 6 (`-Dapksim.translateAheadThreads`, on the launcher's warm list) made such
+  a launch slower (the debug build 646, 694 and 700 ms, the R8 app 349, 363 and 379 ms; medians of 3, interleaved). A
+  hint file is touched when read, as a pack is: a save rewrites it only when the app loaded a class it did not name,
+  so an app that loaded the same classes every launch lost its list two weeks after it last changed.
+- Load hints are kept per package (`AppClasses.hints`), so a debug build can find its minified build's list, in R8's
+  names: the test app's debug build reached its first frame in 582 ms with it, its main thread translating all but 10
+  of its classes itself. Such a list is not used: when fewer than a quarter of 64 names spread over the list are
+  classes of the APK, and those, scaled to the whole list, come to fewer than one in 50 of the APK's classes, the
+  launch speculates as if it had none (`load hints: 1 of 64 sampled names are classes of this APK, about 33 of its
+  34818 classes (another build's list), not used`): 724 ms against 711 with no list (using the list, as before: 977
+  against 701, in a run of its own; medians of 5, interleaved, on a busy machine). The share alone does not tell the
+  two apart: a list only grows, with every class either build loaded (the debug build's test runs add thousands), so a
+  build's own names can stay a minority of its package's list for good. A list that a launch of the build, or of an
+  earlier build of it, added to holds the classes that launch loaded, a ninth to a third of the APK's (the test app's
+  debug build 4,115 of 34,818, its minified build 2,123 of 7,239, the large R8 app 2,983 of 11,199); another build's
+  holds the few names its R8 rules kept (24 of the debug build's classes in the minified build's list). Refusing every
+  list under a quarter of the sample whose build had nothing cached made a rebuilt build's first launch (new DEX
+  files) slower than using it: the minified test app, its names a quarter of the list behind the debug build's, 127 ms
+  over its own list alone where using the list costs 60; the R8 app, its list four fifths other names, 174 where using
+  it costs 6 (medians of 5 differences of interleaved pairs). A sample, not every name, because the threads that use
+  the list wait for the check (and find each name anyway, in parallel): with every name checked, and each hierarchy
+  answer's hash worked out once per key instead of once per question (`AppClasses.shapeHashes`), the debug build's
+  cached launch took 427 ms against 0.82's 400 (medians of 3, interleaved); with the sample and the memo, 401 against
+  399 (medians of 5). `scripts/check-class-cache-hints.sh` (CI quick checks) checks the rule at its bounds, the
+  borrowing, the sweep's links and limits and the times a launch sets; each behaviour was shown to fail it on a jar
+  with that behaviour broken.
 - First launches with no load hints (`AppClasses.startSpeculateAhead`): 2 threads (3 from 12 cores: cores / 4, between 2 and 3; `-Dapksim.speculateThreads`) translate
   speculatively, a translation kept only if the app asks for its class before the first frame: the classes each class
   the main thread loads refers to (in front), a walk from the manifest's classes (capped at 400) and, when the APK has
@@ -115,7 +120,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with it (5 threads: 534 ms) one day, 542 and 514 ms another; 355 ms with exact hints and no translations (the main
   thread still translates 500-1,000 classes itself without them), 250 ms cached. `-Dapksim.baselineProfile=false`
   turns it off (on the launcher's warm list, as is `-Dapksim.speculateThreads`). `ci-smoke.sh`'s minified app leg
-  checks that its first launch in the image finds, parses and matches its profile.
+  checks that its first launch in the image finds, parses and matches its profile, and
+  `scripts/check-baseline-profile.sh` (CI quick checks) reads profiles it encodes back field for field, refuses
+  malformed ones (every cut of the file, sizes past it) in time without allocating what they claim, and matches the
+  minified test app's profile to its DEX files by zip CRC.
   A DEX file with a new CRC is not all new (issue 558): a rebuilt debug app changes nearly every file's checksum while
   ~99.7% of its classes are what they were, a string added anywhere moving every later index. Each saved class is also
   in `<package>.index` (content hash -> the pack holding it, entries whose pack is gone dropped at each save), by
