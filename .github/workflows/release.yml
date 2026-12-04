@@ -6,8 +6,8 @@
 #   installed copy would: from a read-only folder, training its startup cache, then launching the test app headless.
 #   The image and Mac jobs build the runtime while `apks` builds the test app (scripts/ci-wait-artifact.sh): ~5 min.
 # - A pushed tag vX.Y.Z promotes main's candidate for its commit (`promote`, scripts/promote-release.py): the same
-#   tarball, test app and images with the version written in, then the draft release, ~1-2 min once the candidate is
-#   ready. A release tag is on the docs commit a few minutes after the last code merge, so the candidate is that
+#   tarball, test app and images with the version written in, then the draft release and then the image tags, ~1-2 min
+#   once the candidate is ready. A release tag is on the docs commit a few minutes after the last code merge, so the candidate is that
 #   merge's (the docs are in neither the tarball nor the images; README.md, the one the tarball ships, is swapped in).
 #   `check` then runs the checks on each released image in parallel legs (scripts/ci-smoke.sh split by SMOKE_PARTS as
 #   ci.yml splits it, and the test app's androidTest suite in two shards through the image's own instrument.py). The
@@ -92,8 +92,13 @@ jobs:
           echo "package: $package, image: $image"
 
   # A tag's release from main's candidate (see the top): promote-release.py finds the candidate's run, waits for its
-  # build jobs, writes the version into the Mac files and the images, and the draft follows. Anything amiss (no
-  # candidate, its build failed, promoting failed) leaves `promoted` false, and the jobs below build the release instead.
+  # build jobs and writes the version into the Mac files and the images, pushed by digest; then the draft, and only
+  # then the image tags (VERSION-amd64, VERSION-arm64, VERSION), so no tag names a release that was not made. Anything
+  # amiss after the first step (no candidate, its build failed, promoting, the draft or the tags failed) leaves
+  # `promoted` false, the draft deleted, and the jobs below build the release instead; they wait for this job, so a
+  # candidate still building (its Mac job waiting for a runner, say) is waited for, up to 40 min, rather than raced.
+  # A tag that has a release already, draft or published, fails here and builds nothing: a re-run must not move a
+  # made release's image tags. Delete the release (and push the tag again) to make it again.
   promote:
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.promote)
     runs-on: ubuntu-latest
@@ -103,7 +108,7 @@ jobs:
       contents: write   # the draft release
       packages: write   # the images
     outputs:
-      promoted: ${{ steps.promote.outcome == 'success' }}
+      promoted: ${{ steps.promote.outcome == 'success' && (!startsWith(github.ref, 'refs/tags/v') || steps.draft.outcome == 'success') }}
       version: ${{ steps.version.outputs.version }}
       candidate-run: ${{ steps.promote.outputs.candidate-run }}
       digest-amd64: ${{ steps.promote.outputs.digest-amd64 }}
@@ -116,6 +121,18 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-dryrun.${GITHUB_SHA::7}"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
+      # Fails closed: when the list cannot be read either, nothing is built. Listing every release finds drafts too,
+      # which `gh api .../releases/tags/TAG` does not.
+      - name: No release for this tag yet
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
+          if [ -n "$ids" ]; then
+            echo "::error::$GITHUB_REF_NAME has a release already (draft or published): delete it, then push the tag again, to make it again"
+            exit 1
+          fi
       - id: promote
         continue-on-error: true  # then the release is built from the tag
         env:
@@ -123,28 +140,48 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
           V: ${{ steps.version.outputs.version }}
+        run: python3 scripts/promote-release.py promote "$V" --image "$IMAGE" --out dist --readme README.md
+      - id: draft
+        if: steps.promote.outcome == 'success' && startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true  # then the release is built from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+          INDEX: ${{ steps.promote.outputs.index }}
+          AMD64: ${{ steps.promote.outputs.digest-amd64 }}
+          ARM64: ${{ steps.promote.outputs.digest-arm64 }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then DRY=(); else DRY=(--digest-only); fi
-          python3 scripts/promote-release.py promote "$V" --image "$IMAGE" --out dist --readme README.md "${DRY[@]}"
-          [[ "$GITHUB_REF" == refs/tags/v* ]] || exit 0
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$GITHUB_REF_NAME has a release already (a draft too): delete it first to make it again"; exit 1
-          fi
+          # No release had this tag (the step before), so a draft of it now is this step's own. By the list, as there.
+          drop_draft() {
+            for id in $(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                          --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\" and .draft) | .id"); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true
+            done
+          }
           for attempt in 1 2 3; do
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
-              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/SHA256SUMS && exit 0
-            # A failed upload can leave a draft with some of the files: this step's own, so it goes before the next try.
-            gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/SHA256SUMS && break
+            drop_draft  # a failed upload can leave a draft with some of the files
+            [ "$attempt" -lt 3 ] || exit 1
             sleep $((10 * attempt))
           done
-          exit 1
+          # The tags last, so that they never name a release that was not made; the index, what a pull gets, last of all.
+          P=scripts/promote-release.py
+          if ! { python3 $P tag "$IMAGE@$AMD64" "$IMAGE:$V-amd64" && python3 $P tag "$IMAGE@$ARM64" "$IMAGE:$V-arm64" &&
+                 python3 $P tag "$IMAGE@$INDEX" "$IMAGE:$V"; }; then
+            echo "::error::tagging the images failed: the draft goes, and the release is built from the tag"
+            drop_draft
+            exit 1
+          fi
       - name: Build from the tag instead
-        if: steps.promote.outcome != 'success'
-        run: echo "::warning::Not promoted from main's candidate (the promote step says why); the jobs below build and check the release from the tag (~20 min)."
+        if: steps.promote.outcome != 'success' || (startsWith(github.ref, 'refs/tags/v') && steps.draft.outcome != 'success')
+        run: echo "::warning::Not promoted from main's candidate (the promote or draft step says why); the jobs below build and check the release from the tag (~20 min)."
 
   package:
     needs: [changes, promote]
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.package != 'false' && needs.promote.outputs.promoted != 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.package != 'false' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
     runs-on: macos-15  # Apple Silicon
     timeout-minutes: 60
     permissions:
@@ -242,7 +279,7 @@ jobs:
   # checks (after a promotion, from the candidate's run).
   apks:
     needs: [changes, promote]
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.promote.outputs.promoted != 'true' && (needs.changes.outputs.image != 'false' || needs.changes.outputs.package != 'false') }}
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' && (needs.changes.outputs.image != 'false' || needs.changes.outputs.package != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -265,7 +302,7 @@ jobs:
   # it goes to the legs as an artifact.
   image:
     needs: [changes, promote]
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.image != 'false' && needs.promote.outputs.promoted != 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.image != 'false' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
@@ -345,8 +382,9 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
-      actions: read  # a promoted release's test app, from the candidate's run
+      actions: read   # a promoted release's test app, from the candidate's run
       contents: read
+      packages: read  # a promoted release's images
     strategy:
       fail-fast: false  # every leg's failures from one run
       matrix:
@@ -388,6 +426,7 @@ jobs:
         run: |
           if [ "$PROMOTED" = true ]; then
             # The released image itself, by digest, under the name the steps below run.
+            echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
             docker pull "$IMAGE@$DIGEST"
             docker tag "$IMAGE@$DIGEST" "$IMAGE:$VERSION-${{ matrix.arch }}"
             docker run --rm "$IMAGE:$VERSION-${{ matrix.arch }}" --version | grep -qx "apksim $VERSION"
@@ -470,17 +509,26 @@ jobs:
               --digest-file "$RUNNER_TEMP/$arch.digest"
           done
       - name: Promote
+        shell: bash
         run: |
-          C="0.0.0-ci.${GITHUB_SHA::7}" V="0.0.0-check.${GITHUB_SHA::7}"
-          python3 scripts/promote-release.py mac "$RUNNER_TEMP/candidate" "$V" dist --readme README.md
+          set -o pipefail
+          C="0.0.0-ci.${GITHUB_SHA::7}" V="0.0.0-check.${GITHUB_SHA::7}" P=scripts/promote-release.py
+          python3 $P mac "$RUNNER_TEMP/candidate" "$V" dist --readme README.md
+          # As a tag's run: by digest, the index of the two, then the tags.
           for arch in amd64 arm64; do
-            python3 scripts/promote-release.py image "$(cat "$RUNNER_TEMP/$arch.digest")" "$V" "$R:$V-$arch" \
-              --platform "linux/$arch" --from-version "$C" --insecure
+            python3 $P image "$(cat "$RUNNER_TEMP/$arch.digest")" "$V" "$R" --platform "linux/$arch" --from-version "$C" \
+              --insecure | tee "$RUNNER_TEMP/$arch.out"
+            ref="$(grep -o '@sha256:[0-9a-f]*' "$RUNNER_TEMP/$arch.out" | tail -1)"
+            python3 $P tag "$R$ref" "$R:$V-$arch" --insecure
           done
-          python3 scripts/promote-release.py index "$R:$V" "$R:$V-amd64" "$R:$V-arm64" --insecure
+          python3 $P index "$R" "$R:$V-amd64" "$R:$V-arm64" --insecure | tee "$RUNNER_TEMP/index.out"
+          python3 $P tag "$R$(grep -o '@sha256:[0-9a-f]*' "$RUNNER_TEMP/index.out" | tail -1)" "$R:$V" --insecure
           for arch in amd64 arm64; do
-            python3 scripts/promote-release.py check-image "$R:$V" "$V" --platform "linux/$arch" --insecure
+            python3 $P check-image "$R:$V" "$V" --platform "linux/$arch" --insecure
           done
+          # Promoting the same candidate as the same version again gives the same digests: a re-run moves nothing.
+          python3 $P image "$(cat "$RUNNER_TEMP/amd64.digest")" "$V" "$R" --platform linux/amd64 --from-version "$C" \
+            --insecure | grep -o '@sha256:[0-9a-f]*' | tail -1 | grep -qx "$(grep -o '@sha256:[0-9a-f]*' "$RUNNER_TEMP/amd64.out" | tail -1)"
       - name: What it promoted says its version
         run: |
           V="0.0.0-check.${GITHUB_SHA::7}"
@@ -491,7 +539,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/inst" && tar -xzf "dist/apksim-$V-macos-arm64.tar.gz" -C "$RUNNER_TEMP/inst"
           D="$RUNNER_TEMP/inst/apksim-$V-macos-arm64"
           [ "$(cat "$D/work/release")" = "$V" ] && cmp README.md "$D/README.md"
-          # Every other entry as the candidate had it: names and sizes (promote-release.py compared the bytes).
+          # Every other entry as the candidate had it, by name and size (promote-release.py copies each entry's header and
+          # bytes as they are; scripts/promote-release-check.py checks that on a tarball of its own).
           C="0.0.0-ci.${GITHUB_SHA::7}"
           list() {
             tar -tvzf "$1" | awk '{print $3, $6}' | sed "s#^\([0-9]*\) apksim-$2-macos-arm64#\1 TOP#" \
@@ -501,16 +550,16 @@ jobs:
 
   # For a required check: passes when `changes` passed and every job it chose passed (a skipped one counts as passed).
   release-checks:
-    needs: [changes, package, apks, image, check, promote-check]
+    needs: [changes, promote, package, apks, image, check, promote-check]
     if: ${{ !cancelled() && github.event_name != 'release' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every release check that ran passed
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.package.result }} ${{ needs.apks.result }} ${{ needs.image.result }} ${{ needs.check.result }} ${{ needs.promote-check.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.promote.result }} ${{ needs.package.result }} ${{ needs.apks.result }} ${{ needs.image.result }} ${{ needs.check.result }} ${{ needs.promote-check.result }}
         run: |
-          echo "changes, package, apks, image, check, promote-check: $RESULTS"
+          echo "changes, promote, package, apks, image, check, promote-check: $RESULTS"
           test "${{ needs.changes.result }}" = success
           for r in $RESULTS; do case "$r" in success|skipped) ;; *) exit 1 ;; esac; done
 

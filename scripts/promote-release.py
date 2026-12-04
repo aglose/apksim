@@ -5,10 +5,12 @@ A candidate is what release.yml built and checked for a commit on main, with the
 package (scripts/package-release.sh, checked as an installed copy) and an image per architecture (docker/Dockerfile,
 pushed as ghcr.io/aglose/apksim:candidate-ARCH). A release gives them its version, and nothing else changes:
 
-  promote-release.py promote VERSION --image REPO --out DIR [--readme FILE] [--digest-only]
+  promote-release.py promote VERSION --image REPO --out DIR [--readme FILE]
       What a tag's run does: finds the candidate (as `candidate`), waits for the run that builds it to upload it,
-      then `mac`, `image` for both architectures, `index` as REPO:VERSION and `check-image` on it. --digest-only
-      pushes no tag (a dry run). Writes candidate-run, digest-amd64, digest-arm64 and index to $GITHUB_OUTPUT.
+      then `mac`, `image` for both architectures and `index`, all pushed by digest (no tag moves), and `check-image`
+      on the index. Writes candidate-run, digest-amd64, digest-arm64 and index to $GITHUB_OUTPUT: release.yml tags
+      them (`tag`) once the draft release exists. Promoting the same candidate as the same version again pushes the
+      same digests.
   promote-release.py candidate [--commit SHA]
       Which run on main has the candidate for SHA (default $GITHUB_SHA): the newest one for SHA or a commit before it,
       if the commits between change only paths no release is built from (INERT below; README.md is swapped in).
@@ -24,8 +26,10 @@ pushed as ghcr.io/aglose/apksim:candidate-ARCH). A release gives them its versio
       Only manifests, the config and that layer are fetched or sent: the candidate's other layers stay in the
       registry, so it takes seconds.
   promote-release.py index TARGET REF...
-      Pushes TARGET (REPO:TAG) as an index of the images REF... (REPO:TAG or REPO@sha256:...), as
-      `docker buildx imagetools create` would.
+      Pushes TARGET (REPO:TAG, or REPO to push by digest only) as an index of the images REF... (REPO:TAG or
+      REPO@sha256:...), as `docker buildx imagetools create` would.
+  promote-release.py tag REF TARGET...
+      Points each TARGET (REPO:TAG, in REF's repository) at REF (REPO@sha256:..., an image or an index).
   promote-release.py check-image REF VERSION --platform linux/ARCH [--digest-file FILE]
       Fails unless the image says VERSION: its version label, and the newest version files in its layers. FILE gets
       REPO@sha256:... of the image (for an index, its entry for ARCH).
@@ -76,6 +80,10 @@ DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
 MANIFEST_TYPES = (OCI_INDEX, DOCKER_LIST, OCI_MANIFEST, DOCKER_MANIFEST)
 LAYER_TYPE = {OCI_MANIFEST: "application/vnd.oci.image.layer.v1.tar+gzip",
               DOCKER_MANIFEST: "application/vnd.docker.image.rootfs.diff.tar.gzip"}
+# Layers a candidate may have: gzip, or plain tar (a `docker push` of a loaded image can send its layers as they are:
+# promote-check's arm64 one, loaded on an amd64 runner, did). The added layer is gzip whatever the others are.
+GZIP_LAYERS = tuple(LAYER_TYPE.values())
+TAR_LAYERS = ("application/vnd.oci.image.layer.v1.tar", "application/vnd.docker.image.rootfs.diff.tar")
 
 
 def fail(msg):
@@ -325,9 +333,10 @@ def stamp_layer(reg, manifest):
         layer = manifest["layers"][i]
         if layer["size"] > STAMP_LAYER_MAX:
             continue
-        if not layer["mediaType"].endswith("gzip"):
-            fail(f"layer {layer['digest']} is {layer['mediaType']}, not gzip")
-        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(reg.blob(layer["digest"])))) as t:
+        if layer["mediaType"] not in GZIP_LAYERS + TAR_LAYERS:
+            fail(f"layer {layer['digest']} is {layer['mediaType']}: promote-release.py reads tar and gzip layers")
+        data = reg.blob(layer["digest"])
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data) if layer["mediaType"] in GZIP_LAYERS else data)) as t:
             members = t.getmembers()
             if any(m.name == STAMP_FILES[0] for m in members):
                 return i, [(m, t.extractfile(m).read() if m.isfile() else None) for m in members]
@@ -368,7 +377,7 @@ def promote_image(candidate, version, target, platform, insecure=False, from_ver
                 if data != (old + "\n").encode():
                     fail(f"{m.name} says {data!r}, not the candidate's version {old!r}")
                 data = (version + "\n").encode()
-                m = m.replace(mtime=int(time.time()), deep=False)
+                m = m.replace(deep=False)  # its time as the candidate's stamp had it: the same bytes every time
                 m.size = len(data)
             t.addfile(m, io.BytesIO(data) if data is not None else None)
     layer_tar = raw.getvalue()
@@ -377,7 +386,7 @@ def promote_image(candidate, version, target, platform, insecure=False, from_ver
     config.setdefault("config", {}).setdefault("Labels", {})[VERSION_LABEL] = version
     config["rootfs"]["diff_ids"].append(digest(layer_tar))
     config.setdefault("history", []).append({
-        "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        **({"created": config["created"]} if config.get("created") else {}),  # the candidate's, not the clock's
         "created_by": f"promote-release.py image: version {version} for candidate {old}",
         "comment": "release.yml promote"})
     config_bytes = json.dumps(config, separators=(",", ":")).encode()
@@ -426,6 +435,24 @@ def cmd_index(a):
     make_index(a.target, a.refs, a.insecure)
 
 
+def tag_image(ref, targets, insecure=False):
+    """Points each target (REPO:TAG) at the manifest or index ref (REPO@sha256:...) names, in its repository."""
+    reg, d = parse_ref(ref, insecure)
+    if not d or not d.startswith("sha256:"):
+        fail(f"{ref}: name what to tag by digest (REPO@sha256:...)")
+    mt, body, _ = reg.manifest(d)
+    for target in targets:
+        dst, tag = parse_ref(target, insecure)
+        if (dst.host, dst.repo) != (reg.host, reg.repo) or not tag or tag.startswith("sha256:"):
+            fail(f"{target}: a tag in {reg.host}/{reg.repo} (REPO:TAG)")
+        reg.put_manifest(tag, mt, body)
+        print(f"{target} -> {d}", flush=True)
+
+
+def cmd_tag(a):
+    tag_image(a.ref, a.targets, a.insecure)
+
+
 def check_image(ref, version, platform, insecure=False):
     """Fails unless the image ref names for platform says version. Returns REPO@sha256:... of that image."""
     reg, r = parse_ref(ref, insecure)
@@ -452,11 +479,20 @@ def cmd_check_image(a):
 
 # ---- The candidate's run (GitHub's API, through gh) ---------------------------------------------------------------
 
-def gh(*args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode:
-        fail(f"gh {' '.join(args)}: {(r.stderr or r.stdout).strip()[:400]}")
-    return r.stdout
+def gh(*args, tries=4, before=None):
+    """Runs gh and returns its output. A failure is tried again (GitHub's API has the odd 5xx and dropped connection,
+    and promote waits on it for many minutes), then fails. before runs before each try."""
+    for attempt in range(tries):
+        if before:
+            before()
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if r.returncode == 0:
+            return r.stdout
+        err = (r.stderr or r.stdout).strip()[:400]
+        if attempt < tries - 1:
+            print(f"gh {' '.join(args)}: {err} (trying again)", file=sys.stderr, flush=True)
+            time.sleep(5 * (attempt + 1))
+    fail(f"gh {' '.join(args)}: {err}")
 
 
 def gh_api(path):
@@ -507,7 +543,8 @@ def wait_artifact(repo, run, name, deadline):
 
 
 def download(repo, run, name, dest):
-    gh("run", "download", str(run["id"]), "-R", repo, "-n", name, "-D", dest)
+    gh("run", "download", str(run["id"]), "-R", repo, "-n", name, "-D", dest,
+       before=lambda: shutil.rmtree(dest, ignore_errors=True))  # a failed try may leave part of it
 
 
 def set_outputs(**values):
@@ -565,9 +602,8 @@ def cmd_promote(a):
             download(a.repo, run, f"candidate-{arch}", os.path.join(work, arch))
             with open(os.path.join(work, arch, "digest")) as f:
                 candidate = f.read().strip()
-            target = a.image if a.digest_only else f"{a.image}:{a.version}-{arch}"
-            images[arch] = promote_image(candidate, a.version, target, f"linux/{arch}", from_version=old)
-    index = make_index(a.image if a.digest_only else f"{a.image}:{a.version}", list(images.values()))
+            images[arch] = promote_image(candidate, a.version, a.image, f"linux/{arch}", from_version=old)
+    index = make_index(a.image, list(images.values()))
     for arch in images:
         check_image(index, a.version, f"linux/{arch}")
     print(f"promoted {old} as {a.version} in {time.time() - started:.0f} s, {waited:.0f} s of it waiting for the "
@@ -587,7 +623,6 @@ def main():
             p.add_argument("--image", required=True, help="the image repository, e.g. ghcr.io/aglose/apksim")
             p.add_argument("--out", required=True, help="where the Mac files and SHA256SUMS go")
             p.add_argument("--readme", help="the README.md to ship in place of the candidate's")
-            p.add_argument("--digest-only", action="store_true", help="push no tags (a dry run)")
             p.add_argument("--timeout", type=int, default=2400, help="seconds to wait for the candidate (2400)")
         p.add_argument("--commit", help="the commit to release (default $GITHUB_SHA)")
         p.add_argument("--repo", default=repo, help=f"OWNER/NAME on GitHub ({repo})")
@@ -599,7 +634,7 @@ def main():
     p.add_argument("out_dir")
     p.add_argument("--readme", help="the README.md to ship in place of the candidate's")
     p.set_defaults(fn=cmd_mac)
-    for name, fn in (("image", cmd_image), ("index", cmd_index), ("check-image", cmd_check_image)):
+    for name, fn in (("image", cmd_image), ("index", cmd_index), ("tag", cmd_tag), ("check-image", cmd_check_image)):
         p = sub.add_parser(name)
         if name == "image":
             p.add_argument("candidate")
@@ -609,11 +644,14 @@ def main():
         elif name == "index":
             p.add_argument("target")
             p.add_argument("refs", nargs="+")
+        elif name == "tag":
+            p.add_argument("ref")
+            p.add_argument("targets", nargs="+")
         else:
             p.add_argument("ref")
             p.add_argument("version")
             p.add_argument("--digest-file", help="gets REPO@sha256:... of the image")
-        if name != "index":
+        if name not in ("index", "tag"):
             p.add_argument("--platform", required=True, help="linux/amd64 or linux/arm64")
         p.add_argument("--insecure", action="store_true", help="plain HTTP (a local test registry)")
         p.set_defaults(fn=fn)

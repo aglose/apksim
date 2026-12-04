@@ -9,10 +9,11 @@ set -euo pipefail
 usage="usage: ci-wait-artifact.sh NAME JOB [TIMEOUT]"
 NAME="${1:?$usage}" JOB="${2:?$usage}" LIMIT="${3:-1800}"
 RUN="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-have() { [ "$(gh api "$RUN/artifacts?name=$NAME" --jq '[.artifacts[] | select(.expired | not)] | length')" -gt 0 ]; }
+# A failed API call (GitHub has the odd 5xx) counts as "not yet": the next round asks again.
+have() { [ "$(gh api "$RUN/artifacts?name=$NAME" --jq '[.artifacts[] | select(.expired | not)] | length' 2>/dev/null || echo 0)" -gt 0 ]; }
 done_ok=0
 while ! have; do
-  state="$(gh api "$RUN/jobs?filter=latest&per_page=100" --jq ".jobs[] | select(.name == \"$JOB\") | \"\(.status) \(.conclusion)\"")"
+  state="$(gh api "$RUN/jobs?filter=latest&per_page=100" --jq ".jobs[] | select(.name == \"$JOB\") | \"\(.status) \(.conclusion)\"" || echo unknown)"
   case "$state" in
     "completed success")
       # It uploads as its last step: give the listing a moment, then give up.

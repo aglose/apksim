@@ -66,21 +66,35 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   `work/testapp.sha256`. Each image gets one layer on top that rewrites the files the Dockerfile's last RUN stamps
   (`work/release`, `app.aot.release`, checked to be the only files there) and the version label, through the registry
   API: only manifests, the config and that layer are read or sent, so it takes seconds, and the candidate's layers are
-  the release's. `VERSION` is an OCI index of the two (`VERSION-ARCH` are now plain image manifests, without the
-  build's provenance attestation), checked by reading it back, then the draft. Measured locally on 0.82.0's files: the
-  tarball re-pack 11 s, byte-identical runs, and the re-packed 0.82.1 trained and reached its first frame as an
-  installed copy; the image steps against a fake registry seeded with 0.82.0's manifests.
+  the release's (gzip or plain tar: a push of a loaded image can send them as they are, as `promote-check`'s arm64 one,
+  loaded on an amd64 runner, did). Everything is pushed by digest, with an OCI index of the two, and checked by reading it back; then the
+  draft; then the tags `VERSION-ARCH` (now plain image manifests, without the build's provenance attestation) and
+  `VERSION` (the index), last, so that no tag names a release that was not made. The stamp layer keeps the candidate's
+  file times and the history entry its creation time, so promoting a candidate as the same version again gives the
+  same digests. Measured locally on 0.82.0's files: the tarball re-pack 11 s, byte-identical runs, and the re-packed
+  0.82.1 trained and reached its first frame as an installed copy; the image steps against a fake registry seeded with
+  0.82.0's manifests. `scripts/promote-release-check.py` (CI quick check) does the same on made-up data.
 - **After the draft**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app.
   They no longer hold the draft back; in ~60 releases a tag's legs had never failed what a pull request's passed.
+  Publishing does not wait for them either: the release skill publishes unless one has already failed, and reports
+  their state.
 - **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
-  change more than `INERT`), or promoting fails: `promote` succeeds with a warning saying so, and the tag builds,
-  checks and drafts everything as before (~20 min), pushing nothing until every leg passed. `promote` deletes a draft
-  only if it made it (a failed upload), and refuses a tag that has a release already.
+  change more than `INERT`), or promoting, the draft or the tags fail: `promote` deletes the draft if it made one and
+  succeeds with a warning saying so, and the tag builds, checks and drafts everything as before (~20 min), its tags
+  moving only once every leg passed. The fallback starts when `promote` gives up, not before: a candidate still
+  building is waited for (up to 40 min), since a fallback would need the same runners. A tag that has a release
+  already, draft or published, fails in `promote` and builds nothing, so a re-run never moves a made release's image
+  tags (the release list is read first, and a failure to read it fails too): delete the release, then push the tag
+  again.
 - **Trying it.** Pull requests that build both the tarball and the images run `promote-check`: the same commands
   against a `registry:2` service, then the promoted amd64 image's `--version` and the unpacked tarball. A manual run
   with `promote` set promotes main's candidate for its commit as `0.0.0-dryrun.SHA7` by digest only (no tag, no
   release) and runs the legs on that: the tag's path on ghcr.io without releasing. `promote-release.py candidate
   [--commit SHA]` says which run a tag would promote.
+- **Mac runners** are now on the release's critical path when the tag comes soon after the merge: the candidate is
+  ready when its slowest job is, and its Mac job can wait for a `macos-15` runner. Most wait seconds (median 4 s over
+  12 release.yml runs); one waited 5 min (0.82.0's), and this change's own pull request waited 10+ min with no other
+  macOS job of the account running (GitHub's capacity). The old flow hid such a wait behind the 10-14 min of legs.
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 

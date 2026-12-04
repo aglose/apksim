@@ -106,7 +106,11 @@ then delete and re-push the tag.
 ## 6. Release notes and publish
 1. Write notes from the merged PRs since the last tag: a short headline paragraph, then grouped bullets (Added,
    Changed, Fixed), each with a PR link `[owner/repo#N](url)`. Same privacy and no-attribution rules.
-2. `gh release edit vX.Y.Z --notes-file FILE --draft=false` publishes the draft. (docs/internals/releases-and-linux.md says the draft is
+2. The legs on the released images (step 5) run on after the draft, and publishing does not wait for them, but do not
+   publish over a leg that already failed:
+   `gh run view RUN --json jobs --jq '.jobs[] | select(.conclusion == "failure") | .name'` must print nothing (else
+   stop and report the failing leg: that is a bug in the release, for a fix and a patch release).
+   `gh release edit vX.Y.Z --notes-file FILE --draft=false` publishes the draft. (docs/internals/releases-and-linux.md says the draft is
    normally published by hand after reading its notes; this skill is that reading, so check the notes against the
    privacy rules once more before running it.) Publishing triggers the `tap` job (Homebrew cask) and `image-latest`.
 3. Watch those in the foreground too, as in step 5 (`gh run list --workflow release.yml --limit 3`, the run whose
