@@ -112,6 +112,11 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   the first run, against 20.6 on average over the last four releases. With these times (and the second run's slower
   1.2 min of promotion when the candidate is built) and the last 20 releases' gaps: 2.8 min on average, 4.65 at worst
   (a tag 0.9 min after the merge), all under a quarter of 20.6.
+- **0.83.0**, the first release made this way, tagged on its docs commit 23 min after #746's merge (whose candidate
+  was built): from the tag's `git push` to the complete draft with the image tags moved, 1.27 min (the run created
+  5 s after the push began, its runner 5 s later, the guard 1.2 s, the promotion 45 s, the draft with its three files
+  12.6 s, the three image tags 4.1 s), against 20.6. All 12 legs then passed on the released images, 12 min after
+  the draft.
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 
