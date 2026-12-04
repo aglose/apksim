@@ -39,7 +39,7 @@ public final class SimAudio {
     }
   }
 
-  /** Applies the current mute state to every open track (the `audio` command). */
+  /** Applies the current mute state and stream volumes to every open track (`audio`, {@link StreamGains}). */
   public static void remuteAll() {
     java.util.List<ShadowSimAudioTrack> open;
     synchronized (TRACKS) {

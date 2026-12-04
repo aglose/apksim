@@ -10,16 +10,22 @@ import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
+import dev.apksim.video.StreamGains;
 import java.lang.reflect.Field;
 import java.util.Map;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowAudioManager;
 import org.robolectric.shadows.ShadowInstrumentation;
 import org.robolectric.shadows.ShadowNetworkInfo;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.reflector.Direct;
+import org.robolectric.util.reflector.ForType;
+import org.robolectric.util.reflector.Reflector;
 
 /**
  * The broadcasts a device's system server has sent before an app starts, and the ones it sends when the app changes
@@ -136,45 +142,159 @@ final class SystemBroadcasts {
   }
 
   /**
-   * AudioService's VOLUME_CHANGED_ACTION (and STREAM_MUTE_CHANGED_ACTION) when a stream's volume (or mute) changes, as
-   * a volume control waits for after setStreamVolume: Robolectric only stored the new value. Sent after the
-   * call returns, as the system server's broadcast arrives.
+   * AudioService's side of volume: VOLUME_CHANGED_ACTION (and STREAM_MUTE_CHANGED_ACTION) when a stream's volume (or
+   * mute) changes, as a volume control waits for after setStreamVolume (sent after the call returns, as the system
+   * server's broadcast arrives), and the change applied to what is heard (issue 755, {@link StreamGains}).
+   * In running instances only (test runs keep Robolectric's volumes): Robolectric kept them per AudioManager, so per
+   * context, and its adjustStreamVolume set every stream to the new index, never lowered one below 1 and ignored
+   * ADJUST_TOGGLE_MUTE; here every instance shares one state, each adjustment touches its stream alone and
+   * adjustVolume / adjustSuggestedStreamVolume (volume keys, {@link VolumeKeys}) adjust it too.
    */
   @Implements(AudioManager.class)
   public static class ShadowSimAudioManager extends ShadowAudioManager {
     static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
     static final String MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION";
+    // The first AudioManager's tables, which every later one takes (running instances).
+    private static Object sharedVolumes;
+    private static Map<Integer, Boolean> sharedMutes;
+
+    @RealObject private AudioManager real;
+
+    /** A running instance, where volume is shared and heard; test runs keep Robolectric's (read late: standbys). */
+    static boolean running() {
+      return System.getProperty("apksim.instrument") == null;
+    }
+
+    public ShadowSimAudioManager() {
+      if (!running()) return;
+      synchronized (ShadowSimAudioManager.class) {
+        if (sharedVolumes == null) {
+          sharedVolumes = ReflectionHelpers.getField(this, "streamStatus");
+          Map<Integer, Boolean> mutes = ReflectionHelpers.getField(this, "streamsMuteState");
+          sharedMutes = new java.util.concurrent.ConcurrentHashMap<>(mutes);  // the app's audio thread may read it
+          // Every stream starts at its max, so sound is as loud as before until something lowers it (Robolectric
+          // starts music at 7 of 15, which would now play at 47%).
+          for (int stream : ALL_STREAMS) super.setStreamVolume(stream, super.getStreamMaxVolume(stream), 0);
+        } else {
+          ReflectionHelpers.setField(ShadowAudioManager.class, this, "streamStatus", sharedVolumes);
+        }
+        ReflectionHelpers.setField(ShadowAudioManager.class, this, "streamsMuteState", sharedMutes);
+      }
+    }
 
     @Implementation
     @Override
     protected void setStreamVolume(int stream, int index, int flags) {
-      int before = getStreamVolume(stream);
+      synchronized (ShadowSimAudioManager.class) {
+        setLocked(stream, index, flags);
+      }
+    }
+
+    private void setLocked(int stream, int index, int flags) {
+      int before = super.getStreamVolume(stream);
+      boolean muted = isStreamMute(stream);
+      int max = getStreamMaxVolume(stream);
+      if (running() && max > 0) index = Math.max(getStreamMinVolume(stream), Math.min(max, index));
       super.setStreamVolume(stream, index, flags);
+      if (running()) {
+        // As AudioService.onSetStreamVolume: a non-zero volume unmutes a muted stream, and 0 mutes it.
+        boolean mute = super.getStreamVolume(stream) == 0;
+        if (mute != muted) super.adjustStreamVolume(stream, mute ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, flags);
+      }
+      apply(stream);
       changed(stream, before);
+      muteChanged(stream, muted);
     }
 
     @Implementation
     @Override
     protected void adjustStreamVolume(int stream, int direction, int flags) {
-      int before = getStreamVolume(stream);
-      boolean muted = isStreamMute(stream);
-      super.adjustStreamVolume(stream, direction, flags);
-      changed(stream, before);
-      if (muted != isStreamMute(stream)) {
-        send(new Intent(MUTE_CHANGED)
-            .putExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", stream)
-            .putExtra("android.media.EXTRA_STREAM_VOLUME_MUTED", isStreamMute(stream)));
+      synchronized (ShadowSimAudioManager.class) {
+        adjustLocked(stream, direction, flags);
       }
     }
 
+    private void adjustLocked(int stream, int direction, int flags) {
+      int before = super.getStreamVolume(stream);
+      boolean muted = isStreamMute(stream);
+      if (!running()) {
+        super.adjustStreamVolume(stream, direction, flags);
+      } else if (direction == AudioManager.ADJUST_TOGGLE_MUTE) {
+        adjust(stream, muted ? AudioManager.ADJUST_UNMUTE : AudioManager.ADJUST_MUTE, before, muted, flags);
+      } else {
+        adjust(stream, direction, before, muted, flags);
+      }
+      changed(stream, before);
+      muteChanged(stream, muted);
+    }
+
+    private void muteChanged(int stream, boolean before) {
+      if (before == isStreamMute(stream)) return;
+      send(new Intent(MUTE_CHANGED)
+          .putExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", stream)
+          .putExtra("android.media.EXTRA_STREAM_VOLUME_MUTED", isStreamMute(stream)));
+    }
+
+    /** One adjustment as AudioService makes it (under the class lock, as every change is: the gain stays in step): raise unmutes, an index past the range stays where it is. */
+    private void adjust(int stream, int direction, int before, boolean muted, int flags) {
+      if (direction == AudioManager.ADJUST_RAISE || direction == AudioManager.ADJUST_LOWER) {
+        if (direction == AudioManager.ADJUST_RAISE && muted) super.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, flags);
+        int index = before + direction;
+        if (index >= getStreamMinVolume(stream) && index <= getStreamMaxVolume(stream)) super.setStreamVolume(stream, index, flags);
+      } else {
+        super.adjustStreamVolume(stream, direction, flags);
+      }
+      apply(stream);
+    }
+
+    @Implementation
+    protected void adjustSuggestedStreamVolume(int direction, int suggestedStream, int flags) {
+      if (!running()) {
+        Reflector.reflector(AudioManagerReflector.class, real).adjustSuggestedStreamVolume(direction, suggestedStream, flags);
+        return;
+      }
+      adjustStreamVolume(suggestedStream == AudioManager.USE_DEFAULT_STREAM_TYPE ? AudioManager.STREAM_MUSIC : suggestedStream, direction, flags);
+    }
+
+    @Implementation
+    protected void adjustVolume(int direction, int flags) {
+      if (!running()) {
+        Reflector.reflector(AudioManagerReflector.class, real).adjustVolume(direction, flags);
+        return;
+      }
+      adjustSuggestedStreamVolume(direction, AudioManager.USE_DEFAULT_STREAM_TYPE, flags);
+    }
+
+    private void apply(int stream) {
+      if (!running()) return;
+      int max = getStreamMaxVolume(stream);
+      if (max > 0) StreamGains.set(stream, isStreamMute(stream) ? 0f : (float) super.getStreamVolume(stream) / max);
+    }
+
+    /** As AudioService: by convention a muted stream's volume reads 0 (its index is kept for unmuting). */
+    @Implementation
+    @Override
+    protected int getStreamVolume(int stream) {
+      return running() && isStreamMute(stream) ? 0 : super.getStreamVolume(stream);
+    }
+
     private void changed(int stream, int before) {
-      int after = getStreamVolume(stream);
+      int after = super.getStreamVolume(stream);
       if (after == before) return;  // as AudioService: only a change is broadcast
       send(new Intent(VOLUME_CHANGED)
           .putExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", stream)
           .putExtra("android.media.EXTRA_VOLUME_STREAM_TYPE_ALIAS", stream)
           .putExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", after)
           .putExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", before));
+    }
+
+    @ForType(AudioManager.class)
+    interface AudioManagerReflector {
+      @Direct
+      void adjustSuggestedStreamVolume(int direction, int suggestedStream, int flags);
+
+      @Direct
+      void adjustVolume(int direction, int flags);
     }
 
     private static void send(Intent intent) {

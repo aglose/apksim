@@ -811,8 +811,9 @@ PCM, at most 20 ms each, per AudioTrack. `PRESENTED_US` is epoch microseconds, t
 when the chunk's first sample is expected to play (written, plus what the track still had queued). The page plays a chunk
 at that time on its own clock plus 120 ms (chunks within 30 ms of following one another are joined sample to sample),
 so a lost chunk leaves its gap and one that arrives after its time is dropped, never played late
-(`window.apksimAudio()` counts chunks, drops and resyncs). The copy is taken at the track's own volume
-(`AudioTrack.setVolume`), so a ducked or faded track is ducked in the tab too. Browsers start sound only after a click or tap, so the
+(`window.apksimAudio()` counts chunks, drops and resyncs). The copy is taken at the volume the track plays at,
+its own (`AudioTrack.setVolume`) times its stream's (`setStreamVolume`, `adjustStreamVolume`, volume keys), so a
+ducked, faded or turned-down track is quieter in the tab too. Browsers start sound only after a click or tap, so the
 "Sound" box is that gesture: the page resumes its `AudioContext` when it is ticked. The `i` message says `"audio":
 "stream"` when the session can stream it (a Mac's or the Linux image's instance), else `"off"` (`--audio off`). `audio stream off|on` stops and starts the
 copying without touching the app, and `on` also starts it in a session that did not ask at its start; `audio mute` still decides what the Mac plays, and the stream carries the sound either way. Viewers
