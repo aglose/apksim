@@ -39,9 +39,11 @@ class SlotStateActivity : ComponentActivity() {
     var now by remember { mutableStateOf(describe(this)) }
     var typed by remember { mutableStateOf(typed(this)) }
     var sysfs by remember { mutableStateOf(sysfs()) }
+    var own by remember { mutableStateOf(describeData(this)) }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
       Text("Slot state", style = MaterialTheme.typography.titleLarge)
       Text("at app start: ${ComposeApp.slotAtCreate}")
+      Text("own data at app start: ${ComposeApp.dataAtCreate}")
       Text("now: $now")
       Text("typed: $typed")
       Text("storage: ${storage()}")
@@ -71,6 +73,14 @@ class SlotStateActivity : ComponentActivity() {
         }
         now = describe(this@SlotStateActivity)
       }, Modifier.padding(top = 24.dp).testTag("write")) { Text("Write") }
+      // The app changing what --data-file seeded, and leaving the backup an interrupted preferences write would.
+      Button(onClick = {
+        getSharedPreferences("apksim-seed", MODE_PRIVATE).edit().putString("source", "by-app").commit()
+        File(filesDir, "apksim-seed.txt").writeText("by-app")
+        File(dataDir, "shared_prefs/apksim-seed.xml.bak").writeText("<map><string name=\"source\">from-bak</string></map>")
+        own = describeData(this@SlotStateActivity)
+      }, Modifier.testTag("change-own")) { Text("Change own data") }
+      Text("own data now: $own")
     }
   }
 
@@ -156,6 +166,13 @@ class SlotStateActivity : ComponentActivity() {
       val cr = context.contentResolver
       return "int=${Settings.Global.getInt(cr, INT, -1)} long=${Settings.Secure.getLong(cr, LONG, -1L)} " +
           "float=${Settings.System.getFloat(cr, FLOAT, -1f)} text=${Settings.System.getString(cr, FLOAT)}"
+    }
+
+    /** The `source` of the apksim-seed preferences and files/apksim-seed.txt, as "pref=... file=...". */
+    fun describeData(context: Context): String {
+      val pref = context.getSharedPreferences("apksim-seed", Context.MODE_PRIVATE).getString("source", null)
+      val file = File(context.filesDir, "apksim-seed.txt").takeIf { it.exists() }?.readText() ?: "missing"
+      return "pref=$pref file=$file"
     }
 
     /** The slot's Settings.Global values and the /sdcard file, as "setting=... seed=... sdcard=...". */

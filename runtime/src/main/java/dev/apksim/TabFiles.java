@@ -17,7 +17,7 @@ final class TabFiles {
   private TabFiles() {}
 
   /** The folders of the app's data a tab may write into (the same set `adb push` reaches, less the rest of the data folder). */
-  private static final List<String> DATA_DIRS = List.of("files", "cache", "shared_prefs", "databases");
+  private static final List<String> DATA_DIRS = DataSeeds.DIRS;
 
   /** Writes the file; answers `ok DEVICE_PATH SIZE` or `error: why`. */
   static String push(String devicePath, String base64) {

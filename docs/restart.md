@@ -35,6 +35,7 @@ instrumentation, as on a device.
 | Launch options | The same command line: device, locale, appearance, features, `--setting`, network options, and so on. |
 | App data | The same data slot, with what the app just wrote. `--fresh` is not applied again. |
 | Device state kept with the slot | `/sdcard` and the Settings values, as the app left them: `--sdcard-file` and `--setting` seeds are not written again, and `--broadcast` is not sent again. |
+| `--data-file` | Written again, over what the app had there: it says how the app starts. Leave it out where the app's own change to that file must survive its restart. |
 | Control port | The same number, also one `--control auto` picked. Connections end with the old process: connect again (`drive.py`, `ctl.py` and the MCP server do). The line `[apksim] control port N` is printed again for `auto`. |
 | Window | A new window where the old one was, in the same window mode. |
 | Activity | The launcher activity, whatever `--activity` said and whichever activity the app started (the line names it). |

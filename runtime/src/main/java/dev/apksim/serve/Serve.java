@@ -2851,7 +2851,7 @@ public final class Serve {
    * origin), then a grant. A build the agent lacks comes from `source` when its owner allows that address (issue 177),
    * else from the page's server with the ticket, else the tab sends it (`need: upload`, with `why`).
    */
-  /** JSON bodies of addApp and beamStart: room for 256 KB of --sdcard-file contents as base64, and the rest. */
+  /** JSON bodies of addApp and beamStart: room for 256 KB of --sdcard-file and --data-file contents as base64, and the rest. */
   private static final int BODY_MAX = 400 * 1024;
 
   // ---------------------------------------------------------------- device sessions (issue 626)

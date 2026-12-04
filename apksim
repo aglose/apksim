@@ -392,9 +392,16 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # A file written to /sdcard before the app starts (repeatable): PATH=text:TEXT or PATH=BASE64 (SlotDevice.java).
     --sdcard-file)
       [[ "$2" =~ ^[^=]+= ]] || { echo "--sdcard-file takes PATH=text:TEXT or PATH=BASE64" >&2; exit 2; }
-      SDCARD_CHARS=$((${SDCARD_CHARS:-0} + $(LC_ALL=C; v=$2; echo ${#v}) + 32))  # bytes, not characters
-      ((SDCARD_CHARS <= 100000 && ${SDCARD_N:-0} < 32)) || { echo "--sdcard-file: over 72 KB of contents (or 32 files) in all" >&2; exit 2; }
+      SEED_CHARS=$((${SEED_CHARS:-0} + $(LC_ALL=C; v=$2; echo ${#v}) + 32))  # bytes, not characters
+      ((SEED_CHARS <= 100000 && ${SDCARD_N:-0} + ${DATA_N:-0} < 32)) || { echo "--sdcard-file: over 72 KB of contents (or 32 files) in all" >&2; exit 2; }
       EXTRA+=("-Dapksim.sdcard.${SDCARD_N:-0}=$2"); SDCARD_N=$((${SDCARD_N:-0} + 1)); shift 2 ;;
+    # A file written into the app's data folder before the app starts, at every launch, a restart's too (repeatable):
+    # files|cache|shared_prefs|databases/PATH=text:TEXT or =BASE64 (DataSeeds.java). Shares --sdcard-file's limits.
+    --data-file)
+      [[ "$2" =~ ^(files|cache|shared_prefs|databases)/[^=]+= ]] || { echo "--data-file takes files|cache|shared_prefs|databases/PATH=text:TEXT or =BASE64" >&2; exit 2; }
+      SEED_CHARS=$((${SEED_CHARS:-0} + $(LC_ALL=C; v=$2; echo ${#v}) + 32))
+      ((SEED_CHARS <= 100000 && ${SDCARD_N:-0} + ${DATA_N:-0} < 32)) || { echo "--data-file: over 72 KB of contents (or 32 files) in all" >&2; exit 2; }
+      EXTRA+=("-Dapksim.dataFile.${DATA_N:-0}=$2"); DATA_N=$((${DATA_N:-0} + 1)); shift 2 ;;
     --build)
       [[ "$2" == ?*=* ]] || { echo "--build takes FIELD=VALUE" >&2; exit 2; }
       EXTRA+=("-Dapksim.build.${2%%=*}=${2#*=}"); shift 2 ;;
@@ -694,7 +701,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
-      -Dapksim.sdcard.*|-Dapksim.broadcast.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds and broadcasts over 48 KB"; } ;;
+      -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds and broadcasts over 48 KB"; } ;;
       -Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
       -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;

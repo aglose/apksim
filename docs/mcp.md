@@ -83,7 +83,7 @@ new screen it is what went that is cut, not what came). A node line is
   to pass `--no-sandbox`, `--jvm`, `--adb` or `--control-bind`. The only host path a call names is the APK (a file under
   `--apps` after symlinks are resolved). Screenshot and recording names are made by the server (a recording's optional
   name is checked against `[A-Za-z0-9._-]`) and written through descriptors opened at start. `--camera` takes `off` or
-  `fake` only (no image path), `--sdcard-file` only inline contents, and `open_url` refuses `file:`, `content:` and
+  `fake` only (no image path), `--sdcard-file` and `--data-file` only inline contents, and `open_url` refuses `file:`, `content:` and
   `intent:` links.
 - Time: a tool call answers within `--call-timeout` seconds (60; `launch` has `--launch-timeout`, 150), as an `isError`
   result that says what to try. Each wait on an instance is cut to what is left of that bound; a control connection that

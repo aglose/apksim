@@ -57,6 +57,7 @@ open class ComposeApp : Application() {
     Log.i("ComposeApp", "identity: serial=$serialAtCreate SERIAL=${Build.SERIAL} camera.any=$cameraAnyAtCreate " +
         "model=$modelAtCreate release=${Build.VERSION.RELEASE} bluetooth=$bluetoothOnAtCreate")
     slotAtCreate = SlotStateActivity.describe(this)
+    dataAtCreate = SlotStateActivity.describeData(this)
     if (packageManager.hasSystemFeature(LAUNCH_OVERLAY)) addLaunchOverlay()
     listenForTheNetwork()
     listenForFlags()
@@ -173,6 +174,8 @@ open class ComposeApp : Application() {
     val startupHeard = mutableListOf<String>()
     /** The slot's Settings value and /sdcard file in onCreate (SlotStateActivity, apksim://slot). */
     @Volatile var slotAtCreate: String? = null
+    /** The preference and file of the app's own that onCreate found (apksim's --data-file; SlotStateActivity). */
+    @Volatile var dataAtCreate: String? = null
     /** BluetoothAdapter.isEnabled() in onCreate (null: no adapter, or the device refused: "unknown"). */
     @Volatile var bluetoothOnAtCreate: Boolean? = null
   }

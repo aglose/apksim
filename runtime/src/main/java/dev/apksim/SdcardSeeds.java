@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
  * beam check their launch options with {@link #parse} too.
  */
 public final class SdcardSeeds {
-  /** A file, and all of a launch's (the exec budget of an argument list, which a launch repeats in its reproduction line, bounds the total). */
+  /** A file, and all of a launch's, {@code --data-file}s ({@link DataSeeds}) included (the exec budget of an argument list, which a launch repeats in its reproduction line, bounds the total). */
   public static final int FILE_MAX = 64 * 1024;
   public static final int TOTAL_MAX = 72 * 1024;  // base64 is 96 KB of arguments: twice in a launch's argv stays under macOS's 256 KB
   /** The arguments' text in all (what the launcher checks). */
@@ -37,11 +37,21 @@ public final class SdcardSeeds {
     if (path.startsWith("/") || path.indexOf('\0') >= 0) {
       throw new IllegalArgumentException("--sdcard-file " + abbreviate(path) + ": the path must be under /sdcard");
     }
+    checkParts("--sdcard-file", path);
+    return new File(path, contents("--sdcard-file", path, v));
+  }
+
+  /** No empty, "." or ".." parts. */
+  static void checkParts(String option, String path) {
     for (String seg : path.split("/", -1)) {
       if (seg.isEmpty() || seg.equals(".") || seg.equals("..")) {
-        throw new IllegalArgumentException("--sdcard-file " + abbreviate(path) + ": no empty, . or .. parts in a path");
+        throw new IllegalArgumentException(option + " " + abbreviate(path) + ": no empty, . or .. parts in a path");
       }
     }
+  }
+
+  /** The bytes of a seed's VALUE, at most {@link #FILE_MAX}. */
+  static byte[] contents(String option, String path, String v) {
     byte[] bytes;
     if (v.startsWith("text:")) {
       bytes = v.substring(5).getBytes(StandardCharsets.UTF_8);
@@ -49,16 +59,16 @@ public final class SdcardSeeds {
       try {
         bytes = java.util.Base64.getDecoder().decode(v);
       } catch (IllegalArgumentException e) {
-        throw new IllegalArgumentException("--sdcard-file " + abbreviate(path) + ": the value is neither text:TEXT nor base64");
+        throw new IllegalArgumentException(option + " " + abbreviate(path) + ": the value is neither text:TEXT nor base64");
       }
     }
     if (bytes.length > FILE_MAX) {
-      throw new IllegalArgumentException("--sdcard-file " + abbreviate(path) + ": over " + FILE_MAX / 1024 + " KB");
+      throw new IllegalArgumentException(option + " " + abbreviate(path) + ": over " + FILE_MAX / 1024 + " KB");
     }
-    return new File(path, bytes);
+    return bytes;
   }
 
-  private static String abbreviate(String s) {
+  static String abbreviate(String s) {
     return s.length() > 80 ? s.substring(0, 80) + "..." : s;
   }
 }

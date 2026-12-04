@@ -170,7 +170,7 @@ startActivity throws ActivityNotFoundException in a running instance (issue 504;
 permission) are still dropped with a log line (or answered RESULT_CANCELED for a result), as an app seldom catches them.
 Test runs keep Robolectric's recorded start.
 `apksim://slot` opens `SlotStateActivity`: the Settings.Global values `apksim_slot_check` and `apksim_slot_seed` and the
-file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app start") and now, and "Write" to set the
+file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app start") and now, the `apksim-seed` preference and `files/apksim-seed.txt` as it saw them ("own data at app start", `--data-file`), and "Write" to set the
 first and the file, plus typed values (Global putInt, Secure putLong, System putFloat; "typed:" reads them back with the
 typed getters: the slot keeps text, as Android's provider does, and the getters parse it) (`scripts/slot-check.sh`
 drives it across launches, and checks `adb shell settings get` when adb is on PATH).

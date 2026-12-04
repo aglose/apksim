@@ -114,6 +114,33 @@ start seeded.log --sdcard-file apksim-slot-check.txt=text:from-option
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=written seed=seeded sdcard=from-option$'
 stop seeded
 
+# --data-file (DataSeeds): preferences and a file in the app's own data before onCreate, written again at every launch
+# of the option (over what the slot had), and kept by the slot without it.
+echo "== --data-file in the app's data"
+PREFS="<?xml version='1.0' encoding='utf-8'?><map><string name=\"source\">from-option</string></map>"
+start data.log --data-file "shared_prefs/apksim-seed.xml=text:$PREFS" --data-file files/apksim-seed.txt=ZnJvbS1iYXNlNjQ=
+expect "onCreate saw" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=from-base64$'
+stop data
+start data-kept.log
+expect "kept without the option" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=from-base64$'
+stop data-kept
+start data-again.log --data-file files/apksim-seed.txt=text:replaced
+expect "written over the slot's file" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=replaced$'
+stop data-again
+# The app changes both, leaves a .bak that SharedPreferences would restore over the seed, and restarts its own process.
+start data-restart.log --data-file "shared_prefs/apksim-seed.xml=text:$PREFS" --data-file files/apksim-seed.txt=text:again
+tap_text "Change own data"
+sleep 1
+expect "changed by the app" "$(text 'own data now:')" '^own data now: pref=by-app file=by-app$'
+drive 'open apksim://exit?kind=restart' >/dev/null
+sleep 3
+for _ in $(seq 1 60); do drive ping 2>/dev/null | grep -q pong && break; sleep 1; done
+drive 'wait 1500' 'open apksim://slot' 'wait 2000' >/dev/null
+expect "written again after the app's restart" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=again$'
+stop data-restart
+if [[ -n "$IMAGE" ]]; then RESTART_LOG="$OUT/container-data-restart.log"; else RESTART_LOG="$OUT/data-restart.log"; fi
+grep -q 'restart: the app started' "$RESTART_LOG" || { echo "the app did not restart" >&2; exit 1; }
+
 # Without the mapping (APKSIM_DEVICE_PATHS=0, a cold launch): the host folder, as before, and file calls still work.
 echo "== device paths off"
 DEVICE_PATHS=0 start nopaths.log
@@ -126,5 +153,6 @@ echo "== --fresh"
 start erased.log --fresh
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=null seed=null sdcard=missing$'
 expect "typed values gone" "$(text 'typed:')" '^typed: int=-1 long=-1 float=-1.0 text=null$'
+expect "own data gone" "$(text 'own data at app start:')" '^own data at app start: pref=null file=missing$'
 stop erased
 echo "slot check passed"

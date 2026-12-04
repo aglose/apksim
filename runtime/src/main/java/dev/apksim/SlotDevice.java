@@ -108,6 +108,8 @@ final class SlotDevice {
     // settings as it left them.
     boolean restarted = Restarts.restarted();
     if (!restarted) seedFiles(sd);
+    // --data-file is written at every launch, a restarted app's too (issue 752): it says how this app starts.
+    seedDataFiles(slot);
     defaults = snapshot();
     Map<String, String> stored = read(d.resolve(SETTINGS));
     stored.forEach(SlotDevice::apply);
@@ -126,6 +128,10 @@ final class SlotDevice {
    * runs through one is refused.
    */
   static void seedFiles(Path sd) throws IOException {
+    // The root included: the app may have made its /sdcard a link.
+    if (System.getProperty("apksim.sdcard.0") != null && Files.isSymbolicLink(sd)) {
+      throw new IllegalArgumentException("--sdcard-file: the slot's sdcard is a link");
+    }
     long total = 0;
     for (int i = 0; ; i++) {
       String s = System.getProperty("apksim.sdcard." + i);
@@ -135,22 +141,69 @@ final class SlotDevice {
       if (total > SdcardSeeds.TOTAL_MAX) {
         throw new IllegalArgumentException("--sdcard-file: over " + SdcardSeeds.TOTAL_MAX / 1024 + " KB in all");
       }
-      // Component by component, no link at any level (the root included) before anything is created or written.
-      if (Files.isSymbolicLink(sd)) throw new IllegalArgumentException("--sdcard-file: the slot's sdcard is a link");
-      Path target = sd;
-      String[] parts = f.path().split("/");
-      for (int k = 0; k < parts.length; k++) {
-        target = target.resolve(parts[k]);
-        boolean last = k == parts.length - 1;
-        if (Files.isSymbolicLink(target) || (last ? Files.isDirectory(target) : Files.exists(target) && !Files.isDirectory(target))) {
-          throw new IllegalArgumentException("--sdcard-file " + f.path() + ": leads out of /sdcard or is a folder");
-        }
-        if (!last && !Files.exists(target)) Files.createDirectory(target);
-      }
-      Path tmp = target.resolveSibling(".seed" + Storage.tmpTag());
-      Files.write(tmp, f.bytes());
-      Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      write("--sdcard-file", "/sdcard", sd, f);
     }
+  }
+
+  /**
+   * Writes the launch's {@code --data-file} seeds into the app's data folder, the slot itself, before
+   * Application.onCreate, over what the app had there. The 72 KB in all is shared with {@code --sdcard-file}.
+   */
+  static void seedDataFiles(Path slot) throws IOException {
+    java.util.List<SdcardSeeds.File> seeds = new java.util.ArrayList<>();
+    long total = 0;
+    for (int i = 0; ; i++) {
+      String s = System.getProperty("apksim.sdcard." + i);
+      if (s == null) break;
+      total += SdcardSeeds.parse(s).bytes().length;
+    }
+    for (int i = 0; ; i++) {
+      String s = System.getProperty("apksim.dataFile." + i);
+      if (s == null) break;
+      SdcardSeeds.File f = DataSeeds.parse(s);
+      total += f.bytes().length;
+      seeds.add(f);
+    }
+    if (seeds.isEmpty()) return;
+    if (total > SdcardSeeds.TOTAL_MAX) {
+      throw new IllegalArgumentException("--data-file: over " + SdcardSeeds.TOTAL_MAX / 1024 + " KB in all");
+    }
+    // What would undo a seed goes first, unless the launch writes that file too.
+    Set<String> written = new HashSet<>();
+    for (SdcardSeeds.File f : seeds) written.add(f.path());
+    for (SdcardSeeds.File f : seeds) {
+      for (String stale : DataSeeds.stale(f.path())) {
+        if (written.contains(stale)) continue;
+        // Only through real folders (deleting a link itself is fine: it never touches what it points at).
+        Path parent = slot;
+        String[] parts = stale.split("/");
+        for (int k = 0; k < parts.length - 1 && parent != null; k++) {
+          parent = parent.resolve(parts[k]);
+          if (!Files.isDirectory(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)) parent = null;
+        }
+        if (parent == null) continue;
+        Path target = parent.resolve(parts[parts.length - 1]);
+        if (!Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(target);
+      }
+    }
+    for (SdcardSeeds.File f : seeds) write("--data-file", "the data folder", slot, f);
+  }
+
+  /** One seed under `root`: component by component, no link at any level before anything is created or written. */
+  private static void write(String option, String where, Path root, SdcardSeeds.File f) throws IOException {
+    Path target = root;
+    String[] parts = f.path().split("/");
+    for (int k = 0; k < parts.length; k++) {
+      target = target.resolve(parts[k]);
+      boolean last = k == parts.length - 1;
+      if (Files.isSymbolicLink(target) || (last ? Files.isDirectory(target) : Files.exists(target) && !Files.isDirectory(target))) {
+        throw new IllegalArgumentException(option + " " + f.path() + ": leads out of " + where + " or is a folder");
+      }
+      if (!last && !Files.exists(target)) Files.createDirectory(target);
+    }
+    Path tmp = target.resolveSibling(".seed" + Storage.tmpTag());
+    Files.write(tmp, f.bytes());
+    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
   }
 
   /**
