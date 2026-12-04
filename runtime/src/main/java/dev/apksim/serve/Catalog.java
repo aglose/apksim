@@ -798,31 +798,36 @@ final class Catalog {
   /** A file staged by {@link #store}: its path and its SHA-256 (hex), worked out as it was copied. */
   private record Staged(Path path, String sha) {}
 
-  /** Copies at most maxBytes into a temporary file, which must be a ZIP; hashes it on the way (no second read). */
+  /**
+   * Copies at most maxBytes into a temporary file, which must be a ZIP; hashes it on the way, on a thread of its own
+   * that reads back what this one has written ({@link TrailingDigest}): SHA-256 runs at about the speed a page sends
+   * over loopback, so in this loop it nearly doubled an upload's time.
+   */
   private Staged store(InputStream in, long length, LongConsumer progress) throws IOException {
     if (length > maxBytes) throw new IOException("too large: " + (length >> 20) + " MB (limit " + (maxBytes >> 20) + " MB)");
-    MessageDigest md;
-    try {
-      md = MessageDigest.getInstance("SHA-256");
-    } catch (java.security.NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
     Path tmp = Files.createTempFile(uploads, "incoming-", ".part");
-    try (OutputStream out = Files.newOutputStream(tmp)) {
-      byte[] buf = new byte[1 << 16];
-      long total = 0;
-      long want = length < 0 ? Long.MAX_VALUE : length;
-      while (total < want) {
-        int n = in.read(buf, 0, (int) Math.min(buf.length, want - total));
-        if (n < 0) break;
-        total += n;
-        if (total > maxBytes) throw new IOException("too large (limit " + (maxBytes >> 20) + " MB)");
-        out.write(buf, 0, n);
-        md.update(buf, 0, n);
-        progress.accept(total);
+    TrailingDigest digest = null;
+    String sha;
+    try {
+      digest = new TrailingDigest(tmp);  // in here: a thread that cannot start leaves no part file
+      try (OutputStream out = Files.newOutputStream(tmp)) {
+        byte[] buf = new byte[1 << 18];
+        long total = 0;
+        long want = length < 0 ? Long.MAX_VALUE : length;
+        while (total < want) {
+          int n = in.read(buf, 0, (int) Math.min(buf.length, want - total));
+          if (n < 0) break;
+          total += n;
+          if (total > maxBytes) throw new IOException("too large (limit " + (maxBytes >> 20) + " MB)");
+          out.write(buf, 0, n);
+          digest.written(total);
+          progress.accept(total);
+        }
+        if (length >= 0 && total < length) throw new IOException("upload ended early");
       }
-      if (length >= 0 && total < length) throw new IOException("upload ended early");
-    } catch (IOException e) {
+      sha = digest.finish();
+    } catch (IOException | RuntimeException | Error e) {
+      if (digest != null) digest.abandon();
       Files.deleteIfExists(tmp);
       throw e;
     }
@@ -834,7 +839,101 @@ final class Catalog {
       Files.delete(tmp);
       throw new IOException("not an APK (not a ZIP file)");
     }
-    return new Staged(tmp, HexFormat.of().formatHex(md.digest()));
+    return new Staged(tmp, sha);
+  }
+
+  /**
+   * The SHA-256 of a file {@link #store} is writing, worked out by a thread of its own that reads back (from the page
+   * cache) what has been written so far, so the hash and the copy overlap. The copier says how far it has written
+   * ({@link #written}) and waits for the end ({@link #finish}); {@link #abandon} stops the thread.
+   */
+  private static final class TrailingDigest {
+    private final Object lock = new Object();
+    private long written;  // guarded by lock, as are ended and waiting
+    private boolean ended, waiting;
+    private volatile boolean abandoned;  // set under lock; read between reads too
+    private byte[] digest;
+    private Throwable failed;
+    private final Thread thread;
+
+    TrailingDigest(Path file) {
+      thread = new Thread(() -> run(file), "apksim-upload-digest");
+      thread.setDaemon(true);
+      thread.start();
+    }
+
+    void written(long total) {
+      synchronized (lock) {
+        written = total;
+        if (waiting) lock.notifyAll();
+      }
+    }
+
+    private void run(Path file) {
+      byte[] d = null;
+      Throwable t = null;
+      try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.READ)) {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        java.nio.ByteBuffer b = null;  // once bytes arrive: an upload that has sent nothing yet holds none
+        long pos = 0;
+        while (true) {
+          long upTo;
+          synchronized (lock) {
+            while (written == pos && !ended && !abandoned) {
+              waiting = true;
+              lock.wait();
+              waiting = false;
+            }
+            if (abandoned) return;
+            upTo = written;
+            if (upTo == pos) break;  // ended, and all of it hashed
+          }
+          if (b == null) b = java.nio.ByteBuffer.allocate(1 << 18);
+          while (pos < upTo) {
+            if (abandoned) return;  // a failed upload's file is deleted: no need to finish reading it
+            b.clear().limit((int) Math.min(b.capacity(), upTo - pos));
+            int n = ch.read(b, pos);
+            if (n < 0) throw new IOException("the upload's file is shorter than what was written");
+            b.flip();
+            md.update(b);
+            pos += n;
+          }
+        }
+        d = md.digest();
+      } catch (Throwable e) {
+        t = e;
+      }
+      synchronized (lock) {
+        digest = d;
+        failed = t;
+      }
+    }
+
+    /** The hex digest of all that was written, once the thread has read it. */
+    String finish() throws IOException {
+      synchronized (lock) {
+        ended = true;
+        lock.notifyAll();
+      }
+      try {
+        thread.join();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IOException("interrupted while hashing the upload");
+      }
+      synchronized (lock) {
+        if (failed != null) throw new IOException("hashing the upload failed: " + failed, failed);
+        if (digest == null) throw new IOException("hashing the upload stopped");
+        return HexFormat.of().formatHex(digest);
+      }
+    }
+
+    void abandon() {
+      synchronized (lock) {
+        abandoned = true;
+        lock.notifyAll();
+      }
+    }
   }
 
   // ---------------------------------------------------------------- apksim beam's builds (docs/beam.md)

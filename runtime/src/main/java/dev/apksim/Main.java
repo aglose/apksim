@@ -16,6 +16,7 @@ public final class Main {
   static volatile String[] launchArgs;
 
   public static void main(String[] args) throws Exception {
+    ClassCache.JarNote.note();  // before anything else: the jar this process runs, which a build may replace (runtimeHash)
     if (Standby.requested()) {
       args = Standby.await();
     } else {

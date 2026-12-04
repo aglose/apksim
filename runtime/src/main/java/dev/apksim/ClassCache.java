@@ -39,10 +39,11 @@ import java.util.zip.ZipFile;
  *
  * <p>A translation reads two things outside its own class: whether each class it calls is an interface, and, for a
  * super call that names an interface, the superclasses and interfaces on the way to it (AppClasses keeps each of
- * those as a hash under a key that starts with NUL). Each entry records those answers and is used only while they
+ * those as 14 bits of a hash, under two keys that start with NUL). Each entry records those answers and is used only while they
  * still hold, so a pack stays valid whatever the other DEX files
- * now contain. Packs live under a directory named for this runtime build and its class path, since a different
- * translator writes different code.
+ * now contain. Packs live under a directory named for the translator's build and the class path ({@link
+ * #runtimeHash}), since a different translator writes different code; a release that leaves the translator alone keeps
+ * every app's translated classes.
  *
  * <p>It also remembers which classes each app loaded, in order, so the next launch can translate the ones whose DEX
  * file changed on other threads while the framework starts ({@link #hints}).
@@ -122,20 +123,50 @@ final class ClassCache {
     // per package, rather than one by one on the main thread.
     boolean borrowed = false;
     if (hintFile != null && (hintsIn == null || !Files.isRegularFile(hintsIn))) {
-      for (Path sib : siblings) {
-        Path q = sib.resolve(hintFile.getFileName().toString());
-        if (Files.isRegularFile(q, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-          hintsIn = q;
-          borrowed = true;
+      String name = hintFile.getFileName().toString();
+      // Which classes an app loads does not depend on the translator: after a change to it (a new folder, below) the
+      // last launch's list, kept under the folder of the translator before, predicts this one as well as its own would.
+      // This build's first (local folders, a beamed build's own cache), then earlier builds' (siblings) as above.
+      List<Path> parents = new ArrayList<>();
+      parents.add(dir.getParent());
+      if (seed != null) parents.add(seed.getParent());
+      Path q = newestElsewhere(parents, name);
+      for (Path sib : q == null ? siblings : List.<Path>of()) {
+        Path s = sib.resolve(name);
+        if (Files.isRegularFile(s, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+          q = s;
           break;
         }
+      }
+      if (q == null) {
+        parents.clear();
+        for (Path sib : siblings) parents.add(sib.getParent());
+        q = newestElsewhere(parents, name);
+      }
+      if (q != null) {
+        hintsIn = q;
+        borrowed = true;
       }
     }
     if (hintsIn != null && Files.isRegularFile(hintsIn)) {
       try {
         hints.addAll(Files.readAllLines(hintsIn));
+        // In use, for sweep(), as a pack is when read: a save rewrites the list only when the app loaded a class it did
+        // not name, so an app that loads the same classes every time lost it two weeks after the last change.
+        if (!borrowed && !BeamSandbox.ON && hintsIn.equals(hintFile)) {
+          Files.setLastModifiedTime(hintsIn, FileTime.fromMillis(System.currentTimeMillis()));
+        }
       } catch (IOException ignored) {
         // Hints only speed things up.
+      }
+    }
+    // In use, for the sweeps of other translators' folders, which judge a folder by its own time: a launch that finds
+    // every class cached writes nothing into it, and a --debug or coverage launch's sweep dropped it after a day.
+    if (!BeamSandbox.ON) {
+      try {
+        Files.setLastModifiedTime(dir, FileTime.fromMillis(System.currentTimeMillis()));
+      } catch (IOException ignored) {
+        // not made yet (the first save makes it), or read only
       }
     }
     // Borrowed hints are not this build's yet: its first save writes them, or a build whose launch loaded only classes
@@ -186,6 +217,29 @@ final class ClassCache {
     saver.start();
     OPEN.add(cache);
     return cache;
+  }
+
+  /** The newest file of this name in another folder of these (each holds a folder per translator), or null. */
+  private static Path newestElsewhere(List<Path> parents, String name) {
+    Path best = null;
+    long bestTime = Long.MIN_VALUE;
+    for (Path parent : parents) {
+      if (parent == null || !Files.isDirectory(parent, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+      try (DirectoryStream<Path> folders = Files.newDirectoryStream(parent)) {
+        for (Path f : folders) {
+          Path q = f.resolve(name);
+          if (!Files.isDirectory(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(q, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+          long t = Files.getLastModifiedTime(q, java.nio.file.LinkOption.NOFOLLOW_LINKS).toMillis();
+          if (t > bestTime) {
+            best = q;
+            bestTime = t;
+          }
+        }
+      } catch (IOException | RuntimeException e) {
+        // Hints only speed things up.
+      }
+    }
+    return best;
   }
 
   /** A file of this cache to read: this process's own, else the seed's (a beamed instance's build cache). */
@@ -634,56 +688,186 @@ final class ClassCache {
     return new String(s, StandardCharsets.UTF_8);
   }
 
-  /** Drops packs unused for two weeks and the caches of runtime builds unused for a day. */
+  /**
+   * Drops packs unused for two weeks and the caches of other translators unused for a day (a launch that uses a folder
+   * sets its time), keeping their load hints (moved into this folder when it has none for that app: the next launch of
+   * an app not run since predicts its classes).
+   */
   private void sweep() throws IOException {
-    long now = System.currentTimeMillis();
+    long now = System.currentTimeMillis(), day = 24L * 3600_000;
+    // Other processes sweep the same folders at once (a test APK's cache in the same process, parallel test shards): a
+    // file or folder one of them has just moved or deleted is passed over, not reported as a failed save.
     try (DirectoryStream<Path> packs = Files.newDirectoryStream(dir, "*.{pack,classes}")) {
       for (Path p : packs) {
-        if (now - Files.getLastModifiedTime(p).toMillis() > 14L * 24 * 3600_000) Files.deleteIfExists(p);
+        if (olderThan(p, now, 14 * day)) Files.deleteIfExists(p);
       }
     }
     try (DirectoryStream<Path> builds = Files.newDirectoryStream(dir.getParent())) {
       for (Path d : builds) {
-        if (d.equals(dir) || !Files.isDirectory(d)) continue;
-        if (now - Files.getLastModifiedTime(d).toMillis() < 24L * 3600_000) continue;
+        if (d.equals(dir) || !Files.isDirectory(d) || !olderThan(d, now, day)) continue;
         try (DirectoryStream<Path> files = Files.newDirectoryStream(d)) {
-          for (Path f : files) Files.deleteIfExists(f);
+          for (Path f : files) {
+            if (f.getFileName().toString().endsWith(".classes") && !olderThan(f, now, 14 * day)) {
+              try {
+                // A link, not a rename: rename(2) replaces a list another process has saved here meanwhile.
+                Files.createLink(dir.resolve(f.getFileName().toString()), f);
+              } catch (IOException | UnsupportedOperationException e) {
+                // this folder has one (kept), or the file system has no links: dropped with the rest
+              }
+            }
+            Files.deleteIfExists(f);
+          }
+        } catch (java.nio.file.NoSuchFileException e) {
+          continue;  // swept meanwhile
         }
-        Files.deleteIfExists(d);
+        try {
+          Files.deleteIfExists(d);
+        } catch (java.nio.file.DirectoryNotEmptyException e) {
+          // written to meanwhile: the next sweep judges it again
+        }
       }
     }
   }
 
-  /** Identifies this runtime: the CRC of every class in its jar plus the class path (framework versions). */
+  /** Whether a file was last changed more than {@code ms} ago: false for one gone meanwhile. */
+  private static boolean olderThan(Path p, long now, long ms) throws IOException {
+    try {
+      return now - Files.getLastModifiedTime(p).toMillis() > ms;
+    } catch (java.nio.file.NoSuchFileException e) {
+      return false;
+    }
+  }
+
+  /** Identifies what translated classes depend on; see {@link #runtimeHash}. */
   private static String runtimeHash;
+  /** Whether {@link #runtimeHash} has been worked out: it may be null (no class cache) for good. */
+  private static boolean runtimeHashKnown;
 
   /**
-   * Identifies this runtime build (memoized: it reads every entry of apksim.jar, and the jar a process runs does not
-   * change under it). A standby computes it before it waits.
+   * Names the folder translated classes are kept in (memoized: it reads every entry name of apksim.jar, and the jar a
+   * process runs does not change under it). A standby computes it before it waits. Only what a translation depends on
+   * counts ({@link #keyPart}, the class path's jar names, the Android jar the framework was made from and the JDK's
+   * release), not the rest of apksim: every release used to start every app's classes again, though none of the ten
+   * before this rule changed the translator. Null (no class cache) when apksim.jar is no longer the file this process
+   * started from.
    */
   static synchronized String runtimeHash() {
-    if (runtimeHash == null) runtimeHash = computeRuntimeHash();
+    if (!runtimeHashKnown) {
+      String hash = computeRuntimeHash(ClassCache::keyPart, true);
+      String at = JarNote.atStart;
+      runtimeHash = at == null || at.equals(JarNote.stamp()) ? hash : null;
+      runtimeHashKnown = true;
+    }
     return runtimeHash;
   }
 
-  private static String computeRuntimeHash() {
+  /**
+   * Which apksim.jar this process runs, noted first thing in {@link Main}. scripts/build.sh renames a new jar over the
+   * old one, and the key read from it would file this process's translations (the old translator's) under the new
+   * translator's folder, where they would stay in use until the translator next changes; a process that finds another
+   * file there by the time it reads the key keeps no classes ({@link #runtimeHash}). A rename during the JVM's own
+   * start, before this, is not seen. A class of its own that reads only the class path and java.io: noting the jar
+   * through ClassCache's code source loaded this class and the NIO and URI classes first thing, ~9 ms on the main
+   * thread of a JVM without the startup cache.
+   */
+  static final class JarNote {
+    /** The jar's time and size when this process started, or null. */
+    static volatile String atStart;
+
+    private JarNote() {}
+
+    static void note() {
+      atStart = stamp();
+    }
+
+    /** The time and size of the class path's apksim.jar now, or null (none there). */
+    static String stamp() {
+      for (String e : System.getProperty("java.class.path", "").split(java.io.File.pathSeparator)) {
+        java.io.File jar = new java.io.File(e);
+        if (jar.getName().equals("apksim.jar")) {
+          long t = jar.lastModified();
+          return t == 0 ? null : t + "/" + jar.length();
+        }
+      }
+      return null;
+    }
+  }
+
+  /** Identifies this build of apksim.jar as a whole (every class), for reports: two builds may share a {@link #runtimeHash}. */
+  static String jarHash() {
+    return computeRuntimeHash(entry -> true, false);
+  }
+
+  /**
+   * Whether an entry of apksim.jar is one translated classes depend on: the translator ({@code dev/apksim/dex/}, which
+   * also names every runtime class translated code calls, by string), how its answers about other classes are worked out
+   * and kept (AppClasses), and this cache's own format; and the stand-ins the jar holds outside apksim's own package
+   * (window extensions, GLES, wearable), which an app's code can call: what a translation learned about a class the app
+   * does not define (whether it is an interface) is not checked again ({@link #NOT_APP}). Not the copies of Robolectric's
+   * classes, which change often: they differ from Robolectric's own (whose jar's name is keyed) only in their code, and
+   * no app names them; nor JUnit's (a test APK brings its own). The translator reads nothing else while it translates:
+   * scripts/class-cache-key-check.py (CI) fails if one of its classes, or AppClasses or this one, starts to use another
+   * apksim class, and ({@link ClassCacheKeyCheck}) if a class this leaves out outside apksim's package is no copy of the
+   * same kind.
+   */
+  static boolean keyPart(String entry) {
+    if (entry.startsWith("META-INF/")) return false;  // the manifest names the JDK that built the jar
+    if (entry.startsWith("org/robolectric/") || entry.startsWith("org/junit/")) return false;
+    if (!entry.startsWith("dev/apksim/") || entry.startsWith("dev/apksim/dex/")) return true;
+    for (String c : KEYED_CLASSES) {
+      // The class and its nested classes (AppClasses$Ahead), not another whose name starts the same.
+      if (entry.length() > c.length() && entry.startsWith(c) && (entry.charAt(c.length()) == '.' || entry.charAt(c.length()) == '$')) return true;
+    }
+    return false;
+  }
+
+  static final String[] KEYED_CLASSES = {"dev/apksim/AppClasses", "dev/apksim/ClassCache"};
+
+  /** A CRC of the jar's entries {@code part} takes and the class path's names; with {@code key}, more of what a translation reads. */
+  private static String computeRuntimeHash(java.util.function.Predicate<String> part, boolean key) {
+    return computeRuntimeHash(part, key, Runtime.version().feature());
+  }
+
+  /** As above, for a JDK of release {@code jdk} (ClassCacheKeyCheck). */
+  static String computeRuntimeHash(java.util.function.Predicate<String> part, boolean key, int jdk) {
     try {
       Path jar = Path.of(ClassCache.class.getProtectionDomain().getCodeSource().getLocation().toURI());
       if (!Files.isRegularFile(jar)) return null;
       CRC32 crc = new CRC32();
+      // In name order: scripts/build.sh's `jar` adds the files in the order the file system lists them, which on Linux
+      // differs from one machine to the next.
+      java.util.TreeMap<String, Long> entries = new java.util.TreeMap<>();
       try (ZipFile z = new ZipFile(jar.toFile())) {
         Enumeration<? extends ZipEntry> e = z.entries();
         while (e.hasMoreElements()) {
           ZipEntry entry = e.nextElement();
-          crc.update(entry.getName().getBytes(StandardCharsets.UTF_8));
-          long c = entry.getCrc();
-          for (int i = 0; i < 8; i++) crc.update((int) (c >>> (i * 8)));
+          if (part.test(entry.getName())) entries.put(entry.getName(), entry.getCrc());
         }
       }
-      // The class path names the framework jars and their versions; link paths differ by folder, so names only.
-      for (String part : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
-        crc.update(Path.of(part).getFileName().toString().getBytes(StandardCharsets.UTF_8));
+      for (var entry : entries.entrySet()) {
+        crc.update(entry.getKey().getBytes(StandardCharsets.UTF_8));
+        long c = entry.getValue();
+        for (int i = 0; i < 8; i++) crc.update((int) (c >>> (i * 8)));
       }
+      // The class path names the framework jars and their versions; link paths differ by folder, so names only.
+      for (String part0 : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
+        crc.update(Path.of(part0).getFileName().toString().getBytes(StandardCharsets.UTF_8));
+      }
+      // Except the Android framework's own: the launcher puts android-all-flat.jar there (a constant name,
+      // FrameworkFlattener) in place of the instrumented jar it was made from, whose name carries the version.
+      String deps = key ? System.getProperty("robolectric.dependency.dir") : null;
+      if (deps != null && !deps.isEmpty()) {
+        List<String> names = new ArrayList<>();
+        try (DirectoryStream<Path> jars = Files.newDirectoryStream(Path.of(deps), "android-all*.jar")) {
+          for (Path p : jars) names.add(p.getFileName().toString());
+        } catch (IOException | RuntimeException e) {
+          // the class path's names only
+        }
+        java.util.Collections.sort(names);
+        for (String n : names) crc.update(n.getBytes(StandardCharsets.UTF_8));
+      }
+      // The JDK answers whether the java.* classes an app calls are interfaces: its release, not its updates.
+      if (key) crc.update(("jdk " + jdk).getBytes(StandardCharsets.UTF_8));
       return Long.toHexString(crc.getValue());
     } catch (Exception e) {
       return null;

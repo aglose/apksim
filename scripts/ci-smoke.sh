@@ -575,6 +575,12 @@ if [[ -f "$MINIFIED" ]]; then
   python3 "$ROOT/scripts/drive.py" "$MIN_PORT" 'wait 3000' >/dev/null
   python3 "$ROOT/scripts/ui-inspect-check.py" "$MIN_PORT" --minified \
     || { docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true; tail -30 "$OUT/minified.log" >&2; exit 1; }
+  # Its first launch (the image keeps no class cache) reads the build's baseline profile (AppClasses.queueProfile):
+  # the profile the Android Gradle plugin writes for an R8 build is found, parsed and matched to its DEX file. (The
+  # test app's has its libraries' rules alone, not its activity, so it does not steer the translation.)
+  docker logs "$MIN_NAME" > "$OUT/minified.log" 2>&1 || true
+  grep -q 'baseline profile: [1-9][0-9]* classes' "$OUT/minified.log" \
+    || { echo "the minified build's baseline profile was not read (AppClasses.queueProfile)" >&2; tail -30 "$OUT/minified.log" >&2; exit 1; }
   python3 "$ROOT/scripts/drive.py" "$MIN_PORT" quit >/dev/null 2>&1 || true
   docker rm -f "$MIN_NAME" >/dev/null 2>&1 || true
   trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT

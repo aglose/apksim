@@ -7,7 +7,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with
   `fetch-testapp.sh` when there is no JDK 24 or Android SDK), `jdk.sh` (sourced: finds the JDK 24 every build script
   uses; `build.sh` records it in `work/jdk.path` for the launcher), `build.sh` (Java → `work/apksim.jar`), `build-native.sh`, `train.sh` (AOT cache),
-  `bench.py` (launch times, cold and warm; `--mem` adds footprints; in the Linux image `--cold` only, mounted at `/opt/apksim/scripts`), `startup-gate.py` (CI's startup-time gate: this build against an anchor
+  `bench.py` (launch times, cold and warm; `--mem` adds footprints; in the Linux image `--cold` only, mounted at `/opt/apksim/scripts`), `beam-bench.py` (beamed sessions through an agent of its own, in a temporary state folder with a clone of the startup cache (or `--state`; it stops when the launcher would not use that cache, unless `--no-startup-cache`), as a trusted page: page start to first frame for a build the agent never saw, the same build again, and a second build of the same app with the same DEX files (`--mode new|same|sibling`); with the instance's own counts of classes translated ahead and saved; by hand), `startup-gate.py` (CI's startup-time gate: this build against an anchor
   release, interleaved; docs/startup-gate.md), `drive.py` (control channel client), `ctl.py` (find and drive running instances, app
   data), `fleet.py` (N headless instances driven through one script at once: results, readiness, memory; see
   docs/parallel.md), `scene.py` (a scene: roles with their own APK, device and options driven step by step,
@@ -28,10 +28,34 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and
   mcp.py's list; `no: undecided` only for the cells in `launch-options-undecided.txt`: decide a new option, do not add it
   there), `check-translator.sh` (translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
+  `class-cache-key-check.py` (CI quick check: the translator and the classes the class cache's key covers use nothing
+  outside it that could change a translation: another apksim class unless its `ALLOWED` table says why it cannot, a
+  system property `ClassCache.open` adds no suffix for, a class or resource loaded by name; and, through
+  `ClassCacheKeyCheck` on the built jar, that what the key leaves out outside `dev/apksim/` are same-kind copies of
+  keyed jars' classes and that the key changes with the Android jar's name and the JDK's release;
+  translator-and-caches.md),
+  `check-class-cache-hints.sh` (CI quick check, `ClassCacheHintsCheck`: which load-hint lists `AppClasses.hintsUsable`
+  takes, both rules at their bounds; a cache with no list of its own borrows the newest under another key by the
+  list's own time, read only, its first save writes it, and its own list wins; opening sets its folder's and its
+  list's times; a save's sweep drops lists unused for 14 days, links a day-old key folder's younger lists into the
+  current one, keeping their time and never over one it has, and leaves a folder used within the day; the key is
+  the same from a copy of the jar in another folder or with its entries reordered and re-timed; a process whose jar
+  is renamed over keeps no classes (`ClassCache.JarNote`), for a change of time or of size alone),
+  `check-baseline-profile.sh [APK...]` (CI quick check, given the minified test app: `BaselineProfileCheck` encodes
+  V010_P profiles as androidx.profileinstaller writes them and reads them back field for field, up to 255 DEX files
+  and one of 65,536 methods; malformed files (other magics and versions, every cut of the file, its zlib stream and
+  its body, sizes and counts past them, a body over 16 MB) must throw what `AppClasses.queueProfile` catches, in
+  time, without allocating what they claim; each APK's profile must name its `classes*.dex` entries by zip CRC-32
+  with indices inside their tables), `check-upload-digest.sh` (CI quick check, `CatalogDigestCheck`: `Catalog.upload`
+  and its `TrailingDigest` store an upload as `uploads/<sha256>.apk` of the bytes sent, for sizes around the 256 KB
+  buffers, with and without a length, in odd read sizes, with a body that pauses and a hash held behind; a wrong
+  expected SHA-256 is refused with nothing stored; every failure leaves no `incoming-*.part` and no digest thread).
+  Each of these three takes `--jar PATH`, for its own proof: a copy of the jar with one behaviour broken must fail
+  it.
   `adb-check.py` (the adb device as a tool's on-device server uses it, see "adb device"), `video-check.py` (recorded
   video over `--control`: selftest on the H.264 fixture clip, `apksim://video`, no HEVC decoder listed; `--hevc` for an
   image built with it: the HEVC clip and the Settings clip; CI runs it in both Linux
-  images from `ci-smoke.sh`), `multiapp-check.sh` (`apksim os`: two apps from the home screen, 120 fps in the window with the other in the background, gestures (home, recents, quick switch along the bar, Back from the edges, the drawer), predictive back, three-button navigation, the notification shade and quick settings, an icon moved on home, the weather line, cached icons, an app closed and reopened, quit ends every app, SIGTERM ends one still starting, an HTTP request to the control port runs nothing; Mac only, by hand; docs/multi-app.md), `surfacewatch-check.sh` (the shared-surface feed through `native/surfaceclient.m` on the test app: 120 fps, release protocol, rings, late attach; Mac only, by hand; docs/shared-surfaces.md), `swipe-check.py` (a timed swipe flings, a held press does not scroll; `ci-smoke.sh`), `ui-inspect-check.py` (the `ui` inspection on `apksim://inspect`: tree, provenance, ids, `since`, hit test, details, names, recomposition counts, attributes; `--minified` on the R8 build type, where Compose is read from accessibility; `ci-smoke.sh`, both), `timer-check.py` (app timers
+  images from `ci-smoke.sh`), `multiapp-check.sh` (`apksim os`: two apps from the home screen, 120 fps in the window with the other in the background, gestures (home, recents, quick switch along the bar, Back from the edges, the drawer), predictive back, three-button navigation, the notification shade and quick settings, an icon moved on home, the weather line, cached icons, an app closed and reopened, quit ends every app, SIGTERM ends one still starting, an HTTP request to the control port runs nothing; Mac only, by hand; docs/multi-app.md), `surfacewatch-check.sh` (the shared-surface feed through `native/surfaceclient.m` on the test app: 120 fps, release protocol, rings, late attach; Mac only, by hand; docs/shared-surfaces.md), `swipe-check.py` (a timed swipe flings, a held press does not scroll; `ci-smoke.sh`), `ui-inspect-check.py` (the `ui` inspection on `apksim://inspect`: tree, provenance, ids, `since`, hit test, details, names, recomposition counts, attributes; `--minified` on the R8 build type, where Compose is read from accessibility; `ci-smoke.sh`, both, and the minified leg also checks that the build's baseline profile is found, parsed and matched to its DEX file at its first launch), `timer-check.py` (app timers
   against real time and onUserInteraction per input path, on the test app's `apksim://timer`), `idle-zoo-check.py` (`settle` against each source of "the app still has work" on `apksim://idle-zoo`, alone and in combinations, known failures in `idle-zoo-known.txt`; also against `--max-fps 10` with `--tag maxfps10`; by hand, not in CI), `bundle-check.py` (failure
   bundles, see "Instrumentation tests"), `observer-gate.py` (a suite run plain and with every observer on, bundles
   of all tests, movies, the flight recorder's net and db channels and coverage, compared test by test: same tests, same

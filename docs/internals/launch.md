@@ -96,7 +96,9 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   class cache take ~10 ms (index load mostly off the main thread) and the main thread waits 1-2 ms on locks in all,
   none on AppClasses'; the rest is the app's own startup (Application ~45 ms, activity ~65 ms, resume to first frame
   ~160 ms). So the class cache's index and locking are not worth redesigning for launch time. Translation is: a warm
-  launch that translates everything (`-Dapksim.classCache=false`, as after a rebuild) took ~1.55 s, ~1.15 s since.
+  launch that translates everything on its main thread (`-Dapksim.classCache=false`: no cache and no load hints, so
+  nothing is translated ahead) took ~1.55 s, ~1.15 s since. After a change to the translator the cache's load hints
+  are borrowed from the old key's folder, and worker threads translate their classes ahead (translator-and-caches.md).
 - Not tried: a standby prepared for the last APK (classes defined, resources parsed: ~40 ms more, but a second
   standby's memory for rebuilt APKs), per-APK AOT caches for app classes, WhiteBox-queued JIT of last launch's hot
   methods.
@@ -172,9 +174,10 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
 ## Rules
 - **After any Java change, run `scripts/train.sh`** or timings silently get worse (no AOT). The cache is tied to the
   folder path (`work/app.aot.root`), and the launcher warns if it was built elsewhere. An installed release's cache is also stamped with its release (`app.aot.release`, written by `train.sh`): a cache whose stamp differs from `work/release`, is missing, or is older than `work/apksim.jar` counts as another folder (launch without it, retrain in the background), so an install that keeps its path across upgrades does not pass the JVM a refused cache at every launch (issue 645).
-- **Launch benchmarks after a build:** the first launch of each APK other than the test app is cold (no class
-  cache). Run each APK once before `bench.py`, or compare against a baseline with the same cache state. Warm-launch
-  timings swing with machine load (another VM, an emulator): compare interleaved A/B runs.
+- **Launch benchmarks after a build:** after one that changes what the class cache's key covers (the translator,
+  `AppClasses`, `ClassCache`: `ClassCache.keyPart`), the first launch of each APK other than the test app is cold (no
+  class cache; other builds keep it). Run each APK once before `bench.py`, or compare against a baseline with the same
+  cache state. Warm-launch timings swing with machine load (another VM, an emulator): compare interleaved A/B runs.
 - **Memory figures need the machine's state beside them.** `footprint` counts compressed pages, malloc's share swung
   between 47 and 100 MB from run to run before `MallocSpaceEfficient`, and under memory pressure (`sysctl
   kern.memorystatus_vm_pressure_level` above 1) standbys quit and instances collect at once. Compare interleaved runs

@@ -20,6 +20,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-Dapksim.timing=verbose` | Finer startup timing marks |
 | `-Dapksim.vsync=grid` | Pace frames on a fixed 120 Hz grid instead of the display's vsync |
 | `-Dapksim.classCache=false` | Don't reuse translated classes from earlier launches |
+| `-Dapksim.baselineProfile=false` | On an app's first launch, don't let its baseline profile choose which classes to translate ahead |
 | `-Dapksim.freshDownload=true` | Re-download an `http(s)://` APK URL instead of reusing `cache/downloads/` |
 | `-Dapksim.downloadCacheMB=N` | LRU cap in MB for `cache/downloads/` (default 512; 0 for unlimited) |
 | `-Dapksim.noCurl=true` | Use the pure-Java parallel ranged HTTP downloader (`-Dapksim.downloadConnections=N`, default 6) instead of `/usr/bin/curl` (useful on high-latency VPNs or custom Java truststores) |
@@ -37,8 +38,8 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-Dapksim.providerFailures=fail` | In running instances, a content provider that throws at startup crashes the launch, as on a device (by default it is logged) |
 
 A launch is warm when it's handed to a pre-booted standby. `--debug`, test runs and most JVM options launch cold,
-because the standby read them when it booted. Of the switches above, only `timing`, `vsync`, `classCache`, `crashes` and
-`providerFailures` still launch warm.
+because the standby read them when it booted. Of the switches above, only `timing`, `vsync`, `classCache`, `baselineProfile`,
+`crashes` and `providerFailures` still launch warm.
 
 ## Files and folders
 

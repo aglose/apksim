@@ -16,12 +16,18 @@ import java.util.zip.ZipFile;
 final class AppInfo {
   private static final String NS = "android:";
   private static volatile List<String> startup = List.of();
+  private static volatile String startActivity;
 
   private AppInfo() {}
 
   /** Startup entry-point classes (internal names) read from AndroidManifest.xml, for speculative translation. */
   static List<String> startupClasses() {
     return startup;
+  }
+
+  /** The class of the activity the launch starts (an internal name; an alias's target), or null when it starts none. */
+  static String startActivityClass() {
+    return startActivity;
   }
 
   private static final class ActivityEntry {
@@ -205,6 +211,7 @@ final class AppInfo {
       addSeed(seeds, pkg, target(pkg, start));
     }
     else System.clearProperty("apksim.startActivity");  // --no-activity: Host starts none
+    startActivity = start == null ? null : fullName(pkg, target(pkg, start)).replace('.', '/');
     startup = List.copyOf(seeds);
   }
 
