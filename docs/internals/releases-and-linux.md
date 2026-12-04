@@ -95,6 +95,14 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   ready when its slowest job is, and its Mac job can wait for a `macos-15` runner. Most wait seconds (median 4 s over
   12 release.yml runs); one waited 5 min (0.82.0's), and this change's own pull request waited 10+ min with no other
   macOS job of the account running (GitHub's capacity). The old flow hid such a wait behind the 10-14 min of legs.
+- **Measured** on the first candidate (#747's merge, 2026-12-04): main's run, created 12 s after the merge, had the
+  test app 2.0 min after that, the Mac tarball 3.7, the arm64 image 4.0 and the amd64 one, pushed, 4.5. A manual
+  `promote` run started 2.75 min after the merge (the median gap from the last code merge to the tag over the last 20
+  releases is 2.7) found it, waited 97 s for it, re-packed the 329 MB tarball in 15 s and promoted both images on
+  ghcr.io: done 2.4 min after the run was created, so ~2.75 min to a draft with the draft step (12-16 s in each of the
+  last six releases) and the tags, against 20.6. The legs then passed on the promoted images, pulled by digest. With
+  those times and the last 20 releases' gaps: 2.6 min from tag to draft on average, 4.6 at worst (a tag 0.9 min after
+  the merge) and 1.1 at best (the candidate already built), all under a quarter of 20.6.
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 
