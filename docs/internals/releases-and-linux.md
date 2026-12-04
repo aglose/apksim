@@ -102,10 +102,13 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   ghcr.io: its promote step ended 2.4 min after the run was created, and all 12 legs then passed on the promoted
   images, pulled by digest. A second one, on a docs commit after the merge (where releases are tagged), found the same
   candidate across that commit and, with nothing to wait for, ended 1.2 min after it was created (the tarball's
-  download and re-pack 43 s, both images 16 s). A tag's run adds the draft step (12-16 s in each of the last six
-  releases) and the tags' three manifest writes: ~2.7 and ~1.5 min from tag to draft, against 20.6 on average over the
-  last four releases. With those times and the last 20 releases' gaps: 2.7 min on average, 4.6 at worst (a tag 0.9 min
-  after the merge), all under a quarter of 20.6.
+  download and re-pack 43 s, both images 16 s). A third, from a copy of release.yml that walks a tag's whole path on
+  main's head (#748's docs commit) under the name `dryrun-SHA7`, timed it end to end: the guard, the promotion, the
+  draft with its three files (`gh release create --draft`, deleted after) and the three image manifests (written back
+  by digest, not tagged) were done 1.26 min after the run was created, the draft step taking 19.5 s and the image
+  writes 3.7 s. That is ~1.3 min from tag to draft with the candidate built and ~2.8 with it still building, as in
+  the first run, against 20.6 on average over the last four releases. With these times and the last 20 releases'
+  gaps: 2.8 min on average, 4.65 at worst (a tag 0.9 min after the merge), all under a quarter of 20.6.
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 
