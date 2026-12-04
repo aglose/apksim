@@ -64,10 +64,12 @@ change) and start every stream at its max, so sound is as loud as before until s
 started music at 7 of 15); adjustStreamVolume steps its stream alone, down to 0, and toggles mute, and setStreamVolume unmutes at a non-zero
 index and mutes at 0, as AudioService does (Robolectric set
 every stream, stopped at 1 and ignored ADJUST_TOGGLE_MUTE); adjustVolume and adjustSuggestedStreamVolume adjust the
-suggested stream (STREAM_MUSIC by default). Volume keys the app does not consume (`key volume_up|volume_down|volume_mute`)
+suggested stream (STREAM_MUSIC by default), and a muted stream's volume reads 0, as AudioService's does. Changes
+run under one lock, so the gain heard stays in step with the index when threads race. Volume keys the app does not consume (`key volume_up|volume_down|volume_mute`)
 reach PhoneWindow's default handling, which hands them to MediaSessionManager: `VolumeKeys` turns the press into
 adjustSuggestedStreamVolume on the activity's volume control stream (STREAM_MUSIC when it set none), as a device's
-media session service does. Not done: the scale is linear in the index (a device maps it through a dB curve), no
+media session service does for a phone playing media. Not done: volumes start at max on every launch (a device keeps them), the default stream is always
+STREAM_MUSIC (a device picks by what is active), the scale is linear in the index (a device maps it through a dB curve), no
 volume panel is drawn, a remote session's VolumeProvider is not called, and MediaPlayer and SoundPool play nothing
 anyway. Test runs keep Robolectric's volumes and its silent keys. `scripts/audio-tap-check.py` checks it: peak level
 at 15, 5 and 0 of 15, muted and unmuted. `--jvm -Dapksim.mute=true` keeps the timing

@@ -185,14 +185,20 @@ final class SystemBroadcasts {
     @Implementation
     @Override
     protected void setStreamVolume(int stream, int index, int flags) {
-      int before = getStreamVolume(stream);
+      synchronized (ShadowSimAudioManager.class) {
+        setLocked(stream, index, flags);
+      }
+    }
+
+    private void setLocked(int stream, int index, int flags) {
+      int before = super.getStreamVolume(stream);
       boolean muted = isStreamMute(stream);
       int max = getStreamMaxVolume(stream);
       if (running() && max > 0) index = Math.max(getStreamMinVolume(stream), Math.min(max, index));
       super.setStreamVolume(stream, index, flags);
       if (running()) {
         // As AudioService.onSetStreamVolume: a non-zero volume unmutes a muted stream, and 0 mutes it.
-        boolean mute = getStreamVolume(stream) == 0;
+        boolean mute = super.getStreamVolume(stream) == 0;
         if (mute != muted) super.adjustStreamVolume(stream, mute ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, flags);
       }
       apply(stream);
@@ -203,7 +209,13 @@ final class SystemBroadcasts {
     @Implementation
     @Override
     protected void adjustStreamVolume(int stream, int direction, int flags) {
-      int before = getStreamVolume(stream);
+      synchronized (ShadowSimAudioManager.class) {
+        adjustLocked(stream, direction, flags);
+      }
+    }
+
+    private void adjustLocked(int stream, int direction, int flags) {
+      int before = super.getStreamVolume(stream);
       boolean muted = isStreamMute(stream);
       if (!running()) {
         super.adjustStreamVolume(stream, direction, flags);
@@ -223,7 +235,7 @@ final class SystemBroadcasts {
           .putExtra("android.media.EXTRA_STREAM_VOLUME_MUTED", isStreamMute(stream)));
     }
 
-    /** One adjustment as AudioService makes it: raise unmutes, an index past the range stays where it is. */
+    /** One adjustment as AudioService makes it (under the class lock, as every change is: the gain stays in step): raise unmutes, an index past the range stays where it is. */
     private void adjust(int stream, int direction, int before, boolean muted, int flags) {
       if (direction == AudioManager.ADJUST_RAISE || direction == AudioManager.ADJUST_LOWER) {
         if (direction == AudioManager.ADJUST_RAISE && muted) super.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, flags);
@@ -256,11 +268,18 @@ final class SystemBroadcasts {
     private void apply(int stream) {
       if (!running()) return;
       int max = getStreamMaxVolume(stream);
-      if (max > 0) StreamGains.set(stream, isStreamMute(stream) ? 0f : (float) getStreamVolume(stream) / max);
+      if (max > 0) StreamGains.set(stream, isStreamMute(stream) ? 0f : (float) super.getStreamVolume(stream) / max);
+    }
+
+    /** As AudioService: by convention a muted stream's volume reads 0 (its index is kept for unmuting). */
+    @Implementation
+    @Override
+    protected int getStreamVolume(int stream) {
+      return running() && isStreamMute(stream) ? 0 : super.getStreamVolume(stream);
     }
 
     private void changed(int stream, int before) {
-      int after = getStreamVolume(stream);
+      int after = super.getStreamVolume(stream);
       if (after == before) return;  // as AudioService: only a change is broadcast
       send(new Intent(VOLUME_CHANGED)
           .putExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", stream)
