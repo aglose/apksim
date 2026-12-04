@@ -107,8 +107,9 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   draft with its three files (`gh release create --draft`, deleted after) and the three image manifests (written back
   by digest, not tagged) were done 1.26 min after the run was created, the draft step taking 19.5 s and the image
   writes 3.7 s. That is ~1.3 min from tag to draft with the candidate built and ~2.8 with it still building, as in
-  the first run, against 20.6 on average over the last four releases. With these times and the last 20 releases'
-  gaps: 2.8 min on average, 4.65 at worst (a tag 0.9 min after the merge), all under a quarter of 20.6.
+  the first run, against 20.6 on average over the last four releases. With these times (and the second run's slower
+  1.2 min of promotion when the candidate is built) and the last 20 releases' gaps: 2.8 min on average, 4.65 at worst
+  (a tag 0.9 min after the merge), all under a quarter of 20.6.
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
   the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 
