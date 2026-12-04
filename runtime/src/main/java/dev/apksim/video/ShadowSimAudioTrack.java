@@ -33,6 +33,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
   private int frameBytes;
   private float volume = 1f;  // guarded by lock
   private int encoding;
+  private int stream;  // the volume stream its attributes put it on (StreamGains)
   private final int trackId = NEXT_ID.incrementAndGet();
   private static final java.util.concurrent.atomic.AtomicInteger NEXT_ID = new java.util.concurrent.atomic.AtomicInteger();
   private ByteBuffer tapScratch;
@@ -60,6 +61,8 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
       return 0;
     }
     this.encoding = encoding;
+    android.media.AudioAttributes attributes = real.getAudioAttributes();
+    stream = attributes != null ? attributes.getVolumeControlStream() : android.media.AudioManager.STREAM_MUSIC;
     int channels = real.getChannelCount();
     int bufferBytes = ReflectionHelpers.getField(real, "mNativeBufferSizeInBytes");
     int bytesPerFrame = channels * (encoding == AudioFormat.ENCODING_PCM_FLOAT ? 4 : encoding == AudioFormat.ENCODING_PCM_8BIT ? 1 : 2);
@@ -77,7 +80,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     // Registered before the mute state is read, all under [lock]: a concurrent `audio mute` either finds this track
     // (and waits for the lock) or ran before the read below, which then sees it.
     SimAudio.track(this, true);
-    oVolume(out, volume);
+    oVolume(out);
     STATS.incrementAndGet(0);
     return out;
   }
@@ -118,8 +121,9 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     return virt != null ? virt.pending() : SimAudio.nativeOutPending(o);
   }
 
-  private void oVolume(long o, float v) {
-    if (virt == null) SimAudio.nativeOutVolume(o, v, SimAudio.muted());
+  /** The output's volume: the track's own [volume] times its stream's (StreamGains). */
+  private void oVolume(long o) {
+    if (virt == null) SimAudio.nativeOutVolume(o, volume * StreamGains.get(stream), SimAudio.muted());
   }
 
   private ByteBuffer scratch(int bytes) {
@@ -139,11 +143,12 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     return n;
   }
 
-  /** Copies what was just written to the tab's audio stream, as 16-bit PCM at the track's volume (issue 532). */
+  /** Copies what was just written to the tab's audio stream, as 16-bit PCM at the volume it plays at (issue 532). */
   private void tap(ByteBuffer direct, int offset, int n, long queued, long atMicros) {
     ByteBuffer src = direct.duplicate().order(ByteOrder.nativeOrder());
     src.position(offset).limit(offset + n);
-    float gain = Math.max(0f, Math.min(1f, volume));  // the output's own volume, which the copy is taken ahead of
+    // The output's own volume, which the copy is taken ahead of.
+    float gain = Math.max(0f, Math.min(1f, volume)) * StreamGains.get(stream);
     ByteBuffer pcm;
     int bytes;
     if (encoding == AudioFormat.ENCODING_PCM_16BIT && gain == 1f) {
@@ -293,10 +298,10 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     return AudioTrack.SUCCESS;
   }
 
-  /** Applies the mute state in force to this track's stream, if it has one. */
+  /** Applies the mute state and stream volume in force to this track's output, if it has one. */
   void remute() {
     synchronized (lock) {
-      if (out != 0) oVolume(out, volume);
+      if (out != 0) oVolume(out);
     }
   }
 
@@ -306,7 +311,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     // `audio mute` has updated the stream (release clears [out] under the same lock).
     synchronized (lock) {
       volume = Math.max(left, right);
-      if (out() != 0) oVolume(out, volume);
+      if (out() != 0) oVolume(out);
     }
   }
 

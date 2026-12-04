@@ -55,7 +55,22 @@ every picture): a 640x360 clip in a 1600x900 view had Skia's upscale at ~40% of 
 smaller); audio ones
 carry 16-bit PCM. `ShadowSimAudioTrack` plays AudioTrack PCM (16-bit, 8-bit, float) on the Mac's default output
 through a CoreAudio AudioUnit (on Linux a `VirtualOut` clock, nothing played), and its playback head moves only as frames are played: Robolectric's counts everything
-written as played at once, which would let ExoPlayer's audio clock race. `--jvm -Dapksim.mute=true` keeps the timing
+written as played at once, which would let ExoPlayer's audio clock race. Stream volume (issue 755): each track plays at its own gain
+(`AudioTrack.setVolume`) times its stream's volume index / max, 0 while that stream is muted (`StreamGains`, set by
+`SystemBroadcasts.ShadowSimAudioManager` at each change, read on the Mac's output and in `AudioTap`'s copy; the
+stream is the track's `AudioAttributes.getVolumeControlStream()`, STREAM_MUSIC for media). Running instances keep one
+volume state for every AudioManager (Robolectric kept one per context, so the Application's never saw an Activity's
+change) and start every stream at its max, so sound is as loud as before until something lowers it (Robolectric
+started music at 7 of 15); adjustStreamVolume steps its stream alone, down to 0, and toggles mute, and setStreamVolume unmutes at a non-zero
+index and mutes at 0, as AudioService does (Robolectric set
+every stream, stopped at 1 and ignored ADJUST_TOGGLE_MUTE); adjustVolume and adjustSuggestedStreamVolume adjust the
+suggested stream (STREAM_MUSIC by default). Volume keys the app does not consume (`key volume_up|volume_down|volume_mute`)
+reach PhoneWindow's default handling, which hands them to MediaSessionManager: `VolumeKeys` turns the press into
+adjustSuggestedStreamVolume on the activity's volume control stream (STREAM_MUSIC when it set none), as a device's
+media session service does. Not done: the scale is linear in the index (a device maps it through a dB curve), no
+volume panel is drawn, a remote session's VolumeProvider is not called, and MediaPlayer and SoundPool play nothing
+anyway. Test runs keep Robolectric's volumes and its silent keys. `scripts/audio-tap-check.py` checks it: peak level
+at 15, 5 and 0 of 15, muted and unmuted. `--jvm -Dapksim.mute=true` keeps the timing
 and plays silence; `--audio off` turns sound and the audio decoders off (`--audio mute`, `--jvm -Dapksim.mute=true` and
 `-Dapksim.audio=false` still work). `--video blank|off` and `video on|blank`: see "Per-instance costs". Bitmaps here are BGRA in memory (Skia's macOS order),
 not Android's RGBA: write pixels in `VtH264Decoder.BITMAP_BGRA` order.

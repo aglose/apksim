@@ -104,7 +104,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   connected first (apksim://system-sources' "startup heard": it heard Wi-Fi down and its default network lost before
   that when Host installed them after onCreate). HostNetworks' networks carry a device Wi-Fi's capabilities (NOT_RESTRICTED, TRUSTED,
   NOT_METERED..., which a default NetworkRequest asks for). `SystemBroadcasts.ShadowSimAudioManager` sends
-  VOLUME_CHANGED_ACTION (STREAM_MUTE_CHANGED_ACTION) when setStreamVolume or adjustStreamVolume changes a stream.
+  VOLUME_CHANGED_ACTION (STREAM_MUTE_CHANGED_ACTION) when setStreamVolume or adjustStreamVolume changes a stream, and
+  in running instances applies the change to the sound (docs/internals/media.md, `StreamGains`, issue 755).
   Robolectric prints every broadcast it sends to stderr, so a sticky nobody listens for yet is only kept.
 - WifiManager as a connected API 31+ device's (`SimWifi`; issue 96's actual cause): getMaxSignalLevel() 4 and
   calculateSignalLevel(rssi) on RssiUtil's default thresholds (-88/-77/-66/-55), the static
