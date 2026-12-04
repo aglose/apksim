@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+"""Checks scripts/promote-release.py (release.yml's promotion of main's release candidate) with no network, among CI's
+quick checks. release.yml's promote-check promotes real images in a registry of its own; only a tag's run (or a manual
+run with `promote`) reaches ghcr.io and GitHub's API, so what would break there is checked here first:
+
+- INERT, the paths a commit after a candidate may change, against release.yml's paths-ignore for main, on every file in
+  the repository and on edge cases: a push that builds no candidate must be one a tag can release from as it is.
+- find_candidate on made-up runs: the newest run on the tag's history whose commits since change only INERT paths (a
+  renamed file by both its names); a code change, a comparison GitHub cut off, or no such run refuses.
+- promote_mac on a made-up candidate with a hard link, a symlink, a long name and a pax record: every entry but the
+  version file and README.md keeps its header and bytes under the new top folder; a file naming the version refuses.
+- promote_image, make_index, tag_image and check_image against a fake registry that wants a bearer token (basic
+  credentials, scope pull,push), sends blob reads to another host that must not see the token, checks each digest it is
+  sent, and is never asked for the big layers: a Docker manifest, an OCI index with an attestation entry, pushed by
+  digest (no tag moves) and then tagged, the same digests a second time, and the refusals.
+- cmd_promote end to end (the GitHub side faked): the outputs release.yml reads, and no tag moved.
+- gh: a failed call is tried again.
+
+Usage: scripts/promote-release-check.py
+"""
+import argparse
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+spec = importlib.util.spec_from_file_location("promote_release", os.path.join(ROOT, "scripts", "promote-release.py"))
+pr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pr)
+CV = "0.0.0-ci.abc1234"  # the candidate's version
+WORKFLOW = open(os.path.join(ROOT, ".github", "workflows", "release.yml")).read()
+failures = []
+
+
+def check(ok, what):
+    print(("ok    " if ok else "FAIL  ") + what, flush=True)
+    if not ok:
+        failures.append(what)
+
+
+def refuses(what, fn, says):
+    try:
+        fn()
+    except SystemExit as e:
+        check(says in str(e), f"refuses {what}: {str(e)[:110]}")
+        return
+    check(False, f"refuses {what} (it went through)")
+
+
+def sha(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+# ---- INERT and paths-ignore ---------------------------------------------------------------------------------------
+
+def glob_re(glob):
+    """GitHub's path filter patterns: ** is any characters, * and ? any but /."""
+    out, i = "", 0
+    while i < len(glob):
+        if glob.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif glob[i] in "*?":
+            out, i = out + ("[^/]*" if glob[i] == "*" else "[^/]"), i + 1
+        else:
+            out, i = out + re.escape(glob[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+lists = re.findall(r"^\s+paths-ignore:\s*\[([^\]]*)\]", WORKFLOW, re.M)
+check(len(lists) == 1, "release.yml has one paths-ignore, as a [...] list")
+globs = [g.strip().strip("'\"") for g in (lists[0] if lists else "").split(",") if g.strip()]
+ignored = [glob_re(g) for g in globs]
+files = [f for f in subprocess.run(["git", "-C", ROOT, "ls-files", "-z"], capture_output=True, text=True,
+                                   check=True).stdout.split("\0") if f]
+edge = ["docs", "docs/a.md", "docs/a/b/c.png", "docsx/a", "website/x", "websites/x", ".claude/settings.json",
+        ".claude.json", "README.md", "AGENTS.md", "CLAUDE.md", "README.md.orig", "README.txt", "readme.md",
+        "sub/README.md", "testapks/composeapp/README.md", "scripts/docs/x.py", "x/docs/y", "website"]
+odd = [f for f in files + edge if bool(pr.INERT.match(f)) != any(r.match(f) for r in ignored)]
+check(bool(globs) and not odd, f"INERT and paths-ignore ({', '.join(globs)}) agree on {len(files)} files and "
+      f"{len(edge)} edge cases" + (f"; not on {odd[:5]}" if odd else ""))
+
+
+# ---- find_candidate -----------------------------------------------------------------------------------------------
+
+real_gh_api = pr.gh_api
+
+
+def candidate_with(runs, compares):
+    def gh_api(path):
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": runs}
+        return compares[re.search(r"/compare/([^.]+)\.\.\.", path).group(1)]
+    pr.gh_api = gh_api
+    try:
+        return pr.find_candidate("o/r", "release.yml", "tag" + "0" * 37)
+    finally:
+        pr.gh_api = real_gh_api
+
+
+def changed(name, before=None):
+    return dict(filename=name, **({"previous_filename": before} if before else {}))
+
+
+runs = [{"id": n, "head_sha": f"c{n}"} for n in (3, 2, 1)]
+run, names = candidate_with(runs, {"c3": {"status": "behind"},
+                                   "c2": {"status": "ahead", "files": [changed("docs/a.md"), changed("README.md")]}})
+check(run["head_sha"] == "c2" and names == ["README.md", "docs/a.md"],
+      "find_candidate: the newest run on the tag's history, with the docs changed since")
+run, names = candidate_with(runs, {"c3": {"status": "diverged"}, "c2": {"status": "behind"},
+                                   "c1": {"status": "identical", "files": []}})
+check(run["head_sha"] == "c1" and names == [], "find_candidate: past later and diverged commits, the tag's own commit")
+refuses("a code change since the candidate", lambda: candidate_with(
+    runs, {"c3": {"status": "ahead", "files": [changed("docs/a.md"), changed("scripts/x.py")]}}), "scripts/x.py")
+refuses("a file renamed into docs/", lambda: candidate_with(
+    runs, {"c3": {"status": "ahead", "files": [changed("docs/x.py", "scripts/x.py")]}}), "scripts/x.py")
+refuses("a comparison GitHub cut off", lambda: candidate_with(
+    runs, {"c3": {"status": "ahead", "files": [changed(f"docs/{i}.md") for i in range(300)]}}), "300+ files")
+refuses("no run on the tag's history", lambda: candidate_with(
+    runs, {c: {"status": "behind"} for c in ("c3", "c2", "c1")}), "no release.yml run")
+
+
+# ---- promote_mac --------------------------------------------------------------------------------------------------
+
+APK = b"PK\x03\x04" + bytes(range(256)) * 8
+
+
+def make_candidate_dist(folder, extra=()):
+    top = f"apksim-{CV}-macos-arm64"
+    members = []
+
+    def add(name, data=None, kind=tarfile.REGTYPE, link="", mode=0o644, pax=None):
+        m = tarfile.TarInfo(top + ("/" + name if name else ""))
+        m.type, m.linkname, m.mode, m.mtime = kind, link, mode, 1764000000
+        m.uid, m.gid, m.uname, m.gname = 501, 20, "runner", "staff"
+        if pax:
+            m.pax_headers = dict(pax)
+        if data is not None:
+            m.size = len(data)
+        members.append((m, data))
+    add("", kind=tarfile.DIRTYPE, mode=0o755)
+    add("README.md", b"# apksim\nthe candidate's README\n")
+    add("work", kind=tarfile.DIRTYPE, mode=0o755)
+    add("work/release", (CV + "\n").encode())
+    add("work/testapp.sha256", (hashlib.sha256(APK).hexdigest() + "\n").encode())
+    add("bin/tool", b"#!/bin/sh\necho tool\n", mode=0o755, pax={"SCHILY.xattr.user.note": "kept"})
+    add("bin/tool-again", kind=tarfile.LNKTYPE, link=f"{top}/bin/tool", mode=0o755)
+    add("lib/libtool.dylib", kind=tarfile.SYMTYPE, link="../bin/tool", mode=0o755)
+    add("share/" + "long-name-" * 12 + "/file.txt", b"a name past the 100 bytes of a ustar header\n")
+    for name, data in extra:
+        add(name, data)
+    tar = os.path.join(folder, f"{top}.tar.gz")
+    with tarfile.open(tar, "w:gz", format=tarfile.PAX_FORMAT) as t:
+        for m, data in members:
+            t.addfile(m, io.BytesIO(data) if data is not None else None)
+    apk = os.path.join(folder, f"apksim-testapp-{CV}.apk")
+    with open(apk, "wb") as f:
+        f.write(APK)
+    with open(os.path.join(folder, "SHA256SUMS"), "w") as f:
+        f.writelines(f"{pr.sha256_file(p)}  {os.path.basename(p)}\n" for p in (tar, apk))
+
+
+def tar_differences(old_tar, new_tar, old_top, new_top, readme):
+    out = []
+    with tarfile.open(old_tar) as a, tarfile.open(new_tar) as b:
+        olds, news = a.getmembers(), b.getmembers()
+        if len(olds) != len(news):
+            return [f"{len(olds)} entries became {len(news)}"]
+        for x, y in zip(olds, news):
+            if y.name != new_top + x.name[len(old_top):]:
+                out.append(f"{x.name} became {y.name}")
+            out += [f"{y.name}: {k}" for k in ("type", "mode", "mtime", "uid", "gid", "uname", "gname")
+                    if getattr(x, k) != getattr(y, k)]
+            if x.pax_headers.get("SCHILY.xattr.user.note") != y.pax_headers.get("SCHILY.xattr.user.note"):
+                out.append(f"{y.name}: its pax record")
+            if (x.islnk() and y.linkname != new_top + x.linkname[len(old_top):]) or (x.issym() and y.linkname != x.linkname):
+                out.append(f"{y.name}: links to {y.linkname}")
+            if x.isfile():
+                data = b.extractfile(y).read()
+                want = {old_top + "/work/release": b"1.2.3\n", old_top + "/README.md": readme}.get(
+                    x.name, a.extractfile(x).read())
+                if data != want:
+                    out.append(f"{y.name}: its bytes")
+    return out
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    cand, out = os.path.join(tmp, "cand"), os.path.join(tmp, "out")
+    os.makedirs(cand)
+    make_candidate_dist(cand)
+    readme = b"# apksim\nthe tag's README\n"
+    pr.promote_mac(cand, "1.2.3", out, readme, from_version=CV)
+    check(sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.3-macos-arm64.tar.gz", "apksim-testapp-1.2.3.apk"],
+          "promote_mac: the tarball, the test app and SHA256SUMS, named for the version")
+    sums = [line.split() for line in open(os.path.join(out, "SHA256SUMS"))]
+    check(len(sums) == 2 and all(pr.sha256_file(os.path.join(out, n)) == h for h, n in sums),
+          "promote_mac: SHA256SUMS holds the new files' hashes")
+    diffs = tar_differences(os.path.join(cand, f"apksim-{CV}-macos-arm64.tar.gz"),
+                            os.path.join(out, "apksim-1.2.3-macos-arm64.tar.gz"),
+                            f"apksim-{CV}-macos-arm64", "apksim-1.2.3-macos-arm64", readme)
+    check(not diffs, "promote_mac: work/release says the version, README.md is the tag's, and every other entry "
+          "(hard link, symlink, long name, pax record) has its header and bytes" + (f"; not {diffs[:4]}" if diffs else ""))
+    refuses("a candidate of another version", lambda: pr.promote_mac(
+        cand, "1.2.3", os.path.join(tmp, "out2"), from_version="0.0.0-ci.fffffff"), "not the candidate's")
+    named = os.path.join(tmp, "named")
+    os.makedirs(named)
+    make_candidate_dist(named, extra=[("work/notes.txt", f"built as {CV}\n".encode())])
+    refuses("a file that names the candidate's version", lambda: pr.promote_mac(
+        named, "1.2.3", os.path.join(tmp, "out3")), "names the candidate's version")
+
+
+# ---- The images, in a fake registry -------------------------------------------------------------------------------
+
+BLOBS, MANIFESTS, TAGS, LOG, BAD = {}, {}, {}, [], []
+TOKEN_SCOPE = "repository:aglose/apksim:pull,push"
+
+
+def store(data):
+    BLOBS[sha(data)] = data
+    return sha(data)
+
+
+def stamp_tar(release, aot):
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as t:
+        for name, data in (("opt/apksim/work", None), ("opt/apksim/work/release", release),
+                           ("opt/apksim/work/app.aot.release", aot)):
+            m = tarfile.TarInfo(name)
+            m.mtime = 1764000000
+            if data is None:
+                m.type, m.mode = tarfile.DIRTYPE, 0o755
+            else:
+                data = (data + "\n").encode()
+                m.size, m.mode = len(data), 0o644
+            t.addfile(m, io.BytesIO(data) if data is not None else None)
+    return raw.getvalue()
+
+
+def seed_image(arch, mt, aot=CV, plain=False):
+    """A candidate image: a big layer (never to be read) and the stamp layer, gzip or (plain) a tar as it is, as a push
+    of a loaded image can send it. Returns its manifest's digest."""
+    big = hashlib.sha256(arch.encode() + aot.encode()).digest() * (pr.STAMP_LAYER_MAX // 32 + 1000)
+    stamp = stamp_tar(CV, aot)
+    stamp_blob = stamp if plain else gzip.compress(stamp, mtime=0)
+    stamp_type = "application/vnd.oci.image.layer.v1.tar" if plain else pr.LAYER_TYPE[mt]
+    config = json.dumps({
+        "architecture": arch, "os": "linux", "created": "2026-12-01T00:00:00Z",
+        "config": {"Env": ["PATH=/opt/apksim"], "Labels": {pr.VERSION_LABEL: CV}},
+        "rootfs": {"type": "layers", "diff_ids": [sha(b"big " + arch.encode()), sha(stamp)]},
+        "history": [{"created_by": "COPY /opt/apksim"}, {"created_by": f"RUN |1 VERSION={CV} stamp"}]}).encode()
+    oci = mt == pr.OCI_MANIFEST
+    body = json.dumps({
+        "schemaVersion": 2, "mediaType": mt,
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json" if oci else
+                   "application/vnd.docker.container.image.v1+json", "digest": store(config), "size": len(config)},
+        "layers": [{"mediaType": pr.LAYER_TYPE[mt], "digest": store(big), "size": len(big)},
+                   {"mediaType": stamp_type, "digest": store(stamp_blob), "size": len(stamp_blob)}]}).encode()
+    MANIFESTS[sha(body)] = (mt, body)
+    return sha(body)
+
+
+amd_image = seed_image("amd64", pr.DOCKER_MANIFEST)
+TAGS["candidate-amd64"] = amd_image
+arm_image = seed_image("arm64", pr.OCI_MANIFEST, plain=True)
+attestation = json.dumps({"schemaVersion": 2, "mediaType": pr.OCI_MANIFEST, "layers": [],
+                          "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                                     "digest": store(b"{}"), "size": 2}}).encode()
+MANIFESTS[sha(attestation)] = (pr.OCI_MANIFEST, attestation)
+arm_index = json.dumps({"schemaVersion": 2, "mediaType": pr.OCI_INDEX, "manifests": [
+    {"mediaType": pr.OCI_MANIFEST, "digest": arm_image, "size": len(MANIFESTS[arm_image][1]),
+     "platform": {"architecture": "arm64", "os": "linux"}},
+    {"mediaType": pr.OCI_MANIFEST, "digest": sha(attestation), "size": len(attestation),
+     "platform": {"architecture": "unknown", "os": "unknown"},
+     "annotations": {"vnd.docker.reference.type": "attestation-manifest"}}]}).encode()
+MANIFESTS[sha(arm_index)] = (pr.OCI_INDEX, arm_index)
+TAGS["candidate-arm64"] = sha(arm_index)
+odd_image = seed_image("amd64", pr.DOCKER_MANIFEST, aot="0.0.0-ci.fffffff")  # a stamp file saying something else
+BIG = [layer["digest"] for d in (amd_image, arm_image, odd_image)
+       for layer in json.loads(MANIFESTS[d][1])["layers"] if layer["size"] > pr.STAMP_LAYER_MAX]
+
+
+class Registry(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, body=b"", headers=()):
+        self.send_response(code)
+        for k, v in headers:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def handle_any(self):
+        host, path = self.headers["Host"], self.path
+        LOG.append((self.command, host, path))
+        if any(d in path for d in BIG):
+            BAD.append(f"{self.command} {path}: a big layer")
+        if path.startswith("/storage/"):  # where blob reads are sent: another host, which must not get the token
+            if self.headers.get("Authorization"):
+                BAD.append(f"the token went to {host}")  # served all the same: the check below says so
+            return self.send(200, BLOBS[path.split("/")[2]])
+        if host.startswith("127.0.0.1"):
+            BAD.append(f"{self.command} {path} went to the storage host")
+            return self.send(404)
+        if path.startswith("/token"):
+            if "scope=" + TOKEN_SCOPE.replace(":", "%3A").replace("/", "%2F").replace(",", "%2C") not in path:
+                BAD.append(f"token asked for with {path}")
+            if self.headers.get("Authorization") != "Basic c29tZW9uZTpzZWNyZXQ=":  # someone:secret
+                BAD.append("no basic credentials for the token")
+            return self.send(200, json.dumps({"token": "T"}).encode())
+        if self.headers.get("Authorization") != "Bearer T":
+            return self.send(401, b"", [("WWW-Authenticate", f'Bearer realm="http://{host}/token",service="fake"')])
+        m = re.match(r"^/v2/aglose/apksim/(manifests|blobs)/(.+?)(\?.*)?$", path)
+        if not m:
+            return self.send(404)
+        kind, ref, query = m.group(1), m.group(2), m.group(3) or ""
+        n = int(self.headers.get("Content-Length") or 0)
+        data = self.rfile.read(n) if n else b""
+        if kind == "manifests":
+            if self.command in ("GET", "HEAD"):
+                d = TAGS.get(ref, ref)
+                if d not in MANIFESTS:
+                    return self.send(404)
+                return self.send(200, MANIFESTS[d][1], [("Content-Type", MANIFESTS[d][0]), ("Docker-Content-Digest", d)])
+            if self.command == "PUT":
+                d = sha(data)
+                if ref.startswith("sha256:") and ref != d:
+                    BAD.append(f"manifest {d} sent as {ref}")
+                    return self.send(400)
+                MANIFESTS[d] = (self.headers["Content-Type"], data)
+                if not ref.startswith("sha256:"):
+                    TAGS[ref] = d
+                return self.send(201, b"", [("Docker-Content-Digest", d)])
+        if ref == "uploads/" and self.command == "POST":
+            return self.send(202, b"", [("Location", f"/v2/aglose/apksim/blobs/uploads/{uuid.uuid4()}?_state=x")])
+        if ref.startswith("uploads/") and self.command == "PUT":
+            want = re.search(r"digest=([^&]+)", query).group(1).replace("%3A", ":")
+            if sha(data) != want:
+                BAD.append(f"blob {sha(data)} sent as {want}")
+                return self.send(400)
+            BLOBS[want] = data
+            return self.send(201, b"", [("Docker-Content-Digest", want)])
+        if self.command in ("GET", "HEAD") and ref in BLOBS:
+            if self.command == "HEAD":
+                return self.send(200)
+            return self.send(307, b"", [("Location", f"http://127.0.0.1:{host.split(':')[1]}/storage/{ref}")])
+        return self.send(404 if self.command in ("GET", "HEAD") else 405)
+
+    do_GET = do_HEAD = do_PUT = do_POST = handle_any
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Registry)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+HOST = f"localhost:{server.server_address[1]}"
+R = f"{HOST}/aglose/apksim"
+os.environ.update(REGISTRY_USER="someone", REGISTRY_TOKEN="secret")
+for k in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+    os.environ.pop(k, None)
+
+amd_candidate = pr.check_image(f"{R}:candidate-amd64", CV, "linux/amd64", True)
+arm_candidate = pr.check_image(f"{R}:candidate-arm64", CV, "linux/arm64", True)
+check(amd_candidate == f"{R}@{amd_image}" and arm_candidate == f"{R}@{arm_image}",
+      "check_image: a candidate by tag, and an index's entry for the platform past its attestation")
+tags = dict(TAGS)
+amd = pr.promote_image(amd_candidate, "1.2.3", R, "linux/amd64", True, CV)
+arm = pr.promote_image(f"{R}@{sha(arm_index)}", "1.2.3", R, "linux/arm64", True, CV)  # an index names it too
+index = pr.make_index(R, [amd, arm], True)
+check(TAGS == tags, "promote_image and make_index push by digest: no tag moved")
+for arch in ("amd64", "arm64"):
+    pr.check_image(index, "1.2.3", f"linux/{arch}", True)
+for arch, new, old in (("amd64", amd, amd_image), ("arm64", arm, arm_image)):
+    old_mt, old_body = MANIFESTS[old]
+    new_mt, new_body = MANIFESTS[new.split("@")[1]]
+    o, n = json.loads(old_body), json.loads(new_body)
+    oc, nc = json.loads(BLOBS[o["config"]["digest"]]), json.loads(BLOBS[n["config"]["digest"]])
+    raw = gzip.decompress(BLOBS[n["layers"][-1]["digest"]])
+    with tarfile.open(fileobj=io.BytesIO(raw)) as t:
+        entries = [(m.name, m.mode, m.mtime, t.extractfile(m).read() if m.isfile() else None) for m in t]
+    check(new_mt == old_mt and n["layers"][:-1] == o["layers"] and n["layers"][-1]["mediaType"] == pr.LAYER_TYPE[old_mt]
+          and nc["config"]["Labels"][pr.VERSION_LABEL] == "1.2.3" and nc["config"]["Env"] == oc["config"]["Env"]
+          and nc["rootfs"]["diff_ids"] == oc["rootfs"]["diff_ids"] + [sha(raw)]
+          and nc["history"][:-1] == oc["history"] and nc["history"][-1].get("created") == oc["created"]
+          and entries == [("opt/apksim/work", 0o755, 1764000000, None),
+                          ("opt/apksim/work/release", 0o644, 1764000000, b"1.2.3\n"),
+                          ("opt/apksim/work/app.aot.release", 0o644, 1764000000, b"1.2.3\n")],
+          f"promote_image ({arch}, {'Docker' if new_mt == pr.DOCKER_MANIFEST else 'OCI'} manifest, "
+          f"{'tar' if arch == 'arm64' else 'gzip'} stamp layer): the candidate's layers and one gzip layer of the version files "
+          "saying the version; the label, diff_ids and history to match")
+check(pr.promote_image(amd_candidate, "1.2.3", R, "linux/amd64", True, CV) == amd
+      and pr.make_index(R, [amd, arm], True) == index, "promoting again pushes the same digests")
+pr.tag_image(amd, [f"{R}:1.2.3-amd64"], True)
+pr.tag_image(arm, [f"{R}:1.2.3-arm64"], True)
+pr.tag_image(index, [f"{R}:1.2.3"], True)
+check(TAGS["1.2.3-amd64"] == amd.split("@")[1] and TAGS["1.2.3-arm64"] == arm.split("@")[1]
+      and TAGS["1.2.3"] == index.split("@")[1], "tag_image: each tag names what it was given")
+check(pr.check_image(f"{R}:1.2.3", "1.2.3", "linux/arm64", True) == arm, "check_image: the tagged index")
+check(not BAD, "the registry saw the token asked for with pull,push and basic credentials, never sent to the storage "
+      "host, every digest right, and no big layer read or sent" + (f"; but {BAD[:3]}" if BAD else ""))
+check(sum(1 for _, _, p in LOG if p.startswith("/storage/")) > 0, "blob reads went through the storage host")
+refuses("a candidate of another version", lambda: pr.promote_image(
+    amd_candidate, "1.2.4", R, "linux/amd64", True, "0.0.0-ci.fffffff"), "is version")
+refuses("a stamp file saying another version", lambda: pr.promote_image(
+    f"{R}@{odd_image}", "1.2.3", R, "linux/amd64", True, CV), "app.aot.release says")
+refuses("a candidate by tag", lambda: pr.promote_image(f"{R}:candidate-amd64", "1.2.3", R, "linux/amd64", True),
+        "by digest")
+refuses("the wrong platform", lambda: pr.promote_image(amd_candidate, "1.2.3", R, "linux/arm64", True), "not linux/arm64")
+refuses("a target in another repository", lambda: pr.promote_image(
+    amd_candidate, "1.2.3", f"{HOST}/other/repo", "linux/amd64", True), "candidate's repository")
+refuses("a target that is a digest", lambda: pr.promote_image(amd_candidate, "1.2.3", amd, "linux/amd64", True),
+        "REPO:TAG")
+refuses("not a version", lambda: pr.promote_image(amd_candidate, "v1.2", R, "linux/amd64", True), "not a version")
+refuses("tagging by tag", lambda: pr.tag_image(f"{R}:1.2.3", [f"{R}:x"], True), "by digest")
+refuses("a tag in another repository", lambda: pr.tag_image(amd, [f"{HOST}/other/repo:x"], True), "a tag in")
+refuses("an image of another version", lambda: pr.check_image(f"{R}:1.2.3", "1.2.4", "linux/amd64", True),
+        "version label")
+
+
+# ---- cmd_promote, GitHub faked ------------------------------------------------------------------------------------
+
+with tempfile.TemporaryDirectory() as tmp:
+    dist, digests, out = (os.path.join(tmp, d) for d in ("dist", "digests", "out"))
+    os.makedirs(dist)
+    make_candidate_dist(dist)
+    for arch, ref in (("amd64", amd_candidate), ("arm64", arm_candidate)):
+        os.makedirs(os.path.join(digests, arch))
+        with open(os.path.join(digests, arch, "digest"), "w") as f:
+            f.write(ref + "\n")
+    saved = pr.find_candidate, pr.wait_artifact, pr.download, pr.parse_ref
+    waited = []
+    pr.find_candidate = lambda repo, wf, commit: ({"id": 42, "head_sha": "abc1234" + "0" * 33, "html_url": "run"},
+                                                  ["README.md"])
+    pr.wait_artifact = lambda repo, run, name, deadline: (waited.append(name), 0.0)[1]
+    pr.download = lambda repo, run, name, dest: shutil.copytree(
+        dist if name == "dist" else os.path.join(digests, name.split("-")[1]), dest)
+    pr.parse_ref = lambda ref, insecure, real=saved[3]: real(ref, True)
+    os.environ["GITHUB_OUTPUT"] = os.path.join(tmp, "outputs")
+    readme = os.path.join(tmp, "README.md")
+    with open(readme, "w") as f:
+        f.write("# apksim\n")
+    tags = dict(TAGS)
+    try:
+        pr.cmd_promote(argparse.Namespace(version="1.2.4", image=R, out=out, readme=readme, timeout=60,
+                                          commit="f" * 40, repo="o/r", workflow="release.yml"))
+    finally:
+        pr.find_candidate, pr.wait_artifact, pr.download, pr.parse_ref = saved
+        del os.environ["GITHUB_OUTPUT"]
+        outputs = dict(line.strip().split("=", 1) for line in open(os.path.join(tmp, "outputs")))
+    read = set(re.findall(r"steps\.promote\.outputs\.([\w-]+)", WORKFLOW))
+    check(waited == ["dist", "candidate-amd64", "candidate-arm64"] and TAGS == tags
+          and outputs.get("candidate-run") == "42" and read <= set(outputs)
+          and sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.4-macos-arm64.tar.gz", "apksim-testapp-1.2.4.apk"],
+          f"cmd_promote: the Mac files, by digest only, and every output release.yml reads ({', '.join(sorted(read))})")
+server.shutdown()
+
+
+# ---- gh tries a failed call again ---------------------------------------------------------------------------------
+
+calls = []
+
+
+def flaky(cmd, **kwargs):
+    calls.append(cmd)
+    ok = len(calls) >= 3
+    return subprocess.CompletedProcess(cmd, 0 if ok else 1, '{"ok": 1}' if ok else "", "" if ok else "HTTP 502")
+
+
+saved = pr.subprocess.run, pr.time.sleep
+pr.subprocess.run, pr.time.sleep = flaky, lambda s: None
+try:
+    check(pr.gh_api("rate_limit") == {"ok": 1} and len(calls) == 3, "gh: a failed call is tried again")
+finally:
+    pr.subprocess.run, pr.time.sleep = saved
+
+print(f"\n{len(failures)} failed" if failures else "\npromote-release.py: all checks passed")
+sys.exit(1 if failures else 0)

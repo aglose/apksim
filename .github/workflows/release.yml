@@ -1,44 +1,65 @@
-# Builds the self-contained release for Apple Silicon Macs (scripts/package-release.sh) and checks it starts as an
-# installed copy would: from a read-only folder, training its startup cache, then launching the test app headless.
-# - A pushed tag vX.Y.Z makes a draft GitHub release with the tarball, SHA256SUMS and the test app. Publishing the
-#   draft (by hand, after reading its notes) runs the `tap` job.
-# - The `tap` job writes packaging/homebrew/apksim.rb with the release's version and checksum into the
-#   aglose/homebrew-apksim tap, so `brew tap aglose/apksim`, `brew trust aglose/apksim` and `brew install apksim` get it. It pushes with the
+# Builds the self-contained release for Apple Silicon Macs (scripts/package-release.sh) and the Linux image
+# (docker/Dockerfile) for linux/amd64 and linux/arm64, and makes a draft GitHub release of them.
+# - Each push to main that changes more than the docs builds a release candidate, version 0.0.0-ci.SHA7: `apks` builds
+#   the test app once (Android's build tools are x86_64-only), `image` builds each image on its own architecture and
+#   pushes it as ghcr.io/aglose/apksim:candidate-ARCH, and `package` builds the Mac tarball and checks it starts as an
+#   installed copy would: from a read-only folder, training its startup cache, then launching the test app headless.
+#   The image and Mac jobs build the runtime while `apks` builds the test app (scripts/ci-wait-artifact.sh): ~5 min.
+# - A pushed tag vX.Y.Z promotes main's candidate for its commit (`promote`, scripts/promote-release.py): the same
+#   tarball, test app and images with the version written in, then the draft release and then the image tags, ~1-2 min
+#   once the candidate is ready. A release tag is on the docs commit a few minutes after the last code merge, so the candidate is that
+#   merge's (the docs are in neither the tarball nor the images; README.md, the one the tarball ships, is swapped in).
+#   `check` then runs the checks on each released image in parallel legs (scripts/ci-smoke.sh split by SMOKE_PARTS as
+#   ci.yml splits it, and the test app's androidTest suite in two shards through the image's own instrument.py). The
+#   legs no longer hold the draft back (until 0.82 the tag built everything and they gated the push: ~20 min from tag
+#   to draft, ~85 before 0.39); ci.yml's legs check every change before it lands.
+#   Without a candidate (none built, its build failed, or the commits since change more than the docs), or when
+#   promoting fails, the tag builds and checks everything itself as before, and `push` and `draft` push
+#   ghcr.io/aglose/apksim:VERSION-amd64, VERSION-arm64 and VERSION (the two together, so a pull gets the host's own)
+#   and make the draft only once both images passed every leg and the Mac package passed its check (~20 min).
+# - Publishing the draft (by hand, after reading its notes) moves :latest to it (`image-latest`) and runs `tap`, which
+#   writes packaging/homebrew/apksim.rb with the release's version and checksum into the aglose/homebrew-apksim tap, so
+#   `brew tap aglose/apksim`, `brew trust aglose/apksim` and `brew install apksim` get it. It pushes with the
 #   TAP_DEPLOY_KEY secret, the private half of a deploy key with write access to that repository only, and is skipped
-#   without one.
-# - The Linux image (docker/Dockerfile), for CI on Linux runners: `apks` builds the test app once (Android's build tools
-#   are x86_64-only), `image` builds the image for linux/amd64 and linux/arm64 side by side, each on its own architecture,
-#   and `check` runs the checks on each in parallel legs (scripts/ci-smoke.sh split by SMOKE_PARTS as ci.yml splits it,
-#   and the test app's androidTest suite in two shards through the image's own instrument.py). On a tag, once every leg
-#   and the Mac package passed, `push` pushes ghcr.io/aglose/apksim:VERSION-amd64 and VERSION-arm64 and `draft` makes
-#   ghcr.io/aglose/apksim:VERSION the two together (so a pull gets the host's own) and then the draft release.
-#   Publishing the release moves :latest to it (`image-latest`). The package must be public once (its settings on
-#   GitHub) for other repositories' CI to pull it without a token.
-#   Before (0.39), one job per architecture ran every check in turn and arm64 waited for amd64: ~85 min; now ~20.
+#   without one. The image package must be public once (its settings on GitHub) for other repositories' CI to pull it
+#   without a token.
 # - Pull requests check what they can break without releasing (`changes` decides): the Mac package when they change
 #   what it is built from or ships, the images and their legs only when they change how the images are built (ci.yml
 #   already builds and checks the amd64 image, and the arm64 one for changes that can differ there, on every code
-#   change). `release-checks` passes when every job that ran passed, so it can be a required check; a path filter on
-#   the workflow would leave it pending for ever on the pull requests it skips.
-# - A new push to a pull request cancels its older run, as ci.yml's do; tag and release runs always finish.
+#   change), and, when both are built, `promote-check`: promoting them in a registry of the job's own. `release-checks`
+#   passes when every job that ran passed, so it can be a required check; a path filter on pull requests would leave it
+#   pending for ever on the ones it skips.
+# - A manual run builds and checks everything as a tag would, without releasing; with `promote`, it promotes main's
+#   candidate for its commit as 0.0.0-dryrun.SHA7 by digest only (no tag, no release) and runs the legs on that.
+# - A new push to a pull request or to main cancels its older run (only main's newest candidate is released); tag and
+#   release runs always finish.
 name: release
 on:
   push:
+    branches: [main]
     tags: ['v*']
+    # A push to main that changes only these builds no candidate, and a tag after it promotes the one before: the same
+    # paths as promote-release.py's INERT (keep the two in step). Path filters do not apply to tags.
+    paths-ignore: ['docs/**', 'website/**', '.claude/**', 'README.md', 'AGENTS.md', 'CLAUDE.md']
   release:
     types: [published]
   pull_request:
   workflow_dispatch:
+    inputs:
+      promote:
+        description: Promote main's candidate for this commit as 0.0.0-dryrun.SHA7 (by digest, no release), as a tag would
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
-  # What a pull request changed (tags and manual runs run everything):
+  # What a pull request changed (main, tags and manual runs run everything):
   # - package: what the Mac package is built from or ships (the launcher, setup, training, packaging, the scripts).
   # - image: how the release images are built and checked (this file, docker/, the image build script, the Linux build
   #   action). Other changes reach the same image through ci.yml's legs.
@@ -62,29 +83,131 @@ jobs:
           package=true image=true
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
-            img='^(\.github/workflows/release\.yml|docker/|scripts/docker-build\.sh$|\.github/actions/linux-build/)'
-            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|setup|train|jdk|use)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|subsystem-audit)\.py)$|^packaging/'
+            img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-wait-artifact\.sh|promote-release\.py)$|\.github/actions/linux-build/)'
+            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|subsystem-audit|promote-release)\.py)$|^packaging/'
             printf '%s\n' "$files" | grep -qE "$img" || image=false
             printf '%s\n' "$files" | grep -qE "$pkg" || package=false
           fi
           { echo "package=$package"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
           echo "package: $package, image: $image"
 
+  # A tag's release from main's candidate (see the top): promote-release.py finds the candidate's run, waits for its
+  # build jobs and writes the version into the Mac files and the images, pushed by digest; then the draft, and only
+  # then the image tags (VERSION-amd64, VERSION-arm64, VERSION), so no tag names a release that was not made. Anything
+  # amiss after the first step (no candidate, its build failed, promoting, the draft or the tags failed) leaves
+  # `promoted` false, the draft deleted, and the jobs below build the release instead; they wait for this job, so a
+  # candidate still building (its Mac job waiting for a runner, say) is waited for, up to 40 min, rather than raced.
+  # A tag that has a release already, draft or published, fails here and builds nothing: a re-run must not move a
+  # made release's image tags. Delete the release (and push the tag again) to make it again.
+  promote:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.promote)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read     # main's runs and their artifacts
+      contents: write   # the draft release
+      packages: write   # the images
+    outputs:
+      promoted: ${{ steps.promote.outcome == 'success' && (!startsWith(github.ref, 'refs/tags/v') || steps.draft.outcome == 'success') }}
+      version: ${{ steps.version.outputs.version }}
+      candidate-run: ${{ steps.promote.outputs.candidate-run }}
+      digest-amd64: ${{ steps.promote.outputs.digest-amd64 }}
+      digest-arm64: ${{ steps.promote.outputs.digest-arm64 }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-dryrun.${GITHUB_SHA::7}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      # Fails closed: when the list cannot be read either, nothing is built. Listing every release finds drafts too,
+      # which `gh api .../releases/tags/TAG` does not.
+      - name: No release for this tag yet
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id")
+          if [ -n "$ids" ]; then
+            echo "::error::$GITHUB_REF_NAME has a release already (draft or published): delete it, then push the tag again, to make it again"
+            exit 1
+          fi
+      - id: promote
+        continue-on-error: true  # then the release is built from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+        run: python3 scripts/promote-release.py promote "$V" --image "$IMAGE" --out dist --readme README.md
+      - id: draft
+        if: steps.promote.outcome == 'success' && startsWith(github.ref, 'refs/tags/v')
+        continue-on-error: true  # then the release is built from the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+          INDEX: ${{ steps.promote.outputs.index }}
+          AMD64: ${{ steps.promote.outputs.digest-amd64 }}
+          ARM64: ${{ steps.promote.outputs.digest-arm64 }}
+        run: |
+          # No release had this tag (the step before), so a draft of it now is this step's own. By the list, as there.
+          drop_draft() {
+            for id in $(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                          --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\" and .draft) | .id"); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true
+            done
+          }
+          for attempt in 1 2 3; do
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
+              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/SHA256SUMS && break
+            drop_draft  # a failed upload can leave a draft with some of the files
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((10 * attempt))
+          done
+          # The tags last, so that they never name a release that was not made; the index, what a pull gets, last of all.
+          P=scripts/promote-release.py
+          if ! { python3 $P tag "$IMAGE@$AMD64" "$IMAGE:$V-amd64" && python3 $P tag "$IMAGE@$ARM64" "$IMAGE:$V-arm64" &&
+                 python3 $P tag "$IMAGE@$INDEX" "$IMAGE:$V"; }; then
+            echo "::error::tagging the images failed: the draft goes, and the release is built from the tag"
+            drop_draft
+            exit 1
+          fi
+      - name: Build from the tag instead
+        if: steps.promote.outcome != 'success' || (startsWith(github.ref, 'refs/tags/v') && steps.draft.outcome != 'success')
+        run: echo "::warning::Not promoted from main's candidate (the promote or draft step says why); the jobs below build and check the release from the tag (~20 min)."
+
   package:
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.package != 'false' }}
+    needs: [changes, promote]
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.package != 'false' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
     runs-on: macos-15  # Apple Silicon
     timeout-minutes: 60
+    permissions:
+      actions: read  # scripts/ci-wait-artifact.sh
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-ci.${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
-      # Fetches Temurin 24 into work/jdk-24 (the JDK the release bundles), the libraries, builds the native runtime,
-      # the runtime jar and the test app. No training: a release trains on the user's machine.
+      # Fetches Temurin 24 into work/jdk-24 (the JDK the release bundles), the libraries, builds the native runtime and
+      # the runtime jar. No training: a release trains on the user's machine. With no Android SDK in sight, setup.sh
+      # does not build the test app (~4.5 min here): `apks` builds it for this job and the images alike.
       - name: Build
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/no-sdk
         run: scripts/setup.sh --no-train
+      - name: Wait for the test app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-wait-artifact.sh testapp apks
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
       - name: Package
         run: scripts/package-release.sh "$VERSION" dist
       - name: Check the installed release
@@ -127,8 +250,7 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          # package-release.sh wrote the test app beside the tarball (setup.sh builds it, or downloads it without an
-          # Android SDK); the check above trained on it.
+          # package-release.sh wrote the test app (`apks`'s) beside the tarball; the check above trained on it.
           shasum -a 256 "apksim-$VERSION-macos-arm64.tar.gz" "apksim-testapp-$VERSION.apk" > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -141,7 +263,8 @@ jobs:
             crawl.log
             evidence.log
             ${{ runner.temp }}/state/train-*.log
-      # The files the draft release gets, made by `draft` once the images are pushed.
+      # The files the draft release gets, made by `draft` once the images are pushed; on main, the candidate's, which a
+      # tag may promote days later.
       - uses: actions/upload-artifact@v4
         with:
           name: dist
@@ -150,12 +273,13 @@ jobs:
             dist/apksim-testapp-${{ env.VERSION }}.apk
             dist/SHA256SUMS
           compression-level: 0
-          retention-days: 2
+          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 2 }}
 
-  # The test app's APKs, once, for both images (each trains its startup cache on the app) and the checks.
+  # The test app's APKs, once, for the Mac package and both images (each trains its startup cache on the app), and the
+  # checks (after a promotion, from the candidate's run).
   apks:
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.image != 'false' }}
+    needs: [changes, promote]
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' && (needs.changes.outputs.image != 'false' || needs.changes.outputs.package != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -171,57 +295,96 @@ jobs:
             testapks/composeapp/app/build/outputs/apk
             testapks/composeapp/uiserver/build/outputs/apk
             testapks/composeapp/peer/build/outputs/apk
-          retention-days: 2
+          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 2 }}
 
+  # Each image, built on its own architecture. On main it is pushed as the candidate (ghcr.io/aglose/apksim:candidate-ARCH,
+  # a tag each push moves) and its digest goes into the candidate-ARCH artifact, which is what a tag promotes; elsewhere
+  # it goes to the legs as an artifact.
   image:
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.apks.result == 'success' }}
-    needs: apks
+    needs: [changes, promote]
+    if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.image != 'false' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
+    permissions:
+      actions: read     # scripts/ci-wait-artifact.sh
+      contents: read
+      packages: write   # main's candidates
     strategy:
       matrix:
         arch: [amd64, arm64]
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+      CANDIDATE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-ci.${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
-        with:
-          name: testapp
-          path: testapks/composeapp
       - name: Build the runtime
         uses: ./.github/actions/linux-build
         with:
           test-app: 'false'
+      - name: Wait for the test app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-wait-artifact.sh testapp apks
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
       - name: Build the image
         run: scripts/docker-build.sh "$IMAGE:$VERSION-${{ matrix.arch }}" --platform linux/${{ matrix.arch }} --build-arg VERSION="$VERSION"
       - name: Check its version
         run: docker run --rm "$IMAGE:$VERSION-${{ matrix.arch }}" --version | grep -qx "apksim $VERSION"
+      - name: Push the candidate
+        if: env.CANDIDATE == 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
+          docker tag "$IMAGE:$VERSION-$ARCH" "$IMAGE:candidate-$ARCH"
+          docker push "$IMAGE:candidate-$ARCH"
+          # What the tag moved to, checked to be this run's (the label says its version), by digest.
+          mkdir -p candidate
+          python3 scripts/promote-release.py check-image "$IMAGE:candidate-$ARCH" "$VERSION" --platform "linux/$ARCH" \
+            --digest-file candidate/digest
+      - uses: actions/upload-artifact@v4
+        if: env.CANDIDATE == 'true'
+        with:
+          name: candidate-${{ matrix.arch }}
+          path: candidate/digest
+          retention-days: 7
       - name: Save the image
+        if: env.CANDIDATE != 'true'
         shell: bash  # -o pipefail: a failed save must fail here
         run: |
           command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
           docker save "$IMAGE:$VERSION-${{ matrix.arch }}" | zstd -T0 -3 -q -o "$RUNNER_TEMP/image.tar.zst"
       - uses: actions/upload-artifact@v4
+        if: env.CANDIDATE != 'true'
         with:
           name: image-${{ matrix.arch }}
           path: ${{ runner.temp }}/image.tar.zst
           compression-level: 0
           retention-days: 2
 
-  # Each image's checks in legs side by side (ci.yml's split; ~5-8 min each): app (an instance over the control channel,
+  # Each image's checks in legs side by side (ci.yml's split; ~5-14 min each): app (an instance over the control channel,
   # the adb device on amd64, where the runner has adb; serve), device (network record/replay, data slots, the APK cache),
   # replay (replay, bisect, journeys, coverage, screenshot tests), crawl, and the androidTest suite in two shards, run as
-  # another repository's CI would run it: one container, the image's own instrument.py.
+  # another repository's CI would run it: one container, the image's own instrument.py. After a promotion they check the
+  # released images themselves, pulled by digest, with the candidate's test app; not on main (candidates).
   check:
-    if: ${{ !cancelled() && github.event_name != 'release' && needs.image.result == 'success' }}
-    needs: image
+    if: ${{ !cancelled() && github.event_name != 'release' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (needs.image.result == 'success' || needs.promote.outputs.promoted == 'true') }}
+    needs: [changes, promote, image]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30
+    permissions:
+      actions: read   # a promoted release's test app, from the candidate's run
+      contents: read
+      packages: read  # a promoted release's images
     strategy:
       fail-fast: false  # every leg's failures from one run
       matrix:
@@ -229,25 +392,48 @@ jobs:
         leg: [app, device, replay, crawl, tests-0, tests-1]
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+      PROMOTED: ${{ needs.promote.outputs.promoted == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - name: Version
+        env:
+          PROMOTED_VERSION: ${{ needs.promote.outputs.version }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-ci.${GITHUB_SHA::7}"; fi
+          if [ "$PROMOTED" = true ]; then V="$PROMOTED_VERSION"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-ci.${GITHUB_SHA::7}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
+        if: env.PROMOTED != 'true'
         with:
           name: testapp
           path: testapks/composeapp
       - uses: actions/download-artifact@v4
+        if: env.PROMOTED == 'true'
+        with:
+          name: testapp
+          path: testapks/composeapp
+          run-id: ${{ needs.promote.outputs.candidate-run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: env.PROMOTED != 'true'
         with:
           name: image-${{ matrix.arch }}
           path: ${{ runner.temp }}
       - name: Load the image
         shell: bash  # -o pipefail: a truncated download must fail here
+        env:
+          DIGEST: ${{ needs.promote.outputs[format('digest-{0}', matrix.arch)] }}
         run: |
-          command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
-          zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
+          if [ "$PROMOTED" = true ]; then
+            # The released image itself, by digest, under the name the steps below run.
+            echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            docker pull "$IMAGE@$DIGEST"
+            docker tag "$IMAGE@$DIGEST" "$IMAGE:$VERSION-${{ matrix.arch }}"
+            docker run --rm "$IMAGE:$VERSION-${{ matrix.arch }}" --version | grep -qx "apksim $VERSION"
+          else
+            command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
+            zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
+          fi
       - name: Smoke test (${{ matrix.leg }})
         if: ${{ !startsWith(matrix.leg, 'tests-') }}
         env:
@@ -281,26 +467,107 @@ jobs:
             smoke/*.log
             tests/junit.xml
 
+  # A pull request that builds both the Mac package and the images promotes them as a tag would, in a registry of this
+  # job's own (registry:2): the images pushed there as candidates, promoted with promote-release.py, the amd64 one run,
+  # and the tarball unpacked. A tag's own `promote` adds finding the candidate's run and ghcr.io.
+  promote-check:
+    needs: [package, image]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.package.result == 'success' && needs.image.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      registry:
+        image: registry:2
+        ports: ['5000:5000']
+    env:
+      R: localhost:5000/apksim
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-amd64
+          path: ${{ runner.temp }}/amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-arm64
+          path: ${{ runner.temp }}/arm64
+      - name: The candidates in the registry
+        shell: bash
+        run: |
+          set -o pipefail
+          C="0.0.0-ci.${GITHUB_SHA::7}"
+          command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
+          for arch in amd64 arm64; do
+            zstd -dc "$RUNNER_TEMP/$arch/image.tar.zst" | docker load
+            docker tag "ghcr.io/$GITHUB_REPOSITORY:$C-$arch" "$R:candidate-$arch"
+            docker push -q "$R:candidate-$arch"
+            python3 scripts/promote-release.py check-image "$R:candidate-$arch" "$C" --platform "linux/$arch" --insecure \
+              --digest-file "$RUNNER_TEMP/$arch.digest"
+          done
+      - name: Promote
+        shell: bash
+        run: |
+          set -o pipefail
+          C="0.0.0-ci.${GITHUB_SHA::7}" V="0.0.0-check.${GITHUB_SHA::7}" P=scripts/promote-release.py
+          python3 $P mac "$RUNNER_TEMP/candidate" "$V" dist --readme README.md
+          # As a tag's run: by digest, the index of the two, then the tags.
+          for arch in amd64 arm64; do
+            python3 $P image "$(cat "$RUNNER_TEMP/$arch.digest")" "$V" "$R" --platform "linux/$arch" --from-version "$C" \
+              --insecure | tee "$RUNNER_TEMP/$arch.out"
+            ref="$(grep -o '@sha256:[0-9a-f]*' "$RUNNER_TEMP/$arch.out" | tail -1)"
+            python3 $P tag "$R$ref" "$R:$V-$arch" --insecure
+          done
+          python3 $P index "$R" "$R:$V-amd64" "$R:$V-arm64" --insecure | tee "$RUNNER_TEMP/index.out"
+          python3 $P tag "$R$(grep -o '@sha256:[0-9a-f]*' "$RUNNER_TEMP/index.out" | tail -1)" "$R:$V" --insecure
+          for arch in amd64 arm64; do
+            python3 $P check-image "$R:$V" "$V" --platform "linux/$arch" --insecure
+          done
+          # Promoting the same candidate as the same version again gives the same digests: a re-run moves nothing.
+          python3 $P image "$(cat "$RUNNER_TEMP/amd64.digest")" "$V" "$R" --platform linux/amd64 --from-version "$C" \
+            --insecure | grep -o '@sha256:[0-9a-f]*' | tail -1 | grep -qx "$(grep -o '@sha256:[0-9a-f]*' "$RUNNER_TEMP/amd64.out" | tail -1)"
+      - name: What it promoted says its version
+        run: |
+          V="0.0.0-check.${GITHUB_SHA::7}"
+          # The index, as a user pulls it: this runner's amd64 image, with the stamp layer on top.
+          docker pull -q "$R:$V"
+          docker run --rm "$R:$V" --version | grep -qx "apksim $V"
+          (cd dist && sha256sum -c SHA256SUMS)
+          mkdir -p "$RUNNER_TEMP/inst" && tar -xzf "dist/apksim-$V-macos-arm64.tar.gz" -C "$RUNNER_TEMP/inst"
+          D="$RUNNER_TEMP/inst/apksim-$V-macos-arm64"
+          [ "$(cat "$D/work/release")" = "$V" ] && cmp README.md "$D/README.md"
+          # Every other entry as the candidate had it, by name and size (promote-release.py copies each entry's header and
+          # bytes as they are; scripts/promote-release-check.py checks that on a tarball of its own).
+          C="0.0.0-ci.${GITHUB_SHA::7}"
+          list() {
+            tar -tvzf "$1" | awk '{print $3, $6}' | sed "s#^\([0-9]*\) apksim-$2-macos-arm64#\1 TOP#" \
+              | grep -vE '^[0-9]+ TOP/(work/release|README\.md)$' | sort
+          }
+          diff <(list "$RUNNER_TEMP/candidate/apksim-$C-macos-arm64.tar.gz" "$C") <(list "dist/apksim-$V-macos-arm64.tar.gz" "$V")
+
   # For a required check: passes when `changes` passed and every job it chose passed (a skipped one counts as passed).
   release-checks:
-    needs: [changes, package, apks, image, check]
+    needs: [changes, promote, package, apks, image, check, promote-check]
     if: ${{ !cancelled() && github.event_name != 'release' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every release check that ran passed
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.package.result }} ${{ needs.apks.result }} ${{ needs.image.result }} ${{ needs.check.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.promote.result }} ${{ needs.package.result }} ${{ needs.apks.result }} ${{ needs.image.result }} ${{ needs.check.result }} ${{ needs.promote-check.result }}
         run: |
-          echo "changes, package, apks, image, check: $RESULTS"
+          echo "changes, promote, package, apks, image, check, promote-check: $RESULTS"
           test "${{ needs.changes.result }}" = success
           for r in $RESULTS; do case "$r" in success|skipped) ;; *) exit 1 ;; esac; done
 
-  # Nothing is pushed until both images passed every leg and the Mac package passed its check. Each image is pushed from a
-  # runner of its own architecture, as before.
+  # Without a promotion: nothing is pushed until both images passed every leg and the Mac package passed its check. Each
+  # image is pushed from a runner of its own architecture.
   push:
-    if: github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v')
-    needs: [check, package]
+    if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.promote.outputs.promoted != 'true' && needs.check.result == 'success' && needs.package.result == 'success' }}
+    needs: [check, package, promote]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
@@ -328,8 +595,8 @@ jobs:
   # :VERSION as both architectures, then the draft: publishing it moves :latest to that image, so the draft is made only
   # once the image of its version is pushed.
   draft:
-    if: github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v')
-    needs: push
+    if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.promote.outputs.promoted != 'true' && needs.push.result == 'success' }}
+    needs: [push, promote]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -108,8 +108,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   changes rows, so `--update` after one. A native is a `$$robo$$X$nativeBinding` method with the native flag. Not told:
   a native of a `callNativeMethodsByDefault` class that nothing registers, which throws UnsatisfiedLinkError),
   `make-media.sh` (test clips), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI), `network-check.sh` and
-  `network-fixture.py` (record, replay and conditions against the test app, see "Network"), `package-release.sh` (see
-  "Releases"),
+  `network-fixture.py` (record, replay and conditions against the test app, see "Network"), `package-release.sh`,
+  `promote-release.py` (a tag's release from main's candidate: `promote`, `candidate`, and its steps `mac`, `image`,
+  `index`, `tag`, `check-image`), `promote-release-check.py` (CI quick check: it on a fake registry that wants a
+  token and redirects blob reads, made-up runs and a made-up tarball, and `INERT` against release.yml's `paths-ignore`
+  on every file in the repository; no network, under a second) and `ci-wait-artifact.sh` (a job waits for another's
+  artifact in the same run) (see "Releases" and "Releases from candidates"),
   `gen-device-skins.java` (every built-in skin, see `Fold`), `fold-frames.m` (the fold animation rendered
   from a skin's frames, no app: see `Fold`),
   `gen-window-frames.py` and `window-frames-check.py` (each window's frame of the test app's window screens on an API 36

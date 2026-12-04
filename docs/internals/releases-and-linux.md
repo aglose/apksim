@@ -33,14 +33,70 @@ and goes on without it; a headless-trained cache is as fast as a windowed one (1
 follows a symlink to itself (Homebrew's and install.sh's `bin/apksim`). The tarball's `scripts/` must hold every sibling a shipped script imports or opens by
 name (`package-release.sh` fails otherwise: 0.60.0 lacked `subsystem-audit.py`, which `crawl.py --keep-data` loads), and
 release.yml's installed-release check runs a short `crawl.py --keep-data` from the unpacked, read-only tree.
-`.github/workflows/release.yml`: a `v*` tag builds and checks the tarball on an Apple Silicon runner and makes a
-*draft* release; publishing it pushes `packaging/homebrew/apksim.rb` (filled in) to the `aglose/homebrew-apksim` tap
+`.github/workflows/release.yml` builds a release candidate on every push to `main` that changes more than the docs, and
+a `v*` tag makes the *draft* release out of it ("Releases from candidates" below); publishing the draft pushes
+`packaging/homebrew/apksim.rb` (filled in) to the `aglose/homebrew-apksim` tap
 as `Casks/apksim.rb` (it pushes with the `TAP_DEPLOY_KEY` secret: a deploy key with write access to the tap only); users run `brew tap aglose/apksim`, `brew trust aglose/apksim` (Homebrew 7 refuses casks from untrusted taps:
 "Refusing to load cask ... from untrusted tap"; a local `brew tap-new` tap is trusted, so a local test does not show it), then
 `brew install apksim`
 (a third-party tap has no shorter form: Homebrew takes `user/tap/name` or a bare name from its own repos). A cask, not a formula: Homebrew installs a bottle-less formula
 only with current Command Line Tools ("CLT does not support macOS 26" stopped it here). The cask clears the quarantine
 flag, since the release is not notarized. Homebrew 7 deprecates cask `postflight` blocks for `postflight_steps`.
+
+### Releases from candidates
+A tag used to build and check everything itself: ~20 min from tag to draft (20.6 min on average over 0.79-0.82, 22.9
+over the 20 releases to 0.82), most of it the image legs (10-14 min; crawl the longest) after a ~6 min build. Every
+release tag is on the docs commit 1-7 min (median ~2.4) after the last code merge, so nothing that waits for a build
+started at the merge, let alone its legs, can be much faster; a build started *by* the merge can.
+- **Candidates.** A push to `main` builds the release as version `0.0.0-ci.SHA7`: `apks` (the test app, once),
+  `image` per architecture, pushed as `ghcr.io/aglose/apksim:candidate-ARCH` (a tag each push moves) with the digest
+  in the `candidate-ARCH` artifact, and `package` (the tarball, checked as an installed copy as before; the `dist`
+  artifact). Artifacts are kept 7 days. No legs on `main`: ci.yml checks every change, and the legs run on what is
+  released. `image` and `package` build the runtime while `apks` builds the test app and then wait for its artifact
+  (`scripts/ci-wait-artifact.sh`; `needs: apks` would start them ~1.5 min later), and the Mac job no longer builds a
+  test app of its own (4.7 of its 8.6 min): the tarball's `testapp.sha256` and the release's test app are `apks`'s,
+  the one the images train on. A newer push to `main` cancels the older run. A push that changes only `docs/`,
+  `website/`, `.claude/`, README.md, AGENTS.md or CLAUDE.md builds none (`paths-ignore`; path filters never apply to
+  tags), and `promote-release.py`'s `INERT` is the same list: keep them in step.
+- **Promotion.** On a tag, `promote` (`scripts/promote-release.py promote`) takes main's newest release.yml run whose
+  commit is the tag's or comes before it with only `INERT` paths changed since (GitHub's compare API: no clone), waits
+  for its artifacts, and gives the candidate the version. The tarball is re-packed with `work/release` and the top
+  folder renamed and README.md the tag's, every other entry's header and bytes as they were; it refuses a candidate
+  whose files name its version anywhere else, entries outside the top folder, or a test app whose hash is not
+  `work/testapp.sha256`. Each image gets one layer on top that rewrites the files the Dockerfile's last RUN stamps
+  (`work/release`, `app.aot.release`, checked to be the only files there) and the version label, through the registry
+  API: only manifests, the config and that layer are read or sent, so it takes seconds, and the candidate's layers are
+  the release's (gzip or plain tar: a push of a loaded image can send them as they are, as `promote-check`'s arm64 one,
+  loaded on an amd64 runner, did). Everything is pushed by digest, with an OCI index of the two, and checked by reading it back; then the
+  draft; then the tags `VERSION-ARCH` (now plain image manifests, without the build's provenance attestation) and
+  `VERSION` (the index), last, so that no tag names a release that was not made. The stamp layer keeps the candidate's
+  file times and the history entry its creation time, so promoting a candidate as the same version again gives the
+  same digests. Measured locally on 0.82.0's files: the tarball re-pack 11 s, byte-identical runs, and the re-packed
+  0.82.1 trained and reached its first frame as an installed copy; the image steps against a fake registry seeded with
+  0.82.0's manifests. `scripts/promote-release-check.py` (CI quick check) does the same on made-up data.
+- **After the draft**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app.
+  They no longer hold the draft back; in ~60 releases a tag's legs had never failed what a pull request's passed.
+  Publishing does not wait for them either: the release skill publishes unless one has already failed, and reports
+  their state.
+- **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
+  change more than `INERT`), or promoting, the draft or the tags fail: `promote` deletes the draft if it made one and
+  succeeds with a warning saying so, and the tag builds, checks and drafts everything as before (~20 min), its tags
+  moving only once every leg passed. The fallback starts when `promote` gives up, not before: a candidate still
+  building is waited for (up to 40 min), since a fallback would need the same runners. A tag that has a release
+  already, draft or published, fails in `promote` and builds nothing, so a re-run never moves a made release's image
+  tags (the release list is read first, and a failure to read it fails too): delete the release, then push the tag
+  again.
+- **Trying it.** Pull requests that build both the tarball and the images run `promote-check`: the same commands
+  against a `registry:2` service, then the promoted amd64 image's `--version` and the unpacked tarball. A manual run
+  with `promote` set promotes main's candidate for its commit as `0.0.0-dryrun.SHA7` by digest only (no tag, no
+  release) and runs the legs on that: the tag's path on ghcr.io without releasing. `promote-release.py candidate
+  [--commit SHA]` says which run a tag would promote.
+- **Mac runners** are now on the release's critical path when the tag comes soon after the merge: the candidate is
+  ready when its slowest job is, and its Mac job can wait for a `macos-15` runner. Most wait seconds (median 4 s over
+  12 release.yml runs); one waited 5 min (0.82.0's), and this change's own pull request waited 10+ min with no other
+  macOS job of the account running (GitHub's capacity). The old flow hid such a wait behind the 10-14 min of legs.
+- **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
+  the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
 
 ## Linux / Docker
 `docker/Dockerfile` builds a headless image for linux/amd64 (`scripts/docker-build.sh`; Colima with Rosetta on this
@@ -66,5 +122,5 @@ its zlib private, so `dlsym(RTLD_DEFAULT)` found none and inflate/deflate were s
 Colima shares only the home folder with its VM, so mount folders under it (`work/...`), not the scratchpad in
 /private/tmp: those mounts are empty in the container. Tag images you build for a check with a name of your own
 (`apksim:ci` and `apksim:latest` are shared). Releases publish the image as `ghcr.io/aglose/apksim:VERSION`, both architectures under one tag (`release.yml`
-builds both side by side, checks each in parallel legs, then pushes `VERSION-amd64` and `VERSION-arm64` and joins them; `:latest` moves on publishing), with `instrument.py`, `snapshot.py` and `drive.py` on its `PATH` for other
+promotes main's candidates, `candidate-amd64` and `candidate-arm64`, to `VERSION-amd64` and `VERSION-arm64` and joins them, then checks each in parallel legs; see "Releases from candidates"; `:latest` moves on publishing), with `instrument.py`, `snapshot.py` and `drive.py` on its `PATH` for other
 repositories' CI (`--entrypoint instrument.py`, `--entrypoint snapshot.py`). `.github/actions/linux-build` is the Linux build both workflows share.

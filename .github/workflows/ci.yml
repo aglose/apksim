@@ -197,6 +197,8 @@ jobs:
         run: python3 scripts/subsystem-audit-check.py
       - name: Launch options (every launcher option decided for serve, beam and mcp)
         run: python3 scripts/check-launch-options.py
+      - name: Release promotion (promote-release.py on a fake registry and made-up runs; INERT against paths-ignore)
+        run: python3 scripts/promote-release-check.py
       - name: Build the image
         run: scripts/docker-build.sh apksim:ci
       - name: Save the image
