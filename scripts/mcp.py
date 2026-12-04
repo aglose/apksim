@@ -18,10 +18,10 @@ SERVER_INFO = {"name": "apksim", "title": "apksim", "version": "1"}
 
 # Launch options an agent may pass (nothing that names files, ports or the JVM), and flags. Not the same list as serve's
 # Catalog.LAUNCH_OPTIONS: scripts/launch-options.tsv says what each surface takes and why, checked by
-# scripts/check-launch-options.py. --sdcard-file takes inline contents only.
+# scripts/check-launch-options.py. --sdcard-file and --data-file take inline contents only.
 LAUNCH_OPTIONS = {"--activity", "--build", "--setting", "--feature", "--timezone", "--clock", "--anim-scale", "--serial",
                   "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video", "--audio", "--biometrics", "--camera",
-                  "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--sdcard-file", "--appearance", "--locale", "--font-scale",
+                  "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--sdcard-file", "--data-file", "--appearance", "--locale", "--font-scale",
                   "--permissions", "--ui-inspect"}
 LAUNCH_FLAGS = {"--soft-keyboard", "--no-relaunch-on-exit"}
 # Device controls: setting -> allowed first words/values. Values are checked against SAFE (no spaces, no paths).
@@ -531,7 +531,8 @@ class Server:
                 v = opts[k + 1]
                 if o == "--camera" and v not in ("off", "fake"):
                     raise Fail("--camera: off or fake")
-                if any(ord(c) < 32 for c in v) or (o == "--sdcard-file" and not re.match(r"^/sdcard/[^=]*=(text:|[A-Za-z0-9+/=]+$)", v)):
+                if any(ord(c) < 32 for c in v) or (o == "--sdcard-file" and not re.match(r"^/sdcard/[^=]*=(text:|[A-Za-z0-9+/=]+$)", v)) or (
+                        o == "--data-file" and not re.match(r"^(files|cache|shared_prefs|databases)/[^=]+=(text:|[A-Za-z0-9+/=]+$)", v)):
                     raise Fail("bad value for " + o)
                 cmd += [o, v]
                 k += 1

@@ -127,12 +127,32 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 | `--fresh` | Erase the app's data first, with the data slot's `/sdcard` and Settings values: a new device with the app just installed |
 | `--setting NS:KEY=VALUE` | A `Settings.Global`, `Secure` or `System` value (`global:my_flag=1`) set before `Application.onCreate`, as `adb shell settings put` before a first launch would. Repeatable |
 | `--sdcard-file PATH=VALUE` | A file written to `/sdcard/PATH` in the data slot before the app starts. Repeatable |
+| `--data-file PATH=VALUE` | A file written into the app's own data folder (`files/`, `cache/`, `shared_prefs/`, `databases/`) before the app starts. Repeatable |
 | `--broadcast 'ACTION;es:K=V;ez:K=true'` | One broadcast to the app's own package, after `Application.onCreate` and before the first activity. Repeatable |
 | `--sysfs /sys/PATH=VALUE` | A hardware state file under `/sys` that the app reads itself (a camera privacy cover's state, say) answers with `VALUE`; the `sysfs` command changes it while the app runs. Repeatable |
 
 **`--sdcard-file`** is for apps that read a config file once in `Application.onCreate`. It replaces any file the
 slot had. `VALUE` is `text:TEXT` or base64, never a host file, with at most 64 KB a file and 72 KB in all. It is
 allowed in `serve` catalog lines and URL adds, and in beam.
+
+**`--data-file`** is for apps that read their startup configuration from their own data, such as a debug build that
+picks its backend from a `SharedPreferences` file in `Application.onCreate`:
+
+```bash
+apksim --data-file 'shared_prefs/app-environment.xml=text:<map><string name="env">staging</string></map>' app.apk
+```
+
+`PATH` is relative to the app's data folder and under `files/`, `cache/`, `shared_prefs/` or `databases/`. `VALUE` and
+the limits are as for `--sdcard-file`, and the two options share them: 64 KB a file, and 72 KB and 32 files in all.
+It is allowed in `serve` catalog lines (use base64 there: a line is split at spaces), URL adds, beam and the MCP
+server.
+
+- The file replaces what the app's data had, at every launch with the option, including when the app restarts its own
+  process. A value the app changed is put back.
+- A `NAME.xml.bak` beside a written preferences file, and the `-journal`, `-wal` and `-shm` files beside a written
+  database, are deleted, since they would undo it.
+- It is written before `Application.onCreate`. What an app reads earlier (in `attachBaseContext`) does not see it.
+- Test runs (`--instrument`) do not write it.
 
 **`--broadcast`** is for debug receivers that set flag overrides: what
 `adb shell am broadcast -a ACTION --es/--ez/--ei/--el/--ef` does. Extras are `es`, `ez`, `ei`, `el` or

@@ -114,6 +114,20 @@ start seeded.log --sdcard-file apksim-slot-check.txt=text:from-option
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=written seed=seeded sdcard=from-option$'
 stop seeded
 
+# --data-file (DataSeeds): preferences and a file in the app's own data before onCreate, written again at every launch
+# of the option (over what the slot had), and kept by the slot without it.
+echo "== --data-file in the app's data"
+PREFS="<?xml version='1.0' encoding='utf-8'?><map><string name=\"source\">from-option</string></map>"
+start data.log --data-file "shared_prefs/apksim-seed.xml=text:$PREFS" --data-file files/apksim-seed.txt=ZnJvbS1iYXNlNjQ=
+expect "onCreate saw" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=from-base64$'
+stop data
+start data-kept.log
+expect "kept without the option" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=from-base64$'
+stop data-kept
+start data-again.log --data-file files/apksim-seed.txt=text:replaced
+expect "written over the slot's file" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=replaced$'
+stop data-again
+
 # Without the mapping (APKSIM_DEVICE_PATHS=0, a cold launch): the host folder, as before, and file calls still work.
 echo "== device paths off"
 DEVICE_PATHS=0 start nopaths.log
@@ -126,5 +140,6 @@ echo "== --fresh"
 start erased.log --fresh
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=null seed=null sdcard=missing$'
 expect "typed values gone" "$(text 'typed:')" '^typed: int=-1 long=-1 float=-1.0 text=null$'
+expect "own data gone" "$(text 'own data at app start:')" '^own data at app start: pref=null file=missing$'
 stop erased
 echo "slot check passed"

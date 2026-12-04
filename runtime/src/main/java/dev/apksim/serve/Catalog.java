@@ -48,7 +48,7 @@ final class Catalog {
    */
   static final Set<String> LAUNCH_OPTIONS = Set.of("--activity", "--build", "--setting", "--feature", "--timezone",
       "--clock", "--anim-scale", "--serial", "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video",
-      "--audio", "--biometrics", "--camera", "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--rec", "--sdcard-file", "--broadcast", "--skin",
+      "--audio", "--biometrics", "--camera", "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--rec", "--sdcard-file", "--data-file", "--broadcast", "--skin",
       "--device-kind", "--fold", "--sysfs", "--network-host", "--network-trust");
   /**
    * The addresses a `--network-host` may point at (issue 429): the server's `--network-host-allow` list, or on the agent
@@ -194,7 +194,7 @@ final class Catalog {
   /** The options as given, if every one is allowed ({@link #LAUNCH_OPTIONS}) with a plain value; else the reason. */
   static List<String> launchOptions(List<String> given) throws IOException {
     List<String> out = new ArrayList<>();
-    int networkHosts = 0, networkTrusts = 0, sdcardTotal = 0, sdcardArgChars = 0, sdcardSeeds = 0, broadcasts = 0, sysfsSeeds = 0;
+    int networkHosts = 0, networkTrusts = 0, seedTotal = 0, seedArgChars = 0, seeds = 0, broadcasts = 0, sysfsSeeds = 0;
     for (int i = 0; i < given.size(); i++) {
       String o = given.get(i);
       if (LAUNCH_FLAGS.contains(o)) {
@@ -206,21 +206,22 @@ final class Catalog {
             + String.join(" ", new java.util.TreeSet<>(LAUNCH_OPTIONS)) + " " + String.join(" ", LAUNCH_FLAGS) + ")");
       }
       String v = i + 1 < given.size() ? given.get(++i) : null;
-      if (o.equals("--sdcard-file")) {
-        // Inline contents (text: or base64) for a path under /sdcard: never a host file. Longer than a plain value may be.
-        if (v == null || v.length() > dev.apksim.SdcardSeeds.FILE_MAX * 2) throw new IOException("--sdcard-file needs PATH=VALUE of at most 64 KB");
+      if (o.equals("--sdcard-file") || o.equals("--data-file")) {
+        // Inline contents (text: or base64) for a path under /sdcard or in the app's data: never a host file. Longer than
+        // a plain value may be. The two options share the budgets: both travel in the launch's arguments.
+        if (v == null || v.length() > dev.apksim.SdcardSeeds.FILE_MAX * 2) throw new IOException(o + " needs PATH=VALUE of at most 64 KB");
         // A line break in an argument would become a second one in the .ref files that persist launch options: base64.
-        if (v.chars().anyMatch(c -> c < 0x20 || c == 0x7f)) throw new IOException("--sdcard-file: use base64 for contents with line breaks or control characters");
+        if (v.chars().anyMatch(c -> c < 0x20 || c == 0x7f)) throw new IOException(o + ": use base64 for contents with line breaks or control characters");
         try {
-          sdcardTotal += dev.apksim.SdcardSeeds.parse(v).bytes().length;
+          seedTotal += (o.equals("--sdcard-file") ? dev.apksim.SdcardSeeds.parse(v) : dev.apksim.DataSeeds.parse(v)).bytes().length;
         } catch (IllegalArgumentException e) {
           throw new IOException(e.getMessage());
         }
-        if (sdcardTotal > dev.apksim.SdcardSeeds.TOTAL_MAX) throw new IOException("--sdcard-file: over 72 KB in all");
+        if (seedTotal > dev.apksim.SdcardSeeds.TOTAL_MAX) throw new IOException(o + ": over 72 KB in all");
         // The launcher's own budget counts each seed's arguments (value plus the option and property names) and its count.
-        sdcardArgChars += v.getBytes(StandardCharsets.UTF_8).length + 32;  // bytes: the exec limit counts them
-        if (sdcardArgChars > dev.apksim.SdcardSeeds.ARG_CHARS_MAX || ++sdcardSeeds > dev.apksim.SdcardSeeds.COUNT_MAX) {
-          throw new IOException("--sdcard-file: at most " + dev.apksim.SdcardSeeds.COUNT_MAX + " files and 96 KB of arguments in all");
+        seedArgChars += v.getBytes(StandardCharsets.UTF_8).length + 32;  // bytes: the exec limit counts them
+        if (seedArgChars > dev.apksim.SdcardSeeds.ARG_CHARS_MAX || ++seeds > dev.apksim.SdcardSeeds.COUNT_MAX) {
+          throw new IOException(o + ": at most " + dev.apksim.SdcardSeeds.COUNT_MAX + " files and 96 KB of arguments in all");
         }
         out.add(o);
         out.add(v);

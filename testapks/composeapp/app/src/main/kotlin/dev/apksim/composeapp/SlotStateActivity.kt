@@ -42,6 +42,7 @@ class SlotStateActivity : ComponentActivity() {
     Column(Modifier.fillMaxSize().padding(24.dp)) {
       Text("Slot state", style = MaterialTheme.typography.titleLarge)
       Text("at app start: ${ComposeApp.slotAtCreate}")
+      Text("own data at app start: ${ComposeApp.dataAtCreate}")
       Text("now: $now")
       Text("typed: $typed")
       Text("storage: ${storage()}")
@@ -156,6 +157,13 @@ class SlotStateActivity : ComponentActivity() {
       val cr = context.contentResolver
       return "int=${Settings.Global.getInt(cr, INT, -1)} long=${Settings.Secure.getLong(cr, LONG, -1L)} " +
           "float=${Settings.System.getFloat(cr, FLOAT, -1f)} text=${Settings.System.getString(cr, FLOAT)}"
+    }
+
+    /** The `source` of the apksim-seed preferences and files/apksim-seed.txt, as "pref=... file=...". */
+    fun describeData(context: Context): String {
+      val pref = context.getSharedPreferences("apksim-seed", Context.MODE_PRIVATE).getString("source", null)
+      val file = File(context.filesDir, "apksim-seed.txt").takeIf { it.exists() }?.readText() ?: "missing"
+      return "pref=$pref file=$file"
     }
 
     /** The slot's Settings.Global values and the /sdcard file, as "setting=... seed=... sdcard=...". */

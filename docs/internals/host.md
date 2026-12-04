@@ -162,7 +162,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`SlotDevice`, `ClassCache`, `Net`). STATE is `slot=NAME;control=PORT;at=X:Y;float=on|off;times=T1:T2` (the launcher passes
   `APKSIM_RESTART` on only if it is made of `[a-z0-9=;:.-]`): `Storage.dataDir` takes exactly that slot (waiting up to
   10 s for its lock, and refusing one outside the launch's `--data-slots` name), `Host` skips `--fresh`, `SlotDevice`
-  the `--sdcard-file` and `--setting` seeds, `LaunchBroadcasts` its broadcasts, `AppInfo` `--activity`, `Main` binds the
+  the `--sdcard-file` and `--setting` seeds (not `--data-file`, written again), `LaunchBroadcasts` its broadcasts, `AppInfo` `--activity`, `Main` binds the
   kept control port for `--control auto` (any port if it was taken meanwhile) and `SimWindow` opens at the old content
   origin (`nativeOrigin`/`nativeSetOpenOrigin`; the screen may still move it to fit). More than `Restarts.MAX` (3)
   restarts within 60 s, `apksim replay`, `--network record` and first-frame launches are not launched again. Checked:
