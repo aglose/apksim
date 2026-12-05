@@ -794,8 +794,8 @@ public final class TestActivities {
    * activities. It went unnoticed while activities left open stayed RESUMED in that old monitor; destroyed after their
    * test (finishLeftOpen), every such check failed with "No activities found" (issue 758). So each later test's
    * instrumentation signals the first one's monitor, which is registered again; what an earlier test's teardown could
-   * not destroy is marked destroyed there first, as the reset forgot it. Before the Application's onCreate, so what the
-   * app reads there is this monitor too. With {@code -Dapksim.finishLeftOpenActivities=false} each test keeps a
+   * not destroy is marked destroyed there first, as the reset forgot it. Before the Application is made, so what the
+   * app reads from its first line on is this monitor too. With {@code -Dapksim.finishLeftOpenActivities=false} each test keeps a
    * monitor of its own.
    */
   static void oneLifecycleMonitor(Instrumentation instrumentation) {
@@ -821,6 +821,7 @@ public final class TestActivities {
       destroyStale(type, stage);
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("[apksim] one activity lifecycle monitor for the run: " + e);
+      e.printStackTrace();  // an InvocationTargetException's cause
     }
   }
 
@@ -1015,6 +1016,18 @@ public final class TestActivities {
     @org.robolectric.annotation.RealObject private Instrumentation self;
 
     /**
+     * RoboMonitoringInstrumentation.onCreate registers its monitor and then calls this, before the test's Application is
+     * made: from here on the process's monitor takes its place ({@link #oneLifecycleMonitor}).
+     */
+    @Implementation
+    protected void onCreate(Bundle arguments) {
+      if (testRun() && self.getClass().getName().equals("org.robolectric.android.internal.RoboMonitoringInstrumentation")) {
+        oneLifecycleMonitor(self);
+      }
+      org.robolectric.util.reflector.Reflector.reflector(InstrumentationReflector.class, self).onCreate(arguments);
+    }
+
+    /**
      * An activity resumed shows its window, as ActivityThread.handleResumeActivity does (updateVisibility), whoever
      * resumes it: here also ActivityScenario.moveToState, which restarts an activity whose window apksim hid when it
      * stopped (back on a launcher root, a rotation while stopped). The visible top then has the focus.
@@ -1051,6 +1064,9 @@ public final class TestActivities {
     @org.robolectric.util.reflector.ForType(Instrumentation.class)
     interface InstrumentationReflector {
       @org.robolectric.util.reflector.Direct
+      void onCreate(Bundle arguments);
+
+      @org.robolectric.util.reflector.Direct
       void callActivityOnResume(Activity activity);
 
       @org.robolectric.util.reflector.Direct
@@ -1065,10 +1081,7 @@ public final class TestActivities {
     protected void callApplicationOnCreate(android.app.Application app) {
       // A running instance takes its data slot first (not a standby's warm-up, which has no APK yet), and with
       // APKSIM_LOGCAT the app's log reaches stderr from onCreate on, not from Host.run (after it).
-      if (testRun()) {
-        oneLifecycleMonitor(self);  // the process's lifecycle monitor, as on a device (issue 758)
-        AppCallbacks.adopt(app);  // the process's Application callbacks, before its providers and onCreate
-      }
+      if (testRun()) AppCallbacks.adopt(app);  // the process's Application callbacks, before its providers and onCreate
       boolean instance = !testRun() && System.getProperty("apksim.package") != null;
       if (instance) {
         if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
