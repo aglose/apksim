@@ -784,6 +784,60 @@ public final class TestActivities {
     return out;
   }
 
+  /** The process's first ActivityLifecycleMonitor (androidx.test's, in a test APK: kept by its type's name). */
+  private static Object lifecycleMonitor;
+
+  /**
+   * A device has one ActivityLifecycleMonitor for the whole test process (one MonitoringInstrumentation). Robolectric
+   * makes a new instrumentation, with a new monitor, for every test, so what held the first test's monitor (a
+   * ViewInteraction kept in a page object or a companion: its RootViewPicker holds it) saw none of the later tests'
+   * activities. It went unnoticed while activities left open stayed RESUMED in that old monitor; destroyed after their
+   * test (finishLeftOpen), every such check failed with "No activities found" (issue 758). So each later test's
+   * instrumentation signals the first one's monitor, which is registered again; what an earlier test's teardown could
+   * not destroy is marked destroyed there first, as the reset forgot it. Before the Application's onCreate, so what the
+   * app reads there is this monitor too. With {@code -Dapksim.finishLeftOpenActivities=false} each test keeps a
+   * monitor of its own.
+   */
+  static void oneLifecycleMonitor(Instrumentation instrumentation) {
+    if (!FINISH_LEFT_OPEN) return;
+    try {
+      java.lang.reflect.Field field = null;
+      for (Class<?> c = instrumentation.getClass(); c != null && field == null; c = c.getSuperclass()) {
+        for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+          if (f.getName().equals("lifecycleMonitor")) field = f;
+        }
+      }
+      if (field == null) return;  // not Robolectric's monitoring instrumentation
+      field.setAccessible(true);
+      Object own = field.get(instrumentation);
+      if (lifecycleMonitor == null) lifecycleMonitor = own;
+      if (own == null || own == lifecycleMonitor) return;
+      ClassLoader l = instrumentation.getClass().getClassLoader();
+      Class<?> type = Class.forName("androidx.test.runner.lifecycle.ActivityLifecycleMonitor", true, l);
+      Class<?> stage = Class.forName("androidx.test.runner.lifecycle.Stage", true, l);
+      field.set(instrumentation, lifecycleMonitor);
+      Class.forName("androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry", true, l)
+          .getMethod("registerInstance", type).invoke(null, lifecycleMonitor);
+      destroyStale(type, stage);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("[apksim] one activity lifecycle monitor for the run: " + e);
+    }
+  }
+
+  /** Marks destroyed what the kept monitor still has in another stage: activities of earlier tests. */
+  private static void destroyStale(Class<?> type, Class<?> stage) throws ReflectiveOperationException {
+    java.lang.reflect.Method in = type.getMethod("getActivitiesInStage", stage);
+    Object destroyed = null;
+    for (Object s : stage.getEnumConstants()) if (((Enum<?>) s).name().equals("DESTROYED")) destroyed = s;
+    java.lang.reflect.Method signal = lifecycleMonitor.getClass().getMethod("signalLifecycleChange", stage, Activity.class);
+    for (Object s : stage.getEnumConstants()) {
+      if (s == destroyed) continue;
+      for (Object a : new ArrayList<>((java.util.Collection<?>) in.invoke(lifecycleMonitor, s))) {
+        signal.invoke(lifecycleMonitor, destroyed, a);
+      }
+    }
+  }
+
   static void beforeReset() {
     composeIdling = null;
     parkCarryNanos = 0;
@@ -1011,7 +1065,10 @@ public final class TestActivities {
     protected void callApplicationOnCreate(android.app.Application app) {
       // A running instance takes its data slot first (not a standby's warm-up, which has no APK yet), and with
       // APKSIM_LOGCAT the app's log reaches stderr from onCreate on, not from Host.run (after it).
-      if (testRun()) AppCallbacks.adopt(app);  // the process's Application callbacks, before its providers and onCreate
+      if (testRun()) {
+        oneLifecycleMonitor(self);  // the process's lifecycle monitor, as on a device (issue 758)
+        AppCallbacks.adopt(app);  // the process's Application callbacks, before its providers and onCreate
+      }
       boolean instance = !testRun() && System.getProperty("apksim.package") != null;
       if (instance) {
         if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;

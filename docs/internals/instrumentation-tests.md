@@ -251,6 +251,14 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   by the reset and later tests' Compose screens stood still (seen as UiAutomatorTest and a Compose animation test
   failing after `LeftOpenActivityTest`, each passing alone). App code that throws there (a lifecycle callback, a
   posted task) is logged and the test's outcome stands. `-Dapksim.finishLeftOpenActivities=false` turns it off. `LeftOpenActivityTest` checks it.
+- The process has one `ActivityLifecycleMonitor`, as on a device (`TestActivities.oneLifecycleMonitor`, issue 758).
+  Robolectric makes an instrumentation and a monitor per test, so what held the first test's monitor (a
+  `ViewInteraction` kept in a page object or a companion: its `RootViewPicker` holds it) saw no later test's
+  activities. While left-open activities stayed RESUMED in the old monitor such a check still passed; once they were
+  destroyed after their test (above, 0.81) it failed with "No activities found" after 30 s or so, in every test of a
+  group but the first. Each later test's instrumentation now signals the first monitor (before the Application's
+  onCreate), after marking destroyed there anything a teardown could not destroy. `finishLeftOpenActivities=false`
+  keeps a monitor per test. The intent and application monitors are still per test. `LeftOpenActivityTest` checks it.
 - `UiAutomation.executeShellCommand` (UiDevice's too) runs apksim's adb shell (`AdbShell`) in the process, to the end,
   and returns what it printed: `getprop`, `settings put global animator_duration_scale 0` (as `animscale`: Views and
   Compose both follow it), `touch`/`ls`/`rm` in /sdcard, `logcat -c`/`-d` (the log is kept from the first `logcat` a
