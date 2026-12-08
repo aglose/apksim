@@ -56,7 +56,7 @@ fi
 
 docker run -d --name "$NAME" --platform "$PLATFORM" -p "127.0.0.1:$PORT:$PORT" -p "127.0.0.1:$ADB_PORT:$ADB_PORT" \
   -v "$OUT:/work" "$IMAGE" --control "$PORT" --adb "$ADB_PORT" --control-bind 0.0.0.0 \
-  --timezone America/New_York --sensor light=75 app.apk >/dev/null
+  --timezone America/New_York --sensor light=75 --jvm -Dapksim.caretBlink=true app.apk >/dev/null
 trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 # Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
 for _ in $(seq 1 120); do drive ping 2>/dev/null | grep -q pong && break; sleep 1; done
@@ -152,11 +152,14 @@ echo "Bottom sheet: $sheet"
 [[ -n "$sheet" && $((sheet_y + sheet_h)) -eq 1734 ]] \
   || { echo "a BOTTOM-gravity dialog does not end at the navigation bar (1734)" >&2; exit 1; }
 # Window focus moves in running instances as on the emulator: the sheet's window has it, its activity's not (a
-# window told before its focus message ran used to keep it too).
+# window told before its focus message ran used to keep it too). One `windows` answer, bottom window first; the
+# answer is "focused windows, then whether the top one is focused".
 drive 'open apksim://bottomsheet?kind=compose' 'wait 2500' >/dev/null
-focus="$(drive windows | grep -oE 'DecorView@[0-9,]+ [0-9x]+( focused)? \.BottomSheetActivity' | grep -c ' focused ')$(drive windows | grep -oE '[0-9x]+( focused)? \.BottomSheetActivity' | tail -1 | grep -c ' focused ')"
+sheetwins="$(drive windows | grep -oE '[0-9x]+( focused)? \.BottomSheetActivity' || true)"
 drive back 'wait 500' back 'wait 500' >/dev/null
-[[ "$focus" == 11 ]] || { echo "a Compose sheet over its activity: not only the top window focused ($focus)" >&2; exit 1; }
+focus="$(awk '{ f = / focused / ? 1 : 0; n += f; top = f } END { print n + 0 " " top + 0 }' <<<"$sheetwins")"
+echo "Compose sheet focus: $focus"
+[[ "$focus" == '1 1' ]] || { echo "a Compose sheet over its activity: not only the top window focused ($focus: $sheetwins)" >&2; exit 1; }
 for kind in 1 offscreen; do
   drive "open apksim://floating?popup=$kind" 'wait 2500' >/dev/null
   popupat="$(drive windows | grep -oE 'PopupDecorView@-?[0-9]+,[0-9]+ [0-9x]+( focused)? \.FloatingActivity\{resumed\}' | sed -E 's/ [0-9x]+( focused)? .*//')"
@@ -399,7 +402,8 @@ echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread 
 # A screen that registers listeners but does not redraw settles (the sensors' ticks are not work that changes the screen).
 drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
   || { echo "a screen with sensor listeners never settled" >&2; exit 1; }
-# A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479).
+# A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479). Headless
+# carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
 drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
   || { echo "a screen with a focused EditText never settled" >&2; exit 1; }
 drive 'back' >/dev/null  # leave the screen: the checks below expect the one under it
