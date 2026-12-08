@@ -358,9 +358,8 @@ Frames match for every scene (position and size of activities, dialogs, popups, 
 including issue 506's `floating-tall`: 640x1686 at 91,48) except:
 - `floating-tall-barshide`: the device's window is the whole display height (91,0-731,1782, parent frame 0,0-822,1782);
   apksim's stays inside the bars (91,48-731,1734), 48 px short at each end. Issue 506's open part.
-- window focus: a running instance gives no window the focus (`Host.focusTopWindow` is `--snapshot` only), 18 rows (with the frame rows above, 20 differences). The
-  device's `floating-tall-barshide` window is not focused either (the system's ImmersiveModeConfirmation takes it), so that
-  row agrees by accident.
+- window focus: `floating-tall-barshide` only (with the frame rows above, 3 differences). The device's system
+  ImmersiveModeConfirmation window takes the focus; apksim has no system windows, so the app's window keeps it.
 
 Not compared: dimming (the table has FLAG_DIM_BEHIND, `windows` does not show it) and insets. After `restart`, `windows`
 still lists the windows of the destroyed activities (`{stopped,destroyed}`), which a device removes; the check skips them.

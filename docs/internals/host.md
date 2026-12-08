@@ -58,7 +58,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   dialog-themed activity: the test app's `FloatingActivity`, `apksim://floating`), paused and visible; the rest
   stopped with their windows hidden, so only what a device shows draws and takes touches. A visible activity with
   no window (recreated or rebuilt while stopped: Robolectric's recreate leaves it detached, and resumed whatever it
-  was) gets one, windows are put in the stack's order, and in test runs the top has the focus. An activity's dialogs
+  was) gets one, windows are put in the stack's order, and the top has the focus. An activity's dialogs
   and popups hide with it (a destroyed activity's leaked ones are removed: `Host.destroyActivity`, as
   `WindowManagerGlobal.closeAll`, issue 614; not for configuration-change recreates), and a hidden window is
   FLAG_NOT_TOUCHABLE meanwhile (Robolectric's UiAutomation injection reads only that, and ranks dialogs above every
@@ -131,7 +131,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `apksim://exit?kind=finish|affinity|handoff|exit|halt|kill|restart|restart-kill` does each (`ci-smoke.sh`). An exit or kill within 1 s of a start of one of the app's activities that has not landed yet (no resume since) is the app restarting its process (`Restarts`, issue 658: ProcessPhoenix and the like): `[apksim] restart: the app started .Act (NEW_TASK|CLEAR_TASK) N ms before CALL, restarting its process; ...` comes first, and the app is launched again as a new process (docs/restart.md; "An app's restart" below). Running instances only. `-Dapksim.traceExit=true`
   still prints every thread's stack at a JVM shutdown.
 - Screenshot tests (docs/snapshots.md): `Snapshot` (`--snapshot`: CPU-only drawing, carets drawn and not
-  blinking, the top window focused), `SimClock` (`clock`, `--clock`), `ImageDiff` (`diff`), and in `Host` the
+  blinking), `SimClock` (`clock`, `--clock`), `ImageDiff` (`diff`), and in `Host` the
   `settle` idle signal and `restart`.
 - `ShadowFastRipple`: forces the SOLID ripple with software animation. The patterned ripple's per-pixel shader
   cost ~15 ms a frame, and its render-thread animation never finished, because there is no native looper.

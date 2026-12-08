@@ -101,7 +101,7 @@ what removes it:
 | When to take the shot | `settle [MAX_MS] [QUIET_MS]`, below; no fixed sleeps. |
 | Wall clock | `clock ISO\|epoch-ms\|real`: the app's wall clock starts at that instant and runs on from it. `--clock ISO` sets it before the Application and its startup providers run (and at each test's setup in `--instrument` runs). A `Clock` the app keeps reads the current setting at every read. The translator routes app and library calls to `System.currentTimeMillis()`, `java.time` `X.now()`, `Clock.systemUTC/systemDefaultZone()`, `new Date()` and `Calendar.getInstance(...)` through `SimClock`; framework code reads it through the WallClock interceptor. A screen showing seconds still changes; minutes do not unless a screen's steps take a minute. |
 | Time zone | `--timezone` at launch (the JDK's, android.icu's and `user.timezone`, which Joda-Time reads). |
-| Caret blink | `--snapshot`: the top activity's window has focus, as on a device (apksim's windows otherwise have none, and Compose and Views draw a caret only in a focused window), Compose's `CursorAnimationState` is made with blinking off (the caret stays drawn, as Compose's own tests have it; matched by class name, so debug builds only: R8 renames it) and View `Editor`s render the caret whenever it is visible, not in the blink's "on" half only, with no blink timer (whose invalidations every 500 ms would keep `settle` from answering). |
+| Caret blink | `--snapshot` (and any headless running instance): windows have focus as on a device (Compose and Views draw a caret only in a focused window), Compose's `CursorAnimationState` is made with blinking off (the caret stays drawn, as Compose's own tests have it; matched by class name, so debug builds only: R8 renames it) and View `Editor`s render the caret whenever it is visible, not in the blink's "on" half only, with no blink timer (whose invalidations every 500 ms would keep `settle` from answering). |
 | GPU paths | `--snapshot` sets `apksim.cpuLayerEffects`, `apksim.gpuBitmaps=false` and `apksim.noGpu` (AGSL paint shaders on CPU Skia): Metal's float math and sampling differ from Skia's in the last bits, and Linux has no Metal. Screens with endless shader animation never settle; leave them out. |
 | Window size, density | the `device` command sets both; `shot` takes app pixels at device resolution, independent of the Mac window's zoom or display. |
 | Fonts | apksim's own fonts in `work/runtime` on every platform, not the host's. |
@@ -198,6 +198,6 @@ Found on the way (all affect every instance, not only screenshot tests):
   (1600x2560 on a 2560x1600 tablet): Robolectric's setQualifiers("+night") rebuilds the display from the overlay
   alone. Fixed for every instance: `DeviceControls.overlayQualifiers` sets the display again from the full
   qualifiers, keeping its rotation.
-- apksim never gave a window focus, so no app drew a text caret, Compose or View. `--snapshot` focuses the top
-  activity's window; running instances still do not (a follow-up: focus changes what apps do, e.g. IME and
-  onWindowFocusChanged, so it wants its own check against the emulator).
+- apksim never gave a window focus, so no app drew a text caret, Compose or View. Running instances now move focus
+  as test runs do (a dialog takes it, the window under it gets it back), checked against the emulator by
+  `scripts/window-frames-check.py`.

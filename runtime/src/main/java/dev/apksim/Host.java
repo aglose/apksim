@@ -415,7 +415,6 @@ public class Host {
         }
         emptySince = 0;
         lastFinished = null;  // only the exit line needs it, once nothing is left
-        if (Snapshot.ON) focusTopWindow();
         List<View> roots = rootViews();
         syncWindowPositions(roots);
         // A frame is drawn at a vsync (the Choreographer's, which this turn ran) or when none is pending (a window dirtied
@@ -837,18 +836,6 @@ public class Host {
     if (gridHz() < 120) postInputFrames = 4;
     if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
     return "ok, " + AppInfo.activityClass(name);
-  }
-
-  /**
-   * --snapshot: the top activity's window has focus, as on a device, so a focused text field draws its caret (Compose
-   * and Views draw one only in a focused window). Robolectric gives windows no focus, and running instances leave
-   * it so for now; a screenshot should show what a device would.
-   */
-  private void focusTopWindow() {
-    ActivityController<? extends Activity> top = stack.peek();
-    if (top == null || controls.hidden()) return;
-    View decor = top.get().getWindow().peekDecorView();
-    if (decor != null && decor.getViewRootImpl() != null && !decor.hasWindowFocus()) top.windowFocusChanged(true);
   }
 
   /**
@@ -1414,7 +1401,7 @@ public class Host {
    * the home or lock screen); below it, while everything above is see-through (translucent or floating), paused and
    * visible; every other one stopped, its windows hidden. A visible activity that has no window (recreated or rebuilt
    * while it was not) gets one, and the windows are put in the stack's order, which is the order they are drawn,
-   * touched and found in; in test runs the top visible window has the focus. Each path used to fix up only its own
+   * touched and found in; the top visible window has the focus. Each path used to fix up only its own
    * part: a rotation left the whole stack resumed, a rebuilt stack's revealed windows were added above the top one.
    */
   static void arrange(List<? extends ActivityController<?>> topFirst, boolean backgrounded) {
@@ -1457,10 +1444,10 @@ public class Host {
     windowsInOrder(order);
   }
 
-  /** The activities' windows (bottom first) in that order, and in test runs the focus on the top visible one. */
+  /** The activities' windows (bottom first) in that order, and the focus on the top visible one. */
   static void windowsInOrder(List<Activity> bottomFirst) {
     ShadowSimWindowManagerImpl.reorder(v -> bottomFirst.indexOf(TestActivities.activityOf(v)));
-    if (TestActivities.testRun()) ShadowSimWindowManagerImpl.focusTop();
+    ShadowSimWindowManagerImpl.focusTop();
   }
 
   /** Stopped (0), paused (1) or resumed (2). */
