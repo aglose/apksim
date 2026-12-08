@@ -13,8 +13,11 @@ import org.robolectric.util.reflector.ForType;
  * Layer effects, AGSL paint shaders and scaled bitmaps stay on CPU Skia (Metal's float math differs from Skia's in the
  * last bits, and Linux has none), and text carets do not blink: a caret is drawn whenever it would be, whatever the
  * time since the last keystroke. Read once at startup; snapshot launches are cold, so a standby never has it.
- * Headless running instances have steady carets too: their windows have focus, and a blinking caret in a screen
- * nobody sees would only keep `settle` from answering.
+ * Headless running instances have steady carets too: their windows have focus, so a focused field's caret would blink,
+ * redrawing twice a second, and a Compose caret's blink is work `settle` waits on (Host skips only a View's
+ * Editor$Blink, issue 479). That includes headless instances someone does look at (an `apksim serve` tab, `apksim os`,
+ * every Linux instance): {@code -Dapksim.caretBlink=true} makes their carets blink as on a device, {@code false} keeps a
+ * windowed instance's steady.
  */
 public final class Snapshot {
   private Snapshot() {}
@@ -30,9 +33,15 @@ public final class Snapshot {
     return animate && !steadyCaret();
   }
 
-  /** Asked when a caret is made, not at startup: a standby builds its shadows before it knows it is headless. */
+  /**
+   * Asked when a caret is made, not at startup: a standby builds its shadows before it knows it is headless (and the
+   * launcher passes {@code -Dapksim.caretBlink} after the hand-off). Test runs blink, as before.
+   */
   static boolean steadyCaret() {
-    return ON || (!TestActivities.testRun() && !SimWindow.displayAvailable());
+    if (ON) return true;
+    if (TestActivities.testRun()) return false;
+    String blink = System.getProperty("apksim.caretBlink");
+    return blink != null ? !Boolean.parseBoolean(blink) : !SimWindow.displayAvailable();
   }
 
   /**
@@ -42,11 +51,16 @@ public final class Snapshot {
   @Implements(className = "android.widget.Editor", isInAndroidSdk = false)
   public static class ShadowSteadyCaret {
     @RealObject private Object real;
+    private EditorReflector editor;  // made once: these run at every draw of a focused field
+
+    private EditorReflector editor() {
+      if (editor == null) editor = reflector(EditorReflector.class, real);
+      return editor;
+    }
 
     @Implementation
     protected boolean shouldRenderCursor() {
-      EditorReflector editor = reflector(EditorReflector.class, real);
-      return steadyCaret() ? editor.isCursorVisible() : editor.shouldRenderCursor();
+      return steadyCaret() ? editor().isCursorVisible() : editor().shouldRenderCursor();
     }
 
     /**
@@ -55,7 +69,7 @@ public final class Snapshot {
      */
     @Implementation
     protected boolean shouldBlink() {
-      return !steadyCaret() && reflector(EditorReflector.class, real).shouldBlink();
+      return !steadyCaret() && editor().shouldBlink();
     }
 
     @ForType(className = "android.widget.Editor")

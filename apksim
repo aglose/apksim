@@ -718,7 +718,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.networkUnmatched=fetch:*) [[ "${e#*=fetch:}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="--network-unmatched fetch: (its file is outside the state folder)"; } ;;
       -Dapksim.networkIgnoreQuery=*|-Dapksim.networkIgnoreHeader=*|-Dapksim.networkUnmatched=*|-Dapksim.networkLoose=*) ;;
       # Class probes and resource hits (crawl.py --record-deps): Probes.reload reads them as the standby takes the launch.
-      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*) ;;
+      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
       -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*|-Dapksim.uiInspect=*) ;;
       *) WARM_OK=""; COLD_OPT="the option ${e%%=*}" ;;
     esac
