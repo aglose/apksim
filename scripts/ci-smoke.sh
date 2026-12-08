@@ -406,6 +406,12 @@ drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | ta
 # carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
 drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
   || { echo "a screen with a focused EditText never settled" >&2; exit 1; }
+# ... and it does blink: the caret repaints every 500 ms. None means the property did not reach the instance (or the
+# window has no focus), and the check above would pass with nothing to ignore.
+blinkframes() { drive stats | grep -oE 'frames=[0-9]+' | cut -d= -f2; }
+f0="$(blinkframes)"; drive 'wait 2000' >/dev/null; f1="$(blinkframes)"
+echo "Caret blink: $((f1 - f0)) frames in 2 s"
+(( f1 - f0 >= 2 )) || { echo "a focused EditText's caret did not blink under -Dapksim.caretBlink=true" >&2; exit 1; }
 drive 'back' >/dev/null  # leave the screen: the checks below expect the one under it
 # An indeterminate ProgressBar turns for as long as it is shown (ShadowUiThreadVectorAnimations): settle must not
 # answer, and must name it. Its render-thread animator stopped after ~250 ms, and settle said settled.

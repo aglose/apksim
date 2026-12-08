@@ -16,8 +16,9 @@ import org.robolectric.util.reflector.ForType;
  * Headless running instances have steady carets too: their windows have focus, so a focused field's caret would blink,
  * redrawing twice a second, and a Compose caret's blink is work `settle` waits on (Host skips only a View's
  * Editor$Blink, issue 479). That includes headless instances someone does look at (an `apksim serve` tab, `apksim os`,
- * every Linux instance): {@code -Dapksim.caretBlink=true} makes their carets blink as on a device, {@code false} keeps a
- * windowed instance's steady.
+ * every Linux instance). {@code -Dapksim.caretBlink=true} (`--jvm`) makes a running instance's carets blink as on a
+ * device, {@code false} keeps a windowed one's steady; serve tabs and `apksim os` apps are launched by apksim itself,
+ * with no way to pass it.
  */
 public final class Snapshot {
   private Snapshot() {}
@@ -40,8 +41,10 @@ public final class Snapshot {
   static boolean steadyCaret() {
     if (ON) return true;
     if (TestActivities.testRun()) return false;
-    String blink = System.getProperty("apksim.caretBlink");
-    return blink != null ? !Boolean.parseBoolean(blink) : !SimWindow.displayAvailable();
+    String blink = System.getProperty("apksim.caretBlink", "").strip();
+    if (blink.equalsIgnoreCase("true")) return false;
+    if (blink.equalsIgnoreCase("false")) return true;
+    return !SimWindow.displayAvailable();  // unset (or not true/false): steady only without a window
   }
 
   /**

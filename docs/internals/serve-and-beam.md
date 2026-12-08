@@ -7,7 +7,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 `./apksim serve [--port 8080] [--bind ADDR] [--token FILE] [--max 4] [--idle 600] [--apps DIR|FILE]... [--max-upload MB] [--allow-share]`:
 an HTTP server whose page (one self-contained file) runs a listed or uploaded APK per tab and streams it; docs/serve.md
 is the spec, the security model and the measurements. Each tab is an ordinary launch (`--headless --fresh --control
-auto`, warm when the standby is ready: on the Mac by default, on Linux with `--warm-standby 1`, issue 561; headless, so a focused field's caret is drawn but does not blink: `Snapshot.steadyCaret`), read from its stderr (`[apksim] control port N`;
+auto`, warm when the standby is ready: on the Mac by default, on Linux with `--warm-standby 1`, issue 561; headless, so a focused field's caret is drawn but does not blink: `Snapshot.steadyCaret`; serve passes no `-Dapksim.caretBlink`), read from its stderr (`[apksim] control port N`;
 the rest goes to `STATE/serve/logs/<session>.log`). Serve opens two control connections: commands, pipelined, and
 `stream ... bars` (the system bars drawn into the frames, as the Mac window draws them: `StreamBars`, issue 738),
 after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
