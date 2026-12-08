@@ -151,6 +151,12 @@ sheet_y="$(sed -E 's/DecorView@0,([0-9]+) .*/\1/' <<<"$sheet")" sheet_h="$(sed -
 echo "Bottom sheet: $sheet"
 [[ -n "$sheet" && $((sheet_y + sheet_h)) -eq 1734 ]] \
   || { echo "a BOTTOM-gravity dialog does not end at the navigation bar (1734)" >&2; exit 1; }
+# Window focus moves in running instances as on the emulator: the sheet's window has it, its activity's not (a
+# window told before its focus message ran used to keep it too).
+drive 'open apksim://bottomsheet?kind=compose' 'wait 2500' >/dev/null
+focus="$(drive windows | grep -oE 'DecorView@[0-9,]+ [0-9x]+( focused)? \.BottomSheetActivity' | grep -c ' focused ')$(drive windows | grep -oE '[0-9x]+( focused)? \.BottomSheetActivity' | tail -1 | grep -c ' focused ')"
+drive back 'wait 500' back 'wait 500' >/dev/null
+[[ "$focus" == 11 ]] || { echo "a Compose sheet over its activity: not only the top window focused ($focus)" >&2; exit 1; }
 for kind in 1 offscreen; do
   drive "open apksim://floating?popup=$kind" 'wait 2500' >/dev/null
   popupat="$(drive windows | grep -oE 'PopupDecorView@-?[0-9]+,[0-9]+ [0-9x]+( focused)? \.FloatingActivity\{resumed\}' | sed -E 's/ [0-9x]+( focused)? .*//')"

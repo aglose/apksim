@@ -17,9 +17,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * "always assign focus" compatibility flag following the app rather than the process's first window ({@link #start}).
  *
  * <p>The mode is the display's: the window session's answer for windows added later (ADD_FLAG_IN_TOUCH_MODE), and
- * every window already up is told at once (a device tells the focused window, and the others as they gain focus:
- * Host gives running instances' windows no focus to hang that on). A device without a touchscreen (TV) starts out of
- * touch mode, at launch and when the `device` command switches to one. {@code -Dapksim.touchMode=false} leaves Robolectric's state alone.
+ * every window already up is told at once (a device tells the focused window, and the others as they gain focus).
+ * A device without a touchscreen (TV) starts out of touch mode, at launch and when the `device` command switches to one. {@code -Dapksim.touchMode=false} leaves Robolectric's state alone.
  */
 final class TouchMode {
   private TouchMode() {}

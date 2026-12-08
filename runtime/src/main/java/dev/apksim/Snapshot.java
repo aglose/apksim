@@ -13,6 +13,8 @@ import org.robolectric.util.reflector.ForType;
  * Layer effects, AGSL paint shaders and scaled bitmaps stay on CPU Skia (Metal's float math differs from Skia's in the
  * last bits, and Linux has none), and text carets do not blink: a caret is drawn whenever it would be, whatever the
  * time since the last keystroke. Read once at startup; snapshot launches are cold, so a standby never has it.
+ * Headless running instances have steady carets too: their windows have focus, and a blinking caret in a screen
+ * nobody sees would only keep `settle` from answering.
  */
 public final class Snapshot {
   private Snapshot() {}
@@ -25,12 +27,17 @@ public final class Snapshot {
    * class keeps its name (debug builds; R8 renames it).
    */
   public static boolean cursorBlink(boolean animate) {
-    return animate && !ON;
+    return animate && !steadyCaret();
+  }
+
+  /** Asked when a caret is made, not at startup: a standby builds its shadows before it knows it is headless. */
+  static boolean steadyCaret() {
+    return ON || (!TestActivities.testRun() && !SimWindow.displayAvailable());
   }
 
   /**
    * A View's caret (android.widget.Editor) rendered whenever it is visible, not only in the blink's "on" half, and
-   * no blink scheduled.
+   * no blink scheduled. Where carets blink (a running instance with a window) the real methods run.
    */
   @Implements(className = "android.widget.Editor", isInAndroidSdk = false)
   public static class ShadowSteadyCaret {
@@ -38,7 +45,8 @@ public final class Snapshot {
 
     @Implementation
     protected boolean shouldRenderCursor() {
-      return reflector(EditorReflector.class, real).isCursorVisible();
+      EditorReflector editor = reflector(EditorReflector.class, real);
+      return steadyCaret() ? editor.isCursorVisible() : editor.shouldRenderCursor();
     }
 
     /**
@@ -47,13 +55,19 @@ public final class Snapshot {
      */
     @Implementation
     protected boolean shouldBlink() {
-      return false;
+      return !steadyCaret() && reflector(EditorReflector.class, real).shouldBlink();
     }
 
     @ForType(className = "android.widget.Editor")
     interface EditorReflector {
       @Direct
       boolean isCursorVisible();
+
+      @Direct
+      boolean shouldRenderCursor();
+
+      @Direct
+      boolean shouldBlink();
     }
   }
 }

@@ -14,11 +14,12 @@ import org.robolectric.shadows.ShadowWindowManagerImpl;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
- * In a test run window focus moves as a device's window manager moves it: a focusable window added on top (a dialog,
- * a focusable popup) takes it from the window that had it, and when the focused window goes, the topmost focusable
- * window left gets it back. Robolectric gives focus only to an activity's window, when the activity becomes visible,
- * so a dialog never had it, and Espresso, which looks in the focused window, found the activity's views under the
- * dialog instead of the dialog's.
+ * Window focus moves as a device's window manager moves it, in test runs and running instances alike: a focusable
+ * window added on top (a dialog, a focusable popup) takes it from the window that had it, and when the focused window
+ * goes, the topmost focusable window left gets it back. Robolectric gives focus only to an activity's window, when the
+ * activity becomes visible, so a dialog never had it, and Espresso, which looks in the focused window, found the
+ * activity's views under the dialog instead of the dialog's. Running instances gave no window the focus at all, so a
+ * tool that skips views of unfocused windows (as one checking for an occluding dialog does) found nothing to act on.
  */
 @Implements(value = WindowManagerImpl.class, isInAndroidSdk = false)
 public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
@@ -26,13 +27,13 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   @Override
   public void addView(View view, ViewGroup.LayoutParams params) {
     super.addView(view, params);
-    if (TestActivities.testRun() && params instanceof WindowManager.LayoutParams lp && focusable(lp)) focus(view);
+    if (params instanceof WindowManager.LayoutParams lp && focusable(lp)) focus(view);
   }
 
   @Implementation
   @Override
   public void removeView(View view) {
-    boolean had = view.hasWindowFocus();
+    boolean had = hasFocus(view);
     super.removeView(view);
     if (had) refocus(view);
   }
@@ -40,7 +41,7 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   @Implementation
   @Override
   protected void removeViewImmediate(View view) {
-    boolean had = view.hasWindowFocus();
+    boolean had = hasFocus(view);
     super.removeViewImmediate(view);
     if (had) refocus(view);
   }
@@ -52,7 +53,7 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   /** Gives {@code view}'s window the focus, taking it from every other window. */
   private static void focus(View view) {
     for (View other : roots()) {
-      if (other != view && other.hasWindowFocus()) changed(other, false);
+      if (other != view && hasFocus(other)) changed(other, false);
     }
     changed(view, true);
   }
@@ -69,8 +70,8 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
       if (v.getVisibility() == View.VISIBLE && v.getLayoutParams() instanceof WindowManager.LayoutParams lp && focusable(lp)) top = v;
     }
     // A hidden window can hold it too: one added (and so focused) before it was hidden.
-    for (View v : roots) if (v != top && v.hasWindowFocus()) changed(v, false);
-    if (top != null && !top.hasWindowFocus()) changed(top, true);
+    for (View v : roots) if (v != top && hasFocus(v)) changed(v, false);
+    if (top != null && !hasFocus(top)) changed(top, true);
   }
 
   /**
@@ -116,16 +117,24 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
 
   /** The focused window {@code gone} went: the topmost focusable window left gets the focus. */
   private static void refocus(View gone) {
-    if (!TestActivities.testRun()) return;
     List<View> roots = roots();
     for (int i = roots.size() - 1; i >= 0; i--) {
       View v = roots.get(i);
       if (v == gone || v.getVisibility() != View.VISIBLE) continue;
       if (v.getLayoutParams() instanceof WindowManager.LayoutParams lp && focusable(lp)) {
-        if (!v.hasWindowFocus()) changed(v, true);
+        if (!hasFocus(v)) changed(v, true);
         return;
       }
     }
+  }
+
+  /**
+   * The focus a window has or is about to have. A change is a message to its ViewRootImpl, so a window told before
+   * the message ran still reads hasWindowFocus false, and a dialog added then left it focused too.
+   */
+  private static boolean hasFocus(View root) {
+    ViewRootImpl vri = rootImplOf(root);
+    return vri != null ? ReflectionHelpers.<Boolean>getField(vri, "mUpcomingWindowFocus") : root.hasWindowFocus();
   }
 
   private static void changed(View root, boolean focused) {

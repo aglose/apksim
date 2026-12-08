@@ -495,7 +495,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (REPEAT_FOREVER) shadows.add(ShadowRepeatingAnimator.class);  // Host's paused Choreographer: INFINITE repeats
       if (ShadowUiThreadVectorAnimations.ON) shadows.add(ShadowUiThreadVectorAnimations.class);  // AVDs (spinners) animate on the UI thread
     }
-    if (Snapshot.ON) shadows.add(Snapshot.ShadowSteadyCaret.class);  // --snapshot: carets that do not blink
+    if (Snapshot.ON || !TestActivities.testRun()) shadows.add(Snapshot.ShadowSteadyCaret.class);  // steady when headless
     return shadows.toArray(new Class<?>[0]);
   }
 
