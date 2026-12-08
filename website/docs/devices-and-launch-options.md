@@ -97,7 +97,7 @@ instance the same, but only once it takes commands: an app that looks for a comp
 
 | Option | Effect |
 |---|---|
-| `--headless` | No window; the app still runs and renders |
+| `--headless` | No window; the app still runs and renders. Its windows have focus as on a device, and a focused field's caret is drawn but does not blink (`--jvm -Dapksim.caretBlink=true` makes it blink) |
 | `--window-x N` | The window's horizontal position on screen |
 | `--window front\|nofocus\|background\|minimized\|hidden` | How the window shows itself; `front` is the default |
 | `--float-on-top` | Keeps the Mac window above other apps' windows (Window > Float on Top) |
