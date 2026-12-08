@@ -228,7 +228,8 @@ count. `points/NN-recorded.jpg` and `points/NN-replayed.jpg` are the two frames 
 ```
 
 What makes a replay drift: anything on screen that is real time (a measured duration, a clock with seconds), a focused
-text field's caret caught in the other phase of its blink (with a window: a headless instance's caret is steady; 44 pixels of a 442x960 frame for a Material text field, over
+text field's caret caught in the other phase of its blink (only with a window or `-Dapksim.caretBlink=true`: a headless
+instance's caret is steady since 0.86.0, so `scripts/replay-check.py`'s headless sign-in replays no longer meet it; 44 pixels of a 442x960 frame for a Material text field, over
 the default threshold; `scripts/replay-check.py` replays its typed sign-in with `--threshold 300`), flings
 (how far a list flies after a flick varies from run to run even live: one `swipe 400 1400 400 400` on the test app's
 home list ended at Item 67, 65 and 58 in three launches, and a replay that sent the same events within 2 ms of the
