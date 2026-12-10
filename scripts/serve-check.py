@@ -602,8 +602,18 @@ def signin_check(s):
         s.pump(seconds, until=lambda: any(t.startswith(prefix) and until(t) for t in s.texts[n:]))
         return next((t for t in s.texts[n:] if t.startswith(prefix)), "")
     s.after(["open apksim://login"], 3.0)
-    check(answer("autofill fill Username=tester&Password=a b", "r ", lambda t: True, 2).startswith("r refused"),
-          "`autofill fill` with a space outside its URL encoding is refused")
+    refused = answer("autofill fill Username=tester&Password=secret b", "r ", lambda t: True, 2)
+    check(refused.startswith("r refused: autofill") and "secret" not in refused and "tester" not in refused,
+          f"`autofill fill` with a space outside its URL encoding is refused, without its values ({refused!r})")
+    # A value with a space and an escape (a non-password field reads back, so `done` says it arrived whole); no submit.
+    spaced = None
+    if answer("autofill fill Username=te+st%25er&Password=x", "r autofill", lambda t: True, 3) == "r autofill: waiting":
+        for _ in range(20):
+            spaced = answer("autofill", "r autofill", lambda t: True, 1)
+            if not spaced.startswith(("r autofill: waiting", "r autofill: filling")):
+                break
+            s.pump(0.5)
+    check(spaced == "r autofill: done: filled Username, Password", f"a value's spaces and escapes arrive whole ({spaced!r})")
     started = answer("autofill fill Username=tester&Password=apksim-test&submit=Sign+in", "r autofill", lambda t: True, 3)
     check(started == "r autofill: waiting", f"`autofill fill` starts looking for the form ({started!r})")
     state = ""
@@ -613,7 +623,7 @@ def signin_check(s):
             break
         s.pump(0.5)
     check(state == "r autofill: done: filled Username, Password; pressed Sign in", f"the form is filled and sent ({state!r})")
-    check(not any("apksim-test" in t for t in s.texts), "the password is in no answer")
+    check(not any(v in t for t in s.texts for v in ("apksim-test", "secret", "te st%er")), "no value is in any answer")
     tapped = answer("tap-text Account", "r tap-text", lambda t: True, 3)
     check(tapped.startswith("r tap-text: tapped"), f"`tap-text` finds the signed-in screen's Account button ({tapped!r})")
     s.after(["back", "back", "back"], 2.0)
