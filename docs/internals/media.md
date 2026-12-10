@@ -148,7 +148,10 @@ for 10 s (nothing else re-arms it: a `restart` alone does not). `crawl.py --auto
 before reading a screen, disarms it, stops the walk (exit 2) when a filled form's password field stays, and refuses
 anything that records the network, as recordings keep request bodies (docs/crawl.md "Signed-in walks"; the test app's
 `apksim://login`, `tester` / `apksim-test`, `LoginActivity`, checked by `crawl-check.py`); without it the crawler passes
-`--no-autofill`. Never read,
+`--no-autofill`. `autofill fill FIELDS` hands it a sign-in instead of the file (`Autofill.given`; FIELDS URL-encoded as a
+form is, `Label=value&...&submit=Button`, so a value keeps its spaces), looked for for 10 s as `autofill on` does, also
+under `--no-autofill`, which keeps only the owner's file out: serve and beam tabs may send it (a dashboard's saved
+accounts), and the instance logs its length, not its text (`serve-check.py` signs `apksim://login` in from a tab). Never read,
 print or edit the owner's file, and never type the owner's password: if it is missing, ask the owner.
 
 ## Camera

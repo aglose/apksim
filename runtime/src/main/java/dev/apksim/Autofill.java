@@ -95,15 +95,47 @@ final class Autofill {
       System.err.println("[apksim] autofill: could not read " + file.getFileName());
       return null;
     }
-    Autofill a = new Autofill();
-    for (String key : p.stringPropertyNames()) {
-      if (key.equals("submit")) a.submit = p.getProperty(key);
-      else a.fields.put(key, p.getProperty(key));
-    }
-    if (a.fields.isEmpty()) return null;
-    System.err.println("[apksim] autofill ready for " + pkg + ": " + String.join(", ", a.fields.keySet())
-        + (a.submit != null ? ", then " + a.submit : ""));
+    Map<String, String> values = new LinkedHashMap<>();
+    for (String key : p.stringPropertyNames()) values.put(key, p.getProperty(key));
+    Autofill a = of(values);
+    if (a != null) System.err.println("[apksim] autofill ready for " + pkg + ": " + a.names());
     return a;
+  }
+
+  /**
+   * `autofill fill FIELDS`: a sign-in its sender hands over (a dashboard's saved account, say), FIELDS URL-encoded as a
+   * form is (`Email%20or%20username=...&Password=...&submit=Sign%20in`), so a value keeps its spaces on a command line.
+   * Looked for as `autofill on` does, for {@link #REARM_NANOS}. Null when FIELDS names no field or is not URL-encoded.
+   */
+  static Autofill given(String fields) {
+    Map<String, String> values = new LinkedHashMap<>();
+    for (String pair : fields.split("&")) {
+      int eq = pair.indexOf('=');
+      if (eq <= 0) return null;
+      try {
+        values.put(java.net.URLDecoder.decode(pair.substring(0, eq), java.nio.charset.StandardCharsets.UTF_8),
+            java.net.URLDecoder.decode(pair.substring(eq + 1), java.nio.charset.StandardCharsets.UTF_8));
+      } catch (IllegalArgumentException e) {
+        return null;
+      }
+    }
+    Autofill a = of(values);
+    if (a != null) a.rearm();
+    return a;
+  }
+
+  private static Autofill of(Map<String, String> values) {
+    Autofill a = new Autofill();
+    values.forEach((key, value) -> {
+      if (key.equals("submit")) a.submit = value;
+      else a.fields.put(key, value);
+    });
+    return a.fields.isEmpty() ? null : a;
+  }
+
+  /** The fields it fills and the button it presses, by name: never a value. */
+  String names() {
+    return String.join(", ", fields.keySet()) + (submit != null ? ", then " + submit : "");
   }
 
   /**

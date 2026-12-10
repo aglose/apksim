@@ -670,6 +670,8 @@ The tab sends commands in the control channel's own words, and serve passes on o
 | Dark mode toggle | `appearance dark\|light` |
 | Device menu | `device phone\|foldable\|tablet\|desktop\|tv\|watch\|watch-small\|watch-large` (or a named device: `pixel-10-pro-fold`, `galaxy-...`; the page's menu has the generic ones) (also `rotary N`, `ambient on\|off`), a `--device-size` name or the app's own default size |
 | Open URL field | `open URL` (a URL without spaces) |
+| A page's saved sign-in (see below) | `autofill fill FIELDS`, `autofill`, `autofill off` |
+| A page's script tapping an element by its text | `tap-text TEXT` (answered `tapped X,Y` or `not found: TEXT`) |
 | Locale, text size | `locale xx-YY`, `fontscale N` |
 | Mute audio, blank video, animation speed | `audio on\|mute`, `video on\|blank` (new codecs only), `animscale 0\|0.5\|1\|1.5\|2\|5\|10\|toggle`; not `audio off` / `video off`, which change the decoder list and are launch-only |
 
@@ -706,6 +708,19 @@ apksim runs one app: a broadcast aimed at another package, or a setting another 
 named in `enabled_accessibility_services`), has nothing to reach, so `result=0` with no receiver means nobody was
 listening, not that sending failed. `scripts/tabshell-check.py URL [--token FILE] [--off]` checks it (CI:
 `ci-smoke.sh`), `scripts/shell-page-check.py URL` the page's card in Chrome.
+
+**Signing in with a page's saved values.** A page that keeps a visitor's test account can sign the app in by the
+fields' labels rather than by where they are on screen: `autofill fill FIELDS`, FIELDS URL-encoded as a form is (what
+`URLSearchParams` writes): `Email%20or%20username=me%40example.com&Password=...&submit=Sign%20in`. Each key is the
+text a person reads for a field (its placeholder or hint, or the label just above it), and `submit` the button's text.
+The instance looks for a screen with every named field for 10 s, waits until they have sat unchanged for 1.5 s, fills
+them, checks they stuck and presses the button, as its own saved sign-ins do (docs/internals/media.md). It answers
+`r autofill: waiting`; `autofill` is then answered with where it is: `filling`, `done: filled A, B; pressed X`,
+`gave up: WHY` or `idle: no form within 10 s`. It works on any device, size, orientation or layout (a banner above the
+form, a different build's spacing), since nothing is placed by pixels. The values are never logged (the instance logs
+the length) or answered, a password stays out of recordings, and `--no-autofill` does not stop it: that switch keeps
+the server owner's saved sign-ins out, and these are the page's own. A screen before the form (a welcome screen's "Sign
+in" link) is passed with `tap-text TEXT`.
 
 **Links the app opens, and browser sign-in** (issue 336). A server's instance has no browser, so a web link the app
 opens outside itself (a Custom Tab, an OAuth SDK's authorize page) is told to its tab: the instance's `hostwatch`
