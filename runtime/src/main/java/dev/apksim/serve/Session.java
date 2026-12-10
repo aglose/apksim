@@ -3185,6 +3185,14 @@ final class Session {
     // (the count is the instance's, which crawl.py and the control channel read too). Answered as `r network: N failed: ...`.
     if (t.equals("network failures")) return t;
     if (t.matches("open [a-zA-Z][a-zA-Z0-9+.-]*:[^\\s\\p{Cntrl}]{1,2000}")) return t;
+    // A sign-in the tab hands over (a saved account), found by the fields' labels (Autofill.given), and where it is.
+    // Only URL-encoded characters: no space, so it stays one argument. The instance logs its length, never its text.
+    if (t.matches("autofill( off| fill [A-Za-z0-9%._~*+=&-]{1,3900})?")) return t;
+    // A tap on the element showing TEXT, as `touch` taps a point: one line of printable text.
+    if (t.startsWith("tap-text ")) {
+      String s = t.substring(9).replaceAll("[\\p{Cntrl}\\s]+", " ").strip();
+      return s.isEmpty() ? null : "tap-text " + s;
+    }
     if (t.startsWith("type ")) {
       // Control commands are one line, split on spaces: runs of white space become one space.
       String s = t.substring(5).replaceAll("[\\p{Cntrl}\\s]+", " ").strip();

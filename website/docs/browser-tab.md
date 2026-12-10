@@ -32,6 +32,10 @@ full guide.
     docs/serve.md).
 - Push a file into the app's storage (`POST /api/sessions/ID/files?path=`).
 - Save a flight recording and download it, when the server runs with `--allow-rec`.
+- Sign the app in with a test account the page keeps: `autofill fill FIELDS` finds each field by the text a person
+    reads for it, not by where it is on screen, fills it and presses the button; `autofill` says when it is done, and
+    `tap-text TEXT` taps a link on the way (docs/serve.md "Signing in with a page's saved values"). The values are never
+    logged.
 
 ## Many people watching one session
 

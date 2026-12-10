@@ -271,6 +271,7 @@ public class Host {
           // Logged so a scripted session can be followed afterwards. Not each move of a drag (a browser sends one per
           // frame) or the redraws a stream asks for, and not what is typed (passwords, pasted tokens): only its length.
           String shown = cmd.args[0].equals("type") ? "type (" + (String.join(" ", cmd.args).length() - 5) + " characters)"
+              : cmd.args[0].equals("autofill") && cmd.args.length > 2 && cmd.args[1].equals("fill") ? "autofill fill (" + cmd.args[2].length() + " characters)"
               : cmd.args[0].equals("type64") ? "type64 (" + (cmd.args.length > 1 ? cmd.args[1].length() : 0) + " Base64 characters)"
               : cmd.args[0].equals("devpush") && cmd.args.length > 1 ? "devpush " + cmd.args[1] + " (" + (cmd.args.length > 2 ? cmd.args[2].length() : 0) + " characters)"
               : cmd.args[0].equals("system") && cmd.args.length > 2 && (cmd.args[1].equals("deliver") || cmd.args[1].equals("result") || cmd.args[1].equals("bind") || cmd.args[1].equals("broadcast"))
@@ -792,7 +793,7 @@ public class Host {
     }
   }
 
-  /** The saved sign-in for this app (`work/autofill`), or null: none saved, or --no-autofill. */
+  /** The sign-in for this app (`work/autofill`, or `autofill fill`'s), or null: none saved, or --no-autofill. */
   private Autofill autofill;
 
   /**
@@ -2805,8 +2806,17 @@ public class Host {
       case "autofill" -> {
         // autofill [on|off]: where the saved sign-in is (Autofill.state); scripts/crawl.py --autofill waits for it before
         // reading a screen, stops it looking once a start's sign-in is settled, and has it look again after its restarts.
+        // `autofill fill FIELDS`: sign in with values the sender hands over instead (Autofill.given), --no-autofill too:
+        // that switch keeps the owner's saved sign-ins out of an instance, and these are not theirs.
         String op = a.length > 1 ? a[1] : "";
-        if (!op.isEmpty() && !op.equals("on") && !op.equals("off")) return "error: autofill [on|off]";
+        if (op.equals("fill")) {
+          Autofill given = a.length == 3 ? Autofill.given(a[2]) : null;
+          if (given == null) return "error: autofill fill FIELDS (URL-encoded: Label=value&...&submit=Button)";
+          autofill = given;
+          System.err.println("[apksim] autofill given: " + given.names());
+          return given.state();
+        }
+        if (!op.isEmpty() && !op.equals("on") && !op.equals("off")) return "error: autofill [on|off|fill FIELDS]";
         if (autofill != null) {
           if (op.equals("off")) return autofill.disarm();
           if (op.equals("on")) autofill.rearm();

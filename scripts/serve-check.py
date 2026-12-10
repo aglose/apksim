@@ -534,6 +534,7 @@ def main():
     # (On Linux the shader runs on the CPU, a few frames a second: the app's rate, not the stream's.)
     check(len(shader) >= 3, f"frames on the Shader tab ({len(shader)})")
     s.after(["touch down 130 1690", "touch up 130 1690"], 1.0)
+    signin_check(s)
     s.ws.send("stats")
     s.pump(3, until=lambda: s.stats.get("rssMb", -1) > 0)
     lat = [f[0] - f[1] for f in s.frames[synced:]]
@@ -590,6 +591,32 @@ def main():
         check_h264(url, token, app, a)
         check_h264_pacing(url, token, app, a)
     return finish()
+
+
+def signin_check(s):
+    """A tab signs the test app's apksim://login in with values it hands over (`autofill fill`, found by the fields'
+    labels, not by where they are), then finds the signed-in screen by its text (`tap-text`)."""
+    def answer(cmd, prefix, until, seconds):
+        n = len(s.texts)
+        s.ws.send(cmd)
+        s.pump(seconds, until=lambda: any(t.startswith(prefix) and until(t) for t in s.texts[n:]))
+        return next((t for t in s.texts[n:] if t.startswith(prefix)), "")
+    s.after(["open apksim://login"], 3.0)
+    check(answer("autofill fill Username=tester&Password=a b", "r ", lambda t: True, 2).startswith("r refused"),
+          "`autofill fill` with a space outside its URL encoding is refused")
+    started = answer("autofill fill Username=tester&Password=apksim-test&submit=Sign+in", "r autofill", lambda t: True, 3)
+    check(started == "r autofill: waiting", f"`autofill fill` starts looking for the form ({started!r})")
+    state = ""
+    for _ in range(20):
+        state = answer("autofill", "r autofill", lambda t: True, 1)
+        if not state.startswith(("r autofill: waiting", "r autofill: filling")):
+            break
+        s.pump(0.5)
+    check(state == "r autofill: done: filled Username, Password; pressed Sign in", f"the form is filled and sent ({state!r})")
+    check(not any("apksim-test" in t for t in s.texts), "the password is in no answer")
+    tapped = answer("tap-text Account", "r tap-text", lambda t: True, 3)
+    check(tapped.startswith("r tap-text: tapped"), f"`tap-text` finds the signed-in screen's Account button ({tapped!r})")
+    s.after(["back", "back", "back"], 2.0)
 
 
 def custom_device_check(url, token, app, a):
