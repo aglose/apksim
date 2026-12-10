@@ -2645,6 +2645,11 @@ final class Session {
       String name = text.strip().substring(7);
       if (deviceAllowed(serve, app, name)) cmd = "device " + name;
     }
+    if (cmd == null && text.strip().startsWith("autofill")) {
+      // Not echoed as other refusals are: its first 40 characters would be the sign-in's values.
+      ws.sendText("r refused: autofill (autofill [off|fill FIELDS], FIELDS URL-encoded: Label=value&...&submit=Button)");
+      return;
+    }
     if (cmd == null) {
       ws.sendText("r refused: " + (text.length() > 40 ? text.substring(0, 40) + "..." : text));
       return;
