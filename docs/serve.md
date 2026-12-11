@@ -711,12 +711,14 @@ listening, not that sending failed. `scripts/tabshell-check.py URL [--token FILE
 
 **Signing in with a page's saved values.** A page that keeps a visitor's test account can sign the app in by the
 fields' labels rather than by where they are on screen: `autofill fill FIELDS`, FIELDS URL-encoded as a form is (what
-`URLSearchParams` writes): `Email%20or%20username=me%40example.com&Password=...&submit=Sign%20in`. Each key is the
-text a person reads for a field (its placeholder or hint, or the label just above it), and `submit` the button's text.
+`URLSearchParams` writes): `Email+or+username=me%40example.com&Password=...&submit=Sign+in`. `encodeURIComponent` is not
+enough: it leaves `!'()` as they are, and serve refuses them. Each key is the text a person reads for a field (its
+placeholder or hint, or the label just above it), and `submit` the button's text (a blank one presses nothing).
 The instance looks for a screen with every named field for 10 s, waits until they have sat unchanged for 1.5 s, fills
 them, checks they stuck and presses the button, as its own saved sign-ins do (docs/internals/media.md). It answers
-`r autofill: waiting`; `autofill` is then answered with where it is: `filling`, `done: filled A, B; pressed X`,
-`gave up: WHY` or `idle: no form within 10 s`. It works on any device, size, orientation or layout (a banner above the
+`r autofill: waiting`; `autofill` is then answered with where it is: `waiting` (no form with every field yet),
+`filling`, `done: filled A, B; pressed X`, `gave up: WHY`, `idle: no form within 10 s`, or `disarmed` after `autofill
+off`; before any `autofill fill`, a server's instance answers `off (--no-autofill)`. It works on any device, size, orientation or layout (a banner above the
 form, a different build's spacing), since nothing is placed by pixels. The values are never logged (the instance logs
 the length) or answered, a password stays out of recordings, and `--no-autofill` does not stop it: that switch keeps
 the server owner's saved sign-ins out, and these are the page's own. A screen before the form (a welcome screen's "Sign
