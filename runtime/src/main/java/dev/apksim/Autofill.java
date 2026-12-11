@@ -30,7 +30,8 @@ import java.util.Properties;
  * when every named field is on screen, and logs which fields it filled, never their values. The `autofill` command
  * reports where it is ({@link #state}), so a script (scripts/crawl.py --autofill) can wait for the sign-in before it
  * reads the screen; `autofill off` ({@link #disarm}) stops it looking, and `autofill on` ({@link #rearm}) has it look
- * once more, for {@link #REARM_NANOS}, say after a `restart`. Neither happens unless asked.
+ * once more, for {@link #REARM_NANOS}, say after a `restart`. Neither happens unless asked. `autofill fill FIELDS`
+ * ({@link #given}) hands it a sign-in instead of the file, under --no-autofill too (a serve or beam tab's saved account).
  */
 final class Autofill {
   private final Map<String, String> fields = new LinkedHashMap<>();
@@ -104,8 +105,9 @@ final class Autofill {
 
   /**
    * `autofill fill FIELDS`: a sign-in its sender hands over (a dashboard's saved account, say), FIELDS URL-encoded as a
-   * form is (`Email%20or%20username=...&Password=...&submit=Sign%20in`), so a value keeps its spaces on a command line.
-   * Looked for as `autofill on` does, for {@link #REARM_NANOS}. Null when FIELDS names no field or is not URL-encoded.
+   * form is (`Email+or+username=...&Password=...&submit=Sign+in`, what URLSearchParams writes), so a value keeps its spaces on a command line.
+   * Looked for as `autofill on` does, for {@link #REARM_NANOS}. Null when FIELDS names no field, names one by blank
+   * text, or is not URL-encoded.
    */
   static Autofill given(String fields) {
     Map<String, String> values = new LinkedHashMap<>();
@@ -124,12 +126,17 @@ final class Autofill {
     return a;
   }
 
+  /**
+   * Null when no field is named, or one is named by blank text: {@link #says} would take any unlabelled node for it. A
+   * blank `submit` (a page that writes every key it keeps) presses nothing, rather than the first unlabelled button.
+   */
   private static Autofill of(Map<String, String> values) {
     Autofill a = new Autofill();
-    values.forEach((key, value) -> {
-      if (key.equals("submit")) a.submit = value;
-      else a.fields.put(key, value);
-    });
+    for (Map.Entry<String, String> e : values.entrySet()) {
+      if (e.getKey().equals("submit")) a.submit = e.getValue().isBlank() ? null : e.getValue();
+      else if (e.getKey().isBlank()) return null;
+      else a.fields.put(e.getKey(), e.getValue());
+    }
     return a.fields.isEmpty() ? null : a;
   }
 
@@ -204,7 +211,7 @@ final class Autofill {
         System.err.println("[apksim] autofill: the form went away before it could be checked");
         return;
       }
-      if (!now.info.isPassword() && !now.text().equals(fields.get(e.getKey()))) stuck = false;
+      if (!now.info.isPassword() && !reads(now, fields.get(e.getKey()))) stuck = false;
     }
     if (stuck) {
       done = true;
@@ -219,6 +226,16 @@ final class Autofill {
     } else {
       fill();
     }
+  }
+
+  /**
+   * Does the field read `want`? An empty View field reads back its hint (TextView's accessibility text), so an empty
+   * value (a page's blank optional field) sticks when the field shows its hint.
+   */
+  private static boolean reads(Nodes.Node n, String want) {
+    String got = n.text();
+    if (got.equals(want)) return true;
+    return want.isEmpty() && (n.info.isShowingHintText() || got.equals(n.hint()));
   }
 
   private static String norm(String s) {
