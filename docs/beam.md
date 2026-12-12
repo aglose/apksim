@@ -201,7 +201,7 @@ keeping a session to use later is the visitor's choice.
     no; a site set to never is 403). The builds get the `keep-days` hold.
   - From the tab, by the site it came from: reopening it, or starting a newer build of the same app on a copy of its
     data (issue 181: "Saved data from the tab").
-- **Settings**: `apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS] [inspect-network on|optional|off] [allow-adb on|off] [forward-allow URL_PREFIX|none] [forward-disallow URL_PREFIX] [allow-loopback PORTS|off] [devices on|off] [devices-inspect on|off] [env NAME=VALUE|NAME=|none] [unset-env NAME]`, kept in
+- **Settings**: `apksim beam config [max N] [keep-days N] [save-sessions on|off] [keep-saved-days N|never] [rec input|all|off|CHANNELS] [inspect-network on|optional|off] [allow-adb on|off] [switch-version before|after|off] [forward-allow URL_PREFIX|none] [forward-disallow URL_PREFIX] [allow-loopback PORTS|off] [devices on|off] [devices-inspect on|off] [env NAME=VALUE|NAME=|none] [unset-env NAME]`, kept in
   `STATE/beam/config.json` and read at the agent's start (launchd starts it with no options, so command-line flags
   are not the place; `rec` is the flight recorder channels a session starts with, `input` by default, so a bug can be saved with `rec save` and replayed (docs/flight-recorder.md); a session's `i` message tells the page `"rec": true` and `"recChannels"` (what the instance records, the owner's choice or the app's own `--rec`), `"rec": false` when it records nothing. `inspect-network` is off by default: with `on` every session runs the network inspector unless its start declines it (`"inspect": false`, issue 389: no network engine then, for an app the inspector gets in the way of; `/beam/hello` says `"inspectOptOut": true` on an agent that honours it, and `i` says what the session got), with `optional` only a start that asks (`/beam/start`'s `"inspect": true`, issue 371; 409 when the setting is `off`, 400 when not a boolean; `/beam/hello` says `"inspect": "off|optional|on"`) and `i` says `"inspect": true`, so the page shows the app's HTTP(S) traffic as it does on a serve with `--inspect-network` (`n` messages, `inspect` commands). Only a site the owner trusted can start a session, so only it can read either. `allow-loopback PORTS|off` (issue 428, "The beam sandbox": named loopback ports the app may reach); `allow-adb on` (off by default, issue 397; a CLI setting only, not a flag of `apksim beam`) lets every trusted site's start ask for an adb device on loopback with the whole adb shell in its session: "adb commands in a session" below); the same as flags on `apksim beam` for a run in the foreground.
 - **Environment variables (issue 743)**: `apksim beam config env NAME=VALUE` gives every beamed app a variable,
@@ -920,7 +920,14 @@ months apart in either direction.
   the Mac each time. `/beam/hello` says `"switchVersion": true` where a page may ask: an agent launchd starts
   (`apksim beam install`), from a Homebrew or install.sh install. Where it is `false` or missing (an older release, an
   agent started by hand, a copy bundled in another app), show `apksim use X.Y.Z` to copy instead.
-  - `POST /beam/version` with exactly `{"version": "X.Y.Z"}`, after the visitor asked for it on the page. No `latest`,
+  - **Before or after sessions.** `"when": "before"` (the default) switches now, for the next session: a session that
+    runs or is starting makes it `busy`. `"when": "after"` may be asked for during one: the owner confirms and the
+    release is fetched meanwhile, the sessions running go on undisturbed, and the switch happens when the last one has
+    ended and its data is kept (at once if none runs). A session started before that makes it wait for that one too.
+    Without `when`, the owner's setting decides: `apksim beam config switch-version before|after|off`, read at each
+    use, which `/beam/hello` says as `switchWhen`. `off` lets no page ask, and calls off a switch that is waiting.
+    `apksim beam stop` drops a waiting one too (its release stays downloaded).
+  - `POST /beam/version` with `{"version": "X.Y.Z"}` and perhaps `when`, nothing else, after the visitor asked for it on the page. No `latest`,
     no `v`, no address: the agent decides where releases come from. The answer waits for the owner (hello's `asking`
     meanwhile) and is JSON, `{"result", "from", "to", "error"}`, `error` being a sentence for the visitor:
 
@@ -931,27 +938,31 @@ months apart in either direction.
     | `declined` | 403 | The owner refused or closed the dialog; the site is not asked again for 10 minutes |
     | `no-answer` | 403 | Nobody answered within 2 minutes; the page may ask again |
     | `untrusted` | 403 | Not a site the owner trusts |
-    | `busy` | 409 | A session runs or is starting, or another switch is under way: retry when it has ended |
-    | `unsupported` | 409 | A release before the oldest `apksim use` takes |
+    | `busy` | 409 | A session runs or is starting (ask with `"when": "after"` instead), or another switch is under way |
+    | `unsupported` | 409 | No such release, or one before the oldest `apksim use` takes: no dialog |
     | `unavailable` | 409 | `switchVersion` is false here |
     | `failed` | 409 | The install's `use.sh` could not run (the agent's log says why) |
-    | `invalid` | 400 | Not an exact version, or more than a version |
+    | `invalid` | 400 | Not an exact version, another `when`, or more than these two |
 
   - `GET /beam/version` (trusted sites only) says `{"version", "switchVersion", "state", "to", "error"}`. `state` is
-    `idle`, `asking`, `fetching`, `restarting`, or how the last switch ended: `unsupported` (no such release),
-    `download-failed`, `verify-failed` (the checksum, or an archive that is not that release), `busy` (a session
-    started during the download; the release is kept, so a retry is quick) or `failed`. After each of these the Mac
+    `idle`, `asking`, `fetching`, `waiting` (for sessions to end), `restarting`, or how the last switch ended:
+    `cancelled` (the setting turned `off` while it waited), `unsupported` (the release went away), `download-failed`, `verify-failed` (the checksum, or an archive that is not that release), `busy` (with
+    `before`, a session started during the download; the release is kept, so a retry is quick) or `failed`. After each of these the Mac
     still runs the version it ran. A request that fails while `restarting` is the agent ending: ask again.
   - **Done when `/beam/hello`'s `apksim` is the version asked for**, from the agent launchd starts next. Cached builds
     and saved sessions are in `~/.apksim`, which releases share, and stay.
+  - **serve.html** has it as a button, for a trusted site whose server runs another release (`/api/beam`'s `apksim`):
+    "Use apksim X.Y.Z on this Mac", or "... after this session" while its session runs there. Start pressed during the
+    switch waits for the new version rather than running on the server.
   - The dialog names the site, both versions, whether it is a downgrade, that every later session on this Mac uses the
     release whatever the site, and the way back. "Don't Switch" is the default. Trusting a site, a page load or hello
     never switches anything.
   - No session is ended for a switch, unlike `apksim use` in a terminal, which ends them.
   - **The way back**: `apksim use default` in a terminal, or another switch from a page if the release now running
     offers it. One from before this feature does not, so after a downgrade to it only the terminal goes back.
+  - `APKSIM_BEAM_CONSENT`, for checks only and set only by whoever starts the agent, answers this dialog as the others.
   - `VersionSwitch.java`, `Beam.allowedToSwitch`, `scripts/use.sh --check|--fetch|--pin`;
-    `scripts/beam-version-check.py [APK]` checks it on a Mac with stand-ins for launchd, the dialog and GitHub.
+    `scripts/beam-version-check.py [APK] [--page]` checks it on a Mac with stand-ins for launchd, the dialog and GitHub.
 - **The network inspector**: `apksim inspect [optional|on|off]` is `beam config inspect-network` (`optional` by
   default) followed by `beam stop --force`, which ends running sessions.
 - **Protocols so far**: 1, the first release's; 2 (issue 173), a start may answer `need: "data"` (see "Phase 5 as

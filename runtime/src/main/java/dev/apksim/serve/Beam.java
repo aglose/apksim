@@ -401,7 +401,7 @@ final class Beam {
    * (issue 768): asked on the Mac for every switch. One prompt at a time, shared with the others, `asking` meanwhile.
    * A refusal holds for 10 minutes for that origin; a dialog nobody answered may be asked again.
    */
-  Reply allowedToSwitch(String origin, String from, String to, boolean older) {
+  Reply allowedToSwitch(String origin, String from, String to, boolean older, boolean inUse) {
     synchronized (prompting) {
       Long until = deniedSwitchUntil.get(origin);
       if (until != null && until > System.currentTimeMillis()) return Reply.NO;
@@ -418,7 +418,7 @@ final class Beam {
           }
           default -> {
             notifyOwner(origin, "asks to switch this Mac's apksim to " + to + ": see apksim's dialog");
-            yield yesOrNo(switchText(origin, from, to, older), "Don't Switch", "Switch");
+            yield yesOrNo(switchText(origin, from, to, older, inUse), "Don't Switch", "Switch");
           }
         };
       } finally {
@@ -430,9 +430,10 @@ final class Beam {
     }
   }
 
-  private static String switchText(String origin, String from, String to, boolean older) {
+  private static String switchText(String origin, String from, String to, boolean older, boolean inUse) {
     return origin + " asks to switch apksim on this Mac from " + from + " to " + to + (older ? ", an older release (a downgrade)" : ", a newer release") + ".\n\n"
         + (older ? "An older release lacks the fixes made since. " : "")
+        + (inUse ? "Sessions running now go on as they are; the switch happens once they have ended. " : "")
         + "It is downloaded from apksim's own releases and then used for every later session on this Mac, from any site and from the terminal. "
         + "To undo it, run: apksim use default";
   }

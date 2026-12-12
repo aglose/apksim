@@ -5,7 +5,7 @@
 # ~/.apksim-versions is not under ~/.apksim: apps' sandboxes may write that, and what is here runs unsandboxed.
 # Usage (from the launcher): use.sh INSTALL_DIR LAUNCHER [X.Y.Z|latest|default]
 # The beam agent (VersionSwitch.java: a web page's request its owner confirmed) runs the same steps one at a time, and
-# ends itself: --check X.Y.Z (may it be used), --fetch X.Y.Z (download and verify, change nothing), --pin X.Y.Z (use a
+# ends itself: --check X.Y.Z (may it be used, does it exist), --fetch X.Y.Z (download and verify, change nothing), --pin X.Y.Z (use a
 # fetched one, end the standbys). Exit codes it tells the page apart by: 3 not a release that can be used, 4 the
 # download failed, 5 what was downloaded did not verify, 1 anything else.
 set -euo pipefail
@@ -52,14 +52,20 @@ fi
 WANT="${WANT#v}"
 [[ "$WANT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 3 "'$WANT' is not a version (apksim use X.Y.Z|latest|default)"
 [[ "$WANT" == "$INSTALLED" ]] || ! too_old "$WANT" || fail 3 "releases before $MIN cannot be used: their sandbox lets an app rewrite apksim"
-[[ "$STEP" == check ]] && exit 0
+DIR="$VERSIONS/$WANT"
+NAME="apksim-$WANT-macos-arm64"
+BASE="${APKSIM_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/v$WANT}"
+if [[ "$STEP" == check ]]; then
+  # One that does not exist is refused before its owner is asked; any other trouble is the download's to report.
+  if [[ "$WANT" != "$INSTALLED" && ! -x "$DIR/apksim" ]]; then
+    get "$BASE/$NAME.tar.gz" /dev/null -sI --max-time 15 2>/dev/null || [[ $? != 3 ]] || fail 3 "there is no release $WANT"
+  fi
+  exit 0
+fi
 
 # Download first, so a failure changes nothing.
-DIR="$VERSIONS/$WANT"
 [[ "$STEP" != pin || "$WANT" == "$INSTALLED" || -x "$DIR/apksim" ]] || fail "$WANT is not downloaded"
 if [[ "$WANT" != "$INSTALLED" && ! -x "$DIR/apksim" ]]; then
-  NAME="apksim-$WANT-macos-arm64"
-  BASE="${APKSIM_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/v$WANT}"
   mkdir -p "$VERSIONS"
   TMP="$(mktemp -d "$VERSIONS/.download.XXXXXX")"
   trap 'rm -rf "$TMP"' EXIT

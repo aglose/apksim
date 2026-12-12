@@ -47,7 +47,9 @@ check "and none of them changed the pin" "$(run use)" "apksim 8.0.0 (pinned"
 # The agent's steps (VersionSwitch.java): each does its part only, with a code per reason.
 U="$INST/scripts/use.sh"
 step() { "$U" "$INST" "$A" "$@" 2>&1 || echo "status $?"; }
-check "--check takes a release" "$(step --check 8.1.0; echo done)" "done"
+check "--check takes a release" "$(step --check 9.1.0; echo "done $?")" "done 0"
+check "--check without a server leaves it to the download" "$(APKSIM_DOWNLOAD_URL=http://127.0.0.1:9 step --check 7.7.7; echo "done $?")" "done 0"
+check "--check refuses one that does not exist" "$(step --check 7.7.7)" "there is no release 7.7.7"
 check "--check refuses an old one" "$(step --check 0.70.9)" "status 3"
 check "--check refuses latest" "$(step --check latest.x)" "status 3"
 check "--fetch of a missing release" "$(step --fetch 7.7.7)" "status 3"

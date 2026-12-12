@@ -109,6 +109,7 @@ body.viewer #screen { cursor: default; }
   <select id="runOn" aria-label="Where the app runs" hidden title="Run the app on this server, or on this Mac with its own apksim (docs/beam.md)">
     <option value="server">On the server</option><option value="mac">On this Mac</option>
   </select>
+  <button id="macVersion" hidden title="Switch this Mac's apksim to the version this site runs. apksim asks you on this Mac first; apksim use default goes back"></button>
   <label id="moveDataBox" hidden title="Moving this session to this Mac takes the app's data with it (what it saved: files, databases, settings, /sdcard; not the screen it is on): the app quits on the server first, so its last frame stays still for a moment"><input id="moveData" type="checkbox" checked> With its data</label>
   <label id="soundBox" title="Hear the app's sound in this tab (docs/serve.md, Sound). Browsers start sound only after a click or tap on the page; this box is that gesture"><input id="sound" type="checkbox"> Sound</label>
   <label id="keepBox" hidden title="When this session ends, keep the app and its data on this Mac (its sign-ins too) instead of erasing them; apksim beam saved lists what is kept, apksim beam run ID opens it"><input id="keep" type="checkbox"> Keep on this Mac</label>
@@ -343,6 +344,7 @@ function refresh() {
   $("start").disabled = !$("app").value || running;
   $("stop").disabled = !running;
   for (const id of ["back", "home", "rotl", "rotr", "go", "copy", "keep"]) $(id).disabled = !running;
+  versionButton();
 }
 $("app").onchange = () => { state.app = $("app").value; refresh(); offerAppDevice(); };
 $("uploadBtn").onclick = () => $("file").click();
@@ -461,6 +463,8 @@ function openSocket(url, onMac, fallback) {
 function wire(sock, onMac) {
   sock.onMac = onMac;
   if (onMac) loadMacSkins();  // a session on this Mac: the agent trusts this site now, so its skins can be listed
+  // and it may be asked for another version (a site just allowed was not offered that at first)
+  if (onMac && !beam.switching) fetch(beam.url + "/beam/hello").then(r => r.json()).then(offerVersion).catch(() => {});
   sock.onmessage = e => { if (sock === ws) typeof e.data === "string" ? onText(e.data) : onFrame(e.data, sock); };
   sock.onclose = () => {
     if (sock.rejoining) { socketClosed(sock); return; }  // a refused rejoin: the page starts a session instead
@@ -1532,7 +1536,7 @@ $("copy").onclick = async () => {
 // a visitor without apksim sees no prompt.
 // The protocols this page speaks (docs/beam.md, "Versions"): the server says them (it is this page's build); the
 // agent says its own; the page uses the newest both speak (beam.protocol) and names it in /beam/start and /ws.
-const beam = { port: 0, url: "", ok: false, min: 1, max: 1, protocol: 0 };
+const beam = { port: 0, url: "", ok: false, min: 1, max: 1, protocol: 0, site: "", mac: "", switching: null };
 function pref(v) { try { if (v === undefined) return localStorage.getItem("apksim.runOn"); localStorage.setItem("apksim.runOn", v); } catch (e) { return null; } }
 async function beamSetup() {
   if (embed && params.get("beam") === "0") return;
@@ -1545,6 +1549,7 @@ async function beamSetup() {
     cfg = await r.json();
   } catch (e) { return; }
   if (typeof cfg.protocol !== "number") return;
+  beam.site = typeof cfg.apksim === "string" ? cfg.apksim : "";
   beam.max = cfg.protocol; beam.min = typeof cfg.minProtocol === "number" ? cfg.minProtocol : cfg.protocol;
   try { perm = (await navigator.permissions.query({ name: "loopback-network" })).state; } catch (e) { return; }
   if (perm === "denied") return;
@@ -1563,6 +1568,7 @@ async function beamHello(asked) {
     const r = await fetch(beam.url + "/beam/hello");
     const h = await r.json();
     if (asked) overlay(null);
+    offerVersion(h);
     const amin = typeof h.minProtocol === "number" ? h.minProtocol : h.protocol, amax = h.protocol;
     const common = Math.min(beam.max, amax);
     if (!(common >= Math.max(beam.min, amin))) {
@@ -1584,6 +1590,73 @@ async function beamHello(asked) {
     return null;
   }
 }
+// ---- This Mac's apksim on another version than this site's (issue 768): a button asks the agent to switch to the
+// site's, which its owner confirms in a dialog there. With a session on this Mac the switch waits for its end.
+function offerVersion(h) {
+  beam.mac = h.apksim;
+  const release = /^[0-9]+\.[0-9]+\.[0-9]+$/;
+  beam.offer = h.switchVersion === true && h.trusted === true && release.test(beam.site) && h.apksim !== beam.site;
+  beam.when = h.switchWhen === "after" ? "after" : "before";
+  versionButton();
+}
+function versionButton() {
+  const b = $("macVersion"), onMac = !!(ws && ws.onMac && ws.readyState <= 1 && !ended);
+  b.hidden = !beam.offer && !beam.switching;
+  b.disabled = !!beam.switching;
+  if (!beam.switching) b.textContent = "Use apksim " + beam.site + (onMac ? " after this session" : " on this Mac");
+}
+$("macVersion").onclick = () => {
+  if (beam.switching) return;
+  const onMac = !!(ws && ws.onMac && ws.readyState <= 1 && !ended);
+  beam.switching = switchVersion(beam.site, onMac ? "after" : beam.when).catch(e => log("this Mac's apksim: " + e.message))
+    .finally(() => { beam.switching = null; beam.phase = ""; versionButton(); });
+  versionButton();
+};
+async function switchVersion(to, when) {
+  const b = $("macVersion"), say = t => { b.textContent = t; };
+  const pause = ms => new Promise(done => setTimeout(done, ms));
+  beam.phase = "asking";
+  say("Confirm on this Mac…");
+  log("apksim is asking on this Mac whether to switch from " + beam.mac + " to " + to + " (its dialog may be behind other windows)");
+  const a = await (await fetch(beam.url + "/beam/version", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version: to, when }) })).json();
+  if (a.result !== "accepted" && a.result !== "same") {
+    if (a.result === "busy") beam.when = "after";  // another tab's session: the next click waits for it
+    throw new Error(a.error || a.result);
+  }
+  // The agent ends and launchd starts the new release at the next request: one that fails meanwhile is asked again.
+  for (let failed = 0; ;) {
+    try {
+      const h = await (await fetch(beam.url + "/beam/hello")).json();
+      failed = 0;
+      if (h.apksim === to) break;
+      const st = await (await fetch(beam.url + "/beam/version")).json();
+      beam.phase = st.state;
+      if (st.state === "fetching") say("Getting apksim " + to + "…");
+      else if (st.state === "waiting") say("apksim " + to + " after the sessions on this Mac");
+      else if (st.state === "restarting") say("Switching to apksim " + to + "…");
+      else if (st.state !== "asking") throw Object.assign(new Error(st.error || "the switch to " + to + " did not happen"), { over: true });
+    } catch (e) {
+      beam.phase = e.over ? "" : "restarting";
+      if (e.over || ++failed > 60) throw e;
+    }
+    await pause(beam.phase === "waiting" ? 1000 : 500);
+  }
+  log("this Mac now runs apksim " + to + " (apksim use default goes back)");
+  const o = $("runOn").querySelector('option[value="mac"]');  // a version with no protocol in common had disabled it
+  o.disabled = false; o.textContent = "On this Mac"; o.title = "";
+  await beamHello(false);
+}
+// A start on this Mac during a switch runs on the new version. Not held for one waiting for other sessions to end: that
+// may be long, so it runs on the version there is (and the switch then waits for it too).
+async function versionSettled(gen, say) {
+  let waited = 0;
+  while (beam.switching && gen === startGen && beam.phase !== "asking") {
+    if (beam.phase === "waiting" && (waited += 200) > 3000) return;
+    say("Switching this Mac to apksim " + beam.site + "…");
+    await new Promise(done => setTimeout(done, 200));
+  }
+}
 // "On this Mac" in the menu, disabled with the reason (a version mismatch): the session stays on the server.
 function macUnavailable(label, title) {
   const o = $("runOn").querySelector('option[value="mac"]');
@@ -1598,6 +1671,8 @@ async function okJson(p) {
 async function startOnMac(q, gen) {
   macStart = gen; refresh();
   try {
+    await versionSettled(gen, overlay);
+    if (gen !== startGen) return;
     overlay("Starting on this Mac…");
     const g = await macGrant(q, gen, overlay);
     if (!g || gen !== startGen) return;

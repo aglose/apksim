@@ -531,7 +531,7 @@ public final class Serve {
       Catalog.loopbackAllowance = () -> store.loopbackNow(port);
       BeamStore.Config c = store.config;
       store.config = new BeamStore.Config(keepDays != null ? keepDays : c.keepDays(),
-          saveSessions != null ? saveSessions : c.saveSessions(), keepSavedDays != null ? keepSavedDays : c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices(), c.devicesInspect());
+          saveSessions != null ? saveSessions : c.saveSessions(), keepSavedDays != null ? keepSavedDays : c.keepSavedDays(), c.rec(), c.inspectNetwork(), c.allowAdb(), c.forwardAllow(), c.allowLoopback(), c.max(), c.devices(), c.devicesInspect(), c.switchVersion());
       if (!maxGiven) max = store.config.maxSessions();
       if (!store.lockAgent(port)) {
         int other = store.agentPort();
@@ -777,6 +777,9 @@ public final class Serve {
   void warmStandby() {
     if (!standbys()) return;
     if (releaseReplaced()) return;  // no launcher to start it from; the agent exits once idle
+    synchronized (sessions) {
+      if (switching) return;  // it would be one of the release being left
+    }
     try {
       // The standby is the JVM sessions' instances become: it gets the no-core policy too (APKSIM_NO_CORE reaches its flags).
       // The agent's instances run in the beam sandbox (b, the launcher's APKSIM_BEAM_SANDBOX), so their standbys too.
@@ -1145,7 +1148,7 @@ public final class Serve {
     }
     if (allowBeam && r.method().equals("GET") && r.path().equals("/api/beam")) {
       int[] pr = Beam.protocols();  // the page's own (it is this build's)
-      Http.json(out, 200, "{\"port\":" + beamPort + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + "}");
+      Http.json(out, 200, "{\"port\":" + beamPort + ",\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + "}");
       return;
     }
     if (allowBeam && r.method().equals("GET") && r.path().matches("/api/apps/[A-Za-z0-9]{1,40}/(beam|apk)")) {
@@ -2037,7 +2040,10 @@ public final class Serve {
     }
     Session session;
     synchronized (sessions) {
-      if (sessions.size() >= max) {
+      // Also when the agent is about to end for another release (issue 768): this start's grant was taken before that.
+      if (sessions.size() >= max || switching) {
+        String full = switching ? "apksim on this Mac is switching to another version: try again in a moment"
+            : "all " + max + " sessions are in use: try again in a minute";
         if (reopenLock != null) reopenLock.close();
         if (seed != null) {
           reopened.remove(seed);
@@ -2045,8 +2051,8 @@ public final class Serve {
         }
         SlotPack.dropSeed(state, seed, null, System.err::println);
         releaseSeed(seed);
-        ws.sendText("e " + Crash.endJson("busy", "all " + max + " sessions are in use: try again in a minute", null));
-        ws.sendText("x all " + max + " sessions are in use: try again in a minute");
+        ws.sendText("e " + Crash.endJson("busy", full, null));
+        ws.sendText("x " + full);
         ws.close("busy");
         return;
       }
@@ -2580,7 +2586,7 @@ public final class Serve {
       if (o != null && agent.trusted(o)) warmStandbyOnHello();  // only a site the owner trusts may cause a JVM to boot
       int[] pr = Beam.protocols();
       Http.json(out, 200, "{\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + ",\"trusted\":"
-          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"switchVersion\":" + versionSwitch.offered() + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
+          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"switchVersion\":" + versionSwitch.offered() + ",\"switchWhen\":" + Http.q(store.readConfig().switchVersion()) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
       return;
     }
     // `apksim beam status` (docs/beam.md, phase 6): to a local tool only, never a page (a browser always sends Origin).
@@ -2705,7 +2711,7 @@ public final class Serve {
     }
     String route = r.method() + " " + r.path();
     boolean starts = route.equals("POST /beam/start") || route.equals("POST /beam/upload") || route.equals("POST /beam/upload-data");
-    // (Not /ws: it needs a grant, and a switch waits until none is left: Beam.starting.)
+    // (Not /ws: it needs a grant, which a switch waits for (Beam.starting), and it looks at `switching` as it registers.)
     if (starts && !startBegins(out)) return;
     try {
       beamAction(route, r, s, in, out, o);
@@ -3396,7 +3402,7 @@ public final class Serve {
   private static final String UNTRUSTED_SWITCH =
       "{\"result\":\"untrusted\",\"error\":\"only a site this Mac's owner has trusted may ask (GET /beam/hello says \\\"trusted\\\")\"}";
 
-  /** `POST /beam/version {"version": "X.Y.Z"}` (issue 768, {@link VersionSwitch}). */
+  /** `POST /beam/version {"version": "X.Y.Z", "when": "before"|"after"}` (issue 768, {@link VersionSwitch}). */
   private void beamVersion(Http.Request r, String o, OutputStream out) throws IOException {
     if (!agent.trusted(o)) {
       Http.json(out, 403, UNTRUSTED_SWITCH);
@@ -3404,15 +3410,19 @@ public final class Serve {
     }
     long length = r.chunked() ? -1 : r.contentLength();
     byte[] raw = r.content().readNBytes((int) Math.min(1025, length < 0 ? Long.MAX_VALUE : length));
-    String to = null;
+    String to = null, when = null;
     try {
-      // The version and nothing else: a page cannot say where a release comes from.
-      if (raw.length <= 1024 && Json.parse(new String(raw, StandardCharsets.UTF_8)) instanceof Map<?, ?> m && m.size() == 1
-          && m.get("version") instanceof String v) to = v;
+      // The version and when, nothing else: a page cannot say where a release comes from.
+      if (raw.length <= 1024 && Json.parse(new String(raw, StandardCharsets.UTF_8)) instanceof Map<?, ?> m
+          && java.util.Set.of("version", "when").containsAll(m.keySet()) && m.get("version") instanceof String v
+          && (!m.containsKey("when") || "before".equals(m.get("when")) || "after".equals(m.get("when")))) {
+        to = v;
+        when = (String) m.get("when");
+      }
     } catch (IOException | RuntimeException e) {
       // refused as invalid below
     }
-    VersionSwitch.Answer a = versionSwitch.request(o, to);
+    VersionSwitch.Answer a = versionSwitch.request(o, to, when);
     Http.json(out, a.http(), a.json());
   }
 
@@ -3445,9 +3455,15 @@ public final class Serve {
         }
       }
 
+      @Override public String when() {
+        return store.readConfig().switchVersion();
+      }
+
       @Override public void exit() {
         try {
-          Thread.sleep(300);  // answers on their way
+          // Answers on their way, and what a session that just ended still tells its tab (its data is kept already).
+          Thread.sleep(300);
+          for (int i = 0; i < 50 && busy.get() > 0; i++) Thread.sleep(100);
         } catch (InterruptedException e) {
           // ends anyway
         }

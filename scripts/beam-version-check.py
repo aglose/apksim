@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A page switching this Mac's apksim (docs/beam.md "Switching the version from a page", issue 768), end to end:
 
-    scripts/beam-version-check.py [APK]      (with an APK, also: a running session refuses it; builds and saves survive)
+    scripts/beam-version-check.py [APK] [--page]
+        (with an APK, also: switches before and after running sessions; builds and saves survive. --page: the built-in
+        page's button too, in Chrome)
 
 A HOME of its own (removed after) holds an install.sh-style install of this checkout called 5.0.0; releases 4.0.0 and
 6.0.0 of it come from a local server in place of GitHub. The agent runs as launchd runs it (beam-launchd-check.py's
@@ -56,6 +58,10 @@ class Mirror(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def do_HEAD(self):
+        self.send_response(500 if "8.8.8" in self.path else 200 if self.path.lstrip("/") in Mirror.files else 404)
+        self.end_headers()
+
     def do_GET(self):
         name = self.path.lstrip("/")
         if name == "SHA256SUMS":
@@ -97,8 +103,82 @@ def asked():
     return [x for x in open(ASKED).read().split("\0") if "display dialog" in x]
 
 
+def page(apk, env, port, running, cli):
+    """The built-in page's button, in Chrome: the site on 6.0.0 during a session, then on 4.0.0 between sessions."""
+    sp = importlib.util.spec_from_file_location("bp", os.path.join(HERE, "beam-parity.py"))
+    bp = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(bp)
+    prof, procs = os.path.join(T, "chrome"), []
+    real = dict(os.environ)
+    try:
+        cp = bc.free_port()
+        procs.append(subprocess.Popen([bp.CHROME, "--headless=new", f"--remote-debugging-port={cp}", f"--user-data-dir={prof}", "--no-first-run",
+                                       "--no-default-browser-check", "--window-size=1100,1000", "about:blank"],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=real))
+        time.sleep(3)
+        cdp = bp.Cdp(cp)
+        for version in ("6.0.0", "4.0.0"):
+            wp = bc.free_port()
+            url = f"http://127.0.0.1:{wp}"
+            cli("beam", "trust", "allow", url)
+            procs.append(subprocess.Popen([os.path.join(T, "mirror", f"apksim-{version}-macos-arm64", "apksim"), "serve", "--port", str(wp),
+                                           "--allow-beam", "--beam-port", str(port), "--apps", apk],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(env, APKSIM_HOME=os.path.join(T, "serve-" + version))))
+            check(until(lambda: _up(wp), 60), f"page: a site on {version}")
+            app = json.loads(bc.req(wp, "GET", "/api/apps")[2])[0]["id"]
+            cdp.call("Browser.grantPermissions", {"permissions": ["loopbackNetwork"], "origin": url})
+            t = cdp.call("Target.createTarget", {"url": f"{url}/?app={app}"})
+            s = cdp.call("Target.attachToTarget", {"targetId": t["targetId"], "flatten": True})["sessionId"]
+
+            def ev(x):
+                return cdp.ev(s, x)
+
+            def live():
+                return ev("!!(ws && ws.onMac && !ended && frameW)")
+
+            def label():
+                return ev('document.getElementById("macVersion").hidden ? null : document.getElementById("macVersion").textContent')
+
+            check(until(live, 60), "page: the app runs on this Mac")
+            if version == "6.0.0":
+                check(until(lambda: label() == "Use apksim 6.0.0 after this session", 10), f"page: the button offers the switch after the session ({label()})")
+                ev('document.getElementById("macVersion").click(); 1')
+                check(until(lambda: label() == "apksim 6.0.0 after the sessions on this Mac", 60) and live(), f"page: it waits, the session goes on ({label()})")
+                ev('document.getElementById("stop").click(); 1')
+            else:
+                ev('document.getElementById("stop").click(); 1')
+                check(until(lambda: label() == "Use apksim 4.0.0 on this Mac", 10), f"page: with no session it offers the switch now ({label()})")
+                time.sleep(8)  # the stopped session's instance ends
+                ev('document.getElementById("macVersion").click(); 1')
+                until(lambda: ev("beam.phase") not in ("asking", ""), 20)
+            time.sleep(0.3)
+            ev('document.getElementById("start").click(); 1')  # at once: it waits for the new version, never the server
+            ok = until(live, 90) and running() == version
+            said = ev('document.getElementById("log").textContent')[-300:]
+            check(ok, f"page: Start runs on this Mac, on {version} ({running()}, {said!r})")
+            check(until(lambda: label() is None, 10), "page: and the button is gone")
+            ev('document.getElementById("stop").click(); 1')
+            time.sleep(3)
+    finally:
+        for p in procs:
+            p.terminate()
+        for p in procs:
+            try:
+                p.wait(20)
+            except subprocess.TimeoutExpired:
+                p.kill()
+
+
+def _up(p):
+    try:
+        return bc.req(p, "GET", "/api/health")[0] == 200
+    except OSError:
+        return False
+
+
 def main():
-    apk = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else None
+    args = [a for a in sys.argv[1:] if a != "--page"]
+    apk = os.path.abspath(args[0]) if args else None
     os.makedirs(BIN)
     tree(INSTALL, "5.0.0")
     with open(os.path.join(BIN, "osascript"), "w") as f:
@@ -136,8 +216,9 @@ esac
     def status():
         return json.loads(bc.req(port, "GET", "/beam/version", SITE)[2])
 
-    def ask(version, origin=SITE, body=None):
-        st, _, b = bc.req(port, "POST", "/beam/version", origin, body if body is not None else {"version": version})
+    def ask(version, origin=SITE, body=None, when=None):
+        st, _, b = bc.req(port, "POST", "/beam/version", origin,
+                          body if body is not None else {"version": version, **({"when": when} if when else {})})
         return st, json.loads(b)
 
     def running():
@@ -180,7 +261,8 @@ esac
             st, a = ask(bad)
             check(st == 400 and a.get("result") == "invalid", f"{bad!r} is refused ({st} {a.get('result')})")
         st, a = ask(None, body={"version": "6.0.0", "url": "https://evil.example"})
-        check(st == 400, "so is a request that says more than a version")
+        check(st == 400, "so is a request that says more than a version and when")
+        check(ask("6.0.0", when="now")[0] == 400, "or another when")
         st, a = ask("0.70.9")
         check(st == 409 and a.get("result") == "unsupported", f"a release too old to be used ({st} {a})")
         st, a = ask("5.0.0")
@@ -208,7 +290,9 @@ esac
         answer("yes")
         ended("verify-failed", "7.1.0", "an archive of another release")
         ended("download-failed", "8.8.8", "a server error")
-        ended("unsupported", "9.9.9", "a release that does not exist")
+        n = len(asked())
+        st, a = ask("9.9.9")
+        check(st == 409 and a.get("result") == "unsupported" and len(asked()) == n, f"a release that does not exist is refused with no dialog ({st} {a})")
         d = asked()[0]
         check(all(x in d for x in (SITE, "from 5.0.0 to 6.0.0", "newer release", "every later session", "any site", "apksim use default"))
               and 'default button "Don\'t Switch"' in d, f"the dialog names the site, both versions, the reach and the way back ({d!r})")
@@ -245,6 +329,44 @@ esac
             check(until(lambda: len(json.loads(bc.req(port, "GET", "/beam/saved", SITE)[2])) == 1, 30), "and is saved when it ends")
             saves = json.loads(bc.req(port, "GET", "/beam/saved", SITE)[2])
             until(lambda: "\"sessions\":[]" in bc.req(port, "GET", "/beam/status", None)[2].decode(), 30)
+
+            # After the session: confirmed and fetched during it, which goes on; the switch happens at its end.
+            g, _ = bc.begin(port, SITE, start, data)
+            sess = bc.open_session(port, g, SITE)
+            st, a = ask("6.0.0", when="after")
+            check(st == 202 and until(lambda: status()["state"] == "waiting", 60), f"after: accepted during a session, and waits for it ({st} {a} {status()})")
+            check("Sessions running now go on as they are" in asked()[-1], "after: the dialog says so")
+            n = len(sess.frames)
+            ws_alive = until(lambda: len(sess.frames) > n or "\"detached\":false" in bc.req(port, "GET", "/beam/status", None)[2].decode(), 10)
+            check(ws_alive and running() == "5.0.0" and pin() is None, "after: the session goes on, on the version it started on")
+            check(ask("4.0.0", when="after")[1].get("result") == "busy", "after: another switch meanwhile is busy")
+            bc.close_session(sess)
+            check(until(lambda: running() == "6.0.0", 60), f"after: the session's end switches to 6.0.0 ({running()})")
+            now = json.loads(bc.req(port, "GET", "/beam/saved", SITE)[2])
+            check(len(now) == 2 and all(x["build"] for x in now), f"after: what that session saved is kept ({len(now)})")
+            # The owner's setting: the default when a page does not say, and off.
+            r = cli("beam", "config", "switch-version", "after")
+            check(r.returncode == 0 and "switch-version after" in r.stdout and hello().get("switchWhen") == "after", f"config switch-version after, with no restart ({r.stdout.strip()[-40:]})")
+            g, _ = bc.begin(port, SITE, start, data)
+            sess = bc.open_session(port, g, SITE)
+            check(ask("5.0.0", when="before")[1].get("result") == "busy", "a page that says before is still refused during a session")
+            st, a = ask("5.0.0")
+            check(st == 202 and until(lambda: status()["state"] == "waiting", 60), f"one that does not say waits for it ({st} {a})")
+            cli("beam", "config", "switch-version", "off")
+            check(until(lambda: status()["state"] == "cancelled", 10), f"off calls a waiting switch off ({status()})")
+            st, a = ask("5.0.0")
+            check(hello().get("switchVersion") is False and st == 409 and a.get("result") == "unavailable", f"and no page may ask ({st} {a})")
+            check(cli("beam", "config", "switch-version", "maybe").returncode == 2, "config refuses another value")
+            cli("beam", "config", "switch-version", "before")
+            bc.close_session(sess)
+            until(lambda: "\"sessions\":[]" in bc.req(port, "GET", "/beam/status", None)[2].decode(), 30)
+            check(running() == "6.0.0", "the session's end then switches nothing")
+            switched("5.0.0", "before: between sessions")
+            saves = json.loads(bc.req(port, "GET", "/beam/saved", SITE)[2])
+            if "--page" in sys.argv:
+                page(apk, env, port, running, cli)
+                cli("use", "5.0.0")
+                until(lambda: running() == "5.0.0", 60)
 
         # Up, down, and back to the install.
         switched("6.0.0", "upgrade")

@@ -184,11 +184,11 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 | `apksim beam to-device ID` | Transfer a saved session's build, data, and settings to a connected Android device over `adb` |
 | `apksim beam forget ID` / `--all` | Erase saved session data (add `--builds` to clear unused cached APKs) |
 | `apksim beam trust list` / `revoke` | Inspect or revoke sites allowed to launch apps on your Mac |
-| `apksim beam config [KEY VALUE...]` | Configure `max`, `keep-days`, `save-sessions`, `inspect-network`, `forward-allow`, `allow-loopback`, `allow-adb`, `devices`, `devices-inspect`, `rec`, and `env NAME=VALUE` (an environment variable every beamed app gets, such as Flipper's `BUDDY_SONAR_DISABLED=true`; `unset-env NAME` removes it) |
+| `apksim beam config [KEY VALUE...]` | Configure `max`, `keep-days`, `save-sessions`, `inspect-network`, `forward-allow`, `allow-loopback`, `allow-adb`, `devices`, `devices-inspect`, `switch-version`, `rec`, and `env NAME=VALUE` (an environment variable every beamed app gets, such as Flipper's `BUDDY_SONAR_DISABLED=true`; `unset-env NAME` removes it) |
 | `apksim beam device-proxy` | List the devices whose proxy setting a session's inspector holds, and put back those whose session has gone |
 | `apksim beam sweep` | Clean up expired cached builds and unused caches immediately |
 | `apksim use [X.Y.Z\|latest\|default]` | Switch to another release, older or newer, without reinstalling (`default` goes back) |
-| (from a web app) | A site you trust can ask for the same switch: a dialog on your Mac shows the site and both versions, and nothing changes unless you choose **Switch**. `apksim use default` goes back |
+| (from a web app) | A site you trust can ask for the same switch: a dialog on your Mac shows the site and both versions, and nothing changes unless you choose **Switch**. It happens before the next session, or after the ones running have ended (`apksim beam config switch-version before\|after\|off`). `apksim use default` goes back |
 | `apksim inspect [optional\|on\|off]` | Set the network inspector and stop the agent and its sessions (launchd starts it again; one started by hand, start again) |
 
 See [apksim serve](serve.md) for hosting builds and [Pull Request Previews](pr-preview.md) for automated PR links.
