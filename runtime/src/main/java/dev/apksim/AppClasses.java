@@ -766,7 +766,8 @@ final class AppClasses {
     for (int t = 0; t < threads; t++) {
       Thread worker = new Thread(() -> {
         DexFile[] views = new DexFile[dexes.size()];
-        for (int i; (i = next.getAndIncrement()) < todo.size(); ) {
+        // Historical hints include later screens. Finish in-flight work, then yield to demand.
+        for (int i; !firstFrame && (i = next.getAndIncrement()) < todo.size(); ) {
           String name = todo.get(i);
           if (asked.contains(name)) continue;
           int[] at = find(name);
@@ -1048,7 +1049,8 @@ final class AppClasses {
     int threads = Integer.getInteger("apksim.loadAheadThreads", Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)));
     for (int t = 0; t < threads; t++) {
       Thread worker = new Thread(() -> {
-        for (int i; (i = next.getAndIncrement()) < names.size(); ) {
+        // Historical hints include later screens. Finish in-flight work, then yield to demand.
+        for (int i; !firstFrame && (i = next.getAndIncrement()) < names.size(); ) {
           String name = names.get(i);
           if (find(name) == null) continue;
           try {
