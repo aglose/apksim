@@ -724,7 +724,10 @@ public final class ZipRangeFetch {
         }
       }
       // Existing workers start the network requests; the caller copies before joining them.
-      if (!local.isEmpty() && !copyLocalMatches(local, base, outCh, progress, opts.onProgress())) return false;
+      if (!local.isEmpty() && !copyLocalMatches(local, base, outCh, progress, opts.onProgress())) {
+        failure.compareAndSet(null, new IOException("local entry copy failed")); // Workers stop at their next chunk.
+        return false;
+      }
       runChunkLoop(client, finalUri, finalHeaders, etag, chunks, nextIdx, expectedTotal, opts, outCh,
           progress, fetchedCounter, rangesCounter, failure);
       for (Future<?> f : futures) {
