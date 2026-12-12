@@ -188,6 +188,7 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 | `apksim beam device-proxy` | List the devices whose proxy setting a session's inspector holds, and put back those whose session has gone |
 | `apksim beam sweep` | Clean up expired cached builds and unused caches immediately |
 | `apksim use [X.Y.Z\|latest\|default]` | Switch to another release, older or newer, without reinstalling (`default` goes back) |
+| (from a web app) | A site you trust can ask for the same switch: a dialog on your Mac shows the site and both versions, and nothing changes unless you choose **Switch**. `apksim use default` goes back |
 | `apksim inspect [optional\|on\|off]` | Set the network inspector and stop the agent and its sessions (launchd starts it again; one started by hand, start again) |
 
 See [apksim serve](serve.md) for hosting builds and [Pull Request Previews](pr-preview.md) for automated PR links.

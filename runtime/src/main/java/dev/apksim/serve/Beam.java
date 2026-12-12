@@ -388,8 +388,59 @@ final class Beam {
     };
     String text = "Let " + origin + " " + what + "?\n\nIt is a server on this Mac, outside apksim's sandbox. "
         + "Choose Allow only for a server you run and trust. You can undo it with apksim beam config.";
-    String script = "tell current application to activate\ndisplay dialog " + appleScriptString(text) + " with title \"apksim\" buttons {\"Don't Allow\", \"Allow\"} "
-        + "default button \"Don't Allow\" cancel button \"Don't Allow\" with icon caution giving up after 120";
+    return yesOrNo(text, "Don't Allow", "Allow");
+  }
+
+  /** origin -> when it may ask for another version again after a refusal (issue 768). */
+  private final java.util.Map<String, Long> deniedSwitchUntil = new java.util.concurrent.ConcurrentHashMap<>();
+
+  enum Reply { YES, NO, NONE }
+
+  /**
+   * Whether the Mac's owner lets this origin (already trusted: that is never enough) switch apksim to another release
+   * (issue 768): asked on the Mac for every switch. One prompt at a time, shared with the others, `asking` meanwhile.
+   * A refusal holds for 10 minutes for that origin; a dialog nobody answered may be asked again.
+   */
+  Reply allowedToSwitch(String origin, String from, String to, boolean older) {
+    synchronized (prompting) {
+      Long until = deniedSwitchUntil.get(origin);
+      if (until != null && until > System.currentTimeMillis()) return Reply.NO;
+      if (!trusted(origin)) return Reply.NO;  // revoked while this request waited for another prompt
+      Boolean answer;  // null: nobody answered
+      askingFor = origin;
+      try {
+        answer = switch (consentMode) {
+          case "allow" -> true;
+          case "deny" -> false;
+          case "allow-after-2s" -> {
+            sleep(2000);
+            yield true;
+          }
+          default -> {
+            notifyOwner(origin, "asks to switch this Mac's apksim to " + to + ": see apksim's dialog");
+            yield yesOrNo(switchText(origin, from, to, older), "Don't Switch", "Switch");
+          }
+        };
+      } finally {
+        askingFor = null;
+      }
+      if (Boolean.FALSE.equals(answer)) deniedSwitchUntil.put(origin, System.currentTimeMillis() + DENIED_MS);
+      System.err.printf("[beam] %s asked to switch apksim from %s to %s: %s%n", origin, from, to, answer == null ? "no answer" : answer ? "Switch" : "refused");
+      return answer == null ? Reply.NONE : answer ? Reply.YES : Reply.NO;
+    }
+  }
+
+  private static String switchText(String origin, String from, String to, boolean older) {
+    return origin + " asks to switch apksim on this Mac from " + from + " to " + to + (older ? ", an older release (a downgrade)" : ", a newer release") + ".\n\n"
+        + (older ? "An older release lacks the fixes made since. " : "")
+        + "It is downloaded from apksim's own releases and then used for every later session on this Mac, from any site and from the terminal. "
+        + "To undo it, run: apksim use default";
+  }
+
+  /** A native dialog with two buttons, "no" the default: true for `yes`, false for `no` or a closed dialog, null when nobody answered. */
+  private static Boolean yesOrNo(String text, String no, String yes) {
+    String script = "tell current application to activate\ndisplay dialog " + appleScriptString(text) + " with title \"apksim\" buttons {" + appleScriptString(no) + ", "
+        + appleScriptString(yes) + "} default button " + appleScriptString(no) + " cancel button " + appleScriptString(no) + " with icon caution giving up after 120";
     try {
       Process p = new ProcessBuilder("osascript", "-e", script).redirectErrorStream(true).start();
       var output = new java.util.concurrent.CompletableFuture<String>();
@@ -412,7 +463,7 @@ final class Beam {
         out = "";
       }
       if (out.contains("gave up:true")) return null;
-      return out.contains("button returned:Allow");
+      return out.contains("button returned:" + yes);
     } catch (IOException | InterruptedException e) {
       System.err.println("[beam] no prompt: " + e);
       return false;
@@ -423,34 +474,7 @@ final class Beam {
     notifyOwner(origin, "asks to delete saved sessions on this Mac: see apksim's dialog");
     String text = origin + " wants to delete " + (count == 1 ? "1 saved session" : count + " saved sessions") + " it kept on this Mac, with the data "
         + (count == 1 ? "it holds" : "they hold") + ". This cannot be undone.";
-    String script = "tell current application to activate\ndisplay dialog " + appleScriptString(text) + " with title \"apksim\" buttons {\"Don't Delete\", \"Delete\"} "
-        + "default button \"Don't Delete\" cancel button \"Don't Delete\" with icon caution giving up after 120";
-    try {
-      Process p = new ProcessBuilder("osascript", "-e", script).redirectErrorStream(true).start();
-      var output = new java.util.concurrent.CompletableFuture<String>();
-      Thread.ofVirtual().name("apksim-beam-prompt").start(() -> {
-        try {
-          output.complete(new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
-        } catch (IOException e) {
-          output.complete("");
-        }
-      });
-      if (!p.waitFor(PROMPT_MS, TimeUnit.MILLISECONDS)) {
-        p.descendants().forEach(ProcessHandle::destroyForcibly);
-        p.destroyForcibly();
-        return false;
-      }
-      String out;
-      try {
-        out = output.get(5, TimeUnit.SECONDS);
-      } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
-        out = "";
-      }
-      return out.contains("button returned:Delete") && !out.contains("gave up:true");
-    } catch (IOException | InterruptedException e) {
-      System.err.println("[beam] no prompt: " + e);
-      return false;
-    }
+    return Boolean.TRUE.equals(yesOrNo(text, "Don't Delete", "Delete"));
   }
 
   private static String appleScriptString(String s) {
@@ -633,6 +657,13 @@ final class Beam {
     long now = System.currentTimeMillis();
     justUsed.values().removeIf(t -> t < now - 30_000);
     return justUsed.containsKey(sha256) || grants.values().stream().anyMatch(g -> g.expires >= now && sha256.equals(g.sha256));
+  }
+
+  /** Whether a session is about to start: a grant a page still holds, or one just used. */
+  boolean starting() {
+    long now = System.currentTimeMillis();
+    justUsed.values().removeIf(t -> t < now - 30_000);
+    return !justUsed.isEmpty() || grants.values().stream().anyMatch(g -> g.expires >= now);
   }
 
   /** The session a grant was used for is registered now: it holds its build itself. */

@@ -524,6 +524,7 @@ public final class Serve {
       if (!maxGiven) max = BeamStore.DEFAULT_MAX;  // the config's `max` replaces it once the store is read (issue 569)
       if (!bitrateGiven) bitrateKbps = BEAM_KBPS;
       agent = new Beam(state);
+      versionSwitch = newVersionSwitch();
       Catalog.hostAllowance = () -> new HostAllow(agent.hosts());
       store = new BeamStore(state);
       Catalog.checkLoopback = true;
@@ -676,7 +677,7 @@ public final class Serve {
       // this one. With no session running it ends, and launchd starts the new release at that request (issue 309).
       startedVersion = Beam.version(root);
       timer.scheduleWithFixedDelay(() -> {
-        if (sessions.isEmpty() && busy.get() == 0 && releaseReplaced()) {
+        if (sessions.isEmpty() && busy.get() == 0 && !versionSwitch.working() && releaseReplaced()) {
           System.err.printf("[beam] release %s replaced by %s: exiting (launchd starts the new one for the next page)%n",
               startedVersion, Beam.version(root));
           System.exit(0);
@@ -691,7 +692,7 @@ public final class Serve {
       timer.scheduleWithFixedDelay(() -> {
         // Issue 707: not while a device still has a proxy setting to get back (its marker under a day old): launchd
         // starts the agent again only for a page, and the device may be plugged in again long before one asks.
-        boolean idle = sessions.isEmpty() && busy.get() == 0 && System.currentTimeMillis() - lastActivity > agentIdleSeconds * 1000L
+        boolean idle = sessions.isEmpty() && busy.get() == 0 && !versionSwitch.working() && System.currentTimeMillis() - lastActivity > agentIdleSeconds * 1000L
             && !DeviceProxyGuard.waiting(deviceProxyDir(), 24 * 3_600_000L);
         if (!idle) {
           if (exitingSince[0] != 0) store.agentState(Integer.toString(port));
@@ -2579,7 +2580,7 @@ public final class Serve {
       if (o != null && agent.trusted(o)) warmStandbyOnHello();  // only a site the owner trusts may cause a JVM to boot
       int[] pr = Beam.protocols();
       Http.json(out, 200, "{\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + ",\"trusted\":"
-          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
+          + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"switchVersion\":" + versionSwitch.offered() + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson() + "}");
       return;
     }
     // `apksim beam status` (docs/beam.md, phase 6): to a local tool only, never a page (a browser always sends Origin).
@@ -2702,9 +2703,28 @@ public final class Serve {
       Http.json(out, 200, b.append("]}").toString());
       return;
     }
-    switch (r.method() + " " + r.path()) {
+    String route = r.method() + " " + r.path();
+    boolean starts = route.equals("POST /beam/start") || route.equals("POST /beam/upload") || route.equals("POST /beam/upload-data");
+    // (Not /ws: it needs a grant, and a switch waits until none is left: Beam.starting.)
+    if (starts && !startBegins(out)) return;
+    try {
+      beamAction(route, r, s, in, out, o);
+    } finally {
+      if (starts) startEnds();
+    }
+  }
+
+  /** The agent's routes that only a page's origin may use and that need no key of their own. */
+  private void beamAction(String route, Http.Request r, Socket s, InputStream in, OutputStream out, String o) throws IOException {
+    switch (route) {
       case "POST /beam/start" -> beamStart(r, o, out);
       case "POST /beam/allow" -> beamAllow(r, o, out);
+      // Issue 768: another release, for a site the owner trusts, if the owner confirms this very switch.
+      case "POST /beam/version" -> beamVersion(r, o, out);
+      case "GET /beam/version" -> {
+        if (agent.trusted(o)) Http.json(out, 200, versionSwitch.statusJson());
+        else Http.json(out, 403, UNTRUSTED_SWITCH);
+      }
       case "GET /beam/saved" -> {
         // Issue 181: what this site may start on (its own saved sessions only), so a page can offer "start signed in".
         StringBuilder b = new StringBuilder("[");
@@ -3371,6 +3391,87 @@ public final class Serve {
       }
     }
     Http.json(out, 200, "{\"allowed\":true,\"already\":false}");
+  }
+
+  private static final String UNTRUSTED_SWITCH =
+      "{\"result\":\"untrusted\",\"error\":\"only a site this Mac's owner has trusted may ask (GET /beam/hello says \\\"trusted\\\")\"}";
+
+  /** `POST /beam/version {"version": "X.Y.Z"}` (issue 768, {@link VersionSwitch}). */
+  private void beamVersion(Http.Request r, String o, OutputStream out) throws IOException {
+    if (!agent.trusted(o)) {
+      Http.json(out, 403, UNTRUSTED_SWITCH);
+      return;
+    }
+    long length = r.chunked() ? -1 : r.contentLength();
+    byte[] raw = r.content().readNBytes((int) Math.min(1025, length < 0 ? Long.MAX_VALUE : length));
+    String to = null;
+    try {
+      // The version and nothing else: a page cannot say where a release comes from.
+      if (raw.length <= 1024 && Json.parse(new String(raw, StandardCharsets.UTF_8)) instanceof Map<?, ?> m && m.size() == 1
+          && m.get("version") instanceof String v) to = v;
+    } catch (IOException | RuntimeException e) {
+      // refused as invalid below
+    }
+    VersionSwitch.Answer a = versionSwitch.request(o, to);
+    Http.json(out, a.http(), a.json());
+  }
+
+  /** The agent's version switch; null for serve. Set before the first request is accepted. */
+  private VersionSwitch versionSwitch;
+  /** True once a switch is being pinned: no session starts on an agent about to end. Guarded by `sessions`. */
+  private boolean switching;
+  /** Starts and uploads being answered now (their grant or session is yet to come). Guarded by `sessions`. */
+  private int starting;
+
+  private VersionSwitch newVersionSwitch() {
+    return new VersionSwitch(agent, new VersionSwitch.Host() {
+      @Override public boolean inUse() {
+        synchronized (sessions) {
+          return !sessions.isEmpty() || starting > 0 || agent.starting();
+        }
+      }
+
+      @Override public boolean close() {
+        synchronized (sessions) {
+          if (inUse()) return false;
+          switching = true;
+          return true;
+        }
+      }
+
+      @Override public void reopen() {
+        synchronized (sessions) {
+          switching = false;
+        }
+      }
+
+      @Override public void exit() {
+        try {
+          Thread.sleep(300);  // answers on their way
+        } catch (InterruptedException e) {
+          // ends anyway
+        }
+        System.exit(0);
+      }
+    }, Beam.version(root), launchd);
+  }
+
+  /** Counts a start or upload in, or answers it with 503 when the agent is about to end for another release. */
+  private boolean startBegins(OutputStream out) throws IOException {
+    synchronized (sessions) {
+      if (!switching) {
+        starting++;
+        return true;
+      }
+    }
+    Http.text(out, 503, "apksim on this Mac is switching to another version: start again in a moment");
+    return false;
+  }
+
+  private void startEnds() {
+    synchronized (sessions) {
+      starting--;
+    }
   }
 
   /** `/beam/hello`'s `hosts` (issue 441): the targets a start's `--network-host` may name (`apksim beam config allow-host`), `[]` for none and for a site the owner has not trusted. */

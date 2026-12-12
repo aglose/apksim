@@ -916,6 +916,42 @@ months apart in either direction.
   Homebrew install of apksim. A release from 0.71.0 on still lacks whatever was fixed after it. An agent started by hand (no `beam install`) is ended too: start `apksim beam` again. A `brew upgrade` or reinstall keeps the pin (`apksim use default` drops it); downloaded releases stay
   until you delete their folders. Versions share `~/.apksim`, so the startup cache is rebuilt after a switch, and an
   older release may drop settings it does not know when it writes the beam config. `scripts/use.sh`.
+- **Switching the version from a page** (issue 768): `apksim use X.Y.Z` asked for by a trusted site and confirmed on
+  the Mac each time. `/beam/hello` says `"switchVersion": true` where a page may ask: an agent launchd starts
+  (`apksim beam install`), from a Homebrew or install.sh install. Where it is `false` or missing (an older release, an
+  agent started by hand, a copy bundled in another app), show `apksim use X.Y.Z` to copy instead.
+  - `POST /beam/version` with exactly `{"version": "X.Y.Z"}`, after the visitor asked for it on the page. No `latest`,
+    no `v`, no address: the agent decides where releases come from. The answer waits for the owner (hello's `asking`
+    meanwhile) and is JSON, `{"result", "from", "to", "error"}`, `error` being a sentence for the visitor:
+
+    | `result` | Status | Meaning |
+    |---|---|---|
+    | `accepted` | 202 | The owner said yes: the release is being fetched, poll `GET /beam/version` |
+    | `same` | 200 | That release is the one running: no dialog, nothing to do |
+    | `declined` | 403 | The owner refused or closed the dialog; the site is not asked again for 10 minutes |
+    | `no-answer` | 403 | Nobody answered within 2 minutes; the page may ask again |
+    | `untrusted` | 403 | Not a site the owner trusts |
+    | `busy` | 409 | A session runs or is starting, or another switch is under way: retry when it has ended |
+    | `unsupported` | 409 | A release before the oldest `apksim use` takes |
+    | `unavailable` | 409 | `switchVersion` is false here |
+    | `failed` | 409 | The install's `use.sh` could not run (the agent's log says why) |
+    | `invalid` | 400 | Not an exact version, or more than a version |
+
+  - `GET /beam/version` (trusted sites only) says `{"version", "switchVersion", "state", "to", "error"}`. `state` is
+    `idle`, `asking`, `fetching`, `restarting`, or how the last switch ended: `unsupported` (no such release),
+    `download-failed`, `verify-failed` (the checksum, or an archive that is not that release), `busy` (a session
+    started during the download; the release is kept, so a retry is quick) or `failed`. After each of these the Mac
+    still runs the version it ran. A request that fails while `restarting` is the agent ending: ask again.
+  - **Done when `/beam/hello`'s `apksim` is the version asked for**, from the agent launchd starts next. Cached builds
+    and saved sessions are in `~/.apksim`, which releases share, and stay.
+  - The dialog names the site, both versions, whether it is a downgrade, that every later session on this Mac uses the
+    release whatever the site, and the way back. "Don't Switch" is the default. Trusting a site, a page load or hello
+    never switches anything.
+  - No session is ended for a switch, unlike `apksim use` in a terminal, which ends them.
+  - **The way back**: `apksim use default` in a terminal, or another switch from a page if the release now running
+    offers it. One from before this feature does not, so after a downgrade to it only the terminal goes back.
+  - `VersionSwitch.java`, `Beam.allowedToSwitch`, `scripts/use.sh --check|--fetch|--pin`;
+    `scripts/beam-version-check.py [APK]` checks it on a Mac with stand-ins for launchd, the dialog and GitHub.
 - **The network inspector**: `apksim inspect [optional|on|off]` is `beam config inspect-network` (`optional` by
   default) followed by `beam stop --force`, which ends running sessions.
 - **Protocols so far**: 1, the first release's; 2 (issue 173), a start may answer `need: "data"` (see "Phase 5 as

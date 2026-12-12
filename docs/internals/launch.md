@@ -8,6 +8,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   [optional|on|off]` sets the beam inspector and restarts the agent. Both are handled before the pin's hand-off
   (docs/beam.md "Versions"). The pin and its releases are in `~/.apksim-versions`, never under the state folder: apps
   may write that, and the launcher runs the pin unsandboxed. `scripts/check-use.sh` (CI) checks both.
+  The beam agent changes the pin too, for a page (`VersionSwitch`, docs/beam.md "Versions", issue 768): the launcher
+  gives `apksim beam` the install's folder in `APKSIM_INSTALL`, kept across the hand-off, since a pinned release
+  cannot find the install that pinned it, and the agent runs that install's `use.sh --check|--fetch|--pin X.Y.Z`, whose
+  exit codes (3 unsupported, 4 download, 5 verification) are what the page is told.
 - `apksim`: launcher (bash). Hands the launch to a standby when it can (`work/runtime/apksim-client`), otherwise
   builds the classpath, sandbox (`sandbox-exec`) and AOT cache flags, then runs `dev.apksim.Main`. Builtins only up
   to that hand-off: each fork there cost a few ms. Two of its settings are for memory (docs/perf-plan.md, "Memory,

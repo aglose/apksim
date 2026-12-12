@@ -43,6 +43,13 @@ esac
 # app's sandbox may write: never in STATE, which every instance may. APKSIM_NO_PIN=1 runs this install (use.sh,
 # install.sh).
 VERSIONS="${HOME:-}/.apksim-versions"
+# The beam agent asks the install, not the pinned release it may be, to change the pin (VersionSwitch.java): a pinned
+# release (in VERSIONS) keeps the folder the install gave it, and any other copy of apksim has none.
+if [[ "${1:-}" == beam ]]; then
+  if [[ -z "${APKSIM_NO_PIN:-}" && ( "$ROOT" == */Caskroom/apksim/* || "$ROOT" == "${HOME:-}/.local/share/apksim/"* ) ]]; then
+    export APKSIM_INSTALL="$ROOT"
+  elif [[ "$ROOT" != "$VERSIONS/"* ]]; then unset APKSIM_INSTALL; fi
+fi
 if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
       && ( "$ROOT" == */Caskroom/apksim/* || "$ROOT" == "${HOME:-}/.local/share/apksim/"* ) \
       && ! ( "${1:-}" == beam && ( "${2:-}" == install || "${2:-}" == uninstall ) ) \

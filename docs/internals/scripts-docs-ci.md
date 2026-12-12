@@ -69,7 +69,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   fallback to the server), `beam-size-check.py` (Fill mode and the simulator window as two views of one display, in
   Chrome), `beam-move-check.py` (a running session moved between the server and this Mac with no blank frame, and
   with its data, in Chrome), `beam-launchd-check.py` (the launchd agent's jobs and its socket-activated start and idle exit, with a
-  stand-in for launchd; `--real` installs a test LaunchAgent),
+  stand-in for launchd; `--real` installs a test LaunchAgent), `beam-version-check.py` (a page switching the version,
+  issue 768: upgrade, downgrade, refusals, busy, failed downloads, in a HOME of its own with stand-ins for launchd,
+  `osascript` and GitHub; with an APK also a running session and its save),
   `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
   back, the saved bundle, a crash bundle), `replay-adb.py` (a flight recording replayed on a device over adb, shipped in

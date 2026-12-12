@@ -20,6 +20,7 @@ release() {
   local n="apksim-$1-macos-arm64"
   mkdir -p "$T/mirror/$n/work"
   printf '#!/bin/bash\necho "stub %s: $*"\n' "$1" > "$T/mirror/$n/apksim"; chmod +x "$T/mirror/$n/apksim"
+  echo "${2:-$1}" > "$T/mirror/$n/work/release"
   tar -czf "$T/mirror/$n.tar.gz" -C "$T/mirror" "$n"
   (cd "$T/mirror" && shasum -a 256 "$n.tar.gz" > SHA256SUMS)
 }
@@ -40,6 +41,26 @@ check "a missing release fails" "$(run use 7.7.7)" "could not download 7.7.7"
 check "and keeps the pin" "$(run use)" "apksim 8.0.0 (pinned"
 release 9.0.0; echo "0000  apksim-9.0.0-macos-arm64.tar.gz" > "$T/mirror/SHA256SUMS"
 check "a bad checksum fails" "$(run use 9.0.0)" "checksum mismatch"
+release 9.1.0 9.0.9
+check "an archive of another release fails" "$(run use 9.1.0)" "is not apksim 9.1.0"
+check "and none of them changed the pin" "$(run use)" "apksim 8.0.0 (pinned"
+# The agent's steps (VersionSwitch.java): each does its part only, with a code per reason.
+U="$INST/scripts/use.sh"
+step() { "$U" "$INST" "$A" "$@" 2>&1 || echo "status $?"; }
+check "--check takes a release" "$(step --check 8.1.0; echo done)" "done"
+check "--check refuses an old one" "$(step --check 0.70.9)" "status 3"
+check "--check refuses latest" "$(step --check latest.x)" "status 3"
+check "--fetch of a missing release" "$(step --fetch 7.7.7)" "status 3"
+check "--fetch without a server" "$(APKSIM_DOWNLOAD_URL=http://127.0.0.1:9 step --fetch 7.7.7)" "status 4"
+check "--fetch of a bad archive" "$(step --fetch 9.1.0)" "status 5"
+check "--pin of one not fetched" "$(step --pin 9.2.0)" "status 1"
+release 9.2.0
+step --fetch 9.2.0 >/dev/null
+check "--fetch leaves the pin" "$(run use)" "apksim 8.0.0 (pinned"
+check "--pin does not stop the agent" "$(step --pin 9.2.0)" "Now using apksim 9.2.0"
+check "--pin pins" "$(run use)" "apksim 9.2.0 (pinned"
+check "no download is left behind" "$(ls -A "$HOME/.apksim-versions" | grep -c download || true)" "0"
+run use 8.0.0 >/dev/null
 check "an old release is refused" "$(run use 0.70.9)" "before 0.71.0"
 echo 0.70.0 > "$HOME/.apksim-versions/use"; mkdir -p "$HOME/.apksim-versions/0.70.0"
 printf '#!/bin/bash\necho "stub 0.70.0: $*"\n' > "$HOME/.apksim-versions/0.70.0/apksim"; chmod +x "$HOME/.apksim-versions/0.70.0/apksim"

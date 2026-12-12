@@ -4,15 +4,28 @@
 # hands everything to it until another `use`. Homebrew's or install.sh's copy is left as it is.
 # ~/.apksim-versions is not under ~/.apksim: apps' sandboxes may write that, and what is here runs unsandboxed.
 # Usage (from the launcher): use.sh INSTALL_DIR LAUNCHER [X.Y.Z|latest|default]
+# The beam agent (VersionSwitch.java: a web page's request its owner confirmed) runs the same steps one at a time, and
+# ends itself: --check X.Y.Z (may it be used), --fetch X.Y.Z (download and verify, change nothing), --pin X.Y.Z (use a
+# fetched one, end the standbys). Exit codes it tells the page apart by: 3 not a release that can be used, 4 the
+# download failed, 5 what was downloaded did not verify, 1 anything else.
 set -euo pipefail
 REPO=aglose/apksim
-ROOT="$1" LAUNCHER="$2" WANT="${3:-}"
+ROOT="$1" LAUNCHER="$2" WANT="${3:-}" STEP=all
+case "$WANT" in --check|--fetch|--pin) STEP="${WANT#--}"; WANT="${4:-none}" ;; esac
 VERSIONS="$HOME/.apksim-versions"
 # The oldest release whose sandbox keeps an app from writing a Homebrew install of apksim (#693). The launcher does not
 # hand off to an older pin either. Raise both when a later release closes something as serious.
 MIN=0.71.0
 too_old() { local a b; IFS=. read -r a b _ <<< "$1"; (( 10#$a == 0 && 10#$b < 71 )); }
-fail() { echo "apksim use: $*" >&2; exit 1; }
+fail() { local code=1; [[ "$1" =~ ^[0-9]$ ]] && { code="$1"; shift; }; echo "apksim use: $*" >&2; exit "$code"; }
+# get URL FILE [CURL_OPTION...]: gives up on a server that stops sending. Fails with 3 when there is no such file, else 4.
+get() {
+  local url="$1" file="$2" http="" rc=0; shift 2
+  http="$(curl -fL --connect-timeout 30 --speed-limit 1 --speed-time 60 "$@" -w '%{http_code}' -o "$file" "$url")" || rc=$?
+  [[ $rc == 0 ]] && return 0
+  [[ "$http" == 404 || $rc == 37 ]] && return 3  # 37: a file:// address (the checks' stand-in for GitHub)
+  return 4
+}
 
 case "$ROOT" in
   */Caskroom/apksim/*|"$HOME/.local/share/apksim/"*) ;;
@@ -37,11 +50,13 @@ if [[ "$WANT" == latest ]]; then
 fi
 [[ "$WANT" == default ]] && WANT="$INSTALLED"
 WANT="${WANT#v}"
-[[ "$WANT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$WANT' is not a version (apksim use X.Y.Z|latest|default)"
-[[ "$WANT" == "$INSTALLED" ]] || ! too_old "$WANT" || fail "releases before $MIN cannot be used: their sandbox lets an app rewrite apksim"
+[[ "$WANT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 3 "'$WANT' is not a version (apksim use X.Y.Z|latest|default)"
+[[ "$WANT" == "$INSTALLED" ]] || ! too_old "$WANT" || fail 3 "releases before $MIN cannot be used: their sandbox lets an app rewrite apksim"
+[[ "$STEP" == check ]] && exit 0
 
 # Download first, so a failure changes nothing.
 DIR="$VERSIONS/$WANT"
+[[ "$STEP" != pin || "$WANT" == "$INSTALLED" || -x "$DIR/apksim" ]] || fail "$WANT is not downloaded"
 if [[ "$WANT" != "$INSTALLED" && ! -x "$DIR/apksim" ]]; then
   NAME="apksim-$WANT-macos-arm64"
   BASE="${APKSIM_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/v$WANT}"
@@ -49,13 +64,19 @@ if [[ "$WANT" != "$INSTALLED" && ! -x "$DIR/apksim" ]]; then
   TMP="$(mktemp -d "$VERSIONS/.download.XXXXXX")"
   trap 'rm -rf "$TMP"' EXIT
   echo "Downloading apksim $WANT..."
-  curl -fL --progress-bar -o "$TMP/$NAME.tar.gz" "$BASE/$NAME.tar.gz" || fail "could not download $WANT (no such release, or no network)"
-  curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS" || fail "no checksums for $WANT"
-  (cd "$TMP" && grep " \*\{0,1\}$NAME.tar.gz\$" SHA256SUMS | shasum -a 256 -c -) >/dev/null || fail "checksum mismatch"
-  tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP"
+  BAR=(--progress-bar); [[ "$STEP" == all ]] || BAR=(-sS)
+  get "$BASE/$NAME.tar.gz" "$TMP/$NAME.tar.gz" "${BAR[@]}" || case $? in
+    3) fail 3 "could not download $WANT: no such release" ;;
+    *) fail 4 "could not download $WANT (no network, or the server failed)" ;;
+  esac
+  get "$BASE/SHA256SUMS" "$TMP/SHA256SUMS" -sS || fail 4 "no checksums for $WANT"
+  (cd "$TMP" && grep " \*\{0,1\}$NAME.tar.gz\$" SHA256SUMS | shasum -a 256 -c -) >/dev/null || fail 5 "checksum mismatch"
+  tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP" || fail 5 "the download of $WANT does not unpack"
+  [[ -x "$TMP/$NAME/apksim" && "$(cat "$TMP/$NAME/work/release" 2>/dev/null)" == "$WANT" ]] || fail 5 "the download is not apksim $WANT"
   rm -rf "${DIR:?}"
   mv "$TMP/$NAME" "$DIR"
 fi
+[[ "$STEP" == fetch ]] && exit 0
 
 # What runs now: its launcher ends it, below.
 OLD="$LAUNCHER"; [[ -n "$PIN" && -x "$VERSIONS/$PIN/apksim" ]] && OLD="$VERSIONS/$PIN/apksim"
@@ -63,9 +84,9 @@ OLD="$LAUNCHER"; [[ -n "$PIN" && -x "$VERSIONS/$PIN/apksim" ]] && OLD="$VERSIONS
 # The pin first: a page asking the agent while it is stopped then starts the new release, not the old one again.
 mkdir -p "$VERSIONS"
 if [[ "$WANT" == "$INSTALLED" ]]; then rm -f "$VERSIONS/use"
-else echo "$WANT" > "$VERSIONS/use.tmp" && mv "$VERSIONS/use.tmp" "$VERSIONS/use"; fi
+else echo "$WANT" > "$VERSIONS/use.$$.tmp" && mv "$VERSIONS/use.$$.tmp" "$VERSIONS/use"; fi
 
-# End the beam agent, with its sessions, and warm-launch standbys.
-APKSIM_NO_PIN=1 "$OLD" beam stop --force || echo "apksim use: the beam agent did not stop; quit it before using the page" >&2
+# End the beam agent, with its sessions (it ends itself after --pin), and warm-launch standbys.
+[[ "$STEP" == pin ]] || APKSIM_NO_PIN=1 "$OLD" beam stop --force || echo "apksim use: the beam agent did not stop; quit it before using the page" >&2
 APKSIM_NO_PIN=1 "$OLD" --stop-standbys >/dev/null 2>&1 || true
 echo "Now using apksim $WANT. Reload the page."
