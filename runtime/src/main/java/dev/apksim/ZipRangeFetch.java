@@ -449,18 +449,21 @@ public final class ZipRangeFetch {
             outCh.truncate(remoteSize);
           }
 
-          // Local entry copies grouped by source APK (opening each source FileChannel once).
-          if (!copyLocalMatches(activeMatches, cloned ? bestCloneBase : null, outCh, progress, opts.onProgress())) {
-            return null;
-          }
-
-          // Parallel Range GETs for all missing chunks.
-          if (!chunks.isEmpty()) {
-            if (!fetchAllChunks(client, head.finalUri(), head.finalHeaders(), head.etag(), chunks, maxConn,
-                remoteSize, opts, outCh, progress, fetchedCounter, rangesCounter)) {
-              return null;
+          // Coalescing may shadow matches. Only overlap provably disjoint positional writes.
+          Path base = cloned ? bestCloneBase : null;
+          boolean overlap = maxConn > 1 && chunks.size() > 1;
+          int ri = 0;
+          for (Match m : activeMatches) {
+            while (ri < coalesced.size() && coalesced.get(ri).end < m.destStart) ri++;
+            if (ri < coalesced.size() && coalesced.get(ri).start < m.destEnd) {
+              overlap = false;
+              break;
             }
           }
+          if (!overlap && !copyLocalMatches(activeMatches, base, outCh, progress, opts.onProgress())) return null;
+          if (!chunks.isEmpty() && !fetchAllChunks(client, head.finalUri(), head.finalHeaders(), head.etag(),
+              chunks, maxConn, remoteSize, opts, outCh, progress, fetchedCounter, rangesCounter,
+              overlap ? activeMatches : List.of(), base)) return null;
 
           // Write the already-fetched tailBuf ([bufStart, remoteSize)) last so it is authoritative for the tail.
           writeFully(outCh, tailBuf, 0, tailBuf.length, bufStart);
@@ -702,7 +705,7 @@ public final class ZipRangeFetch {
 
   private static boolean fetchAllChunks(HttpClient client, URI finalUri, Map<String, String> finalHeaders, String etag,
       List<Range> chunks, int maxConn, long expectedTotal, Options opts, FileChannel outCh, AtomicLong progress,
-      AtomicLong fetchedCounter, AtomicInteger rangesCounter) throws IOException {
+      AtomicLong fetchedCounter, AtomicInteger rangesCounter, List<Match> local, Path base) throws IOException {
     int workers = Math.min(maxConn, chunks.size());
     AtomicInteger nextIdx = new AtomicInteger();
     AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -720,6 +723,8 @@ public final class ZipRangeFetch {
               expectedTotal, opts, outCh, progress, fetchedCounter, rangesCounter, failure)));
         }
       }
+      // Existing workers start the network requests; the caller copies before joining them.
+      if (!local.isEmpty() && !copyLocalMatches(local, base, outCh, progress, opts.onProgress())) return false;
       runChunkLoop(client, finalUri, finalHeaders, etag, chunks, nextIdx, expectedTotal, opts, outCh,
           progress, fetchedCounter, rangesCounter, failure);
       for (Future<?> f : futures) {
@@ -733,7 +738,10 @@ public final class ZipRangeFetch {
         }
       }
     } finally {
-      if (pool != null) pool.shutdownNow();
+      if (pool != null) {
+        pool.shutdownNow();
+        pool.close(); // Join all writers before the staging channel closes.
+      }
     }
     Throwable err = failure.get();
     if (err instanceof PolicyException pe) throw pe;
