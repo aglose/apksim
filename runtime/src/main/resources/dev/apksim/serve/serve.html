@@ -1595,8 +1595,24 @@ async function beamHello(asked) {
 function offerVersion(h) {
   beam.mac = h.apksim;
   const release = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-  beam.offer = h.switchVersion === true && h.trusted === true && release.test(beam.site) && h.apksim !== beam.site;
+  const can = h.switchVersion === true && h.trusted === true && release.test(beam.site) && release.test(h.apksim);
+  // An older site is offered only when the two have no protocol in common: going back loses the fixes made since.
+  const a = beam.site.split("."), b = String(h.apksim).split("."), i = [0, 1, 2].find(n => +a[n] !== +b[n]);
+  const common = Math.min(beam.max, h.protocol) >= Math.max(beam.min, typeof h.minProtocol === "number" ? h.minProtocol : h.protocol);
+  beam.offer = can && i !== undefined && (+a[i] > +b[i] || !common);
   beam.when = h.switchWhen === "after" ? "after" : "before";
+  versionButton();
+  if (can && !beam.switching && !beam.looked) {
+    // A switch this page (before a reload) or another tab asked for, still under way: shown here too.
+    beam.looked = true;
+    fetch(beam.url + "/beam/version").then(r => r.json()).then(st => {
+      if (!beam.switching && ["fetching", "waiting", "restarting"].includes(st.state)) followSwitch(versionArrives(st.to));
+    }).catch(() => {});
+  }
+}
+function followSwitch(promise) {
+  beam.switching = promise.catch(e => log("this Mac's apksim: " + e.message))
+    .finally(() => { beam.switching = null; beam.phase = ""; versionButton(); });
   versionButton();
 }
 function versionButton() {
@@ -1608,15 +1624,11 @@ function versionButton() {
 $("macVersion").onclick = () => {
   if (beam.switching) return;
   const onMac = !!(ws && ws.onMac && ws.readyState <= 1 && !ended);
-  beam.switching = switchVersion(beam.site, onMac ? "after" : beam.when).catch(e => log("this Mac's apksim: " + e.message))
-    .finally(() => { beam.switching = null; beam.phase = ""; versionButton(); });
-  versionButton();
+  followSwitch(switchVersion(beam.site, onMac ? "after" : beam.when));
 };
 async function switchVersion(to, when) {
-  const b = $("macVersion"), say = t => { b.textContent = t; };
-  const pause = ms => new Promise(done => setTimeout(done, ms));
-  beam.phase = "asking";
-  say("Confirm on this Mac…");
+  beam.phase = "asking"; beam.after = when === "after";
+  $("macVersion").textContent = "Confirm on this Mac…";
   log("apksim is asking on this Mac whether to switch from " + beam.mac + " to " + to + " (its dialog may be behind other windows)");
   const a = await (await fetch(beam.url + "/beam/version", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ version: to, when }) })).json();
@@ -1624,6 +1636,10 @@ async function switchVersion(to, when) {
     if (a.result === "busy") beam.when = "after";  // another tab's session: the next click waits for it
     throw new Error(a.error || a.result);
   }
+  await versionArrives(to);
+}
+async function versionArrives(to) {
+  const say = t => { $("macVersion").textContent = t; }, pause = ms => new Promise(done => setTimeout(done, ms));
   // The agent ends and launchd starts the new release at the next request: one that fails meanwhile is asked again.
   for (let failed = 0; ;) {
     try {
@@ -1631,6 +1647,7 @@ async function switchVersion(to, when) {
       failed = 0;
       if (h.apksim === to) break;
       const st = await (await fetch(beam.url + "/beam/version")).json();
+      if (st.version === to) break;  // the new agent already, started between the two requests
       beam.phase = st.state;
       if (st.state === "fetching") say("Getting apksim " + to + "…");
       else if (st.state === "waiting") say("apksim " + to + " after the sessions on this Mac");
@@ -1647,13 +1664,13 @@ async function switchVersion(to, when) {
   o.disabled = false; o.textContent = "On this Mac"; o.title = "";
   await beamHello(false);
 }
-// A start on this Mac during a switch runs on the new version. Not held for one waiting for other sessions to end: that
-// may be long, so it runs on the version there is (and the switch then waits for it too).
+// A start on this Mac during a switch runs on the new version. Not held for long by one that waits for sessions to end:
+// it then runs on the version there is (and the switch waits for it too).
 async function versionSettled(gen, say) {
   let waited = 0;
   while (beam.switching && gen === startGen && beam.phase !== "asking") {
-    if (beam.phase === "waiting" && (waited += 200) > 3000) return;
-    say("Switching this Mac to apksim " + beam.site + "…");
+    if ((beam.phase === "waiting" || beam.phase === "fetching" && beam.after) && (waited += 200) > 3000) return;
+    say("Switching this Mac's apksim to another version…");
     await new Promise(done => setTimeout(done, 200));
   }
 }

@@ -926,7 +926,7 @@ months apart in either direction.
     ended and its data is kept (at once if none runs). A session started before that makes it wait for that one too.
     Without `when`, the owner's setting decides: `apksim beam config switch-version before|after|off`, read at each
     use, which `/beam/hello` says as `switchWhen`. `off` lets no page ask, and calls off a switch that is waiting.
-    `apksim beam stop` drops a waiting one too (its release stays downloaded).
+    `apksim beam stop --force`, which ends the sessions, drops a waiting one too (its release stays downloaded).
   - `POST /beam/version` with `{"version": "X.Y.Z"}` and perhaps `when`, nothing else, after the visitor asked for it on the page. No `latest`,
     no `v`, no address: the agent decides where releases come from. The answer waits for the owner (hello's `asking`
     meanwhile) and is JSON, `{"result", "from", "to", "error"}`, `error` being a sentence for the visitor:
@@ -951,9 +951,10 @@ months apart in either direction.
     still runs the version it ran. A request that fails while `restarting` is the agent ending: ask again.
   - **Done when `/beam/hello`'s `apksim` is the version asked for**, from the agent launchd starts next. Cached builds
     and saved sessions are in `~/.apksim`, which releases share, and stay.
-  - **serve.html** has it as a button, for a trusted site whose server runs another release (`/api/beam`'s `apksim`):
+  - **serve.html** has it as a button, for a trusted site whose server runs a newer release than this Mac
+    (`/api/beam`'s `apksim`), or an older one with no protocol in common:
     "Use apksim X.Y.Z on this Mac", or "... after this session" while its session runs there. Start pressed during the
-    switch waits for the new version rather than running on the server.
+    switch waits for the new version rather than running on the server, and a reloaded page follows a switch under way.
   - The dialog names the site, both versions, whether it is a downgrade, that every later session on this Mac uses the
     release whatever the site, and the way back. "Don't Switch" is the default. Trusting a site, a page load or hello
     never switches anything.

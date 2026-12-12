@@ -104,7 +104,7 @@ def asked():
 
 
 def page(apk, env, port, running, cli):
-    """The built-in page's button, in Chrome: the site on 6.0.0 during a session, then on 4.0.0 between sessions."""
+    """The built-in page's button, in Chrome: the site on 6.0.0 during a session, then on 6.1.0 between sessions, and an older one."""
     sp = importlib.util.spec_from_file_location("bp", os.path.join(HERE, "beam-parity.py"))
     bp = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(bp)
@@ -117,7 +117,7 @@ def page(apk, env, port, running, cli):
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=real))
         time.sleep(3)
         cdp = bp.Cdp(cp)
-        for version in ("6.0.0", "4.0.0"):
+        for version in ("6.0.0", "6.1.0"):
             wp = bc.free_port()
             url = f"http://127.0.0.1:{wp}"
             cli("beam", "trust", "allow", url)
@@ -131,7 +131,12 @@ def page(apk, env, port, running, cli):
             s = cdp.call("Target.attachToTarget", {"targetId": t["targetId"], "flatten": True})["sessionId"]
 
             def ev(x):
-                return cdp.ev(s, x)
+                try:
+                    return cdp.ev(s, x)
+                except RuntimeError as e:  # the page (re)loads: its script has not run yet
+                    if "is not defined" in str(e) or "null" in str(e):
+                        return None
+                    raise
 
             def live():
                 return ev("!!(ws && ws.onMac && !ended && frameW)")
@@ -144,10 +149,13 @@ def page(apk, env, port, running, cli):
                 check(until(lambda: label() == "Use apksim 6.0.0 after this session", 10), f"page: the button offers the switch after the session ({label()})")
                 ev('document.getElementById("macVersion").click(); 1')
                 check(until(lambda: label() == "apksim 6.0.0 after the sessions on this Mac", 60) and live(), f"page: it waits, the session goes on ({label()})")
+                cdp.call("Page.reload", {}, s)
+                check(until(lambda: label() == "apksim 6.0.0 after the sessions on this Mac" or running() == "6.0.0", 60), f"page: reloaded, it still follows the switch ({label()}, {running()})")
+                until(lambda: live() or running() == "6.0.0", 60)
                 ev('document.getElementById("stop").click(); 1')
             else:
                 ev('document.getElementById("stop").click(); 1')
-                check(until(lambda: label() == "Use apksim 4.0.0 on this Mac", 10), f"page: with no session it offers the switch now ({label()})")
+                check(until(lambda: label() == "Use apksim 6.1.0 on this Mac", 10), f"page: with no session it offers the switch now ({label()})")
                 time.sleep(8)  # the stopped session's instance ends
                 ev('document.getElementById("macVersion").click(); 1')
                 until(lambda: ev("beam.phase") not in ("asking", ""), 20)
@@ -159,6 +167,10 @@ def page(apk, env, port, running, cli):
             check(until(lambda: label() is None, 10), "page: and the button is gone")
             ev('document.getElementById("stop").click(); 1')
             time.sleep(3)
+        ev('offerVersion({apksim: "9.0.0", switchVersion: true, trusted: true, protocol: beam.max, minProtocol: 1}); 1')
+        check(label() is None, "page: an older site is no reason to go back")
+        ev('offerVersion({apksim: "9.0.0", switchVersion: true, trusted: true, protocol: 99, minProtocol: 98}); 1')
+        check(label() == "Use apksim 6.1.0 on this Mac", "page: unless the two have no protocol in common")
     finally:
         for p in procs:
             p.terminate()

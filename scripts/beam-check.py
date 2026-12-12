@@ -1444,7 +1444,9 @@ def saved_tab_checks(apksim, gp, apk, apk_path, sha, size, sid, slot_start):
 
         # `apksim beam run` opening it while a tab has it open: the tab's copy, made before, is not put back over what
         # the run may have written, but kept as a new saved session.
+        until(lambda: not any(x.get("id") == sid and x.get("open") for x in json.loads(req(gp, "GET", "/beam/saved", B)[2] or b"[]")), 15)
         st, _, body = req(gp, "POST", "/beam/start", B, {"protocol": 2, "saved": sid})
+        check(st == 200, f"saved: a tab opens it again ({st})")
         gr = json.loads(body) if st == 200 else {}
         s = open_session(gp, gr, B)
         cp = gp + 5

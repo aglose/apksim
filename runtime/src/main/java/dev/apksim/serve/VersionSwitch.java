@@ -96,10 +96,10 @@ final class VersionSwitch {
     Status last = status;  // the last switch's, when this one gets no further than the request
     boolean going = false;
     try {
-      Ran check = use("--check", to);
-      if (check.code != 0) return answer(409, check.code == UNSUPPORTED ? "unsupported" : "failed", to, check.said);
       boolean inUse = host.inUse();
       if (inUse && !after) return answer(409, "busy", to, "apksim is running a session on this Mac: try again when it has ended");
+      Ran check = use("--check", to);
+      if (check.code != 0) return answer(409, check.code == UNSUPPORTED ? "unsupported" : "failed", to, check.said);
       status = new Status("asking", to, null);
       Beam.Reply reply = agent.allowedToSwitch(origin, current, to, java.util.Arrays.compare(want, version(current)) < 0, inUse);
       if (reply != Beam.Reply.YES) {
