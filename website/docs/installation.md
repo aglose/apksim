@@ -17,6 +17,9 @@ than the installed one) without reinstalling, `apksim use default` goes back, an
 The pin stays through upgrades; downloaded releases are kept in `~/.apksim-versions`. Switching stops the beam agent,
 its sessions and the standbys. It works with Homebrew and default-folder install-script installs.
 
+A web app you trust can also ask for the switch itself (0.88.0 or later): apksim shows a dialog on your Mac each time,
+and no running session is ended. See [Beam](beam.md).
+
 ## Install script
 
 ```bash
