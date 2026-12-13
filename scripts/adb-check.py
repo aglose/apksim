@@ -250,7 +250,10 @@ def dumpsys(serial):
     # `am start -W` returns once the activity is resumed and has drawn (a tap right after it was once lost to a slow first
     # composition in CI, leaving the Home tab): the stack's top says so, and the tap is retried until the Settings tab
     # ("Preferences") shows.
-    stack = adb(serial, "shell", "apksim", "stack").strip()
+    deadline = time.time() + 5
+    while not (stack := adb(serial, "shell", "apksim", "stack").strip()).startswith(pkg + ".MainActivity=resumed") \
+            and time.time() < deadline:
+        time.sleep(0.2)
     if not stack.startswith(pkg + ".MainActivity=resumed"):
         fail(f"am start -W returned before MainActivity was resumed: {stack[:300]!r}")
     for attempt in range(3):
