@@ -211,8 +211,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   package-private and protected methods public (so ART would allow those calls there too): only the D8 build checks
   them. Bytecode changes only in classes that call these methods
   (`translate-all.java`: 120 of the test app's 20,849 classes, 73 of demodulate's 7,375, exactly the classes whose
-  DEX code names one of them); startup unchanged (`bench.py` interleaved on the test app, warm medians 256/211/204 ms
-  before against 190/219/203 after).
+  DEX code names one of them); startup unchanged (`bench.py` interleaved on the test app from two fresh checkouts,
+  warm medians 662/492/322/278 ms before against 381/281/266/262 after, the machine busy); the test app's suite
+  passes (535 tests, none failed).
 
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600
