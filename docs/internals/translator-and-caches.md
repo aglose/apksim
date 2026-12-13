@@ -198,7 +198,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   that comes back. That is the member itself for a public member of a public class or one already accessible (the
   usual call: two flag reads), and when ART would refuse the call too (a package-private or private member from
   elsewhere, a protected one on another class's instance, a final field written without `setAccessible`); else an
-  accessible copy of it, made once per member (`getDeclared*`, `trySetAccessible`) and cached. The call stays in the
+  accessible copy of it, made once per member and cached (found among `getDeclaredMethods`/`getDeclaredFields` by `equals`, which compares the type too: R8 gives fields of different types one name, and a by-name lookup could return the wrong one; no fixture case, as Java source cannot declare such a pair). The cache holds members strongly (apps do not unload classes), and remembers a member the JDK will not open (a named module's, `trySetAccessible` false) so a refused call does not search again. The call stays in the
   app's class, so a caller-sensitive target (`Class.forName` through `Method.invoke`) still sees the app's class and
   loader; and the app's own object is never made accessible, so a `Field` opened for a read by its own class still
   refuses a write to a final field, and a private `Method` opened for its own class still refuses another class (a

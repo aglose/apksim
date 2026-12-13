@@ -22,8 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ArtAccess {
   private ArtAccess() {}
 
-  /** Accessible copies, by member (equal copies of one member share one). */
-  private static final ConcurrentHashMap<Member, AccessibleObject> OPENED = new ConcurrentHashMap<>();
+  /** Accessible copies, by member (equal copies of one member share one); CLOSED for one the JDK will not open. */
+  private static final ConcurrentHashMap<Member, Object> OPENED = new ConcurrentHashMap<>();
+  private static final Object CLOSED = new Object();
 
   public static Method method(Method m, Object receiver, Class<?> caller) {
     return m == null ? null : open(m, m, receiver, caller, false);
@@ -53,17 +54,22 @@ public final class ArtAccess {
     if (ao.isAccessible()) return ao;
     if (write && Modifier.isFinal(mods)) return ao; // ART refuses it unless the app made the field accessible itself.
     if (!artAllows(caller, declaring, mods, Modifier.isStatic(mods) ? null : receiver)) return ao;
-    AccessibleObject copy = OPENED.computeIfAbsent(m, ArtAccess::copy);
-    return copy != null ? (T) copy : ao;
+    Object copy = OPENED.computeIfAbsent(m, ArtAccess::copy);
+    return copy != CLOSED ? (T) copy : ao;
   }
 
-  /** A fresh, accessible object for the same member; null when the JDK will not open it (a named module's). */
-  private static AccessibleObject copy(Member m) {
+  /** A fresh, accessible object for the same member; CLOSED when the JDK will not open it (a named module's). */
+  private static Object copy(Member m) {
     AccessibleObject c = null;
     Class<?> d = m.getDeclaringClass();
     try {
-      if (m instanceof Field f) {
-        c = d.getDeclaredField(f.getName());
+      if (m instanceof Field) {
+        for (Field x : d.getDeclaredFields()) {
+          if (x.equals(m)) { // equals: name and type (R8 gives fields of different types one name)
+            c = x;
+            break;
+          }
+        }
       } else if (m instanceof Constructor<?> k) {
         c = d.getDeclaredConstructor(k.getParameterTypes());
       } else {
@@ -74,10 +80,10 @@ public final class ArtAccess {
           }
         }
       }
-    } catch (NoSuchFieldException | NoSuchMethodException | LinkageError e) {
-      return null;
+    } catch (NoSuchMethodException | LinkageError e) {
+      return CLOSED;
     }
-    return c != null && c.trySetAccessible() ? c : null;
+    return c != null && c.trySetAccessible() ? c : CLOSED;
   }
 
   /** ART's VerifyAccess (art/runtime/reflection.cc), for a caller in app code. */
