@@ -136,8 +136,11 @@ up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7
   rest at 31; with a window 5 at 46 (the class, honoured there) and 2 at 47.
 - **Off** in a standby until it takes a launch (its boot is background work; `Standby.requested`), for test runs
   (`--instrument`: a suite's shards are batch work), on Linux (raising a priority there needs CAP_SYS_NICE), and with
-  `--jvm -Dapksim.noBoost=true` (on the warm list), which `crawl.py` and `fleet.py` pass: N instances at an app's
+  `--jvm -Dapksim.noBoost=true` (on the warm list), which `crawl.py`, `fleet.py` and `apksim serve`'s cache warm-up (`Warmer`, already niced) pass: N instances at an app's
   priority would take the Mac from the person at it.
+- `scripts/check-thread-priority.sh APK` (Mac, by hand: CI's Mac job only times launches) launches headless and
+  fails unless at least four threads are at priority 46 or above, and none with `noBoost`: the native calls' failures
+  are silent, so a change to the sandbox or to macOS's rules would otherwise only show as slower launches.
 - **Candidates ruled out** (interleaved, a larger app the cache was not trained on, 24 spinners, 8 launches each):
   the standby carrying a background class into its launch (its threads are at 31, with one dispatch thread at 20
   and one at 4, before and after the hand-off); the main thread waiting on worker threads (class loading and
@@ -147,8 +150,8 @@ up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7
 - **Memory pressure during a launch** (confirmed): `Host.Memory` answers the Mac's pressure rising above normal with
   a full collection, and its first reading compared against "normal", so on a Mac already at the warning level
   every launch collected at its first tick, 60-150 ms between `activity-resumed` and `first-frame` (seen in 29 of
-  40 launches while the level was 2). Now the first reading only sets the level, and nothing is read before the
-  first frame. `scripts/check-memory-pressure.sh` (CI, device leg; the level from a file, `-Dapksim.test.pressureFile`)
+  40 launches while the level was 2). Now the first reading only sets the level, and nothing is collected before the
+  first frame (the level is read once during the launch, so a rise while the app starts is answered after it). `scripts/check-memory-pressure.sh` (CI, device leg; the level from a file, `-Dapksim.test.pressureFile`)
   fails on a collection for pressure that was already there and on a later rise left unanswered.
 - **Measured after** (2026-12-12, headless, interleaved with `-Dapksim.noBoost=true` as before; the Mac was busy with
   other sessions' builds throughout, so "quiet" here is not idle), median warm first frame: the test app 647 ms quiet and 1530 ms beside 24 spinners
