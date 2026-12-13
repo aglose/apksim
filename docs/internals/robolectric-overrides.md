@@ -116,10 +116,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   as `sub/file`, and named a subdirectory only if the archive had an entry for the directory itself, which APKs do
   not; an app that walks its assets by `list` therefore saw no directories at all. `AssetManager.list` holds the
   manager's lock, so a keyboard app indexing 40 asset directories on a background thread kept its main thread
-  waiting at every resource read: its warm launch went from ~770 to ~240 ms. Another root than `assets/` is walked
-  as before. `scripts/check-asset-list.sh` (CI quick checks, `AssetListCheck`, a plain JVM) checks the names for an
+  waiting at every resource read: its warm launch went from ~770 to ~240 ms. `scripts/check-asset-list.sh` (CI quick checks, `AssetListCheck`, a plain JVM) checks the names for an
   archive with and without directory entries and that 200 listings beside the framework jar take under 0.4 s (1-2 ms;
-  Robolectric's file fails every part of it). Not done: the same listing compared on an emulator (a test app screen).
+  Robolectric's file fails every part of it). An archive with no entries used to end the whole listing (`false`, which AOSP keeps for an iteration error) and no longer does. Not done: the same listing compared on an emulator (a test app screen).
 - `FrameworkFlattener`'s `STATICS_APART`: tagsoup's `HTMLScanner` (android-all's, behind `Html.fromHtml`) has its
   static fields in `HTMLScanner$ApksimStatics` in `android-all-flat.jar`, and every `getstatic`/`putstatic` of them
   is redirected (launch.md "Static initializers that loop over their own fields" for why). Nothing may read those

@@ -423,7 +423,7 @@ public class CppApkAssets {
   /**
    * The files and directories directly in each directory under {@code assets/}, read from the archive once (apksim;
    * see {@link #ForEachFile}). Keys end in '/'; a directory's value is its files in the archive's order, and under
-   * the key with a second '/' after it, its directories in name order. (No class of its own for the pair: a class in
+   * the key with a NUL in front (which no path a caller passes can equal), its directories in name order. (No class of its own for the pair: a class in
    * this file that Robolectric's lacks would need a place in the class cache key's checks.)
    */
   private volatile java.util.Map<String, java.util.Collection<String>> assetDirs;
@@ -449,7 +449,7 @@ public class CppApkAssets {
           if (file) {
             index.computeIfAbsent(dir, k -> new java.util.ArrayList<>()).add(leaf);
             file = false;
-          } else if (!index.computeIfAbsent(dir + '/', k -> new java.util.TreeSet<>()).add(leaf)) {
+          } else if (!index.computeIfAbsent('\0' + dir, k -> new java.util.TreeSet<>()).add(leaf)) {
             break;  // known, and so are the directories above it
           }
           end = slash;
@@ -466,8 +466,8 @@ public class CppApkAssets {
    * archive at each call, reported a file in a subdirectory as a file named "sub/file", and named a subdirectory only
    * when the archive had an entry for the directory itself, which APKs do not. An app that indexes its assets at
    * start (a keyboard's layouts, 40 directories) held AssetManager's lock for most of 0.5 s on a background thread
-   * while its main thread waited for it at each resource it read. The answers for assets/ now come from an index
-   * built at the first call; any other root is walked as before, with the device's rule.
+   * while its main thread waited for it at each resource it read. The answers now come from an index of the
+   * archive's assets/ entries, built at the first call (nothing asks for another root).
    */
   boolean ForEachFile(String root_path, ForEachFileCallback f) {
     if (zip_handle_ == null || zipFileRO == null) {
@@ -481,57 +481,10 @@ public class CppApkAssets {
       root_path_full += '/';
     }
 
-    if (root_path_full.startsWith("assets/")) {
-      java.util.Map<String, java.util.Collection<String>> index = assetDirs();
-      for (String file : index.getOrDefault(root_path_full, java.util.List.of())) f.callback(file, kFileTypeRegular);
-      for (String sub : index.getOrDefault(root_path_full + '/', java.util.List.of())) f.callback(sub, kFileTypeDirectory);
-      return true;
-    }
-
-    String prefix = root_path_full;
-    Enumeration<? extends ZipEntry> entries = zip_handle_.zipFile.entries();
-    // if (StartIteration(zip_handle_.get(), &cookie, &prefix, null) != 0) {
-    //   return false;
-    // }
-    if (!entries.hasMoreElements()) {
-      return false;
-    }
-
-    // We need to hold back directories because many paths will contain them and we want to only
-    // surface one.
-    final Set<String> dirs = new HashSet<>();
-
-    // while ((result = Next(cookie, &entry, &name)) == 0) {
-    while (entries.hasMoreElements()) {
-      // StringPiece full_file_path(reinterpret_cast<const char*>(name.name), name.name_length);
-      String full_file_path = entries.nextElement().getName();
-      if (!full_file_path.startsWith(prefix)) {
-        continue;
-      }
-
-      // StringPiece leaf_file_path = full_file_path.substr(root_path_full.size());
-      String leaf_file_path = full_file_path.substring(root_path_full.length());
-
-      if (!leaf_file_path.isEmpty()) {
-        // auto iter = stdfind(leaf_file_path.begin(), leaf_file_path.end(), '/');
-        int slash = leaf_file_path.indexOf('/');
-        // if (iter != leaf_file_path.end()) {
-        //   stdstring dir =
-        //       leaf_file_path.substr(0, stddistance(leaf_file_path.begin(), iter)).to_string();
-        //   dirs.insert(stdmove(dir));
-        if (slash >= 0) {
-          dirs.add(leaf_file_path.substring(0, slash));
-        } else {
-          f.callback(leaf_file_path, kFileTypeRegular);
-        }
-      }
-    }
-    // EndIteration(cookie);
-
-    // Now present the unique directories.
-    for (final String dir : dirs) {
-      f.callback(dir, kFileTypeDirectory);
-    }
+    // CppAssetManager2.OpenDir, the one caller, asks for paths under assets/ only.
+    java.util.Map<String, java.util.Collection<String>> index = assetDirs();
+    for (String file : index.getOrDefault(root_path_full, java.util.List.of())) f.callback(file, kFileTypeRegular);
+    for (String sub : index.getOrDefault('\0' + root_path_full, java.util.List.of())) f.callback(sub, kFileTypeDirectory);
 
     // -1 is end of iteration, anything else is an error.
     // return result == -1;

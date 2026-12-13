@@ -43,6 +43,9 @@ public final class AssetListCheck {
       expect(am, apk, "a.txt", "");
       expect(am, apk, "nothing/here", "");
       expect(am, apk, "ime/key", "");
+      // Not the directory's own names under another spelling of its path: nothing is at assets// or assets/ime//.
+      expect(am, apk, "/", "");
+      expect(am, apk, "ime//", "");
     }
     for (String arg : args) {
       if (!arg.startsWith("time:")) continue;

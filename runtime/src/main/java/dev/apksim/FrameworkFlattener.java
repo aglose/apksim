@@ -71,7 +71,8 @@ import org.robolectric.internal.ShadowProvider;
  * initializers that touch their own statics in a loop, it is the only one with nested loops (the others run a few
  * hundred iterations, under a millisecond). A class listed there must not have its static fields read by name
  * (reflection, a shadow's accessor): every {@code getstatic}/{@code putstatic} in the jar that names one is redirected,
- * nothing else.
+ * nothing else. Nor may it have a {@code <clinit>} of its own beside Robolectric's three instructions: one that is
+ * replayed as it is ({@code ClinitFlattener}) is not redirected.
  */
 public final class FrameworkFlattener {
   private static final int ASM = Opcodes.ASM9;
@@ -330,6 +331,7 @@ public final class FrameworkFlattener {
   private static String computeStamp(Path frameworkJar, ShadowIndex shadows) throws Exception {
     MessageDigest md = MessageDigest.getInstance("SHA-256");
     md.update(VERSION.getBytes(StandardCharsets.UTF_8));
+    md.update(new TreeSet<>(STATICS_APART).toString().getBytes(StandardCharsets.UTF_8));
     md.update(frameworkJar.getFileName().toString().getBytes(StandardCharsets.UTF_8));
     md.update(Long.toString(Files.size(frameworkJar)).getBytes(StandardCharsets.UTF_8));
     md.update(Long.toString(Files.getLastModifiedTime(frameworkJar).toMillis()).getBytes(StandardCharsets.UTF_8));
