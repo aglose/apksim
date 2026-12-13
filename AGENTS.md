@@ -99,7 +99,7 @@ scripts/build.sh && scripts/train.sh          # after any Java change: the AOT c
 scripts/build-native.sh                        # after any native/ change (no retrain needed)
 ./apksim --headless --control 7400 testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
 python3 scripts/drive.py 7400 'wait 3000' 'tap 720 1690' 'wait 3000' 'frames' 'fps' 'quit'
-python3 scripts/bench.py 5 <apk> [<apk>...]   # launch times, cold and warm (--cold / --warm for one)
+python3 scripts/bench.py 5 <apk> [<apk>...]   # launch times, cold and warm (--cold / --warm for one, --load 2x: busy Mac)
 ./apksim --stop-standbys                       # this folder's warm-launch standbys
 ./apksim --instrument TEST.apk [-e class a.B#m] APP.apk    # androidTest run; scripts/instrument.py for suites
 (cd testapks/composeapp && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
@@ -210,6 +210,8 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   rewritten in place (rename a new file over it). Nothing may change the process locale once the JVM runs threads:
   check new native libraries for `setlocale` imports (`nm -u`). A variadic libc function an APK imports needs a
   `THUNK` in `bionic.c` (`scripts/so-imports.py APK`). native.md, media.md.
+- A thread a person's eyes wait for (it draws or presents frames) calls `ThreadQos.ui()` as it starts: every other
+  thread shares the Mac's cores evenly with whatever else runs (launch.md "Launches on a busy machine").
 - Every thread apksim starts is named `apksim-...` (`Crashes` takes any other thread for the app's). Resolve paths
   from commands with `Storage.absolute`, not `Path.toAbsolutePath` (a standby's JVM fixed its directory at start).
   A system property read while a standby booted is ignored by the launch it becomes: a warm launch honours only the

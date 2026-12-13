@@ -60,6 +60,15 @@ final class Footprint {
 
   /** The system's memory pressure: 1 normal, 2 warning, 4 critical (macOS's levels); 1 where it cannot be read. */
   static int pressure() {
+    // For scripts/check-memory-pressure.sh: the level is the number in this file, read at each call.
+    String test = System.getProperty("apksim.test.pressureFile");
+    if (test != null) {
+      try {
+        return Integer.parseInt(java.nio.file.Files.readString(Path.of(test)).trim());
+      } catch (Exception e) {
+        return 1;
+      }
+    }
     if (!HostOs.MAC) return 1;
     try {
       MethodHandle h = sysctl();

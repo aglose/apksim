@@ -1719,6 +1719,10 @@ class Explorer:
             self.options += ["--max-fps", "30"]
         if "--audio" not in self.options:
             self.options += ["--audio", "off"]
+        # A walk is batch work: its instances stay at the default priority, as test runs do (ThreadQos), rather than
+        # run ahead of everything else on the Mac as an app a person watches does.
+        if not any("apksim.noBoost" in o for o in self.options):
+            self.options += ["--jvm", "-Dapksim.noBoost=true"]
         if self.explore_fast and not any("apksim.fastTransitions" in o for o in self.options):
             self.options += ["--jvm", "-Dapksim.fastTransitions=true"]
         if self.explore_fast and not any("apksim.lazyRaster" in o for o in self.options):

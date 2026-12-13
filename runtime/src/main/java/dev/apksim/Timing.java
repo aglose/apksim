@@ -16,7 +16,7 @@ public final class Timing {
   public static synchronized void mark(String stage) {
     long t = System.currentTimeMillis() - t0;
     // Verbose marks also give the process's CPU time so far, all threads (JIT, GC and helper threads included).
-    String cpu = "verbose".equals(System.getProperty("apksim.timing")) ? String.format("  cpu %6d ms", cpuMs()) : "";
+    String cpu = "verbose".equals(System.getProperty("apksim.timing")) ? String.format("  cpu %6d ms%s", cpuMs(), thread()) : "";
     LOG.append(String.format("%-20s %6d ms%s%n", stage, t, cpu));
     if (!Boolean.getBoolean("apksim.quiet")) System.err.printf("[apksim] %-20s %6d ms%s%n", stage, t, cpu);
   }
@@ -24,6 +24,20 @@ public final class Timing {
   private static long cpuMs() {
     return ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean())
         .getProcessCpuTime() / 1_000_000;
+  }
+
+  /**
+   * The marking thread's own account, for telling a slow launch's causes apart (launch.md "Launches on a busy
+   * machine"): its CPU time, and the time it spent blocked on monitors and waiting (parked, Object.wait, sleeping)
+   * since the first verbose mark. Wall time that is none of the three is time it was ready to run and not given a core.
+   */
+  private static String thread() {
+    var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+    if (!threads.isThreadContentionMonitoringEnabled()) threads.setThreadContentionMonitoringEnabled(true);
+    var info = threads.getThreadInfo(Thread.currentThread().threadId());
+    return String.format("  [%s cpu %d blocked %d waited %d]", Thread.currentThread().getName(),
+        threads.getCurrentThreadCpuTime() / 1_000_000, info == null ? -1 : info.getBlockedTime(),
+        info == null ? -1 : info.getWaitedTime());
   }
 
   /** A standby took a launch: from now on, times count from that launch's start. */

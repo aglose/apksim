@@ -151,7 +151,7 @@ public class Host {
     mainThread = Thread.currentThread();
     Timing.mark("framework-ready");
     AdbServer.frameworkReady();
-    SimWindow.boostThread();
+    ThreadQos.ui();
     RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
     DeviceControls.applyLaunchOptions();
     // By default Robolectric's vsync fires at once and advances the clock itself, which suits tests but
@@ -474,7 +474,9 @@ public class Host {
         boolean quiet = idleSleep && still && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
         // Not a turn that drew or has a frame coming: render() has cleared the dirty flags quiet reads, so a screen that
         // animates without input would otherwise count as still.
-        memory.tick(still && frames == framesAtTurnStart && ShadowChoreographer.getNextVsyncTimeNanos() == 0);
+        // Not during the launch: a full collection there is 50-150 ms of the time to the first frame (it ran in nearly
+        // every launch on a Mac that was already at the warning level, which the first reading took for a change).
+        if (!firstFrame) memory.tick(still && frames == framesAtTurnStart && ShadowChoreographer.getNextVsyncTimeNanos() == 0);
         if (!firstFrame || ShadowChoreographer.getNextVsyncTimeNanos() == 0) pace(last, quiet);
       } catch (Throwable crash) {
         // App code (a posted Runnable, input, a lifecycle callback, a draw) threw out of the main looper: on a
@@ -984,7 +986,8 @@ public class Host {
     private long busySince = System.nanoTime();
     private long nextCheck;
     private long baseline = -1;
-    private int lastPressure = 1;
+    /** -1 until the first reading: pressure that was already there is not a change to answer. */
+    private int lastPressure = -1;
     /** While idle, a footprint this far above what the last trim left is trimmed again, at most every 10 s. */
     private static final long RETRIM = 16 << 20;
     /** HeapTrim has been told this still period is idle. */

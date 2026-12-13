@@ -12,6 +12,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   found within 16 frames); the first snapshot of a run, which is uncompiled code (15 to 45 ms once).
 - **The owner's app's tests in CI:** docs/plan.md phase 0 (measure on a Linux runner, the four failures that are the
   app's).
+- **Launches on a busy Mac (2026-12-12, launch.md "Launches on a busy machine"):** the main, drawing and VM threads
+  now run at a foreground app's priority, which brought a warm launch beside 24 spinning processes from 3-5x its
+  quiet time to about 1.5x. Left: a cold launch's JVM boot and a standby's boot run at the default priority (a
+  standby booting at utility would also keep off the cores of the app that just launched: not tried); the app's own
+  threads stay at 31 (Android runs a foreground app's in the top-app group), so an app whose first frame waits for
+  its own background work is still slowed; Linux has no equivalent without CAP_SYS_NICE; and an instance that ends
+  waits in `VM_Exit` for threads in native code (~0.7 s under load in a sample, after the first frame, so only
+  `--exit-after-first-frame` loops see it).
 - **First launches of an app (2026-12-03):** a launch with no load hints still trails one with exact hints: the large
   R8 app with no class cache, ~515-540 ms speculating with its baseline profile, ~355 ms with exact hints, ~250 ms
   cached. The speculation finds the classes in another order than the app asks for them. Measured and not kept:

@@ -174,7 +174,9 @@ def main():
         with open(path, "w") as log:
             # Cold launches (APKSIM_STANDBY=0): a warm one runs in a standby JVM outside this process tree (its memory
             # would not be counted), and every instance would boot another standby beside it.
-            procs.append(subprocess.Popen([ROOT + "/apksim", "--headless", "--control", "auto", *opts, apk],
+            # At the default priority (ThreadQos): N instances at an app's own would take the Mac from the person at it.
+            boost = [] if any("apksim.noBoost" in o for o in opts) else ["--jvm", "-Dapksim.noBoost=true"]
+            procs.append(subprocess.Popen([ROOT + "/apksim", "--headless", "--control", "auto", *boost, *opts, apk],
                                           stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                           env=dict(os.environ, APKSIM_STANDBY="0")))
         insts.append(Instance(i, procs[-1], path))

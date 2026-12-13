@@ -17,7 +17,7 @@ cp "$APK" "$OUT/app.apk"
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
 # over the control channel, the adb device, --activity, the camera, crashes and exits), device (network, data slot, APK
-# cache, standby pool), replay (replay, bisect, journeys, coverage, screenshot tests), crawl and serve.
+# cache, standby pool, memory pressure), replay (replay, bisect, journeys, coverage, screenshot tests), crawl and serve.
 part() { [[ " ${SMOKE_PARTS:-all} " == *" all "* || " ${SMOKE_PARTS:-all} " == *" $1 "* ]]; }
 
 if part app; then
@@ -726,6 +726,9 @@ APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cach
 # --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.
 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/standby-pool-check.sh /opt/apksim/work app.apk apksim 3
+# Memory pressure: none answered during a launch or for a level that was there before it, a rise afterwards answered.
+docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
+  /checks/check-memory-pressure.sh app.apk apksim
 
 # Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
 # instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a

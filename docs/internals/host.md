@@ -20,8 +20,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   queue ends it, as do `Control.submit` and window input (`apksim-input-wait` thread); `-Dapksim.idleSleep=false`
   keeps the old 2 ms poll. `Host.Memory`: once the screen has been still for 2 s and the footprint has grown by
   `-Dapksim.idleGcMB` (256) since the last check, a full collection runs then (HotSpot does not count native memory);
-  under the Mac's memory pressure GpuBitmaps' caches go and a collection runs at once, and a standby quits
-  (`Footprint.pressure`). Once the screen has been still for 3 s (`-Dapksim.idleTrimMs`, 0 for never) the heap's
+  when the Mac's memory pressure rises above normal GpuBitmaps' caches go and a collection runs at once, and a
+  standby quits (`Footprint.pressure`); not during a launch, and not for a level that was already there when the
+  instance started (launch.md "Launches on a busy machine"). Once the screen has been still for 3 s (`-Dapksim.idleTrimMs`, 0 for never) the heap's
   unused pages go back to the system (`HeapTrim`, launch.md), again whenever the footprint has grown 16 MB past what
   the last trim left, at most every 10 s; the next frame or input ends it. Before (2026-11-07), slow drags drew ~170 frames a second at 120 Hz, a third never shown
   (`-Dapksim.offVsyncFrames=true` restores it). Without a window, `vsync PERIOD_US SHIFT_US` (sent by serve's page

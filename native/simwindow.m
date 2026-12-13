@@ -9,7 +9,6 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <AuthenticationServices/AuthenticationServices.h>
 #include <dlfcn.h>
-#include <pthread/qos.h>
 #include <jni.h>
 #include <pthread.h>
 
@@ -2479,12 +2478,6 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeVsyncStats(JNIEnv *env
     vsShown = vsRepeated = vsReplaced = 0;
   }
   return (*env)->NewStringUTF(env, out);
-}
-
-// Marks the calling thread as driving the UI, which a real app's UI threads get automatically. Otherwise
-// macOS may run it on an efficiency core and delay its timers to save power.
-JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeBoostThread(JNIEnv *env, jclass c) {
-  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 }
 
 // For the control channel's `paste`: same path as Cmd+V. Returns how many characters were queued.

@@ -113,6 +113,9 @@ public final class Main {
     System.setProperty("apksim.windowTitle", displayName);
     SimWindow.open(device.widthPx(), device.heightPx(), device.density(),
         displayName + " - " + device.name() + " " + device.widthDp() + "\u00d7" + device.heightDp() + " dp");
+    // From here the launch is what a person waits for (the window, if any, is open: a process has its role by now).
+    ThreadQos.ui();
+    ThreadQos.jvm();
     if (Skinning.current() != null) SimWindow.setSkin(Skinning.layout(device.widthPx(), device.heightPx(), 0));
     if (!SimWindow.isHeadless()) {
       // Device > Skin: the store is read off the launch's path (a few small files, but nothing a first frame needs).

@@ -262,6 +262,7 @@ public class SimRunner extends RobolectricTestRunner {
      */
     @Override
     public void setUpApplicationState(String testName, ConfigurationStrategy.Configuration config, AndroidManifest manifest) {
+      ThreadQos.ui();  // the Android main thread, before the app's first code (Application.onCreate) runs on it
       Timing.detail("setup-app-state");
       conscryptAhead();
       java.util.function.Supplier<AndroidManifest> deferred = deferredApkSetup;

@@ -78,7 +78,7 @@ final class HwRenderer {
   }
 
   private void rasterLoop() {
-    SimWindow.boostThread();
+    ThreadQos.ui();
     while (true) {
       go.acquireUninterruptibly();
       long t0 = System.nanoTime();
@@ -199,7 +199,7 @@ final class HwRenderer {
       // Runs on HWUI's render thread, the only way to reach that native thread from here.
       if (!renderThreadBoosted) {
         renderThreadBoosted = true;
-        SimWindow.boostThread();
+        ThreadQos.ui();
       }
       signalSynced();
     });

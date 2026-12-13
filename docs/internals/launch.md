@@ -93,7 +93,10 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   APK from `work/tmp/<pid>/launch.info`. Resolve paths from commands with `Storage.absolute`, not
   `Path.toAbsolutePath` (the JDK fixes that at JVM start).
 - `-Dapksim.timing=verbose` prints finer startup marks (app info, classes, sandbox, application state, host setup),
-  each with the process's CPU time so far (all threads).
+  each with the process's CPU time so far (all threads) and the marking thread's own account: its CPU time, and the
+  time it was blocked on monitors and waiting (parked, `Object.wait`, sleeping) since the first verbose mark. Wall
+  time between two marks that is none of the three is time the thread was ready to run and had no core ("Launches on
+  a busy machine").
 - Tried without gain: one merged uncompressed class-path jar (the JDK's 40-jar search per app class was not the
   cost), lower JIT thresholds (`CompileThresholdScaling` flooded the compile queue), more compiler threads.
 - Measured 2026-11-03 (JFR, `-Dapksim.timing=verbose`): of a ~310 ms warm launch of the test app, the APK index and
@@ -106,6 +109,55 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
 - Not tried: a standby prepared for the last APK (classes defined, resources parsed: ~40 ms more, but a second
   standby's memory for rebuilt APKs), per-APK AOT caches for app classes, WhiteBox-queued JIT of last launch's hot
   methods.
+
+## Launches on a busy machine
+With every core taken (another simulator, a build, a test suite) a warm launch took 1.2-2.7 s for the test app and
+up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7-1 s on a quiet Mac. Measured with
+`bench.py --load N` (N processes spinning; `cores` and `2x`), traced 2026-12-12:
+- **What it was.** The verbose marks' thread account (above) showed the Android main thread using the same CPU time
+  loaded as quiet (~160-200 ms from `activity-resumed` to `first-frame`), blocked 0 ms, waiting under 15 ms, while
+  the wall time between the marks went from ~150 ms to 500-1300 ms: it was ready to run and had no core. `sample`
+  on the instance agreed (no lock or condition wait of any size during the launch). Every thread of an instance ran
+  at macOS's default priority (31; `ps -M`), so beside 24 spinning processes on 12 cores the main thread got its
+  even share, a third of a core. With a window `SimWindow.boostThread` asked for the user-interactive class, but
+  only from `framework-ready` on (after the application's own start-up code), and **headless it had no effect at
+  all**: macOS honours the user-interactive and user-initiated classes only in a process with an application role,
+  which AppKit gives one with a window. In any other process `pthread_set_qos_class_self_np` answers 0, the thread
+  reports the class, and its priority stays 31 (a test program beside 24 spinners got 30-40% of a core with the
+  class and without it, and 100% with its precedence raised or with a role).
+- **The fix: `ThreadQos`** (`native/threadqos.c`, `libthreadqos`). The threads a person waits for ask for
+  user-interactive and, where the priority is still the default afterwards, have their precedence within the task
+  raised instead (`THREAD_PRECEDENCE_POLICY`, +16: priority 47, a foreground Mac app's UI thread's; no role needed).
+  `ui()`: the JVM's `main` thread from the launch's start (`Main`, after the window is open, when a windowed process
+  has its role), the Android main thread from `SimRunner.setUpApplicationState` (before `Application.onCreate`) and
+  again in `Host.run`, `apksim-raster` and HWUI's render thread (`HwRenderer`). `jvm()`: the VM thread, which runs
+  every collection and safepoint operation while the main thread waits for it (found by name among the process's
+  threads, raised through its Mach port: `Java: VM Thread`). `ps -M` on a headless instance: 5 threads at 47, the
+  rest at 31; with a window 5 at 46 (the class, honoured there) and 2 at 47.
+- **Off** in a standby until it takes a launch (its boot is background work; `Standby.requested`), for test runs
+  (`--instrument`: a suite's shards are batch work), on Linux (raising a priority there needs CAP_SYS_NICE), and with
+  `--jvm -Dapksim.noBoost=true` (on the warm list), which `crawl.py` and `fleet.py` pass: N instances at an app's
+  priority would take the Mac from the person at it.
+- **Candidates ruled out** (interleaved, a larger app the cache was not trained on, 24 spinners, 8 launches each):
+  the standby carrying a background class into its launch (its threads are at 31, with one dispatch thread at 20
+  and one at 4, before and after the hand-off); the main thread waiting on worker threads (class loading and
+  translation ahead, the APK's index and resource table at priority 37: 1098 ms against 1051 without, and the
+  thread account shows no wait); the JIT's compiler threads (at 37 with everything else: 935 ms against 843; alone, at 37 and at 47, on a Mac busy
+  with builds and short of memory: 1309 and 1444 ms against 1403). The VM thread is kept: 838 ms against 1051.
+- **Memory pressure during a launch** (confirmed): `Host.Memory` answers the Mac's pressure rising above normal with
+  a full collection, and its first reading compared against "normal", so on a Mac already at the warning level
+  every launch collected at its first tick, 60-150 ms between `activity-resumed` and `first-frame` (seen in 29 of
+  40 launches while the level was 2). Now the first reading only sets the level, and nothing is read before the
+  first frame. `scripts/check-memory-pressure.sh` (CI, device leg; the level from a file, `-Dapksim.test.pressureFile`)
+  fails on a collection for pressure that was already there and on a later rise left unanswered.
+- **Measured after** (2026-12-12, headless, interleaved with `-Dapksim.noBoost=true` as before; the Mac was busy with
+  other sessions' builds throughout, so "quiet" here is not idle), median warm first frame: the test app 647 ms quiet and 1530 ms beside 24 spinners
+  before, 525 and 572 ms after; the larger app 2575 and 5044 ms before, 1184 and 1338 ms after. `bench.py --load
+  cores,2x` in a calmer minute: the test app 359 ms quiet, 478 ms (12) and 428 ms (24, 1.19x); the larger app 990,
+  1094 and 1154 ms (1.17x). Frame rate on the Shader tab is the same with and without.
+- **Not done:** a cold launch's JVM boot (before `Main`) runs at the default priority, as does a standby's boot; the
+  app's own threads (its executors, coroutine dispatchers, OkHttp) stay at 31 where Android would have them in the
+  foreground group; nothing on Linux.
 
 ## Code notes
 - `Main`: entry point. Opens the window first, then installs app classes and runs Robolectric's JUnit runner on `Host`.
@@ -173,6 +225,7 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   the standby's warmup included, turns its checks back on: ShadowTrace threw "Section is already running" for an
   async section begun twice, which ended a large app opening a screen. Test runs keep ShadowTrace as it is.
 - `standby.c` (JNI) and `apksim-client.c` (the launcher's client): the warm-launch hand-off.
+- `ThreadQos`, `native/threadqos.c`: the priority of the main, drawing and VM threads ("Launches on a busy machine").
 - `heaptrim.c` (Mac and Linux): `HeapTrim`'s native side, see above.
 
 ## Rules
@@ -181,7 +234,9 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
 - **Launch benchmarks after a build:** after one that changes what the class cache's key covers (the translator,
   `AppClasses`, `ClassCache`: `ClassCache.keyPart`), the first launch of each APK other than the test app is cold (no
   class cache; other builds keep it). Run each APK once before `bench.py`, or compare against a baseline with the same
-  cache state. Warm-launch timings swing with machine load (another VM, an emulator): compare interleaved A/B runs.
+  cache state. Warm-launch timings swing with machine load (another VM, an emulator): compare interleaved A/B runs,
+  and say what a change does on a busy Mac with `bench.py --load cores,2x` (each round takes a quiet launch and a
+  loaded one in turn).
 - **Memory figures need the machine's state beside them.** `footprint` counts compressed pages, malloc's share swung
   between 47 and 100 MB from run to run before `MallocSpaceEfficient`, and under memory pressure (`sysctl
   kern.memorystatus_vm_pressure_level` above 1) standbys quit and instances collect at once. Compare interleaved runs

@@ -122,8 +122,6 @@ final class SimWindow {
 
   private static native String nativeDisplayInfo();
 
-  private static native void nativeBoostThread();
-
   private static native int nativePaste();
 
   private static native String nativeClipboardText();
@@ -145,11 +143,6 @@ final class SimWindow {
   /** Types the Mac clipboard's text into the app, like Cmd+V in the window. */
   static int paste() {
     return headless ? 0 : nativePaste();
-  }
-
-  /** Call on threads that produce frames. */
-  static void boostThread() {
-    if (!headless && !Boolean.getBoolean("apksim.noBoost")) nativeBoostThread();
   }
 
   /**
