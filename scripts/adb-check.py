@@ -252,9 +252,13 @@ def dumpsys(serial):
     for _ in range(3):
         adb(serial, "shell", "input", "swipe", "400", "1500", "400", "300")
     time.sleep(0.5)
-    m = re.search(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"Background\"", adb(serial, "shell", "apksim", "nodes"))
+    nodes = adb(serial, "shell", "apksim", "nodes")
+    m = re.search(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"Background\"", nodes)
     if not m:
-        fail("the Settings tab has no Background button")
+        # What was on the screen instead says which step went wrong (another activity in front, the tab not switched,
+        # the list scrolled somewhere else).
+        fail(f"the Settings tab has no Background button; activity: {adb(serial, 'shell', 'apksim', 'activity').strip()!r}; "
+             f"nodes: {nodes[:1500]!r}")
     x, y = (int(m.group(1)) + int(m.group(3))) // 2, (int(m.group(2)) + int(m.group(4))) // 2
     out = adb(serial, "shell", f"input tap {x} {y}; dumpsys alarm; dumpsys jobscheduler")
     if "Current Alarm Manager state:" not in out or not re.search(r"Pending alarm batches: [1-9]", out) \
