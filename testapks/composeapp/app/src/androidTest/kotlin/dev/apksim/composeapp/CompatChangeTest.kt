@@ -114,4 +114,18 @@ class CompatChangeTest {
     val out = shell("apksim gaps")
     assertTrue(out, out.contains("baseline natives not counted"))
   }
+
+  /**
+   * VMRuntime.setHiddenApiExemptions (an Android-aware library, such as Media3's player, calls it at startup) is a
+   * harmless default in the sim: it must not show in `gaps`.
+   */
+  @Test
+  fun hiddenApiExemptionsIsNotAGap() {
+    if (!onApksim) return
+    val vm = Class.forName("dalvik.system.VMRuntime")
+    val rt = vm.getMethod("getRuntime").invoke(null)
+    vm.getMethod("setHiddenApiExemptions", Array<String>::class.java).invoke(rt, arrayOf("L"))
+    val out = shell("apksim gaps")
+    assertTrue(out, !out.contains("setHiddenApiExemptions"))
+  }
 }

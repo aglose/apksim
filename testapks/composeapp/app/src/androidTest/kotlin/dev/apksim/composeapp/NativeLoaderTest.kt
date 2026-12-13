@@ -42,6 +42,9 @@ class NativeLoaderTest {
   // timerfd: counts added up for a late reader, EAGAIN, disarm, EINVAL, 200 create/close cycles (issue 477).
   @Test fun timerfdCountsLikeLinux() = assertEquals("ok", LoaderFixture.check("timerfd"))
 
+  // setpriority on a thread of the process succeeds, as on a device (Flutter's engine logs a failure otherwise).
+  @Test fun setpriorityOnOwnThreadsSucceeds() = assertEquals("ok", LoaderFixture.check("priority"))
+
   // The NDK's ALooper on a native thread, run with pollOnce: a periodic timerfd, idents, a wake (issue 477).
   @Test fun aNativeThreadsLooperRunsATimerfdAndPipes() = assertEquals("ok", LoaderFixture.check("looperThread"))
 

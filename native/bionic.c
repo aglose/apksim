@@ -710,6 +710,9 @@ static int s_pthread_setname(pthread_t t, const char *name) {
   return 0;
 }
 static int s_setschedparam(pthread_t t, int p, void *x) { return 0; }
+// An app may set the priority of its own threads on Android; macOS refuses a Linux tid (ESRCH). Nothing changes: the
+// caller (Flutter's engine logs a failure) gets success.
+static int s_setpriority(int which, unsigned id, int prio) { return 0; }
 static int s_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d) { return 0; }
 static long s_gettid(void) {
   uint64_t id;
@@ -1328,7 +1331,7 @@ static const Entry table[] = {
     E("pthread_barrier_wait", s_barrier_wait), E("pthread_barrierattr_init", s_barrierattr_init),
     E("pthread_barrierattr_destroy", s_barrierattr_destroy), E("pthread_barrierattr_setpshared", s_barrierattr_setpshared),
     E("pthread_barrierattr_getpshared", s_barrierattr_getpshared),
-    E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam),
+    E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("fcntl", s_fcntl), E("ioctl", s_ioctl),

@@ -52,3 +52,5 @@ dalvik.system.VMRuntime.notifyNativeAllocationsInternal()V
 dalvik.system.VMRuntime.registerNativeAllocation(J)V
 dalvik.system.VMRuntime.registerNativeFree(J)V
 dalvik.system.VMRuntime.setDedupeHiddenApiWarnings(Z)V
+dalvik.system.VMRuntime.setHiddenApiAccessLogSamplingRate(I)V
+dalvik.system.VMRuntime.setHiddenApiExemptions([Ljava/lang/String;)V

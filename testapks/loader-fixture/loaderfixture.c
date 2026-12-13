@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -905,6 +906,16 @@ static const char *check_timerfd(void) {
   return "ok";
 }
 
+// Thread priorities: Flutter's engine (and others) lower or raise the priority of their threads with setpriority and
+// log a failure. Android lets an app do it for its own threads, so it must succeed (here it changes nothing).
+static const char *check_priority(void) {
+  pid_t tid = gettid();
+  if (setpriority(PRIO_PROCESS, tid, 0)) FAIL("setpriority(tid, 0): errno %d", errno);
+  if (setpriority(PRIO_PROCESS, tid, -8)) FAIL("setpriority(tid, -8): errno %d", errno);
+  if (setpriority(PRIO_PROCESS, 0, 10)) FAIL("setpriority(self, 10): errno %d", errno);
+  return "ok";
+}
+
 // ---------------------------------------------------------------- JNI
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv *env, jobject self, jstring jname) {
   (void)self;
@@ -918,6 +929,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "setjmp")   ? check_setjmp()
                   : !strcmp(name, "zlib")     ? check_zlib()
                   : !strcmp(name, "timerfd")  ? check_timerfd()
+                  : !strcmp(name, "priority") ? check_priority()
                   : !strcmp(name, "looperThread") ? check_looper_thread()
                   : !strcmp(name, "looperJavaAdd") ? looper_java_add()
                   : !strcmp(name, "looperJavaWrite") ? looper_java_write()
