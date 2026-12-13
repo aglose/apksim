@@ -3,7 +3,7 @@
 # the product, so the job passes whatever it finds; it fails only when the tool does (a build, a download or a hash).
 # Not a required check: it runs nightly and by hand, and the JSON report is the artifact (diff two with --fail-on-new).
 # The run-time half (job `launch`, scripts/corpus-run.py) runs weekly and by hand: every APK launched headless for 15 s
-# in the Linux image, its first frame or the failure's first line recorded (docs/corpus.md has the table).
+# in the linux/arm64 image, its first frame or the failure's first line recorded (docs/corpus.md has the table).
 name: corpus
 on:
   schedule:
@@ -57,14 +57,37 @@ jobs:
           path: out/
           retention-days: 30
 
-  launch:
-    # Weekly and by hand, not nightly: 16 launches of 15 s each, in the image (the same one the smoke test runs).
+  # The test app's APKs (the image trains its startup cache on it): Google's Android build tools run on x86_64 Linux
+  # only, so the arm64 launch job below takes them from here, as ci.yml's linux-smoke-arm64 does.
+  testapp:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 5 * * 0'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/linux-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp/app/build/outputs/apk
+          retention-days: 1
+
+  # Weekly and by hand, not nightly: 16 launches of 15 s each. On an arm64 runner and the linux/arm64 image: most of the
+  # list ships arm64-v8a libraries only, which an x86_64 image would not load, so the table would show the ABI, not the
+  # apps. The result still differs from the Mac's (Linux's shim, Mesa): compare one week with the next.
+  launch:
+    needs: testapp
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp/app/build/outputs/apk
+      - uses: ./.github/actions/linux-build
+        with:
+          test-app: 'false'
       - name: Downloaded APKs
         uses: actions/cache/restore@v4
         with:
@@ -73,7 +96,7 @@ jobs:
       - name: The runner's own proof (its parsing of a launch's output)
         run: python3 scripts/corpus-run.py --selftest
       - name: Build the image
-        run: scripts/docker-build.sh apksim:corpus
+        run: scripts/docker-build.sh apksim:corpus --platform linux/arm64
       - name: Launch every app
         shell: bash
         env:

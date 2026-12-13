@@ -87,11 +87,12 @@ what CI does. A first frame says the app drew once, not that it works: the point
 apps went from `fail` to `ok` between two weeks. Exit 0 whatever happened, 1 only when the tool itself failed.
 `--selftest` (no download, no launch) checks how the script reads a launch's output.
 
-`.github/workflows/corpus.yml`'s `launch` job runs it weekly (Sunday) and by hand, in the Linux image, writes the table
-to the job summary and keeps the JSON as `corpus-run-report`. Not a required check. Times from a shared
+`.github/workflows/corpus.yml`'s `launch` job runs it weekly (Sunday) and by hand, in the linux/arm64 image on an arm64
+runner (the apps ship arm64-v8a libraries: an x86_64 image would load none of them), writes the table
+to the job summary and keeps the JSON as `corpus-run-report`. Not a required check; a hand dispatch runs the nightly job too (its `only` input narrows both). Times from a shared
 runner are for comparing one week with the next, not with a Mac's.
 
-### Result (apksim a4a7b81b, macOS, 2026-12-13, `--seconds 15`)
+### Result (apksim a4a7b81b, macOS, December 2026, `--seconds 15`)
 
 | APK | stack | result | what happened |
 |---|---|---|---|
@@ -108,16 +109,16 @@ runner are for comparing one week with the next, not with a Mac's.
 | jitsi | React Native, WebRTC | fail | `NullPointerException: Cannot invoke "f3.z.z()" because "<local9>" is null at f3.N.u` (React Native start-up) |
 | demodulate | React Native | fail | exit 10: `NullPointerException` in `java.io.File.<init>` from SoLoader's `ApplicationSoSource` (the application's native library folder is null) |
 | syncup | React Native | fail | the same SoLoader `NullPointerException` |
-| gramophone | Media3 | fail | `NoSuchMethodError: com.google.common.base.Joiner.<init>(String, int)` from the app's `kotlinx.coroutines.flow.FlowKt.<clinit>`: the runtime's Guava answers before the app's (the plan's D1) |
+| gramophone | Media3 | fail | `NoSuchMethodError: com.google.common.base.Joiner.<init>(String, int)` from the app's `kotlinx.coroutines.flow.FlowKt.<clinit>`: the runtime's Guava answers before the app's |
 | wireguard | Go library | fail | killed by SIGSYS about 1 s in (`libwg-go.so`: `setresuid`, `setresgid` have no implementation) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
-Six of sixteen reach a first frame. No React Native app of the list runs today (the plan asked for one that does: the
-three that exist stop in start-up code, two of them in the same SoLoader call, which is the next thing to look at), nor does any Flutter one. The gramophone row is D1's: it changes when the
-runtime's Guava no longer shadows the app's. A row that changes between two weekly runs is the signal; read the
+Six of sixteen reach a first frame. No React Native app of the list runs today (one that does was wanted: the
+three that exist stop in start-up code, two of them in the same SoLoader call, which is the next thing to look at), nor does any Flutter one. The gramophone row is the runtime's Guava answering before the app's (`guava` in `work/lib` shadows `com.google.common`
+in the app's DEX); it should change when that is fixed. A row that changes between two weekly runs is the signal; read the
 JSON of both.
 
-## Findings (apksim at the time of writing, macOS, 2026-11-18)
+## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down: December 2026)
 
 | APK | stack | classes | translate failures | link errors | missing imports |
 |---|---|---|---|---|---|
@@ -157,6 +158,10 @@ Link errors:
   is a known gap rather than a crash. It does mean an app that gates on the level reads a lower one than a current phone.
 - **homeassistant 1 `abstract-special`**: `CronetEngineBase.newBidirectionalStreamBuilder` calls the superclass's abstract
   method of the same signature (AbstractMethodError if reached; the bundled Cronet's own code, probably a path nothing takes).
+
+- **demodulate 43 `icce-indirect-super`, syncup 5 `no-such-method`**: not looked at. demodulate is the jitsi shape again
+  (`AwakeTimeSinceBootClock.now`, `RootViewManager.removeAllViews`: React Native view managers). Neither app gets past
+  SoLoader start-up in the launch run, so whether any is reached is unknown.
 
 Since the check resolves against the runtime's whole class path (2026-12-12; the table above is from before):
 wikipedia 10, homeassistant 24 and gramophone 2 link errors, the new ones all framework methods newer than API 36

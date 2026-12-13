@@ -62,19 +62,19 @@ def classify(lines, ended, status, seconds):
         except ValueError:
             name = "signal %d" % -status
         detail = ("killed by %s: %s" % (name, detail)) if detail else "killed by " + name
-    if not detail and ended and status:
+    if not detail and ended and status is not None:
         tail = [l.strip() for l in lines if l.strip()]
         detail = tail[-1] if tail else "exit %s with no output" % status
     if frame is not None and not ended:
         return "ok", frame, ""
     if frame is not None:
-        return "frame+exit", frame, "exit %s: %s" % (status, detail) if detail else "exit %s" % status
+        return "frame+exit", frame, detail if detail.startswith(("[apksim] exit", "killed by")) else (("exit %s: %s" % (status, detail)) if detail else "exit %s" % status)
     if not ended:
         return "fail", None, "no first frame in %d s%s" % (seconds, (": " + detail) if detail else "")
     return "fail", None, detail or "exit %s with no output" % status
 
 
-def launch(cmd, apk, seconds):
+def launch(cmd, apk, seconds, name=None):
     env = dict(os.environ, APKSIM_STANDBY="0")
     argv = cmd + ["--headless", "--no-network", apk]
     t0 = time.time()
@@ -83,11 +83,13 @@ def launch(cmd, apk, seconds):
     lines = []
     t = threading.Thread(target=lambda: [lines.append(l.rstrip("\n")) for l in p.stdout], daemon=True)
     t.start()
+    seen = None
     try:
         p.wait(timeout=seconds)
         ended = True
     except subprocess.TimeoutExpired:
         ended = False
+        seen = len(lines)  # what the app printed in its window: not what its shutdown prints
         # Our own process group only (never pkill by name: other apksim instances may be running).
         try:
             os.killpg(p.pid, signal.SIGTERM)
@@ -97,7 +99,15 @@ def launch(cmd, apk, seconds):
                 os.killpg(p.pid, signal.SIGKILL)
             except Exception:
                 pass
+            if name:  # the docker client's death does not stop its container
+                subprocess.run(["docker", "kill", name], capture_output=True)
+            try:
+                p.wait(timeout=10)
+            except Exception:
+                pass
     t.join(5)
+    if seen is not None:
+        lines = lines[:seen]
     return lines, ended, (p.returncode if ended else None), round(time.time() - t0, 1)
 
 
@@ -158,7 +168,7 @@ def main():
             print("   " + err, flush=True)
             rows.append(row)
             continue
-        c, apk, tmp = cmd, path, None
+        c, apk, tmp, name = cmd, path, None, None
         if any("{dir}" in x for x in cmd):  # a container: the APK is /work/app.apk in a folder of its own
             tmp = os.path.join(a.cache, app["name"], "run")
             shutil.rmtree(tmp, ignore_errors=True)
@@ -168,7 +178,10 @@ def main():
             except OSError:
                 shutil.copy(path, os.path.join(tmp, "app.apk"))
             c, apk = [x.replace("{dir}", os.path.abspath(tmp)) for x in cmd], "app.apk"
-        lines, ended, status, secs = launch(c, apk, a.seconds)
+            if c[:2] == ["docker", "run"]:
+                name = "corpus-run-%d-%s" % (os.getpid(), app["name"])
+                c = c[:2] + ["--name", name] + c[2:]
+        lines, ended, status, secs = launch(c, apk, a.seconds, name)
         result, frame, detail = classify(lines, ended, status, a.seconds)
         row.update(result=result, firstFrameMs=frame, detail=detail, status=status, seconds=secs, lines=len(lines))
         print("   %s%s%s" % (result, (" first frame %d ms" % frame) if frame is not None else "", (": " + detail) if detail else ""), flush=True)
