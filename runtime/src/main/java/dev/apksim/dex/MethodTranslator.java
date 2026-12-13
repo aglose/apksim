@@ -148,12 +148,12 @@ final class MethodTranslator implements Opcodes {
   private boolean covIface;
   private Map<Integer, Integer> covLines; // source line -> slot, for this method
 
-  /** Coverage: this method has slot {@code method}; each line its debug info names gets a counter of its own. */
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
     superInterfaceSink = sink;
   }
 
+  /** Coverage: this method has slot {@code method}; each line its debug info names gets a counter of its own. */
   void cover(Coverage.Slots slots, int method, boolean ownerIsInterface) {
     cov = slots;
     covMethod = method;
