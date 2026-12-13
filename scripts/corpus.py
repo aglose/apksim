@@ -103,7 +103,7 @@ def shim_symbols():
     """The names the loader's shim tables answer (bionic_lookup and its helper tables), for this OS."""
     names = set()
     mac = sys.platform == "darwin"
-    files = ["native/bionic.c", "native/bionic_net.c"] if mac else ["native/linux/bionic_linux.c"]
+    files = ["native/bionic.c", "native/bionic_net.c", "native/bionic_events.c"] if mac else ["native/linux/bionic_linux.c"]
     for f in files:
         text = open(os.path.join(ROOT, f)).read()
         names.update(re.findall(r'\bE\("([^"]+)"', text))

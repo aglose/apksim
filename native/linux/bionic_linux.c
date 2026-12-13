@@ -39,6 +39,8 @@ static int s_system_property_get(const char *n, char *v) {
   return 0;
 }
 static void *s_system_property_find(const char *n) { return NULL; }
+// No property is found, so a caller has no prop_info to read: the readers take the NULL it should not pass them.
+static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, unsigned), void *cookie) {}
 static int s_api_level(void) { return 36; }
 static void s_set_abort_message(const char *m) { fprintf(stderr, "F/libc: %s\n", m); }
 static void s_noop(void) {}
@@ -507,7 +509,7 @@ static const Entry table[] = {
     E("longjmp", _longjmp), E("siglongjmp", _longjmp), E("_longjmp", _longjmp),
     E("fwrite", s_fwrite), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
     E("vfprintf", s_vfprintf), E("eglGetCurrentContext", s_null),
-    E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find),
+    E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find), E("__system_property_read_callback", s_system_property_read_callback),
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),
     E("android_fdsan_exchange_owner_tag", s_noop), E("android_fdsan_close_with_tag", close), E("android_fdsan_get_owner_tag", s_zero),
     E("__android_log_print", s_log_print), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),

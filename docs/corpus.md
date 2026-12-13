@@ -39,7 +39,7 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
    weak ones are left out, as the loader leaves them null), no table of the shim answers (`native/bionic.c`,
-   `bionic_net.c`, `jnigraphics.c`, `alooper.c` on the Mac; `native/linux/bionic_linux.c` on Linux) and no host library
+   `bionic_net.c`, `bionic_events.c`, `jnigraphics.c`, `alooper.c` on the Mac; `native/linux/bionic_linux.c` on Linux) and no host library
    has (dlsym through ctypes). The loader binds such an import to a stub that logs when it is called
    (`elfloader.c` `missing_stub`), so a symbol here is a crash or a silent no-op at run time only if the app reaches it.
    The host half is the Python process's view (`dlsym` through ctypes: libc, libm, libz, libc++ where there is one) plus
@@ -103,10 +103,10 @@ runner are for comparing one week with the next, not with a Mac's.
 | gramophone | Media3 | ok, 2.8 s | (crashed on the runtime's Guava before relocation, D1) |
 | mpv | libmpv, FFmpeg | ok, 1.8 s | |
 | fossify-gallery | Views, image codecs | ok, 2.2 s | |
-| localsend | Flutter | fail | exit 134: Dart's event handler aborts, `pipe2` unsupported by the loader (`eventhandler_linux.cc: 78: Pipe creation failed`) |
-| trudido | Flutter | fail | the same abort |
-| tu-expense | Flutter | fail | the same abort |
-| sossoldi | Flutter | fail | the same abort |
+| localsend | Flutter | fail | SIGSEGV in `libflutter.so`: the engine reads its `flutter_assets` through `AAssetManager_*`/`AAsset_*`, which have no implementation (after `pipe2`, eventfd and epoll landed, C1; EGL fails before that and is only logged) |
+| trudido | Flutter | fail | the same crash |
+| tu-expense | Flutter | fail | the same crash |
+| sossoldi | Flutter | fail | the same crash |
 | jitsi | React Native, WebRTC | fail | `NullPointerException: Cannot invoke "f3.z.z()" because "<local9>" is null at f3.N.u` (React Native start-up) |
 | demodulate | React Native | fail | exit 10: `NullPointerException` in `java.io.File.<init>` from SoLoader's `ApplicationSoSource` (the application's native library folder is null) |
 | syncup | React Native | fail | the same SoLoader `NullPointerException` |

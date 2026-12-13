@@ -28,6 +28,7 @@
 
 int bionic_errno_to_android(int host);
 void timerfd_closing(int fd);  // bionic.c: a timer fd being closed releases its thread
+void events_closing(int fd);   // bionic_events.c: an eventfd or epoll fd being closed is freed, a watched fd forgotten
 
 // ---------------------------------------------------------------- numbers
 
@@ -279,6 +280,7 @@ static int net_close(int fd) {
   }
   pthread_mutex_unlock(&nl_lock);
   timerfd_closing(fd);
+  events_closing(fd);
   return close(fd);
 }
 

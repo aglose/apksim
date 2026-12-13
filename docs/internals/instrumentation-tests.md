@@ -174,7 +174,9 @@ The native loader's is `testapks/loader-fixture` (`loaderfixture.c`, built with 
 test app's `jniLibs` for arm64-v8a and x86_64; the `.so` files are committed so the test app needs no NDK), run by
 `NativeLoaderTest` in the suite, so on the Mac and in both Linux images: the stack guard through the thread pointer,
 TLS on several threads with registers live across the access (TLSDESC on arm64), barriers (reused, destroyed at once), mutexes and condition
-variables at 4 mod 8 (boxed on both Linux architectures), thread attributes with `pthread_getattr_np` and an app-supplied stack, and setjmp/longjmp into bionic's jmp_buf. It is
+variables at 4 mod 8 (boxed on both Linux architectures), thread attributes with `pthread_getattr_np` and an app-supplied stack, setjmp/longjmp into bionic's jmp_buf, and
+what Flutter's engine and Dart need first (`pipe2`, `eventfd`, epoll level-triggered, edge-triggered and one-shot, system
+properties, CPU affinity; native.md). It is
 built for API 29, so it also has Android's own RELR tags (`DT_ANDROID_RELR`, which the NDK writes for API 28-29
 libraries); the loader once skipped them and called an unrelocated initialiser. Beside it, `pagefixture.c` builds two
 libraries linked for 4 KB pages: `libpagefixture4k.so` (code and RELRO on one 16 KB page: must load and run on the

@@ -7,10 +7,13 @@
 // returns "ok" or what went wrong. A device's bionic passes them all, so they test the device's behaviour, not
 // apksim's. The test app's NativeLoaderTest calls them through LoaderFixture. Built by build.sh into the test app's
 // jniLibs.
+#define _GNU_SOURCE
 #include <android/looper.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <poll.h>
+#include <sched.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <setjmp.h>
@@ -18,7 +21,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/system_properties.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -914,6 +921,271 @@ static const char *check_priority(void) {
   // Lowering only: raising needs a privilege a Linux image's process lacks, and the shim is not the thing under test there.
   if (setpriority(PRIO_PROCESS, tid, 5)) FAIL("setpriority(tid, 5): errno %d", errno);
   if (setpriority(PRIO_PROCESS, tid, 0) && errno != EACCES) FAIL("setpriority(tid, back to 0): errno %d", errno);
+  // The engine pins its raster and UI threads to the faster cores, and reads its own scheduling first.
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (sched_getaffinity(0, sizeof set, &set)) FAIL("sched_getaffinity: errno %d", errno);
+  if (CPU_COUNT(&set) < 1) FAIL("sched_getaffinity gave no CPU");
+  if (sched_setaffinity(0, sizeof set, &set)) FAIL("sched_setaffinity(all of them): errno %d", errno);
+  int policy = -1;
+  struct sched_param sp = {0};
+  int r = pthread_getschedparam(pthread_self(), &policy, &sp);
+  if (r) FAIL("pthread_getschedparam: %d", r);
+  if (policy != SCHED_OTHER) FAIL("pthread_getschedparam gave policy %d, not SCHED_OTHER", policy);
+  return "ok";
+}
+
+// pipe2 with Linux's flags, as Dart's event handler makes its wake-up pipe (and every Flutter app aborts without).
+static const char *check_pipe2(void) {
+  int p[2];
+  if (pipe2(p, O_CLOEXEC | O_NONBLOCK)) FAIL("pipe2(O_CLOEXEC | O_NONBLOCK): errno %d", errno);
+  for (int i = 0; i < 2; i++) {
+    if (!(fcntl(p[i], F_GETFD) & FD_CLOEXEC)) FAIL("pipe2: end %d has no FD_CLOEXEC", i);
+    if (!(fcntl(p[i], F_GETFL) & O_NONBLOCK)) FAIL("pipe2: end %d is blocking", i);
+  }
+  char c = 0;
+  if (read(p[0], &c, 1) != -1 || errno != EAGAIN) FAIL("an empty non-blocking pipe2 read was not EAGAIN (errno %d)", errno);
+  if (write(p[1], "x", 1) != 1 || read(p[0], &c, 1) != 1 || c != 'x') FAIL("a byte did not go through the pipe");
+  close(p[0]);
+  close(p[1]);
+  if (pipe2(p, 0)) FAIL("pipe2(0): errno %d", errno);
+  if ((fcntl(p[0], F_GETFD) & FD_CLOEXEC) || (fcntl(p[0], F_GETFL) & O_NONBLOCK)) FAIL("pipe2(0) set flags");
+  close(p[0]);
+  close(p[1]);
+  if (pipe2(p, O_APPEND) != -1 || errno != EINVAL) FAIL("pipe2(O_APPEND) was not EINVAL (errno %d)", errno);
+  return "ok";
+}
+
+// eventfd: an 8-byte counter writes add to and a read takes (one at a time with EFD_SEMAPHORE), readable while not
+// zero, as Rust's mio and other event loops wake their epoll with.
+static int efd_for_thread;
+static void *efd_writer(void *arg) {
+  struct timespec d = {0, 50 * 1000000};
+  nanosleep(&d, NULL);
+  uint64_t one = 1;
+  return write(efd_for_thread, &one, 8) == 8 ? NULL : (void *)1;
+}
+static const char *check_eventfd(void) {
+  int e = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (e < 0) FAIL("eventfd: errno %d", errno);
+  if (!(fcntl(e, F_GETFD) & FD_CLOEXEC)) FAIL("eventfd: no FD_CLOEXEC");
+  uint64_t v = 0;
+  if (read(e, &v, 8) != -1 || errno != EAGAIN) FAIL("reading a zero eventfd was not EAGAIN (errno %d)", errno);
+  struct pollfd pf = {e, POLLIN, 0};
+  if (poll(&pf, 1, 0) != 0) FAIL("a zero eventfd polled readable");
+  v = 1;
+  if (write(e, &v, 8) != 8) FAIL("eventfd write 1: errno %d", errno);
+  v = 2;
+  if (write(e, &v, 8) != 8) FAIL("eventfd write 2: errno %d", errno);
+  if (poll(&pf, 1, 0) != 1 || !(pf.revents & POLLIN)) FAIL("an eventfd at 3 did not poll readable");
+  pf.events = POLLOUT;
+  if (poll(&pf, 1, 0) != 1 || !(pf.revents & POLLOUT)) FAIL("an eventfd did not poll writable");
+  pf.events = POLLIN;
+  v = 0;
+  if (read(e, &v, 8) != 8 || v != 3) FAIL("eventfd read gave %llu, not 3", (unsigned long long)v);
+  if (read(e, &v, 8) != -1 || errno != EAGAIN) FAIL("a second read was not EAGAIN (errno %d)", errno);
+  if (poll(&pf, 1, 0) != 0) FAIL("a drained eventfd polled readable");
+  uint32_t small;
+  v = 1;
+  write(e, &v, 8);
+  if (read(e, &small, 4) != -1 || errno != EINVAL) FAIL("a 4-byte read was not EINVAL (errno %d)", errno);
+  v = UINT64_MAX;
+  if (write(e, &v, 8) != -1 || errno != EINVAL) FAIL("writing 2^64-1 was not EINVAL (errno %d)", errno);
+  v = UINT64_MAX - 1;  // 1 + (2^64 - 2) would pass the limit
+  if (write(e, &v, 8) != -1 || errno != EAGAIN) FAIL("overflowing a non-blocking eventfd was not EAGAIN (errno %d)", errno);
+  close(e);
+  e = eventfd(2, EFD_SEMAPHORE | EFD_NONBLOCK);
+  if (e < 0) FAIL("eventfd(2, EFD_SEMAPHORE): errno %d", errno);
+  for (int i = 0; i < 2; i++)
+    if (read(e, &v, 8) != 8 || v != 1) FAIL("semaphore read %d gave %llu, not 1", i, (unsigned long long)v);
+  if (read(e, &v, 8) != -1 || errno != EAGAIN) FAIL("a third semaphore read was not EAGAIN (errno %d)", errno);
+  close(e);
+  // A blocking read waits for another thread's write.
+  efd_for_thread = eventfd(0, 0);
+  pthread_t t;
+  if (pthread_create(&t, NULL, efd_writer, NULL)) FAIL("pthread_create failed");
+  v = 0;
+  ssize_t r = read(efd_for_thread, &v, 8);
+  void *res;
+  pthread_join(t, &res);
+  close(efd_for_thread);
+  if (r != 8 || v != 1 || res) FAIL("a blocking read gave %zd, value %llu", r, (unsigned long long)v);
+  for (int i = 0; i < 200; i++) {
+    int f = eventfd(0, EFD_CLOEXEC);
+    if (f < 0) FAIL("eventfd failed after %d create/close cycles: errno %d", i, errno);
+    close(f);
+  }
+  return "ok";
+}
+
+// epoll as Dart's event handler (level-triggered for its wake-up pipe and listening sockets, edge-triggered for the
+// rest) and mio (edge-triggered, an eventfd to wake it) use it: data comes back as given, an fd's read and write
+// readiness come as one event, one-shot fds wait for EPOLL_CTL_MOD, a closed writer is EPOLLHUP.
+static int ep_wait(int ep, struct epoll_event *ev, int n, int ms) {
+  int r;
+  do r = epoll_wait(ep, ev, n, ms); while (r < 0 && errno == EINTR);
+  return r;
+}
+static int ep_for_thread, efd_wake;
+static void *ep_waker(void *arg) {
+  struct timespec d = {0, 50 * 1000000};
+  nanosleep(&d, NULL);
+  uint64_t one = 1;
+  return write(efd_wake, &one, 8) == 8 ? NULL : (void *)1;
+}
+static const char *check_epoll(void) {
+  struct epoll_event ev[8];
+  if (epoll_create1(0x1234) != -1 || errno != EINVAL) FAIL("epoll_create1(bad flags) was not EINVAL (errno %d)", errno);
+  int ep = epoll_create1(EPOLL_CLOEXEC);
+  if (ep < 0) FAIL("epoll_create1: errno %d", errno);
+  if (!(fcntl(ep, F_GETFD) & FD_CLOEXEC)) FAIL("epoll_create1(EPOLL_CLOEXEC): no FD_CLOEXEC");
+  if (epoll_wait(ep, ev, 0, 0) != -1 || errno != EINVAL) FAIL("maxevents 0 was not EINVAL (errno %d)", errno);
+  // Level-triggered.
+  int lt[2];
+  pipe2(lt, O_NONBLOCK | O_CLOEXEC);
+  struct epoll_event e = {.events = EPOLLIN, .data.u64 = 0x1122334455667788ull};
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, lt[0], &e)) FAIL("EPOLL_CTL_ADD: errno %d", errno);
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, lt[0], &e) != -1 || errno != EEXIST) FAIL("adding twice was not EEXIST (errno %d)", errno);
+  if (epoll_ctl(ep, EPOLL_CTL_MOD, lt[1], &e) != -1 || errno != ENOENT) FAIL("MOD of an fd not added was not ENOENT (errno %d)", errno);
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, ep, &e) != -1 || errno != EINVAL) FAIL("adding the epoll fd to itself was not EINVAL (errno %d)", errno);
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, 9999, &e) != -1 || errno != EBADF) FAIL("adding a closed fd was not EBADF (errno %d)", errno);
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("an empty pipe was ready");
+  struct timespec a, b;
+  clock_gettime(CLOCK_MONOTONIC, &a);
+  if (ep_wait(ep, ev, 8, 60) != 0) FAIL("a 60 ms wait on an empty pipe gave events");
+  clock_gettime(CLOCK_MONOTONIC, &b);
+  long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+  if (ms < 50 || ms > 2000) FAIL("a 60 ms epoll_wait took %ld ms", ms);
+  write(lt[1], "ab", 2);
+  for (int i = 0; i < 2; i++) {
+    int n = ep_wait(ep, ev, 8, 1000);
+    if (n != 1 || !(ev[0].events & EPOLLIN) || ev[0].data.u64 != 0x1122334455667788ull)
+      FAIL("level-triggered wait %d gave %d events (0x%x, data %llx)", i, n, n > 0 ? ev[0].events : 0, n > 0 ? (unsigned long long)ev[0].data.u64 : 0ull);
+  }
+  char buf[16];
+  read(lt[0], buf, sizeof buf);
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("a drained level-triggered pipe stayed ready");
+  if (epoll_ctl(ep, EPOLL_CTL_DEL, lt[0], NULL)) FAIL("EPOLL_CTL_DEL: errno %d", errno);
+  write(lt[1], "c", 1);
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("a deleted fd still gave events");
+  if (epoll_ctl(ep, EPOLL_CTL_DEL, lt[0], NULL) != -1 || errno != ENOENT) FAIL("deleting twice was not ENOENT (errno %d)", errno);
+  // Edge-triggered: one event per arrival, not per wait.
+  e.events = EPOLLIN | EPOLLET;
+  e.data.u64 = 2;
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, lt[0], &e)) FAIL("ADD with EPOLLET: errno %d", errno);
+  if (ep_wait(ep, ev, 8, 1000) != 1 || ev[0].data.u64 != 2) FAIL("edge-triggered: data already there gave no event");
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("edge-triggered: the same data gave a second event");
+  write(lt[1], "d", 1);
+  if (ep_wait(ep, ev, 8, 1000) != 1) FAIL("edge-triggered: new data gave no event");
+  read(lt[0], buf, sizeof buf);
+  epoll_ctl(ep, EPOLL_CTL_DEL, lt[0], NULL);
+  // One-shot: disabled after one event until EPOLL_CTL_MOD arms it again.
+  e.events = EPOLLIN | EPOLLONESHOT;
+  e.data.u64 = 3;
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, lt[0], &e)) FAIL("ADD with EPOLLONESHOT: errno %d", errno);
+  write(lt[1], "e", 1);
+  if (ep_wait(ep, ev, 8, 1000) != 1 || ev[0].data.u64 != 3) FAIL("one-shot: no first event");
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("one-shot: a second event before MOD");
+  e.data.u64 = 4;
+  if (epoll_ctl(ep, EPOLL_CTL_MOD, lt[0], &e)) FAIL("MOD to re-arm: errno %d", errno);
+  if (ep_wait(ep, ev, 8, 1000) != 1 || ev[0].data.u64 != 4) FAIL("one-shot: MOD did not re-arm with the new data");
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, lt[0], &e) != -1 || errno != EEXIST) FAIL("a disarmed one-shot fd was not still added (errno %d)", errno);
+  epoll_ctl(ep, EPOLL_CTL_DEL, lt[0], NULL);
+  read(lt[0], buf, sizeof buf);
+  // Read and write readiness of one fd come as one event.
+  int sp[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp)) FAIL("socketpair: errno %d", errno);
+  e.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP;
+  e.data.u64 = 5;
+  epoll_ctl(ep, EPOLL_CTL_ADD, sp[0], &e);
+  int n = ep_wait(ep, ev, 8, 1000);
+  if (n != 1 || ev[0].events != EPOLLOUT) FAIL("an idle socket gave %d events (0x%x), not EPOLLOUT", n, n > 0 ? ev[0].events : 0);
+  write(sp[1], "f", 1);
+  n = ep_wait(ep, ev, 8, 1000);
+  if (n != 1 || ev[0].events != (EPOLLIN | EPOLLOUT)) FAIL("a socket with data gave %d events (0x%x), not one with EPOLLIN | EPOLLOUT", n, n > 0 ? ev[0].events : 0);
+  shutdown(sp[1], SHUT_WR);
+  n = ep_wait(ep, ev, 8, 1000);
+  if (n != 1 || !(ev[0].events & EPOLLRDHUP) || !(ev[0].events & EPOLLIN)) FAIL("a peer's shutdown gave %d events (0x%x), no EPOLLIN | EPOLLRDHUP", n, n > 0 ? ev[0].events : 0);
+  close(sp[1]);
+  close(sp[0]);  // closing forgets it, as epoll does once the last reference goes
+  // A pipe whose writer closed: EPOLLHUP even when not asked for.
+  e.events = EPOLLIN;
+  e.data.u64 = 6;
+  epoll_ctl(ep, EPOLL_CTL_ADD, lt[0], &e);
+  close(lt[1]);
+  n = ep_wait(ep, ev, 8, 1000);
+  if (n != 1 || !(ev[0].events & EPOLLHUP)) FAIL("a pipe with no writer gave %d events (0x%x), no EPOLLHUP", n, n > 0 ? ev[0].events : 0);
+  close(lt[0]);
+  // A closed fd's number, reused, can be added again.
+  int again[2];
+  pipe(again);
+  e.events = EPOLLIN;
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, again[0], &e)) FAIL("adding a reused fd number: errno %d", errno);
+  close(again[0]);
+  close(again[1]);
+  // A blocking wait woken by an eventfd written from another thread, edge-triggered as mio's waker.
+  efd_wake = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  ep_for_thread = ep;
+  e.events = EPOLLIN | EPOLLET;
+  e.data.u64 = 7;
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, efd_wake, &e)) FAIL("adding an eventfd: errno %d", errno);
+  pthread_t t;
+  if (pthread_create(&t, NULL, ep_waker, NULL)) FAIL("pthread_create failed");
+  do n = epoll_pwait(ep, ev, 8, 5000, NULL); while (n < 0 && errno == EINTR);
+  void *res;
+  pthread_join(t, &res);
+  if (n != 1 || ev[0].data.u64 != 7 || res) FAIL("epoll_pwait woken by an eventfd gave %d events", n);
+  close(efd_wake);
+  close(ep);
+  for (int i = 0; i < 200; i++) {
+    int f = epoll_create1(EPOLL_CLOEXEC);
+    if (f < 0) FAIL("epoll_create1 failed after %d create/close cycles: errno %d", i, errno);
+    close(f);
+  }
+  return "ok";
+}
+
+// libc entry points bionic has and macOS does not, which Dart's file code reaches first: the fortified openat
+// (__openat_2, what openat without a mode compiles to), lseek64 and malloc_usable_size.
+int __openat_2(int, const char *, int);
+#include <malloc.h>
+static const char *check_libc_names(void) {
+  int fd = __openat_2(AT_FDCWD, "/dev/null", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) FAIL("__openat_2(/dev/null): errno %d", errno);
+  if (!(fcntl(fd, F_GETFD) & FD_CLOEXEC)) FAIL("__openat_2 lost O_CLOEXEC");
+  if (lseek64(fd, 0, SEEK_SET) != 0) FAIL("lseek64(/dev/null): errno %d", errno);
+  close(fd);
+  int p[2];
+  pipe(p);
+  if (lseek64(p[0], 0, SEEK_CUR) != -1 || errno != ESPIPE) FAIL("lseek64 on a pipe was not ESPIPE (errno %d)", errno);
+  close(p[0]);
+  close(p[1]);
+  void *m = malloc(100);
+  size_t n = malloc_usable_size(m);
+  free(m);
+  if (n < 100 || n > 4096) FAIL("malloc_usable_size of 100 bytes gave %zu", n);
+  return "ok";
+}
+
+// System properties as native code reads them through the API-26 calls (Flutter's engine does): an absent name is
+// NULL, and a property found reads back what __system_property_get gives.
+static char prop_name[PROP_NAME_MAX], prop_value[PROP_VALUE_MAX];
+static void on_prop(void *cookie, const char *name, const char *value, uint32_t serial) {
+  ++*(int *)cookie;
+  strlcpy(prop_name, name, sizeof prop_name);
+  strlcpy(prop_value, value, sizeof prop_value);
+}
+static const char *check_properties(void) {
+  if (__system_property_find("apksim.no.such.property") != NULL) FAIL("an absent property was found");
+  char got[PROP_VALUE_MAX];
+  int len = __system_property_get("ro.build.version.sdk", got);
+  const prop_info *pi = __system_property_find("ro.build.version.sdk");
+  if (!pi) return len == 0 ? "ok" : "ro.build.version.sdk: __system_property_get has a value find does not find";
+  int calls = 0;
+  __system_property_read_callback(pi, on_prop, &calls);
+  if (calls != 1) FAIL("the read callback ran %d times", calls);
+  if (strcmp(prop_name, "ro.build.version.sdk") || strcmp(prop_value, got))
+    FAIL("read_callback gave %s=%s, __system_property_get %s", prop_name, prop_value, got);
   return "ok";
 }
 
@@ -931,6 +1203,11 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "zlib")     ? check_zlib()
                   : !strcmp(name, "timerfd")  ? check_timerfd()
                   : !strcmp(name, "priority") ? check_priority()
+                  : !strcmp(name, "pipe2")    ? check_pipe2()
+                  : !strcmp(name, "eventfd")  ? check_eventfd()
+                  : !strcmp(name, "epoll")    ? check_epoll()
+                  : !strcmp(name, "properties") ? check_properties()
+                  : !strcmp(name, "libcNames") ? check_libc_names()
                   : !strcmp(name, "looperThread") ? check_looper_thread()
                   : !strcmp(name, "looperJavaAdd") ? looper_java_add()
                   : !strcmp(name, "looperJavaWrite") ? looper_java_write()

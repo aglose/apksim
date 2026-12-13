@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <malloc/malloc.h>
 #include <math.h>
 #include <netdb.h>
 #include <poll.h>
@@ -32,6 +33,9 @@
 #include "elfloader.h"
 
 void *net_lookup(const char *name);
+void *events_lookup(const char *name);
+ssize_t events_read(int fd, void *buf, size_t n);
+ssize_t events_write(int fd, const void *buf, size_t n);
 int net_ioctl(int fd, unsigned long req, void *arg);
 
 // ---------------------------------------------------------------- variadics
@@ -345,6 +349,7 @@ static void set_errno(int e) {
   errno = e;
   t_errno = t_last = d2a_errno(e);
 }
+void bionic_set_errno(int host) { set_errno(host); }
 
 // ---------------------------------------------------------------- pthread
 
@@ -713,6 +718,28 @@ static int s_setschedparam(pthread_t t, int p, void *x) { return 0; }
 // An app may set the priority of its own threads on Android; macOS refuses a Linux tid (ESRCH). Nothing changes: the
 // caller (Flutter's engine logs a failure) gets success.
 static int s_setpriority(int which, unsigned id, int prio) { return 0; }
+// Likewise its threads' CPU affinity (the engine pins its UI and raster threads to the faster cores): macOS has no
+// such call, so every CPU is the set, and setting one changes nothing. A thread reads SCHED_OTHER (Linux's 0) at
+// priority 0, as pthread_setschedparam above changes nothing either.
+static int s_sched_setaffinity(int pid, size_t size, const void *set) { return 0; }
+static int s_sched_getaffinity(int pid, size_t size, unsigned char *set) {
+  if (!set || size == 0) { set_errno(EINVAL); return -1; }
+  memset(set, 0, size);
+  long n = sysconf(_SC_NPROCESSORS_ONLN);
+  for (long i = 0; i < n && i < (long)size * 8; i++) set[i / 8] |= (unsigned char)(1u << (i % 8));
+  return 0;
+}
+// CPU_COUNT.
+static int s_sched_cpucount(size_t size, const unsigned char *set) {
+  int n = 0;
+  for (size_t i = 0; i < size; i++) n += __builtin_popcount(set[i]);
+  return n;
+}
+static int s_getschedparam(pthread_t t, int *policy, int *param) {
+  if (policy) *policy = 0;
+  if (param) *param = 0;
+  return 0;
+}
 static int s_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d) { return 0; }
 static long s_gettid(void) {
   uint64_t id;
@@ -800,6 +827,11 @@ static int unmap_open_flags(int d) {
 static int s_open(const char *p, int flags, int mode) { return open(p, map_open_flags(flags), mode); }
 static int s_open_2(const char *p, int flags) { return open(p, map_open_flags(flags), 0); }
 static int s_openat(int d, const char *p, int flags, int mode) { return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode); }
+// bionic's names macOS lacks: openat without a mode, as _FORTIFY_SOURCE compiles it; lseek64 (off_t is 64 bits on
+// both); malloc_usable_size.
+static int s_openat_2(int d, const char *p, int flags) { return s_openat(d, p, flags, 0); }
+static off_t s_lseek64(int fd, off_t off, int whence) { return lseek(fd, off, whence); }
+static size_t s_malloc_usable_size(const void *p) { return p ? malloc_size(p) : 0; }
 
 typedef struct { short l_type, l_whence; int64_t l_start, l_len; int l_pid; } AFlock;
 
@@ -961,6 +993,15 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
 static int s_prctl(int o, long a, long b, long c, long d) { return o == 15 ? 0 : (errno = EINVAL, -1); }
 static int s_system_property_get(const char *n, char *v) {
   if (v) v[0] = 0;
+  return 0;
+}
+// No property has a value (__system_property_get above answers ""), so none is found, as on Linux's shim. The
+// readers take the NULL a caller should not pass them.
+static const void *s_system_property_find(const char *n) { return NULL; }
+static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, uint32_t), void *cookie) {}
+static int s_system_property_read(const void *pi, char *name, char *value) {
+  if (name) name[0] = 0;
+  if (value) value[0] = 0;
   return 0;
 }
 static int s_api_level(void) { return 36; }
@@ -1168,7 +1209,8 @@ static char *s_strncat_chk(char *d, const char *s, size_t n, size_t c) { return 
 static char *s_strncpy_chk(char *d, const char *s, size_t n, size_t c) { return strncpy(d, s, n); }
 static size_t s_strlcpy_chk(char *d, const char *s, size_t n, size_t c) { return strlcpy(d, s, n); }
 static size_t s_strlcat_chk(char *d, const char *s, size_t n, size_t c) { return strlcat(d, s, n); }
-static ssize_t s_read_chk(int f, void *b, size_t n, size_t c) { return read(f, b, n); }
+static ssize_t s_read_chk(int f, void *b, size_t n, size_t c) { return events_read(f, b, n); }
+static ssize_t s_write_chk(int f, const void *b, size_t n, size_t c) { return events_write(f, b, n); }
 static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
 static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(fd, s); }
@@ -1292,8 +1334,8 @@ typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
     E("sincos", s_sincos), E("sincosf", s_sincosf), E("tgkill", s_tgkill), E("eglGetCurrentContext", s_egl_current), E("_ctype_", a_ctype),
-    E("__cmsg_nxthdr", s_cmsg_nxthdr), E("epoll_create", s_enosys), E("epoll_create1", s_enosys), E("epoll_ctl", s_enosys), E("epoll_wait", s_enosys),
-    E("eventfd", s_enosys), E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
+    E("__cmsg_nxthdr", s_cmsg_nxthdr), 
+    E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
     E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail), E("__sF", sF),
     E("stdin", &a_stdin), E("stdout", &a_stdout), E("stderr", &a_stderr),
     E("snprintf", snprintf_thunk), E("sprintf", sprintf_thunk), E("fprintf", fprintf_thunk), E("printf", printf_thunk),
@@ -1304,7 +1346,8 @@ static const Entry table[] = {
     E("__android_log_print", log_print_thunk), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),
     E("__android_log_assert", log_assert_thunk), E("__android_log_is_loggable", s_log_is_loggable),
     E("android_set_abort_message", s_set_abort_message), E("android_get_device_api_level", s_api_level),
-    E("__system_property_get", s_system_property_get),
+    E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find),
+    E("__system_property_read_callback", s_system_property_read_callback), E("__system_property_read", s_system_property_read),
     E("pthread_mutexattr_init", s_mutexattr_init), E("pthread_mutexattr_destroy", s_mutexattr_destroy),
     E("pthread_mutexattr_settype", s_mutexattr_settype), E("pthread_mutexattr_gettype", s_mutexattr_gettype),
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
@@ -1332,9 +1375,10 @@ static const Entry table[] = {
     E("pthread_barrierattr_destroy", s_barrierattr_destroy), E("pthread_barrierattr_setpshared", s_barrierattr_setpshared),
     E("pthread_barrierattr_getpshared", s_barrierattr_getpshared),
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority),
+    E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
-    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
+    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("ferror", s_ferror),
     E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("syscall", s_syscall), E("prctl", s_prctl),
@@ -1343,7 +1387,7 @@ static const Entry table[] = {
     E("__memcpy_chk", s_memcpy_chk), E("__memmove_chk", s_memmove_chk), E("__memset_chk", s_memset_chk), E("__strlen_chk", s_strlen_chk),
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
-    E("__read_chk", s_read_chk), E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
+    E("__read_chk", s_read_chk), E("__write_chk", s_write_chk), E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("__ctype_get_mb_cur_max", s_ctype_mb_cur_max),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror), E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
@@ -1357,6 +1401,8 @@ void *bionic_lookup(const char *name) {
   pthread_once(&abort_once, install_abort_handler);
   void *net = net_lookup(name);
   if (net) return net;
+  void *events = events_lookup(name);
+  if (events) return events;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
   void *looper = alooper_lookup(name);
