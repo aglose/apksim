@@ -247,8 +247,17 @@ def dumpsys(serial):
     # The Settings tab's Background button schedules job 7 (1 s latency) and an alarm (1.5 s): dump both in the same
     # shell command as the tap, before either fires.
     adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity")
-    adb(serial, "shell", "input", "tap", "550", "1690")
-    time.sleep(1)
+    # `am start -W` returns once the activity is resumed and has drawn (a tap right after it was once lost to a slow first
+    # composition in CI, leaving the Home tab): the stack's top says so, and the tap is retried until the Settings tab
+    # ("Preferences") shows.
+    stack = adb(serial, "shell", "apksim", "stack").strip()
+    if not stack.startswith(pkg + ".MainActivity=resumed"):
+        fail(f"am start -W returned before MainActivity was resumed: {stack[:300]!r}")
+    for attempt in range(3):
+        adb(serial, "shell", "input", "tap", "550", "1690")
+        time.sleep(1)
+        if 'text="Preferences"' in adb(serial, "shell", "apksim", "nodes"):
+            break
     for _ in range(3):
         adb(serial, "shell", "input", "swipe", "400", "1500", "400", "300")
     time.sleep(0.5)

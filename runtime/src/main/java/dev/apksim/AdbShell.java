@@ -816,8 +816,9 @@ final class AdbShell {
           return 1;
         }
         if (p.wait) {
-          long ms = (System.nanoTime() - t0) / 1_000_000;
           String target = r.startsWith("opening in ") ? r.substring(11) : r;
+          awaitLaunched(target);
+          long ms = (System.nanoTime() - t0) / 1_000_000;
           print("Status: ok\nLaunchState: WARM\nActivity: " + target + "\nTotalTime: " + ms + "\nWaitTime: " + ms + "\nComplete\n");
         }
         return 0;
@@ -892,6 +893,40 @@ final class AdbShell {
         print("Error: Unknown command: " + op + "\n");
         return 1;
       }
+    }
+  }
+
+  /**
+   * `am start -W` returns once the launched activity is on screen (a device waits for its first frame): the target
+   * (`pkg/.Class` or a bare class name) is the top of the stack and resumed, and a frame has been drawn since. Before,
+   * a tool that tapped right after `-W` could tap before a slow first composition and lose the tap. Not from the main
+   * thread (a test's own `am start`): the launch cannot progress while it waits there. Gives up silently after 3 s
+   * (an activity that redirects or finishes).
+   */
+  private void awaitLaunched(String target) throws InterruptedException {
+    if (Looper.getMainLooper().isCurrentThread() || TestActivities.testRun()) return;
+    int slash = target.indexOf('/');
+    String cls = slash >= 0 ? target.substring(slash + 1) : target;
+    if (cls.startsWith(".")) cls = pkg() + cls;
+    cls = AppInfo.activityClass(cls);
+    String want = cls + "=resumed";
+    long deadline = System.nanoTime() + 3_000_000_000L, frameDeadline = 0;
+    long drawn = -1;
+    while (System.nanoTime() < deadline) {
+      String stack = control("stack");
+      if (stack.equals(want) || stack.startsWith(want + ";")) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("frames=(\\d+)").matcher(control("stats"));
+        long frames = m.find() ? Long.parseLong(m.group(1)) : -1;
+        if (frames < 0) return;
+        if (drawn < 0) {
+          drawn = frames;
+          frameDeadline = System.nanoTime() + 300_000_000L;  // an idle screen may draw nothing more
+        }
+        if (frames >= drawn + 2 || System.nanoTime() > frameDeadline) return;
+      } else {
+        drawn = -1;
+      }
+      Thread.sleep(10);
     }
   }
 
