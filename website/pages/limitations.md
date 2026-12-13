@@ -46,7 +46,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 <div class="sim-card-label">Native graphics &amp; C shim</div>
 **Partial bionic &amp; native stubs**
 
-`libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps). Native GLES, OpenSL ES, and AAudio are stubbed — Java `AudioTrack` plays audio, and offscreen GLES works in test runs, but native GLES does not present to the window. Unsupported libc symbols log their name when called.
+`libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps), and so do libandroid's asset calls (`AAssetManager_*`, `AAsset_*`), which read the APK's assets. Native GLES, OpenSL ES, and AAudio are stubbed — Java `AudioTrack` plays audio, and offscreen GLES works in test runs, but native GLES does not present to the window. Unsupported libc symbols log their name when called.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Rendering &amp; test threading</div>

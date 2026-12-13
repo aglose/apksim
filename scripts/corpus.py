@@ -109,7 +109,7 @@ def shim_symbols():
         names.update(re.findall(r'\bE\("([^"]+)"', text))
         if f.endswith("bionic_net.c"):
             names.update(re.findall(r'\{"([A-Za-z_0-9]+)",\s*net_', text))
-    for f, prefix in (("native/jnigraphics.c", "AndroidBitmap_"), ("native/alooper.c", "ALooper_")):
+    for f, prefix in (("native/jnigraphics.c", "AndroidBitmap_"), ("native/alooper.c", "ALooper_"), ("native/assets.c", "")):
         text = open(os.path.join(ROOT, f)).read()
         names.update(prefix + n for n in re.findall(r'\{"([A-Za-z_0-9]+)",\s*\(void \*\)', text))
     return names

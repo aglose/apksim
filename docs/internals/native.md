@@ -43,12 +43,25 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `sched_getaffinity` gives every CPU, `__sched_cpucount` (CPU_COUNT) counts them, `pthread_getschedparam` gives
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64` and `malloc_usable_size` (`malloc_size`).
   `loaderfixture.c` `properties`, `priority`, `libcNames`.
+- `assets.c` (Mac and Linux): libandroid's asset calls, through the app's own Java AssetManager
+  (`dev.apksim.NativeAssets`), so native code sees the assets the app's Java code sees: `AAssetManager_fromJava` (one
+  pointer per Java AssetManager, kept for the process's life), `AAssetManager_open` (the asset read whole into memory of
+  ours, whatever the mode: what a device does for a compressed asset with ACCESS_BUFFER; NULL for a missing asset or a
+  folder), `AAsset_getBuffer`, `read`, `seek`/`seek64` (Android's `handleSeek`: before the start or past the end is -1),
+  `getLength`/`64`, `getRemainingLength`/`64`, `isAllocated` (always 1), `close`; `AAsset_openFileDescriptor`/`64` a
+  dup of the APK's descriptor with the stored asset's start and length (`AssetManager.openFd`), -1 for a compressed one
+  as on a device; `AAssetManager_openDir` and `AAssetDir_getNextFileName`/`rewind`/`close` (files only, no subfolders;
+  a missing folder is an empty one). Only open, openDir and openFileDescriptor call Java; a thread the JVM never saw is
+  attached for the call and detached after. Before, every Flutter app crashed in `libflutter.so` when
+  `AAssetManager_open` gave the stub's -1 as a pointer (it reads `flutter_assets/FontManifest.json` and
+  `NativeAssetsManifest.json` this way). Not done: `AAsset_getBuffer` maps nothing (a big asset is copied once per open),
+  `AAssetManager_fromJava` pointers are never freed. `loaderfixture.c` `assets` (the test app's `loader-fixture/`
+  assets, on the test's thread and a native one) / `NativeLoaderTest.assetsReadThroughLibandroid`.
 - **Flutter, what is left** (`scripts/so-imports.py` on the four corpus apps, December 2026, less what the loader
-  binds): EGL, GLES and `ANativeWindow_*` (C2; Flutter logs `Could not create context with invalid EGL display` and
-  goes on); `AAssetManager_fromJava`, `AAssetManager_open`, `AAsset_getBuffer`, `AAsset_getLength`, `AAsset_close`,
-  `AAsset_isAllocated` (libandroid: **every Flutter app crashes there next**, SIGSEGV in `libflutter.so` after
-  `AAssetManager_open` gives the stub's -1 as a pointer: it reads `flutter_assets` and the Dart snapshot's assets
-  through them); `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
+  binds): EGL, GLES and `ANativeWindow_*` (C2): with the asset calls in, **every Flutter app crashes there next**,
+  SIGSEGV in `libflutter.so` in Impeller's `eglCreatePbufferSurface` call with a NULL config, after `eglGetDisplay` and
+  `eglInitialize` (stubs) fail and Flutter logs `Could not create context with invalid EGL display`;
+  `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
   `accept4`, `sendfile64`, `ftruncate64`; in some apps also `__fwrite_chk`, `__poll_chk`, `__pread_chk`,
   `__readlink_chk`, `__gnu_strerror_r` (localsend, tu-expense), `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.

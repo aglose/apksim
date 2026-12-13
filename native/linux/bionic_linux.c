@@ -536,6 +536,8 @@ void *bionic_lookup(const char *name) {
   if (!a_ctype['a' + 1]) init_ctype();
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
+  void *assets = assets_lookup(name);
+  if (assets) return assets;
   void *looper = alooper_lookup(name);
   if (looper) return looper;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {

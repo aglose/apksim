@@ -8,6 +8,8 @@
 // apksim's. The test app's NativeLoaderTest calls them through LoaderFixture. Built by build.sh into the test app's
 // jniLibs.
 #define _GNU_SOURCE
+#include <android/asset_manager.h>
+#include <android/asset_manager_jni.h>
 #include <android/looper.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1206,6 +1208,106 @@ static const char *check_properties(void) {
   if (strcmp(prop_name, "ro.build.version.sdk") || strcmp(prop_value, got))
     FAIL("read_callback gave %s=%s, __system_property_get %s", prop_name, prop_value, got);
   return "ok";
+}
+
+
+// The APK's assets through libandroid's AAssetManager_* and AAsset_* (Flutter's engine reads flutter_assets this way):
+// loader-fixture/text.txt (compressed in the APK: 1000 lines "apksim asset line NNNN\n"), stored.ogg (stored: byte i
+// is i*7+3) and sub/inner.txt. Lengths, the whole buffer, read, seek and what is left, a missing asset, a folder's
+// files without its subfolders, a file descriptor for the stored asset only, and an open on a thread the JVM never saw.
+static int text_byte_ok(const uint8_t *b, size_t n, size_t from) {
+  char line[32];
+  for (size_t i = 0; i < n; i++) {
+    size_t at = from + i;
+    snprintf(line, sizeof line, "apksim asset line %04zu\n", at / 23);
+    if (b[i] != (uint8_t)line[at % 23]) return 0;
+  }
+  return 1;
+}
+static const char *assets_on(AAssetManager *am) {
+  AAsset *a = AAssetManager_open(am, "loader-fixture/text.txt", AASSET_MODE_BUFFER);
+  if (!a) return "AAssetManager_open(loader-fixture/text.txt) gave NULL";
+  if (AAsset_getLength(a) != 23000 || AAsset_getLength64(a) != 23000) FAIL("text.txt is %ld bytes, not 23000", (long)AAsset_getLength(a));
+  if (AAsset_getRemainingLength(a) != 23000) FAIL("a new asset has %ld bytes left", (long)AAsset_getRemainingLength(a));
+  const uint8_t *buf = AAsset_getBuffer(a);
+  if (!buf) FAIL("AAsset_getBuffer gave NULL");
+  if (!text_byte_ok(buf, 23000, 0)) FAIL("text.txt's buffer is not its contents");
+  uint8_t got[100];
+  if (AAsset_read(a, got, 30) != 30 || !text_byte_ok(got, 30, 0)) FAIL("the first read was wrong");
+  if (AAsset_getRemainingLength64(a) != 23000 - 30) FAIL("after 30 bytes %ld are left", (long)AAsset_getRemainingLength64(a));
+  if (AAsset_seek(a, 100, SEEK_CUR) != 130) FAIL("SEEK_CUR +100 did not give 130");
+  if (AAsset_read(a, got, 5) != 5 || !text_byte_ok(got, 5, 130)) FAIL("a read after SEEK_CUR was wrong");
+  if (AAsset_seek64(a, -10, SEEK_END) != 22990) FAIL("SEEK_END -10 did not give 22990");
+  if (AAsset_read(a, got, 100) != 10 || !text_byte_ok(got, 10, 22990)) FAIL("the read at the end was not the last 10 bytes");
+  if (AAsset_read(a, got, 100) != 0) FAIL("a read at the end did not give 0");
+  if (AAsset_seek(a, 23001, SEEK_SET) != -1) FAIL("a seek past the end did not fail");
+  if (AAsset_seek(a, -1, SEEK_SET) != -1) FAIL("a seek before the start did not fail");
+  if (AAsset_seek(a, 46, SEEK_SET) != 46 || AAsset_read(a, got, 23) != 23 || !text_byte_ok(got, 23, 46)) FAIL("SEEK_SET 46 read wrong");
+  off_t start = -1, len = -1;
+  int fd = AAsset_openFileDescriptor(a, &start, &len);
+  if (fd >= 0) {
+    close(fd);
+    FAIL("a compressed asset gave a file descriptor");
+  }
+  AAsset_close(a);
+
+  if (AAssetManager_open(am, "loader-fixture/no-such-file", AASSET_MODE_STREAMING)) FAIL("a missing asset opened");
+  if (AAssetManager_open(am, "loader-fixture/sub", AASSET_MODE_STREAMING)) FAIL("a folder opened as an asset");
+
+  a = AAssetManager_open(am, "loader-fixture/stored.ogg", AASSET_MODE_RANDOM);
+  if (!a) return "AAssetManager_open(loader-fixture/stored.ogg) gave NULL";
+  if (AAsset_getLength(a) != 5000) FAIL("stored.ogg is %ld bytes, not 5000", (long)AAsset_getLength(a));
+  buf = AAsset_getBuffer(a);
+  for (int i = 0; buf && i < 5000; i++) {
+    if (buf[i] != (uint8_t)(i * 7 + 3)) FAIL("stored.ogg's byte %d is %d", i, buf[i]);
+  }
+  if (!buf) FAIL("AAsset_getBuffer(stored.ogg) gave NULL");
+  off64_t start64 = -1, len64 = -1;
+  fd = AAsset_openFileDescriptor64(a, &start64, &len64);
+  if (fd < 0) FAIL("a stored asset gave no file descriptor");
+  if (len64 != 5000) FAIL("its descriptor's length is %lld", (long long)len64);
+  uint8_t chunk[16];
+  if (pread(fd, chunk, 16, start64 + 100) != 16) FAIL("pread at its start gave errno %d", errno);
+  close(fd);
+  if (memcmp(chunk, buf + 100, 16)) FAIL("the descriptor's bytes are not the asset's");
+  AAsset_close(a);
+
+  AAssetDir *d = AAssetManager_openDir(am, "loader-fixture");
+  if (!d) return "AAssetManager_openDir gave NULL";
+  int text = 0, stored = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    const char *n;
+    while ((n = AAssetDir_getNextFileName(d))) {
+      if (!strcmp(n, "text.txt")) text++;
+      else if (!strcmp(n, "stored.ogg")) stored++;
+      else { AAssetDir_close(d); FAIL("openDir listed %s", n); }
+    }
+    AAssetDir_rewind(d);
+  }
+  AAssetDir_close(d);
+  if (text != 2 || stored != 2) FAIL("openDir twice listed text.txt %d times, stored.ogg %d times", text, stored);
+  d = AAssetManager_openDir(am, "loader-fixture/no-such-folder");  // an empty folder (NULL allowed too)
+  if (d && AAssetDir_getNextFileName(d)) FAIL("a missing folder listed a file");
+  if (d) AAssetDir_close(d);
+  return "ok";
+}
+static void *assets_thread(void *am) { return (void *)assets_on(am); }
+static const char *check_assets(JNIEnv *env, jobject jam) {
+  AAssetManager *am = AAssetManager_fromJava(env, jam);
+  if (!am) return "AAssetManager_fromJava gave NULL";
+  if (AAssetManager_fromJava(env, jam) != am) return "AAssetManager_fromJava gave another pointer for the same AssetManager";
+  const char *r = assets_on(am);
+  if (strcmp(r, "ok")) return r;
+  pthread_t t;
+  void *out;
+  if (pthread_create(&t, NULL, assets_thread, am)) return "pthread_create failed";
+  pthread_join(t, &out);
+  return out;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_assets(JNIEnv *env, jobject self, jobject am) {
+  (void)self;
+  return (*env)->NewStringUTF(env, check_assets(env, am));
 }
 
 // ---------------------------------------------------------------- JNI

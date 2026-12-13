@@ -39,7 +39,7 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
    weak ones are left out, as the loader leaves them null), no table of the shim answers (`native/bionic.c`,
-   `bionic_net.c`, `bionic_events.c`, `jnigraphics.c`, `alooper.c` on the Mac; `native/linux/bionic_linux.c` on Linux) and no host library
+   `bionic_net.c`, `bionic_events.c`, `jnigraphics.c`, `assets.c`, `alooper.c` on the Mac; `native/linux/bionic_linux.c` on Linux) and no host library
    has (dlsym through ctypes). The loader binds such an import to a stub that logs when it is called
    (`elfloader.c` `missing_stub`), so a symbol here is a crash or a silent no-op at run time only if the app reaches it.
    The host half is the Python process's view (`dlsym` through ctypes: libc, libm, libz, libc++ where there is one) plus
@@ -103,7 +103,7 @@ runner are for comparing one week with the next, not with a Mac's.
 | gramophone | Media3 | ok, 2.8 s | (crashed on the runtime's Guava before relocation, D1) |
 | mpv | libmpv, FFmpeg | ok, 1.8 s | |
 | fossify-gallery | Views, image codecs | ok, 2.2 s | |
-| localsend | Flutter | fail | SIGSEGV in `libflutter.so`: the engine reads its `flutter_assets` through `AAssetManager_*`/`AAsset_*`, which have no implementation (after `pipe2`, eventfd and epoll landed, C1; EGL fails before that and is only logged) |
+| localsend | Flutter | fail | SIGSEGV in `libflutter.so`: Impeller calls `eglCreatePbufferSurface` with a NULL config, as `eglGetDisplay`/`eglInitialize` are stubs (C2; after `pipe2`, eventfd and epoll, C1, and libandroid's asset calls, which read `flutter_assets`, landed) |
 | trudido | Flutter | fail | the same crash |
 | tu-expense | Flutter | fail | the same crash |
 | sossoldi | Flutter | fail | the same crash |
@@ -117,7 +117,7 @@ Seven of sixteen reach a first frame (times are one run each, with the machine n
 three that exist stop in start-up code, two of them in the same SoLoader call, which is the next thing to look at), nor does any Flutter one. A row that changes between two weekly runs is the signal; read the
 JSON of both.
 
-## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down: December 2026)
+## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down, and the Flutter rows' missing imports after C1 and libandroid's asset calls: December 2026)
 
 | APK | stack | classes | translate failures | link errors | missing imports |
 |---|---|---|---|---|---|
@@ -125,15 +125,15 @@ JSON of both.
 | wikipedia | Views + Kotlin, R8, 3 DEX | 13,092 | 0 | 0 | 52 in 3 libraries |
 | homeassistant | Kotlin + Compose, R8, 9 DEX | 50,377 | 0 | 5 | 11 in 1 |
 | florisboard | Compose, Rust library | 6,217 | 0 | 0 | 5 in 1 |
-| localsend | Flutter | 3,022 | 0 | 0 | 54 in 2 |
+| localsend | Flutter | 3,022 | 0 | 0 | 39 in 2 |
 | jitsi | React Native, WebRTC | 9,686 | 0 | 55 | 71 in 6 |
 | gramophone | Media3 | 5,545 | 0 | 0 | 1 in 1 |
 | wireguard | Go library | 2,099 | 0 | 0 | 3 in 2 |
 | mpv | libmpv, FFmpeg | 1,293 | 0 | 0 | 74 in 4 |
 | fossify-gallery | Views, image codecs | 7,237 | 0 | 0 | 13 in 2 |
-| trudido | Flutter | 4,194 | 0 | 0 | 45 in 1 |
-| tu-expense | Flutter | 2,002 | 0 | 0 | 60 in 5 |
-| sossoldi | Flutter | 4,435 | 0 | 0 | 45 in 1 |
+| trudido | Flutter | 4,194 | 0 | 0 | 33 in 1 |
+| tu-expense | Flutter | 2,002 | 0 | 0 | 47 in 5 |
+| sossoldi | Flutter | 4,435 | 0 | 0 | 33 in 1 |
 | demodulate | React Native | 7,375 | 0 | 43 | 16 in 5 |
 | syncup | React Native | 27,429 | 0 | 5 | 42 in 13 |
 | luanti | native C++ on GLES | 4,559 | 0 | 0 | 42 in 1 |
