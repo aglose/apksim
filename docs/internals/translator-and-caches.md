@@ -191,21 +191,25 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `IllegalAccessException`. React Native's prop setters (`ViewManagersPropertyCache`) call public setters of
   react-native-svg's `VirtualViewManager$c`, a class that is not public, and demodulate's Settings tab crashed on it.
   R8 had stripped the class's inner-class record, so widening only nested classes would not have reached it, and
-  marking every translated class public would change what `getModifiers()` reports. Instead `MethodTranslator.call`
-  sends app code's `Method.invoke`, `Constructor.newInstance`, `Field.get`/`set` and the eight primitive
-  `getX`/`setX` pairs to `ArtAccess`, with the calling class (an `ldc` of the class being translated) as a last
-  argument. `ArtAccess` returns at once for a public member of a public class or an object already accessible (the
-  usual call: two flag reads and one more frame); otherwise, when ART's rule lets the caller reach the member, it
-  calls `trySetAccessible()` first, then makes the call. What ART refuses is left to the JDK, which refuses it too:
-  a package-private or private member from elsewhere, and a final field written without `setAccessible` (never
-  opened for a write). The JDK's own caller check now sees `ArtAccess`, not the app class, which is why the caller
-  is passed explicitly: a package-private member reached from its own package, or a private one from its own class,
-  is opened by ART's rule rather than refused. Side effect, as on ART after `setAccessible`: the `Method` or `Field`
-  object stays accessible for later callers. Not covered: `Class.newInstance`, `MethodHandles.Lookup.unreflect*`, and
-  reflection that runs in framework or runtime code on the app's behalf. Fixture: `fixture.Reflect` on
-  `fixture.hidden.Hidden` (public method, constructor and field of a package-private class from another package; a
-  package-private method and field and a final field stay refused; in the R8 build R8 made the package-private method
-  public, so only the D8 build checks that one). Bytecode changes only in classes that call these methods
+  marking every translated class public would change what `getModifiers()` reports. Instead, before each of app
+  code's `Method.invoke`, `Constructor.newInstance`, `Field.get`/`set` and the eight primitive `getX`/`setX` pairs,
+  `MethodTranslator.emitInvoke` passes the member, the receiver and the calling class (an `ldc` of the class being
+  translated) to `ArtAccess.method`/`constructor`/`fieldRead`/`fieldWrite`, and makes the call as written on the member
+  that comes back. That is the member itself for a public member of a public class or one already accessible (the
+  usual call: two flag reads), and when ART would refuse the call too (a package-private or private member from
+  elsewhere, a protected one on another class's instance, a final field written without `setAccessible`); else an
+  accessible copy of it, made once per member (`getDeclared*`, `trySetAccessible`) and cached. The call stays in the
+  app's class, so a caller-sensitive target (`Class.forName` through `Method.invoke`) still sees the app's class and
+  loader; and the app's own object is never made accessible, so a `Field` opened for a read by its own class still
+  refuses a write to a final field, and a private `Method` opened for its own class still refuses another class (a
+  first design wrapped the call in `ArtAccess` and called `setAccessible` on the app's object: the fixture's
+  `forName`, final-field and reuse checks fail with it). Not covered: `Class.newInstance`,
+  `MethodHandles.Lookup.unreflect*`, and reflection that runs in framework or runtime code on the app's behalf.
+  Fixture: `fixture.Reflect`, `fixture.Sub` and `fixture.hidden.*` (a package-private class's public method,
+  constructor and field from another package; its package-private and private members, a final field and a protected
+  method on another instance staying refused; `Class.forName` invoked reflectively). In the R8 build R8 makes the
+  package-private and protected methods public (so ART would allow those calls there too): only the D8 build checks
+  them. Bytecode changes only in classes that call these methods
   (`translate-all.java`: 120 of the test app's 20,849 classes, 73 of demodulate's 7,375, exactly the classes whose
   DEX code names one of them); startup unchanged (`bench.py` interleaved on the test app, warm medians 256/211/204 ms
   before against 190/219/203 after).

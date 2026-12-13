@@ -27,6 +27,20 @@ public final class Reflect {
     return (String) f.get(h);
   }
 
+  public static String reuse(Method m, Object h) throws ReflectiveOperationException {
+    try {
+      Object got = m.invoke(h);
+      return "invoked " + got;
+    } catch (IllegalAccessException e) {
+      return "refused";
+    }
+  }
+
+  public static String forName(String name) throws ReflectiveOperationException {
+    Method m = Class.class.getMethod("forName", String.class);
+    return ((Class<?>) m.invoke(null, name)).getSimpleName();
+  }
+
   /** ART refuses these: a package-private member from another package, a final field written without setAccessible. */
   public static String refused(Object h) throws ReflectiveOperationException {
     StringBuilder out = new StringBuilder();

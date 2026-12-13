@@ -2792,6 +2792,19 @@ final class MethodTranslator implements Opcodes {
       call(INVOKESTATIC, ownerName, m, !"<init>".equals(m.name()) && isInterface.test(ownerName));
     } else {
       load(s, rs[0], K_OBJ);
+      if (kind == 0 && ownerName.startsWith("java/lang/reflect/") && ART_ACCESS.contains(ownerName + "." + m.name() + m.descriptor())) {
+        // Reflection with ART's access rules: a public member of a class that is not public is reachable. ArtAccess
+        // swaps in an accessible copy of the member where ART would allow this class the call; the call itself stays
+        // here, so a caller-sensitive target (Class.forName) still sees the app's class.
+        boolean ctor = "java/lang/reflect/Constructor".equals(ownerName);
+        if (ctor) mv.visitInsn(ACONST_NULL);
+        else load(s, rs[1], K_OBJ);
+        mv.visitLdcInsn(Type.getObjectType(owner));
+        String helper = ctor ? "constructor" : "java/lang/reflect/Method".equals(ownerName) ? "method"
+            : m.name().startsWith("set") ? "fieldWrite" : "fieldRead";
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", helper,
+            "(L" + ownerName + ";Ljava/lang/Object;Ljava/lang/Class;)L" + ownerName + ";", false);
+      }
       loadArgs(s, rs, 1, m.params());
       switch (kind) {
         case 0 -> call(INVOKEVIRTUAL, ownerName, m, false);
@@ -3048,15 +3061,6 @@ final class MethodTranslator implements Opcodes {
   }
 
   private void call(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
-    if (opcode == INVOKEVIRTUAL && ownerName.startsWith("java/lang/reflect/") && ART_ACCESS.contains(ownerName + "." + m.name() + m.descriptor())) {
-      // Reflection with ART's access rules: a public member of a class that is not public is reachable (ArtAccess).
-      // The calling class goes last, as Method.invoke's own caller check would have read it.
-      String d = m.descriptor();
-      mv.visitLdcInsn(Type.getObjectType(owner));
-      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", m.name(),
-          "(L" + ownerName + ";" + d.substring(1, d.indexOf(')')) + "Ljava/lang/Class;" + d.substring(d.indexOf(')')), false);
-      return;
-    }
     if (opcode == INVOKEVIRTUAL && "android/graphics/Canvas".equals(ownerName) && GPU_DRAWS.contains(m.name() + m.descriptor())) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/gpu/GpuCanvas", m.name(), "(Landroid/graphics/Canvas;" + m.descriptor().substring(1), false);
       return;
@@ -3231,8 +3235,7 @@ final class MethodTranslator implements Opcodes {
     mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
   }
 
-  /** java.time classes whose now() and now(ZoneId) app code reads the wall clock through. */
-  /** The reflective calls ArtAccess takes over, as owner.name+descriptor. */
+  /** The reflective calls ArtAccess checks first, as owner.name+descriptor. */
   private static final Set<String> ART_ACCESS = artAccess();
 
   private static Set<String> artAccess() {
@@ -3251,6 +3254,7 @@ final class MethodTranslator implements Opcodes {
     return Set.copyOf(s);
   }
 
+  /** java.time classes whose now() and now(ZoneId) app code reads the wall clock through. */
   private static final Set<String> TIME_NOW = Set.of("java/time/Instant", "java/time/LocalDate", "java/time/LocalTime",
       "java/time/LocalDateTime", "java/time/ZonedDateTime", "java/time/OffsetDateTime", "java/time/OffsetTime",
       "java/time/Year", "java/time/YearMonth", "java/time/MonthDay");

@@ -8,6 +8,14 @@ public final class Factory {
     return new Hidden();
   }
 
+  public static String selfField(Object h) throws ReflectiveOperationException {
+    return Hidden.selfField((Hidden) h);
+  }
+
+  public static java.lang.reflect.Method selfMethod(Object h, StringBuilder out) throws ReflectiveOperationException {
+    return Hidden.selfMethod((Hidden) h, out);
+  }
+
   /** A package-private member reached reflectively from its own package: the JDK and ART both allow it. */
   public static Object packageWho(Object h) throws ReflectiveOperationException {
     java.lang.reflect.Method m = h.getClass().getDeclaredMethod("packageWho");

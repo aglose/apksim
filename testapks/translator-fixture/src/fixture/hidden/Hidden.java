@@ -18,4 +18,29 @@ final class Hidden {
   String packageWho() {
     return "package";
   }
+
+  private final String secret = "secret";
+
+  private String privateWho() {
+    return "private";
+  }
+
+  /** Its own private final field, read then written through one Field: ART allows the read, refuses the write. */
+  static String selfField(Hidden h) throws ReflectiveOperationException {
+    java.lang.reflect.Field f = Hidden.class.getDeclaredField("secret");
+    String got = (String) f.get(h);
+    try {
+      f.set(h, "changed");
+      return got + ", final written";
+    } catch (IllegalAccessException e) {
+      return got + ", final refused";
+    }
+  }
+
+  /** Its own private method, called through a Method another class then reuses (Factory.privateMethod). */
+  static java.lang.reflect.Method selfMethod(Hidden h, StringBuilder out) throws ReflectiveOperationException {
+    java.lang.reflect.Method m = Hidden.class.getDeclaredMethod("privateWho");
+    out.append(m.invoke(h));
+    return m;
+  }
 }
