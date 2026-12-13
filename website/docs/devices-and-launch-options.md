@@ -15,7 +15,8 @@
 | `tablet` | 1280 × 800 | 2560 × 1600 px, the Nexus 10 profile |
 | `desktop` | 1440 × 900 | No system bars |
 | `tv` | 960 × 540 | 1080p; television UI mode, D-pad, no touchscreen |
-| `watch`, `watch-small`, `watch-large` | 227 × 227, 192 × 192, 240 × 240 | Wear OS: a round screen, watch UI mode, no system bars (below) |
+| `watch` (also `wear`), `watch-small`, `watch-large` | 227 × 227, 192 × 192, 240 × 240 | Wear OS: a round screen, watch UI mode, no system bars (below) |
+| `auto` | 1920 × 1080 at 160 dpi | Android Automotive's landscape head unit: car UI mode, the `android.hardware.type.automotive` feature, no phone system bars. It has no car services (no `CarService`, vehicle properties or car app library), so an app that needs them runs but gets none |
 | `WxH[@density]` | custom | For example `1024x768@1.5` |
 
 **Folding phones** (`pixel-10-pro-fold`, `galaxy-z-fold7`, `galaxy-z-flip7`, `galaxy-z-trifold`):
@@ -91,7 +92,35 @@ instance the same, but only once it takes commands: an app that looks for a comp
 | Option | Effect |
 |---|---|
 | `--device NAME\|WxH[@density]\|WxHpx@Ndpi` | The device to simulate (table above); `1920x1080px@240dpi` takes `wm size`/`wm density` output |
-| `--device-profile FILE` | Display, `Build` fields, features and settings of a real device, captured with `scripts/device-profile.py [-s SERIAL] > FILE` over adb; options after it win |
+| `--device-profile FILE` | A profile: the display, `Build` fields, features and settings of a real device (captured with `scripts/device-profile.py [-s SERIAL] > FILE` over adb), or a `.json` file a team writes (below); options after it win |
+| `--location LAT,LNG` | Where the device is at launch, as the `location` command sets it (`51.5007,-0.1246`) |
+
+**Device profiles as files.** A `--device-profile FILE.json` holds everything a team wants the same on every
+machine; every key is optional, and a misspelt key or a bad value stops the launch (exit 2) rather than being ignored:
+
+```json
+{
+  "size": [1080, 2340], "density": 420,
+  "locale": "fr-FR", "timezone": "Europe/Paris", "night": true, "fontScale": 1.3,
+  "refreshRate": 60,
+  "sensors": { "light": 300, "proximity": "near" },
+  "location": [48.8584, 2.2945],
+  "build": { "MODEL": "TeamPhone" },
+  "features": ["android.hardware.nfc", "android.hardware.telephony=false"],
+  "settings": { "global:development_settings_enabled": "1" }
+}
+```
+
+`device` takes a preset or `WxH[@density]` in place of `size` and `density` (pixels and dpi, as `wm size` and
+`wm density` print them); `kind` gives a custom size another kind than its size would; `appearance` (`dark` or `light`)
+is another way to say `night`; `refreshRate` is the frame-rate cap (`--max-fps`, 1-120: the app is not told another
+display rate); `clock` and `permissions` take what the options of those names take. The profile's options come first, so any option on the
+command line wins over it.
+
+**A default for everyone.** When `~/.config/apksim/device.json` exists (or the file `$APKSIM_DEVICE_PROFILE` names;
+set it to an empty value for none), every launch from the command line starts from it. Commit the file next to the
+project and point `APKSIM_DEVICE_PROFILE` at it, and a team's runs and CI all see the same device. `apksim serve` and
+`apksim beam` do not read it (they take a device per session).
 
 ### Window
 

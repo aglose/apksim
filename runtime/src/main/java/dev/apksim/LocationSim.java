@@ -37,6 +37,8 @@ final class LocationSim {
   LocationSim(Application app) {
     manager = app.getSystemService(LocationManager.class);
     shadow = shadowOf(manager);
+    String start = System.getProperty("apksim.location");  // --location LAT,LNG
+    if (start != null) run(("location " + start).split(" "));
   }
 
   void tick() {

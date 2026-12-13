@@ -217,3 +217,20 @@ Report button and network inspector (same doc; `serve --allow-rec --issue-url`, 
 capture in memory, `netwatch` event stream, `inspect watch on|off` (issue 498: opt-in per tab; off sends `n c {total,errors}` at most once a second, on sends the backlog not yet delivered and then `n b [...]` every 250 ms; `Session.netEvent`/`watchTick`, checked by `inspector-check.py`'s `watch_checks`, which needs a serve with `--inspect-network`), `network rule|detail` (answered on the control connection's own thread, not Host's loop, issue 445: a tab's early rules are applied before the first activity, `Session` sends them ahead of `stats`; not logged as control lines nor kept by the flight recorder; `scripts/inspector-early-rules-check.py`), rules answered in `NetEngine.answerRule`, patch rules (issue 373: the real JSON answer merged with an RFC 7386 patch in `recordExchange`, through `ResponsePatch` and `JsonMerge`), forward rules in `answerForward` (`rebase`, issue 427: the app's path and query kept on the target, `Inspector.rebaseUrl`): a matched request sent to an upstream under one of `serve --inspect-forward-allow`'s prefixes, `serve/ForwardAllow`; the rules are one immutable list
 swapped whole, so `inspect rule set JSON` replaces them atomically; a rule may carry response headers; `serve --inspect-max-rules N` →
 `--network-inspect-rules N`); in a beam session the list is the owner's `apksim beam config forward-allow URL_PREFIX` (`/beam/hello`'s `forward`), read at each use, and the agent sends the request for the sandboxed instance: `--forward-link`, `net/ForwardLink` over the `fwdwatch` control connection, `net/ForwardSend`, `Session.watchForward`; issue 426, docs/beam.md "Forward rules", `scripts/check-forward-link.sh` in CI and `scripts/beam-check.py APK --only forward`; a trusted page can ask the owner to allow one loopback forward/port/host target with `POST /beam/allow` (`Serve.beamAllow`, `Beam.allowedToAllow`: a dialog naming site and target, hello's `allowRequest`; all three lists are read at every start, so no restart; issue 472, `scripts/beam-check.py x --only allow`)); `scripts/inspector-check.py` (`--forward-port N` for the forward round trip), `scripts/check-inspector-rules.sh` (CI: patterns, set, headers, the limit, a swap under matching threads).
+
+## Device profiles as files (`--device-profile FILE.json`)
+
+The launcher (`apksim`, the `--device-profile` case) sends a `.json` profile through `scripts/device-profile-args.py`
+(`python3 -I`, shipped in releases), which prints one launcher option per line (`--device WxHpx@Ndpi`, `--locale`,
+`--appearance`, `--font-scale`, `--max-fps`, `--sensor`, `--location`, `--build`, `--feature`, `--setting`...) and exits
+2 on an unknown key or a bad value; the options go in front of the command line's, so those win. The old `KEY=VALUE`
+profile of `scripts/device-profile.py` stays for any other file name. The converter is the only fork: a launch with no
+profile pays one `[[ -r ]]` test for the default file (`$APKSIM_DEVICE_PROFILE`, else `$XDG_CONFIG_HOME` or
+`~/.config/apksim/device.json`), which is expanded as `--device-profile` first. Serve (`SERVE` set) and a standby's own
+boot read none. `--location LAT,LNG` is new for it: `-Dapksim.location` (whitelisted for warm launches), applied when
+`LocationSim` is built, as `location LAT LNG` does. The refresh rate is only a cap: the display always reports its
+host rate. Checked by `scripts/device-profile-json-check.py` (converter cases, then headless launches: a profile, the
+env and file defaults, the command line beating them, `wear` round, `auto` in car mode with the automotive feature; the
+last needs `adb`). Not done: Skin kinds and the serve device menu know `wear` and `auto` as device names only, not as a
+skin's `kind`; `auto` has no car services (no `CarService`, vehicle properties, car app library), its bars are not
+Automotive's, and it keeps a phone's sensors.

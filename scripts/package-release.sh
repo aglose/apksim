@@ -38,7 +38,7 @@ cp "$ROOT/apksim" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" 
 # test suites; snapshot.py screenshot tests; crawl.py reads an APK's package with subsystem-audit.py's manifest reader.
 # pr-evidence.py (docs/bug-to-pr.md) runs crawl.py and crawl-select.py beside it.
 cp "$ROOT/scripts/use.sh" "$ROOT/scripts/train.sh" "$ROOT/scripts/ctl.py" "$ROOT/scripts/drive.py" "$ROOT/scripts/instrument.py" \
-  "$ROOT/scripts/affected.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/snapshot.py" "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/device-profile.py" "$ROOT/scripts/replay-adb.py" "$ROOT/scripts/mcp.py" \
+  "$ROOT/scripts/affected.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/snapshot.py" "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/device-profile.py" "$ROOT/scripts/device-profile-args.py" "$ROOT/scripts/replay-adb.py" "$ROOT/scripts/mcp.py" \
   "$ROOT/scripts/subsystem-audit.py" "$D/scripts/"
 # Every script a shipped one loads (`import NAME` of a sibling, or a quoted "NAME.py" / "NAME.sh" it opens by path)
 # must ship too: 0.60.0 left out subsystem-audit.py, and every crawl.py --keep-data walk failed in an installed copy.

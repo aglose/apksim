@@ -21,8 +21,11 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
     new Device("desktop", "desktop", 1440, 900, 2f),
     new Device("tv", "tv", 960, 540, 2f),  // 1080p at xhdpi, as Android TV reports it
     new Device("watch", "watch", 227, 227, 2f),  // 454 px round, a Wear OS watch
+    new Device("wear", "watch", 227, 227, 2f),  // another name for the watch: Wear OS
     new Device("watch-small", "watch", 192, 192, 2f),
     new Device("watch-large", "watch", 240, 240, 2f),
+    // Android Automotive's 1080p landscape head unit (1920x1080 px at 160 dpi): UI_MODE_TYPE_CAR, the automotive feature.
+    new Device("auto", "auto", 1920, 1080, 1f),
     // Samsung's phones at the resolution they ship with (FHD+: the S25+ and Ultra panels are 1440x3120, scaled to
     // 1080x2340 unless the user picks WQHD+, which keeps the same dp), as Samsung sets them; not read from devices.
     new Device("galaxy-s25", "phone", 384, 832, 450 / 160f, 1080, 2340),
@@ -115,12 +118,17 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
 
   /** Phones, foldables and tablets have a status bar and gesture navigation; desktop and TV have neither. */
   boolean systemBars() {
-    return !kind.equals("desktop") && !kind.equals("tv") && !kind.equals("watch");
+    return !kind.equals("desktop") && !kind.equals("tv") && !kind.equals("watch") && !kind.equals("auto");
   }
 
   /** A Wear OS watch: round screen, UI_MODE_TYPE_WATCH, no system bars of its own. */
   boolean watch() {
     return kind.equals("watch");
+  }
+
+  /** Android Automotive: a landscape head unit, UI_MODE_TYPE_CAR, no phone system bars. */
+  boolean auto() {
+    return kind.equals("auto");
   }
 
   boolean tv() {
@@ -133,6 +141,7 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
       case "tablet", "desktop" -> "tablet";
       case "tv" -> "tv";
       case "watch" -> "watch";
+      case "auto" -> "automotive";
       default -> "default";
     };
   }
@@ -169,6 +178,7 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
     out.add(screen(shortDp, size, isLong, orientation));
     if (tv()) out.add("television");
     if (watch()) out.add("watch");
+    if (auto()) out.add("car");
     if (night != null) out.add(night);
     out.add(density == 2f ? "xhdpi" : Math.round(density * 160) + "dpi");
     out.add(tv() ? "notouch" : "finger");
