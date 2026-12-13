@@ -131,9 +131,14 @@ final class HeapTrim {
 
   /**
    * Fills what is left of eden with garbage, which makes the next allocation collect the young generation: the JVM
-   * has no call for a young collection alone, and a full one stops the app for 100 ms and more.
+   * has no call for a young collection alone, and a full one stops the app for 100 ms and more. Also NativeMemory's.
    */
-  private static void youngCollection() {
+  static void youngCollection() {
+    if (!ready()) {
+      // No structure table (another JDK or collector): eden's size is unknown, and so is whether a collection ran.
+      System.gc();
+      return;
+    }
     long start = nativeCollections();
     long chunks = nativeEdenBytes() / CHUNK + 8;
     for (long i = 0; i < chunks && nativeCollections() == start; i++) sink = new byte[CHUNK];

@@ -444,6 +444,7 @@ public class Host {
             applyFrameDelay(false);
             Timing.mark("first-frame");
             Standby.spawnNextSoon();
+            NativeMemory.start();
             String shot = System.getProperty("apksim.screenshot");
             if (shot != null) saveFrame(shot, false);
             if (Boolean.getBoolean("apksim.exitAfterFirstFrame")) {

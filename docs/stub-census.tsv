@@ -5644,35 +5644,35 @@ dalvik.system.VMDebug	stopLowOverheadTraceImpl	()V	unshadowed	internal
 dalvik.system.VMDebug	stopMethodTracing	()V	unshadowed	public
 dalvik.system.VMDebug	suspendAllAndSendVmStart	()V	unshadowed	public
 dalvik.system.VMDebug	threadCpuTimeNanos	()J	unshadowed	public
-dalvik.system.VMRuntime	addressOf	(Ljava/lang/Object;)J	shadowed-by org.robolectric.shadows.ShadowVMRuntime	public
+dalvik.system.VMRuntime	addressOf	(Ljava/lang/Object;)J	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
 dalvik.system.VMRuntime	bootClassPath	()Ljava/lang/String;	unshadowed	public
 dalvik.system.VMRuntime	bootCompleted	()V	unshadowed	public
 dalvik.system.VMRuntime	clampGrowthLimit	()V	unshadowed	public
 dalvik.system.VMRuntime	classPath	()Ljava/lang/String;	unshadowed	public
 dalvik.system.VMRuntime	clearGrowthLimit	()V	unshadowed	public
 dalvik.system.VMRuntime	getBaseApkOptimizationInfo	()Ldalvik/system/DexFile$OptimizationInfo;	unshadowed	public
-dalvik.system.VMRuntime	getCurrentInstructionSet	()Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowVMRuntime	public
+dalvik.system.VMRuntime	getCurrentInstructionSet	()Ljava/lang/String;	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
 dalvik.system.VMRuntime	getFinalizerTimeoutMs	()J	unshadowed	public
 dalvik.system.VMRuntime	getFullGcCount	()J	unshadowed	public
 dalvik.system.VMRuntime	getIntSystemProperty	(Ljava/lang/String;I)I	unshadowed	internal
-dalvik.system.VMRuntime	getNotifyNativeInterval	()I	shadowed-by org.robolectric.shadows.ShadowVMRuntime	internal
+dalvik.system.VMRuntime	getNotifyNativeInterval	()I	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	internal
 dalvik.system.VMRuntime	getSdkVersionNative	(I)I	unshadowed	internal
 dalvik.system.VMRuntime	getTargetHeapUtilization	()F	unshadowed	public
-dalvik.system.VMRuntime	is64Bit	()Z	shadowed-by org.robolectric.shadows.ShadowVMRuntime	public
+dalvik.system.VMRuntime	is64Bit	()Z	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
 dalvik.system.VMRuntime	isBootClassPathOnDisk	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.VMRuntime	isCheckJniEnabled	()Z	unshadowed	public
 dalvik.system.VMRuntime	isJavaDebuggable	()Z	unshadowed	public
 dalvik.system.VMRuntime	isNativeDebuggable	()Z	unshadowed	public
 dalvik.system.VMRuntime	isValidClassLoaderContext	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.VMRuntime	nativeSetTargetHeapUtilization	(F)V	unshadowed	internal
-dalvik.system.VMRuntime	newNonMovableArray	(Ljava/lang/Class;I)Ljava/lang/Object;	shadowed-by org.robolectric.shadows.ShadowVMRuntime	public
-dalvik.system.VMRuntime	newUnpaddedArray	(Ljava/lang/Class;I)Ljava/lang/Object;	shadowed-by org.robolectric.shadows.ShadowVMRuntime	public
-dalvik.system.VMRuntime	notifyNativeAllocationsInternal	()V	unshadowed	public
+dalvik.system.VMRuntime	newNonMovableArray	(Ljava/lang/Class;I)Ljava/lang/Object;	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
+dalvik.system.VMRuntime	newUnpaddedArray	(Ljava/lang/Class;I)Ljava/lang/Object;	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
+dalvik.system.VMRuntime	notifyNativeAllocationsInternal	()V	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
 dalvik.system.VMRuntime	notifyStartupCompleted	()V	unshadowed	public
 dalvik.system.VMRuntime	preloadDexCaches	()V	unshadowed	public
 dalvik.system.VMRuntime	properties	()[Ljava/lang/String;	unshadowed	public
 dalvik.system.VMRuntime	registerAppInfo	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;I)V	unshadowed	public
-dalvik.system.VMRuntime	registerNativeAllocation	(J)V	unshadowed	public
+dalvik.system.VMRuntime	registerNativeAllocation	(J)V	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
 dalvik.system.VMRuntime	registerNativeFree	(J)V	unshadowed	public
 dalvik.system.VMRuntime	registerSensitiveThread	()V	unshadowed	public
 dalvik.system.VMRuntime	requestConcurrentGC	()V	unshadowed	public

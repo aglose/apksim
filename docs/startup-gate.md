@@ -5,6 +5,8 @@ would notice it creeping back up. The `startup-gate` job in `.github/workflows/c
 request and every push to main on an Apple Silicon runner and fails when startup gets slower than its budget. A
 pull request that changes nothing a packaged Mac launch is built from (only docs, the test app, `docker/`,
 `native/linux/`, CI's check scripts or Python tools: the `changes` job decides) skips it, which counts as passed.
+The same job then holds memory: the test app's idle footprint, and its standby's, against a second anchor ("Memory"
+below).
 
 ## What it measures
 
@@ -105,6 +107,47 @@ as `activity-resumed` can be gated too. `"gate": false` reports a metric without
 - **A new anchor fails to download or launch**: the job needs the release's `apksim-VERSION-macos-arm64.tar.gz`,
   `apksim-testapp-VERSION.apk` and `SHA256SUMS` (release.yml publishes all three).
 
+## Memory
+
+After the startup gate, the job runs `startup-gate.py` again with `scripts/footprint-gate.json`: the same rounds,
+shuffling, batches and decision, on a third kind of launch (`memory`). Each is a warm launch held still for 6 s past
+its first frame, which is past the instance's idle trim (3 s of a still screen, `HeapTrim`), then quit. Three figures
+in MB, from macOS's `footprint PID` (dirty and compressed memory, what Activity Monitor and memory pressure count):
+
+- **idle footprint**: the instance, at the end of the 6 s (gated);
+- **standby footprint**: the standby that took the launch, read just before it did (what the next one costs while it
+  waits: an instance starts it 1 s after its first frame; reported, not gated);
+- **with standby**: their sum, what one app open costs on a Mac (gated).
+
+```jsonc
+{
+  "anchor": "v0.88.0",        // the release measured against: its own, not the startup gate's
+  "runs": 8,                  // rounds per batch
+  "alpha": 0.05,
+  "metrics": {"idle footprint": {"mode": "memory", "mark": "idle footprint", "unit": "MB", "max_larger": 0.05,
+                                 "slack_mb": 2}, ...}
+}
+```
+
+A metric is over budget when this commit's median exceeds `anchor median × (1 + max_larger) + slack_mb` with p <
+`alpha`, in two batches, as for times. Both sides launch the memory anchor's test app, each trained on it in a state
+folder of its own. Why an anchor of its own: the startup anchor (v0.11.0) predates the cache mapped in place, the heap
+trims and malloc's space-efficient mode, and is twice as large (390 MB idle against 198 for the test app, 2026-12-12),
+so 5% of it would hold nothing. Move it the same way: a release that is smaller by more than the budget becomes the
+anchor in a pull request; a pull request that needs more memory raises `max_larger` and says why.
+
+Footprints move far less than launch times: on the development Mac (2026-12-12, this branch packaged against v0.88.0,
+8 rounds, the machine busy with other sessions) idle 205 against 205 MB (±1-2, half the interquartile range),
+standby 146 against 147, with standby 352 against 352; 2 min 50 s with the warm-up. Each launch's record keeps the
+memory pressure level (`memory-pressure` in the JSON): above normal, standbys quit and instances collect at once, so
+a run under pressure measures something else, and the report says how many launches had it. With 16 MB kept alive
+after the first frame on purpose (the same day, the machine busier, load average 25), it failed on two batches: idle
+205 against 223 MB (+7.5% and +8.8%, p < 0.001 each), with standby +4.1% and +5.5% (the second just at its limit).
+
+To compare by hand: `scripts/bench.py N APK --warm --mem` (an instance's footprint 5 s after its first frame, and the
+standby's), and `footprint -v PID` / `vmmap --summary PID` for what grew (malloc, the heap's `VM_ALLOCATE`, the AOT
+cache's written pages as `mapped file`).
+
 ## A self-hosted Mac
 
 GitHub's `macos-15` runners are sometimes all taken, and the job then waits for one, for an hour or more. The
@@ -180,3 +223,5 @@ packaged release can differ by a few percent (the release's jlink'ed JDK), so fo
 package it first as the job does. Close other heavy work first: the gate tolerates noise by measuring longer, not by
 ignoring it. `--json FILE` keeps every launch's marks, batch by batch; `--runs N` overrides the rounds.
 `startup-gate.py --self-test` checks the decision rules on synthetic numbers (CI runs it first).
+The memory gate is the same command with `--config scripts/footprint-gate.json`, `--base` the memory anchor (its
+release and test app, trained on that APK) and `--apk` that test app.

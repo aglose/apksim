@@ -100,6 +100,30 @@ final class Footprint {
     return free < total / 10 && free < 256L << 20;
   }
 
+  /**
+   * Memory still to be had, in percent of the machine's (or the container's): macOS's {@code kern.memorystatus_level},
+   * the figure its memory pressure follows; on Linux by {@link #linuxMemory}'s rule. 100 where it cannot be read.
+   */
+  static int availablePercent() {
+    if (HostOs.MAC) {
+      try {
+        MethodHandle h = sysctl();
+        if (h == null) return 100;
+        try (Arena a = Arena.ofConfined()) {
+          MemorySegment value = a.allocate(ValueLayout.JAVA_INT);
+          MemorySegment size = a.allocate(ValueLayout.JAVA_LONG);
+          size.set(ValueLayout.JAVA_LONG, 0, 4);
+          int r = (int) h.invokeExact(a.allocateFrom("kern.memorystatus_level"), value, size, MemorySegment.NULL, 0L);
+          return r == 0 ? value.get(ValueLayout.JAVA_INT, 0) : 100;
+        }
+      } catch (Throwable e) {
+        return 100;
+      }
+    }
+    long[] m = linuxMemory();
+    return m == null ? 100 : (int) (100 * m[0] / m[1]);
+  }
+
   /** {free, total} bytes on Linux by the rule above, or null when neither cgroup nor /proc says. */
   static long[] linuxMemory() {
     try {

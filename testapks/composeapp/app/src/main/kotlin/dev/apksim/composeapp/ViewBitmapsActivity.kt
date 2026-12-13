@@ -50,6 +50,10 @@ class ViewBitmapsActivity : Activity() {
       setContentView(headerScreen())
       return
     }
+    if (intent?.data?.getQueryParameter("list") == "1") {
+      setContentView(imageList())
+      return
+    }
     val density = resources.displayMetrics.density
     val root = FrameLayout(this)
     root.background = BitmapDrawable(resources, photo(1280, 800))
@@ -138,6 +142,31 @@ class ViewBitmapsActivity : Activity() {
       column.addView(TextView(this).apply { text = "Row $i"; textSize = 20f; setPadding(40, 40, 40, 40) })
     }
     return android.widget.ScrollView(this).apply { addView(column) }
+  }
+
+  /**
+   * `?list=1`: a long list whose every row makes a new 720x400 bitmap as it is bound (~1.1 MB of native pixels), as an
+   * app loading pictures without a cache does; a recycled row drops its old one. Scrolling it makes bitmaps garbage
+   * whose pixels the Java heap does not count (the native-memory check, docs/internals/rendering.md).
+   */
+  private fun imageList(): View {
+    val list = android.widget.ListView(this)
+    list.adapter = object : android.widget.BaseAdapter() {
+      override fun getCount() = 10_000
+      override fun getItem(position: Int) = position
+      override fun getItemId(position: Int) = position.toLong()
+      override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+        val row = convertView as? ImageView ?: ImageView(this@ViewBitmapsActivity).apply {
+          scaleType = ImageView.ScaleType.FIT_XY
+          layoutParams = android.widget.AbsListView.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 400)
+        }
+        val b = photo(720, 400, (position * 37 % 360).toFloat())
+        Canvas(b.copy(Bitmap.Config.ARGB_8888, true).also { row.setImageBitmap(it) }).drawText("row $position", 40f, 80f,
+          Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 48f })
+        return row
+      }
+    }
+    return list
   }
 
   private fun px(dpPixels: Int, density: Float) = (dpPixels * density / 2f).toInt()

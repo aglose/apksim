@@ -75,6 +75,19 @@ default buffer size is not read). Not done: pixmap surfaces, `eglCopyBuffers`, `
 renders through it.
 
 ## Rules
+- **Native memory counts towards collection** (`NativeMemory`, running instances only, from 2 s after the first
+  frame). HotSpot never counts a Bitmap's pixels or HWUI's buffers, which a Cleaner frees only once the Java object
+  is collected: flinging the test app's `apksim://bitmaps?list=1` (a new 720x400 bitmap per bound row) reached 8.5 GB
+  and stayed at 6.2 GB idle, since a scroll allocates too little Java heap to fill the 64 MB young generation. Its
+  shadow of `VMRuntime` gets what `NativeAllocationRegistry` reports (every allocation of 300 KB or more, every 384th
+  smaller one) and reads the footprint, at most every 5 ms; past `-Dapksim.nativeGcMB` (64; 0 off; cold launches
+  only, a standby reads it at boot) above what the last collection left, a thread `apksim-native-gc` runs a young
+  collection (HeapTrim's eden fill), and a full one (at most every 2 s) when the young one freed under a quarter of
+  that or what young ones leave has added up to twice it. A collection that frees nothing doubles the threshold (up to
+  8 times). 25 flings, two interleaved pairs (2026-12-12, cold, headless): peak 521-559 MB against 2.6-5.0 GB, idle
+  after 476-512 MB against 4.8-7.3 GB, 113 fps average and p95 13.2-13.3 ms against 97-102 fps and 18-21.5 ms (the
+  footprint without it is what slows frames: page faults and memory pressure). The full collections show as single
+  frames of up to ~70 ms. `-Dapksim.nativeGc.log=true` prints each collection.
 - Some apps step their shader clocks at 30 Hz on purpose (the owner's does): idle shader screens at 30-60 fps can be
   by design. Measure 120 fps on interactions or the test app's Shader tab.
 - A RenderNode whose last parent goes away (removed from every renderer's tree, or its renderer destroyed) loses its

@@ -6,8 +6,8 @@
 # all of them did, and holds the privacy check's result. One runner did all of it in turn before: ~38 min against ~15.
 # `linux-smoke-arm64` builds the arm64 image on an arm64 runner and runs the smoke test and the suite in it.
 # The Mac-only parts (window, Metal, VideoToolbox) are not covered here. `startup-gate` times launches on an Apple
-# Silicon runner against a fixed anchor release and fails when startup gets slower than its budget
-# (docs/startup-gate.md).
+# Silicon runner against a fixed anchor release and fails when startup gets slower than its budget, then the test app's
+# idle footprint against another (docs/startup-gate.md).
 name: ci
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
             if [ -n "$files" ]; then
               printf '%s\n' "$files" | grep -qvE "$docs" || code=false
               mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
-              printf '%s\n' "$files" | grep -q '^scripts/startup-gate' && mac=yes
+              printf '%s\n' "$files" | grep -qE '^scripts/(startup|footprint)-gate' && mac=yes
               [ -n "$mac" ] || startup=false
               printf '%s\n' "$files" | grep -qE "$arm" || arm64=false
             fi
@@ -632,7 +632,8 @@ jobs:
 
   # Launch times of this commit against the anchor release named in scripts/startup-gate.json, on the same runner,
   # interleaved: the gate judges only the ratio, since runners differ by tens of percent (docs/startup-gate.md). Both
-  # sides are packaged releases trained the same way, and both launch the anchor's own test app.
+  # sides are packaged releases trained the same way, and both launch the anchor's own test app. Then the same for the
+  # idle footprint (instance and standby) against scripts/footprint-gate.json's anchor ("Memory" in that doc).
   startup-gate:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.startup != 'false' }}
@@ -698,6 +699,32 @@ jobs:
           python3 scripts/startup-gate.py --base "$ANCHOR_DIR" --base-home "$RUNNER_TEMP/state-anchor" \
             --head "$HEAD_DIR" --head-home "$RUNNER_TEMP/state-head" --apk "$BENCH_APK" --base-name "$ANCHOR" \
             --head-name "${GITHUB_SHA::7}" --json startup-gate.json --summary "$GITHUB_STEP_SUMMARY"
+      # Its own anchor: the startup anchor predates the heap trims and is twice as large, so a 5% budget against it
+      # would hold nothing. Both sides trained on that anchor's test app, in state folders of their own.
+      - name: Fetch the memory anchor release
+        if: ${{ !cancelled() }}
+        run: |
+          MEM_ANCHOR="$(python3 -c 'import json; print(json.load(open("scripts/footprint-gate.json"))["anchor"])')"
+          V="${MEM_ANCHOR#v}"
+          D="$RUNNER_TEMP/mem-anchor"
+          mkdir -p "$D"
+          gh release download "$MEM_ANCHOR" -R "$GITHUB_REPOSITORY" -D "$D" \
+            -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p SHA256SUMS
+          (cd "$D" && shasum -a 256 -c SHA256SUMS)
+          tar -xzf "$D/apksim-$V-macos-arm64.tar.gz" -C "$D"
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-anchor" "$D/apksim-$V-macos-arm64/apksim" --train \
+            --headless "$D/apksim-testapp-$V.apk"
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-head" "$HEAD_DIR/apksim" --train --headless \
+            "$D/apksim-testapp-$V.apk"
+          { echo "MEM_ANCHOR=$MEM_ANCHOR"; echo "MEM_ANCHOR_DIR=$D/apksim-$V-macos-arm64"
+            echo "MEM_APK=$D/apksim-testapp-$V.apk"; } >> "$GITHUB_ENV"
+      - name: Footprint gate
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/startup-gate.py --config scripts/footprint-gate.json --base "$MEM_ANCHOR_DIR" \
+            --base-home "$RUNNER_TEMP/state-mem-anchor" --head "$HEAD_DIR" --head-home "$RUNNER_TEMP/state-mem-head" \
+            --apk "$MEM_APK" --base-name "$MEM_ANCHOR" --head-name "${GITHUB_SHA::7}" --json footprint-gate.json \
+            --summary "$GITHUB_STEP_SUMMARY"
       # The gate stops its standbys itself; a cancelled or failed run may not have. A self-hosted Mac keeps running
       # after the job, and a standby would idle there for an hour.
       - name: Stop standbys
@@ -705,8 +732,12 @@ jobs:
         run: |
           [ -z "$ANCHOR_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-anchor" "$ANCHOR_DIR/apksim" --stop-standbys || true
           [ -z "$HEAD_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-head" "$HEAD_DIR/apksim" --stop-standbys || true
+          [ -z "$MEM_ANCHOR_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-mem-anchor" "$MEM_ANCHOR_DIR/apksim" --stop-standbys || true
+          [ -z "$HEAD_DIR" ] || APKSIM_HOME="$RUNNER_TEMP/state-mem-head" "$HEAD_DIR/apksim" --stop-standbys || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: startup-gate
-          path: startup-gate.json
+          path: |
+            startup-gate.json
+            footprint-gate.json

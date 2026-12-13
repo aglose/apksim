@@ -76,7 +76,16 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
   the launcher (read after the hand-off), `--debug`, `--instrument` and training launch cold: a property read while
   the standby booted would be ignored. A standby gives way when memory runs short (`Footprint.memoryShort`: macOS's
   pressure above normal; on Linux under a tenth of the cgroup's limit, or of MemTotal without one, and under 256 MB
-  left, the inactive file cache counted free), and the next launch is cold.
+  left, the inactive file cache counted free), and the next launch is cold. Before that, one unused for 10 minutes
+  quits while less than 25% of memory is left (`Footprint.availablePercent`: macOS's `kern.memorystatus_level`, on
+  Linux the same rule's free share; `Standby.tightRule`, `APKSIM_STANDBY_TIGHT=PERCENT,SECONDS` for checks, `0,0`
+  off): one app and its standby are ~350 MB (the test app, 2026-12-12), and a standby nobody used for that long is
+  rarely worth its ~146 MB to a Mac running short. The 25% is a choice, not measured against when macOS's pressure
+  warning comes. Trimming an idle standby harder was measured and not kept: a ready standby settles at ~153 MB within
+  30 s and creeps to ~162 MB over 20 minutes (2026-12-12), but a full collection then gives back 3 MB: the growth is
+  outside the Java heap (`VM_ALLOCATE` 76 → 82 MB: JIT code and metaspace as the compiler finishes). What it holds
+  (`footprint`, `jcmd`): the heap's live old generation ~50 MB (20 MB of `byte[]`), the AOT cache's written pages
+  27-31 MB, malloc ~30 MB, metaspace 14 MB, JIT code 12 MB.
 - Linux (issue 561): opt-in, `APKSIM_STANDBY=1` (the client hands a refused launch back as `cold`, which still starts
   the next one); off by default, as a container running one app or suite has no next launch. The image builds
   `libstandby.so` and `apksim-client` from the same sources. In the arm64 image (4 CPUs) the test app's first frame is
@@ -243,7 +252,8 @@ up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7
 - **Memory figures need the machine's state beside them.** `footprint` counts compressed pages, malloc's share swung
   between 47 and 100 MB from run to run before `MallocSpaceEfficient`, and under memory pressure (`sysctl
   kern.memorystatus_vm_pressure_level` above 1) standbys quit and instances collect at once. Compare interleaved runs
-  (`bench.py --mem`), and read an idle footprint after the 3 s idle trim, not at the first frame.
+  (`bench.py --mem`), and read an idle footprint after the 3 s idle trim, not at the first frame. CI's footprint gate
+  holds the test app's idle footprint and its standby's to 5% over a fixed release (docs/startup-gate.md "Memory").
 - Keep the young generation small (`-Xmn64m` in the launcher). 256 MB gave 12-50 ms GC pauses mid-scroll; 32-64 MB
   gives about 1 ms. Measured with `--jvm -Xlog:gc:file=...` while flinging and on the Shader tab.
 - The path has no spaces now, but Robolectric breaks on spaces in its dependency dir, so the launcher links

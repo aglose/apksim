@@ -110,8 +110,9 @@ nothing listens on): replay-check.py's session with a typed sign-in;
 `apksim://grpc`, `apksim://websocket` and `apksim://media` are the protocol and media screens, see "Test APKs").
 `apksim://bitmaps` opens `ViewBitmapsActivity` (Views only: a stretched BitmapDrawable background, FIT_XY and
 CENTER_CROP ImageViews, `drawBitmap(Bitmap, Matrix, Paint)`, a mutable bitmap redrawn every frame; `?animate=0` holds
-still for pixel comparisons, `?video=1` adds the clip scaled up in a large TextureView), the GpuBitmaps check on
-`--device tablet`.
+still for pixel comparisons, `?video=1` adds the clip scaled up in a large TextureView, `?list=1` is instead a
+10,000-row ListView binding a new 720x400 bitmap per row, the native-memory check in rendering.md "Rules"), the
+GpuBitmaps check on `--device tablet`.
 `apksim://bluetooth` opens `BluetoothActivity`: "bluetooth: on, scanner yes", the ACTION_STATE_CHANGED broadcasts
 received ("broadcasts: TURNING_OFF OFF") and the Bluetooth features (`scripts/adb-check.py` switches it with `svc`); its
 text is white on the blue, so a changed line differs by more than a replay's per-channel delta of 64 (the theme's dark

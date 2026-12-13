@@ -15,12 +15,17 @@ judged each on its own launches: a metric fails only when two batches are over b
 machine does not fail a pull request; a batch over its limit, significant or not, is followed by another (at most
 three), and a median still over its limit at the end without a second significant batch is reported (not failed) as
 inconclusive.
+With `--config scripts/footprint-gate.json` (metrics of mode `memory`, budgets `max_larger` and `slack_mb`) the same
+rounds measure memory instead: warm launches held still past the instance's idle trim, then `footprint` of the
+instance and of the standby that took the launch (docs/startup-gate.md, "Memory").
 Exit status: 0 within budget, 1 over budget, 2 the launches themselves failed or a gated metric had no samples."""
-import argparse, ctypes, json, math, os, random, re, statistics, subprocess, sys, tempfile, time
+import argparse, ctypes, json, math, os, random, re, socket, statistics, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # (-Dapksim.timing=verbose marks end with the process's CPU so far, "  cpu N ms", since issue 205; older releases'
 # do not.)
+# A memory launch is held this long past its first frame: the instance trims its heap after 3 s of a still screen.
+MEMORY_HOLD = 6
 MARK = re.compile(r"^\[apksim\] (\S.*?)\s+(-?\d+) ms(?:\s+cpu\s+-?\d+ ms)?$", re.M)
 
 
@@ -100,6 +105,8 @@ class Install:
         subprocess.run([self.launcher, "--stop-standbys"], env=self.env, capture_output=True)
 
     def launch(self, apk, mode, cwd):
+        if mode == "memory":
+            return self.launch_memory(apk, cwd)
         env = dict(self.env)
         if mode == "cold":
             env["APKSIM_STANDBY"] = "0"
@@ -116,6 +123,88 @@ class Install:
         if mode == "warm" and "handoff" not in marks:
             return None, "launched cold: no standby took it\n" + p.stderr[-2000:]
         return marks, None
+
+    def launch_memory(self, apk, cwd, hold=MEMORY_HOLD):
+        """A warm launch held still for `hold` s past its first frame, past the instance's idle trim (Host.Memory, 3 s
+        still), then quit. Marks (MB): `standby footprint`, the ready standby's before it takes the launch (what the
+        next one costs while it waits, beside the instance), `idle footprint`, the instance's, and `with standby`,
+        their sum: what one app open costs on a Mac."""
+        try:
+            standby = footprint_mb(int(open(self.sock + ".pid").read().strip()))
+        except (OSError, ValueError):
+            standby = None
+        if standby is None:
+            return None, "no standby to measure"
+        port = free_port()
+        env = dict(self.env, APKSIM_T0=str(int(time.time() * 1000)))
+        p = subprocess.Popen([self.launcher, "--headless", "--no-network", "--control", str(port), apk],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd)
+        err, frame = [], threading.Event()
+
+        def drain():
+            # The whole launch: a full pipe would block the app's logging, and `quit` with it.
+            for line in p.stderr:
+                err.append(line)
+                if MARK.match(line.rstrip("\n")) and "first-frame" in line:
+                    frame.set()
+            frame.set()
+
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
+        fp = None
+        try:
+            if frame.wait(180) and p.poll() is None:
+                time.sleep(hold)
+                pid = subprocess.run(["lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN"], capture_output=True,
+                                     text=True).stdout.split()
+                fp = footprint_mb(int(pid[0])) if pid else None
+                control(port, "quit")
+                p.wait(20)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            pass
+        finally:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            reader.join(5)
+        text = "".join(err)
+        marks = {name.strip(): int(ms) for name, ms in MARK.findall(text)}
+        if "first-frame" not in marks or fp is None:
+            return None, f"no footprint (exit {p.returncode})\n{text[-2000:]}"
+        if "handoff" not in marks:
+            return None, "launched cold: no standby took it\n" + text[-2000:]
+        marks.update({"standby footprint": standby, "idle footprint": fp, "with standby": round(fp + standby, 1)})
+        return marks, None
+
+
+def footprint_mb(pid):
+    """A process's physical footprint in MB (macOS `footprint`: dirty and compressed memory, what Activity Monitor and
+    memory pressure count), or None."""
+    out = subprocess.run(["footprint", str(pid)], capture_output=True, text=True).stdout
+    m = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out)
+    return None if not m else round(float(m[1]) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[m[2]], 1)
+
+
+def control(port, cmd, timeout=10):
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+        s.sendall((cmd + "\n").encode())
+        return s.makefile().readline().strip()
+
+
+def memory_pressure():
+    """macOS's memory pressure level (1 normal, 2 warning, 4 critical), 1 where unknown. Above normal, standbys quit
+    and instances collect at once (docs/internals/launch.md "Rules"): kept beside each memory launch."""
+    try:
+        return int(subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True,
+                                  text=True).stdout.strip() or 1)
+    except (OSError, ValueError):
+        return 1
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def mann_whitney_greater(xs, ys):
@@ -148,6 +237,11 @@ def iqr(vs):
     return q[2] - q[0]
 
 
+def budget(m):
+    """(fraction, absolute slack) a metric may grow by: max_slower/slack_ms for times, max_larger/slack_mb for memory."""
+    return m.get("max_slower", m.get("max_larger", 0)), m.get("slack_ms", m.get("slack_mb", 0))
+
+
 def judge(metrics, samples, alpha):
     rows = []
     for name, m in metrics.items():
@@ -156,7 +250,8 @@ def judge(metrics, samples, alpha):
             rows.append({"metric": name, "verdict": "missing"})
             continue
         mb, mh = statistics.median(base), statistics.median(head)
-        limit = mb * (1 + m["max_slower"]) + m.get("slack_ms", 0)
+        frac, slack = budget(m)
+        limit = mb * (1 + frac) + slack
         p = mann_whitney_greater(base, head)
         p_faster = mann_whitney_greater(head, base)
         gate = m.get("gate", True)
@@ -164,13 +259,13 @@ def judge(metrics, samples, alpha):
             verdict = "over budget" if gate else "slower (not gated)"
         elif mh > limit:
             verdict = "inconclusive"
-        elif mh < mb * (1 - m["max_slower"]) and p_faster < alpha:
+        elif mh < mb * (1 - frac) and p_faster < alpha:
             verdict = "faster"
         else:
             verdict = "ok"
         rows.append({"metric": name, "gate": gate, "base_median": mb, "head_median": mh, "base_iqr": iqr(base),
                      "head_iqr": iqr(head), "change": mh / mb - 1 if mb else 0, "limit": limit, "p": p,
-                     "n": (len(base), len(head)), "verdict": verdict})
+                     "n": (len(base), len(head)), "unit": m.get("unit", "ms"), "verdict": verdict})
     return rows
 
 
@@ -211,6 +306,14 @@ def self_test():
         got = decide([row(b, h) for b, h in batches])
         print(f"{'ok  ' if got == want else 'FAIL'} {name}: {got}")
         bad += got != want
+    # A memory metric's budget is max_larger (a fraction) plus slack_mb.
+    mem = {"idle": {"mode": "memory", "mark": "idle footprint", "unit": "MB", "max_larger": 0.05, "slack_mb": 2}}
+    for name, base_mb, head_mb, want in (("memory within 5%", 200, 208, "ok"), ("memory 10% larger", 200, 220, "over budget")):
+        got = judge(mem, {"base": {"memory": {"idle footprint": [base_mb + rnd.randint(-1, 1) for _ in range(8)]}},
+                          "head": {"memory": {"idle footprint": [head_mb + rnd.randint(-1, 1) for _ in range(8)]}}},
+                    0.05)[0]["verdict"]
+        print(f"{'ok  ' if got == want else 'FAIL'} {name}: {got}")
+        bad += got != want
     missing = judge({"x": {"mode": "warm", "mark": "appinfo", "max_slower": 0.1}},
                     {"base": {"warm": {}}, "head": {"warm": {}}}, 0.01)[0]["verdict"]
     print(f"{'ok  ' if missing == 'missing' else 'FAIL'} a mark no launch printed is missing: {missing}")
@@ -218,16 +321,17 @@ def self_test():
     sys.exit(1 if bad else 0)
 
 
-def table(rows, base_name, head_name):
+def table(rows, base_name, head_name, better="faster"):
     out = [f"| metric | {base_name} | {head_name} | change | budget | p | |", "|---|---:|---:|---:|---:|---:|---|"]
     for r in rows:
         if r["verdict"] == "missing":
             out.append(f"| {r['metric']} | | | | | | no samples |")
             continue
-        icon = {"over budget": "❌ over budget", "faster": "✅ faster", "ok": "✅", "inconclusive": "⚠️ inconclusive"}.get(r["verdict"], r["verdict"])
-        out.append(f"| {r['metric']} | {r['base_median']:.0f} ms ±{r['base_iqr'] / 2:.0f} | "
-                   f"{r['head_median']:.0f} ms ±{r['head_iqr'] / 2:.0f} | {r['change'] * 100:+.1f}% | "
-                   f"≤ {r['limit']:.0f} ms | {r['p']:.3f} | {icon} |")
+        icon = {"over budget": "❌ over budget", "faster": f"✅ {better}", "ok": "✅", "inconclusive": "⚠️ inconclusive"}.get(r["verdict"], r["verdict"])
+        u = r.get("unit", "ms")
+        out.append(f"| {r['metric']} | {r['base_median']:.0f} {u} ±{r['base_iqr'] / 2:.0f} | "
+                   f"{r['head_median']:.0f} {u} ±{r['head_iqr'] / 2:.0f} | {r['change'] * 100:+.1f}% | "
+                   f"≤ {r['limit']:.0f} {u} | {r['p']:.3f} | {icon} |")
     return "\n".join(out)
 
 
@@ -260,7 +364,7 @@ def main():
     def ready_all():
         # A warm launch is followed by the next standby booting (seconds of CPU): no launch is measured while any
         # standby of either install is still booting.
-        if "warm" in modes:
+        if "warm" in modes or "memory" in modes:
             for s in sides.values():
                 if not s.standby_ready(deaths):
                     print(f"startup-gate: {s.name}'s standby did not come up (log: {s.sock}.log)", file=sys.stderr)
@@ -285,8 +389,12 @@ def main():
                     print(f, file=sys.stderr)
                 sys.exit(2)
             return
-        print(f"  {side:4} {mode}: first frame {marks['first-frame']:5d} ms (cpu {idle}% idle before)", flush=True)
+        extra = (f", standby {marks['standby footprint']:.0f} MB, idle {marks['idle footprint']:.0f} MB"
+                 if mode == "memory" else "")
+        print(f"  {side:4} {mode}: first frame {marks['first-frame']:5d} ms{extra} (cpu {idle}% idle before)", flush=True)
         marks["cpu-idle-before"] = idle
+        if mode == "memory":
+            marks["memory-pressure"] = memory_pressure()
         if record:
             for k, v in marks.items():
                 batches[-1][side][mode].setdefault(k, []).append(v)
@@ -345,23 +453,37 @@ def main():
             for h in (history[n][i] for n in metrics)) + " |")
 
     over = [r for r in rows if r["verdict"] == "over budget"]
-    report = [f"### Startup time: {a.head_name} against {base_name}", "",
-              table(rows, base_name, a.head_name), *(per_batch if len(batches) > 1 else []), "",
-              f"Medians of the last batch's {runs} launches each of `{os.path.basename(apk)}` (headless, "
-              f"`--no-network`), from the launcher's start to the app's first frame; ± is half the interquartile "
-              f"range. Over budget means slower than the budget **and** p < {alpha} (one-sided Mann-Whitney) in two "
+    config = os.path.relpath(a.config, ROOT) if a.config.startswith(ROOT) else a.config
+    memory = modes == ["memory"]
+    what = (f"warm launches each of `{os.path.basename(apk)}` (headless, `--no-network`), held still {MEMORY_HOLD} s past "
+            "the first frame (the instance trims its heap after 3 s still), then the physical footprint (`footprint "
+            "PID`) of the instance and of the standby that waited before it" if memory else
+            f"launches each of `{os.path.basename(apk)}` (headless, `--no-network`), from the launcher's start to the "
+            "app's first frame")
+    pressure = [v for side in batches[-1].values() for v in side.get("memory", {}).get("memory-pressure", [])]
+    report = [f"### {'Memory' if memory else 'Startup time'}: {a.head_name} against {base_name}", "",
+              table(rows, base_name, a.head_name, "smaller" if memory else "faster"),
+              *(per_batch if len(batches) > 1 else []), "",
+              f"Medians of the last batch's {runs} {what}; ± is half the interquartile range. Over budget means "
+              f"{'larger' if memory else 'slower'} than the budget **and** p < {alpha} (one-sided Mann-Whitney) in two "
               f"batches of {runs} rounds, each judged on its own. Load average at the end: "
-              f"{' '.join(f'{x:.1f}' for x in os.getloadavg())}."]
-    if over:
+              f"{' '.join(f'{x:.1f}' for x in os.getloadavg())}."
+              + (f" Memory pressure above normal during {sum(v > 1 for v in pressure)} of {len(pressure)} launches."
+                 if pressure else "")]
+    if over and memory:
+        report += ["", "**The idle footprint grew past its budget.** Compare `scripts/bench.py --mem` runs and "
+                   "`footprint -v PID` / `vmmap --summary PID` of an idle instance (docs/startup-gate.md, \"Memory\"); "
+                   f"if the cost is wanted, raise the budget in `{config}` in the same pull request and say why."]
+    elif over:
         report += ["", "**Startup got slower than its budget.** Find the cause with `-Dapksim.timing=verbose` and "
                    "`scripts/bench.py` (docs/startup-gate.md); if the cost is wanted, raise the budget in "
-                   "`scripts/startup-gate.json` in the same pull request and say why."]
+                   f"`{config}` in the same pull request and say why."]
     elif any(r["verdict"] == "inconclusive" for r in rows):
         report += ["", "⚠️ A median is over budget, but the launches were too spread out to tell it from noise (a busy "
                    "machine). Not failed; run the job again to check."]
     elif any(r["verdict"] == "faster" for r in rows):
-        report += ["", "Faster than the anchor by more than the budget: once this is on main, a release with it can "
-                   "become the new anchor (`scripts/startup-gate.json`), so the gain is kept."]
+        report += ["", f"{'Smaller' if memory else 'Faster'} than the anchor by more than the budget: once this is on "
+                   f"main, a release with it can become the new anchor (`{config}`), so the gain is kept."]
     if deaths:
         report += ["", f"⚠️ {len(deaths)} standby JVM(s) died while booting and were started again (a crash, not a "
                    "startup time; the log tail is in the JSON report)."]

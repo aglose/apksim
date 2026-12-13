@@ -19,8 +19,8 @@ import org.junit.runner.notification.Failure;
  *
  * <p>Each instance starts the next standby once its first frame is up ({@link #spawnNext}). With a pool
  * ({@code APKSIM_STANDBYS}, {@code -Dapksim.standbys}), each standby that is ready starts the next empty slot's.
- * A standby quits when apksim.jar changes (it would run the old build) and after {@code -Dapksim.standbyIdle} seconds
- * unused.
+ * A standby quits when apksim.jar changes (it would run the old build), after {@code -Dapksim.standbyIdle} seconds
+ * unused, after 10 minutes unused while memory is tight ({@link #tightRule}), and at once under memory pressure.
  */
 final class Standby {
   private static boolean adopted;
@@ -37,6 +37,26 @@ final class Standby {
   /** True when this process is a pre-booted standby handling a warm launch. */
   static boolean isAdopted() {
     return adopted;
+  }
+
+  /**
+   * {percent, ms}: a standby unused for ms quits while less than percent of the machine's memory is left
+   * (Footprint.availablePercent), well before macOS's pressure warning, which ends it at once. 25% and 10 minutes;
+   * {@code APKSIM_STANDBY_TIGHT=PERCENT,SECONDS} (the environment: a standby boots before any launch's options exist)
+   * for checks, {@code 0,0} off.
+   */
+  static long[] tightRule() {
+    long[] rule = {25, 600_000};
+    String env = System.getenv("APKSIM_STANDBY_TIGHT");
+    if (env != null) {
+      try {
+        String[] p = env.split(",");
+        rule = new long[] {Long.parseLong(p[0].strip()), Long.parseLong(p[1].strip()) * 1000};
+      } catch (RuntimeException e) {
+        System.err.println("[apksim] standby: APKSIM_STANDBY_TIGHT=" + env + " is not PERCENT,SECONDS; using 25,600");
+      }
+    }
+    return rule;
   }
 
   /** Boots, waits for a launch, and returns its arguments for {@link Main} (the APK). */
@@ -71,18 +91,28 @@ final class Standby {
     // and a pool fills one at a time. Several apps opened one after another then each find one ready.
     if (Integer.getInteger("apksim.standbys", 1) > 1) spawnNext();
     long idleMs = Long.getLong("apksim.standbyIdle", 3600) * 1000;
-    long until = System.currentTimeMillis() + idleMs;
+    long readyAt = System.currentTimeMillis();
+    long until = readyAt + idleMs;
+    long[] tight = tightRule();
     while (true) {
       byte[] msg = nativeAccept(listen, 2000);
       boolean stale = jarStamp() != jar || !ownsPidFile(pidFile);
       if (msg == null) {
-        // A standby is a cache (~200-300 MB): it gives way when the Mac, or the container on Linux, runs short of
+        // A standby is a cache (~150 MB): it gives way when the Mac, or the container on Linux, runs short of
         // memory, and the next launch is cold.
         if (Footprint.memoryShort()) {
           System.err.println("[apksim] standby: the system is short of memory, quitting");
           quit(pidFile, sock);
         }
-        if (stale || System.currentTimeMillis() > until) quit(pidFile, sock);
+        // Before that: with memory getting tight, a standby unused for a while is unlikely to be wanted soon enough
+        // to be worth what it holds.
+        long now = System.currentTimeMillis();
+        if (now - readyAt > tight[1] && Footprint.availablePercent() < tight[0]) {
+          System.err.printf("[apksim] standby: unused for %d s with %d%% of memory left, quitting%n", (now - readyAt) / 1000,
+              Footprint.availablePercent());
+          quit(pidFile, sock);
+        }
+        if (stale || now > until) quit(pidFile, sock);
         continue;
       }
       List<String> parts = split(msg);
