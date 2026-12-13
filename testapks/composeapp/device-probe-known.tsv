@@ -55,7 +55,6 @@ feature.software.webview	false	(b) not simulated: the system feature is not list
 ime.enabledCount	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
 ime.listCount	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
 notif.enabled	true	(b) areNotificationsEnabled() true without POST_NOTIFICATIONS, as Robolectric answers (device: false for an app targeting 33+ until granted); docs/conformance.md
-pkg.appInfo.nativeLibraryDir	null	(a) ApplicationInfo.nativeLibraryDir is null in a test run (a running instance extracts libraries to cache): an app building a path from it throws NullPointerException
 pkg.installer	EXCEPTION:NameNotFoundException	(a) PackageManager.getInstallSourceInfo throws NameNotFoundException for the app's own package (device: an object whose installingPackageName is null for an adb install)
 pkg.signatures	null	(a) signingInfo is null (device: the signing certificates): an app checking its own signature (tamper check, App Check) throws NullPointerException or fails
 settings.canWrite	true	(b) Settings.System.canWrite is true (device false until the user grants it)
