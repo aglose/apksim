@@ -21,18 +21,20 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `bionic_events.c` (Mac only; Linux has glibc's), what Dart's event handler (every Flutter app aborted at `pipe2`,
   `eventhandler_linux.cc: Pipe creation failed`) and Rust's mio need: `pipe2` (O_CLOEXEC, O_NONBLOCK; other flags
   EINVAL); `eventfd` (EFD_SEMAPHORE, EFD_NONBLOCK, EFD_CLOEXEC), a counter kept here behind one end of a socket pair
-  that holds one byte while the counter is not zero, so poll, epoll and ALooper see it readable then and always
-  writable (a pipe's read end never polls writable); ELF code's `read`, `write`, `__read_chk` and `__write_chk` check
+  that is sent a byte at every write adding to it (an edge for edge-triggered epoll each time, as on Linux: mio's
+  waker writes without reading) and drained when it goes back to zero, so poll, epoll and ALooper see it readable
+  exactly while it is not, and always writable (a pipe's read end never polls writable); ELF code's `read`, `write`, `__read_chk` and `__write_chk` check
   a byte per fd (`efd_mark`) and, for an eventfd, read or add to the counter (8 bytes or EINVAL, 2^64-1 EINVAL,
-  overflow EAGAIN or a wait); `epoll_create`/`create1`/`ctl`/`wait`/`pwait` on a kqueue: EVFILT_READ for EPOLLIN or
-  EPOLLRDHUP (EPOLLRDHUP alone on a socket: NOTE_LOWAT at INT32_MAX, so only end of stream fires), EVFILT_WRITE for
+  overflow EAGAIN or a wait); `epoll_create`/`create1`/`ctl`/`wait`/`pwait` on a kqueue: EVFILT_READ for EPOLLIN or a
+  socket's EPOLLRDHUP (EPOLLRDHUP alone: NOTE_LOWAT at INT32_MAX, so only end of stream fires; events no filter
+  stands for, such as 0, are taken and report nothing), EVFILT_WRITE for
   EPOLLOUT, udata the caller's epoll_data; EPOLLET is EV_CLEAR, EPOLLONESHOT EV_DISPATCH (the fd's other knote is
   disabled once one fires, until EPOLL_CTL_MOD); the two filters' results for one fd merged into one event, at most
   `maxevents` knotes read per wait so no edge-triggered event is dropped; a pipe with no writer is EPOLLHUP, with no
   reader EPOLLERR, a socket's end of stream EPOLLIN | EPOLLRDHUP; EEXIST, ENOENT, EBADF, EINVAL (the epoll fd itself)
   and EPERM (regular files and folders) as Linux. `net_close` (every close of ELF code) frees an eventfd or epoll
-  instance and forgets a closed fd in every instance. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
-  socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
+  instance and forgets a closed fd in every instance, and so does `dup2` over one. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
+  socket, and epoll does not follow it), `dup3`, EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
   `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`.
 - Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`

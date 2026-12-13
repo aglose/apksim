@@ -46,9 +46,10 @@ static int s_pipe2(int fds[2], int flags) {
 
 // ---------------------------------------------------------------- eventfd
 
-// The counter lives here; the fd the app holds is one end of a socket pair whose other end has sent it one byte while
-// the counter is not zero, so poll, select, epoll and ALooper see it readable exactly then, and always writable (a
-// pipe's read end never is). read and write of ELF code come through
+// The counter lives here; the fd the app holds is one end of a socket pair whose other end sends it a byte at every
+// write that adds to the counter (so an edge-triggered epoll sees each one, as on Linux) and whose bytes are drained
+// when the counter goes back to zero, so poll, select, epoll and ALooper see it readable exactly while it is not, and
+// always writable (a pipe's read end never is). read and write of ELF code come through
 // s_read/s_write, which check a byte per fd before anything else.
 #define A_EFD_SEMAPHORE 1
 #define EFD_FDS 65536
@@ -124,7 +125,11 @@ static ssize_t efd_read(EventFd *e, void *buf, size_t n) {
   }
   uint64_t v = e->semaphore ? 1 : e->count;
   e->count -= v;
-  if (!e->count) { char c; ssize_t r = recv(e->rd, &c, 1, MSG_DONTWAIT); (void)r; }  // the byte is there while count > 0
+  if (!e->count) {
+    char drain[256];
+    while (recv(e->rd, drain, sizeof drain, MSG_DONTWAIT) > 0) {
+    }
+  }
   pthread_cond_broadcast(&e->cv);
   efd_put(e);
   memcpy(buf, &v, 8);
@@ -141,7 +146,8 @@ static ssize_t efd_write(EventFd *e, const void *buf, size_t n) {
     pthread_cond_wait(&e->cv, &e->mu);
   }
   if (v) {
-    if (!e->count) { ssize_t w = send(e->wr, "", 1, MSG_DONTWAIT); (void)w; }
+    ssize_t w = send(e->wr, "", 1, MSG_DONTWAIT);  // a full buffer is still readable: no edge lost but this one
+    (void)w;
     e->count += v;
     pthread_cond_broadcast(&e->cv);
   }
@@ -276,7 +282,8 @@ static int s_epoll_ctl(int epfd, int op, int fd, AEpollEvent *ev) {
     uint32_t want = ev->events;
     void *udata = (void *)(uintptr_t)ev->data;
     unsigned short flags = EV_ADD | EV_ENABLE | EV_RECEIPT | (want & A_EPOLLET ? EV_CLEAR : 0) | (want & A_EPOLLONESHOT ? EV_DISPATCH : 0);
-    int rd = (want & (A_EPOLLIN | A_EPOLLRDHUP)) != 0, wr = (want & A_EPOLLOUT) != 0;
+    // EPOLLRDHUP means something on a socket only; on another fd without EPOLLIN it would fire for data nobody asked for.
+    int rd = (want & A_EPOLLIN) || ((want & A_EPOLLRDHUP) && S_ISSOCK(st.st_mode)), wr = (want & A_EPOLLOUT) != 0;
     // EPOLLRDHUP without EPOLLIN: a socket's knote fires only at end of stream.
     unsigned fflags = !(want & A_EPOLLIN) && S_ISSOCK(st.st_mode) ? NOTE_LOWAT : 0;
     if (rd) EV_SET(&ch[n++], fd, EVFILT_READ, flags, fflags, fflags ? INT32_MAX : 0, udata);
@@ -284,7 +291,8 @@ static int s_epoll_ctl(int epfd, int op, int fd, AEpollEvent *ev) {
     if (wr) EV_SET(&ch[n++], fd, EVFILT_WRITE, flags, 0, 0, udata);
     else if (op == 3) EV_SET(&ch[n++], fd, EVFILT_WRITE, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
     struct kevent out[2];
-    int got = kevent(e->kq, ch, n, out, 2, NULL);
+    static const struct timespec zero = {0, 0};
+    int got = n ? kevent(e->kq, ch, n, out, 2, &zero) : 0;  // events no filter stands for (0, EPOLLPRI): nothing to add
     // A filter the fd cannot have (EVFILT_WRITE on a pipe's read end) is refused by kqueue; epoll takes it and
     // never reports it. Only a refusal of every filter asked for is an error.
     int asked = 0, refused = 0;
@@ -305,7 +313,8 @@ static int s_epoll_ctl(int epfd, int op, int fd, AEpollEvent *ev) {
     return 0;
   }
   struct kevent out[2];
-  kevent(e->kq, ch, n, out, 2, NULL);
+  static const struct timespec zero = {0, 0};
+  kevent(e->kq, ch, n, out, 2, &zero);
   pthread_mutex_unlock(&ep_mu);
   return 0;
 }
@@ -314,6 +323,13 @@ static int64_t now_ms(void) {
   struct timespec t;
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int ep_disable(int kq, struct kevent *dis, int n) {
+  struct kevent r[64];
+  static const struct timespec zero = {0, 0};
+  kevent(kq, dis, n, r, n, &zero);
+  return 0;
 }
 
 static int s_epoll_wait(int epfd, AEpollEvent *events, int maxevents, int timeout) {
@@ -375,15 +391,13 @@ static int s_epoll_wait(int epfd, AEpollEvent *events, int maxevents, int timeou
         out++;
       }
       events[j].events |= bits;
-      if ((reg->events & A_EPOLLONESHOT) && ndis < 63) {
+      if (reg->events & A_EPOLLONESHOT) {
         // EV_DISPATCH disabled this knote; the fd's other one waits too until EPOLL_CTL_MOD.
         EV_SET(&dis[ndis++], fd, kev[i].filter == EVFILT_READ ? EVFILT_WRITE : EVFILT_READ, EV_DISABLE | EV_RECEIPT, 0, 0, NULL);
+        if (ndis == 64) ndis = ep_disable(epfd, dis, ndis);
       }
     }
-    if (ndis) {
-      struct kevent r[64];
-      kevent(epfd, dis, ndis, r, ndis, NULL);
-    }
+    if (ndis) ep_disable(epfd, dis, ndis);
     pthread_mutex_unlock(&ep_mu);
     if (out || n == 0 || !ep) break;
     if (timeout >= 0 && now_ms() >= deadline) break;
@@ -405,10 +419,16 @@ void events_closing(int fd) {
   ep_closing(fd);
 }
 
+// dup2 over an eventfd or an epoll fd (or a watched one) closes it, as close does.
+static int s_dup2(int oldfd, int newfd) {
+  if (oldfd != newfd && fcntl(oldfd, F_GETFD) >= 0) events_closing(newfd);
+  return dup2(oldfd, newfd);
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("read", events_read), E("write", events_write),
+    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("read", events_read), E("write", events_write), E("dup2", s_dup2),
     E("epoll_create", s_epoll_create), E("epoll_create1", s_epoll_create1), E("epoll_ctl", s_epoll_ctl),
     E("epoll_wait", s_epoll_wait), E("epoll_pwait", s_epoll_pwait),
 };

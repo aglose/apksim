@@ -1129,6 +1129,25 @@ static const char *check_epoll(void) {
   e.events = EPOLLIN | EPOLLET;
   e.data.u64 = 7;
   if (epoll_ctl(ep, EPOLL_CTL_ADD, efd_wake, &e)) FAIL("adding an eventfd: errno %d", errno);
+  // Every write is an edge, read or not (mio's waker writes and never reads unless a write would block).
+  uint64_t one = 1;
+  for (int i = 0; i < 3; i++) {
+    write(efd_wake, &one, 8);
+    n = ep_wait(ep, ev, 8, 1000);
+    if (n != 1 || ev[0].data.u64 != 7) FAIL("edge-triggered eventfd: write %d without a read gave %d events", i, n);
+  }
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("edge-triggered eventfd: an event with no new write");
+  uint64_t drained;
+  read(efd_wake, &drained, 8);
+  // Events no filter stands for (0, EPOLLPRI alone) are taken, and report nothing.
+  int quiet[2];
+  pipe(quiet);
+  e.events = 0;
+  if (epoll_ctl(ep, EPOLL_CTL_ADD, quiet[0], &e)) FAIL("ADD with no events: errno %d", errno);
+  write(quiet[1], "q", 1);
+  if (ep_wait(ep, ev, 8, 0) != 0) FAIL("an fd added with no events reported one");
+  close(quiet[0]);
+  close(quiet[1]);
   pthread_t t;
   if (pthread_create(&t, NULL, ep_waker, NULL)) FAIL("pthread_create failed");
   do n = epoll_pwait(ep, ev, 8, 5000, NULL); while (n < 0 && errno == EINTR);
