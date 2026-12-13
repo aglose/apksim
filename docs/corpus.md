@@ -108,7 +108,7 @@ runner are for comparing one week with the next, not with a Mac's.
 | tu-expense | Flutter | fail | the same crash |
 | sossoldi | Flutter | fail | the same crash |
 | jitsi | React Native, WebRTC | ok, 0.8 s | its home screen (room name, recent list), and its Settings tab when tapped (below) |
-| demodulate | React Native | ok, 0.9 s | its consent dialog over the Favorites tab; the dialog dismisses and the Search tab opens; the Settings tab crashes (below) |
+| demodulate | React Native | ok, 0.9 s | its consent dialog over the Favorites tab; the dialog dismisses, the Search tab lists stations from radio-browser.info and plays one (MP3 stream, track title shown); the Settings tab draws with its SVG icons (below) |
 | syncup | React Native | frame+exit | first frame at 1.0 s, then killed by SIGSYS as its JavaScript loads `libgojni.so`, a Go library (below) |
 | wireguard | Go library | fail | killed by SIGSYS about 1 s in (`libwg-go.so`: `setresuid`, `setresgid` have no implementation) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
@@ -124,13 +124,13 @@ NativeRunnable.run()` on the JS thread); Hermes read its bundle through libandro
 tapping a dialog's button hit the view managers' `icce-indirect-super` below. native.md and translator-and-caches.md
 say how each is handled. What stops each now:
 
-- **demodulate, Settings tab**: `IllegalAccessException` from React Native's prop setter (`ViewManagersPropertyCache`)
-  calling `Method.invoke` on a public method of react-native-svg's `VirtualViewManager$c`, a class that is not public.
-  ART checks only the member's access for a public member; the JDK checks the class's too. Not fixed: the fixes are
-  marking every translated class public in its class file (R8 had stripped this one's inner-class record, so a
-  nested-class-only rule would not reach it, and a top-level class's `getModifiers()` would then say public), or
-  rewriting `Method.invoke`, `Field.get`/`set`, `Constructor.newInstance` in app code to make public members of such
-  classes accessible first. Either changes every app; it wants its own change with the owner's suites as the check.
+- **demodulate, Settings tab** (fixed 2026-12-13): `IllegalAccessException` from React Native's prop setter
+  (`ViewManagersPropertyCache`) calling `Method.invoke` on a public method of react-native-svg's `VirtualViewManager$c`,
+  a class that is not public. ART checks only the member's access for a public member; the JDK checks the class's too.
+  App code's reflective calls now follow ART's rule (translator-and-caches.md "Reflective access"). The tab draws;
+  its "Audio effects" row starts `DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`, which nothing answers (`no activity for
+  Intent`, as on a phone without an equalizer app), so it does nothing; no crash found on the four tabs or playing a
+  station.
 - **syncup, `libgojni.so`**: a Go library (gomobile), the same SIGSYS as wireguard's `libwg-go.so`: Go's runtime makes
   Linux system calls itself (`svc #0`, 40 sites in this library), which macOS answers with SIGSYS, not through libc
   where the bionic shim could translate them. Skipping it (`--skip-library gojni`) only moves the crash: its

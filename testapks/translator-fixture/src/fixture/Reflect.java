@@ -1,0 +1,56 @@
+package fixture;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+/**
+ * Reflective calls on public members of a class that is not public, from another package (React Native's prop setters
+ * on react-native-svg's view managers): ART checks only the member's access, the JDK the class's too.
+ */
+public final class Reflect {
+  private Reflect() {}
+
+  public static String invoke(Object h) throws ReflectiveOperationException {
+    Method m = h.getClass().getMethod("who", String.class);
+    return (String) m.invoke(h, "!");
+  }
+
+  public static String construct(Object h) throws ReflectiveOperationException {
+    Constructor<?> c = h.getClass().getConstructor();
+    return c.newInstance().getClass().getSimpleName();
+  }
+
+  public static String field(Object h) throws ReflectiveOperationException {
+    Field f = h.getClass().getField("name");
+    f.set(h, "set");
+    return (String) f.get(h);
+  }
+
+  /** ART refuses these: a package-private member from another package, a final field written without setAccessible. */
+  public static String refused(Object h) throws ReflectiveOperationException {
+    StringBuilder out = new StringBuilder();
+    try {
+      Method m = h.getClass().getDeclaredMethod("packageWho");
+      // R8 makes it public (ART would then allow the call too): only the D8 build has it package-private.
+      Object got = java.lang.reflect.Modifier.isPublic(m.getModifiers()) ? null : m.invoke(h);
+      out.append(got == null ? "method refused" : "invoked " + got);
+    } catch (IllegalAccessException e) {
+      out.append("method refused");
+    }
+    try {
+      Field f = h.getClass().getDeclaredField("packageOnly");
+      int got = f.getInt(h);
+      out.append(" read ").append(got);
+    } catch (IllegalAccessException e) {
+      out.append(", field refused");
+    }
+    try {
+      h.getClass().getField("fixed").set(h, "changed");
+      out.append(" wrote final");
+    } catch (IllegalAccessException e) {
+      out.append(", final refused");
+    }
+    return out.toString();
+  }
+}

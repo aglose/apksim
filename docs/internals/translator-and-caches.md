@@ -185,6 +185,30 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `SuperCall3` (overriding superclass), `SuperCall4` (redeclaring own interface). Only those classes' bytecode changed
   (`translate-all.java`: the test app identical; jitsi 56 classes and demodulate 48, these and SoLoader's `mapLibraryName` call); the corpus's link check went from
   55 and 43 `icce-indirect-super` to 0.
+- **Reflective access** (`dev.apksim.dex.ArtAccess`): ART's `Method.invoke`, `Constructor.newInstance` and `Field`
+  reads and writes check only the member's own access against the caller (reflection.cc `VerifyAccess`), so a public
+  member of a class that is not public is reachable from any package; the JDK checks the class's access too and throws
+  `IllegalAccessException`. React Native's prop setters (`ViewManagersPropertyCache`) call public setters of
+  react-native-svg's `VirtualViewManager$c`, a class that is not public, and demodulate's Settings tab crashed on it.
+  R8 had stripped the class's inner-class record, so widening only nested classes would not have reached it, and
+  marking every translated class public would change what `getModifiers()` reports. Instead `MethodTranslator.call`
+  sends app code's `Method.invoke`, `Constructor.newInstance`, `Field.get`/`set` and the eight primitive
+  `getX`/`setX` pairs to `ArtAccess`, with the calling class (an `ldc` of the class being translated) as a last
+  argument. `ArtAccess` returns at once for a public member of a public class or an object already accessible (the
+  usual call: two flag reads and one more frame); otherwise, when ART's rule lets the caller reach the member, it
+  calls `trySetAccessible()` first, then makes the call. What ART refuses is left to the JDK, which refuses it too:
+  a package-private or private member from elsewhere, and a final field written without `setAccessible` (never
+  opened for a write). The JDK's own caller check now sees `ArtAccess`, not the app class, which is why the caller
+  is passed explicitly: a package-private member reached from its own package, or a private one from its own class,
+  is opened by ART's rule rather than refused. Side effect, as on ART after `setAccessible`: the `Method` or `Field`
+  object stays accessible for later callers. Not covered: `Class.newInstance`, `MethodHandles.Lookup.unreflect*`, and
+  reflection that runs in framework or runtime code on the app's behalf. Fixture: `fixture.Reflect` on
+  `fixture.hidden.Hidden` (public method, constructor and field of a package-private class from another package; a
+  package-private method and field and a final field stay refused; in the R8 build R8 made the package-private method
+  public, so only the D8 build checks that one). Bytecode changes only in classes that call these methods
+  (`translate-all.java`: 120 of the test app's 20,849 classes, 73 of demodulate's 7,375, exactly the classes whose
+  DEX code names one of them); startup unchanged (`bench.py` interleaved on the test app, warm medians 256/211/204 ms
+  before against 190/219/203 after).
 
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600

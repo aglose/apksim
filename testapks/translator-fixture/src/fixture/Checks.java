@@ -102,6 +102,17 @@ public final class Checks {
     } catch (RuntimeException e) {
       out.append("Shapes threw ").append(e).append('\n');
     }
+    try {
+      // A public member of a class that is not public, from another package (react-native-svg's view managers).
+      Object h = fixture.hidden.Factory.make();
+      expect(out, "Method.invoke on a public method of a non-public class", "hidden!", Reflect.invoke(h));
+      expect(out, "Constructor.newInstance on a non-public class", "Hidden", Reflect.construct(h));
+      expect(out, "Field.set/get on a non-public class", "set", Reflect.field(h));
+      expect(out, "what ART refuses stays refused", "method refused, field refused, final refused", Reflect.refused(h));
+      expect(out, "a package-private method from its own package", "package", fixture.hidden.Factory.packageWho(h));
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      out.append("Reflect threw ").append(e).append('\n');
+    }
     return out.toString();
   }
 
