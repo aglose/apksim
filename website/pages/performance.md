@@ -45,6 +45,9 @@ title: Performance
 
 - **Warm launch** (default): the launcher hands the APK to a background standby JVM that has already booted the Android framework — similar to Android's zygote.
 - **Cold launch** (`APKSIM_STANDBY=0`, `--debug`, or `--instrument`): starts a fresh JVM from the trained AOT cache.
+- **A busy Mac:** the Android main thread, the render threads and the JVM's VM thread run at a foreground app's priority, headless too. With every core taken by other work, a warm first frame of the small Compose app took 478 ms against 359 ms quiet (before: 653 ms and 1442 ms with 12 and 24 busy processes on 12 cores); a large app took 1.1 s against 1.0 s (before: 3–3.9 s). Measure it with `scripts/bench.py N APK --warm --load cores,2x`. Batch tools (`crawl.py`, `fleet.py`, `apksim serve`'s warm-up) stay at the default priority.
+- **Apps the cache was not trained on:** the seven corpus apps that reach a first frame launch warm in 150–520 ms (a Wikipedia client 480 ms, down from 1.0 s; a keyboard app 239 ms, down from 771 ms).
+- **Memory:** a warm test app uses about 205 MB idle, and its standby another 146 MB. A standby unused for 10 minutes now quits while less than a quarter of the Mac's memory is free. Bitmap-heavy lists no longer grow without bound: native allocations are reported to the collector, so flinging a list that makes a new bitmap per row stays collectable. CI fails a pull request that raises the idle footprint (see the startup gate).
 - **Linux container (arm64):** ~330 MB resident idle; 4,107 device tests finish in 8.3 min in Docker vs. 4.7 min on Mac and ~19 min on two CI emulators.
 
 ## Why it stays fast &amp; lean
