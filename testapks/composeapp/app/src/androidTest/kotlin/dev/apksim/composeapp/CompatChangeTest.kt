@@ -126,6 +126,7 @@ class CompatChangeTest {
     val rt = vm.getMethod("getRuntime").invoke(null)
     vm.getMethod("setHiddenApiExemptions", Array<String>::class.java).invoke(rt, arrayOf("L"))
     val out = shell("apksim gaps")
+    assertTrue(out, out.contains("baseline natives not counted"))
     assertTrue(out, !out.contains("setHiddenApiExemptions"))
   }
 }
