@@ -9,7 +9,8 @@ For each APK of the list (fetched into CACHE/NAME/SHA256.apk, checked against th
   1. every class is translated as apksim does (`scripts/link-check.java`, the same ClassTranslator calls as
      translate-all.java): classes the translator throws on are `translate failures`;
   2. every invoke instruction of the translated output is resolved as HotSpot would at its first run, against the
-     app's own hierarchy and the platform's (the android-all jar, apksim.jar, the JDK): `link errors`
+     app's own hierarchy and the platform's (apksim.jar, the android-all jar, the runtime's other jars, the JDK, all
+     ahead of the APK's own classes, as on apksim's class path): `link errors`
      (IncompatibleClassChangeError, NoSuchMethodError, IllegalAccessError, AbstractMethodError: the shapes of issues 275,
      299, 522);
   3. the arm64 libraries' imports that no library of the APK, no table of the shim (native/*.c) and no host library
@@ -38,20 +39,25 @@ def java_bin():
 
 
 def lib_dir():
-    return os.path.join(ROOT, "work/lib")
+    """The runtime's class path (scripts/build.sh: work/lib with the runtime's own libraries relocated)."""
+    return os.path.join(ROOT, "work/runtime/lib")
 
 
 def classpaths():
-    """(tool classpath, platform jars): ASM and apksim.jar run the tool; apksim.jar and android-all are what code calls."""
+    """(tool classpath, platform jars): ASM and apksim.jar run the tool. The platform is what the app's code resolves
+    against, in the launcher's order: apksim.jar, the framework, then every other jar of the runtime's class path. The
+    APK's classes come after all of them, so a class the APK shares with one (Guava, before it was relocated) is the
+    platform's: checking against apksim.jar and android-all alone once missed a Media3 player's crash."""
     jar = os.path.join(ROOT, "work/apksim.jar")
     if not os.path.exists(jar):
         sys.exit("corpus: work/apksim.jar is missing (scripts/build.sh)")
-    libs = sorted(os.listdir(lib_dir())) if os.path.isdir(lib_dir()) else []
-    asm = [os.path.join(lib_dir(), f) for f in libs if f.startswith("asm") and f.endswith(".jar")]
-    android = [os.path.join(lib_dir(), f) for f in libs if f.startswith("android-all") and f.endswith(".jar")]
+    libs = sorted(f for f in os.listdir(lib_dir()) if f.endswith(".jar")) if os.path.isdir(lib_dir()) else []
+    asm = [os.path.join(lib_dir(), f) for f in libs if f.startswith("asm")]
+    android = [os.path.join(lib_dir(), f) for f in libs if f.startswith("android-all")]
     if not asm or not android:
-        sys.exit("corpus: work/lib lacks the asm or android-all jars (gradle deps)")
-    return os.pathsep.join([jar] + asm), os.pathsep.join([jar] + android[:1])
+        sys.exit("corpus: work/runtime/lib lacks the asm or android-all jars (scripts/build.sh)")
+    rest = [os.path.join(lib_dir(), f) for f in libs if not f.startswith(("android-all", "nativeruntime-dist"))]
+    return os.pathsep.join([jar] + asm), os.pathsep.join([jar] + android[:1] + rest)
 
 
 def sha256(path):
@@ -188,6 +194,7 @@ def run_app(app, path, cp, platform, so, shim, tmp):
         row["error"] = err
         return row
     row.update(dexFiles=rep["dexFiles"], classes=rep["classes"], translateMs=rep["translateMs"], shadowedByPlatform=rep.get("shadowedByPlatform", 0),
+               hiddenByRuntime=hidden(rep.get("shadowedBy", {})),
                translateFailures=rep["translateFailures"], invokes=rep["invokes"], unresolvedCalls=rep["unresolvedCalls"],
                linkKinds=rep["linkKinds"], linkErrors=rep["linkErrors"], unresolvedOwners=rep["unresolvedOwners"])
     nlibs, miss, errs = missing_imports(path, so, shim)
@@ -200,19 +207,25 @@ def count_missing(row):
     return sum(len(v) for v in row.get("missingImports", {}).values())
 
 
+def hidden(by_jar):
+    """APK classes a runtime library answers for instead (per jar): the framework's (stubs D8 and R8 copy into apps)
+    and the JDK's are expected; another jar's mean the app's own copy of a library never runs."""
+    return {j: n for j, n in sorted(by_jar.items()) if not j.startswith("android-all") and j not in ("apksim.jar", "JDK")}
+
+
 def table(rows):
-    head = ("APK", "classes", "translate failures", "link errors", "missing imports", "unreadable libs")
+    head = ("APK", "classes", "translate failures", "link errors", "missing imports", "unreadable libs", "hidden by runtime")
     body = []
     for r in rows:
         if "error" in r:
-            body.append((r["name"], "-", "-", "-", "ERROR", "-"))
+            body.append((r["name"], "-", "-", "-", "ERROR", "-", "-"))
         else:
             kinds = ", ".join("%s %d" % kv for kv in sorted(r["linkKinds"].items()))
             body.append((r["name"], str(r["classes"]), str(len(r["translateFailures"])),
                          str(sum(r["linkKinds"].values())) + (" (%s)" % kinds if kinds else ""),
                          "%d in %d libs" % (count_missing(r), len(r["missingImports"])) if r["nativeLibs"] else "no arm64 libs",
-                         str(len(r["nativeErrors"]))))
-    w = [max(len(x[i]) for x in [head] + body) for i in range(6)]
+                         str(len(r["nativeErrors"])), str(sum(r.get("hiddenByRuntime", {}).values()))))
+    w = [max(len(x[i]) for x in [head] + body) for i in range(len(head))]
     lines = ["  ".join(c.ljust(w[i]) for i, c in enumerate(x)).rstrip() for x in [head] + body]
     lines.insert(1, "  ".join("-" * x for x in w))
     return "\n".join(lines)
@@ -229,6 +242,7 @@ def keys(rows):
         k.update("link %s %s.%s %s" % (f["kind"], f["class"], f["method"], f["insn"]) for f in r["linkErrors"])
         k.update("unreadable %s" % e for e in r.get("nativeErrors", []))
         k.update("link-errors-truncated" for _ in [0] if r.get("linkErrorsTruncated"))
+        k.update("hidden by %s" % j for j in r.get("hiddenByRuntime", {}))
         k.update("import %s %s" % (lib, s) for lib, syms in r["missingImports"].items() for s in syms)
         out[r["name"]] = k
     return out
@@ -298,6 +312,8 @@ def main():
             print("  translate failure %s: %s: %s" % (r["name"], f["class"], f["error"][:160]))
         for f in r.get("linkErrors", [])[:10]:
             print("  link error %s: %s %s.%s: %s" % (r["name"], f["kind"], f["class"], f["method"], f["insn"]))
+        for j, n in r.get("hiddenByRuntime", {}).items():
+            print("  hidden by runtime %s: %d classes of the APK are %s's" % (r["name"], n, j))
     sha = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     if a.json:
         with open(a.json, "w") as f:

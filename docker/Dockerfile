@@ -30,7 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     cd / && rm -rf /tmp/ffmpeg
 WORKDIR /src
 COPY native native
-COPY lib /opt/apksim/work/lib
+# The runtime's class path: work/lib with the runtime's own libraries relocated (scripts/build.sh, relocate-libs.java).
+COPY lib /opt/apksim/work/runtime/lib
 # Natives: the ELF loader and bionic shim (the window, Metal and VideoToolbox parts are macOS-only).
 RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
@@ -92,10 +93,10 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libsimaudio.so && \
     fi && \
     rm -rf /tmp/media /tmp/avaudio_check
 # Robolectric's native runtime (Android's HWUI, Skia, SQLite for Linux), fonts and ICU data, unpacked once.
-# The newest of each, should an older one be left in work/lib; the others go.
-RUN cd /opt/apksim/work && ALL="$(ls lib/android-all-instrumented-*.jar | sort -V | tail -1)" && \
-    DIST="$(ls lib/nativeruntime-dist-compat-*.jar | sort -V | tail -1)" && \
-    for J in lib/nativeruntime-dist-compat-*.jar; do [ "$J" = "$DIST" ] || rm "$J"; done && \
+# The newest of each, should an older one be left in work/runtime/lib; the others go.
+RUN cd /opt/apksim/work && ALL="$(ls runtime/lib/android-all-instrumented-*.jar | sort -V | tail -1)" && \
+    DIST="$(ls runtime/lib/nativeruntime-dist-compat-*.jar | sort -V | tail -1)" && \
+    for J in runtime/lib/nativeruntime-dist-compat-*.jar; do [ "$J" = "$DIST" ] || rm "$J"; done && \
     # Robolectric's runtime for this CPU (x86_64 or aarch64; aarch64 from nativeruntime-dist-compat 1.0.20) must be there.
     test -n "$(unzip -l "$DIST" "native/linux/$(uname -m)/*" | grep nativeruntime)" && \
     for JAR in "$ALL" "$DIST"; do \
@@ -109,10 +110,10 @@ RUN cd /opt/apksim/work && ALL="$(ls lib/android-all-instrumented-*.jar | sort -
 COPY apksim.jar /opt/apksim/work/apksim.jar
 # Flatten framework jar trampolines (B2) and strip duplicate .class entries from android-all-instrumented-*.jar
 # (keeping resources.arsc, res/, AndroidManifest.xml there for Robolectric's dependency.dir) so the image stays compact.
-RUN cd /opt/apksim/work && ALL="$(ls lib/android-all-instrumented-*.jar | sort -V | tail -1)" && \
-    CP="apksim.jar:$(ls lib/*.jar | tr '\n' ':')" && \
+RUN cd /opt/apksim/work && ALL="$(ls runtime/lib/android-all-instrumented-*.jar | sort -V | tail -1)" && \
+    CP="apksim.jar:$(ls runtime/lib/*.jar | tr '\n' ':')" && \
     java -XX:+UseSerialGC -Xmx2g -XX:TieredStopAtLevel=1 -cp "$CP" dev.apksim.FrameworkFlattener \
-      "$ALL" runtime/android-all-flat.jar apksim.jar lib && \
+      "$ALL" runtime/android-all-flat.jar apksim.jar runtime/lib && \
     zip -q -d "$ALL" '*.class' && rm -f runtime/android-all-flat.jar.stamp
 # Android 15+ frameworks run on android-all's own libandroid_runtime, and 16-robolectric-13921718-i7 has none for
 # linux/aarch64: an arm64 build takes the one from its respin, which docker-build.sh puts in linux-arm64/ (see

@@ -61,6 +61,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless
   `-Dapksim.deps=true` in a running instance (read at start and again by `Probes.reload` as a standby takes the launch, so `--record-deps --standby` is warm; test runs never). Re-copy the file and put the two
   lines back at every Robolectric upgrade.
+- The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
+  Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
+  `com.google.common` imports must be changed the same way, or it compiles against nothing.
 - `MappedResources`, `org.robolectric.res.android.CppApkAssets` and `ResourceString` (apksim's copies of
   Robolectric 4.17's, ahead of them on the class path): a `resources.arsc` is a mapped file, not a `byte[]` on the
   heap. Robolectric inflates the framework's table (16.7 MB, the largest object of an idle instance's heap) and

@@ -170,6 +170,67 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
 
+## The runtime's libraries
+An app's classes are on the same class path as the runtime's (`AppClasses` appends an `apksim:` URL to the system
+loader's), after every jar: a class both have is the runtime's. On a device an app sees only the framework, so a
+library the runtime uses and an app also brings was the runtime's version in the app: a Media3 player (gramophone in
+the corpus) crashed before its first frame with `NoSuchMethodError: com.google.common.base.Joiner.<init>(String,
+int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 Guava classes all ran as Guava 33.6.
+
+- **Relocation.** `scripts/relocate-libs.java` (run by `build.sh` before it compiles) builds the runtime's class path,
+  `work/runtime/lib`, from `work/lib` (what `gradle deps` fetched, never read by a launch now): the runtime's own
+  third-party packages move under `apksim.relocated.` (Guava's `com.google.common` and `com.google.thirdparty`,
+  failureaccess; the annotation jars `com.google.errorprone.annotations`, `com.google.j2objc.annotations`,
+  `org.jspecify.annotations`, `com.google.auto.value`; the test-parameter injector and its snakeyaml), in their own
+  jars and in every jar that names them (19 of 36: Robolectric's, the shared test monitor's annotation references).
+  ASM's `ClassRemapper`, plus string constants that name a relocated class or package, dotted or slashed (Guava loads
+  its `Finalizer` by name), resource and `META-INF/services` entries; a relocated jar's `module-info` is dropped. Each
+  other jar is a hard link to `work/lib`'s (a copy across file systems), so the folder costs ~9 MB. It is redone only
+  when `work/lib`'s jars (name, size, time) or the script change (`.stamp`), in 1.3-2.4 s, each jar renamed into place
+  so running instances keep theirs. The launcher puts `work/runtime/lib` on the class path and names it Robolectric's
+  dependency folder through `$TMPDIR/apksim-rt-<hash>` (the old `apksim-<hash>` links pointed at `work/lib`; a new name
+  leaves instances started before it alone). Packages ship it as `work/runtime/lib` (package-release.sh) and the image
+  as `/opt/apksim/work/runtime/lib` (docker-build.sh copies it, not `work/lib`).
+- **Why relocation, not app-first.** Both were weighed. Resolving app-first (the `apksim:` URL before the jars for
+  packages the framework does not own) in the one loader would hand the app's Guava to the runtime too: Robolectric's
+  shadows call Guava throughout, and an R8 app's Guava keeps only what the app calls (gramophone defines 116 of
+  Guava's classes, the corpus's others 1 to 1,888), so the runtime would then fail the same way the app did. Two
+  loaders (the app's child-first over the runtime's) would mean moving every app class off the system loader, which
+  `Class.forName` calls throughout the runtime and Robolectric assume. Relocation keeps one loader, changes nothing a
+  launch does (no lookup added, the same jars by name: the class cache key, which covers the class path's jar names,
+  is unchanged), and follows Robolectric upgrades on its own: `gradle deps` fetches, `build.sh` relocates whatever
+  jars name a relocated package. Measured: interleaved `bench.py` on the test app, origin/main against this, below.
+- **What runtime code may name.** Guava's types reach apksim's code through Robolectric's API (`ShadowSettings`'s
+  `Table`, `ImmutableList` returns), so apksim's sources import `apksim.relocated.com.google.common...`, compiled
+  against `work/runtime/lib` (SlotDevice and apksim's copies of `CppApkAssets`, `ResourceString`,
+  `ActivityController`: robolectric-overrides.md). Scripts that put the runtime on a class path use
+  `work/runtime/lib/*.jar`, never `work/lib`, or they mix a relocated apksim.jar with unrelocated Robolectric.
+- **What is left on the shared path, and why** (`corpus.py`'s `hidden by runtime` column lists any app class a
+  runtime jar still answers for; the corpus's ten apps after this: javax.inject in two). The framework jar (the
+  platform an app is built against). JUnit 4.13, Hamcrest, `androidx.test` monitor and espresso-idling-resource: the
+  API `Instrument` drives a test APK's tests through, which must be one copy for both. `javax.inject` (one release,
+  1, ever: an app's copy is the same six types). ASM (apksim's translator; apps almost never bring it; relocating it
+  means relocating apksim's own sources). Conscrypt (`org.conscrypt`) and sqlite4java: their JNI functions are named
+  after their classes, so they cannot move without their native libraries; an app's own Conscrypt is Android's build
+  with an Android `.so`, which could not load here anyway, and OkHttp finds the runtime's. ICU4J (`com.ibm.icu`): the
+  framework jar defines classes in that package itself (`com.ibm.icu.impl.CalendarAstronomer`, for TwilightService),
+  Robolectric's shadows call it, and it finds its data by resource path, so it stays.
+  Bouncy Castle (`org.bouncycastle`, Robolectric's JCE provider): not seen in the corpus, and its provider registers its
+  algorithms by class names in strings, so it is left until an app needs it; an app that brings its own (older) Bouncy Castle gets
+  the runtime's 1.85. `javax.annotation-api`: Robolectric's, a handful of JSR-250 annotations.
+- Checked: `testapks/library-fixture` (an app whose own `Joiner` has a `(String, int)` constructor) failed before
+  with the Media3 player's NoSuchMethodError (exit 10) and reaches its first frame after;
+  `scripts/library-fixture-check.sh` checks it statically (link-check against the runtime's class path: no APK class
+  hidden by a runtime jar; CI quick checks) and with `--launch` (the Mac; ci-smoke's app leg in the image).
+  gramophone: exit 10 before, first frame after. `corpus.py`'s link check now resolves against apksim.jar, the
+  framework and every jar of `work/runtime/lib`, ahead of the APK, as the launcher does: against unrelocated jars it
+  finds the Joiner call (one of 379 Guava link errors in gramophone), which the old check (apksim.jar and the
+  framework only) did not. Resolving Robolectric's instrumentation interface (`ShadowedObject`, in sandbox's jar) also
+  completes lookups that were unresolved before, so some framework calls newer than API 36 (guarded by SDK checks in
+  the apps) now show as `no-such-method`: wikipedia 0 → 10, homeassistant 5 → 24, gramophone 0 → 2.
+- Not done: relocating Bouncy Castle; a check that an androidTest APK bringing Truth and its Guava runs on its own
+  copy (the test app's androidTest suite brings none).
+
 ## Debugging app code
 `./apksim --debug 5005 --control 7400 app.apk`, then IntelliJ/Android Studio "Remote JVM Debug" (Attach, localhost,
 port 5005; the app does not wait for it). Breakpoints in app sources (`MainActivity.kt`, Java or Kotlin) stop, step

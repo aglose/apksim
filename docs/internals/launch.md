@@ -189,4 +189,5 @@ from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
 - Keep the young generation small (`-Xmn64m` in the launcher). 256 MB gave 12-50 ms GC pauses mid-scroll; 32-64 MB
   gives about 1 ms. Measured with `--jvm -Xlog:gc:file=...` while flinging and on the Shader tab.
 - The path has no spaces now, but Robolectric breaks on spaces in its dependency dir, so the launcher links
-  `work/lib` through `$TMPDIR/apksim-<hash>`.
+  `work/runtime/lib` (the runtime's class path, translator-and-caches.md "The runtime's libraries") through
+  `$TMPDIR/apksim-rt-<hash>`.

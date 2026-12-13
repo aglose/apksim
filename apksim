@@ -859,21 +859,24 @@ unset APKSIM_RESTART APKSIM_RELAUNCH
 [[ -n "$WARM_OK" && "$FLAGS" != *b* ]] && EXTRA+=("-Dapksim.spawnStandby=$FLAGS")
 [[ -n "$STANDBY_SOCK" ]] && EXTRA+=("-Dapksim.standby=$STANDBY_SOCK")
 [[ -n "$STANDBY_SOCK" && "$FLAGS" != *b* ]] && EXTRA+=("-Dapksim.spawnStandby=$FLAGS")
-# Robolectric mishandles spaces in its dependency path, so always go through a link without any.
+# The runtime's class path is work/runtime/lib: work/lib's jars with the runtime's own libraries relocated, so an app's
+# copy of Guava is the one its code gets (scripts/build.sh, relocate-libs.java). Robolectric mishandles spaces in its
+# dependency path, so always go through a link without any.
 TMP="${TMPDIR:-/tmp}"
-LIBS="${TMP%/}/apksim-$(printf '%s' "$ROOT" | { shasum 2>/dev/null || sha1sum; } | cut -c1-12)"
+LIBDIR="$ROOT/work/runtime/lib"
+LIBS="${TMP%/}/apksim-rt-$(printf '%s' "$ROOT" | { shasum 2>/dev/null || sha1sum; } | cut -c1-12)"
 # Two launches starting together (a first launch and the training it starts) can both find no link. Never `ln -f`:
 # its unlink would take away a link the other launch is already reading. The slower one fails "File exists" once the
-# other's link is there, which is what it wanted. Only a dangling link (work/lib gone and back) is removed first.
+# other's link is there, which is what it wanted. Only a dangling link (work/runtime/lib gone and back) is removed first.
 # A link to anywhere else (planted by an app before its sandbox refused it) is replaced; inside a sandbox, which may not
 # touch it, the folder is used as it is when its path has no space.
 [[ -L "$LIBS" && ! -e "$LIBS" ]] && rm -f "$LIBS"
-if [[ -e "$LIBS" && "$(readlink "$LIBS")" != "$ROOT/work/lib" ]]; then
-  if [[ -n "${APKSIM_SANDBOXED:-}" ]]; then LIBS="$ROOT/work/lib"; else rm -f "$LIBS"; fi
+if [[ -e "$LIBS" && "$(readlink "$LIBS")" != "$LIBDIR" ]]; then
+  if [[ -n "${APKSIM_SANDBOXED:-}" ]]; then LIBS="$LIBDIR"; else rm -f "$LIBS"; fi
 fi
-if [[ ! -e "$LIBS" ]] && ! ln -sn "$ROOT/work/lib" "$LIBS" 2>/dev/null && [[ ! -e "$LIBS" ]]; then
-  if [[ -n "${APKSIM_SANDBOXED:-}" && "$ROOT" != *" "* ]]; then LIBS="$ROOT/work/lib"
-  else echo "[apksim] cannot link $LIBS to $ROOT/work/lib" >&2; exit 1; fi
+if [[ ! -e "$LIBS" ]] && ! ln -sn "$LIBDIR" "$LIBS" 2>/dev/null && [[ ! -e "$LIBS" ]]; then
+  if [[ -n "${APKSIM_SANDBOXED:-}" && "$ROOT" != *" "* ]]; then LIBS="$LIBDIR"
+  else echo "[apksim] cannot link $LIBS to $LIBDIR" >&2; exit 1; fi
 fi
 if [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && -f "$ROOT/work/runtime/android-all-flat.jar" ]]; then
   CP="$ROOT/work/apksim.jar:$ROOT/work/runtime/android-all-flat.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | grep -v android-all-instrumented- | tr '\n' ':')"
@@ -927,7 +930,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (literal \"$NET_RECORD_FILE\") (literal \"$NET_RECORD_FILE.apksim-tmp\"))}${NET_FETCH_FILE:+
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
-(deny file-write* (regex #\"^$RTQ/apksim-$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.])\")
+(deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.])\")
   (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|linux-arm64|site-venv|release|testapp)\")
   (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
 (deny file-read* (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\") (subpath \"$HOME/.gnupg\") (subpath \"$HOME/.config\")
@@ -967,7 +970,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # Signals only to itself: not even its own sandbox, which every warm beamed instance shares (each spawns the next
     # standby inside its own), so one site's app could otherwise end another's session. No pasteboard (the Mac's clipboard, even through
     # native code or reflection past SimWindow's own check).
-    RS="$(cd "$STATE" && pwd -P)"; RR="$(cd "$ROOT" && pwd -P)"; RL="$(cd "$ROOT/work/lib" && pwd -P)"
+    RS="$(cd "$STATE" && pwd -P)"; RR="$(cd "$ROOT" && pwd -P)"; RL="$(cd "$LIBDIR" && pwd -P)"
     RJ="$(cd "$(dirname "$JAVA")/.." && pwd -P)"; RH="$(cd "$HOME" && pwd -P)"
     # The checkout's own work/ too, which is the state folder unless APKSIM_HOME moves it (beam-check.py does): its
     # sign-ins, app data, scratch and serve's and the agent's files were readable through the apksim folder's rule.

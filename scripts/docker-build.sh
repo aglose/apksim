@@ -20,7 +20,9 @@ CTX="$ROOT/work/docker-ctx"
 rm -rf "$CTX"
 mkdir -p "$CTX/lib"
 cp -R "$ROOT/native" "$CTX/native"
-ln "$ROOT"/work/lib/*.jar "$CTX/lib/" 2>/dev/null || cp "$ROOT"/work/lib/*.jar "$CTX/lib/"
+# The runtime's class path (build.sh relocates the runtime's own libraries out of the app's way), not work/lib.
+[[ -f "$ROOT/work/runtime/lib/.stamp" ]] || { echo "docker-build.sh: work/runtime/lib is missing: run scripts/build.sh" >&2; exit 1; }
+ln "$ROOT"/work/runtime/lib/*.jar "$CTX/lib/" 2>/dev/null || cp "$ROOT"/work/runtime/lib/*.jar "$CTX/lib/"
 cp "$ROOT/apksim" "$CTX/apksim"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" "$CTX/"
 cp "$ROOT/scripts/train.sh" "$ROOT/scripts/instrument.py" "$ROOT/scripts/affected.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/snapshot.py" \

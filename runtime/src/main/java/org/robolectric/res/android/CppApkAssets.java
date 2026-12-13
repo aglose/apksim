@@ -15,7 +15,7 @@ import static org.robolectric.res.android.CppAssetManager.FileType.kFileTypeRegu
 import static org.robolectric.res.android.ZipFileRO.OpenArchive;
 import static org.robolectric.res.android.ZipFileRO.kCompressDeflated;
 
-import com.google.common.io.ByteStreams;
+import apksim.relocated.com.google.common.io.ByteStreams;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.IOException;

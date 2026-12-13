@@ -8,8 +8,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
-CP="$ROOT/work/apksim.jar:$(ls "$ROOT"/work/lib/*.jar | tr "\n" ":")"
-ALL="$(ls "$ROOT"/work/lib/android-all-instrumented-*.jar | sort -V | tail -1)"
+CP="$ROOT/work/apksim.jar:$(ls "$ROOT"/work/runtime/lib/*.jar | tr "\n" ":")"
+ALL="$(ls "$ROOT"/work/runtime/lib/android-all-instrumented-*.jar | sort -V | tail -1)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/cache" "$TMP/apk"
 run() { "$JDK/bin/java" -cp "$CP" -Dapksim.cacheRoot="$TMP/cache" -Dapksim.cache="$TMP/apk" "$@" dev.apksim.MappedResourcesCheck "system:$ALL" "${APKS[@]+"${APKS[@]}"}"; }

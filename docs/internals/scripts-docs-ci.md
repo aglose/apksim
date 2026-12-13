@@ -117,7 +117,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   of issues 275, 299, 522), and the arm64 libraries' imports no library, shim table or host provides; `--json`,
   `--fail-on-new BASELINE`, `--selftest` runs the link check on `translator-fixture` with the translator's hierarchy
   knowledge removed, which must fail; a translator change that adds a shape the fixtures lack should add it there
-  *and* be run through `corpus.py`; `.github/workflows/corpus.yml`, nightly, not required),
+  *and* be run through `corpus.py`; `.github/workflows/corpus.yml`, nightly, not required; the link check resolves
+  against the runtime's whole class path ahead of the APK, as the launcher does, and `hidden by runtime` counts APK
+  classes a runtime jar answers for instead),
+  `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the
+  runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
+  `library-fixture-check.sh` (CI quick check, and `--launch` in ci-smoke's app leg: `testapks/library-fixture`'s own
+  Guava `Joiner` is the one its code gets, statically through `link-check.java` and by launching it),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the

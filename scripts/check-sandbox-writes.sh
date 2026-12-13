@@ -16,11 +16,11 @@ check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: want
 
 # A folder the launcher runs as far as its sandbox: a client that starts no training, a library to link, an APK to name.
 standin() {
-  mkdir -p "$1/scripts" "$1/work/runtime" "$1/work/lib"
+  mkdir -p "$1/scripts" "$1/work/runtime/lib" "$1/work/lib"
   cp apksim "$1/"; cp scripts/use.sh "$1/scripts/"
   printf '#!/bin/sh\n' > "$1/work/runtime/apksim-client"; chmod +x "$1/work/runtime/apksim-client"
-  : > "$1/work/lib/stand-in.jar"; : > "$1/work/apksim.jar"
-  rm -f "${TMPDIR:-/tmp}"/apksim-"$(printf '%s' "$1" | shasum | cut -c1-12)"
+  : > "$1/work/runtime/lib/stand-in.jar"; : > "$1/work/apksim.jar"
+  rm -f "${TMPDIR:-/tmp}"/apksim-rt-"$(printf '%s' "$1" | shasum | cut -c1-12)"
 }
 : > "$T/app.apk"
 # Each line: a label, then a command run inside the sandbox; the command echoes "wrote" when the write got through.
@@ -37,7 +37,7 @@ STATE="$HOME/.apksim"; mkdir -p "$STATE"; : > "$STATE/app.aot"; : > "$STATE/test
 # The temp folder outside the stand-in prefix (the prefix is $T, refused as a whole).
 TMPROBE="$(cd "${TMPDIR:-/tmp}" && pwd -P)/apksim-sandbox-probe.$$"
 trap 'rm -rf "$T" "$TMPROBE"' EXIT
-LINK="$(cd "${TMPDIR:-/tmp}" && pwd -P)/apksim-$(printf '%s' "$INST" | shasum | cut -c1-12)"
+LINK="$(cd "${TMPDIR:-/tmp}" && pwd -P)/apksim-rt-$(printf '%s' "$INST" | shasum | cut -c1-12)"
 out="$(inside "$INST" \
   state ": > \"$STATE/tmp/probe\"" \
   temp ": > \"$TMPROBE\"" \
@@ -48,7 +48,8 @@ out="$(inside "$INST" \
   testapp ": > \"$STATE/testapp-9.9.9.apk\"" \
   download ": > \"$STATE/testapp.download.1\"" \
   liblink "rm \"$LINK\" && ln -s \"$T\" \"$LINK\"" \
-  otherlink "ln -s \"$T\" \"$(dirname "$LINK")/apksim-0123456789ab\"" \
+  otherlink "ln -s \"$T\" \"$(dirname "$LINK")/apksim-rt-0123456789ab\"" \
+  oldlink "ln -s \"$T\" \"$(dirname "$LINK")/apksim-0123456789ab\"" \
   trainlog "ln -s \"$HOME/x\" \"$STATE/train.log\"" \
   trainpid ": > \"$STATE/train.pid\"" \
   home ": > \"$HOME/probe\"")"
@@ -62,6 +63,7 @@ check "an install: the test app is not" "$out" "testapp: refused"
 check "an install: a test app download is not" "$out" "download: refused"
 check "an install: the link to its libraries is not replaced" "$out" "liblink: refused"
 check "an install: another install's library link is not planted" "$out" "otherlink: refused"
+check "an install: nor one by the links' older name (apksim-HASH)" "$out" "oldlink: refused"
 check "an install: training's log is not linked elsewhere" "$out" "trainlog: refused"
 check "an install: training's pid file is not" "$out" "trainpid: refused"
 check "an install: the home folder is not" "$out" "home: refused"

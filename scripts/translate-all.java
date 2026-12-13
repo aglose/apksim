@@ -20,7 +20,7 @@ import java.util.zip.ZipFile;
  * -XX:StartFlightRecording=filename=t.jfr to profile it.
  *
  * <pre>
- * java -Xmx4g -cp "work/apksim.jar:$(ls work/lib/*.jar | tr '\n' :)" scripts/translate-all.java app.apk out.txt 3
+ * java -Xmx4g -cp "work/apksim.jar:$(ls work/runtime/lib/*.jar | tr '\n' :)" scripts/translate-all.java app.apk out.txt 3
  * </pre>
  *
  * Interfaces and the class hierarchy are the APK's own, across its DEX files (the live translator asks the app, which also knows framework interfaces).

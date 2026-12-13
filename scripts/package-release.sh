@@ -28,7 +28,7 @@ OUTDIR="$(cd "$OUTDIR" && pwd)"
 STAGE="$(mktemp -d "$OUTDIR/stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 D="$STAGE/$NAME"
-mkdir -p "$D/scripts" "$D/work/lib"
+mkdir -p "$D/scripts"
 
 # README.md is the one file here from what promote-release.py's INERT calls docs (a docs-only commit builds no release
 # candidate, and a tag after it promotes the one before, with the tag's README.md): ship nothing else from docs/,
@@ -53,19 +53,19 @@ for f in "$D"/scripts/*.py; do
   done
 done
 cp "$ROOT/work/apksim.jar" "$D/work/"
-# Robolectric's native runtime is unpacked into work/runtime (prepare-runtime.sh) and never read from its jar.
-for j in "$ROOT"/work/lib/*.jar; do
-  [[ "$(basename "$j")" == nativeruntime-dist-* ]] && continue
-  cp -L "$j" "$D/work/lib/"
-done
+# The runtime's class path is work/runtime/lib (build.sh: work/lib with the runtime's own libraries relocated); work/lib,
+# what Gradle fetched, is never read by a launch and does not ship. Robolectric's native runtime is unpacked into
+# work/runtime (prepare-runtime.sh) and never read from its jar.
+[[ -f "$ROOT/work/runtime/lib/.stamp" ]] || fail "work/runtime/lib is missing: run scripts/build.sh"
 cp -RL "$ROOT/work/runtime" "$D/work/runtime"
+rm -f "$D"/work/runtime/lib/nativeruntime-dist-*.jar "$D/work/runtime/lib/.stamp"
 
 # What a Mac never reads, taken out of the staged copy only (the checkout keeps everything):
 # - android-all's natives (Windows, Linux, both Macs) and ICU data: FastNativeLoader loads them from work/runtime,
 #   unpacked by prepare-runtime.sh. The Linux image drops them the same way (docker/Dockerfile).
 # - Conscrypt's natives for other systems: it loads its own from the jar by OS and CPU, osx-aarch_64 here.
 # Neither jar is signed, so taking entries out breaks nothing.
-ALL_JAR="$(ls "$D"/work/lib/android-all-instrumented-*.jar | sort -V | tail -1)"
+ALL_JAR="$(ls "$D"/work/runtime/lib/android-all-instrumented-*.jar | sort -V | tail -1)"
 zip -q -d "$ALL_JAR" 'native/*' 'icu/*'
 [[ -z "$(unzip -Z1 "$ALL_JAR" | grep -E '^(native|icu)/' || true)" ]] || fail "$(basename "$ALL_JAR") still has native/ or icu/ entries"
 # Flattened framework classes ship in work/runtime/android-all-flat.jar (build.sh); strip duplicate .class entries from
@@ -75,7 +75,7 @@ if [[ -f "$D/work/runtime/android-all-flat.jar" ]]; then
   zip -q -d "$ALL_JAR" '*.class'
   rm -f "$D/work/runtime/android-all-flat.jar.stamp"
 fi
-for j in "$D"/work/lib/conscrypt-openjdk-uber-*.jar; do
+for j in "$D"/work/runtime/lib/conscrypt-openjdk-uber-*.jar; do
   OTHERS=($(unzip -Z1 "$j" 'META-INF/native/*' 2>/dev/null | grep -v 'osx-aarch_64' || true))
   [[ ${#OTHERS[@]} -gt 0 ]] && zip -q -d "$j" "${OTHERS[@]}"
   [[ "$(unzip -Z1 "$j" 'META-INF/native/*' 2>/dev/null | wc -l | tr -d ' ')" == 1 ]] \

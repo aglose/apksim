@@ -125,6 +125,8 @@ jobs:
         run: python3 scripts/class-cache-key-check.py
       - name: Corpus check's own proof (the link check fails on the translator fixtures without the hierarchy)
         run: python3 scripts/corpus.py --selftest
+      - name: Library fixture check (an app's own Guava is the one its code gets, not the runtime's)
+        run: scripts/library-fixture-check.sh
       - name: Call-site check (direct binding, re-binding after invalidation, the binding race)
         run: scripts/check-call-sites.sh
       - name: Compat-table check (changes by the app's targetSdk, no allocation)

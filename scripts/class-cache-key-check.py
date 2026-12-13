@@ -79,7 +79,7 @@ def java_check(jar):
                          env={**os.environ, "ROOT": ROOT}, capture_output=True, text=True)
     if jdk.returncode or not jdk.stdout:
         sys.exit("class-cache-key-check: no JDK: " + jdk.stderr.strip())
-    cp = os.pathsep.join([jar] + sorted(glob.glob(os.path.join(ROOT, "work", "lib", "*.jar"))))
+    cp = os.pathsep.join([jar] + sorted(glob.glob(os.path.join(ROOT, "work", "runtime", "lib", "*.jar"))))
     r = subprocess.run([os.path.join(jdk.stdout, "bin", "java"), "-cp", cp, "dev.apksim.ClassCacheKeyCheck"],
                        capture_output=True, text=True, timeout=600)
     lines = r.stdout.splitlines()

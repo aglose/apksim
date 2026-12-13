@@ -10,7 +10,7 @@ committed) are fetched, translated and checked statically. A run-time half (laun
 scripts/corpus.py [--list FILE] [--cache DIR] [--only NAME[,NAME]] [--json OUT] [--fail-on-new BASELINE.json] [--selftest]
 ```
 
-Needs `scripts/build.sh` (work/apksim.jar, work/lib) first. Downloads (curl, a generic user agent) go to
+Needs `scripts/build.sh` (work/apksim.jar, work/runtime/lib) first. Downloads (curl, a generic user agent) go to
 `work/corpus/NAME/SHA256.apk` (https only, 300 MB at most per file; each app's `urls` are tried in order, F-Droid's `/repo/`
 then `/archive/`, where a superseded build moves), are checked against the list and are only ever read as ZIP and DEX files, never
 installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
@@ -22,13 +22,20 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    interfaces as the live translator knows them); a class it throws on is listed.
 2. **Link errors**: every invoke instruction of the translated output is resolved as HotSpot resolves it when it first
    runs (JVMS 5.4.3.3 and 5.4.3.4, and invokespecial's rules: a direct superinterface only, an `ACC_SUPER` selection
-   from the direct superclass up), against the app's own classes, then apksim.jar (what translated code calls into),
-   the android-all jar and the JDK. Kinds: `icce-owner-kind` (Methodref naming an interface or the reverse),
+   from the direct superclass up), against apksim.jar (what translated code calls into), the android-all jar, every
+   other jar of the runtime's class path (`work/runtime/lib`) and the JDK, then the app's own classes: the order of
+   apksim's one class path, where an APK class a runtime jar also has is never loaded. Until the check used the whole
+   class path it missed a Media3 player's `NoSuchMethodError` on its own Guava's `Joiner` (the runtime's Guava
+   answered; it is relocated now: docs/internals/translator-and-caches.md "The runtime's libraries"); resolving
+   Robolectric's instrumentation interface also completes lookups that ended unresolved before, so framework calls
+   newer than the jar's API level now show as `no-such-method`. Kinds: `icce-owner-kind` (Methodref naming an interface or the reverse),
    `icce-indirect-super` (invokespecial of an interface that is not a direct superinterface: issues 275, 299, 522),
    `icce-static`, `no-such-method`, `abstract-special`, `special-not-super`, `illegal-access` (private, package,
    protected). A class or hierarchy the platform lacks is counted as unresolved, never an error (Play services and the
    like). An APK class that the platform has too (D8 and R8 put stubs of newer framework classes in an app) is skipped:
-   the platform's loader answers first. Not checked: fields, class accessibility, invokedynamic, signature-polymorphic
+   the platform's loader answers first. Those a runtime jar other than the framework's answers for are counted per jar
+   as `hidden by runtime` (the table's last column, `hiddenByRuntime` in the JSON, and a finding for `--fail-on-new`):
+   the app's own copy of that library never runs. Not checked: fields, class accessibility, invokedynamic, signature-polymorphic
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
    weak ones are left out, as the loader leaves them null), no table of the shim answers (`native/bionic.c`,
@@ -43,7 +50,7 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    one OS only (`--fail-on-new` too). A library whose symbol count cannot be read (neither DT_HASH nor DT_GNU_HASH) or
    that does not parse is an `unreadable libs` finding (the table's last column), not a clean one.
 
-Output: one table (APK, classes, translate failures, link errors, missing imports, unreadable libs) and the first findings; `--json` writes
+Output: one table (APK, classes, translate failures, link errors, missing imports, unreadable libs, hidden by runtime) and the first findings; `--json` writes
 everything (per app: counts, every finding with class, method and instruction, unresolved owners, per library missing
 symbols; a finding list is capped at 200,000 per app and `linkErrorsTruncated` says when it was). Exit 0 whatever was found, 1 on a tool error (no build, a download or hash failure, the Java tool failing),
 3 when `--fail-on-new BASELINE.json` finds something a previous `--json` file (same OS) lacks.
@@ -97,6 +104,15 @@ Link errors:
   is a known gap rather than a crash. It does mean an app that gates on the level reads a lower one than a current phone.
 - **homeassistant 1 `abstract-special`**: `CronetEngineBase.newBidirectionalStreamBuilder` calls the superclass's abstract
   method of the same signature (AbstractMethodError if reached; the bundled Cronet's own code, probably a path nothing takes).
+
+Since the check resolves against the runtime's whole class path (2026-12-12; the table above is from before):
+wikipedia 10, homeassistant 24 and gramophone 2 link errors, the new ones all framework methods newer than API 36
+(`MediaStore.trashFile`, `SSLSockets.setEchConfigList`, accessibility and input-method additions) that the apps call
+behind SDK checks, and a `hidden by runtime` column: with the runtime's Guava relocated, only `javax.inject` (six
+types identical in every copy) still answers for app classes, in homeassistant (6) and jitsi (1). Against the jars
+before relocation the same run found Guava hiding app classes in six of the ten apps (homeassistant 1,888, gramophone
+116, wikipedia 88, jitsi 9, fossify-gallery 8, markor 1) and 379 Guava link errors in gramophone alone, its crash
+among them.
 
 Missing imports, by group (each library listed in the JSON):
 

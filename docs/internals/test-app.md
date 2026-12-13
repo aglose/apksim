@@ -58,6 +58,10 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
   `~/.config/apksim/NOTES.md`.
 - An app whose native libraries are 4 KB-aligned (a debug build with Flipper): libflipper and libc++_shared load, but
   libevent_core/extra need `--move-shared-data`; without it Flipper's uncaught UnsatisfiedLinkError ends the app (exit 10).
+- `testapks/library-fixture`: an app that brings its own `com.google.common.base.Joiner`, with a `(String, int)`
+  constructor the runtime's Guava lacks (the shape R8 left in a Media3 player); built by its `build.sh` (D8, aapt2,
+  unsigned), the APK committed. `scripts/library-fixture-check.sh` (translator-and-caches.md "The runtime's
+  libraries").
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 
 ## Comparing with the emulator

@@ -1,7 +1,7 @@
 package dev.apksim;
 
 import android.os.Environment;
-import com.google.common.collect.Table;
+import apksim.relocated.com.google.common.collect.Table;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;

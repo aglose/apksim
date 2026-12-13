@@ -16,7 +16,7 @@ if [[ "${1:-}" == --jar ]]; then
   JAR="${2:?--jar needs the path of a runtime jar}"
   shift 2
 fi
-CP="$JAR:$(ls "$ROOT"/work/lib/*.jar | tr "\n" ":")"
+CP="$JAR:$(ls "$ROOT"/work/runtime/lib/*.jar | tr "\n" ":")"
 S="$(mktemp -d)"
 # The check makes the uploads folder read-only for one upload: a run that fails then leaves it so.
 trap 'chmod -R u+w "$S" 2>/dev/null; rm -rf "$S"' EXIT

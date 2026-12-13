@@ -88,7 +88,7 @@ public class StubCensus {
     for (String l : Files.readAllLines(registered, StandardCharsets.UTF_8)) {
       if (!l.isEmpty() && !l.startsWith("#")) inRuntime.add(l.replace('.', '/').replace('\t', '.'));
     }
-    Path lib = root.resolve("work/lib");
+    Path lib = root.resolve("work/runtime/lib");
     Path framework = find(lib, "android-all-instrumented-");
     List<Path> shadowJars = new ArrayList<>();
     for (String pre : new String[] {"shadows-framework-", "robolectric-4", "shadowapi-", "resources-4", "sandbox-", "utils-"}) {

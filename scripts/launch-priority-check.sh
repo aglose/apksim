@@ -6,7 +6,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
-CP="$ROOT/work/apksim.jar:$(ls "$ROOT"/work/lib/*.jar | tr '\n' ':')"
+CP="$ROOT/work/apksim.jar:$(ls "$ROOT"/work/runtime/lib/*.jar | tr '\n' ':')"
 CACHE="$(mktemp -d)"
 trap 'rm -rf "$CACHE"' EXIT
 "$JDK/bin/java" -cp "$CP" "$ROOT/scripts/LaunchPriorityCheck.java" \

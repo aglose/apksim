@@ -29,11 +29,14 @@ import org.objectweb.asm.Opcodes;
  * AbstractMethodError): the shapes issues 275, 299 and 522 were, each found by an app at run time.
  *
  * <pre>
- * java -Xmx6g -cp "work/apksim.jar:$(ls work/lib/asm*.jar | tr '\n' :)" scripts/link-check.java APK OUT.json [JAR[:JAR...]]
+ * java -Xmx6g -cp "work/apksim.jar:$(ls work/runtime/lib/asm*.jar | tr '\n' :)" scripts/link-check.java APK OUT.json [JAR[:JAR...]]
  * </pre>
  *
- * JARs are the platform the app runs against, after the APK's own classes: work/apksim.jar (what translated code
- * calls into) and the android-all jar; then the JDK. An owner found nowhere is counted as unresolved, not an error
+ * JARs are the platform the app runs against, in the launcher's class path order: work/apksim.jar (what translated
+ * code calls into), the framework jar and every jar of work/runtime/lib (corpus.py passes them all); then the JDK. The
+ * APK's classes come after all of them, as on apksim's one class path: an APK class the platform has too is never
+ * loaded (counted as shadowed, per jar, in `shadowedBy`), which is how the runtime's Guava once hid a Media3 player's
+ * own (docs/internals/translator-and-caches.md "The runtime's libraries"). An owner found nowhere is counted as unresolved, not an error
  * (a class the app brings from outside, such as Play services); so is a lookup that ends in one. Class and field
  * accessibility and fields are not checked; invokespecial's rules are (the direct-superinterface rule, a class owner
  * that is not a superclass).
@@ -51,6 +54,9 @@ public class LinkCheck {
   static final Map<String, Info> app = new HashMap<>();
   static final Map<String, Info> cache = new HashMap<>();
   static final Map<String, ZipFile> jarOf = new HashMap<>();
+  static final Map<ZipFile, String> jarName = new HashMap<>();
+  /** APK classes the platform answers for instead, by the jar that has them. */
+  static final Map<String, Integer> shadowedBy = new TreeMap<>();
   static final Info NONE = new Info();
 
   static Info parse(byte[] b) {
@@ -266,6 +272,7 @@ public class LinkCheck {
       for (String j : a[2].split(java.io.File.pathSeparator)) {
         if (j.isEmpty() || !Files.exists(Path.of(j))) continue;
         ZipFile z = new ZipFile(j);
+        jarName.put(z, Path.of(j).getFileName().toString());
         for (var e : Collections.list(z.entries())) {
           String n = e.getName();
           if (n.endsWith(".class")) jarOf.putIfAbsent(n.substring(0, n.length() - 6), z);
@@ -328,7 +335,12 @@ public class LinkCheck {
         try {
           byte[] b = new ClassTranslator(d, i, n -> isInterface.test(n), mode.equals("single") ? Hierarchy.of(d) : all).translate();
           Info in = parse(b);
-          if (shadowed(in.name)) { shadowedClasses++; continue; }
+          if (shadowed(in.name)) {
+            shadowedClasses++;
+            ZipFile z = jarOf.get(in.name);
+            shadowedBy.merge(z != null ? jarName.get(z) : "JDK", 1, Integer::sum);
+            continue;
+          }
           out.add(b);
           app.putIfAbsent(in.name, in);
         } catch (Throwable t) {
@@ -355,6 +367,13 @@ public class LinkCheck {
     StringBuilder j = new StringBuilder("{\n");
     j.append("\"apk\":").append(esc(Path.of(a[0]).getFileName().toString())).append(",\n");
     j.append("\"dexFiles\":").append(dexes.size()).append(",\"classes\":").append(classes).append(",\"translateMs\":").append(translateMs).append(",\"shadowedByPlatform\":").append(shadowedClasses).append(",\n");
+    j.append("\"shadowedBy\":{");
+    boolean firstJar = true;
+    for (var e : shadowedBy.entrySet()) {
+      j.append(firstJar ? "" : ",").append(esc(e.getKey())).append(':').append(e.getValue());
+      firstJar = false;
+    }
+    j.append("},\n");
     j.append("\"translateFailures\":[").append(String.join(",\n", failures)).append("],\n");
     j.append("\"invokes\":").append(invokes).append(",\"unresolvedCalls\":").append(unresolvedCalls).append(",\n");
     j.append("\"linkKinds\":{");

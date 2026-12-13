@@ -42,8 +42,9 @@ area, read its file; to find a class, option, command or issue number, `grep -rn
 - `testapks/composeapp`: the test app (and its `src/androidTest` suite), with an `apksim://...` screen per feature;
   `translator-fixture`, `loader-fixture`, `bitmap-fixture`, `media-fixture`: regression fixtures (test-app.md).
 - `.github/workflows/`: `ci.yml` (`linux-smoke`, `startup-gate`), `release.yml`, `docs.yml`, `corpus.yml`.
-- `work/` (not source): `lib/` jars, `runtime/` dylibs, fonts and ICU, `apksim.jar`, `app.aot`, `cache/` (per-APK
-  manifest, extracted `.so` files, app data).
+- `work/` (not source): `lib/` jars as Gradle fetched them, `runtime/lib/` the runtime's class path made from them
+  (`build.sh`), `runtime/` dylibs, fonts and ICU, `apksim.jar`, `app.aot`, `cache/` (per-APK manifest, extracted
+  `.so` files, app data).
 
 ## Reference notes (`docs/internals/`)
 Quoted names are the section titles other docs and code comments cite as `AGENTS.md "..."`. An older doc or
@@ -198,6 +199,10 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
 - **Code that runs for every app** (startup, shadows) must reference only JDK and framework types, never a class
   that references a library an APK may lack (org.webrtc, OkHttp): such APKs then fail to start with
   NoClassDefFoundError. `train.sh` trains on the test app, where that shows as a failed stage.
+- **The runtime's class path is `work/runtime/lib`, not `work/lib`:** `build.sh` moves the runtime's own Guava (and
+  its annotations) under `apksim.relocated.`, so the copy an app brings is the one its code gets. Runtime code imports
+  Guava by that name, and a script that runs apksim code puts `work/runtime/lib/*.jar` on its class path
+  (translator-and-caches.md "The runtime's libraries").
 - **Free native-backed objects eagerly** (Bitmap pixels, renderers, Metal textures): HotSpot does not count native
   memory towards collecting, as ART does. A RenderNode whose last parent goes away loses its display list
   (rendering.md "Rules").

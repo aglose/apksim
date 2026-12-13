@@ -21,7 +21,7 @@ if [[ "${1:-}" == --jar ]]; then
   shift 2
 fi
 [[ -f "$JAR" ]] || { echo "FAIL: no $JAR (scripts/build.sh)"; exit 1; }
-CP="$JAR:$(ls "$ROOT"/work/lib/*.jar | tr "\n" ":")"
+CP="$JAR:$(ls "$ROOT"/work/runtime/lib/*.jar | tr "\n" ":")"
 S="$(mktemp -d)"
 trap 'rm -rf "$S"' EXIT
 # The reader writes nothing; were it ever to, it would write here, not in work/cache or the home folder.

@@ -85,15 +85,15 @@ check "a pin in the state folder is ignored" "$(run --version)" "1.0.0"
 if [[ "$(uname -s)" == Darwin ]]; then
   # Just enough for a launch to reach the sandbox: an APK to name, and a client that starts no background training.
   : > "$T/app.apk"
-  mkdir -p "$INST/work/runtime" "$INST/work/lib"; printf '#!/bin/sh\n' > "$INST/work/runtime/apksim-client"; chmod +x "$INST/work/runtime/apksim-client"
-  : > "$INST/work/lib/stand-in.jar"
+  mkdir -p "$INST/work/runtime/lib" "$INST/work/lib"; printf '#!/bin/sh\n' > "$INST/work/runtime/apksim-client"; chmod +x "$INST/work/runtime/apksim-client"
+  : > "$INST/work/runtime/lib/stand-in.jar"
   mkdir -p "$HOME/.apksim-versions"
   out="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST='
     : > "$HOME/.apksim/probe" && echo state-writable
     echo 8.0.0 > "$HOME/.apksim-versions/use" || echo pin-refused
     mkdir "$HOME/.apksim-versions/8.0.0" || echo release-refused' "$A" "$T/app.apk" 2>&1 || true)"
   # The launcher's link to the stand-in's libraries.
-  LINK="${TMPDIR:-/tmp}"; rm -f "${LINK%/}/apksim-$(printf '%s' "$INST" | shasum | cut -c1-12)"
+  LINK="${TMPDIR:-/tmp}"; rm -f "${LINK%/}/apksim-rt-$(printf '%s' "$INST" | shasum | cut -c1-12)"
   check "the sandbox writes the state folder" "$out" "state-writable"
   check "the sandbox cannot write the pin" "$out" "pin-refused"
   check "the sandbox cannot add a release" "$out" "release-refused"

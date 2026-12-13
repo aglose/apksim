@@ -23,7 +23,7 @@ import java.util.zip.ZipFile;
  * differently (reuse the hash misses). Exit 1 on a mismatch.
  *
  * <pre>
- * java -Xmx4g -cp "work/apksim.jar:$(ls work/lib/*.jar | tr '\n' :)" scripts/class-hash-check.java old.apk new.apk
+ * java -Xmx4g -cp "work/apksim.jar:$(ls work/runtime/lib/*.jar | tr '\n' :)" scripts/class-hash-check.java old.apk new.apk
  * </pre>
  */
 public class ClassHashCheck {

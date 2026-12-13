@@ -17,7 +17,7 @@ source "$ROOT/scripts/jdk.sh"
 JAR="$ROOT/work/apksim.jar"
 if [[ "${1:-}" == --jar ]]; then JAR="$2"; shift 2; fi
 [[ -f "$JAR" && "$(basename "$JAR")" == apksim.jar ]] || { echo "FAIL: no jar named apksim.jar at $JAR" >&2; exit 1; }
-LIBS="$(ls "$ROOT"/work/lib/*.jar | tr "\n" ":")"
+LIBS="$(ls "$ROOT"/work/runtime/lib/*.jar | tr "\n" ":")"
 S="$(mktemp -d)"
 trap 'rm -rf "$S"' EXIT
 run() {  # JAR MODE ARGS...: a process per mode, as the key is worked out once per process

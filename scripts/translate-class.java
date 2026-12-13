@@ -10,7 +10,7 @@ import java.nio.file.Path;
  *
  * <pre>
  * unzip -o app.apk 'classes*.dex' -d /tmp/dex     # dexdump -d from build-tools shows the Dalvik side
- * java -cp "work/apksim.jar:$(ls work/lib/*.jar | tr '\n' :)" scripts/translate-class.java /tmp/dex/classes2.dex \
+ * java -cp "work/apksim.jar:$(ls work/runtime/lib/*.jar | tr '\n' :)" scripts/translate-class.java /tmp/dex/classes2.dex \
  *     'Lcom/example/Foo;' /tmp/Foo.class
  * javap -c -p /tmp/Foo.class
  * </pre>

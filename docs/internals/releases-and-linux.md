@@ -5,7 +5,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Releases (Homebrew, install.sh)
 `scripts/package-release.sh VERSION` turns a built checkout (`scripts/setup.sh --no-train`) into
-`dist/apksim-VERSION-macos-arm64.tar.gz`: the launcher, `apksim.jar`, `work/lib` (without `nativeruntime-dist`, whose
+`dist/apksim-VERSION-macos-arm64.tar.gz`: the launcher, `apksim.jar`, `work/runtime/lib` (the runtime's class path,
+with its own libraries relocated: translator-and-caches.md "The runtime's libraries"; `work/lib` does not ship; without `nativeruntime-dist`, whose
 fonts and natives are already in `work/runtime`; android-all without its `native/` and `icu/`, which FastNativeLoader
 reads from `work/runtime`, and Conscrypt with only its osx-aarch_64 library), `work/runtime` (only the fonts `fonts.xml`
 names: six of the seven Noto Sans CJK weights and some Latin families are never opened), a jlink'ed JDK 24 in
@@ -19,7 +20,7 @@ change, measured locally). `work/release` makes the launcher keep its state (`ST
 `STATE`, but never to what runs outside it (`scripts/check-sandbox-writes.sh`, Mac only, in CI's `startup-gate`
 job and the release's Mac job): the install folder (a Homebrew install is outside the home folder, which alone was
 denied before 0.71.0, so an app could rewrite its launcher), Homebrew's prefix, `/usr/local` and `/Applications`,
-every `$TMPDIR/apksim-<12 hex>` link to a `work/lib` (training's launches load the jars it names; the launcher also
+every `$TMPDIR/apksim-rt-<12 hex>` link to a `work/runtime/lib` (and the older `apksim-<12 hex>` ones) (training's launches load the jars it names; the launcher also
 replaces one that points anywhere else), in `STATE` the startup cache (`app.aot*`), `testapp-*` and training's logs
 and pid file, and in a checkout `work/`'s build outputs (`apksim.jar`, `lib`, `runtime`, the JDK and `jdk.path`,
 `release`). Training's stages run outside the sandbox, so on macOS they work in a folder of their own in the home
