@@ -22,6 +22,29 @@ class NativeLoaderTest {
   // A broken barrier, wait or join would hang: the watchdog then ends the process and instrument.py runs the rest.
   @get:Rule val timeout: Timeout = Timeout.seconds(60)
 
+  // A library loaded first as another's dependency, then by the app: ART runs its JNI_OnLoad then (fbjni under React
+  // Native's SoLoader registers its natives there). apksim ran it only for a library not loaded before.
+  @Test fun jniOnLoadRunsForALibraryFirstLoadedAsADependency() {
+    OnLoadFixture.loadParentThenChild()
+    assertEquals(42, OnLoadFixture.childValue())
+    assertEquals(43, OnLoadFixture.parentValue())
+  }
+
+  // SoLoader (React Native) makes a File of ApplicationInfo.nativeLibraryDir (apksim left it null: a
+  // NullPointerException in Application.onCreate) and names libraries with System.mapLibraryName (the host's
+  // libNAME.dylib here before). A library found there loads by path, as SoLoader loads it.
+  @Test fun nativeLibraryDirAndLibraryNamesAreAndroids() {
+    assertEquals("libonloadchild.so", System.mapLibraryName("onloadchild"))
+    val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
+    assertTrue("nativeLibraryDir is null", dir != null)
+    // A device leaves the folder empty when the APK keeps its libraries uncompressed (extractNativeLibs false).
+    val lib = java.io.File(dir, System.mapLibraryName("onloadchild"))
+    if (lib.isFile) {
+      System.load(lib.path)
+      assertEquals(42, OnLoadFixture.childValue())
+    }
+  }
+
   @Test fun stackGuardIsStableOnEveryThread() = assertEquals("ok", LoaderFixture.check("stackGuard"))
 
   @Test fun threadLocalsArePerThreadAndKeepRegisters() = assertEquals("ok", LoaderFixture.check("tls"))

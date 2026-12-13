@@ -54,6 +54,8 @@ final class MethodTranslator implements Opcodes {
   private final Hierarchy hierarchy;
   private final boolean directPeephole;
   private final java.util.function.Consumer<String> refSink;
+  /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
+  private java.util.function.Consumer<String> superInterfaceSink;
   private int[] paramAlias;
   private StoreElideVisitor storeElide;
   private boolean canElideCurrentStore;
@@ -147,6 +149,11 @@ final class MethodTranslator implements Opcodes {
   private Map<Integer, Integer> covLines; // source line -> slot, for this method
 
   /** Coverage: this method has slot {@code method}; each line its debug info names gets a counter of its own. */
+  /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
+  void superInterfaces(java.util.function.Consumer<String> sink) {
+    superInterfaceSink = sink;
+  }
+
   void cover(Coverage.Slots slots, int method, boolean ownerIsInterface) {
     cov = slots;
     covMethod = method;
@@ -2799,9 +2806,20 @@ final class MethodTranslator implements Opcodes {
               if (sup != null) {
                 ownerName = sup;
                 itf = false;
+              } else if (superInterfaceSink != null && superclassImplements(ownerName, m)) {
+                // A superclass on the way overrides the method (React Native's view managers: Kotlin's compatibility
+                // bridges, after R8). ART runs the named interface's default all the same (invoke-super of an
+                // interface method: FindVirtualMethodForInterfaceSuper on that interface), which HotSpot reaches only
+                // through a direct superinterface: the class declares it too (ClassTranslator), which it already
+                // is through its superclass, so no type or virtual selection changes.
+                superInterfaceSink.accept(ownerName);
               }
-            } else {
+            } else if (!d.equals(ownerName)) {
               ownerName = d;
+            } else if (superInterfaceSink != null && indirectThroughOwnInterfaces(ownerName, m)) {
+              // Reached through the class's own interfaces only past one redeclaring the method (Kotlin bridges again:
+              // AwakeTimeSinceBootClock.now). ART still runs the named interface's default: declared as above.
+              superInterfaceSink.accept(ownerName);
             }
           }
           call(INVOKESPECIAL, ownerName, m, itf);
@@ -2827,6 +2845,19 @@ final class MethodTranslator implements Opcodes {
       if (reaches(d, target, m, 0)) return d;
     }
     return target;
+  }
+
+  /** Whether {@code target} is not a direct superinterface but an interface of the class's own interfaces (all read). */
+  private boolean indirectThroughOwnInterfaces(String target, DexFile.MethodRef m) {
+    int self = dex.classDefIndex(owner);
+    if (self < 0) return false;
+    String[] direct = dex.interfacesOf(self);
+    for (String d : direct) if (d.equals(target)) return false;
+    for (String d : direct) {
+      java.util.Set<String> seen = new java.util.HashSet<>();
+      if (closure(d, seen, 0, m) && seen.contains(target)) return true;
+    }
+    return false;
   }
 
   private boolean reachesThroughOwnInterfaces(String target, DexFile.MethodRef m) {
@@ -2859,6 +2890,26 @@ final class MethodTranslator implements Opcodes {
       sup = s.superclass();
     }
     return null;
+  }
+
+  /**
+   * Whether a superclass of this class (each one the app's, so its interfaces can be read) has {@code target} among
+   * its interfaces or theirs: the class is then already a {@code target}, and declaring it changes no type.
+   */
+  private boolean superclassImplements(String target, DexFile.MethodRef m) {
+    int self = dex.classDefIndex(owner);
+    if (self < 0) return false;
+    String sup = dex.superclassOf(self);
+    for (int depth = 0; sup != null && depth < 32; depth++) {
+      Hierarchy.Shape s = shape(sup, m);
+      if (s == null) return false;
+      for (String d : s.interfaces()) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (closure(d, seen, 0, m) && seen.contains(target)) return true;
+      }
+      sup = s.superclass();
+    }
+    return false;
   }
 
   private Hierarchy.Shape shape(String cls, DexFile.MethodRef m) {
@@ -3157,7 +3208,9 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Ciphers", "init", "(Ljavax/crypto/Cipher;" + m.descriptor().substring(1), false);
       return;
     }
-    if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {
+    if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name())
+        || "mapLibraryName".equals(m.name()))) {
+      // mapLibraryName: Android's "libNAME.so", not the host's .dylib (SoLoader looks for the file it names).
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", m.name(), m.descriptor(), false);
       return;
     }

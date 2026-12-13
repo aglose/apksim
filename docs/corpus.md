@@ -107,15 +107,36 @@ runner are for comparing one week with the next, not with a Mac's.
 | trudido | Flutter | fail | the same crash |
 | tu-expense | Flutter | fail | the same crash |
 | sossoldi | Flutter | fail | the same crash |
-| jitsi | React Native, WebRTC | fail | `NullPointerException: Cannot invoke "f3.z.z()" because "<local9>" is null at f3.N.u` (React Native start-up) |
-| demodulate | React Native | fail | exit 10: `NullPointerException` in `java.io.File.<init>` from SoLoader's `ApplicationSoSource` (the application's native library folder is null) |
-| syncup | React Native | fail | the same SoLoader `NullPointerException` |
+| jitsi | React Native, WebRTC | ok, 0.8 s | its home screen (room name, recent list), and its Settings tab when tapped (below) |
+| demodulate | React Native | ok, 0.9 s | its consent dialog over the Favorites tab; the dialog dismisses and the Search tab opens; the Settings tab crashes (below) |
+| syncup | React Native | frame+exit | first frame at 1.0 s, then killed by SIGSYS as its JavaScript loads `libgojni.so`, a Go library (below) |
 | wireguard | Go library | fail | killed by SIGSYS about 1 s in (`libwg-go.so`: `setresuid`, `setresgid` have no implementation) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
-Seven of sixteen reach a first frame (times are one run each, with the machine not idle). No React Native app of the list runs today (one that does was wanted: the
-three that exist stop in start-up code, two of them in the same SoLoader call, which is the next thing to look at), nor does any Flutter one. A row that changes between two weekly runs is the signal; read the
-JSON of both.
+Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet. A row that
+changes between two weekly runs is the signal; read the JSON of both.
+
+The React Native rows (2026-12-13, after the fixes below; each found by launching the app, then traced): all three
+stopped in `Application.onCreate`, two in `SoLoader.init` on a null `ApplicationInfo.nativeLibraryDir`. Then, in
+order: SoLoader names libraries with `System.mapLibraryName` (the JDK's `.dylib`); libfbjni, loaded first as
+libreactnative's dependency, never had its `JNI_OnLoad` run when SoLoader loaded it again (`UnsatisfiedLinkError:
+NativeRunnable.run()` on the JS thread); Hermes read its bundle through libandroid's asset calls (since added, #786);
+tapping a dialog's button hit the view managers' `icce-indirect-super` below. native.md and translator-and-caches.md
+say how each is handled. What stops each now:
+
+- **demodulate, Settings tab**: `IllegalAccessException` from React Native's prop setter (`ViewManagersPropertyCache`)
+  calling `Method.invoke` on a public method of react-native-svg's `VirtualViewManager$c`, a class that is not public.
+  ART checks only the member's access for a public member; the JDK checks the class's too. Not fixed: the fixes are
+  marking every translated class public in its class file (R8 had stripped this one's inner-class record, so a
+  nested-class-only rule would not reach it, and a top-level class's `getModifiers()` would then say public), or
+  rewriting `Method.invoke`, `Field.get`/`set`, `Constructor.newInstance` in app code to make public members of such
+  classes accessible first. Either changes every app; it wants its own change with the owner's suites as the check.
+- **syncup, `libgojni.so`**: a Go library (gomobile), the same SIGSYS as wireguard's `libwg-go.so`: Go's runtime makes
+  Linux system calls itself (`svc #0`, 40 sites in this library), which macOS answers with SIGSYS, not through libc
+  where the bionic shim could translate them. Skipping it (`--skip-library gojni`) only moves the crash: its
+  JavaScript needs the `GoServerBridge` module. Running Go code needs a translation of its raw system calls (a
+  rewrite of the `svc` sites to calls into the shim at load, or a SIGSYS handler that emulates them), a subsystem of
+  its own.
 
 ## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down, and the Flutter rows' missing imports after C1 and libandroid's asset calls: December 2026)
 
@@ -140,14 +161,16 @@ JSON of both.
 
 Link errors:
 
-- **jitsi, 55 `icce-indirect-super`**: the shape of issue 522 again, in a variant the translator leaves on purpose.
+- **jitsi, 55 `icce-indirect-super`** (0 since 2026-12-13: the translator now gives such a class the interface as a direct
+  superinterface, translator-and-caches.md "Super calls to an interface's default"; what follows is the finding as it was): the shape of issue 522 again, in a variant the translator leaves on purpose.
   `RNCWebViewManager.removeAllViews` (and 51 more React Native view managers: `com.facebook.react.*`,
   `com.horcrux.svg.*`, `com.swmansion.*`, `com.th3rdwave.*`) do an `invokespecial` on `com.facebook.react.uimanager.M`
   (R8's name for `IViewGroupManager`), which they reach only through the superclass `ViewGroupManager implements M`;
   `ViewGroupManager` itself declares `removeAllViews`. `MethodTranslator.superclassReaching` returns null when a class on
   the way declares the method ("would run its own override, not expressible"), so the call keeps its interface owner and
-  HotSpot refuses it. As read from ART's invoke-super handling (not checked on a device), it selects from the direct superclass, which
-  runs that override: an invokespecial of the direct superclass would do the same. Also `AwakeTimeSinceBootClock.now()` (`i2.b.now()` through
+  HotSpot refuses it. ART's invoke-super naming an interface runs that interface's default (`FindVirtualMethodForInterfaceSuper`
+  on it), not the superclass's override (this note once read it the other way; the overrides are Kotlin's bridges to the
+  same default, so here both would do the same). It is reached: demodulate crashed with it when a dialog closed. Also `AwakeTimeSinceBootClock.now()` (`i2.b.now()` through
   its direct interface `i2.c`, which redeclares it) and `ReactInstanceManagerHolder$1.getModule` (`f3.D`, through
   `ReactPackageAdapter`). Whether each is reached at run time was not checked (it would need the app launched).
 - **markor 2, homeassistant 4 `no-such-method`**: `androidx.window` calls `WindowExtensions.getActivityEmbeddingComponent`,
@@ -158,9 +181,9 @@ Link errors:
 - **homeassistant 1 `abstract-special`**: `CronetEngineBase.newBidirectionalStreamBuilder` calls the superclass's abstract
   method of the same signature (AbstractMethodError if reached; the bundled Cronet's own code, probably a path nothing takes).
 
-- **demodulate 43 `icce-indirect-super`, syncup 5 `no-such-method`**: not looked at. demodulate is the jitsi shape again
-  (`AwakeTimeSinceBootClock.now`, `RootViewManager.removeAllViews`: React Native view managers). Neither app gets past
-  SoLoader start-up in the launch run, so whether any is reached is unknown.
+- **demodulate 43 `icce-indirect-super`** (0 since, as jitsi's), **syncup 5 `no-such-method`**: demodulate is the jitsi
+  shape again (`AwakeTimeSinceBootClock.now`, `RootViewManager.removeAllViews`: React Native view managers); syncup's are
+  markor's `androidx.window` calls and one in its bundled Brotli decoder.
 
 Since the check resolves against the runtime's whole class path (2026-12-12; the table above is from before):
 wikipedia 10, homeassistant 24 and gramophone 2 link errors, the new ones all framework methods newer than API 36
@@ -174,7 +197,7 @@ among them.
 Missing imports, by group (each library listed in the JSON):
 
 - Bionic names with no macOS equivalent: `lseek64`, `ftruncate64`, `pread64`, `pwrite64`, `__assert2`,
-  `__gnu_strerror_r`, `__write_chk`, `__fwrite_chk`, `__strncpy_chk2`, `__sched_cpucount`, `sched_getaffinity`,
+  `__gnu_strerror_r`, `__write_chk`, `__fwrite_chk` (shimmed since, React Native's glog calls it), `__strncpy_chk2`, `__sched_cpucount`, `sched_getaffinity`,
   `sched_setaffinity`, `eventfd_read`, `eventfd_write`, `setresuid`, `setresgid`, `malloc_usable_size`, `memalign`,
   `android_dlopen_ext`, `__system_property_find`/`_read` (Mac shim only). These are plain shim gaps; most of them (`lseek64`
   in 9 libraries) are cheap to add to `native/bionic.c`.

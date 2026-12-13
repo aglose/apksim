@@ -53,6 +53,9 @@ typedef struct Module {
   char missing_names[400];
   char **missing_seen;  // every distinct name, to count each once
   int missing_cap;
+  // JNI_OnLoad has run: at the app's first System.load/loadLibrary of this library, as ART runs it, whether or not
+  // the library was already in the process as another's DT_NEEDED (the linker never runs it).
+  int jni_onload_done;
 } Module;
 
 // Bounds of the address range all loaded ELF code lives in; read by the JNI bridge's assembly.

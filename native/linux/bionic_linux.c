@@ -259,6 +259,14 @@ static FILE *map_file(FILE *f) {
   return f;
 }
 static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, map_file(f)); }
+// FORTIFY's fwrite (React Native's glog writes through it): bionic aborts when the write would read past the buffer.
+static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t buf_size) {
+  if (b && a > buf_size / b) {
+    fprintf(stderr, "[apksim] __fwrite_chk: %zu * %zu bytes read past a %zu-byte buffer\n", a, b, buf_size);
+    abort();
+  }
+  return s_fwrite(p, a, b, f);
+}
 static int s_fputs(const char *s, FILE *f) { return fputs(s, map_file(f)); }
 static int s_fputc(int c, FILE *f) { return fputc(c, map_file(f)); }
 static int s_fflush(FILE *f) { return fflush(f ? map_file(f) : NULL); }
@@ -507,7 +515,7 @@ static const Entry table[] = {
 #endif
     E("setjmp", _setjmp), E("sigsetjmp", _setjmp), E("_setjmp", _setjmp),
     E("longjmp", _longjmp), E("siglongjmp", _longjmp), E("_longjmp", _longjmp),
-    E("fwrite", s_fwrite), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
+    E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
     E("vfprintf", s_vfprintf), E("eglGetCurrentContext", s_null),
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find), E("__system_property_read_callback", s_system_property_read_callback),
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),

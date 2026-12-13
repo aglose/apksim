@@ -75,11 +75,22 @@ public final class ClassTranslator implements Opcodes {
     this.refSink = refSink;
   }
 
+  /**
+   * Interfaces the class declares beyond its DEX file's list: one a super call names that the class reaches only
+   * through a superclass overriding the method (MethodTranslator.emitInvoke). Found while translating the methods,
+   * after the class header is written: the class is then translated again with them.
+   */
+  private final Set<String> addedInterfaces = new java.util.LinkedHashSet<>();
+  private boolean interfacesGrew;
+
   public byte[] translate() {
     Set<String> tooLarge = new HashSet<>();
     while (true) {
       try {
-        return translateOnce(tooLarge);
+        interfacesGrew = false;
+        byte[] out = translateOnce(tooLarge);
+        if (interfacesGrew) continue;
+        return out;
       } catch (MethodTooLargeException e) {
         // Dalvik methods have no 64 KB limit. Redo the class, splitting this one.
         if (!tooLarge.add(e.getMethodName() + e.getDescriptor())) throw e;
@@ -127,6 +138,11 @@ public final class ClassTranslator implements Opcodes {
         interfaces[i] = internal(ts[i]);
         if (refSink != null) refSink.accept(interfaces[i]);
       }
+    }
+    if (!addedInterfaces.isEmpty()) {
+      Set<String> all = new java.util.LinkedHashSet<>(interfaces == null ? List.of() : List.of(interfaces));
+      all.addAll(addedInterfaces);
+      interfaces = all.toArray(new String[0]);
     }
     int classAccess = access & ~(ACC_PRIVATE | ACC_PROTECTED | ACC_STATIC);
     if ((access & ACC_PROTECTED) != 0) classAccess |= ACC_PUBLIC;
@@ -334,6 +350,9 @@ public final class ClassTranslator implements Opcodes {
         try {
           boolean big = split.contains(m.name() + m.descriptor());
           MethodTranslator mt = new MethodTranslator(dex, mv, big ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);
+          mt.superInterfaces(itf -> {
+            if (addedInterfaces.add(itf)) interfacesGrew = true;
+          });
           if (cov != null) {
             covSlot = cov.method(m.name(), m.descriptor());
             mt.cover(cov, covSlot, isIface);

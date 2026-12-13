@@ -24,6 +24,12 @@ public final class Natives {
     ElfLoader.load(Path.of(path).getFileName().toString());
   }
 
+  /** System.mapLibraryName as on Android: libNAME.so, whatever the host's convention (SoLoader builds paths with it). */
+  public static String mapLibraryName(String name) {
+    if (name == null) throw new NullPointerException("libname == null");
+    return "lib" + name + ".so";
+  }
+
   public static void runtimeLoadLibrary(Runtime rt, String name) {
     loadLibrary(name);
   }

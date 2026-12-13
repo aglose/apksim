@@ -896,6 +896,14 @@ static FILE *map_file(FILE *f) {
 }
 static FILE *a_stdin, *a_stdout, *a_stderr;
 static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, map_file(f)); }
+// FORTIFY's fwrite (React Native's glog writes through it): bionic aborts when the write would read past the buffer.
+static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t buf_size) {
+  if (b && a > buf_size / b) {
+    fprintf(stderr, "[apksim] __fwrite_chk: %zu * %zu bytes read past a %zu-byte buffer\n", a, b, buf_size);
+    abort();
+  }
+  return s_fwrite(p, a, b, f);
+}
 static int s_fputs(const char *s, FILE *f) { return fputs(s, map_file(f)); }
 static int s_fputc(int c, FILE *f) { return fputc(c, map_file(f)); }
 static int s_fflush(FILE *f) { return fflush(f ? map_file(f) : NULL); }
@@ -1379,7 +1387,7 @@ static const Entry table[] = {
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
-    E("readdir", s_readdir), E("fwrite", s_fwrite), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("ferror", s_ferror),
+    E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("ferror", s_ferror),
     E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("syscall", s_syscall), E("prctl", s_prctl),
     E("sigaction", s_sigaction), E("signal", s_signal), E("sigemptyset", s_sigemptyset), E("sigfillset", s_sigfillset), E("sigaddset", s_sigaddset),

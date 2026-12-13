@@ -5,6 +5,22 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Code notes
 - `ElfLoader`, `Natives`: load the APK's arm64 `.so` files through `native/`.
+- `ApplicationInfo.nativeLibraryDir` (and `nativeLibraryRootDir`) is the folder the libraries are extracted to
+  (`ShadowSimPackageParser` for the launch's own APK, `ElfLoader.libraryDir`), extracted when the package is parsed,
+  before the Application exists. Robolectric left it null: SoLoader (React Native) makes a `File` of it in
+  `Application.onCreate` and threw a NullPointerException. A device leaves it empty when the APK keeps its libraries
+  uncompressed; a full folder only lets SoLoader find them by path, and its `System.load(path)` reaches `ElfLoader` by
+  file name. The cache folder is named for the APK's contents (`ApkCache.key`), so `lib/.extracted`, written once every
+  library is out, makes a later launch one stat (extracting cost the test app's cold launch 2-4 ms on the main thread);
+  a library missing from a marked folder is extracted again, once a process. `System.mapLibraryName` in app code is
+  `Natives.mapLibraryName`, `libNAME.so` as on Android (the JDK's gives `libNAME.dylib`; SoLoader looked for that).
+- `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
+  library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
+  ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,
+  never registered its natives (`UnsatisfiedLinkError: NativeRunnable.run()` on the JS thread). `onloadfixture.c` /
+  `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`.
+- `__fwrite_chk` (FORTIFY's fwrite, React Native's glog): `fwrite`, aborting as bionic does when the write would read
+  past the caller's buffer. Was a stub returning 0.
 - `simwindow.m`: Cocoa window and IOSurface present, input queue, Cmd+V paste, `wshot` self-capture.
 - `threadqos.c`: the main, drawing and VM threads' priority, with a window or headless (`ThreadQos`, launch.md
   "Launches on a busy machine").

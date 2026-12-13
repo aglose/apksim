@@ -30,6 +30,18 @@ public final class Checks {
       out.append("SuperCall2 threw ").append(e).append('\n');
     }
     try {
+      // ART runs the named interface's default, not the superclass's override (React Native's view managers).
+      expect(out, "super call to an interface reached through an overriding superclass", "impl+k", new SuperCall3.Impl().who());
+    } catch (RuntimeException | LinkageError e) {
+      out.append("SuperCall3 threw ").append(e).append('\n');
+    }
+    try {
+      // The same through the class's own interface, which redeclares the method (AwakeTimeSinceBootClock.now).
+      expect(out, "super call to an interface reached through a redeclaring interface", "impl+b", new SuperCall4.Impl().who());
+    } catch (RuntimeException | LinkageError e) {
+      out.append("SuperCall4 threw ").append(e).append('\n');
+    }
+    try {
       Animate.Ref last = new Animate.Ref();
       float half = Animate.animate(1f, 0f, 100, 1f, now -> now + 50, last);
       expect(out, "animate to its end", 0f, half);

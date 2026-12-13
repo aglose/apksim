@@ -1,10 +1,10 @@
 import java.nio.file.*;
 import org.objectweb.asm.*;
 
-/** build.sh: rewrites fixture/SuperCall$Impl's invokespecial of SuperCall$Mid.who to SuperCall$Base.who. */
+/** build.sh: retargets the fixture's super calls (SuperCall$Impl's of SuperCall$Mid.who to SuperCall$Base.who, and the like) as R8 does. */
 public class RetargetSuper {
   public static void main(String[] a) throws Exception {
-    for (String c : new String[] {"SuperCall$Impl.class", "SuperCall2$Impl.class", "MultiImpl$Impl.class"}) {
+    for (String c : new String[] {"SuperCall$Impl.class", "SuperCall2$Impl.class", "SuperCall3$Impl.class", "SuperCall4$Impl.class", "MultiImpl$Impl.class"}) {
     Path p = Path.of(a[0], "fixture", c);
     if (!Files.exists(p)) continue;
     ClassReader cr = new ClassReader(Files.readAllBytes(p));
@@ -17,6 +17,8 @@ public class RetargetSuper {
           public void visitMethodInsn(int op, String o, String mn, String md, boolean itf) {
             if (op == Opcodes.INVOKESPECIAL && o.equals("fixture/SuperCall$Mid")) o = "fixture/SuperCall$Base";
             if (op == Opcodes.INVOKESPECIAL && o.equals("fixture/SuperCall2$J")) { o = "fixture/SuperCall2$Base"; itf = true; }
+            if (op == Opcodes.INVOKESPECIAL && o.equals("fixture/SuperCall3$S") && mn.equals("who")) { o = "fixture/SuperCall3$K"; itf = true; }
+            if (op == Opcodes.INVOKESPECIAL && o.equals("fixture/SuperCall4$C") && mn.equals("who")) o = "fixture/SuperCall4$B";
             if (op == Opcodes.INVOKESPECIAL && o.equals("fixture/MultiImpl$J")) { o = "fixture/MultiLib$Base"; itf = true; }
             super.visitMethodInsn(op, o, mn, md, itf);
           }

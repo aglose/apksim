@@ -18,15 +18,44 @@ final class ElfLoader {
 
   private ElfLoader() {}
 
-  private static synchronized Path extracted() throws IOException {
-    if (libDir != null) return libDir;
+  /** The folder the APK's libraries were extracted to, once per process. */
+  private static Path filesDir;
+
+  /**
+   * The app's native library folder, its libraries extracted into it now: ApplicationInfo.nativeLibraryDir
+   * (ShadowSimPackageParser). Loaders that list the folder and load each file by path rather than by
+   * System.loadLibrary (SoLoader's ApplicationSoSource: React Native) need it, as on a device, where it is
+   * /data/app/.../lib/arm64.
+   */
+  static synchronized Path libraryDir() throws IOException {
+    if (filesDir != null) return filesDir;
     Path dir = Path.of(System.getProperty("apksim.cache"), "lib");
+    // The cache folder is named for the APK's (or the set's) contents (ApkCache.key: its central directory, every
+    // entry's CRC), so once a launch has extracted every library the marker says the folder is complete: a launch then
+    // costs one stat, not opening the APK (2-4 ms on the main thread of the test app's cold launch).
+    if (!Files.exists(dir.resolve(EXTRACTED))) extractAll(dir);
+    filesDir = dir;
+    return dir;
+  }
+
+  private static final String EXTRACTED = ".extracted";
+  private static boolean reextracted;
+
+  private static void extractAll(Path dir) throws IOException {
     Files.createDirectories(dir);
     // The base APK's libraries, then its splits' (the ABI split's, when the app is a set of splits: Splits).
     java.util.List<Path> apks = new java.util.ArrayList<>();
     apks.add(Path.of(System.getProperty("apksim.apk")));
     apks.addAll(Splits.splitPaths());
     for (Path apk : apks) extract(apk, dir);
+    Path tmp = dir.resolve(EXTRACTED + Storage.tmpTag());
+    Files.writeString(tmp, "");
+    Files.move(tmp, dir.resolve(EXTRACTED), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+  }
+
+  private static synchronized Path extracted() throws IOException {
+    if (libDir != null) return libDir;
+    Path dir = libraryDir();
     System.load(HostOs.runtimeLib("libelfloader").toString());
     if (HostOs.MAC) {
       // Natives follow `network offline` too (native/bionic_net.c). Linux's shim has no network layer of its own.
@@ -75,6 +104,10 @@ final class ElfLoader {
     try {
       Path dir = extracted();
       Path so = dir.resolve(soName);
+      if (!Files.exists(so) && !reextracted) {  // gone from the folder since the marker was written? Once a process.
+        reextracted = true;
+        extractAll(dir);
+      }
       if (!Files.exists(so)) throw new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
       // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
       if (HostOs.MAC) nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));

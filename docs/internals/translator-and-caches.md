@@ -169,6 +169,22 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction only with debug info), DEX references sit in arrays by index shared across threads' views. That
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
+- **Super calls to an interface's default**: HotSpot takes an `invokespecial` of an interface method only through a
+  direct superinterface of the caller; ART's invoke-super naming an interface runs that interface's default
+  (`FindVirtualMethodForInterfaceSuper` on the named interface) whatever the path to it. R8 leaves calls naming an
+  indirect one (issues 275, 299, 522), and `MethodTranslator.emitInvoke` retargets them: to the direct superinterface
+  that reaches the target, or to the direct superclass when the target is reached only through the superclasses'
+  interfaces and nothing on the way redeclares the method. Where something on the way does redeclare it (Kotlin's
+  compatibility bridges in React Native: `ReactScrollViewManager.removeAllViews` and 51 more view managers' bridges do
+  invoke-super `IViewGroupManager.removeAllViews` past `ViewGroupManager`'s own bridge; `AwakeTimeSinceBootClock.now`
+  past its interface's), the class gets the named interface as a direct superinterface too (`ClassTranslator`
+  translates it again with it, `addedInterfaces`), so the call stays as written and runs what ART runs. The class is
+  that interface already, through its superclass or interfaces (checked, every class on the way the app's), so no
+  type, cast or virtual selection changes; `getInterfaces()` lists one more. Before, the call kept its owner and threw
+  `IncompatibleClassChangeError` when reached (demodulate crashed at its first dismissed dialog). Fixture:
+  `SuperCall3` (overriding superclass), `SuperCall4` (redeclaring own interface). Only those classes' bytecode changed
+  (`translate-all.java`: the test app identical; jitsi 56 classes and demodulate 48, these and SoLoader's `mapLibraryName` call); the corpus's link check went from
+  55 and 43 `icce-indirect-super` to 0.
 
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600

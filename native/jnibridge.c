@@ -338,8 +338,6 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   elf_set_search_dir(dir);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
   const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
-  const char *b = strrchr(path, '/');
-  int already = elf_loaded(b ? b + 1 : path) != NULL;
   char err[512] = "";
   Module *m = elf_load(path, err, sizeof err);
   (*env)->ReleaseStringUTFChars(env, jpath, path);
@@ -347,7 +345,10 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
     (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"), err);
     return 0;
   }
-  if (!already) {
+  // Once per library, at its first load from Java, even when it came in earlier as another's dependency: ART keeps its
+  // own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there).
+  if (!m->jni_onload_done) {
+    m->jni_onload_done = 1;
     jint (*onload)(JavaVM *, void *) = elf_find(m, "JNI_OnLoad");
     if (onload) onload(vm, NULL);
   }
