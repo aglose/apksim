@@ -1,9 +1,10 @@
 package org.robolectric.res.android;
 
-// apksim's copy of Robolectric 4.17's CppApkAssets, ahead of it on the class path. One change, in LoadImpl: the
+// apksim's copy of Robolectric 4.17's CppApkAssets, ahead of it on the class path. Two changes. In LoadImpl: the
 // resource table is handed to LoadedArsc as a mapped file (dev.apksim.MappedResources) rather than read into a
 // byte[] on the Java heap (the framework's is 16.7 MB in every process). When it cannot be mapped, or with
-// -Dapksim.mappedResources=false, LoadImpl does what Robolectric's does. Everything else is Robolectric's file.
+// -Dapksim.mappedResources=false, LoadImpl does what Robolectric's does. And ForEachFile (AssetManager.list) answers
+// as a device does, from an index of the archive's assets/ entries. Everything else is Robolectric's file.
 //
 // transliterated from
 // https://android.googlesource.com/platform/frameworks/base/+/android-9.0.0_r12/libs/androidfw/include/androidfw/ApkAssets.h
@@ -419,6 +420,55 @@ public class CppApkAssets {
     void callback(String string, FileType fileType);
   }
 
+  /**
+   * The files and directories directly in each directory under {@code assets/}, read from the archive once (apksim;
+   * see {@link #ForEachFile}). Keys end in '/'; a directory's value is its files in the archive's order, and under
+   * the key with a second '/' after it, its directories in name order. (No class of its own for the pair: a class in
+   * this file that Robolectric's lacks would need a place in the class cache key's checks.)
+   */
+  private volatile java.util.Map<String, java.util.Collection<String>> assetDirs;
+
+  private java.util.Map<String, java.util.Collection<String>> assetDirs() {
+    java.util.Map<String, java.util.Collection<String>> index = assetDirs;
+    if (index != null) return index;
+    synchronized (this) {
+      if (assetDirs != null) return assetDirs;
+      index = new java.util.HashMap<>();
+      Enumeration<? extends ZipEntry> entries = zip_handle_.zipFile.entries();
+      while (entries.hasMoreElements()) {
+        String name = entries.nextElement().getName();
+        if (!name.startsWith("assets/")) continue;
+        // A directory's own entry ("assets/a/") names it in its parent, as a file under it does.
+        int end = name.length();
+        boolean file = name.charAt(end - 1) != '/';
+        if (!file) end--;
+        while (end > "assets".length()) {
+          int slash = name.lastIndexOf('/', end - 1);
+          String dir = name.substring(0, slash + 1);
+          String leaf = name.substring(slash + 1, end);
+          if (file) {
+            index.computeIfAbsent(dir, k -> new java.util.ArrayList<>()).add(leaf);
+            file = false;
+          } else if (!index.computeIfAbsent(dir + '/', k -> new java.util.TreeSet<>()).add(leaf)) {
+            break;  // known, and so are the directories above it
+          }
+          end = slash;
+        }
+      }
+      assetDirs = index;
+      return index;
+    }
+  }
+
+  /**
+   * Calls {@code f} for each file directly in {@code root_path} and once for each directory directly in it, as
+   * ApkAssets::ForEachFile does on a device (AssetManager.list). apksim: Robolectric's port walked every entry of the
+   * archive at each call, reported a file in a subdirectory as a file named "sub/file", and named a subdirectory only
+   * when the archive had an entry for the directory itself, which APKs do not. An app that indexes its assets at
+   * start (a keyboard's layouts, 40 directories) held AssetManager's lock for most of 0.5 s on a background thread
+   * while its main thread waited for it at each resource it read. The answers for assets/ now come from an index
+   * built at the first call; any other root is walked as before, with the device's rule.
+   */
   boolean ForEachFile(String root_path, ForEachFileCallback f) {
     if (zip_handle_ == null || zipFileRO == null) {
       // In this case, the ApkAssets was loaded from a pure ARSC, and does not have assets.
@@ -431,6 +481,13 @@ public class CppApkAssets {
       root_path_full += '/';
     }
 
+    if (root_path_full.startsWith("assets/")) {
+      java.util.Map<String, java.util.Collection<String>> index = assetDirs();
+      for (String file : index.getOrDefault(root_path_full, java.util.List.of())) f.callback(file, kFileTypeRegular);
+      for (String sub : index.getOrDefault(root_path_full + '/', java.util.List.of())) f.callback(sub, kFileTypeDirectory);
+      return true;
+    }
+
     String prefix = root_path_full;
     Enumeration<? extends ZipEntry> entries = zip_handle_.zipFile.entries();
     // if (StartIteration(zip_handle_.get(), &cookie, &prefix, null) != 0) {
@@ -440,36 +497,30 @@ public class CppApkAssets {
       return false;
     }
 
-    // String name;
-    // ZipEntry entry;
-
     // We need to hold back directories because many paths will contain them and we want to only
     // surface one.
     final Set<String> dirs = new HashSet<>();
 
-    // int32_t result;
     // while ((result = Next(cookie, &entry, &name)) == 0) {
     while (entries.hasMoreElements()) {
-      ZipEntry zipEntry = entries.nextElement();
-      if (!zipEntry.getName().startsWith(prefix)) {
+      // StringPiece full_file_path(reinterpret_cast<const char*>(name.name), name.name_length);
+      String full_file_path = entries.nextElement().getName();
+      if (!full_file_path.startsWith(prefix)) {
         continue;
       }
-
-      // StringPiece full_file_path(reinterpret_cast<const char*>(name.name), name.name_length);
-      String full_file_path = zipEntry.getName();
 
       // StringPiece leaf_file_path = full_file_path.substr(root_path_full.size());
       String leaf_file_path = full_file_path.substring(root_path_full.length());
 
       if (!leaf_file_path.isEmpty()) {
         // auto iter = stdfind(leaf_file_path.begin(), leaf_file_path.end(), '/');
-
+        int slash = leaf_file_path.indexOf('/');
         // if (iter != leaf_file_path.end()) {
         //   stdstring dir =
         //       leaf_file_path.substr(0, stddistance(leaf_file_path.begin(), iter)).to_string();
         //   dirs.insert(stdmove(dir));
-        if (zipEntry.isDirectory()) {
-          dirs.add(leaf_file_path.substring(0, leaf_file_path.indexOf("/")));
+        if (slash >= 0) {
+          dirs.add(leaf_file_path.substring(0, slash));
         } else {
           f.callback(leaf_file_path, kFileTypeRegular);
         }

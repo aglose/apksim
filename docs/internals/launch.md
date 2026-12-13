@@ -172,6 +172,89 @@ up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7
   app's own threads (its executors, coroutine dispatchers, OkHttp) stay at 31 where Android would have them in the
   foreground group; nothing on Linux.
 
+## Apps the cache was not trained on
+The AOT cache is trained on the test app; `scripts/corpus.json`'s apps are what "another app" was measured on
+(2026-12-12, plan task A2). Seven of the ten reach a first frame (not localsend, jitsi or wireguard).
+Warm launches, headless, interleaved against the commit before, 7 rounds, medians in ms (min-max), on a 12-core Mac at
+load 4-5:
+
+| app | before | after |
+|---|---|---|
+| wikipedia (Views + Compose, R8) | 1023 (858-1469) | 480 (468-508) |
+| florisboard (Compose) | 771 (766-786) | 239 (237-246) |
+| gramophone (Material Views) | 605 (593-635) | 521 (507-543) |
+| homeassistant (Compose, Hilt) | 460 (452-563) | 452 (444-519) |
+| markor (Views) | 364 (351-393) | 352 (342-360) |
+| fossify-gallery | 262 (258-293) | 253 (246-263) |
+| mpv | 158 (155-165) | 150 (149-156) |
+| the test app | 244 (239-247) | 242 (241-251) |
+
+Cold (5 rounds): wikipedia 2340 to 1444, florisboard 2648 to 1055, gramophone 1482 to 1412, the test app 1071 to 1050.
+
+**What the second was made of** (`-Dapksim.timing=verbose`, the sampler below, `jcmd PerfCounter.print` on a
+standby started without the sandbox):
+- *Translation:* nothing on a launch with the class cache (`translate stats: main=0`). Without it
+  (`-Dapksim.classCache=false`, so no load hints either) wikipedia is 1003 ms, florisboard 694, gramophone 868: the
+  first launch of an app, once.
+- *Class loading:* 2,000-2,600 app classes defined per launch, ~160 ms of CPU, most of it on the load-ahead threads;
+  the main thread spends 4-7% of its samples in `loadClass`. Verification is off (`-XX:-BytecodeVerificationRemote`),
+  linking is ~50 ms and static initializers ~70 ms over all threads.
+- *Resources:* Robolectric's Java resource tables (`AttributeResolution10.ApplyStyle`, `Theme.SetTo`, `FindEntry`):
+  5% of the main thread's samples in a Compose app, 18% in a Material Views app.
+- *Before the Application:* 40-60 ms (the test app 39): Robolectric's manifest parse through the JDK's DOM parser
+  (~25 ms, half of it the parser factory reading the JDK's XML catalog), the framework's `PackageParser` (~20 ms).
+- *The rest is the app's own startup code*, and in two apps one thing each that a device does not have:
+  - wikipedia: 43% of the launch in one static initializer of the framework, tagsoup's `HTMLScanner`, under
+    `Html.fromHtml` (next section).
+  - florisboard: 70% of the main thread's samples waiting for `AssetManager`'s lock, held by the app's own thread
+    listing its asset folders (`CppApkAssets.ForEachFile`, robolectric-overrides.md).
+
+**What was built.** Of the plan's three candidates, none: translating ahead from the baseline profile and a per-APK
+archive of loaded classes both aim at translation and class loading, which a warm launch with a class cache has
+already taken off the main thread (above), and an archive cannot be given to a JVM that is already running as a
+standby. The time was in four places, each fixed where it was:
+1. `HTMLScanner`'s static fields moved to a holder class by `FrameworkFlattener` (next section).
+2. `AssetManager.list` from an index, with the device's answers (robolectric-overrides.md, `check-asset-list.sh`).
+3. `Theme.SetTo` allocating only what it copies (robolectric-overrides.md): gramophone 605 to 521 ms.
+4. Three per-process one-offs run in the standby's warm-up (`StandbyWarmup.oneOffs`: the DOM parser's factory,
+   `Html.fromHtml`, the asset index of the framework jar): ~25 ms off wikipedia, ~9 ms off the test app, for ~2 MB of
+   an idle standby (151 to 153 MB) and ~0.1 s of its boot.
+
+Measured and not kept: inflating 19 framework layouts under 5 themes in each warm-up round, so the resource table
+code is compiled before a launch: gramophone 531 to 499 ms and markor 369 to 356 (alternating blocks of 3), but an
+idle standby grows from 151 to 161 MB and boots in 2.49 s instead of 2.12.
+
+Not done: Robolectric instantiates every manifest-declared BroadcastReceiver as the process starts
+(`AndroidTestEnvironment.registerBroadcastReceivers`), which a device does only when a broadcast arrives:
+homeassistant's sensor receiver's constructor is ~50 ms of its launch (a behaviour change that test runs may lean on:
+trace first). The manifest parse and `PackageParser` on another thread at the hand-off. Copy-on-write theme types
+(`SetTo` still copies every set entry). The translator hoisting a static initializer's reads of its own fields
+(next section): no corpus app showed it in app code.
+
+### Static initializers that loop over their own fields
+Until a class is fully initialized, HotSpot resolves each `getstatic`/`putstatic` of one of its fields again: the
+interpreter does not rewrite the instruction and C1's code calls its patching stub each time, ~0.4 µs where a load is
+under 1 ns. ART has no such cost. A copy of tagsoup's loops (36 states x 133 characters x up to 180 table rows, each
+reading `statetable` through the static) on JDK 24: 61 ms with C2 (it compiles the loop on the stack), 323 ms
+interpreted and 327 ms under C1 (cold launches stop at C1), against 2-7 ms for the same loops over locals.
+`FrameworkFlattener` moves the static fields of the classes in its `STATICS_APART` list into `X$ApksimStatics`, a class
+with no initializer (so initialized at first use), and redirects every access in the jar; fields with a constant
+value stay. The list is `HTMLScanner` alone: a scan of the framework jar finds 46 static initializers that touch
+their own statics in a loop, and it is the only one with nested loops (the others run a few hundred iterations).
+A listed class with no static fields, or a volatile one, fails the build. The same applies to an app's classes
+(a lookup table filled in a `static {}` block pays ~0.4 µs per element access); the translator does nothing about it.
+
+### Profiling a launch
+`--jvm -Dapksim.profile=true` samples the main thread from the launch on (`Sampler`; a warm launch too) and prints
+the frames with the most samples. `--jvm -Dapksim.profile.out=FILE` (under the state folder for a sandboxed launch)
+also writes every distinct stack with its count, and `scripts/prof-tree.py FILE [--min PCT] [--from FRAME] [--self N]`
+prints them as a tree. `-Dapksim.profile.threads=all` records every thread under its name, which shows who holds
+what the main thread waits for (a stack waiting for a monitor ends in `[blocked]`); `-Dapksim.profile.intervalMs`
+(default 5). The sampler stops every thread at a safepoint for each sample: a launch sampled every 1 ms takes ~20%
+longer, and a loop without a safepoint is charged to where it was entered. For JVM-side numbers (classes loaded,
+link and initializer time, collections), start a standby without the sandbox and read `jcmd PID PerfCounter.print`
+before the hand-off and after the first frame (`jcmd` cannot attach inside the sandbox).
+
 ## Code notes
 - `Main`: entry point. Opens the window first, then installs app classes and runs Robolectric's JUnit runner on `Host`.
   A cold launch initializes Robolectric's `AndroidTestEnvironment` + `SimKeyStore`, `SimRunner`/`Host` runner,

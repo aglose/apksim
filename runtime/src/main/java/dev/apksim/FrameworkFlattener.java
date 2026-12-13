@@ -59,6 +59,19 @@ import org.robolectric.internal.ShadowProvider;
  * working), all shadowed methods and all native methods stay untouched, and the original
  * {@code android-all-instrumented-*.jar} is never modified (keeping {@code APKSIM_FLAT_FRAMEWORK=0} as an instant A/B
  * switch and preserving {@code resources.arsc} in {@code robolectric.dependency.dir}).
+ *
+ * <p>It also moves the static fields of the classes in {@link #STATICS_APART} into a class of their own
+ * ({@code X$ApksimStatics}), because of how HotSpot runs a static initializer: until a class is fully initialized, each
+ * {@code getstatic}/{@code putstatic} of one of its fields goes through the VM's resolution path again (the interpreter
+ * does not rewrite the instruction, and C1's code calls its patching stub every time), ~0.4 us each instead of a
+ * load. An initializer that loops over its own class's tables pays that per iteration: tagsoup's {@code HTMLScanner}
+ * builds its state index with ~0.8 million of them, 320 ms interpreted or under C1 and 60 ms under C2 where the same
+ * loops over locals take 2-7 ms, and {@code Html.fromHtml} runs it on the main thread. The fields' new holder has no
+ * initializer, so it is initialized at its first use and the loops run at full speed. Of the framework's 46 static
+ * initializers that touch their own statics in a loop, it is the only one with nested loops (the others run a few
+ * hundred iterations, under a millisecond). A class listed there must not have its static fields read by name
+ * (reflection, a shadow's accessor): every {@code getstatic}/{@code putstatic} in the jar that names one is redirected,
+ * nothing else.
  */
 public final class FrameworkFlattener {
   private static final int ASM = Opcodes.ASM9;
@@ -66,7 +79,10 @@ public final class FrameworkFlattener {
   private static final String RI = "org/robolectric/internal/bytecode/RobolectricInternals";
   private static final String IMPLEMENTS_DESC = "Lorg/robolectric/annotation/Implements;";
   private static final String IMPLEMENTATION_DESC = "Lorg/robolectric/annotation/Implementation;";
-  private static final String VERSION = "b2-v4";
+  private static final String VERSION = "b2-v5";
+  /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
+  private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
+  private static final String STATICS_SUFFIX = "$ApksimStatics";
   /** Sentinel set meaning every method of a shadowed target class must stay untouched. */
   private static final Set<String> OPAQUE = Set.of("<OPAQUE>");
 
@@ -374,6 +390,8 @@ public final class FrameworkFlattener {
       // Pass 1: read superclass links and __staticInitializer__ presence in parallel.
       ConcurrentHashMap<String, String> superOf = new ConcurrentHashMap<>(classEntries.size() * 2);
       Set<String> hasStaticInit = ConcurrentHashMap.newKeySet();
+      // "owner.name" of each static field that moves to its class's X$ApksimStatics, with its descriptor.
+      ConcurrentHashMap<String, String> movedStatics = new ConcurrentHashMap<>();
       int chunk = Math.max(1, (classEntries.size() + threads - 1) / threads);
       List<Future<?>> pass1 = new ArrayList<>();
       for (int i = 0; i < classEntries.size(); i += chunk) {
@@ -391,6 +409,15 @@ public final class FrameworkFlattener {
               if (sup != null) superOf.put(cls, sup);
               cr.accept(new ClassVisitor(ASM) {
                 @Override
+                public org.objectweb.asm.FieldVisitor visitField(int access, String fName, String desc, String sig, Object value) {
+                  // A field with a ConstantValue is set by the VM before any code runs: it stays.
+                  if (STATICS_APART.contains(cls) && (access & Opcodes.ACC_STATIC) != 0 && value == null) {
+                    movedStatics.put(cls + "." + fName, desc);
+                  }
+                  return null;
+                }
+
+                @Override
                 public MethodVisitor visitMethod(int access, String mName, String desc, String sig, String[] ex) {
                   if ("__staticInitializer__".equals(mName) && "()V".equals(desc) && (access & Opcodes.ACC_STATIC) != 0) {
                     hasStaticInit.add(cls);
@@ -405,6 +432,12 @@ public final class FrameworkFlattener {
         }));
       }
       for (Future<?> f : pass1) f.get();
+      for (String cls : STATICS_APART) {
+        // A listed class that is gone, or has no static fields left, is a list to look at again, not a silent no-op.
+        if (movedStatics.keySet().stream().noneMatch(k -> k.startsWith(cls + "."))) {
+          throw new IllegalStateException("FrameworkFlattener: " + cls + " has no static fields to move (STATICS_APART)");
+        }
+      }
 
       // Precompute which classes have NO shadow anywhere in their superclass chain.
       Set<String> noShadowInHierarchy = new HashSet<>(classEntries.size());
@@ -426,8 +459,12 @@ public final class FrameworkFlattener {
               try (InputStream in = zf.getInputStream(zf.getEntry(name))) {
                 bytes = in.readAllBytes();
               }
-              byte[] rewritten = rewriteClass(bytes, shadows, hasStaticInit, noShadowInHierarchy, stats);
+              byte[] rewritten = rewriteClass(bytes, shadows, hasStaticInit, noShadowInHierarchy, movedStatics, stats);
               out.add(new RewrittenEntry(name, rewritten));
+              String cls = name.substring(0, name.length() - ".class".length());
+              if (STATICS_APART.contains(cls)) {
+                out.add(new RewrittenEntry(cls + STATICS_SUFFIX + ".class", staticsHolder(cls, movedStatics)));
+              }
             }
           } catch (IOException ex) {
             throw new java.io.UncheckedIOException(ex);
@@ -492,8 +529,22 @@ public final class FrameworkFlattener {
     return guard >= 128;
   }
 
+  /** The class that holds {@code cls}'s moved static fields: public, no initializer, every field public and not final. */
+  private static byte[] staticsHolder(String cls, Map<String, String> movedStatics) {
+    ClassWriter cw = new ClassWriter(0);
+    cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SUPER | Opcodes.ACC_SYNTHETIC,
+        cls + STATICS_SUFFIX, null, "java/lang/Object", null);
+    for (Map.Entry<String, String> e : new TreeMap<>(movedStatics).entrySet()) {
+      if (!e.getKey().startsWith(cls + ".")) continue;
+      // Volatile is not carried over: none of the listed classes' fields has it (checked where they are dropped).
+      cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, e.getKey().substring(cls.length() + 1), e.getValue(), null, null).visitEnd();
+    }
+    cw.visitEnd();
+    return cw.toByteArray();
+  }
+
   private static byte[] rewriteClass(byte[] bytes, ShadowIndex shadows, Set<String> hasStaticInit,
-      Set<String> noShadowInHierarchy, Stats stats) {
+      Set<String> noShadowInHierarchy, Map<String, String> movedStatics, Stats stats) {
     ClassReader cr = new ClassReader(bytes);
     String cls = cr.getClassName();
     stats.classes.incrementAndGet();
@@ -508,12 +559,34 @@ public final class FrameworkFlattener {
     ClassWriter cw = new ClassWriter(0);
     cr.accept(new ClassVisitor(ASM, cw) {
       @Override
+      public org.objectweb.asm.FieldVisitor visitField(int access, String fName, String desc, String sig, Object value) {
+        if (movedStatics.containsKey(cls + "." + fName) && (access & Opcodes.ACC_STATIC) != 0) {
+          if ((access & Opcodes.ACC_VOLATILE) != 0) {
+            throw new IllegalStateException("FrameworkFlattener: " + cls + "." + fName + " is volatile (STATICS_APART)");
+          }
+          modified[0] = true;
+          return null;  // it is X$ApksimStatics' now
+        }
+        return super.visitField(access, fName, desc, sig, value);
+      }
+
+      @Override
       public MethodVisitor visitMethod(int access, String mName, String desc, String sig, String[] exceptions) {
         MethodVisitor mv = super.visitMethod(access, mName, desc, sig, exceptions);
         if (canFlatClinit && "<clinit>".equals(mName) && "()V".equals(desc)) {
           return new ClinitFlattener(cls, mv, modified, stats);
         }
         return new MethodVisitor(ASM, mv) {
+          @Override
+          public void visitFieldInsn(int opcode, String owner, String fName, String fDesc) {
+            if ((opcode == Opcodes.GETSTATIC || opcode == Opcodes.PUTSTATIC) && STATICS_APART.contains(owner)
+                && movedStatics.containsKey(owner + "." + fName)) {
+              owner += STATICS_SUFFIX;
+              modified[0] = true;
+            }
+            super.visitFieldInsn(opcode, owner, fName, fDesc);
+          }
+
           @Override
           public void visitInvokeDynamicInsn(String name, String descriptor, Handle bsm, Object... bsmArgs) {
             if (IDS.equals(bsm.getOwner())) {

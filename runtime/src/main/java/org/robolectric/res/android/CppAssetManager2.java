@@ -1,6 +1,7 @@
-// apksim's copy of Robolectric 4.17's CppAssetManager2, ahead of it on the class path. One change: GetResource and
+// apksim's copy of Robolectric 4.17's CppAssetManager2, ahead of it on the class path. Two changes. GetResource and
 // GetBag(int, List) tell dev.apksim.ResourceHits which resource ids were resolved (-Dapksim.deps=true; one static read
-// otherwise), for the `deps resources` control command (docs/crawl-deps-spike.md). Everything else is Robolectric's file.
+// otherwise), for the `deps resources` control command (docs/crawl-deps-spike.md). And Theme.SetTo and
+// Theme.ApplyStyle allocate only what they copy (marked "apksim:" there). Everything else is Robolectric's file.
 package org.robolectric.res.android;
 
 import static org.robolectric.res.android.ApkAssetsCookie.K_INVALID_COOKIE;
@@ -1459,9 +1460,9 @@ public class CppAssetManager2 {
       // const auto bag_iter_end = reverse_bag_iterator(begin(bag));
       //     for (auto bag_iter = reverse_bag_iterator(end(bag)); bag_iter != bag_iter_end;
       // ++bag_iter) {
-      List<Entry> bagEntries = new ArrayList<>(Arrays.asList(bag.entries));
-      Collections.reverse(bagEntries);
-      for (ResolvedBag.Entry bag_iter : bagEntries) {
+      // apksim: the array read backwards, not a reversed copy of it in a list at each call.
+      for (int bag_idx = bag.entries.length - 1; bag_idx >= 0; bag_idx--) {
+        ResolvedBag.Entry bag_iter = bag.entries[bag_idx];
         //   final int attr_resid = bag_iter.key;
         final int attr_resid = bag_iter == null ? 0 : bag_iter.key;
 
@@ -1649,11 +1650,16 @@ public class CppAssetManager2 {
 
       // for (int p = 0; p < packages_.size(); p++) {
       //   final Package package_ = o.packages_[p].get();
+      // apksim: a copy allocates only what the other theme holds. Robolectric's made a ThemePackage (a 256-slot array)
+      // for each of the 256 package ids the other theme lacks, all but two or three, and an entry object for every
+      // unset attribute slot of a type: ~270 KB and thousands of objects per copy, and every themed context an app
+      // makes (each ContextThemeWrapper, so each dialog, toolbar and inflated view with android:theme) copies its
+      // parent's theme. Readers take a null package, type or entry as unset (GetAttribute, ApplyStyle).
       for (int p = 0; p < packages_.length; p++) {
         ThemePackage package_ = o.packages_[p];
         if (package_ == null || (copy_only_system && p != 0x01)) {
           // The other theme doesn't have this package, clear ours.
-          packages_[p] = new ThemePackage();
+          packages_[p] = null;
           continue;
         }
 
@@ -1669,6 +1675,7 @@ public class CppAssetManager2 {
           if (type == null) {
             // The other theme doesn't have this type, clear ours.
             // packages_[p].types[t].reset();
+            packages_[p].types[t] = null;
             continue;
           }
 
@@ -1682,14 +1689,11 @@ public class CppAssetManager2 {
           ThemeEntry[] newEntries = copied_data.entries = new ThemeEntry[type.entry_count];
           for (int i = 0; i < type.entry_count; i++) {
             ThemeEntry entry = type.entries[i];
+            if (entry == null) continue;
             ThemeEntry newEntry = new ThemeEntry();
-            if (entry != null) {
-              newEntry.cookie = entry.cookie;
-              newEntry.type_spec_flags = entry.type_spec_flags;
-              newEntry.value = entry.value.copy();
-            } else {
-              newEntry.value = Res_value.NULL_VALUE;
-            }
+            newEntry.cookie = entry.cookie;
+            newEntry.type_spec_flags = entry.type_spec_flags;
+            newEntry.value = entry.value.copy();
             newEntries[i] = newEntry;
           }
 

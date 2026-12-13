@@ -20,6 +20,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   its own background work is still slowed; Linux has no equivalent without CAP_SYS_NICE; and an instance that ends
   waits in `VM_Exit` for threads in native code (~0.7 s under load in a sample, after the first frame, so only
   `--exit-after-first-frame` loops see it).
+- **Launches of apps the cache was not trained on (2026-12-12, launch.md "Apps the cache was not trained on"):** the
+  seven corpus apps that launch reach a first frame warm in 150-521 ms. Left: manifest receivers instantiated at
+  process start (homeassistant, ~50 ms), the manifest parses on the main thread (~45 ms of every launch),
+  Robolectric's Java resource tables interpreted at a launch (a sixth of a Views app's), static initializers of app
+  classes that loop over their own fields, and the three corpus apps that do not launch at all.
 - **First launches of an app (2026-12-03):** a launch with no load hints still trails one with exact hints: the large
   R8 app with no class cache, ~515-540 ms speculating with its baseline profile, ~355 ms with exact hints, ~250 ms
   cached. The speculation finds the classes in another order than the app asks for them. Measured and not kept:

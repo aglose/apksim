@@ -170,6 +170,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
 
+- What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
+  and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600
+  classes mostly on the load-ahead threads (4-7% of the main thread's samples are class loading); without the cache
+  the same launches take 1.4x to 2.9x as long (wikipedia 480 against 1003 ms, florisboard 239 against 694, gramophone
+  521 against 868). So translating ahead from a baseline profile, or a per-APK archive of loaded classes, would gain
+  only on the first launch of a build. Known and not handled by the translator: a static initializer that loops over
+  its own class's static fields runs each access through HotSpot's resolution path (launch.md "Static initializers
+  that loop over their own fields"); caching such reads in locals is sound only between calls.
+
 ## The runtime's libraries
 An app's classes are on the same class path as the runtime's (`AppClasses` appends an `apksim:` URL to the system
 loader's), after every jar: a class both have is the runtime's. On a device an app sees only the framework, so a

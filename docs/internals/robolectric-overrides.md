@@ -80,6 +80,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless
   `-Dapksim.deps=true` in a running instance (read at start and again by `Probes.reload` as a standby takes the launch, so `--record-deps --standby` is warm; test runs never). Re-copy the file and put the two
   lines back at every Robolectric upgrade.
+  The copy's `Theme.SetTo` and `Theme.ApplyStyle` also allocate only what they copy (marked `apksim:` in the file;
+  re-apply with the hooks). Robolectric's `SetTo` made a `ThemePackage` (a 256-slot array) for each of the 256 package
+  ids the source theme lacks and an entry object for every unset attribute slot, ~270 KB a copy, and every
+  `ContextThemeWrapper` an app makes copies its parent's theme: 15 of 326 main-thread samples of a Material Views
+  app's launch, which went from 605 to 521 ms (launch.md "Apps the cache was not trained on"). A null package,
+  type or entry reads as unset, as before; a type the source lacks is now cleared in the copy, as in AOSP's code
+  (the port skipped it).
 - The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
   Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
   `com.google.common` imports must be changed the same way, or it compiles against nothing.
@@ -102,3 +109,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `scripts/check-mapped-resources.sh [APK...]` (CI, `MappedResourcesCheck`) decodes every string of the framework's
   table and the APKs' both ways and compares them, with a deflated copy of the first APK's table.
   docs/perf-plan.md, "Resources mapped", has the measurements.
+- `CppApkAssets.ForEachFile` (the same copy; `AssetManager.list`): answers from an index of the archive's `assets/`
+  entries, built at the first call, with the device's rule (ApkAssets::ForEachFile, quoted in the file): the files
+  directly in the directory, and each directory directly in it once. Robolectric's port walked every entry of every
+  archive at each call (the framework jar has ~77,000: 2.8 ms a call once compiled), named a file in a subdirectory
+  as `sub/file`, and named a subdirectory only if the archive had an entry for the directory itself, which APKs do
+  not; an app that walks its assets by `list` therefore saw no directories at all. `AssetManager.list` holds the
+  manager's lock, so a keyboard app indexing 40 asset directories on a background thread kept its main thread
+  waiting at every resource read: its warm launch went from ~770 to ~240 ms. Another root than `assets/` is walked
+  as before. `scripts/check-asset-list.sh` (CI quick checks, `AssetListCheck`, a plain JVM) checks the names for an
+  archive with and without directory entries and that 200 listings beside the framework jar take under 0.4 s (1-2 ms;
+  Robolectric's file fails every part of it). Not done: the same listing compared on an emulator (a test app screen).
+- `FrameworkFlattener`'s `STATICS_APART`: tagsoup's `HTMLScanner` (android-all's, behind `Html.fromHtml`) has its
+  static fields in `HTMLScanner$ApksimStatics` in `android-all-flat.jar`, and every `getstatic`/`putstatic` of them
+  is redirected (launch.md "Static initializers that loop over their own fields" for why). Nothing may read those
+  fields by name; `APKSIM_FLAT_FRAMEWORK=0` runs the class as Robolectric ships it.
