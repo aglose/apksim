@@ -702,7 +702,7 @@ jobs:
       # Its own anchor: the startup anchor predates the heap trims and is twice as large, so a 5% budget against it
       # would hold nothing. Both sides trained on that anchor's test app, in state folders of their own.
       - name: Fetch the memory anchor release
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.HEAD_DIR != '' }}
         run: |
           MEM_ANCHOR="$(python3 -c 'import json; print(json.load(open("scripts/footprint-gate.json"))["anchor"])')"
           V="${MEM_ANCHOR#v}"
@@ -719,7 +719,7 @@ jobs:
           { echo "MEM_ANCHOR=$MEM_ANCHOR"; echo "MEM_ANCHOR_DIR=$D/apksim-$V-macos-arm64"
             echo "MEM_APK=$D/apksim-testapp-$V.apk"; } >> "$GITHUB_ENV"
       - name: Footprint gate
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.MEM_APK != '' }}
         run: |
           python3 scripts/startup-gate.py --config scripts/footprint-gate.json --base "$MEM_ANCHOR_DIR" \
             --base-home "$RUNNER_TEMP/state-mem-anchor" --head "$HEAD_DIR" --head-home "$RUNNER_TEMP/state-mem-head" \

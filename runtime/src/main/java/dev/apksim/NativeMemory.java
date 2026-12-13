@@ -22,7 +22,7 @@ import org.robolectric.shadows.ShadowVMRuntime;
  * pixels' objects had reached the old generation). Full collections stop the app
  * (~100 ms), so at most one every 2 s. A collection that gives nothing back doubles the threshold, up to 8 times
  * (a large live set is not garbage); one that gives back resets it. Running instances only (SimRunner): test runs
- * keep Robolectric's behaviour; from 2 s after the first frame ({@link #start}). {@code -Dapksim.nativeGcMB=0} turns it
+ * keep Robolectric's behaviour, and macOS only; from 2 s after the first frame ({@link #start}). {@code -Dapksim.nativeGcMB=0} turns it
  * off.
  */
 final class NativeMemory {
@@ -44,8 +44,9 @@ final class NativeMemory {
   private static long fullFloor = -1;
   private static int young, full;
 
+  /** macOS only: on Linux the footprint is the resident set, which need not fall when malloc frees (not measured). */
   static boolean on() {
-    return THRESHOLD > 0;
+    return THRESHOLD > 0 && HostOs.MAC;
   }
 
   /**
@@ -83,11 +84,11 @@ final class NativeMemory {
   private static void collect(long before) {
     try {
       long t0 = System.nanoTime();
-      HeapTrim.youngCollection();
+      boolean wentFull = !HeapTrim.youngCollection();
+      if (wentFull) lastFull = System.nanoTime();
       long after = settled();
-      boolean wentFull = false;
       boolean old = before - after < threshold / 4 || (fullFloor >= 0 && after - fullFloor > 2 * THRESHOLD);
-      if (old && System.nanoTime() - lastFull > FULL_EVERY_NANOS) {
+      if (old && !wentFull && System.nanoTime() - lastFull > FULL_EVERY_NANOS) {
         // The garbage is old: the pictures' Bitmaps were promoted before their rows went (all of it, or what each
         // young collection leaves, adding up).
         System.gc();
@@ -96,7 +97,12 @@ final class NativeMemory {
         after = settled();
         fullFloor = after;
       }
-      if (wentFull) full++; else young++;
+      if (wentFull) {
+        full++;
+        fullFloor = after;
+      } else {
+        young++;
+      }
       // Nothing given back: the growth is live (the app's own cache). Ask less often until a collection frees again.
       threshold = before - after < threshold / 4 ? Math.min(threshold * 2, THRESHOLD * 8) : THRESHOLD;
       floor = after;
@@ -135,11 +141,6 @@ final class NativeMemory {
 
     @Implementation
     protected void registerNativeAllocation(long bytes) {
-      if (bytes >= 300_000) allocated();
-    }
-
-    @Implementation
-    protected void registerNativeAllocation(int bytes) {
       if (bytes >= 300_000) allocated();
     }
   }

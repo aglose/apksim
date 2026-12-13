@@ -75,8 +75,9 @@ default buffer size is not read). Not done: pixmap surfaces, `eglCopyBuffers`, `
 renders through it.
 
 ## Rules
-- **Native memory counts towards collection** (`NativeMemory`, running instances only, from 2 s after the first
-  frame). HotSpot never counts a Bitmap's pixels or HWUI's buffers, which a Cleaner frees only once the Java object
+- **Native memory counts towards collection** (`NativeMemory`, running instances on macOS only, from 2 s after the
+  first frame; on Linux the footprint is the resident set, which need not fall when malloc frees, and it is not
+  measured there). HotSpot never counts a Bitmap's pixels or HWUI's buffers, which a Cleaner frees only once the Java object
   is collected: flinging the test app's `apksim://bitmaps?list=1` (a new 720x400 bitmap per bound row) reached 8.5 GB
   and stayed at 6.2 GB idle, since a scroll allocates too little Java heap to fill the 64 MB young generation. Its
   shadow of `VMRuntime` gets what `NativeAllocationRegistry` reports (every allocation of 300 KB or more, every 384th
@@ -87,7 +88,8 @@ renders through it.
   8 times). 25 flings, two interleaved pairs (2026-12-12, cold, headless): peak 521-559 MB against 2.6-5.0 GB, idle
   after 476-512 MB against 4.8-7.3 GB, 113 fps average and p95 13.2-13.3 ms against 97-102 fps and 18-21.5 ms (the
   footprint without it is what slows frames: page faults and memory pressure). The full collections show as single
-  frames of up to ~70 ms. `-Dapksim.nativeGc.log=true` prints each collection.
+  frames of up to ~70 ms; an app that legitimately grows by 64 MB and more after its first frame (data, a picture
+  cache) pays up to four of them (+64, +128, +256, +512 MB) until the threshold has doubled past its growth. `-Dapksim.nativeGc.log=true` prints each collection.
 - Some apps step their shader clocks at 30 Hz on purpose (the owner's does): idle shader screens at 30-60 fps can be
   by design. Measure 120 fps on interactions or the test app's Shader tab.
 - A RenderNode whose last parent goes away (removed from every renderer's tree, or its renderer destroyed) loses its

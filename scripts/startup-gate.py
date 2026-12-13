@@ -256,7 +256,7 @@ def judge(metrics, samples, alpha):
         p_faster = mann_whitney_greater(head, base)
         gate = m.get("gate", True)
         if mh > limit and p < alpha:
-            verdict = "over budget" if gate else "slower (not gated)"
+            verdict = "over budget" if gate else ("larger" if m["mode"] == "memory" else "slower") + " (not gated)"
         elif mh > limit:
             verdict = "inconclusive"
         elif mh < mb * (1 - frac) and p_faster < alpha:

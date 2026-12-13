@@ -50,7 +50,8 @@ then three rounds of a framework-only activity (views, text, a RenderNode drawn 
 through `HwRenderer`, touches), so call sites Robolectric links through invokedynamic and framework classes are
 done, plus the codec list, networks, XML parser and runtime hash; Robolectric then resets as between tests. No app
 code runs before the launch. It then waits for the JIT queue to drain, collects, and gives the heap's unused pages back (`HeapTrim`): ~2.5 s
-from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14).
+from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14; ~146-153 MB on macOS by 2026-12-12,
+below).
 - One standby per apksim folder and sandbox flags (`--no-network`, `--no-sandbox`, and `b` for `apksim beam`'s
   instances, which the agent starts itself: docs/beam.md "The beam sandbox"), not per working directory.
   Instances start the next one 1 s after their first frame (`--spawn-standby`, inside their own sandbox) or on exit.
