@@ -79,6 +79,7 @@ public final class Gaps {
   /** A new launch's counts (the standby's warm-up and the previous test run's calls are not the app's). */
   public static void reset() {
     for (AtomicLong n : COUNTS.values()) n.set(0);
+    ServiceReport.reset();
   }
 
   /** The gaps called so far, most called first. */
@@ -91,6 +92,11 @@ public final class Gaps {
     out.sort((a, b) -> !a.getValue().equals(b.getValue()) ? Long.compare(b.getValue(), a.getValue())
         : a.getKey().compareTo(b.getKey()));
     return out;
+  }
+
+  /** {@code gaps [services [on|off|all|reset]]}: the natives, or the service report; {@code a[0]} is "gaps". */
+  public static String command(String[] a) {
+    return a.length > 1 && a[1].equals("services") ? ServiceReport.command(a) : report();
   }
 
   /** {@code gaps}: one "Class.method(desc): xN" per unshadowed native called, joined as every answer is. */

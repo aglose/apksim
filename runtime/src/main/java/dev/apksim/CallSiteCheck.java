@@ -44,6 +44,43 @@ public final class CallSiteCheck {
     }
   }
 
+  /** A service manager: the shapes of answer the service report tells apart. */
+  public static final class FakeManager {
+    public String stand() {
+      return "original";
+    }
+
+    public String value() {
+      return "original";
+    }
+
+    public boolean fw() {
+      return false;
+    }
+
+    public java.util.List<String> lst() {
+      return new java.util.ArrayList<>();
+    }
+
+    public int nat() {
+      return 0;
+    }
+  }
+
+  public static String standA(FakeManager m) {
+    return null;
+  }
+
+  public static String valueA(FakeManager m) {
+    return "stand-in-value";
+  }
+
+  private static CallSite managerSite(String name, Class<?> ret, int isNative) throws Exception {
+    MethodHandles.Lookup in = MethodHandles.privateLookupIn(FakeManager.class, MethodHandles.lookup());
+    MethodHandle original = in.findVirtual(FakeManager.class, name, MethodType.methodType(ret));
+    return InvokeDynamicSupport.bootstrap(in, name, MethodType.methodType(ret, FakeManager.class), original, isNative);
+  }
+
   /** Another class, whose sites an invalidation of Target must leave alone. */
   public static final class Other {
     public String hello() {
@@ -102,6 +139,10 @@ public final class CallSiteCheck {
     public MethodHandle findShadowMethodHandle(Class<?> theClass, String name, MethodType type, boolean isStatic,
         boolean isNative) {
       if (name.equals("nat") || name.equals("snat")) return null;  // no shadow
+      if (theClass == FakeManager.class) {
+        return name.equals("stand") ? find("standA", MethodType.methodType(String.class, FakeManager.class))
+            : name.equals("value") ? find("valueA", MethodType.methodType(String.class, FakeManager.class)) : null;
+      }
       String seen = config;
       MethodHandle mh = theClass == Other.class ? find("other" + seen, MethodType.methodType(String.class, Other.class))
           : isStatic ? find("shout" + seen, MethodType.methodType(String.class))
@@ -260,6 +301,42 @@ public final class CallSiteCheck {
     expect("and a non-baseline one is wrapped", Gaps.count(Target.class, "other", traceType, true, traceHandle) != traceHandle, true);
     Gaps.reset();
     expect("reset forgets the counts", Gaps.report().startsWith("no unshadowed"), true);
+
+    // The service report (E3): a call on a framework service manager is counted by who answered it (a shadow, the
+    // framework's own code, an unshadowed native) and by whether the answer looks like a default (null/false/0/empty).
+    expect("the report is off until asked", ServiceReport.report(false).contains("off"), true);
+    ServiceReport.watch(FakeManager.class.getName());
+    CallSite early = managerSite("fw", boolean.class, 0);  // bound while the report is off
+    ServiceReport.setOn(true);
+    ServiceReport.reset();
+    CallSite stand = managerSite("stand", String.class, 0);
+    CallSite value = managerSite("value", String.class, 0);
+    CallSite fw = managerSite("fw", boolean.class, 0);
+    CallSite lst = managerSite("lst", java.util.List.class, 0);
+    CallSite mnat = managerSite("nat", int.class, 1);
+    FakeManager fm = new FakeManager();
+    Object seen = null;
+    for (int i = 0; i < 2; i++) seen = (String) stand.dynamicInvoker().invokeExact(fm);
+    String v = (String) value.dynamicInvoker().invokeExact(fm);
+    boolean f = (boolean) fw.dynamicInvoker().invokeExact(fm);
+    boolean fEarly = (boolean) early.dynamicInvoker().invokeExact(fm);
+    java.util.List<?> l = (java.util.List<?>) lst.dynamicInvoker().invokeExact(fm);
+    int n = (int) mnat.dynamicInvoker().invokeExact(fm);
+    expect("the answers pass through unchanged", seen == null && "stand-in-value".equals(v) && !f && !fEarly && l.isEmpty() && n == 0, true);
+    String fmName = FakeManager.class.getName();
+    String svc = ServiceReport.report(false);
+    System.out.println(svc);
+    expect("the header counts methods and default answers", svc.startsWith("services: 5 methods called, 4 with a default answer"), true);
+    expect("a shadow's null is a stand-in's default", svc.contains("stand()Ljava/lang/String;: x2, 2 default (stand-in)"), true);
+    expect("the framework's own code is named", svc.contains("fw()Z: x2, 2 default (framework)"), true);
+    expect("an empty collection is a default", svc.contains("lst()Ljava/util/List;: x1, 1 default (framework)"), true);
+    expect("an unshadowed native is one by construction", svc.contains("nat()I: x1, 1 default (native, no stand-in)"), true);
+    expect("an answer with a value is left out of the short list", svc.contains("value()"), false);
+    expect("and in the long one", ServiceReport.report(true).contains("value()Ljava/lang/String;: x1 (stand-in)"), true);
+    expect("grouped by the manager", svc.contains(fmName + "\n"), true);
+    ServiceReport.setOn(false);
+    ServiceReport.reset();
+    expect("off again", ServiceReport.report(true).contains("off"), true);
 
     System.out.println(failures == 0 ? "call sites: all checks pass" : "call sites: " + failures + " failed");
     System.exit(failures == 0 ? 0 : 1);

@@ -133,6 +133,7 @@ public class InvokeDynamicSupport {
     long gen = generation();
     MethodHandle mh = RobolectricInternals.findShadowMethodHandle(site.getTheClass(), site.getName(), site.type(),
         site.isStatic(), site.isNative());
+    String how = mh != null ? "stand-in" : site.isNative() ? "native, no stand-in" : "framework";
     if (mh == null) {
       mh = site.getOriginal();
       // A native with no shadow runs Robolectric's default body: counted (dev.apksim.Gaps), the one binding that is.
@@ -145,6 +146,8 @@ public class InvokeDynamicSupport {
         mh = MethodHandles.filterArguments(mh, 0, GET_SHADOW.asType(MethodType.methodType(shadowType, site.thisType())));
       }
     }
+    // The service report (dev.apksim.ServiceReport), when asked for: a manager's calls and default answers, counted.
+    mh = dev.apksim.ServiceReport.wrap(site.getTheClass(), site.getName(), site.type(), site.isStatic(), how, mh);
     try {
       return bind(site, CLEAN ? cleanStackTraces(mh) : mh, BIND_CALL_SITE, gen);
     } catch (Throwable t) {
@@ -198,6 +201,15 @@ public class InvokeDynamicSupport {
     // SwitchPoint invalidation did that for its guarded sites): before invalidation returns, every thread sees the
     // fallback.
     if (!reset.isEmpty()) java.lang.invoke.MutableCallSite.syncAll(reset.toArray(new java.lang.invoke.MutableCallSite[0]));
+  }
+
+  /** Resets the sites of every class whose name {@code match} accepts, as an invalidation of it would. */
+  public static void rebindWhere(java.util.function.Predicate<String> match) {
+    List<String> names = new ArrayList<>();
+    synchronized (SITES) {
+      for (String n : SITES.keySet()) if (match.test(n)) names.add(n);
+    }
+    invalidated(names);
   }
 
   /** Calls binder(site) to get the target, then invokes it with the call's arguments. */

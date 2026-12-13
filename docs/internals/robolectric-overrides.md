@@ -42,6 +42,24 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ci-smoke.sh` (app part) prints `gaps` and warns about anything beyond the baseline and that one (`GAPS_CHECK=strict`
   fails; checked on the Mac only). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
   `CallSiteCheck` covers counting, the baseline and both bindings.
+- The service report (`ServiceReport`, `gaps services [on|off|all|reset]`; control, `adb shell apksim gaps services`): the
+  list of what to build next for an app, as droidsim's `--trace-services` is. For every call site on a framework service
+  manager (an `android.*` class named `*Manager`, `*ManagerImpl` or `*ManagerGlobal`, and `Vibrator`; not `AssetManager`
+  or `ServiceManager`) it counts the calls under "Class.method(desc)" and who answered them: `stand-in` (a shadow
+  answered), `framework` (no shadow, the framework's own code ran and reached the service's binder) or `native, no
+  stand-in` (an unshadowed native: the default body, the same finding as `gaps`); and how many answers *look like a
+  default* (null, false, 0, an empty string, collection, map or array: a `hasSystemFeature` false may be right, a
+  `getActiveNotifications` empty array may not be). The short list shows the methods with a default answer, most first,
+  grouped by service (`SystemServiceRegistry`'s name, read when the report is asked for); `all` every method called. It is
+  off by default and costs nothing then: `on` (or `-Dapksim.serviceReport=true` on a cold launch; a standby has read it)
+  has `InvokeDynamicSupport.rebindWhere` reset the managers' sites, which bind again with a counting handle (`call`
+  count in front, `answer` filter on the return) and never alter an argument or answer; `off` binds them plainly again.
+  Counts reset per launch with `Gaps.reset`, so `gaps services on` then `restart` reports the app's launch. Only with
+  direct call sites (the default): `-Dapksim.directCallSites=false` does not rebind. Test app, bottom tabs: 45 methods, 7
+  with a default answer, among them `AccessibilityManager.isEnabled` x1052 (stand-in), `NotificationManager.getActiveNotifications`
+  (stand-in); `CallSiteCheck` covers the counting, the three answerers, defaults and the rebind on `on`/`off`. Not done:
+  a call a stand-in answers with a default by design is not told apart from one it answers by lack of work; a void
+  method's answer is not judged.
 - `Gaps`, `gaps-baseline.txt`: the gap tripwire, framework natives no shadow covers that were called (described under `InvokeDynamicSupport` below; `gaps` command, exit line).
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.17's, ahead of it on the
   class path): a configuration change that recreates an activity no longer calls `System.gc()` in a running

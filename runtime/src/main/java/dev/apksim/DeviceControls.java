@@ -721,7 +721,7 @@ final class DeviceControls {
       }
       case "gaps" -> {
         // gaps: framework natives with no shadow that this process called (Gaps), most called first.
-        return Gaps.report();
+        return Gaps.command(a);
       }
       case "location" -> {
         return location().run(a);

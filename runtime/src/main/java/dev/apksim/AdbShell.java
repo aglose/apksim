@@ -1954,7 +1954,7 @@ final class AdbShell {
         return CompatTable.report(a.length > 1 && a[1].equals("all"));
       }
       case "gaps" -> {
-        return Gaps.report();
+        return Gaps.command(a);
       }
       case "health" -> {
         return dev.apksim.health.Health.command(a);  // until the next test's setup, which starts from --health again
