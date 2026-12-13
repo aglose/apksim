@@ -24,6 +24,7 @@ public final class Main {
       initTestEnvironmentAhead();
     }
     if (System.getProperty("apksim.replay.secrets") != null) Secrets.readLauncher();
+    Watchdog.startTimeout();  // --timeout
     if (Boolean.getBoolean("apksim.profile")) Sampler.start();
     java.util.Map<String, String> downloadHeaders = takeDownloadHeaders();
     boolean downloadNetrc = Boolean.parseBoolean(System.clearProperty("apksim.downloadNetrc"));

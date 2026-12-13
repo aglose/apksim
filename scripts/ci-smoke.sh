@@ -694,6 +694,17 @@ exit_run restart-once 7 'the app called System.exit(7) on thread' --fresh
 grep -qF 'ms before Runtime.exit(0), restarting its process; launching it again' "$OUT/exit-restart-once.log" \
   && [[ "$(grep -c '^\[apksim\] exit ' "$OUT/exit-restart-once.log")" == 1 ]] \
   || { echo "ExitActivity restart-once: the app was not launched again" >&2; tail -40 "$OUT/exit-restart-once.log" >&2; exit 1; }
+# --timeout ends the run with 124, and an unresponsive main thread (the test app's apksim://anr screen) with 11 and
+# every thread's stack, after --anr-timeout seconds (docs/exit-statuses.md; scripts/check-exit-statuses.sh on the Mac).
+crash_run timeout.log --timeout 5
+echo "--timeout 5: exit $code"
+[[ "$code" == 124 ]] && grep -qF '[apksim] exit 124: --timeout 5 reached' "$OUT/timeout.log" \
+  || { echo "--timeout did not end the run with 124" >&2; tail -40 "$OUT/timeout.log" >&2; exit 1; }
+crash_run anr.log --activity .AnrActivity --anr-timeout 2
+echo "A blocked main thread, --anr-timeout 2: exit $code"
+[[ "$code" == 11 ]] && grep -q '^\[apksim\] exit 11: the main thread did not answer for [0-9]* ms' "$OUT/anr.log" \
+  && grep -q 'dev.apksim.composeapp.AnrActivity' "$OUT/anr.log" \
+  || { echo "a blocked main thread did not end with 11 and its stack" >&2; tail -40 "$OUT/anr.log" >&2; exit 1; }
 # Neither a kill with no start nor a start that landed before the exit (handoff) is a restart.
 for k in kill handoff; do
   grep -qF '[apksim] restart:' "$OUT/exit-$k.log" && { echo "ExitActivity $k: a restart line for no restart" >&2; exit 1; }

@@ -27,7 +27,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and
   mcp.py's list; `no: undecided` only for the cells in `launch-options-undecided.txt`: decide a new option, do not add it
-  there), `check-translator.sh` (translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
+  there), `check-exit-statuses.sh` (`--timeout` 124, the ANR watchdog 11 and what must not trip it, docs/exit-statuses.md; the
+  docker part is in `ci-smoke.sh`'s exit section), `check-translator.sh` (translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
   `class-cache-key-check.py` (CI quick check: the translator and the classes the class cache's key covers use nothing
   outside it that could change a translation: another apksim class unless its `ALLOWED` table says why it cannot, a
   system property `ClassCache.open` adds no suffix for, a class or resource loaded by name; and, through

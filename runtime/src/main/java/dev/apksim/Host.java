@@ -228,6 +228,7 @@ public class Host {
     while (!closed) {
       try {
         turnWakes = wakeCount.get();  // a wake from here on cuts this turn's idleWait short
+        Watchdog.turn();  // the ANR watchdog: this thread answers (--anr-timeout)
         long framesAtTurnStart = frames;
         long start = System.nanoTime();
         // About one event per 8 ms: a gesture needs time and looper turns between its events, or the app's
@@ -306,6 +307,8 @@ public class Host {
             continue;
           }
           String reply;
+          boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
+          if (hostOwned) Watchdog.hold();
           try {
             reply = runCommand(cmd.args);
           } catch (Crashes.AppCrash crash) {
@@ -317,6 +320,8 @@ public class Host {
             // A bad command (or one the framework rejects) is an answer, not a crash of the app.
             ex.printStackTrace();
             reply = "error: " + ex;
+          } finally {
+            if (hostOwned) Watchdog.release();
           }
           cmd.finish(reply);
         }
@@ -434,6 +439,7 @@ public class Host {
           render(roots);
           if (firstFrame) {
             firstFrame = false;
+            Watchdog.firstFrameDrawn();
             AppClasses.onFirstFrame();
             applyFrameDelay(false);
             Timing.mark("first-frame");
@@ -922,6 +928,15 @@ public class Host {
 
   /** Sleeps until the next vsync (the display's, or a grid line) if a frame is wanted, or briefly if nothing is animating. */
   private void pace(long clockSynced, boolean quiet) {
+    Watchdog.idle();  // parked below: a message, a vsync or input ends it
+    try {
+      paceInner(clockSynced, quiet);
+    } finally {
+      Watchdog.turn();
+    }
+  }
+
+  private void paceInner(long clockSynced, boolean quiet) {
     if (fastTransitionMs > 0 && !firstFrame && pendingScript.isEmpty() && drag == null) return;
     long wait = IDLE_POLL_NANOS;
     // Under a frame rate cap the grid paces frames, not the display (which would give its own rate).

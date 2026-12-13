@@ -136,6 +136,8 @@ Common options (each is listed with its values in the README, "Devices and launc
   --rec-window S, --rec-checkpoint S   seconds it keeps (120), between checkpoints (30; 0: when asked)
   rec view [FILE]               open a .apkrec or zipped failure bundle in the trace viewer (docs/trace-viewer.md)
   --no-network, --no-sandbox, --fresh, --debug PORT, --jvm OPTION
+  --timeout SEC                 end the run with status 124 after SEC seconds; --anr-timeout N (default 5, 0 off): status 11
+                                with every thread's stack when the main thread does not answer for N s (docs/exit-statuses.md)
   --header "NAME: VALUE", --netrc   HTTP headers or ~/.netrc credentials for URL launches (Artifactory, private releases)
   --skip-library NAME           the app's System.loadLibrary(NAME) throws UnsatisfiedLinkError (repeatable)
   --move-shared-data            macOS: load 4 KB-aligned libraries with data on a code page (experimental)
@@ -463,6 +465,14 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --nav-bar) EXTRA+=("-Dapksim.navBar=$2"); shift 2 ;;
     # What an instance spends on things a journey may not need (Features.java): a frame rate cap, video decoding
     # (blank: players play, nothing decoded or drawn; off: no decoders listed), sound, animations, offscreen GLES.
+    # How a run ends when nothing watches it (Watchdog.java, docs/exit-statuses.md): after SEC seconds (124), or when the
+    # main thread does not answer for N seconds (11, with every thread's stack; 0 off, and off with --debug).
+    --timeout)
+      [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 && 10#$2 <= 2592000 )) || { echo "--timeout takes a number of seconds, 1-2592000" >&2; exit 2; }
+      EXTRA+=("-Dapksim.timeout=$((10#$2))"); shift 2 ;;
+    --anr-timeout)
+      [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 <= 3600 )) || { echo "--anr-timeout takes a number of seconds, 0-3600 (0: off)" >&2; exit 2; }
+      EXTRA+=("-Dapksim.anrTimeout=$((10#$2))"); shift 2 ;;
     --max-fps)
       [[ "$2" =~ ^[0-9]+$ ]] && (( 10#$2 >= 1 && 10#$2 <= 120 )) || { echo "--max-fps takes a whole number, 1-120" >&2; exit 2; }
       EXTRA+=("-Dapksim.maxFps=$2"); shift 2 ;;
@@ -602,6 +612,8 @@ if [[ -z "${STANDBY_SOCK:-}" ]]; then
   if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then EXTRA+=("-Dapksim.restart=$APKSIM_RESTART"); fi
 fi
 [[ -n "${RECORD_MODE:-}" && -z "${RECORD_DIR:-}" ]] && { echo "--record needs --record-dir DIR" >&2; exit 2; }
+# A debugger attached with --jvm (not only --debug) stops the main thread at a breakpoint: that is not an ANR.
+for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == *jdwp* ]] && { EXTRA+=("-Dapksim.anrTimeout=0"); break; }; done
 [[ -n "${NET_HOSTS:-}" ]] && EXTRA+=("-Dapksim.networkHost=$NET_HOSTS")
 [[ -n "${FEATURES:-}" ]] && EXTRA+=("-Dapksim.features=$FEATURES")
 [[ -n "${SENSORS:-}" ]] && EXTRA+=("-Dapksim.sensors=$SENSORS")
@@ -709,7 +721,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
       -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds and broadcasts over 48 KB"; } ;;
-      -Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
+      -Dapksim.timeout=*|-Dapksim.anrTimeout=*|-Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
       -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE

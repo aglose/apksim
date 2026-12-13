@@ -1,0 +1,49 @@
+# Exit statuses, `--timeout` and the ANR watchdog
+
+`apksim` ends with one `[apksim] exit N: REASON` line on stderr and the status `N`, for every way an instance can end,
+so a script or a CI job can tell a finished run from a crashed one from a hung one.
+
+| Status | Meaning | Where it comes from |
+|---|---|---|
+| 0 | The run finished: the last activity finished, the window closed, `quit`, `--exit-after-first-frame`, or the app called `System.exit(0)` | `[apksim] exit 0: ...` names which |
+| 1 | The main loop ended with an error (an exception outside the app's code, printed above the line) | |
+| 2 | A bad command line, a bad `--sysfs` or `--health` value, an APK that cannot be read, or a replay that could not start | the launcher or `Main`, before the app runs |
+| 10 | The app crashed: an uncaught exception, `FATAL EXCEPTION` above the line, as on a device | `Crashes` |
+| **11** | **The main thread stopped answering** (`--anr-timeout`, below) | the watchdog; every thread's stack is under the line |
+| **124** | **The run lasted longer than `--timeout SEC`** (the status `timeout(1)` gives) | the watchdog; the main thread's stack is under the line |
+| 130 | The launcher's client went away: Ctrl-C, its terminal closed, or it was killed | a warm launch's client |
+| 134 | A native crash (a JVM fatal error or a library's abort): `[apksim] exit 134: native crash: SIGNAL in LIBRARY+OFFSET` | `--crash-summary`, from the JVM's crash handler |
+| 137 | The app killed its own process (`Process.killProcess(myPid())`), as a device does | `Exits` |
+| other | The app's own `System.exit(N)` or `Runtime.halt(N)`, with `N` as the app gave it; a test run's (`--instrument`) status is its result | the line says `the app called System.exit(N) on thread ...` |
+
+A status over 128 is also what a shell reports for a process a signal killed (`kill -9`: 137, SIGTERM: 143); apksim
+does not rewrite those.
+
+## `--timeout SEC`
+
+Ends the run with status 124 after `SEC` seconds, counted from the start of the launch (a warm launch: from the
+hand-off), whatever the app is doing. The line under `[apksim] exit 124: --timeout SEC reached` is the main thread's
+stack, which says what the app was doing. Nothing waits for the app: `Thread.sleep` or a lock cannot be asked to stop.
+
+```bash
+apksim --headless --timeout 120 --control 7400 app.apk     # a CI step cannot hang for more than two minutes
+```
+
+## `--anr-timeout N` (default 5, 0 off)
+
+A device shows "Application Not Responding" when an app blocks its main thread; here a main thread that has not
+finished a turn of Host's loop for `N` seconds ends the run with status 11. The line is
+`[apksim] exit 11: the main thread did not answer for 5006 ms (--anr-timeout 5)`, followed by every thread's name,
+state and stack, the main thread first.
+
+- A quiet app never trips it: a thread waiting for the next message, frame or input is answering. Nor does what Host
+  does on the main thread itself (`settle` and `wait-tree` run between turns; `shot`, `wshot`, `record`, `rec`,
+  `memory`, `selftest`, `diff` and `debug` are not counted against the app).
+- Before the first frame the limit is at least 30 s: a cold launch of a large app translates its classes on that
+  thread.
+- Off with `--debug PORT`, or `--jvm` with a `jdwp` agent: a breakpoint is not an ANR.
+- Test runs (`--instrument`) have their own timeouts (`instrument.py --timeout`) and no watchdog.
+
+The test app's `apksim://anr?kind=sleep|spin&ms=N` blocks the main thread 600 ms after it opens;
+`scripts/check-exit-statuses.sh` checks both options, a stall below the limit, an idle app, `--anr-timeout 0` and a
+debugger.

@@ -117,6 +117,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   names the address `lib/arm64-v8a/NAME.so+0xOFFSET` (checked by a library whose JNI function writes through NULL).
   Serve's and beam's reports are read by Java without that list: an app library's frame there is still an address. No flight-recorder bundle is written for a JVM crash (nothing is left to write
   it: only Java crashes, `Crashes`, save one). Checked by `kill -SEGV` of an instance (cold, warm, serve).
+- `Watchdog` (`--timeout SEC`: 124; `--anr-timeout N`, default 5, 0 off: 11 with every thread's stack, docs/exit-statuses.md):
+  `Host`'s loop calls `Watchdog.turn()` at a turn's start and after `pace`, and `idle()` before `pace` parks, so a thread
+  waiting for a message is never late; `hold()`/`release()` bracket the host-owned commands (`Watchdog.hostOwned`: shot,
+  wshot, record, rec, memory, selftest, diff, debug). A `settle`/`wait-tree` is answered between turns, so no hold. Off
+  with `--debug` (`-Dapksim.debugInfo`) and a `jdwp` `--jvm` (the launcher adds `-Dapksim.anrTimeout=0`); at least 30 s
+  before the first frame (cold translation runs on the main thread). Ends with `Standby.haltNow` (no lock the stuck
+  thread may hold). Both are read after the hand-off, so warm launches take them. Checked by
+  `scripts/check-exit-statuses.sh` on the test app's `apksim://anr?kind=sleep|spin&ms=N`.
 - `Exits`: why a running instance ends, one `[apksim] exit N: REASON` line on stderr for every way (issue 116: a
   process ended 0 with nothing in the log). The last activity finishing names it and the call, with the stack of
   the code that made it (`finish`, `finishAffinity`, `finishAndRemoveTask` shadows in `TestActivities.ShadowSimActivity`,
