@@ -4,7 +4,7 @@
 // native code sees what the app's Java code sees. An open asset is read whole into memory of ours at AAssetManager_open
 // (what a device does for a compressed one, ACCESS_BUFFER), so AAsset_getBuffer, read and seek never call into Java
 // and work on any thread. AAsset_openFileDescriptor gives a dup of the APK's descriptor for a stored (uncompressed)
-// asset, -1 for a compressed one, as on a device. Calls from a thread the JVM never saw attach it for the call.
+// asset, -1 for a compressed one, as on a device. A thread the JVM never saw is attached (as a daemon) until it ends.
 #include <jni.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -23,7 +23,7 @@ static jfieldID f_fd;
 
 typedef struct Manager {
   struct Manager *next;
-  jobject java;  // global reference to the android.content.res.AssetManager
+  jobject java;  // weak global reference to the android.content.res.AssetManager: native code does not keep it alive
 } Manager;  // AAssetManager
 static Manager *managers;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -53,14 +53,14 @@ void assets_init(void *jenv) {
     return;
   }
   m_read = (*env)->GetStaticMethodID(env, c, "read", "(Landroid/content/res/AssetManager;Ljava/lang/String;)[B");
-  m_files = (*env)->GetStaticMethodID(env, c, "files", "(Landroid/content/res/AssetManager;Ljava/lang/String;)[Ljava/lang/String;");
-  m_fd = (*env)->GetStaticMethodID(env, c, "fd",
+  m_files = !m_read ? NULL : (*env)->GetStaticMethodID(env, c, "files", "(Landroid/content/res/AssetManager;Ljava/lang/String;)[Ljava/lang/String;");
+  m_fd = !m_files ? NULL : (*env)->GetStaticMethodID(env, c, "fd",
                                    "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;");
-  m_afd_start = (*env)->GetMethodID(env, afd, "getStartOffset", "()J");
-  m_afd_length = (*env)->GetMethodID(env, afd, "getLength", "()J");
-  m_afd_fd = (*env)->GetMethodID(env, afd, "getFileDescriptor", "()Ljava/io/FileDescriptor;");
-  m_afd_close = (*env)->GetMethodID(env, afd, "close", "()V");
-  f_fd = (*env)->GetFieldID(env, fd, "fd", "I");
+  m_afd_start = !m_fd ? NULL : (*env)->GetMethodID(env, afd, "getStartOffset", "()J");
+  m_afd_length = !m_afd_start ? NULL : (*env)->GetMethodID(env, afd, "getLength", "()J");
+  m_afd_fd = !m_afd_length ? NULL : (*env)->GetMethodID(env, afd, "getFileDescriptor", "()Ljava/io/FileDescriptor;");
+  m_afd_close = m_afd_fd ? (*env)->GetMethodID(env, afd, "close", "()V") : NULL;
+  f_fd = m_afd_close ? (*env)->GetFieldID(env, fd, "fd", "I") : NULL;
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionDescribe(env);
     return;
@@ -76,30 +76,36 @@ static int threw(JNIEnv *env, const char *fn) {
   return 1;
 }
 
-// The calling thread's JNIEnv, attaching the thread for the call if the JVM does not know it (*attached set).
-static JNIEnv *env_for_call(int *attached) {
+// A thread the JVM never saw is attached at its first call and detached when it ends (a key's destructor), not per
+// call: Flutter's IO thread opens one asset after another.
+static pthread_key_t attached_key;
+static pthread_once_t attached_once = PTHREAD_ONCE_INIT;
+static void detach_thread(void *unused) {
+  (void)unused;
+  (*vm)->DetachCurrentThread(vm);
+}
+static void make_key(void) { pthread_key_create(&attached_key, detach_thread); }
+
+static JNIEnv *env_for_call(void) {
   JNIEnv *env = NULL;
-  *attached = 0;
   if (!vm || !helper) return NULL;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK) return env;
-  if ((*vm)->AttachCurrentThread(vm, (void **)&env, NULL) != JNI_OK) return NULL;
-  *attached = 1;
+  pthread_once(&attached_once, make_key);
+  if ((*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, NULL) != JNI_OK) return NULL;
+  pthread_setspecific(attached_key, (void *)1);
   return env;
-}
-
-static void done_call(int attached) {
-  if (attached) (*vm)->DetachCurrentThread(vm);
 }
 
 static Manager *am_from_java(JNIEnv *env, jobject am) {
   if (!env || !am || !helper) return NULL;
   pthread_mutex_lock(&lock);
   Manager *m = managers;
-  while (m && !(*env)->IsSameObject(env, m->java, am)) m = m->next;
+  while (m && !(*env)->IsSameObject(env, m->java, am)) m = m->next;  // a collected one matches no live object
   if (!m) {
-    // Kept for the process's life: a device's pointer lives as long as the Java object, which apps keep.
+    // The small struct is kept for the process's life (a pointer native code may still hold); a device's lives as long
+    // as the Java object. A collected AssetManager opens nothing.
     m = calloc(1, sizeof *m);
-    if (m) m->java = (*env)->NewGlobalRef(env, am);
+    if (m) m->java = (*env)->NewWeakGlobalRef(env, am);
     if (m && m->java) {
       m->next = managers;
       managers = m;
@@ -115,13 +121,13 @@ static Manager *am_from_java(JNIEnv *env, jobject am) {
 static Asset *am_open(Manager *m, const char *name, int mode) {
   (void)mode;  // every asset is read whole (AASSET_MODE_BUFFER): the others only hint at how it will be read
   if (!m || !name) return NULL;
-  int attached;
-  JNIEnv *env = env_for_call(&attached);
+  JNIEnv *env = env_for_call();
   if (!env) return NULL;
   Asset *a = NULL;
   jstring jname = (*env)->NewStringUTF(env, name);
-  jvalue args[2] = {{.l = m->java}, {.l = jname}};
-  jbyteArray bytes = jname ? (*env)->CallStaticObjectMethodA(env, helper, m_read, args) : NULL;
+  jobject am = (*env)->NewLocalRef(env, m->java);
+  jvalue args[2] = {{.l = am}, {.l = jname}};
+  jbyteArray bytes = jname && am ? (*env)->CallStaticObjectMethodA(env, helper, m_read, args) : NULL;
   if (threw(env, "AAssetManager_open") || !bytes) goto out;
   jsize n = (*env)->GetArrayLength(env, bytes);
   a = calloc(1, sizeof *a);
@@ -142,22 +148,22 @@ static Asset *am_open(Manager *m, const char *name, int mode) {
   a->manager = m;
   a->length = n;
 out:
+  if (am) (*env)->DeleteLocalRef(env, am);
   if (bytes) (*env)->DeleteLocalRef(env, bytes);
   if (jname) (*env)->DeleteLocalRef(env, jname);
   threw(env, "AAssetManager_open");
-  done_call(attached);
   return a;
 }
 
 static Dir *am_open_dir(Manager *m, const char *name) {
   if (!m || !name) return NULL;
-  int attached;
-  JNIEnv *env = env_for_call(&attached);
+  JNIEnv *env = env_for_call();
   if (!env) return NULL;
   Dir *d = calloc(1, sizeof *d);
   jstring jname = (*env)->NewStringUTF(env, name);
-  jvalue args[2] = {{.l = m->java}, {.l = jname}};
-  jobjectArray files = jname ? (*env)->CallStaticObjectMethodA(env, helper, m_files, args) : NULL;
+  jobject am = (*env)->NewLocalRef(env, m->java);
+  jvalue args[2] = {{.l = am}, {.l = jname}};
+  jobjectArray files = jname && am ? (*env)->CallStaticObjectMethodA(env, helper, m_files, args) : NULL;
   if (d && files && !threw(env, "AAssetManager_openDir")) {
     jsize n = (*env)->GetArrayLength(env, files);
     d->names = calloc(n ? (size_t)n : 1, sizeof *d->names);
@@ -173,9 +179,9 @@ static Dir *am_open_dir(Manager *m, const char *name) {
     }
   }
   if (files) (*env)->DeleteLocalRef(env, files);
+  if (am) (*env)->DeleteLocalRef(env, am);
   if (jname) (*env)->DeleteLocalRef(env, jname);
   threw(env, "AAssetManager_openDir");
-  done_call(attached);
   return d;  // a folder with no files is an empty AAssetDir, as on a device
 }
 
@@ -192,8 +198,8 @@ static void dir_close(Dir *d) {
 
 static int asset_read(Asset *a, void *buf, size_t count) {
   if (!a || !buf) return -1;
-  int64_t left = a->length - a->pos;
-  if ((int64_t)count > left) count = (size_t)left;
+  size_t left = (size_t)(a->length - a->pos);
+  if (count > left) count = left;
   if (count > INT32_MAX) count = INT32_MAX;
   memcpy(buf, a->data + a->pos, count);
   a->pos += (int64_t)count;
@@ -227,13 +233,13 @@ static int asset_is_allocated(Asset *a) { return a != NULL; }  // always read in
 
 static int asset_fd64(Asset *a, int64_t *start, int64_t *length) {
   if (!a) return -1;
-  int attached;
-  JNIEnv *env = env_for_call(&attached);
+  JNIEnv *env = env_for_call();
   if (!env) return -1;
   int r = -1;
   jstring jname = (*env)->NewStringUTF(env, a->name);
-  jvalue args[2] = {{.l = a->manager->java}, {.l = jname}};
-  jobject afd = jname ? (*env)->CallStaticObjectMethodA(env, helper, m_fd, args) : NULL;
+  jobject am = (*env)->NewLocalRef(env, a->manager->java);
+  jvalue args[2] = {{.l = am}, {.l = jname}};
+  jobject afd = jname && am ? (*env)->CallStaticObjectMethodA(env, helper, m_fd, args) : NULL;
   if (afd && !threw(env, "AAsset_openFileDescriptor")) {
     jlong s = (*env)->CallLongMethodA(env, afd, m_afd_start, NULL);
     jlong n = (*env)->CallLongMethodA(env, afd, m_afd_length, NULL);
@@ -251,9 +257,9 @@ static int asset_fd64(Asset *a, int64_t *start, int64_t *length) {
     threw(env, "AAsset_openFileDescriptor");
   }
   if (afd) (*env)->DeleteLocalRef(env, afd);
+  if (am) (*env)->DeleteLocalRef(env, am);
   if (jname) (*env)->DeleteLocalRef(env, jname);
   threw(env, "AAsset_openFileDescriptor");
-  done_call(attached);
   return r;
 }
 

@@ -45,17 +45,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `loaderfixture.c` `properties`, `priority`, `libcNames`.
 - `assets.c` (Mac and Linux): libandroid's asset calls, through the app's own Java AssetManager
   (`dev.apksim.NativeAssets`), so native code sees the assets the app's Java code sees: `AAssetManager_fromJava` (one
-  pointer per Java AssetManager, kept for the process's life), `AAssetManager_open` (the asset read whole into memory of
+  pointer per Java AssetManager, held by a weak reference so native code does not keep it alive), `AAssetManager_open` (the asset read whole into memory of
   ours, whatever the mode: what a device does for a compressed asset with ACCESS_BUFFER; NULL for a missing asset or a
   folder), `AAsset_getBuffer`, `read`, `seek`/`seek64` (Android's `handleSeek`: before the start or past the end is -1),
   `getLength`/`64`, `getRemainingLength`/`64`, `isAllocated` (always 1), `close`; `AAsset_openFileDescriptor`/`64` a
   dup of the APK's descriptor with the stored asset's start and length (`AssetManager.openFd`), -1 for a compressed one
   as on a device; `AAssetManager_openDir` and `AAssetDir_getNextFileName`/`rewind`/`close` (files only, no subfolders;
   a missing folder is an empty one). Only open, openDir and openFileDescriptor call Java; a thread the JVM never saw is
-  attached for the call and detached after. Before, every Flutter app crashed in `libflutter.so` when
+  attached as a daemon at its first call and detached when it ends. Before, every Flutter app crashed in `libflutter.so` when
   `AAssetManager_open` gave the stub's -1 as a pointer (it reads `flutter_assets/FontManifest.json` and
-  `NativeAssetsManifest.json` this way). Not done: `AAsset_getBuffer` maps nothing (a big asset is copied once per open),
-  `AAssetManager_fromJava` pointers are never freed. `loaderfixture.c` `assets` (the test app's `loader-fixture/`
+  `NativeAssetsManifest.json` this way). Not done: nothing is mapped or streamed, whatever the mode: an open holds the
+  asset in the Java heap (read whole) and then in native memory, so a very large one (a game's pack file) can fail to
+  open where a device streams it; `AAssetManager_fromJava`'s small structs are never freed. `loaderfixture.c` `assets` (the test app's `loader-fixture/`
   assets, on the test's thread and a native one) / `NativeLoaderTest.assetsReadThroughLibandroid`.
 - **Flutter, what is left** (`scripts/so-imports.py` on the four corpus apps, December 2026, less what the loader
   binds): EGL, GLES and `ANativeWindow_*` (C2): with the asset calls in, **every Flutter app crashes there next**,
