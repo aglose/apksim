@@ -45,7 +45,7 @@ JobInfo constraints and latency, and `Active jobs:` (those `jobs` shows as runni
 `NotificationRecord(0xhash: pkg=PKG user=UserHandle{0} id=N tag=T importance=N key=0|PKG|N|T|UID: Notification(...))`
 and the extras (`android.title=String (...)`). `bluetooth_manager` is unchanged; `dumpsys -l` lists these.
 Not done: the dumps' device-wide sections, `dumpsys meminfo|battery|display|...`, and an `activity` subcommand other
-than `activities` and `top`. `scripts/adb-check.py` checks every format above.
+than `activities` and `top`. `scripts/adb-check.py` checks the activity, window, package and notification formats, and the alarm and job entries after the Settings tab's Background button.
 `adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
 tee back when the stream is reassigned); supports `-d -c -t N -T N -s -e`, `TAG:LEVEL` and `*:S`.

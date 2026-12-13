@@ -54,7 +54,7 @@ final class Dumpsys {
   }
 
   private static String hash(Object o) {
-    return Integer.toHexString(System.identityHashCode(o));
+    return Integer.toHexString(o.hashCode());  // stable keys only (strings, ids): the same thing keeps its id across dumps
   }
 
   private static String record(String pkg, String cls, int hash) {
@@ -94,7 +94,7 @@ final class Dumpsys {
         break;
       }
     }
-    if (resumed == null && !st.isEmpty()) resumed = record(pkg, st.get(0)[0], st.get(0)[0].hashCode());
+    boolean visible = !st.isEmpty() && !st.get(0)[1].equals("stopped");  // Home and lock stop every activity
     if (top) {
       b.append("TASK ").append(pkg).append(" id=1 userId=0\n");
       if (!st.isEmpty()) {
@@ -106,8 +106,7 @@ final class Dumpsys {
       b.append("Display #0 (activities from top to bottom):\n");
       if (!st.isEmpty()) {
         b.append("  * Task{").append(Integer.toHexString(pkg.hashCode())).append(" #1 type=standard A=").append(UID).append(':').append(pkg)
-            .append(" U=0 visible=true mode=fullscreen translucent=false sz=").append(st.size()).append("}\n");
-        b.append("    mResumedActivity: ").append(resumed).append('\n');
+            .append(" U=0 visible=" + visible + " mode=fullscreen translucent=false sz=").append(st.size()).append("}\n");
         for (int i = 0; i < st.size(); i++) {
           String[] e = st.get(i);
           b.append("    * Hist  #").append(st.size() - 1 - i).append(": ").append(record(pkg, e[0], e[0].hashCode())).append('\n');
@@ -117,11 +116,10 @@ final class Dumpsys {
         }
       }
     }
-    if (resumed != null) {
-      b.append("  mResumedActivity: ").append(resumed).append('\n');
-      b.append("  ResumedActivity: ").append(resumed).append('\n');
-      b.append("  topResumedActivity=").append(resumed).append('\n');
-    }
+    // None resumed (the app is in the background): a device prints null.
+    b.append("  mResumedActivity: ").append(resumed).append('\n');
+    b.append("  ResumedActivity: ").append(resumed).append('\n');
+    b.append("  topResumedActivity=").append(resumed).append('\n');
     return b.toString();
   }
 
@@ -151,7 +149,7 @@ final class Dumpsys {
       String win = "Window{" + Integer.toHexString(title.hashCode()) + " u0 " + title + "}";
       b.append("  Window #").append(n++).append(' ').append(win).append(":\n");
       b.append("    mDisplayId=0 rootTaskId=1 mSession=Session{").append(hash(title)).append(" ").append(ProcessHandle.current().pid()).append(":u0a")
-          .append(UID - 10000).append("} mClient=android.view.ViewRootImpl$W@").append(hash(w)).append('\n');
+          .append(UID - 10000).append("} mClient=android.view.ViewRootImpl$W@").append(hash(title + w)).append('\n');
       b.append("    mOwnerUid=").append(UID).append(" mShowToOwnerOnly=true package=").append(pkg).append(" appop=NONE\n");
       b.append("    mAttrs=WM.LayoutParams{(0,0)(fillxfill) sim={adjust=pan} ty=BASE_APPLICATION fmt=TRANSLUCENT wanim=0x1030001}\n");
       b.append("    Requested w=").append(wd).append(" h=").append(ht).append(" mLayoutSeq=1\n");
@@ -169,7 +167,7 @@ final class Dumpsys {
 
   /** dumpsys package [PKG]: the app's package record; any other name is "Unable to find package". */
   static String pkg(String name, Application app) {
-    String pkg = Dumpsys.pkgName(app);
+    String pkg = app.getPackageName();
     if (name != null && !name.equals(pkg)) return "Unable to find package: " + name + "\n";
     PackageManager pm = app.getPackageManager();
     PackageInfo pi;
@@ -222,10 +220,6 @@ final class Dumpsys {
     }
   }
 
-  static String pkgName(Application app) {
-    return app.getPackageName();
-  }
-
   private static String time(long ms) {
     return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()));
   }
@@ -244,9 +238,9 @@ final class Dumpsys {
       boolean rtc = s.getType() <= 1;
       long when = s.getTriggerAtMs();
       long whenElapsed = rtc ? elapsed + (when - wall) : when;
-      b.append("  Batch{").append(hash(s)).append(" num=1 start=").append(whenElapsed).append(" end=").append(whenElapsed).append(" flgs=0x0}:\n");
+      b.append("  Batch{").append(hash(s.getType() + ":" + s.getTriggerAtMs())).append(" num=1 start=").append(whenElapsed).append(" end=").append(whenElapsed).append(" flgs=0x0}:\n");
       String type = ALARM_TYPES[Math.max(0, Math.min(3, s.getType()))];
-      b.append("    ").append(type).append(" #").append(i++).append(": Alarm{").append(hash(s)).append(" type ").append(s.getType())
+      b.append("    ").append(type).append(" #").append(i++).append(": Alarm{").append(hash(s.getType() + ":" + s.getTriggerAtMs())).append(" type ").append(s.getType())
           .append(" origWhen ").append(when).append(" whenElapsed ").append(whenElapsed).append(" package ").append(pkg).append("}\n");
       b.append("      tag=*alarm*:").append(s.getTag() == null ? pkg : s.getTag()).append(" type=").append(s.getType()).append(" origWhen=").append(when)
           .append(" window=").append(s.getWindowLengthMs()).append(" repeatInterval=").append(Math.max(0, s.getIntervalMs()))
@@ -264,7 +258,7 @@ final class Dumpsys {
     b.append("Registered jobs:\n");
     for (JobInfo j : pending) {
       String svc = component(pkg, j.getService().getClassName());
-      b.append("  JOB #u0a").append(UID - 10000).append('/').append(j.getId()).append(": ").append(hash(j)).append(' ').append(svc).append('\n');
+      b.append("  JOB #u0a").append(UID - 10000).append('/').append(j.getId()).append(": ").append(hash("job" + j.getId())).append(' ').append(svc).append('\n');
       b.append("    u0a").append(UID - 10000).append(" tag=*job*/").append(svc).append('\n');
       b.append("    Source: uid=u0a").append(UID - 10000).append(" user=0 pkg=").append(pkg).append('\n');
       b.append("    JobInfo:\n");
@@ -284,7 +278,7 @@ final class Dumpsys {
     b.append('\n').append("Active jobs:\n");
     for (JobInfo j : pending) {
       if (running.contains(j.getId())) {
-        b.append("  JOB #u0a").append(UID - 10000).append('/').append(j.getId()).append(": ").append(hash(j)).append(' ')
+        b.append("  JOB #u0a").append(UID - 10000).append('/').append(j.getId()).append(": ").append(hash("job" + j.getId())).append(' ')
             .append(component(pkg, j.getService().getClassName())).append('\n');
       }
     }
@@ -301,7 +295,7 @@ final class Dumpsys {
       Notification n = sbn.getNotification();
       android.app.NotificationChannel ch = n.getChannelId() == null ? null : nm.getNotificationChannel(n.getChannelId());
       int importance = ch != null ? ch.getImportance() : 3;
-      b.append("    NotificationRecord(0x").append(hash(sbn)).append(": pkg=").append(pkg).append(" user=UserHandle{0} id=").append(sbn.getId())
+      b.append("    NotificationRecord(0x").append(hash(sbn.getKey())).append(": pkg=").append(pkg).append(" user=UserHandle{0} id=").append(sbn.getId())
           .append(" tag=").append(sbn.getTag()).append(" importance=").append(importance).append(" key=").append(sbn.getKey())
           .append(": Notification(channel=").append(n.getChannelId()).append(" pri=").append(n.priority).append(" contentView=null vibrate=null sound=null defaults=0x")
           .append(Integer.toHexString(n.defaults)).append(" flags=0x").append(Integer.toHexString(n.flags)).append(" color=0x")
@@ -315,7 +309,7 @@ final class Dumpsys {
       if (x != null) {
         for (String k : new java.util.TreeSet<>(x.keySet())) {
           Object v = x.get(k);
-          b.append("        ").append(k).append("=").append(v == null ? "null" : v.getClass().getSimpleName() + " (" + v + ")").append('\n');
+          b.append("        ").append(k).append("=").append(v == null ? "null" : v.getClass().getSimpleName() + " (" + String.valueOf(v).replace("\n", "\\n") + ")").append('\n');
         }
       }
       b.append("      }\n");

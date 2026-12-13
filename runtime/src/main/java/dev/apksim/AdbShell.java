@@ -1502,7 +1502,7 @@ final class AdbShell {
         return 0;
       }
       case "package" -> {
-        print(onMain(() -> Dumpsys.pkg(a.size() > 1 ? a.get(a.size() - 1) : null, app())));
+        print(onMain(() -> Dumpsys.pkg(a.size() > 1 && !a.get(a.size() - 1).startsWith("-") && !a.get(a.size() - 1).equals("packages") ? a.get(a.size() - 1) : null, app())));
         return 0;
       }
       case "alarm" -> {

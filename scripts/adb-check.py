@@ -244,12 +244,25 @@ def dumpsys(serial):
         fail(f"dumpsys package {pkg} lacks the package's record: {out[:600]!r}")
     if "Unable to find package: no.such.pkg" not in adb(serial, "shell", "dumpsys", "package", "no.such.pkg"):
         fail("dumpsys package of an unknown package did not say so")
-    out = adb(serial, "shell", "dumpsys", "alarm")
-    if "Current Alarm Manager state:" not in out or not re.search(r"Pending alarm batches: \d+", out):
-        fail(f"dumpsys alarm is not the alarm manager's state: {out[:400]!r}")
-    out = adb(serial, "shell", "dumpsys", "jobscheduler")
-    if "Current JobScheduler state:" not in out or "Registered jobs:" not in out:
-        fail(f"dumpsys jobscheduler is not the scheduler's state: {out[:400]!r}")
+    # The Settings tab's Background button schedules job 7 (1 s latency) and an alarm (1.5 s): dump both in the same
+    # shell command as the tap, before either fires.
+    adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity")
+    adb(serial, "shell", "input", "tap", "550", "1690")
+    time.sleep(1)
+    for _ in range(3):
+        adb(serial, "shell", "input", "swipe", "400", "1500", "400", "300")
+    time.sleep(0.5)
+    m = re.search(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"Background\"", adb(serial, "shell", "apksim", "nodes"))
+    if not m:
+        fail("the Settings tab has no Background button")
+    x, y = (int(m.group(1)) + int(m.group(3))) // 2, (int(m.group(2)) + int(m.group(4))) // 2
+    out = adb(serial, "shell", f"input tap {x} {y}; dumpsys alarm; dumpsys jobscheduler")
+    if "Current Alarm Manager state:" not in out or not re.search(r"Pending alarm batches: [1-9]", out) \
+            or not re.search(r"ELAPSED_REALTIME #0: Alarm\{\w+ type 3 origWhen \d+ whenElapsed \d+ package " + pkg + r"\}", out):
+        fail(f"dumpsys alarm lacks the alarm the app set: {out[:600]!r}")
+    if "Current JobScheduler state:" not in out or not re.search(r"JOB #u0a\d+/7: \w+ " + pkg + r"/\S*TripSyncJob", out) \
+            or "Minimum latency: 1000ms" not in out:
+        fail(f"dumpsys jobscheduler lacks the job the app scheduled: {out[:900]!r}")
     out = adb(serial, "shell", "dumpsys", "notification")
     rec = re.search(r"NotificationRecord\(0x\w+: pkg=" + pkg + r" user=UserHandle\{0\} id=\d+ tag=\S+ importance=\d+ key=0\|" + pkg + r"\|", out)
     if "Current Notification Manager state:" not in out or not rec or "android.title=" not in out:
