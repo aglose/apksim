@@ -23,7 +23,8 @@ does not rewrite those.
 
 Ends the run with status 124 after `SEC` seconds, counted from the start of the launch (a warm launch: from the
 hand-off), whatever the app is doing. The line under `[apksim] exit 124: --timeout SEC reached` is the main thread's
-stack, which says what the app was doing. Nothing waits for the app: `Thread.sleep` or a lock cannot be asked to stop.
+stack once Host's loop has started (a limit that ends the run earlier, during translation or a download, has only the line),
+which says what the app was doing. An app that restarts its own process starts a new clock. Nothing waits for the app: `Thread.sleep` or a lock cannot be asked to stop.
 
 ```bash
 apksim --headless --timeout 120 --control 7400 app.apk     # a CI step cannot hang for more than two minutes
@@ -41,6 +42,7 @@ state and stack, the main thread first.
   `memory`, `selftest`, `diff` and `debug` are not counted against the app).
 - Before the first frame the limit is at least 30 s: a cold launch of a large app translates its classes on that
   thread.
+- Serve and beam sessions run with the default; a session cannot change it.
 - Off with `--debug PORT`, or `--jvm` with a `jdwp` agent: a breakpoint is not an ANR.
 - Test runs (`--instrument`) have their own timeouts (`instrument.py --timeout`) and no watchdog.
 

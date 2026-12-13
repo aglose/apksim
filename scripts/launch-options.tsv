@@ -2,7 +2,7 @@ option	value	cli	serve	beam	mcp	note
 --activity	value	yes	yes	yes	yes	
 --adb	value	yes	no: the beam agent's own, while the Mac's owner allows adb	server-only	no: opens a port	
 --anim-scale	value	yes	yes	yes	yes	
---anr-timeout	value	yes	no: the session's own watchdog	no: the session's own watchdog	no: the session's own watchdog	
+--anr-timeout	value	yes	no: sessions run with the default 5	no: sessions run with the default 5	no: sessions run with the default 5	
 --appearance	value	yes	yes	yes	yes	as a session option on serve and beam
 --audio	value	yes	yes	yes	yes	
 --biometrics	value	yes	yes	yes	yes	

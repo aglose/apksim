@@ -95,6 +95,7 @@ final class Crashes {
    * gone on a device (nothing would run again), so the process ends.
    */
   static void mainThreadDied(Throwable e) {
+    Watchdog.stop();  // the crash's own cleanup may take seconds: the run ends 10, not 11
     if (e instanceof AppCrash && e.getCause() != null) e = e.getCause();
     Thread t = Thread.currentThread();
     log(t, e);
@@ -118,6 +119,7 @@ final class Crashes {
    * {@code -Dapksim.crashTest.failCleanup=true} makes the cache save throw, to check that.
    */
   private static void terminate() {
+    Watchdog.stop();
     try {
       FlightRecorder.crashed(lastCrash);  // before the scratch folder, which holds its checkpoints, goes
     } catch (Throwable ignored) {

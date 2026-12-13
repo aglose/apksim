@@ -37,7 +37,7 @@ echo "ANR (--anr-timeout 2): exit $code after ${SECONDS}s"
 # 3. Off: --anr-timeout 0 leaves a blocked main thread to --timeout.
 run anr-off.log --activity .AnrActivity --anr-timeout 0 --timeout 6
 echo "ANR off, --timeout 6: exit $code"
-[[ "$code" == 124 ]] || bad "--anr-timeout 0 still ended a blocked main thread" anr-off.log
+[[ "$code" == 124 ]] && grep -q 'dev.apksim.composeapp.AnrActivity' "$OUT/anr-off.log" || bad "--anr-timeout 0 still ended (or --timeout printed no stack) a blocked main thread" anr-off.log
 
 # 4. A debugger (--jvm with jdwp, as --debug): off, as a breakpoint is not an ANR.
 run anr-debug.log --activity .AnrActivity --anr-timeout 2 --timeout 8 --jvm "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0"

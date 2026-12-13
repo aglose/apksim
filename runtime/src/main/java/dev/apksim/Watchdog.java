@@ -36,6 +36,7 @@ final class Watchdog {
   private static volatile boolean firstFrame = true;
   private static volatile Thread main;
   private static volatile boolean started;
+  private static final java.util.concurrent.atomic.AtomicBoolean CLAIMED = new java.util.concurrent.atomic.AtomicBoolean();
 
   /** Starts the run-time limit, if one was given. Called once the launch's options are known (cold or warm). */
   static void startTimeout() {
@@ -59,6 +60,7 @@ final class Watchdog {
   /** Host's loop starts a turn. The first call (on the main thread) starts the ANR watch, unless it is off. */
   static void turn() {
     busySince = System.nanoTime();
+    if (main == null) main = Thread.currentThread();
     if (!started) start();
   }
 
@@ -68,6 +70,11 @@ final class Watchdog {
   }
 
   /** Host does something of its own on the main thread that can take long: not the app's to be blamed for. */
+  /** The run is ending by another way (a crash's cleanup): the watchdog stands down for good. */
+  static void stop() {
+    held += 1_000_000;
+  }
+
   static void hold() {
     held++;
   }
@@ -96,7 +103,6 @@ final class Watchdog {
     started = true;
     long limit = seconds("apksim.anrTimeout", 5);
     if (limit <= 0 || Boolean.getBoolean("apksim.debugInfo")) return;
-    main = Thread.currentThread();
     long poll = Math.max(20, Math.min(250, limit * 1000 / 5));
     daemon("apksim-anr-watchdog", () -> {
       for (;;) {
@@ -117,7 +123,18 @@ final class Watchdog {
   }
 
   private static void end(int code, String reason, boolean allThreads) {
-    if (Exits.ending) return;
+    if (Exits.ending || !CLAIMED.compareAndSet(false, true)) return;
+    // Listing the threads needs a safepoint: if the JVM never reaches one, this still ends the run.
+    Thread guard = new Thread(() -> {
+      try {
+        Thread.sleep(3000);
+      } catch (InterruptedException e) {
+        return;
+      }
+      Runtime.getRuntime().halt(code);
+    }, "apksim-watchdog-halt");
+    guard.setDaemon(true);
+    guard.start();
     Thread m = main;
     StringBuilder s = new StringBuilder(reason);
     try {
