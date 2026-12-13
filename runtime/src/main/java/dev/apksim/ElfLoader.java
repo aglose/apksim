@@ -37,6 +37,36 @@ final class ElfLoader {
     return dir;
   }
 
+  /**
+   * The folder the app's libraries are extracted into, for ApplicationInfo.nativeLibraryDir: React Native's SoLoader builds
+   * a File from it (a null one throws NullPointerException), then loads each library from there with System.load. Null when
+   * the APK has no library for this ABI (nothing is extracted or loaded then, so a launch pays nothing) or extraction fails.
+   */
+  static String libDirForApp() {
+    try {
+      if (!hasLibraries()) return null;
+      return extracted().toString();
+    } catch (IOException | RuntimeException | UnsatisfiedLinkError e) {
+      return null;
+    }
+  }
+
+  private static boolean hasLibraries() throws IOException {
+    java.util.List<Path> apks = new java.util.ArrayList<>();
+    apks.add(Path.of(System.getProperty("apksim.apk")));
+    apks.addAll(Splits.splitPaths());
+    for (Path apk : apks) {
+      try (ZipFile zip = new ZipFile(apk.toFile())) {
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+          String name = entries.nextElement().getName();
+          if (name.startsWith(ABI_DIR) && name.endsWith(".so")) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /** The APK's libraries for this machine's ABI, into dir (each once: a file whose CRC matches is kept). */
   private static void extract(Path apk, Path dir) throws IOException {
     try (ZipFile zip = new ZipFile(apk.toFile())) {

@@ -3161,6 +3161,29 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", m.name(), m.descriptor(), false);
       return;
     }
+    if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "mapLibraryName".equals(m.name())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "mapLibraryName", m.descriptor(), false);
+      return;
+    }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName) && "getDeclaredField".equals(m.name())
+        && "(Ljava/lang/String;)Ljava/lang/reflect/Field;".equals(m.descriptor())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "getDeclaredField", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/reflect/Field;", false);
+      return;
+    }
+    if (opcode == INVOKEVIRTUAL && "java/lang/reflect/Field".equals(ownerName) && "setInt".equals(m.name())
+        && "(Ljava/lang/Object;I)V".equals(m.descriptor())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "fieldSetInt", "(Ljava/lang/reflect/Field;Ljava/lang/Object;I)V", false);
+      return;
+    }
+    if (opcode == INVOKESPECIAL && "java/io/RandomAccessFile".equals(ownerName) && "<init>".equals(m.name())
+        && "(Ljava/lang/String;Ljava/lang/String;)V".equals(m.descriptor())) {
+      // new RandomAccessFile(path, mode): the path (below the mode) goes through Natives.procPath first.
+      mv.visitInsn(SWAP);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "procPath", "(Ljava/lang/String;)Ljava/lang/String;", false);
+      mv.visitInsn(SWAP);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "java/lang/Runtime".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "loadLibrary".equals(m.name()) ? "runtimeLoadLibrary" : "runtimeLoad",
           "(Ljava/lang/Runtime;Ljava/lang/String;)V", false);

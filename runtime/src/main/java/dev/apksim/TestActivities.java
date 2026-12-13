@@ -1091,6 +1091,11 @@ public final class TestActivities {
           throw new IllegalStateException("app data slot", e);
         }
       }
+      if (instance) {
+        // A device gives every app its library folder; SoLoader (React Native) reads it before the first library loads.
+        String libDir = ElfLoader.libDirForApp();
+        if (libDir != null) app.getApplicationInfo().nativeLibraryDir = libDir;
+      }
       DeviceIdentity.beforeApplicationOnCreate(app);
       DeviceControls.applyAnimScaleOption(app);  // --anim-scale, so the app's startup code sees it too
       // Battery, Wi-Fi and network stickies: before the providers InstallState creates, which may read them (its
