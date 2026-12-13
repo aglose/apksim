@@ -199,7 +199,11 @@ int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 G
   `Class.forName` calls throughout the runtime and Robolectric assume. Relocation keeps one loader, changes nothing a
   launch does (no lookup added, the same jars by name: the class cache key, which covers the class path's jar names,
   is unchanged), and follows Robolectric upgrades on its own: `gradle deps` fetches, `build.sh` relocates whatever
-  jars name a relocated package. Measured: interleaved `bench.py` on the test app, origin/main against this, below.
+  jars name a relocated package. Measured (2026-12-12, interleaved `bench.py`, 6 rounds of 3, origin/main
+  against this, medians of the rounds' medians, on a machine at load 40-90 from other builds): test app warm 431 →
+  400 ms, cold 1697 → 1669 ms; a large debug app that also ships all of Guava warm 677 → 677 ms, cold 1844 → 2105 ms
+  (rounds 906-2151 against 969-2865: noise at that load). At first frame either app loads one of its own Guava
+  classes (`-Xlog:class+load`), so the AOT cache's copy of Guava it no longer uses cost it nothing.
 - **What runtime code may name.** Guava's types reach apksim's code through Robolectric's API (`ShadowSettings`'s
   `Table`, `ImmutableList` returns), so apksim's sources import `apksim.relocated.com.google.common...`, compiled
   against `work/runtime/lib` (SlotDevice and apksim's copies of `CppApkAssets`, `ResourceString`,
