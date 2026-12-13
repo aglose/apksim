@@ -202,6 +202,9 @@ public final class ZipRangeFetchCheck {
   static final class MockServer implements AutoCloseable {
     final HttpServer server;
     final String baseUrl;
+    // Counted before an answer's headers go out, never after its body: a client that drops a 200 it did not want
+    // returns while the handler is still writing, and a count added then would land after the next case's
+    // resetStats() (it once put a whole APK on the HEAD 403 case in CI).
     final AtomicLong bodyBytesSent = new AtomicLong();
     final AtomicInteger headCount = new AtomicInteger();
     final AtomicInteger getCount = new AtomicInteger();
@@ -277,16 +280,16 @@ public final class ZipRangeFetchCheck {
         }
         int len = end - start + 1;
         ex.getResponseHeaders().add("Content-Range", "bytes " + start + "-" + end + "/" + data.length);
+        bodyBytesSent.addAndGet(len);
         ex.sendResponseHeaders(206, len);
         ex.getResponseBody().write(data, start, len);
-        bodyBytesSent.addAndGet(len);
         ex.close();
         return;
       }
 
+      bodyBytesSent.addAndGet(data.length);
       ex.sendResponseHeaders(200, data.length);
       ex.getResponseBody().write(data);
-      bodyBytesSent.addAndGet(data.length);
       ex.close();
     }
 
