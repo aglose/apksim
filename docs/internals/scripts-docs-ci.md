@@ -112,7 +112,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gen-gles-shadows.py` (writes `gl/ShadowSimGLES20/30`), `jdi/Trace.java` and `jdi/Ret.java` (breakpoints and return
   values over JDWP), `translate-class.java` (one class's translation, for javap), `translate-all.java` (every class of
   an APK: time per pass and a hash per class, to profile the translator and check a change leaves output identical),
-  `corpus.py` + `corpus.json` + `link-check.java` (the app corpus, offline half, docs/corpus.md: ten open-source APKs
+  `corpus.py` + `corpus.json` + `link-check.java` (the app corpus, offline half, docs/corpus.md: sixteen open-source APKs
   by URL and SHA-256, never run; each class translated, the translated output's every invoke resolved as HotSpot would
   at its first run (IncompatibleClassChangeError, NoSuchMethodError, IllegalAccessError, AbstractMethodError: the shape
   of issues 275, 299, 522), and the arm64 libraries' imports no library, shim table or host provides; `--json`,
@@ -120,7 +120,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   knowledge removed, which must fail; a translator change that adds a shape the fixtures lack should add it there
   *and* be run through `corpus.py`; `.github/workflows/corpus.yml`, nightly, not required; the link check resolves
   against the runtime's whole class path ahead of the APK, as the launcher does, and `hidden by runtime` counts APK
-  classes a runtime jar answers for instead),
+  classes a runtime jar answers for instead), `corpus-run.py` (the launch half: each APK headless for 15 s, first frame
+  or the failure's first line; `--apksim` for the image; the `launch` job, weekly),
   `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the
   runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
   `library-fixture-check.sh` (CI quick check, and `--launch-only` in ci-smoke's app leg, which has no built checkout: `testapks/library-fixture`'s own
@@ -215,3 +216,4 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Python tools; skipped jobs count as passed for the required checks, which a workflow path filter would leave pending).
   `.github/workflows/corpus.yml`: nightly and by hand, `linux-build` (no test app), `corpus.py --selftest`, then
   `corpus.py --json` over `scripts/corpus.json`; the report is the artifact. Not required, and green whatever it finds.
+  The `launch` job (weekly and by hand): the image built, `corpus-run.py --selftest`, then every app launched in it.

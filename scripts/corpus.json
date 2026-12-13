@@ -109,6 +109,72 @@
     "https://f-droid.org/repo/org.fossify.gallery_40.apk",
     "https://f-droid.org/archive/org.fossify.gallery_40.apk"
    ]
+  },
+  {
+   "name": "trudido",
+   "stack": "Flutter (Dart AOT), a to-do app, arm64-v8a only",
+   "license": "GPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/com.trudido.app_2026.apk",
+   "sha256": "80a173a967653849ed4679d61fdabb7af067d8ecc02c8050160323a06c2286a6",
+   "urls": [
+    "https://f-droid.org/repo/com.trudido.app_2026.apk",
+    "https://f-droid.org/archive/com.trudido.app_2026.apk"
+   ]
+  },
+  {
+   "name": "tu-expense",
+   "stack": "Flutter (Dart AOT), an expense tracker with a local database, arm64-v8a only",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/com.tu.expense.manager_523.apk",
+   "sha256": "6de353e16783f405c77741f7665f3f0376e01dba4d7180c7cc9efc7e1bc7e70b",
+   "urls": [
+    "https://f-droid.org/repo/com.tu.expense.manager_523.apk",
+    "https://f-droid.org/archive/com.tu.expense.manager_523.apk"
+   ]
+  },
+  {
+   "name": "sossoldi",
+   "stack": "Flutter (Dart AOT), a finance app with SQLite, arm64-v8a only",
+   "license": "MIT",
+   "url": "https://f-droid.org/repo/com.ripster.sossoldi_1054.apk",
+   "sha256": "0f840076fbfc0054c1878629e328348470d3d3cf68a6b4e3ca884097ea29d37f",
+   "urls": [
+    "https://f-droid.org/repo/com.ripster.sossoldi_1054.apk",
+    "https://f-droid.org/archive/com.ripster.sossoldi_1054.apk"
+   ]
+  },
+  {
+   "name": "demodulate",
+   "stack": "React Native (Hermes), a small app, arm64-v8a only",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/dev.mateusznowak.demodulate_100224.apk",
+   "sha256": "8ab1670e85e8439494413af8347c373ff7e32845a22855e59a82b5d5c601d49d",
+   "urls": [
+    "https://f-droid.org/repo/dev.mateusznowak.demodulate_100224.apk",
+    "https://f-droid.org/archive/dev.mateusznowak.demodulate_100224.apk"
+   ]
+  },
+  {
+   "name": "syncup",
+   "stack": "React Native (Hermes), a larger app with native modules, arm64-v8a only",
+   "license": "MPL-2.0",
+   "url": "https://f-droid.org/repo/com.siddarthkay.syncup_29839066.apk",
+   "sha256": "b1fdd750713b4efc4a37c903518f3c88389b8ab5a64065a213e67b2a726fc2b2",
+   "urls": [
+    "https://f-droid.org/repo/com.siddarthkay.syncup_29839066.apk",
+    "https://f-droid.org/archive/com.siddarthkay.syncup_29839066.apk"
+   ]
+  },
+  {
+   "name": "luanti",
+   "stack": "Native C++ game engine on GLES (SDL-less, own EGL setup), all four ABIs in one APK",
+   "license": "LGPL-2.1-or-later",
+   "url": "https://f-droid.org/repo/net.minetest.minetest_5180001.apk",
+   "sha256": "6244e68e0d40caec7864b852aea1a15b8b43d650a6ea21d2e76b925b4d89dfac",
+   "urls": [
+    "https://f-droid.org/repo/net.minetest.minetest_5180001.apk",
+    "https://f-droid.org/archive/net.minetest.minetest_5180001.apk"
+   ]
   }
  ]
 }

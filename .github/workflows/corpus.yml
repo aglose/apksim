@@ -2,10 +2,13 @@
 # translated output link-checked and its native imports compared with the loader's shim, nothing launched. Findings are
 # the product, so the job passes whatever it finds; it fails only when the tool does (a build, a download or a hash).
 # Not a required check: it runs nightly and by hand, and the JSON report is the artifact (diff two with --fail-on-new).
+# The run-time half (job `launch`, scripts/corpus-run.py) runs weekly and by hand: every APK launched headless for 15 s
+# in the Linux image, its first frame or the failure's first line recorded (docs/corpus.md has the table).
 name: corpus
 on:
   schedule:
     - cron: '17 4 * * *'
+    - cron: '17 5 * * 0'
   workflow_dispatch:
     inputs:
       only:
@@ -17,6 +20,7 @@ permissions:
 
 jobs:
   corpus:
+    if: github.event.schedule != '17 5 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -50,5 +54,38 @@ jobs:
         if: always()
         with:
           name: corpus-report
+          path: out/
+          retention-days: 30
+
+  launch:
+    # Weekly and by hand, not nightly: 16 launches of 15 s each, in the image (the same one the smoke test runs).
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 5 * * 0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-build
+      - name: Downloaded APKs
+        uses: actions/cache/restore@v4
+        with:
+          path: work/corpus
+          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+      - name: The runner's own proof (its parsing of a launch's output)
+        run: python3 scripts/corpus-run.py --selftest
+      - name: Build the image
+        run: scripts/docker-build.sh apksim:corpus
+      - name: Launch every app
+        shell: bash
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          mkdir -p out
+          python3 scripts/corpus-run.py --apksim 'docker run --rm --init -v {dir}:/work apksim:corpus' \
+            --json out/corpus-run.json --markdown out/corpus-run.md ${ONLY:+--only "$ONLY"} | tee out/corpus-run.txt
+          cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: corpus-run-report
           path: out/
           retention-days: 30
