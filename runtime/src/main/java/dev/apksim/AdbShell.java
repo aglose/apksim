@@ -1479,23 +1479,47 @@ final class AdbShell {
     return 0;
   }
 
+  // dumpsys activity [activities|top] | window [windows] | package [PKG] | alarm | jobscheduler | notification |
+  // bluetooth_manager: state this process keeps, in the layout of a device's dump (Dumpsys).
   private int dumpsys(List<String> a) throws Exception {
     String service = a.isEmpty() ? "" : a.get(0);
     switch (service) {
-      case "activity" -> {
-        if (a.size() > 1 && (a.get(1).equals("activities") || a.get(1).equals("top") || a.get(1).equals("a"))) {
-          String top = control("activity");
-          print("  mResumedActivity: ActivityRecord{0 u0 " + pkg() + "/" + top + " t1}\n");
-          print("  ResumedActivity: ActivityRecord{0 u0 " + pkg() + "/" + top + " t1}\n");
+      case "-l" -> {
+        print("Currently running services:\n  activity\n  alarm\n  bluetooth_manager\n  jobscheduler\n  notification\n  package\n  window\n");
+        return 0;
+      }
+      case "activity", "a" -> {
+        String sub = a.size() > 1 ? a.get(1) : "activities";
+        if (sub.equals("activities") || sub.equals("top") || sub.equals("a")) {
+          print(Dumpsys.activities(pkg(), sub.equals("top")));
           return 0;
         }
         print("apksim: dumpsys activity supports `activities` and `top`\n");
         return 0;
       }
-      case "window" -> {
-        String top = control("activity");
-        print("  mCurrentFocus=Window{0 u0 " + pkg() + "/" + top + "}\n");
-        print("  mFocusedApp=ActivityRecord{0 u0 " + pkg() + "/" + top + " t1}\n");
+      case "window", "windows" -> {
+        print(Dumpsys.windows(pkg()));
+        return 0;
+      }
+      case "package" -> {
+        print(onMain(() -> Dumpsys.pkg(a.size() > 1 ? a.get(a.size() - 1) : null, app())));
+        return 0;
+      }
+      case "alarm" -> {
+        print(onMain(() -> Dumpsys.alarms(app(), pkg())));
+        return 0;
+      }
+      case "jobscheduler" -> {
+        java.util.Set<Integer> running = new java.util.HashSet<>();
+        for (String j : control("jobs").split(" ; ")) {
+          java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+): .* running").matcher(j);
+          if (m.find()) running.add(Integer.parseInt(m.group(1)));
+        }
+        print(onMain(() -> Dumpsys.jobs(app(), pkg(), running)));
+        return 0;
+      }
+      case "notification" -> {
+        print(onMain(() -> Dumpsys.notifications(app(), pkg())));
         return 0;
       }
       case "bluetooth_manager" -> {

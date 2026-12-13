@@ -29,8 +29,24 @@ PKG 1`, `pm list packages|features|instrumentation`, `pm path|grant|revoke`, `wm
 global|system|secure` (`animator_duration_scale` = `animscale`, `font_scale` = `fontscale`, global `bluetooth_on` =
 `bluetooth`), `svc wifi|data enable|disable`, `cmd wifi set-wifi-enabled enabled|disabled` and `cmd phone data enable|disable` (= `network wifi|cellular`), `svc bluetooth enable|disable` and `cmd bluetooth_manager enable|disable|wait-for-state:STATE_X` (=
 `bluetooth`), `dumpsys bluetooth_manager` (enabled, state, address, name), `cmd uimode night yes|no`, `getprop`
-(`sys.boot_completed=1` once the app is up), `run-as PKG`, `ls/cat/rm/mkdir`, `dumpsys activity top`, and
-`adb shell apksim CMD...` for any control command. `adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
+(`sys.boot_completed=1` once the app is up), `run-as PKG`, `ls/cat/rm/mkdir`, `dumpsys` (below), and
+`adb shell apksim CMD...` for any control command. `adb shell dumpsys SERVICE` is `Dumpsys`: text in the layout of a device's dump where tools grep it, built from state
+this process keeps, and only that (no battery stats or per-uid policy). `activity activities` has `Display #0`, the
+task, one `Hist #N: ActivityRecord{hash u0 PKG/.Act t1}` per stack entry with its `state=RESUMED|PAUSED|STOPPED`
+(Host's `stack` control command, top first), then `mResumedActivity:`, `ResumedActivity:` and `topResumedActivity=`;
+`activity top` is the `TASK PKG id=1` / `  ACTIVITY PKG/.Act hash pid=N` form. `window windows` lists each window
+`Window #N Window{hash u0 PKG/CLASS}:` top first, with `mFrame=[l,t][r,b]`, `mHasSurface`, then `mCurrentFocus`
+(the resumed window when none has window focus, as headless) and `mFocusedApp`. `package PKG` is `Package [PKG]`
+with `versionCode=N minSdk=N targetSdk=N`, `versionName=`, flags, install times, requested, install and runtime
+permissions with `granted=`; another name prints `Unable to find package: NAME`. `alarm` has `Pending alarm batches:`
+and a `Batch{}` with `ELAPSED_REALTIME #0: Alarm{hash type 3 origWhen N whenElapsed N package PKG}` per alarm the
+shadow AlarmManager holds; `jobscheduler` has `Registered jobs:` with `JOB #u0aN/ID: hash PKG/.Service`, its
+JobInfo constraints and latency, and `Active jobs:` (those `jobs` shows as running); `notification` has
+`NotificationRecord(0xhash: pkg=PKG user=UserHandle{0} id=N tag=T importance=N key=0|PKG|N|T|UID: Notification(...))`
+and the extras (`android.title=String (...)`). `bluetooth_manager` is unchanged; `dumpsys -l` lists these.
+Not done: the dumps' device-wide sections, `dumpsys meminfo|battery|display|...`, and an `activity` subcommand other
+than `activities` and `top`. `scripts/adb-check.py` checks every format above.
+`adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
 tee back when the stream is reassigned); supports `-d -c -t N -T N -s -e`, `TAG:LEVEL` and `*:S`.
 `adb push/pull` (and `ls`) see `/data/data/PKG` = `/data/user/0/PKG` (the app's persistent data folder),

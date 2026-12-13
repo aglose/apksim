@@ -217,6 +217,47 @@ def covered_windows(serial, port):
     close()
 
 
+def dumpsys(serial):
+    """`dumpsys activity activities|top`, `window windows`, `package`, `alarm`, `jobscheduler` and `notification`, in the
+    formats tools grep: ActivityRecord and Window lines, Package [..] with versionName, Alarm and JOB and
+    NotificationRecord entries from what the app scheduled and posted."""
+    pkg = "dev.apksim.composeapp"
+    adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://notify?kind=ongoing")
+    adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://bluetooth")
+    time.sleep(1)
+    out = adb(serial, "shell", "dumpsys", "activity", "activities")
+    if "ACTIVITY MANAGER ACTIVITIES" not in out or not re.search(r"Hist\s+#0: ActivityRecord\{\w+ u0 " + pkg + r"/\S+ t\d+\}", out):
+        fail(f"dumpsys activity activities lacks the stack's ActivityRecords: {out[:400]!r}")
+    m = re.search(r"mResumedActivity: ActivityRecord\{\w+ u0 " + pkg + r"/(\S+) t\d+\}", out)
+    if not m or "BluetoothActivity" not in m.group(1) or "state=RESUMED" not in out:
+        fail(f"dumpsys activity activities: resumed activity is not the Bluetooth screen: {out[:600]!r}")
+    top = adb(serial, "shell", "dumpsys", "activity", "top")
+    if not re.search(r"^TASK " + pkg + r" id=\d+", top, re.M) or not re.search(r"^  ACTIVITY " + pkg + "/", top, re.M):
+        fail(f"dumpsys activity top is not TASK/ACTIVITY lines: {top[:300]!r}")
+    out = adb(serial, "shell", "dumpsys", "window", "windows")
+    if not re.search(r"Window #0 Window\{\w+ u0 " + pkg + r"/\S+\}:", out) or not re.search(r"mFrame=\[0,0\]\[\d+,\d+\]", out) \
+            or not re.search(r"mCurrentFocus=Window\{\w+ u0 " + pkg, out):
+        fail(f"dumpsys window windows lacks the app's window: {out[:600]!r}")
+    out = adb(serial, "shell", "dumpsys", "package", pkg)
+    if f"Package [{pkg}]" not in out or not re.search(r"versionName=\S+", out) or not re.search(r"versionCode=\d+ minSdk=\d+ targetSdk=\d+", out) \
+            or "android.permission.INTERNET" not in out:
+        fail(f"dumpsys package {pkg} lacks the package's record: {out[:600]!r}")
+    if "Unable to find package: no.such.pkg" not in adb(serial, "shell", "dumpsys", "package", "no.such.pkg"):
+        fail("dumpsys package of an unknown package did not say so")
+    out = adb(serial, "shell", "dumpsys", "alarm")
+    if "Current Alarm Manager state:" not in out or not re.search(r"Pending alarm batches: \d+", out):
+        fail(f"dumpsys alarm is not the alarm manager's state: {out[:400]!r}")
+    out = adb(serial, "shell", "dumpsys", "jobscheduler")
+    if "Current JobScheduler state:" not in out or "Registered jobs:" not in out:
+        fail(f"dumpsys jobscheduler is not the scheduler's state: {out[:400]!r}")
+    out = adb(serial, "shell", "dumpsys", "notification")
+    rec = re.search(r"NotificationRecord\(0x\w+: pkg=" + pkg + r" user=UserHandle\{0\} id=\d+ tag=\S+ importance=\d+ key=0\|" + pkg + r"\|", out)
+    if "Current Notification Manager state:" not in out or not rec or "android.title=" not in out:
+        fail(f"dumpsys notification lacks the posted notification's record: {out[:800]!r}")
+    if "Can't find service: nope" not in adb(serial, "shell", "dumpsys", "nope"):
+        fail("dumpsys of an unknown service did not say so")
+
+
 def wait_texts(port, want, seconds=10):
     """The screen's texts once every one of `want` is among them; fails after `seconds`."""
     deadline = time.time() + seconds
@@ -344,6 +385,7 @@ def main():
         else:
             fail(f"the hold had not lifted 5 s after input swipe returned (wanted {want!r}): {texts}")
         bluetooth(serial, port)
+        dumpsys(serial)
         covered_windows(serial, port)
         if request(port, "finish") != "ok":
             fail("finish was not answered")
@@ -354,7 +396,7 @@ def main():
     if "Success" not in adb(serial, "uninstall", PKG, check=False):
         fail("adb uninstall failed")
     print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
-          " UiAutomation read and tap, input swipe hold, pm list features, svc bluetooth, windows covered by dialogs")
+          " UiAutomation read and tap, input swipe hold, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":

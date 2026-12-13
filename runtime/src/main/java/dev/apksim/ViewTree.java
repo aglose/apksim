@@ -86,7 +86,7 @@ final class ViewTree {
     return null;
   }
 
-  private static boolean flag(Activity a, String name) {
+  static boolean flag(Activity a, String name) {
     try {
       Field f = Activity.class.getDeclaredField(name);
       f.setAccessible(true);

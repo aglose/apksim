@@ -2863,6 +2863,10 @@ public class Host {
       case "activity" -> {
         return stack.isEmpty() ? "none" : stack.peek().get().getClass().getName();
       }
+      case "stack" -> {
+        // stack: the activity stack from the top, "Class=resumed|paused|stopped|finishing; ..." (adb's dumpsys activity).
+        return Dumpsys.stackLine(stack);
+      }
       case "ui-tree" -> {
         // Combined activity + `nodes tree` in one control round-trip (scripts/crawl.py).
         // `ui-tree fast` skips TextTruncation reflection (only needed by font-scale/locale sweeps).
