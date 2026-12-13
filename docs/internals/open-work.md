@@ -37,6 +37,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   answer is not checked again, and `ClassCache.open` gives test runs no key of their own).
 - **Frame pacing to a strict 120 Hz:** remaining stragglers come from CPU raster (~6-7 ms for busy full-screen
   frames, single core) and GPU wait on heavy shaders. Not yet tried: zero-copy GPU output (render into Bitmap memory).
+  Measured 2026-12-13 (hwui-gpu-spike.md): that raster cost is the owner's effect screens only (5-9 ms). On the test
+  app's scroll screens raster is 0.4-1.3 ms and 12-23% of frames are still off the grid headless, so those
+  stragglers are not raster and a GPU pipeline would not move them; HWUI on the GPU was a no-go as planned.
 - **Display vsync pacing is the default (2026-11-03):** Host starts each animation frame 0.3 ms after the display's
   vsync (CADisplayLink on the window, `SimWindow.untilVsync`), falling back to its 120 Hz grid whenever no vsyncs
   arrive (window hidden, display asleep, headless, test runs); `--jvm -Dapksim.vsync=grid` keeps the grid. A/B on a

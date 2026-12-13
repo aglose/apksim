@@ -1,8 +1,15 @@
 # HWUI on the GPU: the spike's result (B0, 2026-12-13)
 
-Agent reference notes. This is the written go/no-go that track B of the gaps plan (docs/gaps-plan.md, pull request
-772) asks for before any of B1-B3 starts. The spike's code is on the branch `t3/hwui-gpu-spike`, pushed and not
-for merging.
+Agent reference notes. This is the written go/no-go that track B of the gaps plan asks for before any of B1-B3
+starts. The plan is `docs/gaps-plan.md` in pull request 772, not on main when this was written, so what it asks is
+repeated here. The spike's code is on the branch `t3/hwui-gpu-spike`, pushed and not for merging.
+
+The plan: HWUI moves from its CPU pipeline to a GPU one, by (a) `SkiaOpenGLPipeline` on ANGLE or (b) a small Metal
+pipeline on Skia's Metal backend, and go only if all four hold: frame times at least as good as today's on the test
+app's Shader tab and an effect-heavy screen of the owner's app, and better on busy full-screen frames; idle
+footprint within +20 MB of today's; a first frame no later; pictures within the tolerance `diff` uses. After a go
+come B1 (a surface the window shows without a copy), B2 (GPU or CPU chosen at start) and B3 (removing apksim's own
+Metal paths). The plan's fallback is to keep the CPU pipeline and move raster to a second thread.
 
 ## Result
 
@@ -14,7 +21,8 @@ for merging.
   It is also not "the least new code": the pipeline and `EglManager` are Android-only sources (below).
 - **A Metal pipeline on Skia's Metal backend: the frame-time criterion holds, the others do not, or are not shown.**
   Raster-thread time on the owner's effect screens falls from 5-9 ms to 0.8-1.3 ms. Against that: any process that
-  draws with Metal holds about 112 MB more while frames are drawn and for about 5 s after, on every screen (today
+  draws with Metal holds 112-132 MB more (118 MB for a phone-size target) while frames are drawn and for about 5 s
+  after, on every screen (today
   only where an AGSL shader runs); the first frame is 36-90 ms later unless a standby makes the context and a shader
   cache is on disk, and 160-385 ms later the first time a shader is ever seen; pictures are never bit-exact.
 - **The library was not built.** `libandroid_runtime` with a GPU pipeline needs a partial AOSP checkout and a Soong
@@ -22,7 +30,7 @@ for merging.
   files are 2 GB), so the fetch was not started: see "The library build". Every GPU figure here is therefore from
   replaying frames HWUI recorded, through the same Skia revision, not from HWUI drawing on the GPU inside apksim.
 
-What would change the answer: the owner accepting ~112 MB more while a screen animates, and a machine with room
+What would change the answer: the owner accepting ~120 MB more while a screen animates, and a machine with room
 for the build, to get the two figures a replay cannot give (footprint and first frame inside a real instance).
 Without both, the fallback stands (last section).
 
@@ -91,10 +99,12 @@ Milliseconds per frame, median of two paced runs where two were made (p95 in bra
 | Test app, home scroll | 1.27 | 1.25 | 1.5 (3.9) | 1.15 (1.5) |
 | Test app, `apksim://bitmaps?header=1` scroll | 0.36 | 0.87 | 0.66 | 0.68 |
 
-- The owner's two screens are the busy full-screen frames, and there the GPU is 4-6 times faster. Both run at
+- The owner's two screens are the busy full-screen frames, and there the GPU is 4.5-7 times faster. Both run at
   30 fps by the app's own choice of shader clock, so the gain is headroom, not a higher frame rate on these two.
-- The Shader tab is a draw: today's frames replayed on the CPU take 1.5 ms (the instance's 3.0 includes HWUI's
-  overhead), plus 0.45 ms of Metal a frame ahead; Metal takes 2.1 ms with the shader in the frame itself.
+- The Shader tab is a draw. One extra capture, the only one made with apksim's Metal paths on (three of today's
+  own frames, where the shader arrives as a bitmap), replays on the CPU in 1.5 ms: the instance's 3.0 includes
+  HWUI's overhead. Beside that, the instance's `fps` shows 0.45 ms of apksim's Metal shader a frame ahead. Metal
+  takes 2.1 ms with the shader in the frame itself.
 - Plain screens gain nothing: their CPU raster is already about a millisecond.
 - The raster thread itself is busy 0.09-0.8 ms a frame on Metal (not waiting for the GPU).
 - Reading a finished frame back to memory, as a pipeline without B1's surface would have to: +2.2-2.9 ms on Metal,
@@ -102,9 +112,9 @@ Milliseconds per frame, median of two paced runs where two were made (p95 in bra
 
 ## Footprint
 
-- **A bare Metal render pass costs about 112 MB while a process draws.** A 30-line program (device, queue, one
+- **A bare Metal render pass costs 112-132 MB while a process draws.** A 30-line program (device, queue, one
   texture, one empty render pass a frame): 4 MB before the first pass, 116-136 MB after it for a 64x64, a phone and
-  a 2560x1600 target, and 10, 16 and 30 MB five seconds after the last frame. `footprint` lists it as "Owned
+  a 2560x1600 target (116, 122.5 and 136 MB in that order), and 10, 16 and 30 MB five seconds after the last frame. `footprint` lists it as "Owned
   physical footprint (unmapped) (graphics)", reclaimable once it rests. It is the driver's, not Skia's.
 - apksim already pays it wherever an AGSL shader runs: the test app is 216 MB idle on Home (1 MB of graphics),
   411 MB on the Shader tab (101 MB of graphics), 271 MB eight seconds after leaving it. A GPU pipeline pays it on
@@ -126,7 +136,7 @@ Milliseconds per frame, median of two paced runs where two were made (p95 in bra
 
 A warm launch's first frame is ~220 ms today, so 36-90 ms more is a regression unless both answers the plan names
 work: the standby makes the context (it is the same process as the launch it becomes, so this is possible, at
-+4 MB for the device, or +112 MB for 5 s if it also draws a warm-up pass), and the cache is on disk. Neither was
++4 MB for the device, or about +118 MB for 5 s if it also draws a warm-up pass), and the cache is on disk. Neither was
 tried inside apksim. The first launch after an app update or a macOS update compiles again: 0.16-0.4 s on Metal.
 
 ## Pictures
@@ -201,10 +211,10 @@ Not done. What it needs, and what stopped it:
   with a trim when frames stop; the layer-queue fix; a check of the rebuilt library's JNI tables against the jar.
   Its first measurements are the two this spike could not make: footprint at rest and first frame, in an instance.
 - **B2** as planned (`--renderer auto|gpu|cpu`), with two additions from here: a memory rule (the driver's
-  ~112 MB is why `--instrument`, `--snapshot`, fleets and the image stay on the CPU), and the cold-cache case,
+  ~120 MB is why `--instrument`, `--snapshot`, fleets and the image stay on the CPU), and the cold-cache case,
   where the first frame should be drawn on the CPU while the pipelines compile.
 - **B3** would then remove `TrackedRuntimeShader`, `GpuRenderNode` and `AgslTranslator` from the GPU renderer. The
-  replay says Skia's own shaders are as fast on the Shader tab and 4-6 times faster on the effect screens.
+  replay says Skia's own shaders are as fast on the Shader tab and 4.5-7 times faster on the effect screens.
 
 ## The fallback
 
