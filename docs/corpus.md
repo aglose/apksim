@@ -92,16 +92,17 @@ runner (the apps ship arm64-v8a libraries: an x86_64 image would load none of th
 to the job summary and keeps the JSON as `corpus-run-report`. Not a required check; a hand dispatch runs the nightly job too (its `only` input narrows both). Times from a shared
 runner are for comparing one week with the next, not with a Mac's.
 
-### Result (apksim a4a7b81b, macOS, December 2026, `--seconds 15`)
+### Result (apksim 194bdb33, macOS, 2026-12-13, `--seconds 15`)
 
 | APK | stack | result | what happened |
 |---|---|---|---|
-| markor | plain Views | ok, first frame 2.4 s | |
-| wikipedia | Views + Kotlin, R8 | ok, 3.4 s | |
-| homeassistant | Kotlin + Compose, R8 | ok, 3.1 s | |
+| markor | plain Views | ok, first frame 3.4 s | |
+| wikipedia | Views + Kotlin, R8 | ok, 3.1 s | |
+| homeassistant | Kotlin + Compose, R8 | ok, 2.4 s | |
 | florisboard | Compose, Rust library | ok, 3.6 s | |
-| mpv | libmpv, FFmpeg | ok, 1.9 s | |
-| fossify-gallery | Views, image codecs | ok, 2.1 s | |
+| gramophone | Media3 | ok, 2.8 s | (crashed on the runtime's Guava before relocation, D1) |
+| mpv | libmpv, FFmpeg | ok, 1.8 s | |
+| fossify-gallery | Views, image codecs | ok, 2.2 s | |
 | localsend | Flutter | fail | exit 134: Dart's event handler aborts, `pipe2` unsupported by the loader (`eventhandler_linux.cc: 78: Pipe creation failed`) |
 | trudido | Flutter | fail | the same abort |
 | tu-expense | Flutter | fail | the same abort |
@@ -109,13 +110,11 @@ runner are for comparing one week with the next, not with a Mac's.
 | jitsi | React Native, WebRTC | fail | `NullPointerException: Cannot invoke "f3.z.z()" because "<local9>" is null at f3.N.u` (React Native start-up) |
 | demodulate | React Native | fail | exit 10: `NullPointerException` in `java.io.File.<init>` from SoLoader's `ApplicationSoSource` (the application's native library folder is null) |
 | syncup | React Native | fail | the same SoLoader `NullPointerException` |
-| gramophone | Media3 | fail | `NoSuchMethodError: com.google.common.base.Joiner.<init>(String, int)` from the app's `kotlinx.coroutines.flow.FlowKt.<clinit>`: the runtime's Guava answers before the app's |
 | wireguard | Go library | fail | killed by SIGSYS about 1 s in (`libwg-go.so`: `setresuid`, `setresgid` have no implementation) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
-Six of sixteen reach a first frame. No React Native app of the list runs today (one that does was wanted: the
-three that exist stop in start-up code, two of them in the same SoLoader call, which is the next thing to look at), nor does any Flutter one. The gramophone row is the runtime's Guava answering before the app's (`guava` in `work/lib` shadows `com.google.common`
-in the app's DEX); it should change when that is fixed. A row that changes between two weekly runs is the signal; read the
+Seven of sixteen reach a first frame (times are one run each, with the machine not idle). No React Native app of the list runs today (one that does was wanted: the
+three that exist stop in start-up code, two of them in the same SoLoader call, which is the next thing to look at), nor does any Flutter one. A row that changes between two weekly runs is the signal; read the
 JSON of both.
 
 ## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down: December 2026)
