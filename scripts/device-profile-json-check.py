@@ -16,7 +16,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAUNCHER = os.environ.get("APKSIM_LAUNCHER", os.path.join(ROOT, "apksim"))
-APK = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+APK = ARGS[0] if ARGS else os.path.join(ROOT, "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
 PORT = 7461
 OK = True
 
@@ -66,7 +67,7 @@ with tempfile.TemporaryDirectory() as d:
                             "features": ["android.hardware.nfc", "android.hardware.telephony=false"],
                             "settings": {"global:foo": "bar"}, "build": {"MODEL": "TeamPhone"}}, d)
     check(rc == 0 and out == ["--device", "1080x1920px@240dpi", "--locale", "fr-FR", "--font-scale", "1.3", "--appearance", "dark",
-                              "--max-fps", "60", "--sensor", "light=300", "--location", "51.5007,-0.1246", "--build", "MODEL=TeamPhone",
+                              "--max-fps", "60", "--sensor", "light=300", "--location", "51.5007000,-0.1246000", "--build", "MODEL=TeamPhone",
                               "--feature", "android.hardware.nfc", "--feature", "android.hardware.telephony=false",
                               "--setting", "global:foo=bar"], f"a profile expands to launcher options ({rc} {out})")
     rc, out, err = args_of({"nigth": True}, d)
@@ -77,7 +78,21 @@ with tempfile.TemporaryDirectory() as d:
     check(rc == 2 and "1-120" in err, "a refresh rate over 120 is refused")
     rc, out, err = args_of({"location": "here"}, d)
     check(rc == 2, "a bad location is refused")
+    rc, out, err = args_of({"build": {"X=1\n--no-sandbox\n--build\nY": "z"}}, d)
+    check(rc == 2, "a build key with a line break cannot add launcher options")
+    rc, out, err = args_of({"settings": {"global:a\n--jvm\n-Dx": "z"}}, d)
+    check(rc == 2, "a setting key with a line break cannot add launcher options")
+    rc, out, err = args_of({"location": [1e-05, 2.5]}, d)
+    check(rc == 0 and out == ["--location", "0.0000100,2.5000000"], "a small coordinate is not written in exponent form")
+    rc, out, err = args_of({}, d)
+    check(rc == 0 and out == [], "an empty profile expands to nothing")
+    os.environ["APKSIM_PROFILE_NO_DEVICE"] = "1"
+    rc, out, err = args_of({"device": "tablet", "kind": "tv", "locale": "fr-FR"}, d)
+    del os.environ["APKSIM_PROFILE_NO_DEVICE"]
+    check(rc == 0 and out == ["--locale", "fr-FR"], "a default profile's device is left out under a command line that names one")
 
+    if "--converter-only" in sys.argv:
+        sys.exit(0 if OK else 1)
     prof = os.path.join(d, "team.json")
     with open(prof, "w") as f:
         json.dump({"size": [1080, 1920], "density": 240, "locale": "fr-FR", "night": True, "fontScale": 1.3,

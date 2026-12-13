@@ -234,3 +234,11 @@ env and file defaults, the command line beating them, `wear` round, `auto` in ca
 last needs `adb`). Not done: Skin kinds and the serve device menu know `wear` and `auto` as device names only, not as a
 skin's `kind`; `auto` has no car services (no `CarService`, vehicle properties, car app library), its bars are not
 Automotive's, and it keeps a phone's sensors.
+
+Review notes for the above: serve's own instances get `APKSIM_DEVICE_PROFILE=` (empty) from `Serve.instanceEnvironment`, so
+the owner's default is not every tab's; a default profile's device keys (`device`, `size`, `density`, `kind`) are dropped
+when the command line has `--device`, `--skin` or `--device-kind` (`APKSIM_PROFILE_NO_DEVICE`); the converter refuses line
+breaks in keys (a profile cannot add launcher options); `--location` builds `LocationSim` in `DeviceControls`'
+constructor, before the first activity. A failure bundle's `repro.sh` and a warm launch's cold fallback replay the original
+command line without the default profile (`ORIG`), so replay with the same `device.json`. The serve page's device menu
+(`serve.html`, `compare.html`) and `scripts/mcp.py` do not list `wear` and `auto`; the `--device` option accepts them.

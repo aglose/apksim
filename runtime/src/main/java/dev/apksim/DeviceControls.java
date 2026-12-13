@@ -118,6 +118,7 @@ final class DeviceControls {
     this.h = h;
     this.permissions = new Permissions(app);
     this.keyboard = new SoftKeyboard(app);
+    if (System.getProperty("apksim.location") != null) location();  // --location: the fix is there before the first activity reads it
   }
 
   /** Launch options (--appearance, --locale, --font-scale), applied before the first activity starts. */

@@ -19,6 +19,7 @@ A profile is a JSON object; every key is optional:
 An unknown key or a bad value exits 2 with a message on stderr, so a typo in a shared file is not silently ignored.
 """
 import json
+import os
 import re
 import sys
 
@@ -48,6 +49,9 @@ def expand(p):
         if k not in KEYS:
             die(f"unknown key {k!r} (known: {', '.join(sorted(KEYS - {'comment'}))})")
     out = []
+    if os.environ.get("APKSIM_PROFILE_NO_DEVICE"):
+        # A default profile under a command line that names the device (or a skin, whose device it is): keep its device out.
+        p = {k: v for k, v in p.items() if k not in ("device", "size", "density", "kind")}
     size, density = p.get("size"), p.get("density")
     if "device" in p and (size is not None or density is not None):
         die("device and size/density say the same thing: give one")
@@ -56,9 +60,9 @@ def expand(p):
             die("size and density go together")
         if not (isinstance(size, list) and len(size) == 2 and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in size)):
             die('size is [width, height] in pixels, e.g. [1080, 2340]')
-        if isinstance(density, bool) or not isinstance(density, (int, float)) or density <= 0:
-            die("density is dpi, e.g. 420")
-        out += ["--device", f"{size[0]}x{size[1]}px@{density:g}dpi"]
+        if isinstance(density, bool) or not isinstance(density, (int, float)) or not 120 <= density <= 640:
+            die("density is dpi, 120-640, e.g. 420")
+        out += ["--device", f"{size[0]}x{size[1]}px@{density:.4f}".rstrip("0").rstrip(".") + "dpi"]
     elif "device" in p:
         out += ["--device", text(p["device"], "device")]
     if "kind" in p:
@@ -95,11 +99,13 @@ def expand(p):
     if "location" in p:
         loc = p["location"]
         if isinstance(loc, list) and len(loc) == 2 and all(isinstance(n, (int, float)) and not isinstance(n, bool) for n in loc):
-            loc = f"{loc[0]},{loc[1]}"
+            loc = f"{loc[0]:.7f},{loc[1]:.7f}"
         if not isinstance(loc, str) or not re.fullmatch(r"-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?", loc):
             die('location is [latitude, longitude] or "lat,lng"')
         out += ["--location", loc.replace(" ", "")]
     for k, v in (p.get("build") or {}).items():
+        if not re.fullmatch(r"[A-Za-z0-9_.]+", str(k)):
+            die(f"build field {k!r}")
         out += ["--build", f"{k}={text(v, 'build ' + k)}"]
     feats = p.get("features") or []
     if isinstance(feats, dict):
@@ -107,7 +113,7 @@ def expand(p):
     for f in feats:
         out += ["--feature", text(f, "feature")]
     for k, v in (p.get("settings") or {}).items():
-        if not re.match(r"(global|secure|system):", k):
+        if not re.fullmatch(r"(global|secure|system):[^=\n\r]+", k):
             die(f"setting {k!r} is global|secure|system:KEY")
         out += ["--setting", f"{k}={text(v, 'setting ' + k)}"]
     if "permissions" in p:

@@ -296,7 +296,13 @@ fi
 # come first, so every option on the command line wins over it; a standby's own boot reads none.
 if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
   DEFAULT_PROFILE="${APKSIM_DEVICE_PROFILE-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim/device.json}"
-  if [[ -n "$DEFAULT_PROFILE" && -r "$DEFAULT_PROFILE" ]]; then set -- --device-profile "$DEFAULT_PROFILE" "$@"; fi
+  if [[ -n "$DEFAULT_PROFILE" && -r "$DEFAULT_PROFILE" ]]; then
+    # Its device (size, kind) stays out when the command line names a device or a skin (whose device it is).
+    for DP_ARG in "$@"; do
+      case "$DP_ARG" in --device|--skin|--device-kind) export APKSIM_PROFILE_NO_DEVICE=1; break ;; esac
+    done
+    set -- --device-profile "$DEFAULT_PROFILE" "$@"
+  fi
 fi
 while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   case "$1" in

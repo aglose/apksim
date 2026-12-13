@@ -843,6 +843,7 @@ public final class Serve {
 
   /** As {@link #instanceEnvironment(ProcessBuilder)}, with the agent's variables read once by the caller. */
   void instanceEnvironment(ProcessBuilder pb, Map<String, String> beamEnv) {
+    pb.environment().put("APKSIM_DEVICE_PROFILE", "");  // the owner's default device is not every tab's
     if (coreDumps) pb.environment().remove("APKSIM_NO_CORE");
     else pb.environment().put("APKSIM_NO_CORE", "1");
     // Standbys (issue 561): the launcher uses them on the Mac unless told 0, on Linux only when told 1.
