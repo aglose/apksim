@@ -14,10 +14,14 @@ a drifting machine does not favour either tool. apksim runs warm (handed to a st
 --cold. The numbers are for one machine at one moment: read them with the machine's load beside them (printed).
 
 The Android CLI is Google's, installed and licensed by the user: ANDROID_CLI_APKSIM=1 android apksim ... runs the
-user's own copy, and this script learns its flags from its `help` output only. When `android` is missing, is not
+user's own copy. Its flags and its log lines were taken from its own `help` output and log of the build that
+`android apksim -- version` reported as droidsim 0.1.0 (pack 1.1.17205650); another build may change them, and the
+leg then fails or is skipped. The pid it reports in its `DROIDSIM-RUN bound` line is the same as the pid column of
+its log lines (the engine's), and `DROIDSIM-GPU first frame` follows the window's first relayout, after the app has
+drawn. apksim runs with --no-network and a control port, as bench.py does; the other tool gets neither. When `android` is missing, is not
 the build that has the `apksim` command, or wants input (a download to accept), that leg is skipped and apksim
-alone is measured. Not run in CI. Do not put the Android CLI's numbers in the README or site pages (docs/internals/
-scripts-docs-ci.md: the open licence question)."""
+alone is measured. Not run in CI. Do not put the Android CLI's numbers in the README or site pages (the open licence
+question: docs/internals/scripts-docs-ci.md)."""
 import os, re, shutil, socket, statistics, subprocess, sys, threading, time
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 launcher = os.path.join(root, "apksim")
@@ -41,7 +45,12 @@ while i < len(argv):
         want_android = False
     elif a == "--hold" and i + 1 < len(argv):
         i += 1
-        hold = float(argv[i])
+        try:
+            hold = float(argv[i])
+        except ValueError:
+            usage()
+        if hold < 3:
+            sys.exit("--hold: at least 3 s (apksim boots its next standby after a launch, which would overlap the next run)")
     elif a.startswith("--"):
         usage()
     else:
@@ -129,7 +138,7 @@ def run(cmd, env, frame_re, pid_re, port_re, measure, quit):
         if "frame" in seen:
             time.sleep(hold)
             fp, sb = measure(seen)
-    except (OSError, TypeError, ValueError, AttributeError, subprocess.SubprocessError):
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, subprocess.SubprocessError):
         pass
     finally:
         try:
