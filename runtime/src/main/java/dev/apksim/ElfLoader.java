@@ -22,7 +22,24 @@ final class ElfLoader {
     if (libDir != null) return libDir;
     Path dir = Path.of(System.getProperty("apksim.cache"), "lib");
     Files.createDirectories(dir);
-    try (ZipFile zip = new ZipFile(System.getProperty("apksim.apk"))) {
+    // The base APK's libraries, then its splits' (the ABI split's, when the app is a set of splits: Splits).
+    java.util.List<Path> apks = new java.util.ArrayList<>();
+    apks.add(Path.of(System.getProperty("apksim.apk")));
+    apks.addAll(Splits.splitPaths());
+    for (Path apk : apks) extract(apk, dir);
+    System.load(HostOs.runtimeLib("libelfloader").toString());
+    if (HostOs.MAC) {
+      // Natives follow `network offline` too (native/bionic_net.c). Linux's shim has no network layer of its own.
+      nativeSetOffline(dev.apksim.net.Net.offline());
+      dev.apksim.net.Net.onOfflineChange(ElfLoader::nativeSetOffline);
+    }
+    libDir = dir;
+    return dir;
+  }
+
+  /** The APK's libraries for this machine's ABI, into dir (each once: a file whose CRC matches is kept). */
+  private static void extract(Path apk, Path dir) throws IOException {
+    try (ZipFile zip = new ZipFile(apk.toFile())) {
       Enumeration<? extends ZipEntry> entries = zip.entries();
       while (entries.hasMoreElements()) {
         ZipEntry e = entries.nextElement();
@@ -45,14 +62,7 @@ final class ElfLoader {
         Files.move(crcTmp, crc, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       }
     }
-    System.load(HostOs.runtimeLib("libelfloader").toString());
-    if (HostOs.MAC) {
-      // Natives follow `network offline` too (native/bionic_net.c). Linux's shim has no network layer of its own.
-      nativeSetOffline(dev.apksim.net.Net.offline());
-      dev.apksim.net.Net.onOfflineChange(ElfLoader::nativeSetOffline);
-    }
-    libDir = dir;
-    return dir;
+
   }
 
   static synchronized void load(String soName) {

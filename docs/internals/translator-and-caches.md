@@ -236,6 +236,54 @@ int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 G
 - Not done: relocating Bouncy Castle; a check that an androidTest APK bringing Truth and its Guava runs on its own
   copy (the test app's androidTest suite brings none).
 
+## Split APKs
+An app delivered as splits (`Splits`): `apksim app.apks`, `.xapk`, `.apkm` or a folder of APKs runs the base APK with
+its configuration (language, density, ABI) and feature splits seen as one app, as Android sees a package installed
+with several APKs.
+
+- **What the set is.** Which APK is the base and what each split is comes from each manifest's `split` attribute, not
+  from file names (bundletool's `splits/base-master.apk` and `base-de.apk`, APKPure's `<package>.apk` and
+  `config.de.apk`, APKMirror's `base.apk` and `split_config.de.apk`, SAI's): the one APK with no split name is the
+  base, every other must name the same package and a split of its own, or the launch stops with exit 2 and the reason.
+  `config.<abi>` splits for another ABI (`config.x86_64` on a Mac) are left out, as Play leaves them out; every
+  language and density split is kept, so `locale` and `device` changes at run time find their resources (Play
+  installs the device's own and fetches the rest on a change). bundletool's `.apks` may hold several variants (the test
+  app's: `base-master.apk` for SDK 26-28, `base-master_2.apk` for 29+): its `toc.pb` is read with a bare protobuf
+  wire-format reader (`Splits.Toc`; no protobuf library on the class path) and the variant with the highest minimum SDK
+  not above 36 is taken; without a table, `standalones/`, `instant/` and `system/` are left out. An archive is unpacked
+  into its `ApkCache` entry's `splits-1/` (base.apk, split_NAME.apk, named from the manifests, never from the archive's
+  entry names), once: the entry is keyed by the archive's central directory, which holds every inner APK's CRC and size,
+  and a folder's by every APK's own key in name order (`Splits.folderKey`), so the entry and its manifest, libraries
+  and inflated DEX are the set's. The folder's name changes with how a launch chooses what to unpack, so a newer
+  apksim never takes an older one's choice. An entry whose set was refused (no manifest written) is still swept.
+- **Resources.** `ShadowSimPackageParser` gives the package Robolectric parses from the base its splits
+  (`splitNames`, `splitCodePaths`, and `ApplicationInfo.splitSourceDirs`/`splitPublicSourceDirs`/`splitNames`), as
+  PackageManagerService records them. LoadedApk hands `splitSourceDirs` to ResourcesManager, which adds each split's
+  resource table to the app's AssetManager after the base's, through apksim's copy of `CppApkAssets`: the framework's
+  own path, so configuration splits (same package id) join the base's package group and the best match is picked
+  across them. `getApplicationInfo().splitNames` is what Play's split checks and `createContextForSplit` read.
+- **Code.** `AppClasses` maps the DEX files of the base and then of each split, in that order, as the class loader of
+  a non-isolated package does (the base's `classes.dex` first); a split's DEX file is named `split_NAME.apk!classes.dex`
+  for baseline profiles, and Java resources a split brings are found after the base's. The class cache keys DEX files
+  by CRC as before.
+- **Libraries.** `ElfLoader` extracts `lib/<abi>/` from the base and then each split into the entry's `lib/`.
+- **adb.** `pm path` lists the base and each split. `adb install-multiple` (`pm install-create/-write/-commit` with
+  several APKs, or `pm install-multiple`) of the running app succeeds when every APK is the one it runs (a split for
+  another ABI included); another build, a split it was not launched with, or splits of another app are refused with
+  the reason (adb.md).
+- Checked: `testapks/split-fixture` (`scripts/split-fixture-check.sh`): `.apks`, `.xapk`, `.apkm` and a folder each
+  reach their first frame with `greeting=Hallo density=xhdpi native=42 feature=feature-ok` and four split names, warm
+  and cold; the base alone ends with exit 10; `adb install-multiple` of the running set gives Success, of a changed
+  split a Failure. The test app's debug bundle split by bundletool 1.18.1 (`build-apks`, 93 APKs, two variants): 82
+  splits chosen, three ABIs left out, first frame and a `locale de-DE` change. Before this an archive was read as an
+  APK and failed (no `AndroidManifest.xml`).
+- Not done: isolated splits (`isolatedSplits`, each split its own class loader and resources: they run as ordinary
+  splits here), on-demand delivery (every feature in the archive is installed; Play Core's `SplitInstallManager`
+  still has nothing to install), asset packs' `AssetPackManager` (install-time packs in `asset-slices/` are not
+  unpacked), several APKs on the command line (`apksim base.apk split.apk`; use a folder), `--peer`, `serve`, `beam`
+  and URL catalogs with a set (a URL launch of an archive works when the URL's file name keeps its extension), and
+  an encrypted `.apkm` (APKMirror's newer ones need its installer).
+
 ## Debugging app code
 `./apksim --debug 5005 --control 7400 app.apk`, then IntelliJ/Android Studio "Remote JVM Debug" (Attach, localhost,
 port 5005; the app does not wait for it). Breakpoints in app sources (`MainActivity.kt`, Java or Kotlin) stop, step

@@ -87,6 +87,72 @@ final class Packages {
     }
   }
 
+  /**
+   * Installs a base APK and its splits (`adb install-multiple`, one install session's APKs; or splits alone with `-p`,
+   * added to the installed package), as `pm install-commit` does. One instance runs one app, launched from its set of
+   * splits (Splits), so a set of the running app succeeds when every APK is the one it runs (a split for another ABI,
+   * which the launch left out as Play would, included); another build of it, or splits of another app, are refused
+   * with the reason, as {@link #install} refuses a single APK.
+   */
+  static String installSplits(List<Path> apks) {
+    String pkg = null;
+    Path base = null;
+    List<String[]> infos = new ArrayList<>();
+    for (Path apk : apks) {
+      String[] info;
+      try {
+        info = Splits.packageAndSplit(apk);
+      } catch (Exception e) {
+        return "Failure [INSTALL_PARSE_FAILED_NOT_APK: " + e.getMessage() + "]";
+      }
+      if (pkg != null && !pkg.equals(info[0])) {
+        return "Failure [INSTALL_FAILED_INVALID_APK: split " + info[1] + " is of " + info[0] + ", not " + pkg + "]";
+      }
+      pkg = info[0];
+      if (info[1].isEmpty()) {
+        if (base != null) return "Failure [INSTALL_FAILED_INVALID_APK: two base APKs in one session]";
+        base = apk;
+      }
+      infos.add(info);
+    }
+    String running = System.getProperty("apksim.package");
+    if (!pkg.equals(running)) {
+      if (base == null) return "Failure [INSTALL_FAILED_INVALID_APK: splits of " + pkg + ", which is not installed]";
+      String instrumentation;
+      try {
+        instrumentation = manifest(base)[1];
+      } catch (Exception e) {
+        return "Failure [INSTALL_PARSE_FAILED_NOT_APK: " + e.getMessage() + "]";
+      }
+      return instrumentation == null
+          ? "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim runs one app per instance (" + running
+              + "); beside it, it installs only APKs that bring an instrumentation]"
+          : "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim installs an instrumentation as a single APK, not with splits]";
+    }
+    String again = "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim runs one app per instance and " + pkg
+        + " is running from another build; relaunch apksim with the new set of APKs]";
+    try {
+      String appApk = System.getProperty("apksim.apk");
+      if (base != null && (appApk == null || Files.mismatch(base, Path.of(appApk)) != -1)) return again;
+      Splits.Apks set = Splits.current();
+      String ownAbi = Splits.ownAbiSplit();
+      for (int i = 0; i < apks.size(); i++) {
+        String name = infos.get(i)[1];
+        if (name.isEmpty()) continue;
+        int at = set == null ? -1 : set.names().indexOf(name);
+        if (at < 0) {
+          if (Splits.isOtherAbi(name, ownAbi)) continue;  // left out on this machine, as the launch left it out
+          return "Failure [INSTALL_FAILED_INTERNAL_ERROR: " + pkg + " is running without split " + name
+              + "; relaunch apksim with the new set of APKs]";
+        }
+        if (Files.mismatch(apks.get(i), set.splits().get(at)) != -1) return again;
+      }
+    } catch (IOException e) {
+      return again;
+    }
+    return "Success";
+  }
+
   /** {package, instrumentation class or null, its target package or null}. */
   private static String[] manifest(Path apk) throws Exception {
     String xml;

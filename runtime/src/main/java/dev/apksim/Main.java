@@ -284,8 +284,20 @@ public final class Main {
     java.nio.file.Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "launch.info"),
         "apk=" + apk + "\ndevice=" + System.getProperty("apksim.device", "phone") + "\n");
     try {
-      Path entry = taking.await();
+      Path entry;
+      try {
+        entry = taking.await();
+      } catch (java.io.IOException e) {
+        if (!Splits.isSet(apk)) throw e;
+        throw new AppInfo.LaunchError(e.getMessage());  // an archive or folder that is no app's set of splits
+      }
       Timing.detail("apkcache");
+      // An archive or a folder of splits runs as its base APK, with the splits beside it (Splits).
+      Splits.Apks splits = taking.splits();
+      if (splits != null) {
+        Splits.publish(splits);
+        apk = splits.base();
+      }
       AppInfo.load(apk, entry);
     } catch (AppInfo.LaunchError e) {
       System.err.println("[apksim] " + e.getMessage());

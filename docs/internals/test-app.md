@@ -62,6 +62,11 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
   constructor the runtime's Guava lacks (the shape R8 left in a Media3 player); built by its `build.sh` (D8, aapt2,
   unsigned), the APK committed. `scripts/library-fixture-check.sh` (translator-and-caches.md "The runtime's
   libraries").
+- `testapks/split-fixture`: an app delivered as splits, `split-fixture.apks` in bundletool's layout (base-master plus
+  config.de, config.xhdpi, config.arm64_v8a, config.x86_64 and a code-only `feature` split): its German greeting, its
+  xhdpi value, its native library and its `Feature` class are each only in a split, so the base alone throws before
+  its first frame. Built by its `build.sh` (javac, D8, aapt2 `--split`, the NDK's clang; unsigned), the archive
+  committed. `scripts/split-fixture-check.sh` (translator-and-caches.md "Split APKs").
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 
 ## Comparing with the emulator

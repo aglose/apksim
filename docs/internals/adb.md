@@ -52,7 +52,13 @@ injects through the Host's input queue (`touch down|move|up X Y`) without moving
 checks all of it with the test app project's `uiserver` module (CI: `ci-smoke.sh`); `-Dapksim.adbTrace=true` logs
 every service a client opens. Test APKs that target the app still run with `--instrument`, not over adb: they need
 Robolectric's test environment. The server runs in the app's process, so a crash in it ends the app too.
-Not supported: other apps beside the running one, split APKs (`install-multiple`), `am force-stop`
+A launch from a set of splits (`apksim app.apks`, translator-and-caches.md "Split APKs") is one package with several
+APKs: `pm path` lists the base and each split, and `adb install-multiple` (adb's `pm install-create/-write/-commit`
+with several APKs, or `pm install-multiple` of device paths) of the running app answers Success when every APK is the
+one it runs (a split for another ABI, which the launch left out, included), and refuses another build, a split it was
+not launched with, or another app's splits, with the reason (`Packages.installSplits`; `split-fixture-check.sh`).
+Not supported: other apps beside the running one, installing a new build or new splits into a running instance
+(relaunch with them), an instrumentation with splits, `am force-stop`
 (it is this process; `adb shell apksim quit`), `jdwp`, shell_v2 (so no exit codes or separate stderr) and
 `logcat -B`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555.
 

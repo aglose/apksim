@@ -1109,6 +1109,7 @@ final class AdbShell {
       case "path" -> {
         if (a.size() > 1 && a.get(a.size() - 1).equals(pkg)) {
           print("package:" + apk + "\n");
+          for (Path split : Splits.splitPaths()) print("package:" + split + "\n");  // a set of splits: each, as a device lists them
           return 0;
         }
         Packages.Installed p = a.size() > 1 ? Packages.get(a.get(a.size() - 1)) : null;
@@ -1192,9 +1193,8 @@ final class AdbShell {
           return 1;
         }
         try (Stream<Path> files = Files.list(dir)) {
-          List<Path> apks = files.toList();
-          String r = apks.size() == 1 ? Packages.install(apks.get(0))
-              : "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim installs one APK per session, not " + apks.size() + " (no split APKs)]";
+          List<Path> apks = files.sorted().toList();
+          String r = apks.size() == 1 ? Packages.install(apks.get(0)) : Packages.installSplits(apks);
           print(r + "\n");
           return r.equals("Success") ? 0 : 1;
         } finally {
@@ -1276,9 +1276,25 @@ final class AdbShell {
         return 1;
       }
       case "install-multiple" -> {
-        print("Failure [APKSIM_ONE_APP: an apksim instance runs the one APK it was launched with; beside it, it installs"
-            + " only a single APK that brings an instrumentation]\n");
-        return 1;
+        // pm install-multiple [-r -t ...] PATH... (APKs already on the device): one session's worth.
+        List<Path> apks = new ArrayList<>();
+        for (int i = 1; i < a.size(); i++) {
+          String o = a.get(i);
+          if (o.equals("-i") || o.equals("--user") || o.equals("--install-location") || o.equals("--abi") || o.equals("-p")
+              || o.equals("-S")) i++;
+          else if (!o.startsWith("-")) {
+            Path f = Paths.host(o, cwd);
+            if (f == null || !Files.isRegularFile(f)) {
+              print("Failure [INSTALL_FAILED_INVALID_URI: " + o + "]\n");
+              return 1;
+            }
+            apks.add(f);
+          }
+        }
+        if (apks.isEmpty()) return usage("pm install-multiple APK...");
+        String r = apks.size() == 1 ? Packages.install(apks.get(0)) : Packages.installSplits(apks);
+        print(r + "\n");
+        return r.equals("Success") ? 0 : 1;
       }
       default -> {
         print("Unknown command: " + a.get(0) + "\n");

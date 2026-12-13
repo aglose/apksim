@@ -41,6 +41,7 @@ ALLOWED = {
         "dev/apksim/AppInfo": "the manifest's classes and the activity a launch starts: which classes to translate ahead",
         "dev/apksim/BaselineProfile": "the APK's baseline profile: which classes to translate ahead",
         "dev/apksim/MockMakers": "rewrites a resource the app's class loader serves, not a class",
+        "dev/apksim/Splits": "which APKs' DEX files there are (a set of splits): each is keyed by its own CRC",
         "dev/apksim/Storage": "names temporary files",
     },
     "dev/apksim/ClassCache": {

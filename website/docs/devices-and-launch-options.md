@@ -58,6 +58,19 @@ Density is 2 (xhdpi) unless given (the named phones and folds have their own). Y
 
 ## Launch options
 
+**What to launch:** an `.apk`, or an app delivered as splits: a bundletool `.apks` archive, an APKPure `.xapk`, an
+APKMirror `.apkm` (not an encrypted one) or a folder of APKs (a base and its splits). The base and its language,
+density, ABI and feature splits run as one app: each split's resources, the ABI split's native libraries and the
+feature splits' code. Splits for another ABI are left out, and every language and density split is kept, so changing
+the locale or the device finds their resources. `adb install-multiple` of the same set is accepted ([adb
+device](adb-device.md)).
+
+```bash
+apksim app.apks                # bundletool build-apks --bundle=app.aab --output=app.apks
+apksim app.xapk
+apksim extracted/              # base.apk and split_*.apk
+```
+
 `apksim [OPTIONS] app.apk`
 
 Options are grouped by what they set. A long explanation sits under its table.

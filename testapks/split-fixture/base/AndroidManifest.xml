@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Split fixture (scripts/split-fixture-check.sh), built by build.sh beside it: the base of an app delivered as
+     splits. Its German strings, its xhdpi value, its native library and the class of its "feature" split are only in
+     the splits, so the app works only when the splits are seen as part of it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.splitfixture"
+    android:isSplitRequired="true">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="split fixture" android:extractNativeLibs="true">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

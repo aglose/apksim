@@ -37,6 +37,9 @@ test -s "$OUT/first.png" || { echo "no screenshot after the first frame" >&2; ex
 # too (testapks/library-fixture; a hidden Joiner throws NoSuchMethodError before the first frame).
 cp "$ROOT/testapks/library-fixture/library-fixture.apk" "$OUT/"
 APKSIM="docker run --rm --platform $PLATFORM -v $OUT:/work $IMAGE" "$ROOT/scripts/library-fixture-check.sh" --launch-only
+# An app delivered as splits (.apks, .xapk, .apkm, a folder) runs as one app: its language, density, ABI and feature
+# splits' resources, library and code (testapks/split-fixture; the base alone throws before its first frame).
+APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/split-fixture-check.sh"
 # An overlay window the app adds before its activity and never sizes (0x0) is the bottom window: the first frame must
 # not wait for it (issue 83, the screen stayed black). The test app adds one with this feature. Without the fix the run
 # never ends, hence the timeout (where there is one: macOS has no timeout).

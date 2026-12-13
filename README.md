@@ -61,7 +61,7 @@ Read [system design](https://apksim.web.app/latest/system-design/) and [how it w
 
 ## Limitations
 
-apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 36 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). See [limitations](https://apksim.web.app/latest/limitations/) before relying on it for release verification.
+apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 36 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). Apps delivered as splits run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs (isolated splits and on-demand delivery are not simulated). See [limitations](https://apksim.web.app/latest/limitations/) before relying on it for release verification.
 
 ## Building from source
 

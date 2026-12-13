@@ -98,6 +98,7 @@ public final class ApkCache {
     private final Path root;
     private final Path apk;
     private Path entry;
+    private Splits.Apks splits;
     private Exception failure;
 
     Taking(Path root, Path apk) {
@@ -111,6 +112,8 @@ public final class ApkCache {
     public void run() {
       try {
         entry = take(root, apk);
+        // An archive or a folder of splits: its base and splits, unpacked into the entry once (Splits).
+        if (Splits.isSet(apk)) splits = Splits.open(apk, entry);
       } catch (Exception e) {
         failure = e;
       }
@@ -120,6 +123,11 @@ public final class ApkCache {
       join();
       if (failure != null) throw failure;
       return entry;
+    }
+
+    /** The base and splits when the launch's target is a set of them ({@link Splits}), after {@link #await}; else null. */
+    Splits.Apks splits() {
+      return splits;
     }
   }
 
@@ -198,6 +206,7 @@ public final class ApkCache {
 
   /** CRCs of the central directory and the file's length; for a file it cannot read as a ZIP, of its length and mtime. */
   static String key(Path apk) throws IOException {
+    if (java.nio.file.Files.isDirectory(apk)) return Splits.folderKey(apk);  // a folder of splits: the set's key
     try (RandomAccessFile f = new RandomAccessFile(apk.toFile(), "r")) {
       long len = f.length();
       // CRC32 and Adler32, both native: SHA-256 (MessageDigest's provider lookup) took ~60 ms of a cold JVM, CRC32C (a Java loop, interpreted in a fresh instance) ~3 ms of a warm launch.
@@ -250,7 +259,8 @@ public final class ApkCache {
     try (Stream<Path> dirs = Files.list(root)) {
       for (Path d : (Iterable<Path>) dirs::iterator) {
         // An entry has a manifest; classes/, data/, test-outputs/, the trash and the lock file do not.
-        if (!Files.isRegularFile(d.resolve("AndroidManifest.xml"))) continue;
+        // A set of splits that never got as far as its manifest (not an app's set) has its unpacked APKs.
+        if (!Files.isRegularFile(d.resolve("AndroidManifest.xml")) && !Files.isDirectory(d.resolve(Splits.UNPACKED))) continue;
         try {
           entries.add(new Entry(d, lastUsed(d), size(d)));
         } catch (IOException | java.io.UncheckedIOException e) {

@@ -63,7 +63,8 @@ final class AppClasses {
 
   private record DexWrite(Path file, ByteBuffer buf) {}
 
-  private record DexEntry(String name, int method, long crc, int compSize, int uncompSize, long localHeader) {}
+  /** A DEX file in the APK, or in one of its splits ({@link #apks}[apk]): name is "classes2.dex" in the base. */
+  private record DexEntry(int apk, String name, int method, long crc, int compSize, int uncompSize, long localHeader) {}
 
   private record Ahead(byte[] bytes, String[] refs, Map<String, Byte> answers, int dex, int classDef) {}
 
@@ -81,7 +82,13 @@ final class AppClasses {
   private final Set<String> asked = ConcurrentHashMap.newKeySet();
   private final ClassLoader loader = ClassLoader.getSystemClassLoader();
   private final Path apkPath;
+  /**
+   * The base APK, then its splits when the app is a set of them (Splits): DEX files are looked up in that order, as
+   * Android's class loader for a package installed with splits (base.apk, then each split's) does.
+   */
+  private final List<Path> apks;
   private volatile ZipFile lazyZip;
+  private volatile List<ZipFile> splitZips;
   private volatile ClassCache cache;
   /** Where this APK's files appear on the class path: "/app/", or "/test/" for a test APK. */
   private final String root;
@@ -119,6 +126,10 @@ final class AppClasses {
 
   private AppClasses(Path apk, String root, AppClasses target, String hintName, boolean async) throws IOException {
     this.apkPath = apk;
+    List<Path> all = new ArrayList<>();
+    all.add(apk);
+    if ("/app/".equals(root)) all.addAll(Splits.splitPaths());
+    this.apks = List.copyOf(all);
     this.root = root;
     this.target = target;
     this.hintName = hintName;
@@ -237,16 +248,24 @@ final class AppClasses {
   }
 
   private void initDexAndCache() throws IOException {
-    List<DexEntry> entries = scanDexEntries(apkPath);
-    if (entries != null) {
-      // classes.dex must win over classes2.dex and so on.
-      entries.sort((x, y) -> {
+    List<DexEntry> entries = new ArrayList<>();
+    for (int a = 0; a < apks.size() && entries != null; a++) {
+      List<DexEntry> one = scanDexEntries(apks.get(a), a);
+      if (one == null) {
+        entries = null;
+        break;
+      }
+      // classes.dex must win over classes2.dex and so on, and the base's over a split's.
+      one.sort((x, y) -> {
         int c = Integer.compare(x.name.length(), y.name.length());
         return c != 0 ? c : x.name.compareTo(y.name);
       });
+      entries.addAll(one);
+    }
+    if (entries != null) {
       int n = entries.size();
       for (DexEntry e : entries) {
-        dexNames.add(e.name);
+        dexNames.add(dexName(e.apk, e.name));
         dexCrcs.add((int) e.crc);
       }
       DexFile[] loadedDex = new DexFile[n];
@@ -254,9 +273,11 @@ final class AppClasses {
       String[] keys = new String[n];
       String cacheDir = System.getProperty("apksim.cache");
       int threads = Math.min(n, Math.max(1, Runtime.getRuntime().availableProcessors()));
-      try (FileChannel ch = FileChannel.open(apkPath, StandardOpenOption.READ)) {
+      FileChannel[] chs = new FileChannel[apks.size()];
+      try {
+        for (int a = 0; a < chs.length; a++) chs[a] = FileChannel.open(apks.get(a), StandardOpenOption.READ);
         if (threads <= 1) {
-          for (int i = 0; i < n; i++) loadOneDex(ch, entries.get(i), cacheDir, i, loadedDex, loadedDefs, keys);
+          for (int i = 0; i < n; i++) loadOneDex(chs[entries.get(i).apk], entries.get(i), cacheDir, i, loadedDex, loadedDefs, keys);
         } else {
           ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
             Thread t = new Thread(r, "apksim-dex-inflate");
@@ -270,7 +291,7 @@ final class AppClasses {
               final DexEntry de = entries.get(i);
               fs.add(CompletableFuture.runAsync(() -> {
                 try {
-                  loadOneDex(ch, de, cacheDir, idx, loadedDex, loadedDefs, keys);
+                  loadOneDex(chs[de.apk], de, cacheDir, idx, loadedDex, loadedDefs, keys);
                 } catch (IOException e) {
                   throw new java.io.UncheckedIOException(e);
                 }
@@ -284,6 +305,8 @@ final class AppClasses {
             pool.shutdown();
           }
         }
+      } finally {
+        for (FileChannel c : chs) if (c != null) c.close();
       }
       for (int i = 0; i < n; i++) {
         dexes.add(loadedDex[i]);
@@ -366,21 +389,32 @@ final class AppClasses {
 
   /** Fallback for zip64 APKs where the fast central-directory scan returns null. */
   private void initDexViaZipFile() throws IOException {
-    ZipFile zip = zipFile();
     List<ZipEntry> entries = new ArrayList<>();
-    Enumeration<? extends ZipEntry> e = zip.entries();
-    while (e.hasMoreElements()) {
-      ZipEntry z = e.nextElement();
-      if (DEX.matcher(z.getName()).matches()) entries.add(z);
+    List<ZipFile> zipOf = new ArrayList<>();
+    List<Integer> apkOf = new ArrayList<>();
+    for (int a = 0; a < apks.size(); a++) {
+      ZipFile zip = a == 0 ? zipFile() : splitZips().get(a - 1);
+      List<ZipEntry> one = new ArrayList<>();
+      Enumeration<? extends ZipEntry> e = zip.entries();
+      while (e.hasMoreElements()) {
+        ZipEntry z = e.nextElement();
+        if (DEX.matcher(z.getName()).matches()) one.add(z);
+      }
+      one.sort((x, y) -> {
+        int c = Integer.compare(x.getName().length(), y.getName().length());
+        return c != 0 ? c : x.getName().compareTo(y.getName());
+      });
+      for (ZipEntry z : one) {
+        entries.add(z);
+        zipOf.add(zip);
+        apkOf.add(a);
+      }
     }
-    entries.sort((x, y) -> {
-      int c = Integer.compare(x.getName().length(), y.getName().length());
-      return c != 0 ? c : x.getName().compareTo(y.getName());
-    });
     String[] keys = new String[entries.size()];
     String cacheDir = System.getProperty("apksim.cache");
     for (int i = 0; i < entries.size(); i++) {
       ZipEntry z = entries.get(i);
+      ZipFile zip = zipOf.get(i);
       Path file = cacheDir == null ? null : Path.of(cacheDir, "dex", String.format("%08x-%d.dex", z.getCrc(), z.getSize()));
       ByteBuffer data;
       if (file != null && file.toFile().length() == z.getSize()) {
@@ -397,7 +431,7 @@ final class AppClasses {
       }
       DexFile dex = new DexFile(data);
       keys[i] = String.format("%08x-%d", z.getCrc(), z.getSize());
-      dexNames.add(z.getName());
+      dexNames.add(dexName(apkOf.get(i), z.getName()));
       dexCrcs.add((int) z.getCrc());
       dexes.add(dex);
       defsByType.add(dex.classDefsByType());
@@ -406,7 +440,7 @@ final class AppClasses {
   }
 
   /** Single-pass scan of the APK's ZIP central directory for all classes*.dex entries, or null for zip64. */
-  private static List<DexEntry> scanDexEntries(Path apk) throws IOException {
+  private static List<DexEntry> scanDexEntries(Path apk, int apkIndex) throws IOException {
     try (FileChannel ch = FileChannel.open(apk, StandardOpenOption.READ)) {
       long size = ch.size();
       int tail = (int) Math.min(size, 0xffff + 22);
@@ -445,12 +479,37 @@ final class AppClasses {
                 || (method != 0 && method != 8)) {
               return null; // zip64 or unsupported compression: fall back to ZipFile
             }
-            out.add(new DexEntry(n, method, crc, (int) compSize, (int) uncompSize, header));
+            out.add(new DexEntry(apkIndex, n, method, crc, (int) compSize, (int) uncompSize, header));
           }
         }
         p += 46 + nameLen + extraLen + commentLen;
       }
       return out;
+    }
+  }
+
+  /**
+   * A DEX file's name as a baseline profile names it: "classes2.dex" in the base, "split_NAME.apk!classes.dex" in a
+   * split, as ART names a split's DEX files (so none is taken for the base's file of the same name).
+   */
+  private String dexName(int apk, String name) {
+    if (apk == 0) return name;
+    Splits.Apks set = Splits.current();
+    String split = set != null && apk - 1 < set.names().size() ? set.names().get(apk - 1) : String.valueOf(apk);
+    return "split_" + split + ".apk!" + name;
+  }
+
+  /** The splits' archives, opened when first needed (the zip64 fallback, Java resources a split holds). */
+  private List<ZipFile> splitZips() throws IOException {
+    List<ZipFile> z = splitZips;
+    if (z != null) return z;
+    synchronized (this) {
+      if (splitZips == null) {
+        List<ZipFile> out = new ArrayList<>();
+        for (int a = 1; a < apks.size(); a++) out.add(new ZipFile(apks.get(a).toFile()));
+        splitZips = out;
+      }
+      return splitZips;
     }
   }
 
@@ -1086,6 +1145,13 @@ final class AppClasses {
         // Mockito's mock maker: a JVM one for the ART makers test APKs name (MockMakers, --mock-maker).
         if (path.equals(MockMakers.RESOURCE)) return MockMakers.serve(zip.getInputStream(z));
         return zip.getInputStream(z);
+      }
+      // A Java resource a feature split brings (after the base's, as its class loader finds them).
+      if (apks.size() > 1) {
+        for (ZipFile split : splitZips()) {
+          ZipEntry e = split.getEntry(path);
+          if (e != null) return split.getInputStream(e);
+        }
       }
     }
     throw NOT_FOUND;
