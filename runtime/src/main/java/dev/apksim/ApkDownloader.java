@@ -73,7 +73,11 @@ public final class ApkDownloader {
         String name = slash >= 0 ? path.substring(slash + 1) : path;
         name = name.replaceAll("[^A-Za-z0-9._-]", "_");
         if (!name.isEmpty()) {
-          if (!name.toLowerCase(Locale.ROOT).endsWith(".apk")) name = name + ".apk";
+          // A set of splits keeps its archive's extension, which is how a launch knows it is one (Splits.isSet).
+          String lower = name.toLowerCase(Locale.ROOT);
+          if (!lower.endsWith(".apk") && !lower.endsWith(".apks") && !lower.endsWith(".xapk") && !lower.endsWith(".apkm")) {
+            name = name + ".apk";
+          }
           return name.length() > 80 ? name.substring(name.length() - 80) : name;
         }
       }
@@ -133,7 +137,8 @@ public final class ApkDownloader {
       long total = 0;
       for (Path p : stream.toList()) {
         String name = p.getFileName().toString();
-        if (!name.endsWith(".apk") || !Files.isRegularFile(p)) continue;
+        if (!(name.endsWith(".apk") || name.endsWith(".apks") || name.endsWith(".xapk") || name.endsWith(".apkm"))
+            || !Files.isRegularFile(p)) continue;
         long sz = Files.size(p);
         long mt = Files.getLastModifiedTime(p).toMillis();
         entries.add(new Entry(p, sz, mt));

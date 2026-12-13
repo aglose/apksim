@@ -1,6 +1,5 @@
 package dev.apksim;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -70,7 +69,7 @@ final class Splits {
     if (prop == null || apk == null) return null;
     List<Path> paths = new ArrayList<>();
     List<String> names = new ArrayList<>();
-    for (String part : prop.split(File.pathSeparator)) {
+    for (String part : prop.split("\n")) {
       int eq = part.indexOf('=');
       if (eq <= 0) continue;
       names.add(part.substring(0, eq));
@@ -84,7 +83,7 @@ final class Splits {
     current = s;
     StringBuilder b = new StringBuilder();
     for (int i = 0; i < s.splits.size(); i++) {
-      if (b.length() > 0) b.append(File.pathSeparator);
+      if (b.length() > 0) b.append('\n');  // a path may hold ':', never a line break the launcher passes
       b.append(s.names.get(i)).append('=').append(s.splits.get(i));
     }
     System.setProperty("apksim.splits", b.toString());
@@ -185,8 +184,9 @@ final class Splits {
       }
     } catch (java.util.zip.ZipException e) {
       Storage.deleteTree(tmp);
-      throw new IOException(archive.getFileName() + " is not a ZIP archive (" + e.getMessage()
-          + "); an encrypted .apkm needs APKMirror's installer to unpack it");
+      throw new IOException(archive.getFileName() + " could not be read as a ZIP archive (" + e.getMessage() + ")"
+          + (archive.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".apkm")
+              ? "; an encrypted .apkm needs APKMirror's installer to unpack it" : ""));
     } catch (IOException | RuntimeException e) {
       Storage.deleteTree(tmp);
       throw e;

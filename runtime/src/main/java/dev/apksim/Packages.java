@@ -95,6 +95,7 @@ final class Packages {
    * with the reason, as {@link #install} refuses a single APK.
    */
   static String installSplits(List<Path> apks) {
+    if (apks.isEmpty()) return "Failure [INSTALL_FAILED_INVALID_APK: no APKs in the session]";
     String pkg = null;
     Path base = null;
     List<String[]> infos = new ArrayList<>();

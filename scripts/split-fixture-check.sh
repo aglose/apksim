@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that an app delivered as splits runs as one app (testapks/split-fixture: a base APK whose German string,
 # xhdpi value, native library and feature class are each only in a split). The committed .apks archive (bundletool's
-# layout) is repacked as an .xapk (APKPure's: the APKs at the top with a manifest.json), an .apkm (APKMirror's:
+# layout) is repacked with a bundletool table of contents of several variants, as an .xapk (APKPure's: the APKs at the top with a manifest.json), an .apkm (APKMirror's:
 # base.apk and split_*.apk with an info.json) and a folder of APKs, and each is launched headless, --locale de-DE on
 # the phone (xhdpi), to its first frame: a split not seen fails the fixture (exit 10). The base APK alone must fail,
 # so the check cannot pass without the splits. With adb on the PATH (not in the image), `adb install-multiple` of the
@@ -34,6 +34,31 @@ with zipfile.ZipFile(os.path.join(out, "split-fixture.apkm"), "w", zipfile.ZIP_D
     x.writestr("info.json", json.dumps({"pname": "dev.apksim.splitfixture", "apks": [split_name(f) for f in sorted(apks)]}))
     for f, b in sorted(apks.items()):
         x.writestr("base.apk" if split_name(f) == "base" else "split_" + split_name(f) + ".apk", b)
+# bundletool's table of contents (toc.pb, a BuildApksResult) with variants: a standalone one (min SDK 21), the base
+# alone (26), the whole set (29) and one for a later Android (40). The set must be the 29 variant's: the highest minimum
+# not above 36. A reader that fails takes every APK, and refuses three bases.
+def varint(n):
+    o = b""
+    while True:
+        o += bytes([(n & 0x7f) | (0x80 if n > 0x7f else 0)])
+        n >>= 7
+        if not n: return o
+def field(num, payload):
+    return varint(num << 3 | 2) + varint(len(payload)) + payload
+def variant(min_sdk, splits, standalone=()):
+    targeting = field(1, field(1, field(1, field(1, varint(1 << 3) + varint(min_sdk)))))
+    descs = b"".join(field(2, field(2, p.encode()) + field(3, field(1, n.encode()))) for p, n in splits)
+    descs += b"".join(field(2, field(2, p.encode()) + field(4, b"")) for p in standalone)
+    return field(1, targeting + field(2, field(1, field(1, b"base")) + descs))
+whole = [("splits/" + f, split_name(f)) for f in sorted(apks)]
+toc = (variant(21, [], ["standalones/standalone.apk"]) + variant(26, [("splits/alone-master.apk", "base")])
+       + variant(29, whole) + variant(40, [("splits/later-master.apk", "base")]))
+with zipfile.ZipFile(os.path.join(out, "split-fixture-toc.apks"), "w", zipfile.ZIP_DEFLATED) as x:
+    x.writestr("toc.pb", toc)
+    for f, b in sorted(apks.items()):
+        x.writestr("splits/" + f, b)
+    for other in ("standalones/standalone.apk", "splits/alone-master.apk", "splits/later-master.apk"):
+        x.writestr(other, apks["base-master.apk"])
 for f, b in apks.items():
     open(os.path.join(out, "split-dir", "base.apk" if split_name(f) == "base" else "split_" + split_name(f) + ".apk"), "wb").write(b)
     open(os.path.join(out, "split-unpacked", f), "wb").write(b)
@@ -48,7 +73,7 @@ launch() {  # NAME TARGET (relative to OUT): the exit status, the log in OUT/NAM
   fi
   return $code
 }
-for t in split-fixture.apks split-fixture.xapk split-fixture.apkm split-dir; do
+for t in split-fixture.apks split-fixture-toc.apks split-fixture.xapk split-fixture.apkm split-dir; do
   code=0; launch "$t" "$t" || code=$?
   if [[ "$code" == 0 ]] && grep -q "splitfixture: ok" "$OUT/$t.log"; then
     echo "ok   $t: $(grep -o 'splitfixture: ok.*' "$OUT/$t.log" | head -1)"
@@ -61,6 +86,8 @@ done
 code=0; launch base-only split-unpacked/base-master.apk || code=$?
 if [[ "$code" == 0 ]]; then
   echo "FAIL the base APK alone reached its first frame: the fixture does not need its splits"; fail=1
+elif ! grep -q -E "UnsatisfiedLinkError|splitfixture:" "$OUT/base-only.log"; then
+  echo "FAIL the base APK alone failed (exit $code) for another reason than its missing splits:"; tail -5 "$OUT/base-only.log"; fail=1
 else
   echo "ok   the base APK alone fails (exit $code), as it must without its splits"
 fi
