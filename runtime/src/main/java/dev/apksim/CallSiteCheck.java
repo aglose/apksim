@@ -334,6 +334,9 @@ public final class CallSiteCheck {
     expect("an answer with a value is left out of the short list", svc.contains("value()"), false);
     expect("and in the long one", ServiceReport.report(true).contains("value()Ljava/lang/String;: x1 (stand-in)"), true);
     expect("grouped by the manager", svc.contains(fmName + "\n"), true);
+    expect("an empty string, map, array and char 0 are defaults",
+        ServiceReport.isDefault("") && ServiceReport.isDefault(java.util.Map.of()) && ServiceReport.isDefault(new int[0])
+            && ServiceReport.isDefault('\0') && !ServiceReport.isDefault("x") && !ServiceReport.isDefault(1), true);
     ServiceReport.setOn(false);
     ServiceReport.reset();
     expect("off again", ServiceReport.report(true).contains("off"), true);

@@ -54,7 +54,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   off by default and costs nothing then: `on` (or `-Dapksim.serviceReport=true` on a cold launch; a standby has read it)
   has `InvokeDynamicSupport.rebindWhere` reset the managers' sites, which bind again with a counting handle (`call`
   count in front, `answer` filter on the return) and never alter an argument or answer; `off` binds them plainly again.
-  Counts reset per launch with `Gaps.reset`, so `gaps services on` then `restart` reports the app's launch. Only with
+  Counts start at `on` and reset with `Gaps.reset` (a launch, and each test under `--instrument`, where the report shows the last test); a control `restart` does not clear them, so for an app's launch use `-Dapksim.serviceReport=true`. Only with
   direct call sites (the default): `-Dapksim.directCallSites=false` does not rebind. Test app, bottom tabs: 45 methods, 7
   with a default answer, among them `AccessibilityManager.isEnabled` x1052 (stand-in), `NotificationManager.getActiveNotifications`
   (stand-in); `CallSiteCheck` covers the counting, the three answerers, defaults and the rebind on `on`/`off`. Not done:

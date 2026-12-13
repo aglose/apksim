@@ -73,6 +73,7 @@ public final class ServiceReport {
   /** Turns the report on or off; the call sites of the managers already bound bind again at their next call. */
   public static void setOn(boolean value) {
     if (on == value) return;
+    if (value) reset();  // counts start at "on"
     on = value;
     InvokeDynamicSupport.rebindWhere(ServiceReport::managerName);
   }
@@ -117,7 +118,11 @@ public final class ServiceReport {
 
   @SuppressWarnings("unused")
   private static Object answer(Entry e, Object v) {
-    if (isDefault(v)) e.defaults.incrementAndGet();
+    try {
+      if (isDefault(v)) e.defaults.incrementAndGet();
+    } catch (RuntimeException ignored) {
+      // an answer whose isEmpty() throws is not judged: the report never changes what the app sees
+    }
     return v;
   }
 
@@ -148,7 +153,7 @@ public final class ServiceReport {
     switch (arg) {
       case "on" -> {
         setOn(true);
-        return "service report on: calls on the managers count from now (restart for the app's launch)";
+        return "service report on: calls on the managers count from now (a launch or test clears them)";
       }
       case "off" -> {
         setOn(false);

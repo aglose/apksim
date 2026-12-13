@@ -184,10 +184,19 @@ public class InvokeDynamicSupport {
    * SwitchPoint fallback would. Their entries are dropped; a re-bind registers the site again.
    */
   static void invalidated(Collection<String> classNames) {
+    invalidated(classNames, null);
+  }
+
+  /** The names are chosen under the lock that bumps the generation, so no binding falls between the two. */
+  private static void invalidated(Collection<String> classNames, java.util.function.Predicate<String> match) {
     if (!DIRECT) return;
     List<RoboCallSite> reset = new ArrayList<>();
     synchronized (SITES) {
       generation++;
+      if (match != null) {
+        classNames = new ArrayList<>();
+        for (String n : SITES.keySet()) if (match.test(n)) classNames.add(n);
+      }
       for (String name : classNames) {
         List<RoboCallSite> list = SITES.remove(name);
         if (list == null) continue;
@@ -205,11 +214,7 @@ public class InvokeDynamicSupport {
 
   /** Resets the sites of every class whose name {@code match} accepts, as an invalidation of it would. */
   public static void rebindWhere(java.util.function.Predicate<String> match) {
-    List<String> names = new ArrayList<>();
-    synchronized (SITES) {
-      for (String n : SITES.keySet()) if (match.test(n)) names.add(n);
-    }
-    invalidated(names);
+    invalidated(null, match);
   }
 
   /** Calls binder(site) to get the target, then invokes it with the call's arguments. */
