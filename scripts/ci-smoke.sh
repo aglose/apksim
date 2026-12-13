@@ -36,7 +36,7 @@ test -s "$OUT/first.png" || { echo "no screenshot after the first frame" >&2; ex
 # An app's own copy of a library the runtime uses (Guava) is the one its code gets, in the image's relocated class path
 # too (testapks/library-fixture; a hidden Joiner throws NoSuchMethodError before the first frame).
 cp "$ROOT/testapks/library-fixture/library-fixture.apk" "$OUT/"
-APKSIM="docker run --rm --platform $PLATFORM -v $OUT:/work $IMAGE" "$ROOT/scripts/library-fixture-check.sh" --launch
+APKSIM="docker run --rm --platform $PLATFORM -v $OUT:/work $IMAGE" "$ROOT/scripts/library-fixture-check.sh" --launch-only
 # An overlay window the app adds before its activity and never sizes (0x0) is the bottom window: the first frame must
 # not wait for it (issue 83, the screen stayed black). The test app adds one with this feature. Without the fix the run
 # never ends, hence the timeout (where there is one: macOS has no timeout).

@@ -122,7 +122,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   classes a runtime jar answers for instead),
   `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the
   runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
-  `library-fixture-check.sh` (CI quick check, and `--launch` in ci-smoke's app leg: `testapks/library-fixture`'s own
+  `library-fixture-check.sh` (CI quick check, and `--launch-only` in ci-smoke's app leg, which has no built checkout: `testapks/library-fixture`'s own
   Guava `Joiner` is the one its code gets, statically through `link-check.java` and by launching it),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
@@ -136,7 +136,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `android.graphics.Camera` kept an identity matrix and `YuvImage.compressToJpeg` returned false while Bitmap worked) or
   `unshadowed` 4,200 (a call returns the default). The registered names are `docs/stub-census-registered.txt`, from one
   launch's `-Xlog:jni+resolve=debug` by `--update-registered APK` on a Mac (by name: every overload counts). Last column:
-  public/protected member of a public class or internal. No argument checks the table against `work/lib` and
+  public/protected member of a public class or internal. No argument checks the table against `work/runtime/lib` and
   `work/apksim.jar`, `--update` rewrites it, `--summary` prints natives per package; a changed shadow in `runtime/`
   changes rows, so `--update` after one. A native is a `$$robo$$X$nativeBinding` method with the native flag. Not told:
   a native of a `callNativeMethodsByDefault` class that nothing registers, which throws UnsatisfiedLinkError),

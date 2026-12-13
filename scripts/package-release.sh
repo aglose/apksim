@@ -28,7 +28,7 @@ OUTDIR="$(cd "$OUTDIR" && pwd)"
 STAGE="$(mktemp -d "$OUTDIR/stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 D="$STAGE/$NAME"
-mkdir -p "$D/scripts"
+mkdir -p "$D/scripts" "$D/work"
 
 # README.md is the one file here from what promote-release.py's INERT calls docs (a docs-only commit builds no release
 # candidate, and a tag after it promotes the one before, with the tag's README.md): ship nothing else from docs/,

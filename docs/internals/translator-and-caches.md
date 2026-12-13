@@ -225,7 +225,8 @@ int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 G
 - Checked: `testapks/library-fixture` (an app whose own `Joiner` has a `(String, int)` constructor) failed before
   with the Media3 player's NoSuchMethodError (exit 10) and reaches its first frame after;
   `scripts/library-fixture-check.sh` checks it statically (link-check against the runtime's class path: no APK class
-  hidden by a runtime jar; CI quick checks) and with `--launch` (the Mac; ci-smoke's app leg in the image).
+  hidden by a runtime jar; CI quick checks) and with `--launch` (the Mac) or `--launch-only` (ci-smoke's
+  app leg in the image, which has no built checkout).
   gramophone: exit 10 before, first frame after. `corpus.py`'s link check now resolves against apksim.jar, the
   framework and every jar of `work/runtime/lib`, ahead of the APK, as the launcher does: against unrelocated jars it
   finds the Joiner call (one of 379 Guava link errors in gramophone), which the old check (apksim.jar and the

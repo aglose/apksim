@@ -6,15 +6,17 @@
 # APKSIM="docker run ... IMAGE" for the Linux image): the fixture launched to its first frame, where a hidden Joiner
 # throws NoSuchMethodError (exit 10). Needs scripts/build.sh. docs/internals/translator-and-caches.md "The runtime's
 # libraries".
-#   scripts/library-fixture-check.sh [--launch]
+# --launch-only skips the static half (ci-smoke's legs have the image, not a built checkout).
+#   scripts/library-fixture-check.sh [--launch | --launch-only]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-source "$ROOT/scripts/jdk.sh"
 APK="$ROOT/testapks/library-fixture/library-fixture.apk"
 LIB="$ROOT/work/runtime/lib"
-[[ -f "$LIB/.stamp" ]] || { echo "library-fixture-check: $LIB is missing: run scripts/build.sh" >&2; exit 1; }
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
+if [[ "${1:-}" != --launch-only ]]; then
+source "$ROOT/scripts/jdk.sh"
+[[ -f "$LIB/.stamp" ]] || { echo "library-fixture-check: $LIB is missing: run scripts/build.sh" >&2; exit 1; }
 TOOL="$ROOT/work/apksim.jar:$(ls "$LIB"/asm*.jar | tr '\n' ':')"
 PLATFORM="$ROOT/work/apksim.jar:$(ls "$LIB"/android-all-instrumented-*.jar | sort -V | tail -1):$(ls "$LIB"/*.jar | grep -v -e /android-all -e /nativeruntime-dist | tr '\n' ':')"
 "$JDK/bin/java" -Xmx2g -cp "$TOOL" "$ROOT/scripts/link-check.java" "$APK" "$OUT/link.json" "$PLATFORM" >/dev/null
@@ -32,7 +34,8 @@ if bad:
     sys.exit(1)
 print("ok   the fixture's %d classes are its own, and link (%d invokes)" % (r["classes"], r["invokes"]))
 EOF
-if [[ "${1:-}" == --launch ]]; then
+fi
+if [[ "${1:-}" == --launch || "${1:-}" == --launch-only ]]; then
   code=0
   if [[ -n "${APKSIM:-}" ]]; then $APKSIM --exit-after-first-frame library-fixture.apk > "$OUT/launch.log" 2>&1 || code=$?
   else "$ROOT/apksim" --headless --exit-after-first-frame "$APK" > "$OUT/launch.log" 2>&1 || code=$?; fi

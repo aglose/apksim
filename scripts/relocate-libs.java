@@ -184,6 +184,7 @@ public class RelocateLibs {
         Files.setLastModifiedTime(tmp, Files.getLastModifiedTime(j));
         relocated++;
       } else {
+        if (Files.exists(dst) && Files.isSameFile(dst, j)) continue;  // linked already: a rename onto it would keep tmp
         try {
           Files.createLink(tmp, j.toRealPath());
         } catch (IOException | UnsupportedOperationException e) {
@@ -195,7 +196,7 @@ public class RelocateLibs {
     try (var s = Files.list(out)) {
       for (Path p : s.toList()) {
         String n = p.getFileName().toString();
-        if (n.endsWith(".jar") && !names.contains(n)) Files.delete(p);
+        if ((n.endsWith(".jar") && !names.contains(n)) || n.endsWith(".jar.new")) Files.delete(p);
       }
     }
     Files.writeString(stampFile, want + "\n");
