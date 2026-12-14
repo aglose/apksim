@@ -74,7 +74,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   stand-in for launchd; `--real` installs a test LaunchAgent), `beam-version-check.py` (a page switching the version,
   issue 768: upgrade, downgrade, refusals, busy, failed downloads, in a HOME of its own with stand-ins for launchd,
   `osascript` and GitHub; with an APK also switches before and after running sessions and their saves, with `--page` the
-  built-in page's button in Chrome; run by hand on a Mac, CI has only `check-use.sh`),
+  built-in page's button in Chrome; run by hand on a Mac, CI has only `check-use.sh`; `check-launch-config.sh` runs the launcher's saved-options loader and `launch-config.sh`; `finder.sh` is Mac-only),
   `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
   back, the saved bundle, a crash bundle), `replay-adb.py` (a flight recording replayed on a device over adb, shipped in

@@ -19,4 +19,8 @@ run() { bash "$T/load.sh" "$@"; }
 [[ "$(run --config fast --window back a.apk)" == "--anim-scale|0.5|--window|hidden x|--appearance|dark|--window|front|--window|back|a.apk|" ]] || fail "config then command line"
 [[ "$(run --no-defaults a.apk)" == "a.apk|" ]] || fail "--no-defaults"
 run --config nope a.apk 2>/dev/null && fail "missing config accepted"
+[[ "$(run a.apk)" == "--anim-scale|0.5|--window|hidden x|a.apk|" ]] || fail "one argument"
+printf -- "--headless \r\n" >> "$T/c/defaults.conf"
+[[ "$(run a.apk)" == *"--headless|a.apk|" ]] || fail "trailing whitespace"
+APKSIM_NO_DEFAULTS=1 bash "$T/load.sh" a.apk | grep -qx "a.apk|" || fail "APKSIM_NO_DEFAULTS"
 echo "launch-config: ok"
