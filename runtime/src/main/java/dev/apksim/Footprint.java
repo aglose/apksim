@@ -58,6 +58,24 @@ final class Footprint {
     return -1;
   }
 
+  /**
+   * Private anonymous bytes, excluding shared file-backed pages: phys_footprint on macOS, RssAnon from
+   * /proc/self/status on Linux (falling back to VmRSS). Used by NativeMemory so Linux image scrolling triggers GC.
+   */
+  static long anonBytes() {
+    if (HostOs.MAC) return bytes();
+    try {
+      long rss = -1;
+      for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
+        if (line.startsWith("RssAnon:")) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
+        if (line.startsWith("VmRSS:")) rss = Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
+      }
+      return rss;
+    } catch (Throwable e) {
+      return -1;
+    }
+  }
+
   /** The system's memory pressure: 1 normal, 2 warning, 4 critical (macOS's levels); 1 where it cannot be read. */
   static int pressure() {
     // For scripts/check-memory-pressure.sh: the level is the number in this file, read at each call.

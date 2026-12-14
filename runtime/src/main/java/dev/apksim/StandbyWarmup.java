@@ -140,19 +140,13 @@ public class StandbyWarmup {
   }
 
   /**
-   * One pass through each of three things apps' launches reach whose setup is per process, on the standby's time:
-   * the JDK's DOM parser, which Robolectric reads every app's manifest with (its factory parses the JDK's XML catalog
-   * first), Html.fromHtml's parser, and AssetManager.list's index of the framework jar's entries (CppApkAssets).
-   * ~25 ms off Wikipedia's launch and ~9 ms off the test app's, for ~2 MB and ~0.1 s of a standby's boot. Not kept:
-   * inflating 19 of the framework's layouts under 5 themes in each round, so that Robolectric's resource table code
-   * (Java, interpreted at a launch) is compiled: 30 ms off a Views app's 530 ms launch for 10 MB more in every idle
-   * standby and 0.37 s more boot (launch.md).
+   * One pass through per-process one-offs apps' launches reach, on the standby's time: Html.fromHtml's parser and
+   * AssetManager.list's index of the framework jar's entries (CppApkAssets). The JDK DOM parser is no longer warmed
+   * here because {@link AppInfo#fastManifest} bypasses Robolectric's XML manifest parse.
    */
   private static void oneOffs(Activity activity) {
     try {
       android.text.Html.fromHtml("<p>Warm <b>up</b> <a href=\"https://example.org\">link</a> &amp; <i>more</i></p>", android.text.Html.FROM_HTML_MODE_LEGACY);
-      javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
-          .parse(new java.io.ByteArrayInputStream("<manifest package=\"warm\"><application/></manifest>".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
       activity.getAssets().list("");
     } catch (Exception e) {
       // only less warm

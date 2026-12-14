@@ -573,4 +573,8 @@ public class TrackedRuntimeShader extends RuntimeShader {
     if (scratch == null || scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(Math.max(bytes, 1 << 20)).order(ByteOrder.nativeOrder());
     return scratch;
   }
+
+  static void trimIdle() {
+    scratch = null;
+  }
 }

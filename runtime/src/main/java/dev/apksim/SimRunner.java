@@ -298,6 +298,7 @@ public class SimRunner extends RobolectricTestRunner {
       TimeZones.applyLaunchZone();  // --timezone: the JDK's, android.icu's and user.timezone (Joda-Time)
       // --clock: before the Application and its startup providers run, so nothing they cache saw real time.
       SimClock.applyLaunchOption();
+      manifest = AppInfo.fastManifest(manifest);
       RunnerApplication.noteManifest(manifest);  // before Robolectric puts the configured Application in its place
       // --network-profile offline: no network from the start, so Application.onCreate sees none (Host's and tests').
       NetConnectivity.beforeApplication();
@@ -314,6 +315,7 @@ public class SimRunner extends RobolectricTestRunner {
         if (Crashes.installed() && !Crashes.wasLogged(crash)) Crashes.mainThreadDied(crash);
         throw crash;
       }
+      AppInfo.registerLazyReceivers(RuntimeEnvironment.getApplication());
       // A handheld's windows start in touch mode, so nothing gets initial focus (issue 424). Here, not before the
       // Application: the window manager's stand-in needs Robolectric's configuration, and no window exists yet.
       TouchMode.start();

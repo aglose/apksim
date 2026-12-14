@@ -44,9 +44,9 @@ final class NativeMemory {
   private static long fullFloor = -1;
   private static int young, full;
 
-  /** macOS only: on Linux the footprint is the resident set, which need not fall when malloc frees (not measured). */
+  /** Enabled on both macOS (phys_footprint) and Linux (RssAnon from /proc/self/status). */
   static boolean on() {
-    return THRESHOLD > 0 && HostOs.MAC;
+    return THRESHOLD > 0;
   }
 
   /**
@@ -64,7 +64,7 @@ final class NativeMemory {
     long now = System.nanoTime();
     if (!started || now - nextCheck < 0 || collecting) return;
     nextCheck = now + CHECK_EVERY_NANOS;
-    long fp = Footprint.bytes();
+    long fp = Footprint.anonBytes();
     if (fp < 0) return;
     long f = floor;
     if (f < 0 || fp < f) {
@@ -121,10 +121,12 @@ final class NativeMemory {
   /** The footprint once the collection's Cleaners have freed what they free (they run just after it, on their thread). */
   private static long settled() throws InterruptedException {
     Thread.sleep(50);
-    long fp = Footprint.bytes();
+    if (!HostOs.MAC) HeapTrim.trimMalloc();
+    long fp = Footprint.anonBytes();
     for (int i = 0; i < 4; i++) {
       Thread.sleep(25);
-      long next = Footprint.bytes();
+      if (!HostOs.MAC) HeapTrim.trimMalloc();
+      long next = Footprint.anonBytes();
       if (next >= fp - (1 << 20)) return Math.min(fp, next);
       fp = next;
     }

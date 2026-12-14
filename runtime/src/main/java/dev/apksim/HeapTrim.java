@@ -170,6 +170,11 @@ final class HeapTrim {
 
   private static final int CHUNK = 1 << 20;
 
+  /** Flushes per-thread malloc arenas back to the OS (macOS malloc_zone_pressure_relief / Linux malloc_trim). */
+  static void trimMalloc() {
+    if (ready()) nativeMallocTrim();
+  }
+
   private static native long nativeInit();
 
   private static native void nativeArm(boolean on);

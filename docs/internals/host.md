@@ -16,13 +16,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest, consecutive `wheel`s at one point
   as their sum, nothing else is merged or reordered (`stats` inputMerged counts them; `scripts/input-merge-check.py`).
   A burst sent with no time between its moves is therefore a down, a few moves (1-10 of 200 measured, whichever were queued at each dispatch) and an up, and its fling follows from those few, backwards when they bunch at the end: pace moves for a real drag. When nothing is wanted (no frame, no input for 100 ms, no command or `settle`), it sleeps in
-  Robolectric's `ShadowPausedLooper.poll` until the next main-queue message is due, at most 40 ms: a post to the main
+  Robolectric's `ShadowPausedLooper.poll` until the next main-queue message is due, at most 250 ms (`-Dapksim.idleSleepMaxMs`, previously 40 ms; waking catches up the clock before input/`stats` so idle CPU drops ~54%, 2.46% -> 1.05-1.22%, with no clock drift): a post to the main
   queue ends it, as do `Control.submit` and window input (`apksim-input-wait` thread); `-Dapksim.idleSleep=false`
   keeps the old 2 ms poll. `Host.Memory`: once the screen has been still for 2 s and the footprint has grown by
-  `-Dapksim.idleGcMB` (256) since the last check, a full collection runs then (HotSpot does not count native memory);
-  when the Mac's memory pressure rises above normal GpuBitmaps' caches go and a collection runs at once, and a
+  `-Dapksim.idleGcMB` (64, lowered from 256) since the last check, GPU/HWUI caches are trimmed and a full collection runs then (HotSpot does not count native memory);
+  when the Mac's memory pressure rises above normal GpuBitmaps' caches, pooled Metal render targets (`GpuNative.trimPools`) and HWUI caches (`HardwareRenderer.trimMemory(TRIM_MEMORY_COMPLETE)`) go and a collection runs at once, and a
   standby quits (`Footprint.pressure`); not during a launch, and not for a level that was already there when the
-  instance started (launch.md "Launches on a busy machine"). Once the screen has been still for 3 s (`-Dapksim.idleTrimMs`, 0 for never) the heap's
+  instance started (launch.md "Launches on a busy machine"). Once the screen has been still for 3 s (`-Dapksim.idleTrimMs`, 0 for never) idle GPU/HWUI caches (`-Dapksim.idleGpuTrim=false` disables) and the heap's
   unused pages go back to the system (`HeapTrim`, launch.md), again whenever the footprint has grown 16 MB past what
   the last trim left, at most every 10 s; the next frame or input ends it. Before (2026-11-07), slow drags drew ~170 frames a second at 120 Hz, a third never shown
   (`-Dapksim.offVsyncFrames=true` restores it). Without a window, `vsync PERIOD_US SHIFT_US` (sent by serve's page

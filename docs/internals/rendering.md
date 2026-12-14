@@ -75,9 +75,9 @@ default buffer size is not read). Not done: pixmap surfaces, `eglCopyBuffers`, `
 renders through it.
 
 ## Rules
-- **Native memory counts towards collection** (`NativeMemory`, running instances on macOS only, from 2 s after the
-  first frame; on Linux the footprint is the resident set, which need not fall when malloc frees, and it is not
-  measured there). HotSpot never counts a Bitmap's pixels or HWUI's buffers, which a Cleaner frees only once the Java object
+- **Native memory counts towards collection** (`NativeMemory`, running instances on macOS via `phys_footprint` and on
+  Linux via `RssAnon` from `/proc/self/status` plus `HeapTrim.trimMalloc()`, from 2 s after the
+  first frame). HotSpot never counts a Bitmap's pixels or HWUI's buffers, which a Cleaner frees only once the Java object
   is collected: flinging the test app's `apksim://bitmaps?list=1` (a new 720x400 bitmap per bound row) reached 8.5 GB
   and stayed at 6.2 GB idle, since a scroll allocates too little Java heap to fill the 64 MB young generation. Its
   shadow of `VMRuntime` gets what `NativeAllocationRegistry` reports (every allocation of 300 KB or more, every 384th

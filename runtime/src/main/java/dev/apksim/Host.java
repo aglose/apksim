@@ -56,10 +56,12 @@ import org.robolectric.util.ReflectionHelpers;
 public class Host {
   private static final long IDLE_POLL_NANOS = 2_000_000L;
   /**
-   * The longest the loop sleeps when nothing is happening (idleWait). Under MAX_CATCH_UP_MS, so the clock catches up
-   * with the time slept on the next turn rather than dropping it as a stall.
+   * The longest the loop sleeps when nothing is happening (idleWait). The loop's catch-up cap honors time slept
+   * cleanly in idleWait so the clock keeps full accuracy while cutting idle wakes from 25/s to 4/s.
    */
-  private static final long IDLE_SLEEP_MAX_MS = 40;
+  private static final long IDLE_SLEEP_MAX_MS = Long.getLong("apksim.idleSleepMaxMs", 250);
+  /** Actual ms slept in the previous turn's idleWait (0 if not idle-slept), so the stall clamp does not drop it. */
+  private long lastIdleSleepMs;
   /** Input more recent than this keeps the loop polling: a gesture's events come a few ms apart. */
   private static final long IDLE_AFTER_INPUT_NANOS = 100_000_000L;
   private static final long FRAME_NANOS = 1_000_000_000L / 120;
@@ -230,6 +232,16 @@ public class Host {
         turnWakes = wakeCount.get();  // a wake from here on cuts this turn's idleWait short
         Watchdog.turn();  // the ANR watchdog: this thread answers (--anr-timeout)
         long framesAtTurnStart = frames;
+        if (lastIdleSleepMs > 0) {
+          // Catch the simulated clock up to the time elapsed in idleWait before input, TimeTick or `stats` reads it.
+          last += ShadowRealSleep.takeMainAdvancedMs() * 1_000_000L;
+          long catchMs = Math.min((System.nanoTime() - last) / 1_000_000L, lastIdleSleepMs + MAX_CATCH_UP_MS);
+          lastIdleSleepMs = 0;
+          if (catchMs > 0) {
+            last += catchMs * 1_000_000L;
+            looper.idleFor(Duration.ofMillis(catchMs));
+          }
+        }
         long start = System.nanoTime();
         // About one event per 8 ms: a gesture needs time and looper turns between its events, or the app's
         // gesture detectors see no movement. Real mouse input rarely hits this limit.
@@ -979,7 +991,8 @@ public class Host {
    * once (C4). Checked once a second.
    */
   private static final class Memory {
-    private static final long GROWTH = Long.getLong("apksim.idleGcMB", 256) << 20;
+    private static final long GROWTH = Long.getLong("apksim.idleGcMB", 64) << 20;
+    private static final boolean IDLE_GPU_TRIM = !"false".equals(System.getProperty("apksim.idleGpuTrim"));
     /** A still screen for this long is idle: the heap's unused pages go back to the system (HeapTrim). 0: never. */
     private static final long TRIM_AFTER_NANOS = Long.getLong("apksim.idleTrimMs", 3000) * 1_000_000L;
     private long busySince = System.nanoTime();
@@ -1014,6 +1027,7 @@ public class Host {
         trimmed = true;
         trimAt = now;
         trimFloor = -1;
+        if (IDLE_GPU_TRIM) trimGpuAndHwui();
         boolean full = !firstIdleDone && !"false".equals(System.getProperty("apksim.idleFullTrim"));
         firstIdleDone = true;
         HeapTrim.idle(full);
@@ -1046,7 +1060,7 @@ public class Host {
         baseline = Math.min(baseline, fp);
         return;
       }
-      if (pressed) dev.apksim.gpu.GpuBitmaps.trim();
+      if (pressed || IDLE_GPU_TRIM) trimGpuAndHwui();
       long t0 = System.nanoTime();
       // A full collection whose end gives the heap's unused pages back to the system.
       HeapTrim.trim(true);
@@ -1058,6 +1072,12 @@ public class Host {
       }
       // Native memory goes when the Cleaners run, just after: measured again from the next check.
       baseline = -1;
+    }
+
+    /** Drops idle GPU bitmap/Metal target caches and HWUI's native caches. Main thread only. */
+    private static void trimGpuAndHwui() {
+      dev.apksim.gpu.GpuBitmaps.trim();
+      android.graphics.HardwareRenderer.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
     }
   }
 
@@ -1092,10 +1112,12 @@ public class Host {
       parked.set(false);
       return true;
     }
+    long pollStart = System.nanoTime();
     try {
       ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).poll(sleepMs);
     } finally {
       parked.set(false);
+      lastIdleSleepMs = Math.max(0L, (System.nanoTime() - pollStart) / 1_000_000L);
     }
     return true;
   }

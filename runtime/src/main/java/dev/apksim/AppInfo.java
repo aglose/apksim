@@ -17,6 +17,16 @@ final class AppInfo {
   private static final String NS = "android:";
   private static volatile List<String> startup = List.of();
   private static volatile String startActivity;
+  private static volatile ParsedManifest parsed;
+
+  private record ReceiverSpec(String name, String exportedAttr, List<String> actions) {
+    boolean isExported() {
+      return exportedAttr != null && !exportedAttr.isEmpty() ? Boolean.parseBoolean(exportedAttr) : !actions.isEmpty();
+    }
+  }
+
+  private record ParsedManifest(Path apk, Path manifestFile, String pkg, String applicationName,
+      String appComponentFactory, int minSdk, int targetSdk, List<ReceiverSpec> receivers) {}
 
   private AppInfo() {}
 
@@ -28,6 +38,134 @@ final class AppInfo {
   /** The class of the activity the launch starts (an internal name; an alias's target), or null when it starts none. */
   static String startActivityClass() {
     return startActivity;
+  }
+
+  private static boolean lazyReceivers() {
+    return System.getProperty("apksim.instrument") == null
+        && !"false".equals(System.getProperty("apksim.fastManifest"))
+        && !"false".equals(System.getProperty("apksim.lazyReceivers"));
+  }
+
+  /**
+   * Returns a pre-populated {@link org.robolectric.manifest.AndroidManifest} built from {@link #load}'s single-pass
+   * binary AXML parse, skipping Robolectric's JDK DOM re-parse of the text XML file (~25 ms per launch). In running
+   * instances (not {@code --instrument}), also defers manifest {@code BroadcastReceiver} instantiation until a
+   * matching broadcast arrives ({@link #registerLazyReceivers}).
+   */
+  static org.robolectric.manifest.AndroidManifest fastManifest(org.robolectric.manifest.AndroidManifest fallback) {
+    if ("false".equals(System.getProperty("apksim.fastManifest"))) return fallback;
+    ParsedManifest pm = parsed;
+    if (pm == null || fallback == null || fallback.getApkFile() == null || !pm.apk.equals(fallback.getApkFile())) {
+      return fallback;
+    }
+    return new FastAndroidManifest(pm);
+  }
+
+  /**
+   * Registers lightweight lazy proxies for manifest-declared receivers in running instances so receiver classes are
+   * neither loaded nor constructed at process start (as on a device, where Android instantiates them on delivery).
+   */
+  static void registerLazyReceivers(android.app.Application app) {
+    if (app == null || !lazyReceivers()) return;
+    ParsedManifest pm = parsed;
+    if (pm == null || pm.receivers.isEmpty()) return;
+    for (ReceiverSpec r : pm.receivers) {
+      if (r.actions.isEmpty()) continue;
+      android.content.IntentFilter filter = new android.content.IntentFilter();
+      for (String action : r.actions) filter.addAction(action);
+      int flags = r.isExported() ? android.content.Context.RECEIVER_EXPORTED : android.content.Context.RECEIVER_NOT_EXPORTED;
+      app.registerReceiver(new LazyBroadcastReceiver(r.name), filter, flags);
+    }
+  }
+
+  private static final class LazyBroadcastReceiver extends android.content.BroadcastReceiver {
+    private final String className;
+
+    LazyBroadcastReceiver(String className) {
+      this.className = className;
+    }
+
+    @Override
+    public void onReceive(android.content.Context context, android.content.Intent intent) {
+      try {
+        Class<?> cls = Class.forName(className, true, context.getClassLoader());
+        android.content.BroadcastReceiver real =
+            (android.content.BroadcastReceiver) cls.getDeclaredConstructor().newInstance();
+        real.onReceive(context, intent);
+      } catch (Throwable t) {
+        if (t instanceof RuntimeException re) throw re;
+        if (t instanceof Error err) throw err;
+        throw new RuntimeException("Unable to instantiate receiver " + className, t);
+      }
+    }
+
+    @SuppressWarnings("unused")
+    public Object $$robo$getData() {
+      try {
+        return android.content.BroadcastReceiver.class.getField("__robo_data__").get(this);
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+  }
+
+  private static final class FastAndroidManifest extends org.robolectric.manifest.AndroidManifest {
+    private final ParsedManifest pm;
+    private List<org.robolectric.manifest.BroadcastReceiverData> eagerReceivers;
+
+    FastAndroidManifest(ParsedManifest pm) {
+      super(pm.manifestFile, null, null, List.of(), pm.pkg, pm.apk);
+      this.pm = pm;
+    }
+
+    @Override
+    public String getPackageName() {
+      return pm.pkg;
+    }
+
+    @Override
+    public String getApplicationName() {
+      return pm.applicationName;
+    }
+
+    @Override
+    public String getAppComponentFactory() {
+      return pm.appComponentFactory;
+    }
+
+    @Override
+    public int getMinSdkVersion() {
+      return pm.minSdk > 0 ? pm.minSdk : 1;
+    }
+
+    @Override
+    public int getTargetSdkVersion() {
+      return pm.targetSdk > 0 ? pm.targetSdk : getMinSdkVersion();
+    }
+
+    @Override
+    public Path getApkFile() {
+      return pm.apk;
+    }
+
+    @Override
+    public List<org.robolectric.manifest.BroadcastReceiverData> getBroadcastReceivers() {
+      if (lazyReceivers()) return List.of();
+      if (eagerReceivers == null) {
+        List<org.robolectric.manifest.BroadcastReceiverData> list = new ArrayList<>(pm.receivers.size());
+        for (ReceiverSpec r : pm.receivers) {
+          Map<String, String> attrs = new LinkedHashMap<>();
+          attrs.put("android:name", r.name);
+          attrs.put("android:exported", Boolean.toString(r.isExported()));
+          org.robolectric.manifest.BroadcastReceiverData data =
+              new org.robolectric.manifest.BroadcastReceiverData(attrs, new org.robolectric.manifest.MetaData(List.of()), List.of());
+          for (String action : r.actions) data.addAction(action);
+          list.add(data);
+        }
+        eagerReceivers = list;
+      }
+      return eagerReceivers;
+    }
   }
 
   private static final class ActivityEntry {
@@ -66,16 +204,21 @@ final class AppInfo {
     }
 
     String[] pkgRef = {""};
+    String[] appNameRef = {null};
+    String[] appFactoryRef = {null};
     int[] targetSdk = {0};
     int[] minSdk = {0};
     boolean[] seenUsesSdk = {false};
     Map<String, ActivityEntry> activities = new LinkedHashMap<>();
     List<ActivityEntry> activityOrder = new ArrayList<>();
+    List<ReceiverSpec> receivers = new ArrayList<>();
     Set<String> seeds = new LinkedHashSet<>();
 
     String xml = Axml.parse(raw, Integer.MAX_VALUE, needWrite, new Axml.Visitor() {
       ActivityEntry curAct;
       FilterEntry curFilter;
+      ReceiverSpec curRec;
+      boolean inRecFilter;
       boolean inProvider;
 
       @Override
@@ -92,8 +235,12 @@ final class AppInfo {
             }
           }
           case "application" -> {
-            addSeed(seeds, pkgRef[0], attrs.get(NS + "appComponentFactory"));
-            addSeed(seeds, pkgRef[0], attrs.get(NS + "name"));
+            String f = attrs.get(NS + "appComponentFactory");
+            String n = attrs.get(NS + "name");
+            if (f != null && !f.isEmpty()) appFactoryRef[0] = fullName(pkgRef[0], f);
+            if (n != null && !n.isEmpty()) appNameRef[0] = fullName(pkgRef[0], n);
+            addSeed(seeds, pkgRef[0], f);
+            addSeed(seeds, pkgRef[0], n);
           }
           case "provider" -> {
             inProvider = !"false".equals(attrs.get(NS + "enabled"));
@@ -102,6 +249,15 @@ final class AppInfo {
           case "meta-data" -> {
             if (inProvider && "androidx.startup".equals(attrs.get(NS + "value"))) {
               addSeed(seeds, pkgRef[0], attrs.get(NS + "name"));
+            }
+          }
+          case "receiver" -> {
+            if (!"false".equals(attrs.get(NS + "enabled"))) {
+              String n = attrs.getOrDefault(NS + "name", "");
+              if (!n.isEmpty()) {
+                curRec = new ReceiverSpec(fullName(pkgRef[0], n), attrs.get(NS + "exported"), new ArrayList<>());
+                receivers.add(curRec);
+              }
             }
           }
           case "activity", "activity-alias" -> {
@@ -116,11 +272,16 @@ final class AppInfo {
             if (curAct != null) {
               curFilter = new FilterEntry(attrs.getOrDefault(NS + "priority", ""));
               curAct.filters.add(curFilter);
+            } else if (curRec != null) {
+              inRecFilter = true;
             }
           }
           case "action" -> {
-            if (curFilter != null && "android.intent.action.MAIN".equals(attrs.get(NS + "name"))) {
+            String an = attrs.get(NS + "name");
+            if (curFilter != null && "android.intent.action.MAIN".equals(an)) {
               curFilter.main = true;
+            } else if (inRecFilter && curRec != null && an != null && !an.isEmpty()) {
+              curRec.actions.add(an);
             }
           }
           case "category" -> {
@@ -139,12 +300,16 @@ final class AppInfo {
       public void endTag(String tag) {
         switch (tag) {
           case "activity", "activity-alias" -> { curAct = null; curFilter = null; }
-          case "intent-filter" -> curFilter = null;
+          case "receiver" -> { curRec = null; inRecFilter = false; }
+          case "intent-filter" -> { curFilter = null; inRecFilter = false; }
           case "provider" -> inProvider = false;
           default -> {}
         }
       }
     });
+
+    parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], appFactoryRef[0], minSdk[0], targetSdk[0],
+        List.copyOf(receivers));
 
     if (needWrite && xml != null) {
       // Written beside it and renamed: processes started together (instrument.py --isolate) read it while others write.

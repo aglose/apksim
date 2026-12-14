@@ -271,6 +271,10 @@ public class GpuRenderNode extends RenderNode {
     return scratch;
   }
 
+  static void trimIdle() {
+    scratch = null;
+  }
+
   private static boolean SELF_TEST = Boolean.getBoolean("apksim.effectSelfTest");
 
   /**

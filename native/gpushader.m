@@ -140,6 +140,17 @@ static void giveTarget(ApksimTarget *t) {
   }
 }
 
+// Releases pooled linear render targets and software-canvas textures when idle or under memory pressure.
+// Main thread only (same thread as render/textures[]).
+JNIEXPORT void JNICALL Java_dev_apksim_gpu_GpuNative_nativeTrimPools(JNIEnv *env, jclass c) {
+  @autoreleasepool {
+    @synchronized([ApksimTarget class]) {
+      [freeTargets removeAllObjects];
+    }
+    for (int i = 0; i < TEX_CACHE; i++) textures[i] = nil;
+  }
+}
+
 // Pipelined form of render: submit returns at once with a handle; collect waits for that work (normally
 // long finished by then), copies the pixels out and frees the handle.
 typedef struct { id<MTLCommandBuffer> cb; ApksimTarget *target; } Pending;

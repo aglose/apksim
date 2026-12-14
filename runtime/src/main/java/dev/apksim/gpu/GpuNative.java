@@ -42,4 +42,16 @@ final class GpuNative {
   static native boolean resample(long input, float u0, float v0, float du, float dv, int w, int h, ByteBuffer out);
 
   static native boolean render(long pipeline, ByteBuffer uniforms, int uniformBytes, float[] transform, int w, int h, ByteBuffer out);
+
+  /** Releases pooled Metal render targets and textures if the library has been loaded (no-op otherwise). */
+  static void trimPools() {
+    if (!loaded) return;
+    try {
+      nativeTrimPools();
+    } catch (UnsatisfiedLinkError ignored) {
+      // Older native dylib without nativeTrimPools.
+    }
+  }
+
+  private static native void nativeTrimPools();
 }

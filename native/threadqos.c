@@ -41,6 +41,17 @@ JNIEXPORT jint JNICALL Java_dev_apksim_ThreadQos_nativeUi(JNIEnv *env, jclass c,
   return base_priority(self);
 }
 
+// Lowers the calling thread to UTILITY QoS while a background standby boots so it does not compete with a
+// foreground launch's cores. Restored on hand-off.
+JNIEXPORT void JNICALL Java_dev_apksim_ThreadQos_nativeBackground(JNIEnv *env, jclass c) {
+  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+}
+
+// Restores DEFAULT QoS on hand-off when boosting is disabled (-Dapksim.noBoost=true).
+JNIEXPORT void JNICALL Java_dev_apksim_ThreadQos_nativeDefault(JNIEnv *env, jclass c) {
+  pthread_set_qos_class_self_np(QOS_CLASS_DEFAULT, 0);
+}
+
 // Raises the threads of this process named NAME that are at the default priority or under it by IMPORTANCE: threads
 // the JVM starts itself ("Java: VM Thread"), which cannot ask for themselves. Through each thread's Mach port, held
 // for the call, so a thread that ends meanwhile is only a call that fails. Returns how many were raised.

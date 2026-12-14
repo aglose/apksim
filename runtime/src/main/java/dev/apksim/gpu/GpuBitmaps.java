@@ -274,11 +274,15 @@ public final class GpuBitmaps {
   }
 
   /**
-   * The system is short of memory (Host): lets go of every copy and source not drawn in the current frame, as tick()
-   * does for those not drawn for a while. Main thread.
+   * The instance is idle or short of memory (Host): lets go of every copy and source not drawn in the current frame,
+   * drops direct GPU scratch buffers, and drains pooled Metal render targets. Main thread only.
    */
   public static void trim() {
     release(frame);
+    scratch = null;
+    GpuRenderNode.trimIdle();
+    TrackedRuntimeShader.trimIdle();
+    GpuNative.trimPools();
   }
 
   /** For the `shaders` command. */
