@@ -83,7 +83,7 @@ final class ScreenReader {
           }
           return "ok";
         }
-        int n = a.length > 2 ? parse(a[2], Integer.MAX_VALUE) : Integer.MAX_VALUE;
+        int n = a.length > 2 ? Math.max(1, parse(a[2], Integer.MAX_VALUE)) : Integer.MAX_VALUE;
         synchronized (LOG) {
           if (LOG.isEmpty()) return "empty";
           return String.join(" ; ", LOG.subList(Math.max(0, LOG.size() - n), LOG.size()));
@@ -201,7 +201,9 @@ final class ScreenReader {
       for (CharSequence t : event.getText()) {
         if (t != null && t.length() > 0) said.append(said.length() > 0 ? " " : "").append(t);
       }
-      if (said.length() == 0 && event.getContentDescription() != null) said.append(event.getContentDescription());
+      if (said.length() == 0 && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && event.getContentDescription() != null) {
+        said.append(event.getContentDescription());
+      }
       if (said.length() > 0) record(kind, said.toString());
     } catch (RuntimeException e) {
       // an event this cannot read: not spoken
@@ -260,12 +262,11 @@ final class ScreenReader {
       nodes.add(n);
       depths.add(d);
     });
-    int skipBelow = -1;
+    boolean[] mergedAway = new boolean[nodes.size()];
     for (int i = 0; i < nodes.size(); i++) {
       Nodes.Node n = nodes.get(i);
       int depth = depths.get(i);
-      if (skipBelow >= 0 && depth > skipBelow) continue;  // merged into the stop above
-      skipBelow = -1;
+      if (mergedAway[i]) continue;  // read with the stop above
       AccessibilityNodeInfo info = n.info;
       if (!info.isVisibleToUser() || !info.isImportantForAccessibility() || hidden(n.host)) continue;
       boolean acts = info.isClickable() || info.isLongClickable() || info.isCheckable() || info.isEditable();
@@ -275,10 +276,17 @@ final class ScreenReader {
         // A clickable view's labelled children are read with it, as a screen reader merges them.
         for (int j = i + 1; j < nodes.size() && depths.get(j) > depth; j++) {
           Nodes.Node c = nodes.get(j);
+          AccessibilityNodeInfo ci = c.info;
+          if (ci.isClickable() || ci.isLongClickable() || ci.isCheckable() || ci.isEditable() || ci.isScreenReaderFocusable()) {
+            // its own stop, as on a device: not merged, and what is under it is its own
+            int cd = depths.get(j);
+            while (j + 1 < nodes.size() && depths.get(j + 1) > cd) j++;
+            continue;
+          }
+          mergedAway[j] = true;
           String t = label(c);
-          if (!t.isEmpty() && c.info.isVisibleToUser()) inner.add(t);
+          if (!t.isEmpty() && ci.isVisibleToUser()) inner.add(t);
         }
-        skipBelow = depth;
       }
       boolean labelled = !label(n).isEmpty() || !inner.isEmpty();
       if (!(labelled || acts || info.isScreenReaderFocusable())) continue;
