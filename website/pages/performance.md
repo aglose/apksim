@@ -22,7 +22,7 @@ title: Performance
 <div class="stat-note">Handed off to a pre-booted standby JVM</div>
 </div>
 <div class="stat-card">
-<div class="stat-value">~195 MB</div>
+<div class="stat-value">~130 MB</div>
 <div class="stat-label">Idle footprint</div>
 <div class="stat-note">vs. 3–4 GB for one Android emulator VM</div>
 </div>
@@ -37,7 +37,7 @@ title: Performance
 
 | Target | Window open | Warm first frame | Cold first frame | Idle memory |
 |---|---|---|---|---|
-| **apksim** — small Compose app | 0.01 s | 0.20 s | 1.15 s | ~195–250 MB |
+| **apksim** — small Compose app | 0.01 s | 0.20 s | 1.15 s | ~130 MB |
 | **apksim** — large app (R8 release, 12 MB DEX, SQLite & WebRTC) | 0.01 s | 0.36 s | 1.5 s | ~185–245 MB |
 | **apksim** — large app (179 MB debug APK) | 0.01 s | 0.48 s | 1.6 s | — |
 | **Stock emulator** — Quick Boot snapshot | — | — | 8.3–9.0 s | 3–4 GB |
@@ -47,7 +47,7 @@ title: Performance
 - **Cold launch** (`APKSIM_STANDBY=0`, `--debug`, or `--instrument`): starts a fresh JVM from the trained AOT cache.
 - **A busy Mac:** the Android main thread, the HWUI render thread and the JVM's VM thread run at a foreground app's priority, headless too (not on Linux, in `--instrument` runs or with `-Dapksim.noBoost=true`). With 24 busy processes on 12 cores, the test app's warm first frame took 428 ms, where it took 1442 ms before; a Wikipedia client's took about 1.15 s, where it took 3.9 s. The quiet times were 359 ms and 0.99 s, measured with other builds running. Measure it with `scripts/bench.py N APK --warm --headless --load cores,2x`.
 - **Apps the cache was not trained on:** the seven corpus apps that reach a first frame launch warm in 150–520 ms (a Wikipedia client 480 ms, down from 1.0 s; a keyboard app 239 ms, down from 771 ms).
-- **Memory:** a warm test app held about 205 MB idle when measured for the CI gate, and its standby another 146 MB. A standby unused for 10 minutes quits while less than a quarter of the Mac's memory is left. Native allocations are reported to the collector, so a list that makes a bitmap per row peaked near 0.5 GB where it reached 2.6–8.5 GB before. CI fails a pull request that raises the idle footprint by more than about 5%.
+- **Memory:** a warm test app held about 130 MB idle when measured for the CI gate (128 MB on CI's macOS runner), and its standby another 100 MB (230–232 MB combined, down from 354 MB in 0.88.0). A standby unused for 10 minutes quits while less than a quarter of the Mac's memory is left. Native allocations are reported to the collector, so a list that makes a bitmap per row peaked near 0.5 GB where it reached 2.6–8.5 GB before. CI fails a pull request that raises the idle footprint by more than about 5%.
 - **Linux container (arm64):** ~330 MB resident idle; 4,107 device tests finish in 8.3 min in Docker vs. 4.7 min on Mac and ~19 min on two CI emulators.
 
 ## Why it stays fast &amp; lean

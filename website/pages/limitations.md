@@ -25,7 +25,7 @@ title: Limitations
 | **Sensors** | Simulated (`sensor` command): accelerometer follows rotation; light, proximity, steps, hinge angle, and shake can be scripted. |
 | **Health Connect & BLE** | Scripted via `--health` and `--ble` presets/files rather than real hardware. |
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
-| **Flutter, React Native and other toolkits** | Flutter apps do not run yet: the engine gets past start-up (`pipe2`, `eventfd`, `epoll` and the asset calls work) and then crashes because EGL and native GLES are stubs. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (one has a Settings tab that still crashes, on reflection over a non-public class); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
+| **Flutter, React Native and other toolkits** | Flutter apps do not run yet: the engine gets past start-up (`pipe2`, `eventfd`, `epoll` and the asset calls work) and then crashes because EGL and native GLES are stubs. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (including Settings, Search and streaming); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
 
 ## Key technical constraints
