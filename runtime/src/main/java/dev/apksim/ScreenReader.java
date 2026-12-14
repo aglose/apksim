@@ -73,6 +73,8 @@ final class ScreenReader {
       case "outline" -> {
         if (a.length < 3 || !a[2].matches("on|off")) return "usage: screenreader outline on|off";
         outline = a[2].equals("on");
+        Nodes.Node refreshed = outline && focus != null ? focus.refresh() : null;
+        if (refreshed != null) focus = refreshed;
         drawOutline(outline ? focus : null);
         return "outline " + a[2];
       }
@@ -246,6 +248,9 @@ final class ScreenReader {
   }
 
   private static String sayNow(Nodes.Node n) {
+    List<Stop> stops = stops();
+    int at = indexOf(stops, n);
+    if (at >= 0) return stops.get(at).says();
     Nodes.Node fresh = n.refresh();
     return fresh == null ? "(gone)" : says(fresh, List.of());
   }
@@ -309,7 +314,7 @@ final class ScreenReader {
   // --- What is said ------------------------------------------------------------------------------------------------
 
   private static String label(Nodes.Node n) {
-    if (n.info.isPassword()) return "";  // a password's characters are never read; the field says "Password"
+    if (n.info.isPassword()) return "";  // a password's characters are never read; role/hint carry the field info
     String d = n.description();
     return d.isEmpty() ? n.text() : d;  // a content description replaces the text, as TalkBack reads it
   }

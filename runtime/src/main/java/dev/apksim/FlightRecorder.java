@@ -507,6 +507,8 @@ final class FlightRecorder {
     // The system shell's: hearing of changes and reading them change nothing the app sees.
     if (a[0].equals("notifications") && (a[1].equals("watch") || a[1].equals("shell"))) return;
     if (a[0].equals("skin") && a.length == 1) return;  // the status query
+    if (a[0].equals("screenreader") && (a.length == 1 || a[1].equals("status") || a[1].equals("focus")
+        || a[1].equals("traversal") || a[1].equals("log") || a[1].equals("outline"))) return;  // read-only / visual queries
     // A click through the window: its DOWN and UP are recorded as input; repeating the command would tap twice.
     if (a[0].equals("window") && a.length > 1 && a[1].equals("click")) return;
     List<String> args = new ArrayList<>(List.of(a));

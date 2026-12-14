@@ -176,9 +176,9 @@ as TalkBack's: label (content description, else text, else a field's hint, else 
 to activate". `log [N]` returns what was said and announced, each `#seq kind "text"` with kind focus, activate, announcement,
 window (title change), toast or live (a live-region change whose event carries text; Compose live regions send none and are not
 heard), also echoed to stderr as `[apksim] screen reader: ...`. `outline` (on by default) draws a blue rectangle over the focus
-in a ViewOverlay of the window's root view, so it shows in `shot`. No speech engine: utterances are text only. Simplified: no
-TalkBack sort of siblings by position, no gestures, headings/links navigation or reading controls. Not run on Linux when written:
-check `screenreader on`, `next` x3, `traversal` and `activate` on the test app on a Mac. Test runs (`adb shell apksim`) do not
+in a ViewOverlay of the window's root view, so it shows in `shot` (it does not follow later layout changes until focus moves or
+`outline on` is called again). No speech engine: utterances are text only. Simplified: no
+TalkBack sort of siblings by position, no gestures, headings/links navigation or reading controls. Test runs (`adb shell apksim`) do not
 route it yet.
 `thermal [none|light|moderate|severe|critical|emergency|shutdown]` (`Thermal`, issue 149): PowerManager's thermal status,
 NONE at launch; `addThermalStatusListener(Executor, listener)` registers (Robolectric's shadow covered only the one-argument
