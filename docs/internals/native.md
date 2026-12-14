@@ -57,7 +57,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   answers "" (no property has a value; Linux's shim did so already), and `__system_property_read_callback`/`_read` take
   the NULL (before, the stub's -1 came back as a pointer); `sched_setaffinity` succeeds and changes nothing,
   `sched_getaffinity` gives every CPU, `__sched_cpucount` (CPU_COUNT) counts them, `pthread_getschedparam` gives
-  SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64` and `malloc_usable_size` (`malloc_size`).
+  SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`
+  (Mac and Linux, issue 801: translates Android errno with `a2d_errno` on macOS, unlike host `strerror` fallthrough,
+  and falls back to `Unknown error N`).
   `loaderfixture.c` `properties`, `priority`, `libcNames`.
 - `assets.c` (Mac and Linux): libandroid's asset calls, through the app's own Java AssetManager
   (`dev.apksim.NativeAssets`), so native code sees the assets the app's Java code sees: `AAssetManager_fromJava` (one
@@ -80,7 +82,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `eglInitialize` (stubs) fail and Flutter logs `Could not create context with invalid EGL display`;
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
   `accept4`, `sendfile64`, `ftruncate64`; in some apps also `__fwrite_chk`, `__poll_chk`, `__pread_chk`,
-  `__readlink_chk`, `__gnu_strerror_r` (localsend, tu-expense), `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
+  `__readlink_chk`, `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   `bionic_lookup` nor the host): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names

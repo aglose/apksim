@@ -1279,6 +1279,20 @@ static char *s_setlocale(int category, const char *name) {
   return b_locale_utf8 ? "C.UTF-8" : "C";
 }
 static void *s_newlocale(int mask, const char *name, void *base) { return newlocale(LC_ALL_MASK, name, base); }
+// Bionic's GNU strerror_r (__gnu_strerror_r): returns a message string (in buf or static); macOS has only XSI
+// strerror_r (returning int), so translate Android's errno to Darwin's, format into buf and return it (issue 801).
+static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
+  int saved = errno;
+  char text[256];
+  if (strerror_r(a2d_errno(errnum), text, sizeof text) != 0) snprintf(text, sizeof text, "Unknown error %d", errnum);
+  errno = saved;
+  if (!buf || len == 0) return "";
+  size_t n = strlen(text);
+  if (n >= len) n = len - 1;
+  memcpy(buf, text, n);
+  buf[n] = 0;
+  return buf;
+}
 static size_t s_ctype_mb_cur_max(void) { return MB_CUR_MAX; }
 static int s_cxa_finalize(void *d) { return 0; }
 static int s_cxa_atexit(void (*f)(void *), void *a, void *d) { return 0; }
@@ -1397,6 +1411,7 @@ static const Entry table[] = {
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
     E("__read_chk", s_read_chk), E("__write_chk", s_write_chk), E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("__ctype_get_mb_cur_max", s_ctype_mb_cur_max),
+    E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror), E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
 };

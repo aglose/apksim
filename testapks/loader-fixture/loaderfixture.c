@@ -1169,6 +1169,7 @@ static const char *check_epoll(void) {
 // libc entry points bionic has and macOS does not, which Dart's file code reaches first: the fortified openat
 // (__openat_2, what openat without a mode compiles to), lseek64 and malloc_usable_size.
 int __openat_2(int, const char *, int);
+extern char *__gnu_strerror_r(int, char *, size_t);
 #include <malloc.h>
 static const char *check_libc_names(void) {
   int fd = __openat_2(AT_FDCWD, "/dev/null", O_RDONLY | O_CLOEXEC);
@@ -1185,6 +1186,18 @@ static const char *check_libc_names(void) {
   size_t n = malloc_usable_size(m);
   free(m);
   if (n < 100 || n > 4096) FAIL("malloc_usable_size of 100 bytes gave %zu", n);
+  // Bionic's GNU strerror_r (__gnu_strerror_r): returns a readable string (issue 801; missing_stub's -1 crashed).
+  char ebuf[128];
+  const char *enoent = __gnu_strerror_r(ENOENT, ebuf, sizeof ebuf);
+  if (!enoent || !enoent[0]) FAIL("__gnu_strerror_r(ENOENT) returned empty");
+  const char *eagain = __gnu_strerror_r(EAGAIN, ebuf, sizeof ebuf);
+  if (!eagain || !eagain[0]) FAIL("__gnu_strerror_r(EAGAIN) returned empty");
+  if (strstr(eagain, "deadlock")) FAIL("__gnu_strerror_r(EAGAIN) was not translated: %s", eagain);
+  const char *unk = __gnu_strerror_r(99999, ebuf, sizeof ebuf);
+  if (!unk || !strstr(unk, "99999")) FAIL("__gnu_strerror_r(99999) gave %s", unk ? unk : "NULL");
+  char tiny[8];
+  const char *cut = __gnu_strerror_r(99999, tiny, sizeof tiny);
+  if (!cut || strlen(cut) >= sizeof tiny) FAIL("__gnu_strerror_r(99999, 8) was not truncated");
   return "ok";
 }
 

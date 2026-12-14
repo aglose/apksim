@@ -34,6 +34,11 @@ void *elf_tls_get_addr(void *index);
 // ---------------------------------------------------------------- Android-only
 
 static int *s_errno(void) { return __errno_location(); }
+// Bionic's GNU strerror_r is exported as __gnu_strerror_r; under _GNU_SOURCE glibc's strerror_r has the same ABI.
+static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
+  if (!buf || len == 0) return "";
+  return strerror_r(errnum, buf, len);
+}
 static int s_system_property_get(const char *n, char *v) {
   if (v) v[0] = 0;
   return 0;
@@ -528,6 +533,7 @@ static const Entry table[] = {
     E("sigfillset", s_sigfillset), E("sigaddset", s_sigaddset), E("sigdelset", s_sigdelset), E("sigismember", s_sigismember),
     E("sigprocmask", s_sigprocmask), E("pthread_sigmask", s_sigprocmask),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid),
+    E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),
     E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
