@@ -42,6 +42,10 @@ final class Biometrics {
   }
 
   /** Polled each loop turn: the window's answer to the prompt, if any. */
+  static synchronized boolean isPending() {
+    return pending != null && ticket >= 0;
+  }
+
   static synchronized void tick() {
     if (pending == null || ticket < 0) return;
     int a = SimWindow.askAnswer(ticket);

@@ -483,7 +483,7 @@ public class Host {
             && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && !Inspect.wanted()
             && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
-        // until it is done (a sleep of up to 40 ms would delay events recorded closer together than that).
+        // until it is done (a sleep of up to IDLE_SLEEP_MAX_MS would delay events recorded closer together than that).
         boolean quiet = idleSleep && still && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
         // Not a turn that drew or has a frame coming: render() has cleared the dirty flags quiet reads, so a screen that
         // animates without input would otherwise count as still.
@@ -1027,7 +1027,7 @@ public class Host {
         trimmed = true;
         trimAt = now;
         trimFloor = -1;
-        if (IDLE_GPU_TRIM) trimGpuAndHwui();
+        if (IDLE_GPU_TRIM) trimGpuAndHwui(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
         boolean full = !firstIdleDone && !"false".equals(System.getProperty("apksim.idleFullTrim"));
         firstIdleDone = true;
         HeapTrim.idle(full);
@@ -1060,7 +1060,11 @@ public class Host {
         baseline = Math.min(baseline, fp);
         return;
       }
-      if (pressed || IDLE_GPU_TRIM) trimGpuAndHwui();
+      if (pressed || IDLE_GPU_TRIM) {
+        trimGpuAndHwui(pressed
+            ? android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+            : android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+      }
       long t0 = System.nanoTime();
       // A full collection whose end gives the heap's unused pages back to the system.
       HeapTrim.trim(true);
@@ -1074,10 +1078,14 @@ public class Host {
       baseline = -1;
     }
 
-    /** Drops idle GPU bitmap/Metal target caches and HWUI's native caches. Main thread only. */
-    private static void trimGpuAndHwui() {
+    /**
+     * Drops idle GPU bitmap/Metal target caches and asks HWUI to trim native caches. Foreground idle uses
+     * {@code TRIM_MEMORY_UI_HIDDEN} (resources only, keeping the rendering context alive); memory pressure uses
+     * {@code TRIM_MEMORY_COMPLETE}. Main thread only.
+     */
+    private static void trimGpuAndHwui(int hwuiLevel) {
       dev.apksim.gpu.GpuBitmaps.trim();
-      android.graphics.HardwareRenderer.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
+      android.graphics.HardwareRenderer.trimMemory(hwuiLevel);
     }
   }
 
@@ -1100,7 +1108,8 @@ public class Host {
   private boolean idleWait(long clockSynced) {
     long nowMs = SystemClock.uptimeMillis();
     long elapsedMs = (System.nanoTime() - clockSynced) / 1_000_000L;
-    long sleepMs = IDLE_SLEEP_MAX_MS - Math.max(0, elapsedMs);
+    long maxSleepMs = controls.busy() ? Math.min(IDLE_SLEEP_MAX_MS, 40L) : IDLE_SLEEP_MAX_MS;
+    long sleepMs = maxSleepMs - Math.max(0, elapsedMs);
     Duration next = ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).getNextScheduledTaskTime();
     if (!next.isZero()) sleepMs = Math.min(sleepMs, next.toMillis() - nowMs - elapsedMs);
     // A sensor listener on another looper runs when the clock reaches its tick, which only this loop moves.

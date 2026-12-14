@@ -126,6 +126,10 @@ final class ActivityResults {
   }
 
   /** Polled each loop turn: the Mac panel's answer. */
+  boolean isPending() {
+    return picking != null && pickTicket >= 0;
+  }
+
   void tick() {
     if (picking == null || pickTicket < 0) return;
     String paths = SimWindow.pickResult(pickTicket);

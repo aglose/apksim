@@ -52,10 +52,7 @@ final class Footprint {
   }
 
   private static long linuxRss() throws java.io.IOException {
-    for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
-      if (line.startsWith("VmRSS:")) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
-    }
-    return -1;
+    return linuxStatusField("VmRSS:", null);
   }
 
   /**
@@ -65,15 +62,19 @@ final class Footprint {
   static long anonBytes() {
     if (HostOs.MAC) return bytes();
     try {
-      long rss = -1;
-      for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
-        if (line.startsWith("RssAnon:")) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
-        if (line.startsWith("VmRSS:")) rss = Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
-      }
-      return rss;
+      return linuxStatusField("RssAnon:", "VmRSS:");
     } catch (Throwable e) {
       return -1;
     }
+  }
+
+  private static long linuxStatusField(String primary, String fallback) throws java.io.IOException {
+    long fb = -1;
+    for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
+      if (line.startsWith(primary)) return Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
+      if (fallback != null && line.startsWith(fallback)) fb = Long.parseLong(line.replaceAll("[^0-9]", "")) * 1024;
+    }
+    return fb;
   }
 
   /** The system's memory pressure: 1 normal, 2 warning, 4 critical (macOS's levels); 1 where it cannot be read. */

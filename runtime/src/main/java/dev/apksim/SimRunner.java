@@ -315,7 +315,6 @@ public class SimRunner extends RobolectricTestRunner {
         if (Crashes.installed() && !Crashes.wasLogged(crash)) Crashes.mainThreadDied(crash);
         throw crash;
       }
-      AppInfo.registerLazyReceivers(RuntimeEnvironment.getApplication());
       // A handheld's windows start in touch mode, so nothing gets initial focus (issue 424). Here, not before the
       // Application: the window manager's stand-in needs Robolectric's configuration, and no window exists yet.
       TouchMode.start();

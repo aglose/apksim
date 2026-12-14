@@ -67,7 +67,6 @@ final class Standby {
     // The standby's own log counts from its process start.
     Timing.restart(ProcessHandle.current().info().startInstant().map(java.time.Instant::toEpochMilli).orElse(System.currentTimeMillis()));
     Timing.mark("standby-boot");
-    ThreadQos.background();
     Result r = new JUnitCore().run(Request.aClass(StandbyWarmup.class));
     for (Failure f : r.getFailures()) f.getException().printStackTrace();
     if (!r.wasSuccessful() || r.getRunCount() == 0) {
@@ -154,7 +153,6 @@ final class Standby {
         int eq = a.indexOf('=');
         if (a.startsWith("-D") && eq > 2) System.setProperty(a.substring(2, eq), a.substring(eq + 1)); else args.add(a);
       }
-      ThreadQos.adopted();
       // Options a class read while this standby booted (volatile, so they can be read again).
       SoftKeyboard.enabled = Boolean.getBoolean("apksim.softKeyboard");
       Biometrics.enrolled = Boolean.getBoolean("apksim.biometricsEnrolled");

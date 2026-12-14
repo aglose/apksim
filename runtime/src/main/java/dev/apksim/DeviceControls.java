@@ -363,6 +363,12 @@ final class DeviceControls {
   }
 
   /** Called every loop turn: keeps the app's clipboard and the Mac's in step, and the system bars' colours. */
+  /** True while a permission, biometric, file-picker or web sign-in prompt needs timely polling. */
+  boolean busy() {
+    Activity top = hiddenBy == null && !stack.isEmpty() ? stack.peek().get() : null;
+    return signingIn || permissions.isPending(top) || Biometrics.isPending() || results.isPending();
+  }
+
   void tick() {
     applyWindowResize();
     if (hiddenBy == null && !stack.isEmpty()) permissions.tick(stack.peek().get());

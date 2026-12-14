@@ -55,51 +55,12 @@ public final class ThreadQos {
     }
   }
 
-  /** Call on a booting standby's thread so its warm-up stays out of a foreground launch's way. */
-  static void background() {
-    if (!HostOs.MAC || Boolean.getBoolean("apksim.noBoost")) return;
-    synchronized (ThreadQos.class) {
-      if (loaded == null) {
-        try {
-          System.load(HostOs.runtimeLib("libthreadqos").toString());
-          loaded = true;
-        } catch (Throwable e) {
-          loaded = false;
-        }
-      }
-      if (!loaded) return;
-    }
-    try {
-      nativeBackground();
-    } catch (UnsatisfiedLinkError e) {
-      off();
-    }
-  }
-
-  /** Restores the thread after standby adoption: UI priority unless boosting is off, else default QoS. */
-  static void adopted() {
-    if (!HostOs.MAC) return;
-    if (on()) {
-      ui();
-    } else if (Boolean.TRUE.equals(loaded)) {
-      try {
-        nativeDefault();
-      } catch (UnsatisfiedLinkError e) {
-        off();
-      }
-    }
-  }
-
   /** A runtime folder whose library is older than the jar: launches as they were. */
   private static synchronized void off() {
     loaded = false;
   }
 
   private static native int nativeUi(int importance);
-
-  private static native void nativeBackground();
-
-  private static native void nativeDefault();
 
   private static native int nativeRaise(String name, int importance);
 }

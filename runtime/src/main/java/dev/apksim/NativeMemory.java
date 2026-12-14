@@ -22,8 +22,8 @@ import org.robolectric.shadows.ShadowVMRuntime;
  * pixels' objects had reached the old generation). Full collections stop the app
  * (~100 ms), so at most one every 2 s. A collection that gives nothing back doubles the threshold, up to 8 times
  * (a large live set is not garbage); one that gives back resets it. Running instances only (SimRunner): test runs
- * keep Robolectric's behaviour, and macOS only; from 2 s after the first frame ({@link #start}). {@code -Dapksim.nativeGcMB=0} turns it
- * off.
+ * keep Robolectric's behaviour; enabled on macOS (phys_footprint) and Linux (RssAnon + malloc_trim) from 2 s after the
+ * first frame ({@link #start}). {@code -Dapksim.nativeGcMB=0} turns it off.
  */
 final class NativeMemory {
   private NativeMemory() {}

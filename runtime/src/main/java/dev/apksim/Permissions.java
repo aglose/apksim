@@ -46,6 +46,13 @@ final class Permissions {
   }
 
   /** Looks for a new request from the top activity, and for the answer to one on screen. */
+  boolean isPending(Activity top) {
+    if (ticket >= 0) return true;
+    if (pending != null || top == null) return false;
+    ShadowActivity.PermissionsRequest r = shadowOf(top).getLastRequestedPermission();
+    return r != null && r != seen;
+  }
+
   void tick(Activity top) {
     if (top == null) return;
     if (pending == null) {

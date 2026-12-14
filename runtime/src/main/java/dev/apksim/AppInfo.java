@@ -40,17 +40,9 @@ final class AppInfo {
     return startActivity;
   }
 
-  private static boolean lazyReceivers() {
-    return System.getProperty("apksim.instrument") == null
-        && !"false".equals(System.getProperty("apksim.fastManifest"))
-        && !"false".equals(System.getProperty("apksim.lazyReceivers"));
-  }
-
   /**
    * Returns a pre-populated {@link org.robolectric.manifest.AndroidManifest} built from {@link #load}'s single-pass
-   * binary AXML parse, skipping Robolectric's JDK DOM re-parse of the text XML file (~25 ms per launch). In running
-   * instances (not {@code --instrument}), also defers manifest {@code BroadcastReceiver} instantiation until a
-   * matching broadcast arrives ({@link #registerLazyReceivers}).
+   * binary AXML parse, skipping Robolectric's JDK DOM re-parse of the text XML file.
    */
   static org.robolectric.manifest.AndroidManifest fastManifest(org.robolectric.manifest.AndroidManifest fallback) {
     if ("false".equals(System.getProperty("apksim.fastManifest"))) return fallback;
@@ -61,57 +53,9 @@ final class AppInfo {
     return new FastAndroidManifest(pm);
   }
 
-  /**
-   * Registers lightweight lazy proxies for manifest-declared receivers in running instances so receiver classes are
-   * neither loaded nor constructed at process start (as on a device, where Android instantiates them on delivery).
-   */
-  static void registerLazyReceivers(android.app.Application app) {
-    if (app == null || !lazyReceivers()) return;
-    ParsedManifest pm = parsed;
-    if (pm == null || pm.receivers.isEmpty()) return;
-    for (ReceiverSpec r : pm.receivers) {
-      if (r.actions.isEmpty()) continue;
-      android.content.IntentFilter filter = new android.content.IntentFilter();
-      for (String action : r.actions) filter.addAction(action);
-      int flags = r.isExported() ? android.content.Context.RECEIVER_EXPORTED : android.content.Context.RECEIVER_NOT_EXPORTED;
-      app.registerReceiver(new LazyBroadcastReceiver(r.name), filter, flags);
-    }
-  }
-
-  private static final class LazyBroadcastReceiver extends android.content.BroadcastReceiver {
-    private final String className;
-
-    LazyBroadcastReceiver(String className) {
-      this.className = className;
-    }
-
-    @Override
-    public void onReceive(android.content.Context context, android.content.Intent intent) {
-      try {
-        Class<?> cls = Class.forName(className, true, context.getClassLoader());
-        android.content.BroadcastReceiver real =
-            (android.content.BroadcastReceiver) cls.getDeclaredConstructor().newInstance();
-        real.onReceive(context, intent);
-      } catch (Throwable t) {
-        if (t instanceof RuntimeException re) throw re;
-        if (t instanceof Error err) throw err;
-        throw new RuntimeException("Unable to instantiate receiver " + className, t);
-      }
-    }
-
-    @SuppressWarnings("unused")
-    public Object $$robo$getData() {
-      try {
-        return android.content.BroadcastReceiver.class.getField("__robo_data__").get(this);
-      } catch (ReflectiveOperationException e) {
-        throw new IllegalStateException(e);
-      }
-    }
-  }
-
   private static final class FastAndroidManifest extends org.robolectric.manifest.AndroidManifest {
     private final ParsedManifest pm;
-    private List<org.robolectric.manifest.BroadcastReceiverData> eagerReceivers;
+    private List<org.robolectric.manifest.BroadcastReceiverData> receivers;
 
     FastAndroidManifest(ParsedManifest pm) {
       super(pm.manifestFile, null, null, List.of(), pm.pkg, pm.apk);
@@ -150,8 +94,7 @@ final class AppInfo {
 
     @Override
     public List<org.robolectric.manifest.BroadcastReceiverData> getBroadcastReceivers() {
-      if (lazyReceivers()) return List.of();
-      if (eagerReceivers == null) {
+      if (receivers == null) {
         List<org.robolectric.manifest.BroadcastReceiverData> list = new ArrayList<>(pm.receivers.size());
         for (ReceiverSpec r : pm.receivers) {
           Map<String, String> attrs = new LinkedHashMap<>();
@@ -162,9 +105,9 @@ final class AppInfo {
           for (String action : r.actions) data.addAction(action);
           list.add(data);
         }
-        eagerReceivers = list;
+        receivers = list;
       }
-      return eagerReceivers;
+      return receivers;
     }
   }
 

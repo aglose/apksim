@@ -172,7 +172,7 @@ up to 4.6 s for a larger app the cache was not trained on, against 0.3 s and 0.7
   before, 525 and 572 ms after; the larger app 2575 and 5044 ms before, 1184 and 1338 ms after. `bench.py --load
   cores,2x` in a calmer minute: the test app 359 ms quiet, 478 ms (12) and 428 ms (24, 1.19x); the larger app 990,
   1094 and 1154 ms (1.17x). Frame rate on the Shader tab is the same with and without.
-- **Not done:** a cold launch's JVM boot (before `Main`) runs at the default priority (booting standbys lower to `QOS_CLASS_UTILITY` via `ThreadQos.background()` and restore on hand-off via `ThreadQos.adopted()`); the
+- **Not done:** a cold launch's JVM boot (before `Main`) runs at the default priority, as does a standby's boot; the
   app's own threads (its executors, coroutine dispatchers, OkHttp) stay at 31 where Android would have them in the
   foreground group; nothing on Linux.
 
@@ -228,8 +228,12 @@ Measured and not kept: inflating 19 framework layouts under 5 themes in each war
 code is compiled before a launch: gramophone 531 to 499 ms and markor 369 to 356 (alternating blocks of 3), but an
 idle standby grows from 151 to 161 MB and boots in 2.49 s instead of 2.12.
 
-Done since (2026-12-13): `AppInfo.fastManifest` feeds Robolectric a pre-populated `AndroidManifest` from `AppInfo.load`'s single-pass binary AXML parse (`-Dapksim.fastManifest=false` disables), skipping the JDK DOM XML parser (dropping `DocumentBuilderFactory` from `StandbyWarmup.oneOffs` and shrinking `app.aot` by ~2 MB, 101.4 -> 99.3 MB), and in running instances (`-Dapksim.lazyReceivers=false` disables; test runs keep Robolectric's eager registration) defers manifest `BroadcastReceiver` instantiation to `AppInfo.registerLazyReceivers` so receiver classes are constructed only when a matching broadcast arrives.
-Not done: `PackageParser` on another thread at the hand-off. Copy-on-write theme types
+Done since (2026-12-13): `AppInfo.fastManifest` feeds Robolectric a pre-populated `AndroidManifest` from `AppInfo.load`'s single-pass binary AXML parse (cold `-Dapksim.fastManifest=false` disables), skipping the JDK DOM XML parser (dropping `DocumentBuilderFactory` from `StandbyWarmup.oneOffs` and shrinking `app.aot` by ~2 MB, 101.4 -> 99.4 MB).
+Not done: Robolectric still instantiates every manifest-declared BroadcastReceiver as the process starts
+(`AndroidTestEnvironment.registerBroadcastReceivers`), which a device does only when a broadcast arrives:
+homeassistant's sensor receiver's constructor is ~50 ms of its launch (a lazy proxy must match by real receiver class
+name for explicit-component broadcasts and `RemoteBroadcasts`, forward `PendingResult`/`goAsync()`, and register before
+`Application.onCreate`). `PackageParser` on another thread at the hand-off. Copy-on-write theme types
 (`SetTo` still copies every set entry). The translator hoisting a static initializer's reads of its own fields
 (next section): no corpus app showed it in app code.
 
