@@ -30,6 +30,9 @@ else STATE="$ROOT/work"; fi
 # to a release, and `apksim inspect` lets a web app's sessions ask for the network inspector.
 case "${1:-}" in
   use) shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
+  # Saved launch options (docs/saved-options.md) and the Finder opener; both are run by scripts, not the launcher.
+  config) shift; exec "$ROOT/scripts/launch-config.sh" "${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}" "$@" ;;
+  finder) shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
   inspect)
     case "${2:-optional}" in on|optional|off) ;; *) echo "apksim inspect [optional|on|off]" >&2; exit 2 ;; esac
     "${BASH_SOURCE[0]}" beam config inspect-network "${2:-optional}"
@@ -112,6 +115,8 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim replay [--apk APK] [--live-network] [OPTIONS] BUNDLE.apkrec   a flight recording replayed (docs/replay.md)
        apksim rec secrets [on|off|list|forget ID|all]   passwords typed while recording kept apart, for replays
        apksim --version | --train | --stop-standbys
+       apksim config set|add|show|list|rm|path [NAME] [OPTION...]   saved launch options; apksim --config NAME, --no-defaults
+       apksim finder install [--default]|remove|status   open .apk files from Finder (docs/saved-options.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
@@ -290,6 +295,39 @@ if [[ "${1:-}" == --standby ]]; then
   set -- "$@" /dev/null  # no APK yet
   # Claim the slot: exec below keeps this PID for the JVM.
   if ! (set -C; echo $$ > "$STANDBY_SOCK.pid") 2>/dev/null; then exit 0; fi
+fi
+# Saved launch options (docs/saved-options.md): ~/.config/apksim/defaults.conf, then the file --config NAME (or a path)
+# names, one `--option value` per line. They go in front of the command line, so every option typed wins over them (a
+# repeatable option adds to theirs). --no-defaults skips defaults.conf. A standby's own boot reads none.
+if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
+  CONF_DIR="${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}"
+  CONF_FILES=(); NO_DEFAULTS=""; REST=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --no-defaults) NO_DEFAULTS=1; shift ;;
+      --config)
+        [[ $# -gt 1 ]] || { echo "--config takes a name or a file" >&2; exit 2; }
+        if [[ "$2" == */* || "$2" == *.conf ]]; then CF="$2"; else CF="$CONF_DIR/configs/$2.conf"; fi
+        [[ -r "$CF" ]] || { echo "--config: cannot read $CF (apksim config list)" >&2; exit 2; }
+        CONF_FILES+=("$CF"); shift 2 ;;
+      *) REST+=("$1"); shift ;;
+    esac
+  done
+  [[ -z "$NO_DEFAULTS" && -r "$CONF_DIR/defaults.conf" ]] && CONF_FILES=("$CONF_DIR/defaults.conf" ${CONF_FILES[@]+"${CONF_FILES[@]}"})
+  CONF_ARGS=()
+  for CF in ${CONF_FILES[@]+"${CONF_FILES[@]}"}; do
+    while IFS= read -r CL || [[ -n "$CL" ]]; do
+      CL="${CL#"${CL%%[![:space:]]*}"}"
+      [[ -z "$CL" || "$CL" == \#* ]] && continue
+      case "$CL" in
+        --config*|--no-defaults*) echo "$CF: $CL: not allowed in a saved file" >&2; exit 2 ;;
+        --*[[:space:]]*) CONF_ARGS+=("${CL%%[[:space:]]*}"); CV="${CL#*[[:space:]]}"; CONF_ARGS+=("${CV#"${CV%%[![:space:]]*}"}") ;;
+        --*) CONF_ARGS+=("$CL") ;;
+        *) echo "$CF: expected --option [value], got: $CL" >&2; exit 2 ;;
+      esac
+    done < "$CF"
+  done
+  set -- ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} "${REST[@]}"
 fi
 # A team's default device: the profile in $APKSIM_DEVICE_PROFILE (set and empty: none), else
 # ~/.config/apksim/device.json when it exists (website/docs/devices-and-launch-options.md "Device profiles"). Its options

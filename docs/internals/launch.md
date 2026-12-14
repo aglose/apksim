@@ -380,3 +380,11 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
 - The path has no spaces now, but Robolectric breaks on spaces in its dependency dir, so the launcher links
   `work/runtime/lib` (the runtime's class path, translator-and-caches.md "The runtime's libraries") through
   `$TMPDIR/apksim-rt-<hash>`.
+
+## Saved launch options and the Finder opener (issue 802)
+The launcher reads `defaults.conf` and `--config NAME` files from `~/.config/apksim` in a pre-pass (before the device
+profile) and puts their lines in front of the command line: later options win, so typed ones override. `--config` and
+`--no-defaults` are consumed there, so they have no row in `launch-options.tsv`. `apksim config` is `scripts/launch-config.sh`;
+`apksim finder` is `scripts/finder.sh` (an osacompile'd applet with a `.apk` document type at Alternate rank; `--default`
+uses `duti`). `scripts/check-launch-config.sh` (CI) runs the real loader text. The Finder part was written without a
+Mac and is not run by CI. User page: docs/saved-options.md.
