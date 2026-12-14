@@ -90,7 +90,7 @@ grew to ±115 ms and the first batch was not significant, which is what the extr
 
 ```jsonc
 {
-  "anchor": "v0.11.0",        // the release measured against
+  "anchor": "v0.90.0",        // the release measured against
   "runs": 20,                 // rounds per batch
   "alpha": 0.05,              // per batch; two batches must be over budget
   "metrics": {"warm first frame": {"mode": "warm", "mark": "first-frame", "max_slower": 0.10, "slack_ms": 15}, ...}
@@ -121,7 +121,7 @@ in MB, from macOS's `footprint PID` (dirty and compressed memory, what Activity 
 
 ```jsonc
 {
-  "anchor": "v0.88.0",        // the release measured against: its own, not the startup gate's
+  "anchor": "v0.90.0",        // the release measured against (can move independently of startup-gate.json)
   "runs": 8,                  // rounds per batch
   "alpha": 0.05,
   "metrics": {"idle footprint": {"mode": "memory", "mark": "idle footprint", "unit": "MB", "max_larger": 0.05,
@@ -131,10 +131,11 @@ in MB, from macOS's `footprint PID` (dirty and compressed memory, what Activity 
 
 A metric is over budget when this commit's median exceeds `anchor median × (1 + max_larger) + slack_mb` with p <
 `alpha`, in two batches, as for times. Both sides launch the memory anchor's test app, each trained on it in a state
-folder of its own. Why an anchor of its own: the startup anchor (v0.11.0) predates the cache mapped in place, the heap
-trims and malloc's space-efficient mode, and is twice as large (390 MB idle against 198 for the test app, 2026-12-12),
-so 5% of it would hold nothing. Move it the same way: a release that is smaller by more than the budget becomes the
-anchor in a pull request; a pull request that needs more memory raises `max_larger` and says why.
+folder of its own. Why an anchor of its own: originally the startup anchor (v0.11.0) predated the cache mapped in place,
+the heap trims and malloc's space-efficient mode, and was twice as large (390 MB idle against 198 for the test app,
+2026-12-12), so 5% of it would hold nothing; keeping the two anchors separate lets either move on its own. Move it the
+same way: a release that is smaller by more than the budget becomes the anchor in a pull request; a pull request that
+needs more memory raises `max_larger` and says why.
 
 Footprints move far less than launch times: on the development Mac (2026-12-12, this branch packaged against v0.88.0,
 8 rounds, the machine busy with other sessions) idle 205 against 205 MB (±1-2, half the interquartile range),
@@ -209,12 +210,12 @@ makes batches noisier, which the gate turns into extra batches or an inconclusiv
 ## Running it locally
 
 ```bash
-gh release download v0.11.0 -D /tmp/anchor -p 'apksim-0.11.0-macos-arm64.tar.gz' -p 'apksim-testapp-0.11.0.apk'
-tar -xzf /tmp/anchor/apksim-0.11.0-macos-arm64.tar.gz -C /tmp/anchor
-APKSIM_STANDBY=0 APKSIM_HOME=/tmp/anchor/state /tmp/anchor/apksim-0.11.0-macos-arm64/apksim --train --headless \
-  /tmp/anchor/apksim-testapp-0.11.0.apk
-python3 scripts/startup-gate.py --base /tmp/anchor/apksim-0.11.0-macos-arm64 --base-home /tmp/anchor/state \
-  --head . --apk /tmp/anchor/apksim-testapp-0.11.0.apk
+gh release download v0.90.0 -D /tmp/anchor -p 'apksim-0.90.0-macos-arm64.tar.gz' -p 'apksim-testapp-0.90.0.apk'
+tar -xzf /tmp/anchor/apksim-0.90.0-macos-arm64.tar.gz -C /tmp/anchor
+APKSIM_STANDBY=0 APKSIM_HOME=/tmp/anchor/state /tmp/anchor/apksim-0.90.0-macos-arm64/apksim --train --headless \
+  /tmp/anchor/apksim-testapp-0.90.0.apk
+python3 scripts/startup-gate.py --base /tmp/anchor/apksim-0.90.0-macos-arm64 --base-home /tmp/anchor/state \
+  --head . --apk /tmp/anchor/apksim-testapp-0.90.0.apk
 ```
 
 `--head .` measures this checkout as it is (after `scripts/build.sh` and `scripts/train.sh --headless APK`, the

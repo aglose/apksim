@@ -1,5 +1,5 @@
 {
-  "anchor": "v0.11.0",
+  "anchor": "v0.90.0",
   "runs": 20,
   "alpha": 0.05,
   "metrics": {
