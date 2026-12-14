@@ -30,7 +30,7 @@ See the [quick start](https://apksim.web.app/latest/quickstart/) and [installati
 | | apksim | Android emulator |
 |---|---|---|
 | **To first frame** | ~0.2–0.5 s warm, ~1.1–1.6 s cold | 8–9 s from snapshot, ~18 s full boot |
-| **Idle memory** | ~175–250 MB | 3–4 GB |
+| **Idle memory** | ~130–245 MB | 3–4 GB |
 | **Device tests** | 4,107 tests in ~4.7 min (Mac) / 8.3 min (Linux) | ~19 min on two CI emulators |
 | **What runs** | AOSP Android 16 framework, translated DEX, and native libs in one process | Full virtual device (kernel, system server, ART, system apps) |
 
