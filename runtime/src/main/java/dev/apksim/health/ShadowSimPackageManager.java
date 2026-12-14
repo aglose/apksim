@@ -3,7 +3,12 @@ package dev.apksim.health;
 import android.app.ApplicationPackageManager;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningDetails;
+import android.content.pm.SigningInfo;
 import android.os.Process;
+import dev.apksim.serve.ApkSigners;
+import java.nio.file.Path;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -16,24 +21,127 @@ import org.robolectric.shadows.ShadowApplicationPackageManager;
  * reached the PackageInfo flags, and AndroidX's HealthConnectClient reads exactly those for
  * {@code getGrantedPermissions()} on API 34+, so an app that had been granted everything still saw nothing granted.
  * Only {@code android.permission.health.*}: other permissions' flags stay as Robolectric has them. It also stamps the
- * app's install times ({@link #stampInstallTime}).
+ * app's install times ({@link #stampInstallTime}) and populates the app's own signing certificates lazily from its APK
+ * for {@code GET_SIGNATURES}, {@code GET_SIGNING_CERTIFICATES} and {@code hasSigningCertificate} (issue 800).
  */
 @Implements(value = ApplicationPackageManager.class, isInAndroidSdk = false)
 public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private static final String HEALTH = "android.permission.health.";
 
+  private record CachedSigners(String apkPath, SigningDetails details) {}
+  private static volatile CachedSigners cachedSigners;
+
   @Implementation
   @Override
   protected PackageInfo getPackageInfo(String packageName, int flags) throws PackageManager.NameNotFoundException {
     syncPackageInfo(packageName);
-    return super.getPackageInfo(packageName, flags);
+    PackageInfo pi = super.getPackageInfo(packageName, flags);
+    applySignatures(packageName, Integer.toUnsignedLong(flags), pi);
+    return pi;
   }
 
   @Implementation(minSdk = 33)
   @Override
-  protected PackageInfo getPackageInfo(String packageName, Object flags) throws PackageManager.NameNotFoundException {
+  protected PackageInfo getPackageInfo(
+      String packageName,
+      @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags)
+      throws PackageManager.NameNotFoundException {
     syncPackageInfo(packageName);
-    return super.getPackageInfo(packageName, flags);
+    PackageInfo pi = super.getPackageInfo(packageName, flags);
+    long flagBits = flags instanceof PackageManager.PackageInfoFlags pif ? pif.getValue() : 0L;
+    applySignatures(packageName, flagBits, pi);
+    return pi;
+  }
+
+  @Implementation(minSdk = 28)
+  protected boolean hasSigningCertificate(String packageName, byte[] certificate, int type) {
+    if (type != PackageManager.CERT_INPUT_RAW_X509 && type != PackageManager.CERT_INPUT_SHA256) {
+      throw new IllegalArgumentException("Unknown certificate type " + type);
+    }
+    if (packageName == null || certificate == null) return false;
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app != null && packageName.equals(app.getPackageName())) {
+      SigningDetails details = ownSigningDetails(app);
+      if (details != null) return matchesCertificate(details, certificate, type);
+    }
+    PackageInfo info = getInternalMutablePackageInfo(packageName);
+    if (info == null) return false;
+    if (info.signingInfo != null && info.signingInfo.getSigningDetails() != null) {
+      return matchesCertificate(info.signingInfo.getSigningDetails(), certificate, type);
+    }
+    return false;
+  }
+
+  @Implementation(minSdk = 28)
+  protected boolean hasSigningCertificate(int uid, byte[] certificate, int type) {
+    if (type != PackageManager.CERT_INPUT_RAW_X509 && type != PackageManager.CERT_INPUT_SHA256) {
+      throw new IllegalArgumentException("Unknown certificate type " + type);
+    }
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app == null || certificate == null) return false;
+    int ownUid = app.getApplicationInfo() != null ? app.getApplicationInfo().uid : Process.myUid();
+    if (uid == ownUid || uid == Process.myUid()) {
+      return hasSigningCertificate(app.getPackageName(), certificate, type);
+    }
+    return false;
+  }
+
+  private static boolean matchesCertificate(SigningDetails details, byte[] certificate, int type) {
+    return type == PackageManager.CERT_INPUT_RAW_X509
+        ? details.hasCertificate(certificate)
+        : details.hasSha256Certificate(certificate);
+  }
+
+  private static void applySignatures(String packageName, long flags, PackageInfo pi) {
+    if (pi == null || packageName == null) return;
+    boolean wantLegacy = (flags & PackageManager.GET_SIGNATURES) != 0;
+    boolean wantInfo = (flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0;
+    if (!wantLegacy && !wantInfo) return;
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app == null || !packageName.equals(app.getPackageName())) return;
+    SigningDetails details = ownSigningDetails(app);
+    if (details == null) return;
+    if (wantLegacy && pi.signatures == null) {
+      Signature[] sigs = details.getSignatures();
+      if (sigs != null) pi.signatures = sigs.clone();
+    }
+    if (wantInfo && pi.signingInfo == null) {
+      SigningInfo info = new SigningInfo(details);
+      Signature[] sigs = details.getSignatures();
+      if (sigs != null) org.robolectric.Shadows.shadowOf(info).setSignatures(sigs.clone());
+      pi.signingInfo = info;
+    }
+  }
+
+  private static SigningDetails ownSigningDetails(android.app.Application app) {
+    String apk = System.getProperty("apksim.apk");
+    if ((apk == null || apk.isEmpty()) && app.getApplicationInfo() != null) {
+      apk = app.getApplicationInfo().sourceDir;
+    }
+    if (apk == null || apk.isEmpty()) return null;
+    CachedSigners c = cachedSigners;
+    if (c != null && apk.equals(c.apkPath())) return c.details();
+    SigningDetails loaded = loadSigningDetails(apk);
+    cachedSigners = new CachedSigners(apk, loaded);
+    return loaded;
+  }
+
+  private static SigningDetails loadSigningDetails(String apkPath) {
+    try {
+      ApkSigners.Certificates parsed = ApkSigners.certificatesOf(Path.of(apkPath));
+      if (parsed == null || parsed.certs().isEmpty()) return null;
+      Signature[] sigs = new Signature[parsed.certs().size()];
+      for (int i = 0; i < sigs.length; i++) sigs[i] = new Signature(parsed.certs().get(i));
+      int version = switch (parsed.scheme()) {
+        case "v3" -> SigningInfo.VERSION_SIGNING_BLOCK_V3;
+        case "v2" -> SigningInfo.VERSION_SIGNING_BLOCK_V2;
+        default -> SigningInfo.VERSION_JAR;
+      };
+      return new SigningDetails(sigs, version);
+    } catch (Exception e) {
+      System.err.println("[apksim] APK signing certificates: " + e);
+      return null;
+    }
   }
 
   /**

@@ -54,6 +54,76 @@ public final class ApkSigners {
   /** The signers' certificate digests (sorted, hex), and the scheme they came from ("v3", "v2", "v1"). */
   public record Signers(String scheme, List<String> certs) {}
 
+  /** The signers' raw X.509 DER certificates, and the scheme they came from ("v3", "v2", "v1"). */
+  public record Certificates(String scheme, List<byte[]> certs) {}
+
+  /**
+   * The signing certificates of this APK without hashing its content chunks (for PackageManager self-inspection,
+   * issue 800): v3 signers covering {@link #SDK}, else v2, else v1 (META-INF signature block files). Returns null
+   * when the APK has no readable signing certificates.
+   */
+  public static Certificates certificatesOf(Path apk) throws IOException {
+    try (FileChannel ch = FileChannel.open(apk, StandardOpenOption.READ)) {
+      Layout l = layout(ch);
+      if (l.block != null) {
+        for (int id : new int[] {V3, V2}) {
+          ByteBuffer v = pair(l.block.duplicate().order(ByteOrder.LITTLE_ENDIAN), id);
+          if (v != null) {
+            List<byte[]> certs = blockCertificates(v, id == V3);
+            if (!certs.isEmpty()) return new Certificates(id == V3 ? "v3" : "v2", certs);
+          }
+        }
+      }
+    } catch (RuntimeException e) {
+      throw new IOException("its signature cannot be read: " + e);
+    }
+    List<byte[]> v1 = v1Certificates(apk);
+    return v1.isEmpty() ? null : new Certificates("v1", v1);
+  }
+
+  /** Extracts each signer's first DER certificate from a v2 or v3 signing block without hashing APK content. */
+  private static List<byte[]> blockCertificates(ByteBuffer v, boolean v3) {
+    List<byte[]> out = new ArrayList<>();
+    ByteBuffer signers = prefixed(v);
+    while (signers.hasRemaining()) {
+      ByteBuffer signer = prefixed(signers);
+      ByteBuffer signed = prefixed(signer);
+      if (v3) {
+        int min = signer.getInt(), max = signer.getInt();
+        if (SDK < min || SDK > max) continue;
+      }
+      prefixed(signed);  // digests
+      ByteBuffer certs = prefixed(signed);
+      if (certs.hasRemaining()) out.add(bytes(prefixed(certs)));
+    }
+    return out;
+  }
+
+  /** Best-effort extraction of signer DER certificates from v1 META-INF signature block files without verifying every ZIP entry. */
+  private static List<byte[]> v1Certificates(Path apk) throws IOException {
+    List<byte[]> out = new ArrayList<>();
+    try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk.toFile())) {
+      CertificateFactory cf = CertificateFactory.getInstance("X.509");
+      for (java.util.zip.ZipEntry e : java.util.Collections.list(zip.entries())) {
+        if (e.isDirectory()) continue;
+        String name = e.getName();
+        if (!name.startsWith("META-INF/") || name.indexOf('/', 9) >= 0) continue;
+        String upper = name.toUpperCase(java.util.Locale.ROOT);
+        if (!upper.endsWith(".RSA") && !upper.endsWith(".DSA") && !upper.endsWith(".EC")) continue;
+        try (InputStream in = zip.getInputStream(e)) {
+          java.util.Collection<? extends Certificate> certs = cf.generateCertificates(in);
+          if (!certs.isEmpty()) {
+            Certificate first = certs.iterator().next();
+            out.add(first.getEncoded());
+          }
+        }
+      }
+    } catch (java.security.GeneralSecurityException e) {
+      throw new IOException("its v1 certificate cannot be read: " + e);
+    }
+    return out;
+  }
+
   /** The verified signers of this APK, or throws why there are none (unsigned, or a signature that does not verify). */
   public static Signers of(Path apk) throws IOException {
     try (FileChannel ch = FileChannel.open(apk, StandardOpenOption.READ)) {

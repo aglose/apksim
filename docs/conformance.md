@@ -401,7 +401,7 @@ Today, in a test run: 116 of 295 differ, 72 of them (a). Not fixed here, recorde
 | ActivityManager | `getMemoryInfo` totalMem and availMem 0 (a ratio divides by zero); `deviceConfigurationInfo.reqGlEsVersion` 0 |
 | Audio | `getProperty(OUTPUT_SAMPLE_RATE / OUTPUT_FRAMES_PER_BUFFER)` null (`toInt()` throws); `getDevices` empty for inputs and outputs |
 | Display | `getHdrCapabilities()` null (NPE on `.supportedHdrTypes`); `getSupportedModes()` empty |
-| Package | `getInstallSourceInfo(self)` throws `NameNotFoundException` (device: installer null); `signingInfo` null |
+| Package | `getInstallSourceInfo(self)` throws `NameNotFoundException` (device: installer null); `signatures`/`signingInfo` are populated for the app's own package only |
 | WifiManager | `getDhcpInfo()` null |
 | IMM | no enabled or listed input method |
 | MediaCodecList | empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3): `codec.*` 8 keys |
