@@ -710,6 +710,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     protected void sendAccessibilityEvent(AccessibilityEvent event) {
       super.sendAccessibilityEvent(event);
       Uia.onEvent(event);
+      ScreenReader.onEvent(event);
     }
 
     /**

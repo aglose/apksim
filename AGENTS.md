@@ -119,7 +119,7 @@ line; the main ones, with arguments and behaviour in control-commands.md): input
 `ui tree|at|node` (docs/ui-inspection.md), `activity`, `windows`, `insets`, `config`, `display`, `stats`, `frames`,
 `fps`, `shaders`, `video`, `gaps`, `deps`, `compat`, `logcat on|off`; waiting `settle`, `ping`; app lifecycle `restart [URL]`, `open URL`, `recreate`,
 `process-death`, `home`/`resume`, `lock`/`unlock`, `memory`, `quit`; device `appearance`, `locale`, `fontscale`,
-`timezone`, `clock`, `device`, `size`, `rotate`, `fold`, `skin`, `bars`, `keyboard`, `touchmode`, `animscale`,
+`timezone`, `clock`, `device`, `size`, `rotate`, `fold`, `skin`, `bars`, `keyboard`, `touchmode`, `screenreader`, `animscale`,
 `maxfps`, `window`, `zoom`; simulated hardware and services `network`, `location`, `sensor`, `camera`, `bluetooth`,
 `ble`, `health`, `thermal`, `biometrics`, `permission`, `notifications`, `push`, `clipboard`, `pick`, `sysfs`,
 `jobs`, `services`, `alarms`; tools `record`, `rec`, `diff`, `a11y`, `debug layout`, `autofill`, `selftest`.

@@ -3010,6 +3010,9 @@ public class Host {
       case "touchmode" -> {
         return TouchMode.command(a);
       }
+      case "screenreader" -> {
+        return ScreenReader.command(a);  // issue 805
+      }
       case "slop" -> {
         android.view.ViewConfiguration vc = android.view.ViewConfiguration.get(app);
         return "touch=" + vc.getScaledTouchSlop() + " paging=" + vc.getScaledPagingTouchSlop() + " doubleTap=" + vc.getScaledDoubleTapSlop()

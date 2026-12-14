@@ -163,6 +163,23 @@ test runs through `executeShellCommand("apksim touchmode")`. Test runs get the s
 injection does not leave touch mode on keys). `-Dapksim.touchMode=false` leaves all of it as before (launches cold).
 `TouchModeTest`, `ci-smoke.sh` (the Linux image starts no standby unless asked, so the warm case is checked by hand: launch twice,
 `restart apksim://composeapp/trips`, `touchmode` must show no `focus=`).
+`screenreader [on|off|status|next|previous|first|last|focus|activate|traversal|log [N|clear]|outline on|off]` (`ScreenReader`,
+issue 805): an opt-in screen reader for testing accessibility without a device. `on` makes AccessibilityManager report what it
+does under TalkBack (`isEnabled`, `isTouchExplorationEnabled`, one enabled spoken-feedback service, state and touch-exploration
+listeners called; Robolectric's `ShadowAccessibilityManager`), so apps and Compose publish their semantics as for a screen
+reader; `off` reverses it (not while a test's UiAutomation keeps accessibility on). `next`/`previous`/`first`/`last` move one
+focus through the topmost accessibility window's elements in tree order (visible, important for accessibility, not under
+noHideDescendants, labelled or actionable; a clickable view's labelled children merge into it, Compose nodes arrive merged as
+Compose published them) and reply `#index [l,t,r,b] "utterance"`; `activate` performs ACTION_CLICK on the focus (a double
+tap); `traversal` lists every stop (a missing label shows as "Unlabeled", a wrong order as the sequence). An utterance reads
+as TalkBack's: label (content description, else text, else a field's hint, else merged children), role, state, then "double tap
+to activate". `log [N]` returns what was said and announced, each `#seq kind "text"` with kind focus, activate, announcement,
+window (title change), toast or live (a live-region change whose event carries text; Compose live regions send none and are not
+heard), also echoed to stderr as `[apksim] screen reader: ...`. `outline` (on by default) draws a blue rectangle over the focus
+in a ViewOverlay of the window's root view, so it shows in `shot`. No speech engine: utterances are text only. Simplified: no
+TalkBack sort of siblings by position, no gestures, headings/links navigation or reading controls. Not run on Linux when written:
+check `screenreader on`, `next` x3, `traversal` and `activate` on the test app on a Mac. Test runs (`adb shell apksim`) do not
+route it yet.
 `thermal [none|light|moderate|severe|critical|emergency|shutdown]` (`Thermal`, issue 149): PowerManager's thermal status,
 NONE at launch; `addThermalStatusListener(Executor, listener)` registers (Robolectric's shadow covered only the one-argument
 overload, and the real one threw "Thermal status listener failed to set"), is called at once with the status and again on
