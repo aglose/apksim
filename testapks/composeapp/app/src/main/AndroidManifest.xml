@@ -503,6 +503,9 @@
         <provider android:name=".StartupProvider" android:authorities="${applicationId}.startup" android:exported="false" />
         <!-- Refuses a second onCreate in one process, as LeakCanary's installer does (issue 353). -->
         <provider android:name=".OnceOnlyProvider" android:authorities="${applicationId}.onceonly" android:exported="false" />
+        <!-- Runs in another process: must never be created in the app's main process, even on first use (issue 799). -->
+        <provider android:name=".OtherProcessProvider" android:authorities="${applicationId}.otherprocess"
+            android:process=":other" android:exported="false" />
         <service android:name=".UploadService" android:exported="false" />
         <service android:name=".NullBindingService" android:exported="false" />
         <service android:name=".BinderService" android:exported="false" />

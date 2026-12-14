@@ -329,7 +329,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   `-Dapksim.providerFailures=log`). A provider that came up earlier in the process and refuses a later install (LeakCanary's
   installer checks a static; a device's process creates providers once) is only logged, once per class
   (a RuntimeException only; an explicit `-Dapksim.providerFailures=fail` fails it; issue 353; the test app's
-  `OnceOnlyProvider`, `OnceOnlyProviderTest`). `--network-profile offline` still holds through it (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks.
+  `OnceOnlyProvider`, `OnceOnlyProviderTest`). Providers declared with another `android:process` are registered as
+  `null` in `ShadowContentResolver` so they are never lazily created in the app's main process on first use
+  (issue 799; `OtherProcessProvider`, `ContentProviderStartupTest`). `--network-profile offline` still holds through it (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks.
 - Room's "Cannot access database on the main thread" check counts the test body as the instrumentation thread it is
   on a device: the translator sends `RoomDatabase`'s `Looper.getThread()` (Room 2.6+) or `ArchTaskExecutor.isMainThread()`
   (older) to `TestActivities.roomMainThread`/`roomIsMainThread`, which answer "not main" only for the test's own code

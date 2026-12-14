@@ -330,8 +330,15 @@ final class InstallState {
     java.util.List<android.content.pm.ProviderInfo> ordered = new java.util.ArrayList<>(java.util.Arrays.asList(providers));
     ordered.sort((a, b) -> Integer.compare(b.initOrder, a.initOrder));
     for (android.content.pm.ProviderInfo info : ordered) {
-      if (info.processName != null && process != null && !info.processName.equals(process)) continue;
       if (info.authority == null) continue;
+      if (info.processName != null && process != null && !info.processName.equals(process)) {
+        // Reserve each authority with null so Robolectric's ShadowContentResolver.getProvider does not lazily
+        // instantiate and run this other-process provider in the app's main process on first use (issue 799).
+        for (String authority : info.authority.split(";")) {
+          org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, null);
+        }
+        continue;
+      }
       try {
         android.content.ContentProvider provider = (android.content.ContentProvider)
             Class.forName(info.name, true, app.getClassLoader()).getDeclaredConstructor().newInstance();
