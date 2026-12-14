@@ -3,12 +3,8 @@ package dev.apksim;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityManager;
@@ -50,7 +46,7 @@ final class ScreenReader {
   private static volatile boolean on;
   private static boolean outline = true;
   private static Nodes.Node focus;
-  private static Drawable outlineDrawable;
+  private static android.graphics.drawable.Drawable outlineDrawable;
   private static View outlineHost;
   private static final List<String> LOG = new ArrayList<>();
   private static int seq;
@@ -194,16 +190,13 @@ final class ScreenReader {
   static void onEvent(AccessibilityEvent event) {
     if (!on) return;
     try {
+      int type = event.getEventType();
       String kind;
-      switch (event.getEventType()) {
-        case AccessibilityEvent.TYPE_ANNOUNCEMENT -> kind = "announcement";
-        case AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> kind = "window";
-        case AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> kind = "toast";
-        case AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> kind = "live";  // views send text only for a live region
-        default -> {
-          return;
-        }
-      }
+      if (type == AccessibilityEvent.TYPE_ANNOUNCEMENT) kind = "announcement";
+      else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) kind = "window";
+      else if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) kind = "toast";
+      else if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) kind = "live";  // views send text only for a live region
+      else return;
       StringBuilder said = new StringBuilder();
       for (CharSequence t : event.getText()) {
         if (t != null && t.length() > 0) said.append(said.length() > 0 ? " " : "").append(t);
@@ -390,24 +383,9 @@ final class ScreenReader {
       int[] at = Host.screenPosition(root);
       Rect local = new Rect(screen);
       local.offset(-at[0], -at[1]);
-      Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-      paint.setStyle(Paint.Style.STROKE);
-      paint.setStrokeWidth(Math.max(3f, root.getResources().getDisplayMetrics().density * 3f));
-      paint.setColor(Color.rgb(0x1a, 0x73, 0xe8));
-      Drawable d = new Drawable() {
-        @Override public void draw(Canvas canvas) {
-          canvas.drawRect(local, paint);
-        }
-
-        @Override public void setAlpha(int alpha) {}
-
-        @Override public void setColorFilter(android.graphics.ColorFilter filter) {}
-
-        @Override @SuppressWarnings("deprecation") public int getOpacity() {
-          return PixelFormat.TRANSLUCENT;
-        }
-      };
-      d.setBounds(0, 0, root.getWidth(), root.getHeight());
+      android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+      d.setStroke(Math.max(3, Math.round(root.getResources().getDisplayMetrics().density * 3f)), Color.rgb(0x1a, 0x73, 0xe8));
+      d.setBounds(local);
       root.getOverlay().add(d);
       outlineHost = root;
       outlineDrawable = d;
