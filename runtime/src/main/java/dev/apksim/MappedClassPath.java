@@ -46,10 +46,14 @@ import java.util.zip.ZipEntry;
  * {@code URLClassPath.loaders} from ~37 entries to ~3. Each group's compact open-addressed CEN hash table (~0.8 MB
  * total) is pre-built during {@link Standby#await()} off the launch path, and dropped on idle trim ({@link #trimIdle}).
  *
- * <p>Installed only after {@link StandbyWarmup} (in standbys) or on idle trim (cold launches), never during
- * {@code -XX:AOTMode=record} training. Disable with {@code -Dapksim.mappedClassPath=false}.
+ * <p>Installed only in single-threaded {@link Standby#await()} (never while app threads run, and never during
+ * {@code -XX:AOTMode=record} training). Disable with {@code APKSIM_MAPPED_CLASS_PATH=0} (standbys/warm launches) or
+ * {@code -Dapksim.mappedClassPath=false} (cold).
  */
 final class MappedClassPath {
+  private static final boolean ON =
+      !"false".equals(System.getProperty("apksim.mappedClassPath"))
+          && !"0".equals(System.getenv("APKSIM_MAPPED_CLASS_PATH"));
   private static final int LOCAL_SIG = 0x04034b50;
   private static final int CEN_SIG = 0x02014b50;
   private static final int EOCD_SIG = 0x06054b50;
@@ -83,13 +87,14 @@ final class MappedClassPath {
   private MappedClassPath() {}
 
   /**
-   * Swaps class-path {@code JarLoader}s (except {@code apksim.jar}) for mapped readers. Pass {@code closeExisting=true}
-   * only when single-threaded (in {@link Standby#await()}), which closes old {@link JarFile}s immediately and pre-builds
-   * the compact CEN indices off the launch critical path.
+   * Swaps class-path {@code JarLoader}s (except {@code apksim.jar}) for mapped readers. Must only be called while
+   * single-threaded (in {@link Standby#await()}), since {@code URLClassPath.getResource} iterates {@code loaders}
+   * without holding {@code ucp}'s monitor; closes old {@link JarFile}s immediately and pre-builds the compact CEN
+   * indices off the launch critical path.
    */
   @SuppressWarnings("unchecked")
   static void install(boolean closeExisting) {
-    if (!Boolean.parseBoolean(System.getProperty("apksim.mappedClassPath", "true"))) return;
+    if (!ON) return;
     if (!INSTALLED.compareAndSet(false, true)) return;
     try {
       ClassLoader app = ClassLoader.getSystemClassLoader();
@@ -262,9 +267,9 @@ final class MappedClassPath {
     return file.getName().startsWith("android-all-");
   }
 
-  /** Drops the in-memory CEN hash tables of mapped class-path groups and any cached URLJarFiles. */
+  /** Evicts any cached URLJarFiles on idle trim; keeps the compact pre-built CEN hash tables to avoid post-idle hitches. */
   static void trimIdle() {
-    for (MappedGroup g : groups) g.trimIdle();
+    if (!ON) return;
     clearUrlJarCache(false);
   }
 
@@ -343,8 +348,16 @@ final class MappedClassPath {
     return sb.toString();
   }
 
+  /** Package-private test hook: builds a pre-indexed mapped group over {@code files} and returns its base URL. */
+  static URL openGroupForTest(List<File> files) throws IOException {
+    URI base = files.size() == 1 ? files.get(0).toURI() : files.get(0).getParentFile().toURI();
+    MappedGroup mg = new MappedGroup(base, List.copyOf(files));
+    mg.preindex();
+    return mg.baseUrl();
+  }
+
   /** Fast CEN scan for META-INF/services/ entries in a jar (without opening a ZipFile). */
-  private static List<String> scanServices(File file) {
+  static List<String> scanServices(File file) {
     List<String> out = new ArrayList<>();
     try {
       long size = file.length();

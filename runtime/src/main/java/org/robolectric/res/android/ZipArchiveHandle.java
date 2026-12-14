@@ -374,26 +374,17 @@ public class ZipArchiveHandle {
 
   Enumeration<? extends ZipEntry> entries() {
     if (mapped == null) return zipFile.entries();
-    return new Enumeration<>() {
-      int pos = cenStart;
-
-      @Override
-      public boolean hasMoreElements() {
-        return pos < cenEnd;
-      }
-
-      @Override
-      public ZipEntry nextElement() {
-        if (pos >= cenEnd) throw new NoSuchElementException();
-        int cen = pos;
-        int nameLen = mapped.getShort(cen + 28) & 0xffff;
-        int extraLen = mapped.getShort(cen + 30) & 0xffff;
-        int commentLen = mapped.getShort(cen + 32) & 0xffff;
-        byte[] nb = new byte[nameLen];
-        mapped.get(cen + 46, nb);
-        pos = cen + 46 + nameLen + extraLen + commentLen;
-        return entryFromCen(cen, new String(nb, StandardCharsets.UTF_8));
-      }
-    };
+    List<ZipEntry> list = new ArrayList<>();
+    int pos = cenStart;
+    while (pos < cenEnd) {
+      int nameLen = mapped.getShort(pos + 28) & 0xffff;
+      int extraLen = mapped.getShort(pos + 30) & 0xffff;
+      int commentLen = mapped.getShort(pos + 32) & 0xffff;
+      byte[] nb = new byte[nameLen];
+      mapped.get(pos + 46, nb);
+      list.add(entryFromCen(pos, new String(nb, StandardCharsets.UTF_8)));
+      pos += 46 + nameLen + extraLen + commentLen;
+    }
+    return Collections.enumeration(list);
   }
 }

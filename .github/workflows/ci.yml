@@ -153,6 +153,8 @@ jobs:
         run: scripts/check-mapped-resources.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       - name: Asset listing check (AssetManager.list names a directory's own files and directories, from an index)
         run: scripts/check-asset-list.sh
+      - name: Mapped ZIP and class path check (ZipArchiveHandle ZIP64 EOCD, MappedClassPath multi-release & services)
+        run: scripts/check-mapped-zip.sh
       - name: journey check (texts a journey may expect, double taps, a crash mid-press; a stand-in screen)
         run: scripts/check-journey.sh
       - name: Launch selection check (resource intent-filter priorities)

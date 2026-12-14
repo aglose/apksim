@@ -303,11 +303,13 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   `file:` `CodeSource` for `InstallState` and `health.Store`) and the remaining library jars merge into one unified
   group (splitting only on `META-INF/services/` collisions, shrinking `URLClassPath.loaders` from ~37 to ~3). Multi-
   release entries are resolved at index build time; the compact open-addressed CEN hash tables are pre-built during
-  `Standby.await()` (0 ms on launch) and dropped on `HeapTrim.idle(true)` (along with `DexFile` string/member caches
-  and `ClassCache` parsed pack indices). Installed only after `StandbyWarmup` or on idle trim, never during
-  `-XX:AOTMode=record`. `-Dapksim.mappedClassPath=false` disables it. `SimRunner$FlatLoader` also delegates
-  `getResource`/`getResources`/`getResourceAsStream` to the system class loader and closes its inherited
-  `URLClassLoader` so context-classloader resource lookups never reopen a second copy of the 36 jars.
+  single-threaded `Standby.await()` (0 ms on launch) and kept across idle trims to avoid post-idle rehash hitches
+  (`DexFile` string/member caches and `ClassCache` parsed pack indices are dropped on `HeapTrim.idle(true)`). Installed
+  only in single-threaded `Standby.await()`, never while app threads run and never during `-XX:AOTMode=record`.
+  `APKSIM_MAPPED_CLASS_PATH=0` (standbys/warm launches) or `-Dapksim.mappedClassPath=false` (cold) disables it.
+  `SimRunner$FlatLoader` also delegates `getResource`/`getResources`/`getResourceAsStream` to the system class loader
+  and closes its inherited `URLClassLoader` so context-classloader resource lookups never reopen a second copy of the
+  36 jars.
 - Track A4 footprint results (2026-12-13, packaged release against `v0.88.0` on `apksim-testapp-0.88.0.apk`, 8
   interleaved rounds of `footprint-gate.json` + 10 rounds of `startup-gate.json`, 0 memory pressure events): standby
   147 → 100 MB (-32.0%), idle instance 207 → 130 MB (-37.2%), **with standby 354 → 230 MB (-35.0%, 16 MB under the
@@ -327,12 +329,12 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
 - `HeapTrim`, `native/heaptrim.c` (`libheaptrim`): the Java heap's unused pages given back while an instance or a
   standby is idle (docs/perf-plan.md, "Memory, 2026-11-14"). The serial collector keeps every page it has touched:
   the 64 MB young generation is dirty for good after its first fill, and the old generation keeps what it held
-  before a full collection. `HeapTrim.idle(boolean full)` (Host.Memory: runs one full collection +
-  `System.runFinalization()` + `trim(true)` after startup's first 3 s idle to compact startup Tenured garbage, clear
-  dead SoftReferences, and drop lazy `MappedClassPath`/`DexFile`/`ClassCache` indices; `-Dapksim.idleFullTrim=false`
-  disables, subsequent idle retrims remain young-only, made by filling eden with garbage as the JVM has no call for
-  one) and `trim(true)` (a full one: a standby once warmed up, memory pressure; also calls
-  `malloc_zone_pressure_relief` on macOS / `malloc_trim` on Linux) arm the
+  before a full collection. `HeapTrim.idle(boolean full)` (Host.Memory: after startup's first 3 s idle, drops lazy
+  `DexFile`/`ClassCache` indices and cached `URLJarFile`s, advances the SoftReference clock with a GC, and if still
+  idle runs `trim(true)` to clear dead SoftReferences and compact Tenured; `-Dapksim.idleFullTrim=false` disables,
+  subsequent idle retrims remain young-only, made by filling eden with garbage as the JVM has no call for one) and
+  `trim(true)` (a full one: a standby once warmed up, memory pressure; also calls `malloc_zone_pressure_relief` on
+  macOS / `malloc_trim` on Linux) arm the
   native side; while armed, JVMTI's GarbageCollectionFinish callback, which runs inside the collection's pause with
   every Java thread stopped, replaces the free part of eden, both survivor spaces and the old generation with fresh
   pages (`mmap` MAP_FIXED over the range, what HotSpot's own commit does; `madvise` MADV_DONTNEED on Linux), only

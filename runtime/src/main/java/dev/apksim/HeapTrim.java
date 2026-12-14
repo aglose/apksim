@@ -83,17 +83,15 @@ final class HeapTrim {
         // served by another round, here or, if it came after the last look, by taking the flag back.
         do {
           seen = requests.get();
-          boolean doFull = wantFull;
-          wantFull = false;
           try {
-            if (doFull && wanted) {
-              // Drop lazy class-path / DEX caches before collecting; runFinalization drains ResStringPool Finalizers
-              // queued by the first GC so trim(true) reclaims them along with dead SoftReferences.
-              MappedClassPath.install(false);
+            if (wantFull && wanted) {
+              wantFull = false;
+              // Drop lazy DEX/class-pack caches and any cached URLJarFiles. The first GC advances SoftReference's
+              // clock and queues Cleaners; after a short pause (cancelled if the app goes busy), trim(true) clears
+              // dead SoftReferences (with -XX:SoftRefLRUPolicyMSPerMB=0) and returns unused Tenured + young pages.
               MappedClassPath.trimIdle();
               AppClasses.trimIdle();
               System.gc();
-              System.runFinalization();
               Thread.sleep(20);
               if (wanted) trim(true);
             } else {
