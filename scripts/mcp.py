@@ -541,7 +541,7 @@ class Server:
                     o, " ".join(sorted(LAUNCH_OPTIONS)), " ".join(sorted(LAUNCH_FLAGS))))
             k += 1
         cmd.append(apk)
-        env = dict(os.environ, APKSIM_LOGCAT="1")
+        env = dict(os.environ, APKSIM_LOGCAT="1", APKSIM_NO_DEFAULTS="1")
         self.n += 1
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env=env, start_new_session=True)

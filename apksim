@@ -300,9 +300,9 @@ fi
 # names, one `--option value` per line. They go in front of the command line, so every option typed wins over them (a
 # repeatable option adds to theirs). --no-defaults (or APKSIM_NO_DEFAULTS, set for serve and beam instances) skips
 # defaults.conf. Not in the recorded command line (repro.sh). A standby's own boot reads none.
-if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && -z "${APKSIM_NO_DEFAULTS:-}" && $# -ge 1 ]]; then
+if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
   CONF_DIR="${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}"
-  CONF_FILES=(); NO_DEFAULTS=""; REST=()
+  CONF_FILES=(); NO_DEFAULTS="${APKSIM_NO_DEFAULTS:-}"; REST=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --no-defaults) NO_DEFAULTS=1; shift ;;
