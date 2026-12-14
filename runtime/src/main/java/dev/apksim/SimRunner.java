@@ -173,11 +173,32 @@ public class SimRunner extends RobolectricTestRunner {
   static final class FlatLoader extends AndroidSandbox.SdkSandboxClassLoader {
     FlatLoader(InstrumentationConfiguration config, Sdk sdk, ClassInstrumentor instrumentor) {
       super(config, sdk, instrumentor);
+      // FlatLoader delegates all class and resource lookups to the system class loader, so its own inherited
+      // URLClassLoader copy of the class path is unused; close it so no resource lookup opens a second set of JarFiles.
+      try {
+        close();
+      } catch (java.io.IOException ignored) {
+      }
     }
 
     @Override
     public Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
       return ClassLoader.getSystemClassLoader().loadClass(name);
+    }
+
+    @Override
+    public java.net.URL getResource(String name) {
+      return ClassLoader.getSystemClassLoader().getResource(name);
+    }
+
+    @Override
+    public java.util.Enumeration<java.net.URL> getResources(String name) throws java.io.IOException {
+      return ClassLoader.getSystemClassLoader().getResources(name);
+    }
+
+    @Override
+    public java.io.InputStream getResourceAsStream(String name) {
+      return ClassLoader.getSystemClassLoader().getResourceAsStream(name);
     }
   }
 

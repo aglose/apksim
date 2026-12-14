@@ -93,6 +93,7 @@ public class StandbyWarmup {
       }
       Timing.detail("warm-round-" + round);
     }
+    android.graphics.HardwareRenderer.trimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE);
   }
 
   /**
@@ -114,8 +115,10 @@ public class StandbyWarmup {
     Activity activity = controller.get();
     activity.setContentView(content(activity));
     View decor = activity.getWindow().getDecorView();
-    int w = 822;
-    int h = 1782;
+    // Small surface: Robolectric's native HostBufferQueue keeps its backing pixel buffer per ImageReader, so a
+    // 128x160 warmup canvas exercises the full HWUI/Skia/Minikin pipeline for ~80 KB instead of several MB per round.
+    int w = 128;
+    int h = 160;
     HwRenderer hw = new HwRenderer(activity, w, h);
     try {
       for (int frame = 0; frame < 6; frame++) {
@@ -224,47 +227,48 @@ public class StandbyWarmup {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private final Bitmap bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+    private final Bitmap bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
     private final RenderNode node = new GpuRenderNode("warm");
 
     Drawing(Activity a) {
       super(a);
-      text.setTextSize(40);
+      text.setTextSize(16);
       new Canvas(bitmap).drawColor(Color.MAGENTA);
     }
 
     @Override
     protected void onDraw(Canvas c) {
-      int w = Math.max(1, getWidth());
-      node.setPosition(0, 0, w, 300);
+      int w = Math.max(48, getWidth());
+      node.setPosition(0, 0, w, 120);
       node.setAlpha(0.95f);
       node.setTranslationY(4);
       node.setElevation(6);
       Outline outline = new Outline();
-      outline.setRoundRect(0, 0, w, 300, 24);
+      outline.setRoundRect(0, 0, w, 120, 12);
       node.setOutline(outline);
       node.setClipToOutline(true);
-      Canvas rc = node.beginRecording(w, 300);
+      Canvas rc = node.beginRecording(w, 120);
       try {
         paint.setShader(new LinearGradient(0, 0, w, 0, Color.YELLOW, Color.GREEN, Shader.TileMode.CLAMP));
-        GpuCanvas.drawRect(rc, 0, 0, w, 300, paint);
+        GpuCanvas.drawRect(rc, 0, 0, w, 120, paint);
         paint.setShader(null);
         paint.setColor(Color.DKGRAY);
-        GpuCanvas.drawRoundRect(rc, 10, 10, 200, 120, 16, 16, paint);
-        GpuCanvas.drawCircle(rc, 260, 70, 50, paint);
+        GpuCanvas.drawRoundRect(rc, 4, 4, 60, 44, 8, 8, paint);
+        GpuCanvas.drawCircle(rc, 80, 28, 18, paint);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(4);
+        paint.setStrokeWidth(2);
         path.reset();
-        path.moveTo(10, 200);
-        path.cubicTo(100, 100, 200, 300, 300, 200);
+        path.moveTo(4, 80);
+        path.cubicTo(30, 40, 60, 100, 100, 80);
         GpuCanvas.drawPath(rc, path, paint);
         paint.setStyle(Paint.Style.FILL);
-        rc.drawBitmap(bitmap, new Rect(0, 0, 64, 64), new RectF(320, 20, 448, 148), paint);
+        // Drawn 1:1 so warm-up exercises HWUI's bitmap path without initializing Metal/GpuBitmaps in every standby.
+        rc.drawBitmap(bitmap, new Rect(0, 0, 32, 32), new RectF(88, 8, 120, 40), paint);
         rc.save();
-        rc.clipRect(0, 0, w / 2f, 300);
+        rc.clipRect(0, 0, w / 2f, 120);
         rc.rotate(5);
-        StaticLayout layout = StaticLayout.Builder.obtain("Text laid out by StaticLayout, as Compose's text does", 0, 52, text, w - 40).build();
-        rc.translate(20, 160);
+        StaticLayout layout = StaticLayout.Builder.obtain("Text laid out by StaticLayout, as Compose's text does", 0, 52, text, Math.max(16, w - 16)).build();
+        rc.translate(8, 56);
         layout.draw(rc);
         rc.restore();
         text.measureText("measure");
@@ -273,7 +277,7 @@ public class StandbyWarmup {
         node.endRecording();
       }
       c.drawRenderNode(node);
-      c.drawText("Canvas text", 20, 360, text);
+      c.drawText("Canvas text", 8, 140, text);
     }
   }
 }

@@ -83,7 +83,7 @@ public final class GpuBitmaps {
   private static final long SOURCE_BUDGET_BYTES = 96L << 20;
   private static long sourceBytes;
   private static final android.graphics.ColorSpace SRGB = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB);
-  private static ByteBuffer scratch = ByteBuffer.allocateDirect(1 << 20).order(ByteOrder.nativeOrder());
+  private static ByteBuffer scratch;
   private static long frame;
   private static long bytes;
 
@@ -239,7 +239,7 @@ public final class GpuBitmaps {
   }
 
   private static ByteBuffer scratchFor(int bytes) {
-    if (scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+    if (scratch == null || scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(Math.max(bytes, 1 << 20)).order(ByteOrder.nativeOrder());
     scratch.clear();
     return scratch;
   }

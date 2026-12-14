@@ -43,6 +43,76 @@ public final class MappedResources {
   }
 
   /**
+   * Overload for a memory-mapped archive ({@code ZipArchiveHandle.mapped}): maps a stored table directly as a slice
+   * and inflates a deflated one directly from the mapped bytes, with no {@link ZipFile}.
+   */
+  public static ByteBuffer table(String path, ByteBuffer archive, ZipEntry entry, Long dataOffset, boolean system) {
+    if (!ON || entry == null || archive == null) return null;
+    long size = entry.getSize();
+    if (size <= 0 || size > Integer.MAX_VALUE) return null;
+    try {
+      long t0 = LOG ? System.nanoTime() : 0;
+      ByteBuffer out;
+      String how;
+      if (entry.getMethod() == ZipEntry.STORED) {
+        if (dataOffset == null || dataOffset < 0 || entry.getCompressedSize() != size || dataOffset + size > archive.capacity()) return null;
+        out = archive.slice(Math.toIntExact(dataOffset), (int) size);
+        how = "in place (slice)";
+      } else {
+        Path dir = cacheDir(system);
+        if (dir == null) return null;
+        Path file = dir.resolve("resources-" + Long.toHexString(entry.getCrc() & 0xffffffffL) + "-" + size + ".arsc");
+        boolean had = file.toFile().length() == size;
+        if (!had && system && BeamSandbox.ON) return null;
+        byte[] bytes = had ? null : inflated(archive, entry, dataOffset, size);
+        try {
+          if (!had) write(file, bytes);
+          try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
+            if (ch.size() != size) throw new IOException(file + ": " + ch.size() + " bytes, expected " + size);
+            out = ch.map(FileChannel.MapMode.READ_ONLY, 0, size);
+          }
+        } catch (IOException | RuntimeException e) {
+          if (bytes == null) return null;
+          return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        }
+        how = had ? "from " + file : "inflated into " + file;
+      }
+      if (LOG) {
+        System.err.printf("[apksim] resources.arsc of %s mapped %s: %d KB, %.1f ms%n",
+            Path.of(path).getFileName(), how, size >> 10, (System.nanoTime() - t0) / 1e6);
+      }
+      MAPPED.incrementAndGet();
+      return out.order(ByteOrder.LITTLE_ENDIAN);
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static byte[] inflated(ByteBuffer archive, ZipEntry entry, Long dataOffset, long size) throws IOException {
+    if (dataOffset == null || dataOffset < 0) throw new IOException("missing dataOffset for " + entry.getName());
+    int comp = Math.toIntExact(entry.getCompressedSize());
+    int uncomp = (int) size;
+    ByteBuffer slice = archive.slice(Math.toIntExact(dataOffset), comp);
+    byte[] bytes = new byte[uncomp];
+    java.util.zip.Inflater inf = new java.util.zip.Inflater(true);
+    try {
+      inf.setInput(slice);
+      int off = 0;
+      while (off < uncomp && !inf.finished()) {
+        int n = inf.inflate(bytes, off, uncomp - off);
+        if (n == 0 && (inf.needsInput() || inf.needsDictionary())) throw new IOException("truncated " + entry.getName());
+        off += n;
+      }
+      if (off != uncomp) throw new IOException("resources.arsc: " + off + " bytes, expected " + uncomp);
+      return bytes;
+    } catch (java.util.zip.DataFormatException e) {
+      throw new IOException("corrupt " + entry.getName(), e);
+    } finally {
+      inf.end();
+    }
+  }
+
+  /**
    * The table {@code entry} of {@code zip} as a little-endian buffer of exactly its length (mapped and read-only; a
    * heap buffer when it was inflated and could not be written to the cache), or null to read it the old way. {@code dataOffset} is where a stored entry's bytes start in the file (null when unknown);
    * {@code system} says it is the framework's.

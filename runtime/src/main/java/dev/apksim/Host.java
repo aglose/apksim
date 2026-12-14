@@ -991,6 +991,8 @@ public class Host {
     private static final long RETRIM = 16 << 20;
     /** HeapTrim has been told this still period is idle. */
     private boolean trimmed;
+    /** Whether the one-time post-startup full idle trim has run (compacts Tenured startup garbage and SoftRefs). */
+    private boolean firstIdleDone;
     private long trimAt;
     /** The footprint the last trim left (read a second after it), -1 until then. */
     private long trimFloor = -1;
@@ -1012,7 +1014,9 @@ public class Host {
         trimmed = true;
         trimAt = now;
         trimFloor = -1;
-        HeapTrim.idle();
+        boolean full = !firstIdleDone && !"false".equals(System.getProperty("apksim.idleFullTrim"));
+        firstIdleDone = true;
+        HeapTrim.idle(full);
       }
       if (now - nextCheck < 0) return;
       nextCheck = now + 1_000_000_000L;

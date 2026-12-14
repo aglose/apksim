@@ -167,6 +167,15 @@ final class AppClasses {
     }
   }
 
+  /** Drops decoded DEX string/member caches and parsed class-pack indices on idle trim. */
+  static void trimIdle() {
+    AppClasses a = activeApp;
+    if (a == null || a.ready.getCount() != 0) return;
+    for (DexFile dex : a.dexes) dex.clearCaches();
+    ClassCache c = a.cache;
+    if (c != null) c.trimIdle();
+  }
+
   /** Waits briefly for any in-flight background DEX cache writes before the process halts. */
   static void flushDexCache() {
     long deadline = System.nanoTime() + 1_500_000_000L;

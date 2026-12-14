@@ -19,11 +19,13 @@ public final class DexFile {
   public final int classDefsSize;
   // Decoded strings and references by DEX index, filled as they are asked for and shared by every view of the same
   // bytes (a view's thread may decode an entry another already has: the objects are immutable, so a race only
-  // costs a second decode). Flat arrays: one load per lookup, no boxed keys.
-  private final String[] strings;
+  // costs a second decode). Flat arrays: one load per lookup, no boxed keys. Volatile in Shared so idle trim can
+  // drop them and later class translations repopulate lazily.
+  private final int stringIdsSize;
   private final Shared shared;
 
   private static final class Shared {
+    volatile String[] strings;
     volatile MethodRef[] methods;
     volatile FieldRef[] fields;
     volatile String[] internalTypes;
@@ -31,12 +33,13 @@ public final class DexFile {
   }
 
   public DexFile(ByteBuffer data) {
-    this(data, null, null);
+    this(data, null);
   }
 
-  private DexFile(ByteBuffer data, String[] strings, Shared shared) {
+  private DexFile(ByteBuffer data, Shared shared) {
     d = data.order(ByteOrder.LITTLE_ENDIAN);
     if (d.get(0) != 'd' || d.get(1) != 'e' || d.get(2) != 'x') throw new IllegalArgumentException("not a dex file");
+    stringIdsSize = i32(0x38);
     stringIds = i32(0x3c);
     typeIds = i32(0x44);
     protoIds = i32(0x4c);
@@ -44,14 +47,21 @@ public final class DexFile {
     methodIds = i32(0x5c);
     classDefsSize = i32(0x60);
     classDefs = i32(0x64);
-    this.strings = strings != null ? strings : new String[i32(0x38)];
     this.shared = shared != null ? shared : new Shared();
     methodHandles = findMethodHandles();
   }
 
   /** Another reader of the same bytes, for use on another thread; it shares this one's decoded strings and references. */
   public DexFile view() {
-    return new DexFile(d.duplicate(), strings, shared);
+    return new DexFile(d.duplicate(), shared);
+  }
+
+  /** Drops decoded string/type/member caches to free heap when idle; repopulated lazily if needed later. */
+  public void clearCaches() {
+    shared.strings = null;
+    shared.methods = null;
+    shared.fields = null;
+    shared.internalTypes = null;
   }
 
   private int findMethodHandles() {
@@ -77,7 +87,9 @@ public final class DexFile {
   }
 
   public String string(int idx) {
-    String s = strings[idx];
+    String[] all = shared.strings;
+    if (all == null) shared.strings = all = new String[stringIdsSize];
+    String s = all[idx];
     if (s != null) return s;
     int p = i32(stringIds + idx * 4);
     int chars = 0;
@@ -89,7 +101,7 @@ public final class DexFile {
       shift += 7;
     } while (b < 0);
     s = decodeMutf8(p, chars);
-    strings[idx] = s;
+    all[idx] = s;
     return s;
   }
 

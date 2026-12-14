@@ -33,10 +33,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the JVM turns compressed pointers off, and the startup cache (built with them) is refused altogether, ~1.1 s
   (Linux) to ~1.9 s (Mac) more on every cold launch; asked for, the JVM caps that default heap at ~30 GB. An
   `--jvm -Xmx` of 32 GB or more still loses the cache (the JVM warns "Max heap size too large for Compressed Oops").
-  Cold launches and test runs stop the JIT at C1 (`TieredStopAtLevel=1`), which shrinks the JVM's code cache to
+  Cold launches, standbys and test runs stop the JIT at C1 (`TieredStopAtLevel=1`), which shrinks the JVM's code cache to
   48 MB; the launcher gives it tiered's 240 MB back (`-XX:ReservedCodeCacheSize=240m`, address space only): at 48 MB
   every ~7 MB of new code started a full collection ("CodeCache GC Threshold"), 35-60 ms on the test app and up to
-  226 ms on a large app, dropping video frames (issue 492).
+  226 ms on a large app, dropping video frames (issue 492). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
+  standbys for A/B checks. `-XX:SoftRefLRUPolicyMSPerMB=0` clears dead `SoftReference`s (such as `Class$ReflectionData`
+  from Robolectric's boot) on full collections instead of retaining them across idle trims.
 
 ## Warm launches
 A launch is handed to a **standby**: a JVM started in the background that has booted everything that does not depend
@@ -47,11 +49,13 @@ moves to that directory, and becomes the instance, so its output reaches the ter
 client's. If the client is killed (Ctrl-C, closed terminal, `kill`), the instance quits. Before waiting, a standby runs
 `StandbyWarmup` as a Robolectric test with no APK: the sandbox `Host` reuses, the native runtime, an application,
 then three rounds of a framework-only activity (views, text, a RenderNode drawn through `GpuCanvas`, HWUI frames
-through `HwRenderer`, touches), so call sites Robolectric links through invokedynamic and framework classes are
-done, plus the codec list, networks, XML parser and runtime hash; Robolectric then resets as between tests. No app
-code runs before the launch. It then waits for the JIT queue to drain, collects, and gives the heap's unused pages back (`HeapTrim`): ~2.5 s
-from start to ready, ~190-225 MB while it waits (~350 MB before 2026-11-14; ~146-153 MB on macOS by 2026-12-12,
-below).
+through `HwRenderer` on a 128×160 surface so Robolectric's native `HostBufferQueue` stays ~80 KB and 1:1 bitmaps avoid
+initializing Metal/`GpuBitmaps` in every standby, touches), so call sites Robolectric links through invokedynamic and
+framework classes are done, plus the codec list, networks, XML parser and runtime hash; Robolectric then resets as
+between tests. No app code runs before the launch. It then waits for the JIT queue to drain, replaces class-path
+`JarLoader`s with `MappedClassPath` (below), drains finalizers, collects, and gives the heap's unused pages back
+(`HeapTrim`): ~1.5 s from start to ready, ~100 MB while it waits on macOS (down from ~147 MB on `v0.88.0`, ~350 MB
+before 2026-11-14; Track A4, 2026-12-13).
 - One standby per apksim folder and sandbox flags (`--no-network`, `--no-sandbox`, and `b` for `apksim beam`'s
   instances, which the agent starts itself: docs/beam.md "The beam sandbox"), not per working directory.
   Instances start the next one 1 s after their first frame (`--spawn-standby`, inside their own sandbox) or on exit.
@@ -289,8 +293,33 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   flattens unshadowed non-native `invokedynamic` trampolines (97%), reflective `<clinit>` trampolines, and unshadowed-
   hierarchy `$$robo$init()` sites (using `InvokeDynamicSupport.NO_SHADOW`), stamp-cached and toggleable with
   `APKSIM_FLAT_FRAMEWORK=0`. `package-release.sh` and `docker/Dockerfile` strip duplicate `*.class` from
-  `android-all-instrumented-*.jar`. With B2, cold launches default to `-XX:TieredStopAtLevel=1` (matching C2's 120 fps
-  with lower CPU/memory; standbys keep full C2; `--jvm -XX:TieredStopAtLevel=4` overrides).
+  `android-all-instrumented-*.jar`. With B2, cold launches and standbys default to `-XX:TieredStopAtLevel=1` (matching
+  C2's 120 fps with lower CPU/memory; `APKSIM_STANDBY_C2=1` restores C2 on standbys, `--jvm -XX:TieredStopAtLevel=4` on
+  cold). `scripts/relocate-libs.java` also strips per-entry SHA-256 digest blocks from `META-INF/MANIFEST.MF` (such as
+  `bcprov`'s 7,214 `Name:` entries, ~2.5-3 MB of `LinkedHashMap`s per process).
+- `MappedClassPath`: replaces `AppClassLoader`'s `URLClassPath$JarLoader` entries (other than `apksim.jar`) with
+  read-only `MappedByteBuffer` ZIP readers and evicts `sun.net.www.protocol.jar.JarFileFactory`'s static `fileCache`
+  (`--add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED`). `android-all-flat.jar` stays its own group (exact
+  `file:` `CodeSource` for `InstallState` and `health.Store`) and the remaining library jars merge into one unified
+  group (splitting only on `META-INF/services/` collisions, shrinking `URLClassPath.loaders` from ~37 to ~3). Multi-
+  release entries are resolved at index build time; the compact open-addressed CEN hash tables are pre-built during
+  `Standby.await()` (0 ms on launch) and dropped on `HeapTrim.idle(true)` (along with `DexFile` string/member caches
+  and `ClassCache` parsed pack indices). Installed only after `StandbyWarmup` or on idle trim, never during
+  `-XX:AOTMode=record`. `-Dapksim.mappedClassPath=false` disables it. `SimRunner$FlatLoader` also delegates
+  `getResource`/`getResources`/`getResourceAsStream` to the system class loader and closes its inherited
+  `URLClassLoader` so context-classloader resource lookups never reopen a second copy of the 36 jars.
+- Track A4 footprint results (2026-12-13, packaged release against `v0.88.0` on `apksim-testapp-0.88.0.apk`, 8
+  interleaved rounds of `footprint-gate.json` + 10 rounds of `startup-gate.json`, 0 memory pressure events): standby
+  147 → 100 MB (-32.0%), idle instance 207 → 130 MB (-37.2%), **with standby 354 → 230 MB (-35.0%, 16 MB under the
+  246 MB budget)**; warm first frame 256 → 238 ms (-7.4%), cold 762 → 782 ms (+2.6%), Shader/fling 120 fps unchanged
+  (118.1 fps / 94% on 120 Hz pace). Key fixes: `HwRenderer.close()` stopping `apksim-raster` so `HardwareRenderer`'s
+  native proxy Cleaner runs (-17 MB/process), 128×160 `StandbyWarmup` surface with 1:1 bitmaps + lazy GPU scratch
+  buffers (-14 MB/process), C1 standbys + `-XX:SoftRefLRUPolicyMSPerMB=0` (-36 MB across the pair), one-time full idle
+  trim + `malloc_zone_pressure_relief`/`malloc_trim`, `ZipArchiveHandle`/`ZipFileRO`/`FileMap` mapped ZIPs for
+  Robolectric resources, `MappedClassPath` + `FlatLoader` resource delegation + `JarFileFactory` eviction, and
+  `DexFile`/`ClassCache` idle trimming. Measured and not kept: `-XX:+UnlockExperimentalVMOptions
+  -XX:+UseCompactObjectHeaders` (JEP 450 on JDK 24 grew `app.aot` from 101 to 105 MB and its RW dirty mapping from 31
+  to 35 MB, raising standby footprint 111 → 114 MB).
 - `FastNativeLoader`: caches Android's serialized system font map in `STATE/cache/framework/fontmap-*.bin` (stamped
   by `fonts.xml` + native dylib; `-Dapksim.cachedFontMap=false` disables).
 - `FastNativeLoader`: loads Robolectric's native runtime from pre-extracted `work/runtime`, not a fresh temp dir per launch.
@@ -298,8 +327,12 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
 - `HeapTrim`, `native/heaptrim.c` (`libheaptrim`): the Java heap's unused pages given back while an instance or a
   standby is idle (docs/perf-plan.md, "Memory, 2026-11-14"). The serial collector keeps every page it has touched:
   the 64 MB young generation is dirty for good after its first fill, and the old generation keeps what it held
-  before a full collection. `HeapTrim.idle()` (Host.Memory; a young collection, made by filling eden with garbage,
-  as the JVM has no call for one) and `trim(true)` (a full one: a standby once warmed up, memory pressure) arm the
+  before a full collection. `HeapTrim.idle(boolean full)` (Host.Memory: runs one full collection +
+  `System.runFinalization()` + `trim(true)` after startup's first 3 s idle to compact startup Tenured garbage, clear
+  dead SoftReferences, and drop lazy `MappedClassPath`/`DexFile`/`ClassCache` indices; `-Dapksim.idleFullTrim=false`
+  disables, subsequent idle retrims remain young-only, made by filling eden with garbage as the JVM has no call for
+  one) and `trim(true)` (a full one: a standby once warmed up, memory pressure; also calls
+  `malloc_zone_pressure_relief` on macOS / `malloc_trim` on Linux) arm the
   native side; while armed, JVMTI's GarbageCollectionFinish callback, which runs inside the collection's pause with
   every Java thread stopped, replaces the free part of eden, both survivor spaces and the old generation with fresh
   pages (`mmap` MAP_FIXED over the range, what HotSpot's own commit does; `madvise` MADV_DONTNEED on Linux), only

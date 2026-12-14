@@ -29,7 +29,7 @@ public class TrackedRuntimeShader extends RuntimeShader {
   private record Compiled(AgslTranslator.Program program, long pipeline, String why, long[] uses) {}
 
   private static final Map<String, Compiled> PROGRAMS = new HashMap<>();
-  private static ByteBuffer scratch = ByteBuffer.allocateDirect(1 << 20).order(ByteOrder.nativeOrder());
+  private static ByteBuffer scratch;
 
   /** Debug summary: for each shader program, whether it runs on the GPU and how much it was used. */
   public static synchronized String report() {
@@ -570,7 +570,7 @@ public class TrackedRuntimeShader extends RuntimeShader {
 
   private static ByteBuffer scratchFor(int w, int h) {
     int bytes = w * h * 4;
-    if (scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+    if (scratch == null || scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(Math.max(bytes, 1 << 20)).order(ByteOrder.nativeOrder());
     return scratch;
   }
 }

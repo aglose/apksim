@@ -75,7 +75,7 @@ public class RelocateLibs {
 
   static byte[] bytesOf(String s) { return s.getBytes(StandardCharsets.ISO_8859_1); }
 
-  /** Whether the jar defines or names a relocated package (a byte search: class files hold names in UTF-8). */
+  /** Whether the jar defines or names a relocated package, or has a bloated per-entry MANIFEST.MF (e.g. bcprov's 7,214 leftover signature digests). */
   static boolean touches(Path jar) throws IOException {
     byte[][] needles = new byte[FROM.length * 2][];
     for (int i = 0; i < FROM.length; i++) {
@@ -83,6 +83,12 @@ public class RelocateLibs {
       needles[2 * i + 1] = bytesOf(FROM[i].replace('/', '.'));
     }
     try (ZipFile z = new ZipFile(jar.toFile())) {
+      ZipEntry mf = z.getEntry("META-INF/MANIFEST.MF");
+      if (mf != null && mf.getSize() > 8192) {
+        byte[] b;
+        try (InputStream in = z.getInputStream(mf)) { b = in.readAllBytes(); }
+        if (stripManifestEntries(b).length < b.length) return true;
+      }
       for (var e : Collections.list(z.entries())) {
         String n = e.getName();
         if (!mapName(n).equals(n)) return true;
@@ -93,6 +99,19 @@ public class RelocateLibs {
       }
     }
     return false;
+  }
+
+  /** Drops per-entry sections from META-INF/MANIFEST.MF (signature digests left over after stripping .SF/.RSA), keeping only the main attributes. */
+  static byte[] stripManifestEntries(byte[] b) {
+    String s = new String(b, StandardCharsets.UTF_8);
+    int split = s.indexOf("\r\n\r\n");
+    int sepLen = 4;
+    int lf = s.indexOf("\n\n");
+    if (lf >= 0 && (split < 0 || lf < split)) { split = lf; sepLen = 2; }
+    if (split < 0) return b;
+    String rest = s.substring(split + sepLen);
+    if (!rest.contains("Name:")) return b;
+    return (s.substring(0, split) + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
   }
 
   static int indexOf(byte[] h, byte[] n) {
@@ -131,6 +150,8 @@ public class RelocateLibs {
           ClassWriter w = new ClassWriter(0);
           r.accept(new ClassRemapper(w, REMAPPER), 0);
           b = w.toByteArray();
+        } else if (n.equals("META-INF/MANIFEST.MF") && !e.isDirectory()) {
+          b = stripManifestEntries(b);
         } else if (n.startsWith("META-INF/services/") && !e.isDirectory()) {
           StringBuilder sb = new StringBuilder();
           for (String line : new String(b, StandardCharsets.UTF_8).split("\n", -1)) {

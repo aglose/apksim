@@ -22,6 +22,11 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 typedef struct { uintptr_t *bottom, *end, *top; } Space;  // addresses of a ContiguousSpace's three fields
 
@@ -189,4 +194,13 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_HeapTrim_nativeCollections(JNIEnv *env, 
 // Eden's size: how much garbage fills it, for HeapTrim's own young collection.
 JNIEXPORT jlong JNICALL Java_dev_apksim_HeapTrim_nativeEdenBytes(JNIEnv *env, jclass cls) {
   return ready ? (jlong)(*eden.end - *eden.bottom) : 0;
+}
+
+// Flushes per-thread malloc caches and releases empty malloc pages back to the OS on full idle trims.
+JNIEXPORT void JNICALL Java_dev_apksim_HeapTrim_nativeMallocTrim(JNIEnv *env, jclass cls) {
+#ifdef __APPLE__
+  malloc_zone_pressure_relief(NULL, 0);
+#elif defined(__GLIBC__)
+  malloc_trim(0);
+#endif
 }

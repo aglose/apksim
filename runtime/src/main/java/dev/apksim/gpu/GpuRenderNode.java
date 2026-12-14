@@ -38,7 +38,7 @@ public class GpuRenderNode extends RenderNode {
   private static final Cleaner CLEANER = Cleaner.create();
   private static final float[] IDENTITY = {1, 0, 0, 0, 1, 0};
   private static final Paint FILTER = new Paint(Paint.FILTER_BITMAP_FLAG);
-  private static ByteBuffer scratch = ByteBuffer.allocateDirect(1 << 20).order(ByteOrder.nativeOrder());
+  private static ByteBuffer scratch;
   private static long sequence;
   private static float[] light;
 
@@ -267,7 +267,7 @@ public class GpuRenderNode extends RenderNode {
 
   private static ByteBuffer scratchFor(int w, int h) {
     int bytes = w * h * 4;
-    if (scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+    if (scratch == null || scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(Math.max(bytes, 1 << 20)).order(ByteOrder.nativeOrder());
     return scratch;
   }
 

@@ -45,6 +45,7 @@ final class HwRenderer {
   private int width;
   private int height;
   private ImageReader reader;
+  private android.view.Surface surface;
   private final HardwareRenderer renderer = new HardwareRenderer();
   private final RenderNode rootNode = RenderNode.create("apksim-root", null);
   private final Semaphore idle = new Semaphore(1);
@@ -54,6 +55,8 @@ final class HwRenderer {
   private final AtomicBoolean syncSignalled = new AtomicBoolean();
   private Image current;
   private boolean renderThreadBoosted;
+  private volatile boolean closed;
+  private final Thread worker;
   private final long[] intervals = new long[8192];
   private long intervalCount;
   private long lastPresent;
@@ -62,12 +65,13 @@ final class HwRenderer {
     width = w;
     height = h;
     reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
-    renderer.setSurface(reader.getSurface());
+    surface = reader.getSurface();
+    renderer.setSurface(surface);
     rootNode.setPosition(0, 0, w, h);
     renderer.setContentRoot(rootNode);
     this.context = context;
     setLight();
-    Thread worker = new Thread(this::rasterLoop, "apksim-raster");
+    worker = new Thread(this::rasterLoop, "apksim-raster");
     worker.setDaemon(true);
     worker.setPriority(Thread.MAX_PRIORITY);
     worker.start();
@@ -81,6 +85,7 @@ final class HwRenderer {
     ThreadQos.ui();
     while (true) {
       go.acquireUninterruptibly();
+      if (closed) return;
       long t0 = System.nanoTime();
       renderer.createRenderRequest().syncAndDraw();
       signalSynced(); // In case HWUI skipped the frame and never called back.
@@ -260,28 +265,46 @@ final class HwRenderer {
         current = null;
       }
       ImageReader old = reader;
+      android.view.Surface oldSurface = surface;
       reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
-      renderer.setSurface(reader.getSurface());
+      surface = reader.getSurface();
+      renderer.setSurface(surface);
       rootNode.setPosition(0, 0, w, h);
       width = w;
       height = h;
       setLight();
+      old.discardFreeBuffers();
       old.close();
+      if (oldSurface != null) oldSurface.release();
       SimWindow.resize(w, h, actualSize);
     } finally {
       idle.release();
     }
   }
 
-  /** Frees the renderer and its surface (a standby's warm-up renderer). Its raster thread stays parked. */
+  /** Frees the renderer, its surface, and stops its raster thread so the native proxy Cleaner can run. */
   void close() {
     finish();
+    closed = true;
+    go.release();
+    try {
+      worker.join(2000);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    renderer.setSurface(null);
     renderer.destroy();
+    rootNode.discardDisplayList();
     synchronized (frameLock) {
       if (current != null) current.close();
       current = null;
     }
+    reader.discardFreeBuffers();
     reader.close();
+    if (surface != null) {
+      surface.release();
+      surface = null;
+    }
   }
 
   /** Waits for the frame in flight, for when the exact pixels matter. */

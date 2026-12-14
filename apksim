@@ -1098,16 +1098,17 @@ if [[ "$OS" != Darwin && -n "${NO_NET:-}" ]]; then
   echo "[apksim] --no-network is macOS-only; in a container use docker run --network none" >&2
 fi
 if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
-# Cold launches and test runs stop at C1: after B2 framework flattening, C1 keeps the same 120 fps on flings and GPU
-# shaders while cutting cold-launch wall time by ~200-350 ms and CPU by ~40-55%. Pre-booted standbys warm C2 in the
-# background while idle, so they keep full tiered compilation. `--jvm -XX:TieredStopAtLevel=4` (after this) brings C2 back.
-JIT=()
-# Worker-pool standbys (crawl.py -j N) also stop at C1 so background standby boots do not saturate CPU cores with C2.
+# Cold launches, standbys and test runs stop at C1: after B2 framework flattening, C1 keeps the same 120 fps on flings
+# and GPU shaders while cutting launch time, CPU, CodeCache, Metaspace and C2 compiler arenas.
 # At C1 alone the JVM reserves a 48 MB code cache instead of tiered's 240 MB, and SweeperThreshold (15% of it) then
 # starts a code-unloading collection every ~7 MB of new code: with the serial collector a full stop-the-world one,
 # 35-60 ms on the test app and 66-226 ms on a large app (issue 492: dropped video frames, hitches after launch). The
 # reservation is address space only (pages are committed as code is written), so give C1 tiered's size back.
-[[ -z "$STANDBY_SOCK" || -n "${APKSIM_STANDBY_SLOT:-}" ]] && JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m)
+# APKSIM_STANDBY_C2=1 keeps full tiered compilation on standbys for A/B checks; `--jvm -XX:TieredStopAtLevel=4` on cold.
+JIT=()
+if [[ -z "$STANDBY_SOCK" || -n "${APKSIM_STANDBY_SLOT:-}" || "${APKSIM_STANDBY_C2:-0}" != 1 ]]; then
+  JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m)
+fi
 # ArchiveRelocationMode=0: the cache is mapped where it was built for (train.sh picks an address macOS leaves free),
 # so its 60 MB of read-only metadata stay clean file pages, shared by every instance and standby. The JDK's default
 # moves it to a random address and rewrites every pointer: ~45 MB more of private memory in each process, and ~10 ms.
@@ -1162,9 +1163,9 @@ if [[ "$OS" == Linux ]]; then MALLOC_TRIM=(-XX:TrimNativeHeapInterval=5000); fi
 # flag and 1.7 s with it on a simulated 128 GB Mac, 2.3 s and 1.2 s in the Linux image at 256 GB. Asked for, it caps
 # that default heap at ~30 GB instead; on smaller machines the heap is what it was (docs/perf-plan.md, "Memory in the
 # Linux image"). An --jvm -Xmx of 32 GB or more still turns them off, with a warning, and loses the cache.
-HEAP_FLAGS=(-Xmn64m -Xms512m -XX:MetaspaceSize=256m -Xss4m)
+HEAP_FLAGS=(-Xmn64m -Xms512m -XX:MetaspaceSize=256m -XX:SoftRefLRUPolicyMSPerMB=0 -Xss4m)
 if [[ -n "${APKSIM_CRAWL_MEM:-}" ]]; then
-  HEAP_FLAGS=(-Xmn64m -Xms128m -Xmx512m -XX:MetaspaceSize=128m -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -Xss2m)
+  HEAP_FLAGS=(-Xmn64m -Xms128m -Xmx512m -XX:MetaspaceSize=128m -XX:SoftRefLRUPolicyMSPerMB=0 -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -Xss2m)
 fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \
@@ -1173,6 +1174,7 @@ exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE
   --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED \
   --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-opens=java.base/jdk.internal.access=ALL-UNNAMED \
   --add-opens=java.base/jdk.internal.loader=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
+  --add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED \
   --enable-native-access=ALL-UNNAMED \
   -Drobolectric.offline=true -Drobolectric.dependency.dir="$LIBS" -Drobolectric.enabledSdks=36 -Drobolectric.pixelCopyRenderMode=hardware \
   -Djava.io.tmpdir="$STATE/tmp/$$" -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" "${AOT[@]+"${AOT[@]}"}" "${JIT[@]+"${JIT[@]}"}" \

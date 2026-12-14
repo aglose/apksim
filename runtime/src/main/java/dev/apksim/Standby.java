@@ -77,10 +77,21 @@ final class Standby {
     // Launch work that needs no APK: sweeping dead instances' scratch, and the window's library (Cocoa).
     Storage.initScratch();
     SimWindow.preload();
-    // A full collection whose end gives the heap's unused pages back to the system, as do any while it waits: a
-    // standby is idle until its launch (the hand-off below ends that).
-    HeapTrim.trim(true);
+    // Pre-initialize HeapTrim (ManagementFactory's ServiceLoader walks the class path) and libstandby + Footprint
+    // BEFORE closing the class path's JarFiles so nothing reopens them right after.
+    HeapTrim.available();
+    Footprint.memoryShort();
+    Footprint.availablePercent();
     System.load(HostOs.runtimeLib("libstandby").toString());
+    // Replace class-path JarLoaders with zero-heap mapped ZIP readers (android-all-flat.jar alone is ~7.4 MB of
+    // ZipFile$Source CEN/entries), closing the already-opened JarFiles while single-threaded before listening.
+    MappedClassPath.install(true);
+    // First GC queues Cleaners (HardwareRenderer's native proxy) and Finalizers (ResStringPool) and advances the
+    // SoftReference clock; runFinalization drains them; the second GC clears dead SoftReferences and trims pages.
+    System.gc();
+    System.runFinalization();
+    Thread.sleep(20);
+    HeapTrim.trim(true);
     int listen = nativeListen(sock);
     if (listen < 0) {
       System.err.println("[apksim] standby: cannot listen on " + sock + " (errno " + -listen + ")");

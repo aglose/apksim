@@ -62,10 +62,18 @@ final class HeapTrim {
 
   /** Counts idle() calls, so the trim thread can tell that one came while it was at work. */
   private static final java.util.concurrent.atomic.AtomicInteger requests = new java.util.concurrent.atomic.AtomicInteger();
+  /** Whether the pending idle trim should run a full collection (compacting startup Tenured garbage once). */
+  private static volatile boolean wantFull;
 
   /** The instance has gone idle: trims on a thread of its own, at most one at a time. */
   static void idle() {
+    idle(false);
+  }
+
+  /** As {@link #idle()}, optionally running a full collection to compact Tenured and clear dead SoftReferences. */
+  static void idle(boolean full) {
     wanted = true;
+    if (full) wantFull = true;
     requests.incrementAndGet();
     if (!running.compareAndSet(false, true)) return;
     Thread t = new Thread(() -> {
@@ -75,8 +83,22 @@ final class HeapTrim {
         // served by another round, here or, if it came after the last look, by taking the flag back.
         do {
           seen = requests.get();
+          boolean doFull = wantFull;
+          wantFull = false;
           try {
-            trim(false);
+            if (doFull && wanted) {
+              // Drop lazy class-path / DEX caches before collecting; runFinalization drains ResStringPool Finalizers
+              // queued by the first GC so trim(true) reclaims them along with dead SoftReferences.
+              MappedClassPath.install(false);
+              MappedClassPath.trimIdle();
+              AppClasses.trimIdle();
+              System.gc();
+              System.runFinalization();
+              Thread.sleep(20);
+              if (wanted) trim(true);
+            } else {
+              trim(false);
+            }
           } catch (Throwable e) {
             running.set(false);
             return;
@@ -117,6 +139,7 @@ final class HeapTrim {
     } else if (full) {
       System.gc();
     }
+    if (full && heap) nativeMallocTrim();
     if (LOG) {
       System.err.printf("[apksim] heap trim: %s, %d ms, footprint %d -> %d MB%n",
           heap ? (full ? "full" : "young") : "unavailable", (System.nanoTime() - t0) / 1_000_000, fp >> 20, Footprint.bytes() >> 20);
@@ -156,4 +179,6 @@ final class HeapTrim {
   private static native long nativeCollections();
 
   private static native long nativeEdenBytes();
+
+  private static native void nativeMallocTrim();
 }

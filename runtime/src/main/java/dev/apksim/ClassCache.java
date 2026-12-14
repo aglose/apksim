@@ -259,6 +259,16 @@ final class ClassCache {
     return p;
   }
 
+  /** Drops parsed pack indices on idle trim; reloaded lazily from the pack files if another class is loaded later. */
+  void trimIdle() {
+    synchronized (saving) {
+      synchronized (this) {
+        for (int i = 0; i < loaded.length; i++) loaded[i] = null;
+        otherPacks.clear();
+      }
+    }
+  }
+
   /** Classes the last launches of this app loaded, in the order they first loaded them. */
   List<String> hints() {
     return previous;

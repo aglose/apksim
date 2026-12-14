@@ -91,7 +91,7 @@ public class CppApkAssets {
   public CppApkAssets(ZipArchiveHandle zip_handle_, String path_) {
     this.zip_handle_ = zip_handle_;
     this.path_ = path_;
-    this.zipFileRO = new ZipFileRO(zip_handle_, zip_handle_.zipFile.getName());
+    this.zipFileRO = new ZipFileRO(zip_handle_, zip_handle_.getName());
   }
 
   public String GetPath() {
@@ -311,15 +311,13 @@ public class CppApkAssets {
     ByteBuffer mapped = null;
     try {
       ZipEntry table = entry.get();
+      Long tableOff = table != null ? loaded_apk.zip_handle_.dataOffset(kResourcesArsc) : null;
       mapped =
-          dev.apksim.MappedResources.table(
-              path,
-              loaded_apk.zip_handle_.zipFile,
-              table,
-              table != null && table.getMethod() == ZipEntry.STORED
-                  ? loaded_apk.zip_handle_.dataOffset(kResourcesArsc)
-                  : null,
-              system);
+          loaded_apk.zip_handle_.mapped != null
+              ? dev.apksim.MappedResources.table(
+                  path, loaded_apk.zip_handle_.mapped, table, tableOff, system)
+              : dev.apksim.MappedResources.table(
+                  path, loaded_apk.zip_handle_.zipFile, table, tableOff, system);
     } catch (RuntimeException | LinkageError e) {
       // Read it as Robolectric does, below.
     }
@@ -434,10 +432,7 @@ public class CppApkAssets {
     synchronized (this) {
       if (assetDirs != null) return assetDirs;
       index = new java.util.HashMap<>();
-      Enumeration<? extends ZipEntry> entries = zip_handle_.zipFile.entries();
-      while (entries.hasMoreElements()) {
-        String name = entries.nextElement().getName();
-        if (!name.startsWith("assets/")) continue;
+      for (String name : zip_handle_.listAssetNames()) {
         // A directory's own entry ("assets/a/") names it in its parent, as a file under it does.
         int end = name.length();
         boolean file = name.charAt(end - 1) != '/';
