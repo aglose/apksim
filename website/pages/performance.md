@@ -22,7 +22,7 @@ title: Performance
 <div class="stat-note">Handed off to a pre-booted standby JVM</div>
 </div>
 <div class="stat-card">
-<div class="stat-value">~130 MB</div>
+<div class="stat-value">~70 MB</div>
 <div class="stat-label">Idle footprint</div>
 <div class="stat-note">vs. 3–4 GB for one Android emulator VM</div>
 </div>
@@ -37,7 +37,7 @@ title: Performance
 
 | Target | Window open | Warm first frame | Cold first frame | Idle memory |
 |---|---|---|---|---|
-| **apksim** — small Compose app | 0.01 s | 0.20 s | 1.15 s | ~130 MB |
+| **apksim** — small Compose app | 0.01 s | 0.20 s | 1.15 s | ~70 MB |
 | **apksim** — large app (R8 release, 12 MB DEX, SQLite & WebRTC) | 0.01 s | 0.36 s | 1.5 s | ~185–245 MB |
 | **apksim** — large app (179 MB debug APK) | 0.01 s | 0.48 s | 1.6 s | — |
 | **Stock emulator** — Quick Boot snapshot | — | — | 8.3–9.0 s | 3–4 GB |
@@ -45,9 +45,10 @@ title: Performance
 
 - **Warm launch** (default): the launcher hands the APK to a background standby JVM that has already booted the Android framework — similar to Android's zygote.
 - **Cold launch** (`APKSIM_STANDBY=0`, `--debug`, or `--instrument`): starts a fresh JVM from the trained AOT cache.
+- **Per-APK startup cache:** after an APK's first cold launch, apksim builds a second AOT cache for that APK in the background (`cache/cds/`), holding its startup classes, so later cold launches map them from shared file pages: the test app's cold first frame was 824 ms with it. Test runs, `--debug`, `--jvm` and warm launches do not use it; `APKSIM_APK_AOT=0` turns it off.
 - **A busy Mac:** the Android main thread, the HWUI render thread and the JVM's VM thread run at a foreground app's priority, headless too (not on Linux, in `--instrument` runs or with `-Dapksim.noBoost=true`). With 24 busy processes on 12 cores, the test app's warm first frame took 428 ms, where it took 1442 ms before; a Wikipedia client's took about 1.15 s, where it took 3.9 s. The quiet times were 359 ms and 0.99 s, measured with other builds running. Measure it with `scripts/bench.py N APK --warm --headless --load cores,2x`.
 - **Apps the cache was not trained on:** the seven corpus apps that reach a first frame launch warm in 150–520 ms (a Wikipedia client 480 ms, down from 1.0 s; a keyboard app 239 ms, down from 771 ms).
-- **Memory:** a warm test app held about 130 MB idle when measured for the CI gate, and its standby another 100 MB (230 MB combined, down from 354 MB in 0.88.0). A standby unused for 10 minutes quits while less than a quarter of the Mac's memory is left. Native allocations are reported to the collector, so a list that makes a bitmap per row peaked near 0.5 GB where it reached 2.6–8.5 GB before. CI fails a pull request that raises the idle footprint by more than about 5%.
+- **Memory:** since 0.92.0 a warm test app holds about 70 MB idle and its waiting standby about 45 MB (113 MB combined, down from 215 MB in 0.91.0 and 354 MB in 0.88.0); a cold one idles at 58 MB, down from 123 MB (`bench.py 5 --mem`, after the idle trim). Much of it came from loading less: system services, binder interfaces and Bouncy Castle load on first use, and only the active language's framework resources are parsed. A standby unused for 10 minutes quits while less than a quarter of the Mac's memory is left. Native allocations are reported to the collector, so a list that makes a bitmap per row peaked near 0.5 GB where it reached 2.6–8.5 GB before. CI fails a pull request that raises the idle footprint by more than about 5%.
 - **Linux container (arm64):** ~330 MB resident idle; 4,107 device tests finish in 8.3 min in Docker vs. 4.7 min on Mac and ~19 min on two CI emulators.
 
 ## Why it stays fast &amp; lean
@@ -69,7 +70,7 @@ Frames pace to the display's vsync. AGSL shaders, Compose layer effects, and bit
 <div class="sim-card-label">Memory</div>
 **Shared pages &amp; idle heap trim**
 
-The AOT cache maps at a fixed address so ~60 MB of read-only metadata stays shared across processes, resource tables are memory-mapped, and unused Java heap pages return to the OS after 3 seconds idle.
+The AOT cache maps at a fixed address so ~60 MB of read-only metadata stays shared across processes, resource tables are memory-mapped, framework services load on first use, and unused Java heap pages return to the OS after 3 seconds idle.
 </div>
 </div>
 

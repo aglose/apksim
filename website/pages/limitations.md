@@ -21,7 +21,7 @@ title: Limitations
 | **Android framework & UI** | Real AOSP Android 16 (API 36), Skia, HWUI, and SQLite. |
 | **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
 | **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. |
-| **Other apps & intents** | No other apps are installed. `http(s)` and `mailto` open on the Mac; sharing uses macOS share sheet; a stand-in browser answers OAuth browser checks. |
+| **Other apps & intents** | No other apps are installed. `http(s)` and `mailto` open on the Mac; sharing uses macOS share sheet; a stand-in browser answers OAuth browser checks. Opening Android's general Settings shows a notice that points to the `locale` command and `--locale` for the language; Wi-Fi and app-specific Settings screens throw `ActivityNotFoundException` for the app to catch. |
 | **Camera** | Simulated (`--camera fake`): 30 fps test pattern or static image via Camera2/CameraX, not the Mac's webcam. |
 | **Sensors** | Simulated (`sensor` command): accelerometer follows rotation; light, proximity, steps, hinge angle, and shake can be scripted. |
 | **Health Connect & BLE** | Scripted via `--health` and `--ble` presets/files rather than real hardware. |

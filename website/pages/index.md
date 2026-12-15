@@ -40,7 +40,7 @@ apksim app-debug.apk
 <div class="stat-note">Window opens in ~10 ms; 8–18 s on a stock emulator</div>
 </div>
 <div class="stat-card">
-<div class="stat-value">~130 MB</div>
+<div class="stat-value">~70 MB</div>
 <div class="stat-label">Idle memory</div>
 <div class="stat-note">3–4 GB for a single Android emulator VM</div>
 </div>
@@ -115,7 +115,7 @@ apksim app-debug.apk
 | | apksim | Stock Android emulator |
 |---|---|---|
 | **App on screen** | 0.2–0.5 s warm, 1.1–1.6 s cold | 8–9 s from snapshot, 18 s from boot |
-| **Idle memory** | ~130–245 MB | 3–4 GB |
+| **Idle memory** | ~70–245 MB | 3–4 GB |
 | **4,107 device tests** | 4.7 min on Mac, 8.3 min in Linux container | ~19 min on two CI emulators |
 | **What runs** | AOSP Android 16 framework + app DEX & native libs in one process | Full virtual device: Linux kernel, system server, system apps |
 

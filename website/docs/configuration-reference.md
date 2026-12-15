@@ -6,8 +6,9 @@
 |---|---|
 | `APKSIM_HOME` | Where apksim keeps its state: caches, app data, screenshots (default `~/.apksim` for a release, `work/` for a checkout) |
 | `APKSIM_STANDBY=0` | Launch cold and start no warm-launch standby |
-| `APKSIM_STANDBYS=N` | Keep up to N warm-launch standbys ready (1 to 8, default 1), so several apps opened one after another all launch warm, each in its own process. Each waiting standby uses about 100 MB |
+| `APKSIM_STANDBYS=N` | Keep up to N warm-launch standbys ready (1 to 8, default 1), so several apps opened one after another all launch warm, each in its own process. Each waiting standby uses about 45 MB once idle (the test app's, measured for 0.92.0) |
 | `APKSIM_LOGCAT=1` | Copy the app's log output to stderr from the start |
+| `APKSIM_APK_AOT=0` | Don't build or use per-APK startup caches (`cache/cds/`) on cold launches; `APKSIM_APK_AOT_AUTO=0` uses existing ones but builds none |
 | `APKSIM_FLAT_FRAMEWORK=0` | Use the stock `android-all-instrumented-*.jar` instead of the B2-flattened `work/runtime/android-all-flat.jar` (source checkouts) |
 | `APKSIM_JDK` | The JDK 24 that build scripts use (from-source builds) |
 
@@ -26,7 +27,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-Dapksim.noCurl=true` | Use the pure-Java parallel ranged HTTP downloader (`-Dapksim.downloadConnections=N`, default 6) instead of `/usr/bin/curl` (useful on high-latency VPNs or custom Java truststores) |
 | `-Dapksim.cachedFontMap=false` | Rebuild Android's system font map from `fonts.xml` instead of mapping the cached serialized map |
 | `-XX:TieredStopAtLevel=4` | Re-enable C2 compilation on cold launches (cold launches default to C1 after B2 flattening; warm standbys keep C2) |
-| `-XX:ReservedCodeCacheSize=N` | Code cache reservation for C1-only launches (default 240m, as tiered compilation reserves: C1's own 48 MB default forced a full collection every ~7 MB of new code) |
+| `-XX:ReservedCodeCacheSize=N` | Code cache reservation for C1-only launches (default 64m: C1's own 48 MB default forced a full collection every ~7 MB of new code) |
 | `-Dapksim.cpuLayerEffects=true` | Run layer shader effects on the CPU, as HWUI does (for comparisons) |
 | `-Dapksim.gpuBitmaps=false` | Resample scaled bitmaps on the CPU |
 | `-Dapksim.gpuBitmapsSnap=false` | Leave big scaled bitmap draws that land off whole pixels to the CPU, not snapped |
@@ -46,6 +47,7 @@ because the standby read them when it booted. Of the switches above, only `timin
 | Path, under the state folder | Contents |
 |---|---|
 | `app.aot` | The JVM startup cache (`apksim --train` builds it) |
+| `cache/cds/` | Per-APK startup caches for cold launches, the 5 built last: built in the background after an APK's first cold launch, or with `apksim --build-apk-aot APK`; read-only to the app on the Mac |
 | `cache/classes/` | Translated app classes, per DEX file |
 | `cache/downloads/` | APKs downloaded from `http(s)://` CLI URLs (LRU-capped at 512 MB) |
 | `cache/framework/` | Inflated framework `resources.arsc` and serialized system font map |

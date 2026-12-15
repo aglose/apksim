@@ -34,9 +34,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (Linux) to ~1.9 s (Mac) more on every cold launch; asked for, the JVM caps that default heap at ~30 GB. An
   `--jvm -Xmx` of 32 GB or more still loses the cache (the JVM warns "Max heap size too large for Compressed Oops").
   Cold launches, standbys and test runs stop the JIT at C1 (`TieredStopAtLevel=1`), which shrinks the JVM's code cache to
-  48 MB; the launcher gives it tiered's 240 MB back (`-XX:ReservedCodeCacheSize=240m`, address space only): at 48 MB
-  every ~7 MB of new code started a full collection ("CodeCache GC Threshold"), 35-60 ms on the test app and up to
-  226 ms on a large app, dropping video frames (issue 492). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
+  48 MB; the launcher reserves more (`-XX:ReservedCodeCacheSize=64m`, address space only; 240m, tiered's size, until
+  0.92.0) and runs one C1 compiler thread (`-XX:CICompilerCount=1`): at 48 MB every ~7 MB of new code started a full
+  collection ("CodeCache GC Threshold"), 35-60 ms on the test app and up to 226 ms on a large app, dropping video
+  frames (issue 492). The heap flags since 0.92.0 (PR 830, for memory): `-Xms80m -XX:MetaspaceSize=32m
+  -XX:MarkSweepAlwaysCompactCount=1 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m` (were `-Xms512m -XX:MetaspaceSize=256m
+  -Xss4m`), and `-Dapksim.singleShadowMap=true` outside test runs (`InvokeDynamicSupport`: one ShadowMap for the
+  process's life, so call sites other than managers' bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; managers'
+  stay rebindable for `gaps services`). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
   standbys for A/B checks. `-XX:SoftRefLRUPolicyMSPerMB=0` clears dead `SoftReference`s (such as `Class$ReflectionData`
   from Robolectric's boot) on full collections instead of retaining them across idle trims.
 
@@ -324,6 +329,39 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   `DexFile`/`ClassCache` idle trimming. Measured and not kept: `-XX:+UnlockExperimentalVMOptions
   -XX:+UseCompactObjectHeaders` (JEP 450 on JDK 24 grew `app.aot` from 101 to 105 MB and its RW dirty mapping from 31
   to 35 MB, raising standby footprint 111 → 114 MB).
+- Per-APK AOT cache (`ApkAot`, `apksim --build-apk-aot [--background] [--wait-pid PID] APK`, PR 830): a second
+  JDK AOT cache per APK, in `STATE/cache/cds/KEY.{jar,aot,stamp}` (KEY: the APK's inode, size and mtime; the stamp
+  holds the folder, the runtime jar's, flattened framework jar's and `app.aot`'s stat, and the class path, any change
+  invalidating it). `ApkAot` takes the APK's startup hints (`PKG.classes`, recorded before the first frame by
+  `AppClasses`; one sandboxed `--no-network --fresh --exit-after-first-frame` launch makes them if missing) and their
+  translated classes from the class cache, adds referenced APK classes one hop out with their supertypes, recomputes
+  stack map frames offline (ASM `COMPUTE_FRAMES` over APK, framework and JDK), writes an uncompressed jar, then runs
+  `-XX:AOTMode=record` in the normal sandbox (`--no-network --fresh --no-autofill`, a temporary data slot) and
+  `-XX:AOTMode=create` (runs no app code). A cold launch with a current stamp puts that jar on the class path and that
+  cache in place of `app.aot` (`-Dapksim.apkAot=true`), so the APK's startup classes and Compose/Kotlin lambdas come
+  from clean shared file pages rather than private Metaspace (the launcher's comment: ~9 MB less idle, a faster cold
+  first frame). Built in the background (`apksim-client detach`, `taskpolicy -c utility` / `nice`, log in
+  `cache/cds/build.log`, one build at a time through `build.pid`, a `KEY.failed` marker stops retries; the 5 built last are kept) by
+  the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm launches do not use
+  it), not a test run, beam, `--jvm`, `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`, `-Dapksim.classCache=false`,
+  `APKSIM_AOT_RELOCATE=1` or `APKSIM_FLAT_FRAMEWORK=0`, with `app.aot` built for this folder. `APKSIM_APK_AOT=0` turns
+  it off, `APKSIM_APK_AOT_AUTO=0` only the background build. The sandbox denies the app writes to `cache/cds/`.
+- Lazy framework start (PR 830): `LazySystemServices` (`SystemServiceRegistry`'s ~155 fetchers and ~31
+  `*FrameworkInitializer`s, extracted by `FrameworkFlattener` into `META-INF/apksim-system-services.tsv`, run at a
+  service's first lookup rather than in `<clinit>`: ~450-500 framework classes not loaded; `-Dapksim.lazySystemServices=false`),
+  `LazyBinderServices` (~110 AIDL `I*Manager` interfaces at first `ServiceManager.getService`, Health Connect only with
+  `--health`, the `health` command or an app asking for it), `LazyBouncyCastle` (a "BC" provider that loads the real
+  `BouncyCastleProvider`, ~709 classes and ~6-8 MB, only when an algorithm falls through to it;
+  `-Dapksim.lazyBouncyCastle=false`), `LazyShadows` (apksim's override shadows registered by name, not loaded), the
+  framework's `resources.arsc` parsed for the default and active languages only (`CppApkAssets`: 86% of its 4,251 type
+  chunks are other languages; all are parsed from the mapped buffer once an AssetManager asks for another), Robolectric's
+  `ResStringPool` cache decoded from the mapped buffer on demand, `FrameworkFlattener` b2-v13 (`$$robo$$` bodies and
+  constructors inlined, legacy shadows pruned, `Typeface.staticInitializer()` a no-op), a smaller `StandbyWarmup`, and
+  `HeapTrim`'s second malloc flush ~2.2 s after the idle trim (HotSpot frees C1's arenas every 5 s).
+- Memory results of PR 830 (`bench.py 5 TESTAPP --mem`, the PR's local run on the Mac; idle footprints after the trim):
+  cold idle 123 → 58 MB, a waiting standby 99 → 44 MB, warm idle 116 → 69 MB, warm with its standby 215 → 113 MB; test
+  app first frame 824 ms cold (with the per-APK cache), 207 ms warm; Shader tab 115.6 fps (p50 8.1 ms, 95% on 120 Hz
+  pace). A large debug APK (SQLite, WebRTC) idled at 97 MB cold with the per-APK cache, where it took 127 MB.
 - `FastNativeLoader`: caches Android's serialized system font map in `STATE/cache/framework/fontmap-*.bin` (stamped
   by `fonts.xml` + native dylib; `-Dapksim.cachedFontMap=false` disables).
 - `FastNativeLoader`: loads Robolectric's native runtime from pre-extracted `work/runtime`, not a fresh temp dir per launch.
