@@ -3227,10 +3227,11 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", m.name(), m.descriptor(), false);
       return;
     }
-    if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "getProperty".equals(m.name())
+    if (opcode == INVOKESTATIC && owner.startsWith("com/sun/jna/") && "java/lang/System".equals(ownerName)
+        && "getProperty".equals(m.name())
         && ("(Ljava/lang/String;)Ljava/lang/String;".equals(m.descriptor())
             || "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".equals(m.descriptor()))) {
-      // Android os.name/java.vm.name for app code (JNA Platform.isAndroid(), etc.); runtime code keeps host values.
+      // Android os.name/java.vm.name for JNA (Platform.isAndroid()); non-JNA code (e.g. Objenesis/Mockito) keeps HotSpot values.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
       return;
     }
