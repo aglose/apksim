@@ -100,7 +100,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a replay, which has its own slot), `diff` (`crawl-select.py --explored-only`
   by default, `--cautious` for its own default, then the `--seed --only-file --diff-seed` walk with the baseline's saved
   options), `comment` (Markdown, pictures copied under stable names, `--image-base URL`) and `run` for all four;
-  `--base-option`/`--new-option` give one build its own launch options; `pr-evidence-check.py APP [OUT] [--image IMAGE]`
+  `--hermetic` (docs/ci-network-replay.md: unanswered requests or no network channel is INCONCLUSIVE, exit 2; a base that differs on a non-crash recording is labelled BASELINE NOT REPRODUCED; `redact` strips credentials and id-like path segments from what verify prints); `--base-option`/`--new-option` give one build its own launch options; `pr-evidence-check.py APP [OUT] [--image IMAGE]`
   checks it on the test app, the "fix" a `--feature android.hardware.bluetooth_le=false` launch whose line the Bluetooth
   screen shows, in `ci-smoke.sh`'s crawl part inside the image; a replay applies the flags a recording was made with
   over its own, so the recording is made without that flag; `docs/skills/apksim-bug-to-pr/SKILL.md` is a Claude Code

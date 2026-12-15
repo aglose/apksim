@@ -16,7 +16,8 @@ baseline  walks the base build with `crawl.py --record-deps` to --depth (crawl.p
           says how many screens have no recorded dependencies and why.
 verify    replays the recording on both builds (`apksim replay --apk`) and prints a verdict to paste: where the base
           matched, where the new build first differs (label, pixels, region), and the requests each replay asked for
-          against those the recording holds. Exit 0 when the base matches and the new build differs (a fix), or with
+          against those the recording holds (`--hermetic`: a request it has no answer for makes the run INCONCLUSIVE; a base
+          build that does not show the recorded bug is reported as BASELINE NOT REPRODUCED, not as a failed fix). Exit 0 when the base matches and the new build differs (a fix), or with
           `--expect same` when both match (a refactor); 1 otherwise; 2 when a replay could not run.
 diff      names the screens the change can reach (`crawl-select.py`: which file selected which screen, what was
           ignored, what no screen placed), then walks only those on the new build against the baseline
@@ -98,10 +99,26 @@ def strip_queries(s):
     return re.sub(r"((?:[A-Za-z][A-Za-z0-9+.-]*:|/)[^\s?#`]*)[?#][^\s`]*", r"\1", str(s))
 
 
+def redact(s):
+    """strip_queries, plus the parts of a URL path that look like an identifier or a token (a long or digit-heavy
+    segment) and any user:password@ in it: what verify prints about a request it could not answer is for a pull
+    request's page, which strangers can read."""
+    t = strip_queries(s)
+    t = re.sub(r"(://)[^/@\s`]+@", r"\1", t)
+
+    def seg(m):
+        x = m.group(0)
+        body = x[1:]
+        if len(body) >= 20 or (len(body) >= 6 and sum(c.isdigit() for c in body) * 2 >= len(body)):
+            return "/\u2026"
+        return x
+    return re.sub(r"/[A-Za-z0-9_%=+-]{6,}", seg, t)
+
+
 def code(s, limit=300):
     """Text the app, a recording or a launch chose, for Markdown: one code span (so an @name mentions nobody) without
     query strings."""
-    t = " ".join(strip_queries(s).replace("`", "'").split())[:limit]
+    t = " ".join(redact(s).replace("`", "'").split())[:limit]
     return f"`{t}`" if t else "(none)"
 
 
@@ -451,6 +468,20 @@ def verdict_of(base, new, expect, recorded_crash=False):
                    "nothing visible changed. (`--expect same` if that is the point of the change.)")
 
 
+def hermetic_problems(info, base, new):
+    """Why a replay under --hermetic proves nothing: it was not answered from the recording alone. [] when it was."""
+    out = []
+    if info["requests"] is None:
+        out.append("the recording has no network channel (record with `--rec all` or `--rec net`): a replay of it uses "
+                   "the live network")
+    for r in (base, new):
+        q = r["requests"]
+        if q["unanswered"]:
+            out.append(f"{r['name']}: {plural(q['unanswered'], 'request')} had no recorded answer, so the recording is "
+                       "incomplete for this build: " + "; ".join(code(u) for u in q["unanswered_list"][:5]))
+    return out
+
+
 def cmd_verify(a, sim):
     out = os.path.abspath(a.out)
     forget(out, STATE_FILE, "verdict.md")
@@ -473,6 +504,14 @@ def cmd_verify(a, sim):
         t.join()
     base, new = res["base"], res["new"]
     ok, sentence = verdict_of(base, new, a.expect, info["crash"])
+    label = {True: "PASS", False: "FAIL", None: "NOT RUN"}[ok]
+    if ok is False and not info["crash"] and base["result"] in ("diverged", "crashed"):
+        label = "BASELINE NOT REPRODUCED"  # the bug did not happen on the base build: not a verdict on the change
+    problems = hermetic_problems(info, base, new) if getattr(a, "hermetic", False) else []
+    if problems:
+        ok, label = None, "INCONCLUSIVE"
+        sentence = ("--hermetic: the replay was not answered from the recording alone, so the builds cannot be compared. "
+                    + " ".join(problems))
     warnings = []
     if info["requests"] == 0:
         warnings.append("the recording holds no requests. If the app talked to a server on this machine, record it through "
@@ -482,11 +521,13 @@ def cmd_verify(a, sim):
         if r["requests"]["unanswered"]:
             warnings.append(f"{r['name']}: {plural(r['requests']['unanswered'], 'request')} had no recorded answer (answered 599): "
                             + "; ".join(code(u) for u in r["requests"]["unanswered_list"][:3]))
+    if getattr(a, "hermetic", False) and not problems:
+        warnings.append("hermetic: every request either build made was answered from the recording.")
     lines = [f"Replay of `{os.path.basename(a.bundle)}`" + (f" ({info['package']})" if info["package"] else "") + ":",
              "- base " + build_line(base, info["requests"]),
              "- new " + build_line(new, info["requests"]),
-             ("**" + {True: "PASS", False: "FAIL", None: "NOT RUN"}[ok] + "**: ") + sentence]
-    verdict = {"kind": "verify", "ok": ok, "expect": a.expect, "sentence": sentence, "lines": lines, "warnings": warnings,
+             "**" + label + "**: " + sentence]
+    verdict = {"kind": "verify", "ok": ok, "status": label, "expect": a.expect, "sentence": sentence, "lines": lines, "warnings": warnings,
                "bundle": os.path.abspath(a.bundle), "recording": info, "base": base, "new": new}
     dump(os.path.join(out, STATE_FILE), verdict)
     with open(os.path.join(out, "verdict.md"), "w") as f:
@@ -859,7 +900,7 @@ def cmd_run(a, crawl_opts, sim):
         cmd_baseline(ns, crawl_opts, sim)
     say()
     v = cmd_verify(argparse.Namespace(bundle=a.bundle, base=a.base, new=a.new, out=os.path.join(work, "verify"), expect=a.expect,
-                                      base_option=a.base_option, new_option=a.new_option, timeout=a.timeout, serial=a.serial), sim)
+                                      base_option=a.base_option, new_option=a.new_option, timeout=a.timeout, serial=a.serial, hermetic=a.hermetic), sim)
     say()
     failed = None
     try:
@@ -900,6 +941,9 @@ def main(argv=None):
         p.add_argument("--expect", choices=("fix", "same"), default="fix",
                        help="fix: the base matches and the new build differs (default); same: both match (a refactor)")
         p.add_argument("--timeout", type=float, default=600, help="seconds a replay may take (default 600)")
+        p.add_argument("--hermetic", action="store_true",
+                       help="CI mode: a request without a recorded answer, or a recording without a network channel, makes the run "
+                            "INCONCLUSIVE (exit 2) instead of a note")
         p.add_argument("--serial", action="store_true", help="replay the builds one after the other, not side by side")
 
     def select_opts(p):

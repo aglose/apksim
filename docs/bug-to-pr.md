@@ -104,6 +104,10 @@ How to read it:
   Exit 1 for FAIL, 2 when a replay could not run (another signing key, a build without an activity of the recorded
   stack) or a build ended before its replay did, leaving no finished `report.json`.
 
+`--hermetic` is the CI mode: a request without a recorded answer or a recording without a network channel makes the
+run INCONCLUSIVE (exit 2), and a base build that does not show the recording is **BASELINE NOT REPRODUCED**, reported
+apart from FAIL. See [ci-network-replay.md](ci-network-replay.md).
+
 `--base-option "OPTS"` and `--new-option "OPTS"` give one build's launches their own apksim options, for builds that
 differ by a flag rather than by code (write a single option as `--new-option=--flag`).
 

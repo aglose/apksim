@@ -150,6 +150,7 @@ nav:
       - 'Trace Viewer': trace-viewer.md
       - 'Crawler': crawl.md
       - 'Bug to Pull Request': bug-to-pr.md
+      - 'Verify a Fix in CI': ci-network-replay.md
   - 'Reference':
       - 'Configuration': configuration-reference.md
       - 'Performance': performance.md
