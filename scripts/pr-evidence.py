@@ -822,6 +822,7 @@ def comment_walk(walk_dir, images, md, max_screens):
             md.append(f"- animates for ever in {', '.join(code(u) for u in p['unstable'])}: those captures are not compared")
         if shown >= max_screens:
             md.append("- (pictures left out: see report.html)")
+            repro_md(ns.get("path") or bs.get("path"), md)
             md.append("")
             continue
         shown += 1
