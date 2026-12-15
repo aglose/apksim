@@ -142,6 +142,7 @@ nav:
       - 'Screenshot Tests':
           - 'Overview': screenshot-tests.md
           - 'Spec and Determinism': snapshots.md
+          - 'Pull Request Visual Diffs': visual-diff.md
   - 'Record & Replay':
       - 'Overview': replay-trace-crawler.md
       - 'Flight Recorder': flight-recorder.md

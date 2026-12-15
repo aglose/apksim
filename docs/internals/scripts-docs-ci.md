@@ -13,7 +13,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   data), `fleet.py` (N headless instances driven through one script at once: results, readiness, memory; see
   docs/parallel.md), `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (screenshot tests: screens × device/appearance/locale/fontscale matrix against
-  goldens, HTML report, `--update`; see docs/snapshots.md), `instrument.py` (androidTest suites, JUnit XML;
+  goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; `.github/workflows/visual-diff.yml`; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
   `instrument-check.py` checks how it handles a process that dies or hangs,
   against a stand-in apksim), `affected.py` (instrument.py's test-impact recording and selection and its
@@ -169,7 +169,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   suites side by side, fleets, what limits them), `affected-tests.md` (running only the tests a change reaches, and
   shards balanced by measured time), `network.md` (record, replay and network conditions: the spec, where it hooks
   and why, what each client gets), `snapshots.md` (screenshot tests: spec, determinism, Mac against the Linux
-  image), `plan.md` (remaining work, in order), `startup-gate.md` (CI's
+  image), `visual-diff.md` (pull request screenshots against the default branch), `plan.md` (remaining work, in order), `startup-gate.md` (CI's
   launch-time budget: what it measures, why against a fixed anchor, moving the anchor), `conformance.md` (libraries'
   documented behaviour here against an emulator, `scripts/conformance.py`: the table per library, causes fixed and left),
   `api-levels.md` (a spike that ran the API 30 framework: how far it got, what broke, what `--api 30` would cost),

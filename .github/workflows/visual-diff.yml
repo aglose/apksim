@@ -1,0 +1,115 @@
+# Visual diffs of a pull request against the default branch (docs/visual-diff.md): the test app's screens in the Linux
+# image on the default branch (the baseline, recorded in the job, never committed) and on the pull request, with the
+# same spec: same screens, devices, locales, font scales and appearances, a fixed clock and time zone, `--snapshot`'s
+# deterministic drawing. The report (baseline, candidate and difference pictures of every capture that changed) is the
+# `visual-diff` artifact and the job summary. It only reports unless the repository variable VISUAL_DIFF_THRESHOLD
+# (a number of captures; 0 fails on any change) is set. Goldens committed under VISUAL_DIFF_GOLDENS change only in a
+# pull request labelled `goldens-approved`. Works in a repository whose default branch is main or master.
+name: visual-diff
+on:
+  pull_request:
+    paths-ignore: ['**.md', '**.txt', 'docs/**', 'website/**', '.claude/**']
+  workflow_dispatch:
+
+concurrency:
+  group: visual-diff-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SPEC: testapks/composeapp/snapshots/ci.json
+  GOLDENS_DIR: testapks/composeapp/snapshots/goldens
+
+permissions:
+  contents: read
+
+jobs:
+  # The default branch, built and drawn: its goldens are the baseline.
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      available: ${{ steps.record.outputs.available }}
+      branch: ${{ steps.branch.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: branch
+        run: echo "name=$(python3 scripts/visual-diff.py default-branch)" >> "$GITHUB_OUTPUT"
+      - name: Check out the default branch
+        run: git checkout --detach "origin/${{ steps.branch.outputs.name }}"
+      - id: record
+        run: |
+          if [ -f scripts/snapshot.py ] && [ -f "$SPEC" ]; then echo available=true >> "$GITHUB_OUTPUT"
+          else echo available=false >> "$GITHUB_OUTPUT"; echo "::notice::the default branch has no $SPEC: every capture will be reported as having no baseline"; fi
+      - uses: ./.github/actions/linux-build
+        if: steps.record.outputs.available == 'true'
+      - name: Build the image
+        if: steps.record.outputs.available == 'true'
+        run: scripts/docker-build.sh apksim:visual
+      - name: Record the baseline
+        if: steps.record.outputs.available == 'true'
+        run: |
+          mkdir -p base && cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk base/app.apk && cp "$SPEC" base/spec.json
+          docker run --rm -v "$PWD/base:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens goldens --update --out record
+      - uses: actions/upload-artifact@v4
+        if: steps.record.outputs.available == 'true'
+        with:
+          name: baseline
+          path: base/goldens
+          retention-days: 1
+
+  # The pull request's build, drawn and compared with the baseline.
+  candidate:
+    needs: baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Goldens only change with a reviewer's approval
+        if: github.event_name == 'pull_request'
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --no-renames --name-only "$BASE...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
+          python3 scripts/visual-diff.py guard --changed "$RUNNER_TEMP/changed.txt" --goldens "${{ vars.VISUAL_DIFF_GOLDENS || env.GOLDENS_DIR }}" --labels "$LABELS"
+      - uses: ./.github/actions/linux-build
+      - name: Build the image
+        run: scripts/docker-build.sh apksim:visual
+      - uses: actions/download-artifact@v4
+        if: needs.baseline.outputs.available == 'true'
+        with:
+          name: baseline
+          path: cand/baseline
+      - name: Draw the candidate against the baseline
+        run: |
+          mkdir -p cand/baseline && cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk cand/app.apk && cp "$SPEC" cand/spec.json
+          # Same spec, same image recipe, same options as the baseline. No baseline picture means `missing`, not a regression.
+          docker run --rm -v "$PWD/cand:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens baseline --out run \
+            > cand/run.log 2>&1 || test $? -eq 1 || { cat cand/run.log; exit 1; }
+          tail -3 cand/run.log
+      - name: Report
+        env:
+          THRESHOLD: ${{ vars.VISUAL_DIFF_THRESHOLD }}
+          BASE_BRANCH: ${{ needs.baseline.outputs.branch }}
+        run: |
+          set +e
+          python3 scripts/visual-diff.py report cand/run --out visual-diff --title "Visual diff against $BASE_BRANCH" ${THRESHOLD:+--fail-threshold "$THRESHOLD"} > /dev/null
+          status=$?
+          cat visual-diff/report.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual-diff
+          path: |
+            visual-diff
+            cand/run/report.html
+            cand/run/actual
+            cand/run/golden
+            cand/run/diff
+          retention-days: 14

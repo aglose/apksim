@@ -197,6 +197,8 @@ jobs:
         run: scripts/check-launch-config.sh
       - name: journey.py check (its start, and steps' timing, against a stand-in apksim)
         run: python3 scripts/journey-start-check.py
+      - name: visual-diff.py check (unchanged run, changed screen, missing baseline, threshold, main or master, goldens guard)
+        run: python3 scripts/visual-diff-check.py
       - name: crawl.py replay check (flaky screens explored, steps retried; a stand-in app, no apksim)
         run: python3 scripts/crawl-replay-check.py
       - name: crawl-select.py and --diff-seed check (source/resource/KMP selection, ui_diff; no apksim)

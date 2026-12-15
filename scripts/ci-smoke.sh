@@ -792,6 +792,20 @@ assert rest and all(r["status"] == "match" for r in rest), \
     f"every other capture should match: {[(r['screen'], r['combo'], r['status']) for r in rest if r['status'] != 'match']}"
 print(f"changed screen caught: all {len(home)} home captures differ, all {len(rest)} others match")
 EOF
+# The pull request report (scripts/visual-diff.py, docs/visual-diff.md) on both runs: the unchanged rerun reports nothing
+# and passes a threshold of 0; the deliberate change reports exactly the home captures and fails it.
+python3 "$ROOT/scripts/visual-diff.py" report "$SNAP/rerun" --out "$SNAP/vd-same" --fail-threshold 0 > "$SNAP/vd-same.log" \
+  || { cat "$SNAP/vd-same.log"; echo "an unchanged run failed the visual-diff threshold" >&2; exit 1; }
+vd=0
+python3 "$ROOT/scripts/visual-diff.py" report "$SNAP/changed" --out "$SNAP/vd-changed" --fail-threshold 0 > "$SNAP/vd-changed.log" || vd=$?
+python3 - "$SNAP/vd-changed/summary.json" "$vd" "$SNAP/changed/results.json" <<'EOF'
+import json, sys
+s = json.load(open(sys.argv[1]))
+home = sum(1 for r in json.load(open(sys.argv[3]))["results"] if r["screen"] == "home")
+assert sys.argv[2] == "1", f"a changed screen should fail visual-diff's threshold, exit {sys.argv[2]}"
+assert s["counts"]["regression"] == home and s["counts"]["missing"] == 0, s["counts"]
+print(f"visual diff: {home} regressions reported, threshold failed as asked")
+EOF
 fi  # replay
 
 if part crawl; then
