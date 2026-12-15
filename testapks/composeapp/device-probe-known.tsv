@@ -29,14 +29,11 @@ build.TYPE	unknown	(b) Build field is `unknown`: not set by Robolectric; `--buil
 build.USER	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
 build.serial	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
 build.version.INCREMENTAL	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-codec.aac.decoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.aac.encoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.count	0	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.h264.decoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.h264.encoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.hevc.decoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.opus.decoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
-codec.vp9.decoder	false	(a) MediaCodecList is empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3; Opus, VP8, AV1 are not simulated): an app that probes for a decoder refuses to play
+codec.aac.encoder	false	(a) encoders are not simulated (running instances and test runs list decoders only)
+codec.h264.encoder	false	(a) encoders are not simulated (running instances and test runs list decoders only)
+codec.hevc.decoder	false	(a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox)
+codec.opus.decoder	false	(a) Opus decoder is not simulated
+codec.vp9.decoder	false	(a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox)
 conn.caps.downstreamKbps	0	(b) link bandwidth estimates are 0 (a device's are positive): an app choosing a video quality from it picks the lowest
 conn.defaultNetworkActive	true	(b) isDefaultNetworkActive true (device false while the screen is idle)
 conn.linkProperties.dns	0	(b) LinkProperties has no DNS servers
