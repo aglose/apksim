@@ -1284,10 +1284,11 @@ public final class TestActivities {
     @Override
     protected Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread, IBinder token,
         Activity target, Intent intent, int requestCode, Bundle options) {
-      // Host shows a notice for general Settings. Wi-Fi settings still has no stand-in, so
+      // Host shows a notice for general Settings. Wi-Fi and package-scoped requests have no stand-in, so
       // callers can catch ActivityNotFoundException (issue 504). Tests keep recorded starts.
       if (!testRun() && requestCode < 0 && intent.getComponent() == null
-          && android.provider.Settings.ACTION_WIFI_SETTINGS.equals(intent.getAction())
+          && (android.provider.Settings.ACTION_WIFI_SETTINGS.equals(intent.getAction())
+              || (intent.getPackage() != null && android.provider.Settings.ACTION_SETTINGS.equals(intent.getAction())))
           && RuntimeEnvironment.getApplication().getPackageManager().resolveActivity(intent, 0) == null) {
         throw new android.content.ActivityNotFoundException("No Activity found to handle " + intent);
       }

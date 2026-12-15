@@ -168,7 +168,7 @@ reports only the dialog. Each counts taps on its "Count" button, for clicks at a
 `apksim://settings-intent` starts general Android Settings without catching an exception. For an unresolved,
 implicit ACTION_SETTINGS with no package or result requested, Host shows a notice on the current activity.
 Back dismisses it. The simulator's language can be changed with `locale fr-FR` or at launch with `--locale fr-FR`.
-Unresolved ACTION_WIFI_SETTINGS still throws ActivityNotFoundException (issue 504). Test runs keep Robolectric's
+Unresolved Wi-Fi and package-scoped Settings requests still throw ActivityNotFoundException (issue 504). Test runs keep Robolectric's
 recorded starts, and starts for a result still receive RESULT_CANCELED. Checked by `ci-smoke.sh`.
 `apksim://slot` opens `SlotStateActivity`: the Settings.Global values `apksim_slot_check` and `apksim_slot_seed` and the
 file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app start") and now, the `apksim-seed` preference and `files/apksim-seed.txt` as it saw them ("own data at app start", `--data-file`), and "Write" to set the

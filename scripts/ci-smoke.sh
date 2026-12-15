@@ -480,8 +480,8 @@ drive back 'wait 1000' >/dev/null
 # An unguarded Settings start shows a dismissible notice. Wi-Fi remains catchable (issue 504).
 drive 'open apksim://settings-intent' 'wait 1500' nodes | grep -q 'Android Settings is unavailable' \
   || { echo "general Settings did not show the simulator notice" >&2; exit 1; }
-drive back 'wait 1000' nodes | grep -q 'text="settings: wifi=notfound"' \
-  || { echo "Back did not return to the app with Wi-Fi settings unavailable" >&2; exit 1; }
+drive back 'wait 1000' nodes | grep -q 'text="settings: wifi=notfound, scoped=notfound"' \
+  || { echo "Back did not return to the app with the expected Settings fallbacks" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
 
 # A frame rate cap (maxfps, as --max-fps): the Shader tab animates without end, and draws no faster than the cap.
