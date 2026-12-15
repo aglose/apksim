@@ -142,5 +142,14 @@ rc, md, _ = run([A, B, "--base", "main", "--repo", repo, "--out", out5, "--sourc
 j = json.load(open(os.path.join(out5, "changed.json")))
 check(j["summary"]["covered"] == 4 and j["summary"]["executable"] == 5, "--base reads the same totals from git")
 
+print("an added line that looks like a header")
+sys.path.insert(0, HERE)
+import importlib.util
+sp = importlib.util.spec_from_file_location("cd", TOOL); cd = importlib.util.module_from_spec(sp); sp.loader.exec_module(cd)
+d = cd.parse_diff("--- a/x.kt\n+++ b/x.kt\n@@ -1,0 +5,3 @@\n+a\n+++ b\n+c\n")
+check(d == {"x.kt": {5: "a", 6: "++ b", 7: "c"}}, f"a '+++ ' content line stays a line: {d}")
+rc, md, _ = run([A, "--base", "nothere", "--repo", repo, "--out", os.path.join(tmp, "o6")])
+check(rc == 0 and "could not be read" in md, "an unreadable diff exits 0 with a warning")
+
 print("FAILED" if bad else "ok")
 sys.exit(1 if bad else 0)

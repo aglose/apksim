@@ -18,7 +18,7 @@ Informational: the exit status is 0 whatever the numbers, and 2 only for a usage
   unmapped     a .kt/.java file the report has no source file for (a path that matches no file of the report, an
                ambiguous one, or code the probed packages leave out)
   no code      the file is in the report but none of the added lines is executable (comments, declarations)
-  unknown      the run left no `universe-*.cov`, so a line absent from the report may be unexecuted or not code
+a run with no `universe-*.cov` gets a warning (an unreached line is absent, not 0)
 and the report says so when a shard is missing (a COVDIR without cov files, or fewer COVDIRs than --expect-shards) or
 the suite was partial (--partial TEXT, for example the classes that were run).
 """
@@ -28,31 +28,40 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coverage
 
 SOURCE = (".kt", ".java")
-TESTS = re.compile(r"(^|/)(androidTest|test|testFixtures)(/|$)")
+TESTS = re.compile(r"(^|/)src/(androidTest|test|testFixtures)/")
 
 
 # ---------------------------------------------------------------- the diff
 
 def parse_diff(text):
-    """{path: {line: text}} of the lines the diff adds (a unified diff, any context size)."""
-    out, path, new = {}, None, 0
+    """{path: {line: text}} of the lines the diff adds (a unified diff, any context size). File headers are only looked
+    for outside a hunk (the header says how many lines it has), so an added line that starts with `++ ` is a line."""
+    out, path, new, left_old, left_new = {}, None, 0, 0, 0
     for raw in text.splitlines():
+        if (left_old > 0 or left_new > 0) and raw[:1] in ("+", "-", " ", "\\", ""):
+            if raw.startswith("+"):
+                out[path][new] = raw[1:]
+                new += 1
+                left_new -= 1
+            elif raw.startswith("-"):
+                left_old -= 1
+            elif raw.startswith(" ") or raw == "":
+                new += 1
+                left_old -= 1
+                left_new -= 1
+            continue
+        left_old = left_new = 0
         if raw.startswith("+++ "):
             p = raw[4:].split("\t")[0]
             path = None if p == "/dev/null" else (p[2:] if p.startswith("b/") else p)
             if path is not None:
                 out.setdefault(path, {})
-        elif raw.startswith("--- ") or raw.startswith("diff ") or raw.startswith("index "):
-            continue
-        elif raw.startswith("@@"):
-            m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", raw)
-            new = int(m.group(1)) if m else 0
-        elif path is not None and new:
-            if raw.startswith("+"):
-                out[path][new] = raw[1:]
-                new += 1
-            elif raw.startswith(" "):
-                new += 1
+        elif raw.startswith("@@") and path is not None:
+            m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))?", raw)
+            if m:
+                left_old = int(m.group(1)) if m.group(1) is not None else 1
+                new = int(m.group(2))
+                left_new = int(m.group(3)) if m.group(3) is not None else 1
     return {p: v for p, v in out.items() if v}
 
 
@@ -251,8 +260,15 @@ def main(argv):
     if a.diff:
         text = open(a.diff, encoding="utf-8", errors="replace").read()
     else:
-        text = subprocess.run(["git", "-C", a.repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{a.base}...HEAD"],
-                              check=True, capture_output=True, text=True).stdout
+        r = subprocess.run(["git", "-C", a.repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{a.base}...HEAD"],
+                           capture_output=True, text=True)
+        if r.returncode:  # informational: say so and exit 0 (a shallow checkout has no merge base)
+            os.makedirs(a.out, exist_ok=True)
+            msg = f"### {a.title}\n\n> **Warning:** the diff could not be read, so nothing is reported: {r.stderr.strip()}\n"
+            open(os.path.join(a.out, "changed.md"), "w", encoding="utf-8").write(msg)
+            sys.stdout.write(msg)
+            return
+        text = r.stdout
     diff = parse_diff(text)
     os.makedirs(a.out, exist_ok=True)
     tmp, problems, ncov, universe = merge(a.dirs, a.expect_shards)
@@ -260,8 +276,12 @@ def main(argv):
     files = {}
     try:
         if not nodata:
-            coverage.write_reports(tmp, a.out, a.mapping, a.source_prefix, title="apksim coverage", quiet=True)
-            files = json.load(open(os.path.join(a.out, "coverage.json"), encoding="utf-8"))["files"]
+            try:
+                coverage.write_reports(tmp, a.out, a.mapping, a.source_prefix, title="apksim coverage", quiet=True)
+                files = json.load(open(os.path.join(a.out, "coverage.json"), encoding="utf-8"))["files"]
+            except (Exception, SystemExit) as e:  # a malformed .cov file: informational, so report it as no data
+                problems.append(f"the coverage files could not be read ({e})")
+                nodata = True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     rows = analyse(diff, files, universe, a.source_prefix) if not nodata else \
