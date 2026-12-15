@@ -1,8 +1,10 @@
 package dev.apksim.composeapp
 
 import android.net.http.X509TrustManagerExtensions
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
@@ -11,8 +13,10 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -63,6 +67,93 @@ class TrustManagerExtensionsTest {
   fun rejectsANullTrustManager() {
     // As on a device: the framework's constructor asks the trust manager for its class.
     assertThrows(NullPointerException::class.java) { X509TrustManagerExtensions(null) }
+  }
+
+  @Test
+  fun callsATrustManagersOwnHostOverload() {
+    val leaf = cert(LEAF)
+    val pinned = listOf(leaf)
+    val tm = HostAwareTrustManager { _, host -> if (host == "test.example") pinned else listOf() }
+    val extensions = X509TrustManagerExtensions(tm)
+    // Its own result comes back as it returned it, and the host reaches it.
+    assertSame(pinned, extensions.checkServerTrusted(arrayOf(leaf), "RSA", "test.example"))
+    assertEquals(listOf<X509Certificate>(), extensions.checkServerTrusted(arrayOf(leaf), "RSA", "other.example"))
+    assertEquals(0, tm.twoArgumentChecks)
+    assertFalse(extensions.isSameTrustConfiguration("test.example", "other.example"))
+    assertTrue(extensions.isSameTrustConfiguration("test.example", "test.example"))
+  }
+
+  @Test
+  fun passesOnTheExceptionsOfATrustManagersOwnOverload() {
+    val leaf = cert(LEAF)
+    val certificate = CertificateException("pin mismatch")
+    val runtime = IllegalStateException("broken")
+    val checked = IOException("checked")
+    fun extensions(e: Exception) = X509TrustManagerExtensions(HostAwareTrustManager { _, _ -> throw e })
+    assertSame(certificate, assertThrows(CertificateException::class.java) {
+      extensions(certificate).checkServerTrusted(arrayOf(leaf), "RSA", "test.example")
+    })
+    assertSame(runtime, assertThrows(IllegalStateException::class.java) {
+      extensions(runtime).checkServerTrusted(arrayOf(leaf), "RSA", "test.example")
+    })
+    // Any other exception comes wrapped in a CertificateException, as the framework wraps it.
+    assertSame(checked, assertThrows(CertificateException::class.java) {
+      extensions(checked).checkServerTrusted(arrayOf(leaf), "RSA", "test.example")
+    }.cause)
+  }
+
+  @Test
+  fun callsATrustManagersOwnOcspOverload() {
+    assumeTrue("checkServerTrusted with OCSP and SCT data is API 36", Build.VERSION.SDK_INT >= 36)
+    val leaf = cert(LEAF)
+    val viaOcsp = listOf(leaf, cert(CA))
+    val tm = HostAwareTrustManager(viaOcsp) { _, _ -> listOf(leaf) }
+    val ocsp = byteArrayOf(1)
+    val sct = byteArrayOf(2)
+    assertSame(viaOcsp, X509TrustManagerExtensions(tm).checkServerTrusted(arrayOf(leaf), ocsp, sct, "RSA", "test.example"))
+    assertSame(ocsp, tm.ocspData)
+    assertSame(sct, tm.tlsSctData)
+    // Without its own OCSP overload, a trust manager's host overload answers.
+    val hostOnly = HostAwareTrustManager(viaOcsp) { _, _ -> listOf(leaf) }
+    assertEquals(listOf(leaf), X509TrustManagerExtensions(HostOnly(hostOnly)).checkServerTrusted(arrayOf(leaf), ocsp, sct, "RSA", "test.example"))
+  }
+
+  /**
+   * An app's own trust manager with the overloads the framework looks for. Private, as an app's often is: on a
+   * device the framework calls its public methods through reflection whatever the class's own access.
+   */
+  private class HostAwareTrustManager(
+    val ocspResult: List<X509Certificate> = listOf(),
+    val check: (Array<X509Certificate>, String) -> List<X509Certificate>,
+  ) : X509TrustManager {
+    var twoArgumentChecks = 0
+    var ocspData: ByteArray? = null
+    var tlsSctData: ByteArray? = null
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+      twoArgumentChecks++
+    }
+    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+
+    fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, host: String): List<X509Certificate> =
+      check(chain, host)
+
+    fun checkServerTrusted(
+      chain: Array<X509Certificate>, ocspData: ByteArray?, tlsSctData: ByteArray?, authType: String, host: String,
+    ): List<X509Certificate> {
+      this.ocspData = ocspData
+      this.tlsSctData = tlsSctData
+      return ocspResult
+    }
+
+    fun isSameTrustConfiguration(hostname1: String, hostname2: String) = hostname1 == hostname2
+  }
+
+  /** A trust manager with only the host overload. */
+  private class HostOnly(val inner: HostAwareTrustManager) : X509TrustManager by inner {
+    fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, host: String) =
+      inner.checkServerTrusted(chain, authType, host)
   }
 
   private companion object {

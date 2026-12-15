@@ -127,11 +127,23 @@ public class ShadowSimX509TrustManagerExtensions {
     }
   }
 
+  /**
+   * A public method of the trust manager's class, callable from here. ART's Method.invoke checks only the method's
+   * own access, so on a device the framework calls a public method of a private or anonymous class (an app's own trust
+   * manager often is one); the JVM also checks the class's, and refuses: hence setAccessible. App classes are in the
+   * unnamed module, so it succeeds; where it cannot, the call fails as before.
+   */
   private static Method method(Class<?> type, String name, Class<?>... parameters) {
+    Method method;
     try {
-      return type.getMethod(name, parameters);
+      method = type.getMethod(name, parameters);
     } catch (NoSuchMethodException e) {
       return null;
     }
+    try {
+      method.setAccessible(true);
+    } catch (RuntimeException e) { // InaccessibleObjectException, SecurityException
+    }
+    return method;
   }
 }

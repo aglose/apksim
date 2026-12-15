@@ -395,7 +395,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the JDK's TLS sockets, so OkHttp's Android platform sets ALPN and offers HTTP/2 (`ShadowSimSSLSockets`);
   `android.net.http.X509TrustManagerExtensions` wraps the JDK's default trust manager, which the framework's refused
   (IllegalArgumentException: it wants Conscrypt's or a `checkServerTrusted(chain, authType, host)` overload; #815):
-  a trust manager with that overload is called through it, as on a device, any other is checked with the 2-argument
+  a trust manager with that overload is called through it, as on a device (made accessible first: ART's reflection
+  calls a public method of a private class, the JVM's refuses), any other is checked with the 2-argument
   check, and the result is the chain from the leaf to the trust anchor, as Conscrypt returns it (pinning code hashes
   it), built with the JDK's PKIX builder over the accepted issuers (`ShadowSimX509TrustManagerExtensions`,
   `TrustManagerExtensionsTest`). Not done: no network security config (the host changes nothing, every host has the
