@@ -215,6 +215,8 @@ jobs:
         run: python3 scripts/subsystem-audit-check.py
       - name: Launch options (every launcher option decided for serve, beam and mcp)
         run: python3 scripts/check-launch-options.py
+      - name: Bundle index (index.json per shard, the merge, partial evidence for a dead process; no apksim)
+        run: python3 scripts/bundle-index-check.py
       - name: Device profile converter (JSON profiles to launcher options; no JVM)
         run: python3 scripts/device-profile-json-check.py --converter-only
       - name: Release promotion (promote-release.py on a fake registry and made-up runs; INERT against paths-ignore)

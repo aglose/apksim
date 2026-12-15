@@ -11,7 +11,7 @@ alone. Then that a passing run prints the same with and without --bundles. OUT (
 emptied first. With --apksim (the Linux image, as in CI), APP, TEST and OUT are relative to the folder mounted
 into the container, given as --local.
 """
-import argparse, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET, zlib
+import argparse, json, os, re, shutil, subprocess, sys, xml.etree.ElementTree as ET, zlib
 
 ROOT = os.path.dirname(os.path.abspath(sys.argv[0])) + "/.."
 PKG = "dev.apksim.composeapp."
@@ -154,6 +154,11 @@ def main():
         check(prop is not None and prop is not False and "[[ATTACHMENT|" in out_, f"{key[1]}: linked from the XML")
     index = os.path.join(local, "index.html")
     check(os.path.exists(index) and open(index).read().count("<article") == len(expect), "index.html has a card per bundle")
+    ij = os.path.join(local, "index.json")
+    entries = {t["test"]: t for t in json.load(open(ij))["tests"]} if os.path.exists(ij) else {}
+    check(all(f"{c}#{m}" in entries and not entries[f"{c}#{m}"]["partial"] and "repro" in entries[f"{c}#{m}"]["files"]
+              for c, m in expect if m != "afterFails" and "sameNumbers" not in m),
+          "index.json links each failed test's evidence (docs/ci-bundles.md)")
 
     if not a.apksim:
         print("repro.sh runs the test alone:")

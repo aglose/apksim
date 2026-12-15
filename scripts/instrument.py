@@ -4,7 +4,7 @@
 Usage: instrument.py APP.apk TEST.apk [--isolate [--run-ignored] [--prewarm on|off|N]
                       [--group-size N [--group-seconds T] [--isolate-classes REGEX]... [--retry-isolated N]]] [-j N] [--shards N [--timings XML]... [--shard I]] [--xml FILE]
                      [--record-deps FILE | --affected-by FILE (--changed PATH... | --diff REV) [--ignore GLOB]...]
-                     [-e KEY VALUE]... [--apksim CMD] [--bundles DIR [--bundles-local PATH]] [--test-timeout SEC]
+                     [-e KEY VALUE]... [--apksim CMD] [--bundles DIR [--bundles-local PATH] [--shard-label NAME]] [--test-timeout SEC]
                      [--record failed|all --record-dir DIR [--record-local PATH] [--record-size WxH] [--record-fps N]
                      [--record-format avi|mp4]]
                      [--coverage DIR [--coverage-local PATH] [--mapping FILE] [--source-prefix P]]
@@ -1001,8 +1001,9 @@ def clear_bundles(local):
     process.txt), then class folders left empty. Anything else in DIR stays."""
     if not os.path.isdir(local):
         return
-    if os.path.exists(os.path.join(local, "index.html")):
-        os.remove(os.path.join(local, "index.html"))
+    for stale in ("index.html", "index.json"):
+        if os.path.exists(os.path.join(local, stale)):
+            os.remove(os.path.join(local, stale))
     for c in os.listdir(local):
         cdir = os.path.join(local, c)
         if os.path.islink(cdir) or not os.path.isdir(cdir):  # (a link may lead out of DIR: never followed)
@@ -1145,6 +1146,59 @@ article>div{{min-width:0}} h2{{font-size:16px;margin:0}} h2 span{{color:var(--di
 """
     with open(os.path.join(local, "index.html"), "w") as f:
         f.write(page)
+
+
+INDEX_KEYS = {"screen.png": "screen", "nodes.txt": "ui_tree", "windows.txt": "windows", "logcat.txt": "log",
+              "threads.txt": "threads", "looper.txt": "looper", "failure.txt": "failure", "process.txt": "process",
+              "repro.sh": "repro"}
+INDEX_WANTED = ("screen", "ui_tree", "log", "threads", "failure")  # what a full bundle of a test that failed holds
+
+
+def failure_kind(status, st):
+    """How a test ended, for the index: assertion (the test failed), process-died (apksim's process ended without its
+    result), timeout (--test-timeout or the test's own watchdog ended it), not-run (its process died before it started)."""
+    if status != "failed":
+        return status
+    st = st or ""
+    if st.startswith("timed out "):
+        return "timeout"
+    if st.startswith("not run:"):
+        return "not-run"
+    return "process-died" if died(st) else "assertion"
+
+
+def write_index_json(local, results, bundles, recordings, shard, redact=()):
+    """DIR/index.json (docs/ci-bundles.md): one entry per failed test and per test with a bundle, keyed by test, shard
+    and attempt, with a link (a path relative to DIR) to each piece of evidence that exists and the names of the
+    wanted pieces that do not (a crashed process leaves less than a failed assertion). Written whole, then renamed."""
+    tests = []
+    for c, m, s, st, sec in results:
+        path = bundles.get((c, m))
+        if not path and s != "failed":
+            continue
+        files = {}
+        if path:
+            for n in sorted(os.listdir(path)):
+                if n in INDEX_KEYS:
+                    files[INDEX_KEYS[n]] = os.path.relpath(os.path.join(path, n), local)
+        movie = recordings.get((c, m))
+        if movie:
+            files["recording"] = os.path.relpath(movie, local)
+        tried = RETRIED.get((c, m))
+        missing = [k for k in INDEX_WANTED if k not in files] if s == "failed" else []
+        first = next((line for line in (st or "").splitlines() if line.strip()), "")
+        tests.append({"test": f"{c}#{m}" if m else c, "class": c, "method": m, "shard": shard,
+                      "attempt": tried[0] + 1 if tried else 1, "status": s, "kind": failure_kind(s, st),
+                      "message": redact_text(first, redact)[:300],
+                      "bundle": os.path.relpath(path, local) if path else None, "files": files,
+                      "partial": bool(missing), "missing": missing})
+    doc = {"schema": "apksim.bundle-index/1", "shard": shard, "tests": tests,
+           "totals": {"tests": len(results), "failed": sum(1 for r in results if r[2] == "failed"), "indexed": len(tests)}}
+    tmp = os.path.join(local, "index.json.tmp")
+    with open(tmp, "w") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, os.path.join(local, "index.json"))
 
 
 DROPPED_CLASS_ERRORS = set()  # classes whose listed initializationError was left out
@@ -1345,6 +1399,8 @@ def main():
     p.add_argument("-e", nargs=2, action="append", default=[], metavar=("KEY", "VALUE"))
     p.add_argument("--bundles")
     p.add_argument("--bundles-local")
+    p.add_argument("--shard-label", help="the name --bundles' index.json gives this machine's tests (default: shard-I with "
+                                         "--shard I, else all); scripts/bundle-index.py merges the shards' indexes")
     p.add_argument("--record", choices=["failed", "all"])
     p.add_argument("--record-dir", metavar="DIR")
     p.add_argument("--record-local", metavar="PATH")
@@ -1706,6 +1762,9 @@ def main():
     recordings = collect_recordings(a.record_local or a.record_dir, results) if a.record else {}
     if a.record:
         print(f"{len(recordings)} recordings in {a.record_local or a.record_dir}", file=sys.stderr)
+    if a.bundles:
+        write_index_json(a.bundles_local or a.bundles, results, bundles, recordings,
+                         a.shard_label or (f"shard-{a.shard}" if a.shard is not None else "all"), redact)
     if a.xml:
         xml_dir = os.path.dirname(os.path.abspath(a.xml))
         with open(a.xml, "w") as f:
@@ -1773,4 +1832,5 @@ def main():
     sys.exit(1 if failed or (not results and a.shards == 1) else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

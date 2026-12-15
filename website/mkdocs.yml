@@ -139,6 +139,7 @@ nav:
       - 'Affected Tests and Shards': affected-tests.md
       - 'Code Coverage': coverage.md
       - 'Flake Hunter': flake-hunt.md
+      - 'CI Failure Dashboards': ci-bundles.md
       - 'Screenshot Tests':
           - 'Overview': screenshot-tests.md
           - 'Spec and Determinism': snapshots.md
