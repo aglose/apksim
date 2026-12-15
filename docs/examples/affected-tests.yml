@@ -12,7 +12,6 @@ on:
   pull_request:
 env:
   MODE: report            # report | enforce
-  IGNORE: --ignore '*.md' --ignore '*/src/test/*'
 jobs:
   record:
     if: github.event_name == 'push'
@@ -54,10 +53,10 @@ jobs:
       - name: Plan
         run: |
           python3 scripts/affected-ci.py plan --deps deps.json.gz --meta meta.json --apk app.apk --apk app-androidTest.apk \
-            --diff origin/${{ github.base_ref }}...HEAD --base origin/${{ github.base_ref }} $IGNORE \
+            --base origin/${{ github.base_ref }} --ignore '*.md' --ignore '*/src/test/*' \
             --out plan.json --summary "$GITHUB_STEP_SUMMARY"
       - name: Run (${{ env.MODE }})
         run: |
           python3 scripts/affected-ci.py run --plan plan.json --mode "$MODE" --deps deps.json.gz --timings timings.xml \
-            --diff origin/${{ github.base_ref }}...HEAD $IGNORE --summary "$GITHUB_STEP_SUMMARY" -- \
+            --ignore '*.md' --ignore '*/src/test/*' --summary "$GITHUB_STEP_SUMMARY" -- \
             scripts/instrument.py app.apk app-androidTest.apk --shards 4 --timings timings.xml --xml out.xml

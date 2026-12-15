@@ -4,9 +4,10 @@
   affected-ci.py meta DEPS --sha SHA [--run-id ID --run-url URL --apk NAME...] --out meta.json
       On the default branch, after a successful full run that recorded DEPS (instrument.py --record-deps): writes the
       file that identifies the build the map came from. Publish DEPS, meta.json and the run's timings.xml together.
-  affected-ci.py plan --deps DEPS --meta meta.json --diff REV [--ignore GLOB]... [--apk NAME...] [--base REF]
+  affected-ci.py plan --deps DEPS --meta meta.json [--diff REV] [--ignore GLOB]... [--apk NAME...] [--base REF]
                       [--max-age-days N] --out plan.json [--summary FILE]
-      Decides, without running a test: "selected" (some tests), "none" (no test is reached) or "full", with the reason
+      The diff is from the map's own commit to this checkout (so main's commits since the recording count), unless
+      --diff says otherwise. Decides, without running a test: "selected" (some tests), "none" (no test is reached) or "full", with the reason
       for a full run. DEPS or meta missing, unreadable, not this instrument.py's version, recorded from other APKs, from
       a commit that is not in this checkout's history or not an ancestor of --base, or older than --max-age-days:
       full. A change the class map cannot see (a manifest, a resource, a build file): full, naming the file.
@@ -74,21 +75,32 @@ def decide(a):
     if a.base and git(a.repo, "merge-base", "--is-ancestor", sha, a.base).returncode:
         return full(f"the map's commit {sha[:10]} is not an ancestor of {a.base}", meta=meta)
     try:
-        age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(meta["created"])).days
-    except (KeyError, ValueError):
+        created = datetime.datetime.fromisoformat(meta["created"])
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=datetime.timezone.utc)
+        age = (datetime.datetime.now(datetime.timezone.utc) - created).days
+    except (KeyError, ValueError, TypeError):
         return full("the map's metadata has no creation time", meta=meta)
     if age > a.max_age_days:
         return full(f"the map is {age} days old (limit {a.max_age_days})", meta=meta)
-    changed = affected.changed_files(None, a.diff, a.repo)
+    # From the map's own commit to this checkout, so main's commits since the recording count too (not only the branch's).
+    try:
+        changed = affected.changed_files(None, a.diff or sha, a.repo)
+        return plan_for(a, doc, meta, changed)
+    except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as e:
+        return full(f"the plan could not be made ({e.__class__.__name__}: {e})", meta=meta)
+
+
+def plan_for(a, doc, meta, changed):
     if not changed:
-        return {"decision": "none", "reason": "the diff changes no file", "selected": 0, "total": len(doc["tests"]), "notes": [], "meta": meta}
+        return {"decision": "none", "reason": "the diff changes no file", "selected": 0, "total": len(doc["tests"]), "diff": a.diff or meta["sha"], "notes": [], "meta": meta}
     classes, notes = affected.affected_classes(doc, changed, None, a.ignore)
     if classes is None:
         return full(notes, changed=len(changed), meta=meta)
     listing = [tuple(t.split("#", 1)) for t in doc["tests"]]
     chosen, _ = affected.select(doc, listing, classes)
     return {"decision": "selected" if chosen else "none", "reason": f"{len(changed)} changed files", "selected": len(chosen),
-            "total": len(listing), "notes": notes, "tests": [f"{c}#{m}" for c, m in chosen], "meta": meta}
+            "total": len(listing), "diff": a.diff or meta["sha"], "notes": notes, "tests": [f"{c}#{m}" for c, m in chosen], "meta": meta}
 
 
 def summary_text(plan, mode, elapsed=None, status=None, timings=None):
@@ -101,6 +113,7 @@ def summary_text(plan, mode, elapsed=None, status=None, timings=None):
     else:
         out.append(f"\n**{plan['selected']} of {plan['total']} tests selected** ({plan['reason']}).")
         out += [""] + [f"- {n}" for n in plan.get("notes", [])]
+        out.append("- tests added since the recording, and tests of new source files, run as well (not counted here)")
         if timings:
             est = sum(timings.get(tuple(t.split("#", 1)), 0) for t in plan.get("tests", []))
             allt = sum(timings.values())
@@ -133,7 +146,7 @@ def cmd_run(a, rest):
         sys.exit("run: give instrument.py and its arguments after --")
     args = list(rest)
     if a.mode == "enforce" and plan["decision"] != "full":
-        args += ["--affected-by", a.deps, "--diff", a.diff] + [x for g in a.ignore for x in ("--ignore", g)]
+        args += ["--affected-by", a.deps, "--diff", plan["diff"]] + [x for g in a.ignore for x in ("--ignore", g)]
     start = time.time()
     status = subprocess.run(args).returncode
     timings = affected.read_timings([a.timings]) if a.timings and os.path.exists(a.timings) else None
@@ -148,13 +161,13 @@ def main():
     m.add_argument("deps"); m.add_argument("--sha", required=True); m.add_argument("--run-id", default="")
     m.add_argument("--run-url", default=""); m.add_argument("--apk", action="append"); m.add_argument("--out", required=True)
     pl = sub.add_parser("plan")
-    pl.add_argument("--deps", required=True); pl.add_argument("--meta", required=True); pl.add_argument("--diff", required=True)
+    pl.add_argument("--deps", required=True); pl.add_argument("--meta", required=True); pl.add_argument("--diff")
     pl.add_argument("--ignore", action="append", default=[]); pl.add_argument("--apk", action="append")
     pl.add_argument("--base"); pl.add_argument("--repo", default="."); pl.add_argument("--max-age-days", type=int, default=14)
     pl.add_argument("--out", required=True); pl.add_argument("--summary")
     r = sub.add_parser("run")
     r.add_argument("--plan", required=True); r.add_argument("--mode", choices=["report", "enforce"], default="report")
-    r.add_argument("--deps"); r.add_argument("--diff"); r.add_argument("--ignore", action="append", default=[])
+    r.add_argument("--deps"); r.add_argument("--ignore", action="append", default=[])
     r.add_argument("--timings"); r.add_argument("--summary")
     argv = sys.argv[1:]
     rest = []
@@ -167,8 +180,8 @@ def main():
     elif a.cmd == "plan":
         cmd_plan(a)
     else:
-        if a.mode == "enforce" and not (a.deps and a.diff):
-            p.error("--mode enforce needs --deps and --diff")
+        if a.mode == "enforce" and not a.deps:
+            p.error("--mode enforce needs --deps")
         cmd_run(a, rest)
 
 

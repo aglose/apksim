@@ -47,8 +47,8 @@ with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as art:
 
     def plan(diff="HEAD~1..HEAD", deps_path=deps, meta_path=meta, extra=()):
         out = os.path.join(art, "plan.json")
-        r = subprocess.run([sys.executable, TOOL, "plan", "--deps", deps_path, "--meta", meta_path, "--diff", diff,
-                            "--repo", d, "--base", "main", "--out", out, *extra], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, TOOL, "plan", "--deps", deps_path, "--meta", meta_path,
+                            *(["--diff", diff] if diff else []), "--repo", d, "--base", "main", "--out", out, *extra], capture_output=True, text=True)
         return r, (json.load(open(out)) if os.path.exists(out) else None)
 
     subprocess.run([sys.executable, TOOL, "meta", deps, "--sha", base, "--run-url", "https://example.invalid/run/1",
@@ -79,13 +79,33 @@ with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as art:
     check("map from other APKs falls back", p and p["decision"] == "full" and "recorded from" in p["reason"], r.stdout)
     r, p = plan(extra=["--max-age-days", "-1"])
     check("stale map falls back", p and p["decision"] == "full" and "days old" in p["reason"], r.stdout)
-    with open(deps, "ab") as f:
-        f.write(b"")
-    m = json.load(open(meta)); m["deps_sha256"] = "0" * 64
+    good = json.load(open(meta))
+    m = dict(good, deps_sha256="0" * 64)
     json.dump(m, open(meta, "w"))
     r, p = plan()
     check("checksum mismatch falls back", p and p["decision"] == "full" and "checksum" in p["reason"], r.stdout)
-    m["deps_sha256"] = ""; m["sha"] = "1" * 40
-    json.dump(m, open(meta, "w"))
+    json.dump(dict(good, sha="1" * 40), open(meta, "w"))
+    r, p = plan()
+    check("commit not in the checkout falls back", p and p["decision"] == "full" and "not in this checkout" in p["reason"], r.stdout)
+    json.dump(good, open(meta, "w"))
+    # A commit on a side branch: in the history, but not an ancestor of main.
+    sh(d, "git", "checkout", "-q", "-b", "side", base)
+    write(d, "side.txt", "x"); sh(d, "git", "add", "-A"); sh(d, "git", "commit", "-qm", "side")
+    side = sh(d, "git", "rev-parse", "HEAD")
+    sh(d, "git", "checkout", "-q", "main")
+    json.dump(dict(good, sha=side), open(meta, "w"))
+    r, p = plan()
+    check("commit not an ancestor of the base falls back", p and p["decision"] == "full" and "ancestor" in p["reason"], r.stdout)
+    json.dump(good, open(meta, "w"))
+    # Main moved on from the map's commit: a change there counts, whatever the branch's own diff holds.
+    r, p = plan(diff=None)
+    check("changes on main since the map count (manifest)", p and p["decision"] == "full" and "AndroidManifest.xml" in p["reason"], r.stdout)
+    # A map that cannot be read, with metadata that matches it.
+    bad = os.path.join(art, "bad.json.gz")
+    open(bad, "wb").write(b"not gzip")
+    import hashlib
+    json.dump(dict(good, deps_sha256=hashlib.sha256(b"not gzip").hexdigest()), open(os.path.join(art, "bad-meta.json"), "w"))
+    r, p = plan(deps_path=bad, meta_path=os.path.join(art, "bad-meta.json"))
+    check("unreadable map falls back", p and p["decision"] == "full" and "cannot be read" in p["reason"], r.stdout)
 
 sys.exit(1 if failures else 0)

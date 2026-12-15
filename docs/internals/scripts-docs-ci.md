@@ -17,7 +17,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
   `instrument-check.py` checks how it handles a process that dies or hangs,
   against a stand-in apksim), `affected.py` (instrument.py's test-impact recording and selection and its
-  time-balanced shards, see docs/affected-tests.md; `affected-ci.py` plans a pull request's selection with a full-suite fallback, and `affected-ci-check.py` checks it without a JVM, example workflow `docs/examples/affected-tests.yml`; `affected-check.py` checks them on the test app, breaking a file
+  time-balanced shards, see docs/affected-tests.md; `affected-check.py` checks them on the test app, breaking a file
   and rebuilding it),
   `subsystem-audit.py APK...` (which device subsystems an APK refers to, against a status table at the top of the script:
   simulated / partial / in progress / missing and the option that drives each; references come from decoding every

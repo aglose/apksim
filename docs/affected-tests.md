@@ -45,11 +45,12 @@ scripts/instrument.py app.apk app-androidTest.apk --affected-by deps.json.gz --d
    by `affected-ci.py meta`, which writes `meta.json`: the commit, the run that produced it, the map's checksum, the APK
    names and the time. The map, `meta.json` and `timings.xml` are uploaded together as one artifact, only when the run
    passed, so a failed run leaves the previous map in place.
-2. **Plan** (`pr` job). `affected-ci.py plan` reads the PR's diff against the map without running a test and writes
+2. **Plan** (`pr` job). `affected-ci.py plan` reads the diff from the map's own commit to the checkout (main's commits since
+   the recording count, not only the branch's) against the map without running a test and writes
    `plan.json` and a job summary: selected and total counts, why each changed file selects what it does, and the map's
    build. It decides `selected`, `none`, or `full` with the reason shown.
 3. **Run.** `affected-ci.py run --mode report` (the default) runs the whole suite and prints what selection would have
-   skipped, with the elapsed time, so a team can compare against the failures it sees before trusting it. `--mode enforce`
+   skipped (counts and estimated time; tests added since the recording run either way), with the elapsed time, so a team can compare against the failures it sees before trusting it. `--mode enforce`
    runs only the selection through `instrument.py --affected-by`.
 
 The whole suite runs, with the reason in the summary, when the metadata or map is missing or unreadable, the checksum
