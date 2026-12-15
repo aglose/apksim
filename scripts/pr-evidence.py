@@ -737,6 +737,24 @@ def comment_verify(v, images, md):
     md.append("")
 
 
+def repro_lines(path, limit=12):
+    """drive.py commands that reach a screen: restart (with its start URL), then the steps. Clipped."""
+    if not path:
+        return []
+    lines = ["restart" + (f" {path['start']}" if path.get("start") else "")] + list(path.get("steps") or [])
+    if len(lines) > limit:
+        lines = lines[:limit] + [f"... ({len(lines) - limit} more steps: see crawl.json)"]
+    return lines
+
+
+def repro_md(path, md, label="Reproduce"):
+    """One collapsed block of commands, with query strings cut off like all app text."""
+    lines = repro_lines(path)
+    if lines:
+        body = strip_queries("\n".join(l.replace("`", "'") for l in lines))
+        md.append(f"\n<details><summary>{label}</summary>\n\n```\n{body}\n```\n\n</details>")
+
+
 def comment_walk(walk_dir, images, md, max_screens):
     result = load(os.path.join(walk_dir, STATE_FILE), {})
     sel = load(os.path.join(walk_dir, "select.json"), {})
@@ -781,6 +799,16 @@ def comment_walk(walk_dir, images, md, max_screens):
     diffs = doc.get("diffs") or {}
     combos = doc.get("combos") or []
     changed = [p for p in pairs if p["status"] == "changed"]
+    cut_by = [c for c in sorted(doc.get("cut_by") or []) if c != "max-depth"]
+    unexplored, partly = list(doc.get("unexplored") or []), list(doc.get("partly_explored") or [])
+    cut_lines = [x for x in doc.get("incomplete", []) if not x.startswith("seed: ")]
+    incomplete = bool(cut_lines or doc.get("stopped") or cut_by or partly)
+    if incomplete:
+        md.append("> **This walk is incomplete.** " + (f"Ended by: {', '.join(code(c) for c in cut_by)}. " if cut_by else "")
+                  + (f"{plural(len(unexplored), 'screen')} found and not explored" + (f", {len(partly)} only partly" if partly else "") + ". " if unexplored or partly else "")
+                  + "A screen or transition missing below may be one the walk did not reach, not one the change removed, and a run "
+                  "with no findings is not a clean run. Raise the limits (`--max-seconds`, `--max-screens`) or go on with `--seed`.")
+        md.append("")
     shown = 0
     for p in changed:
         sid, bid = p["id"], p.get("base") or p["id"]
@@ -817,6 +845,7 @@ def comment_walk(walk_dir, images, md, max_screens):
             md += rows
         elif not (p.get("ui_diff") or p.get("unstable")):
             md.append(f"- {code(p.get('why') or 'changed')}")
+        repro_md(ns.get("path") or bs.get("path"), md)
         md.append("")
     for status, head in (("new", "New screens"), ("gone", "Screens no longer reached"), ("unknown", "Screens that could not be checked"),
                          ("unstable", "Left out as unstable (content that changed between two reads, or requests that "
@@ -824,6 +853,12 @@ def comment_walk(walk_dir, images, md, max_screens):
         some = [p for p in pairs if p["status"] == status]
         if some:
             md.append(f"**{head}:** " + "; ".join(f"`{p.get('id') or p.get('base')}`" + (f" ({code(p['why'])})" if p.get("why") else "") for p in some[:12]))
+            if incomplete and status == "gone":
+                md.append("")
+                md.append("_The walk was incomplete: a screen listed here may only be one it did not reach._")
+            for p_ in some[:3]:
+                src = (by_id.get(p_.get("id")) if p_.get("id") else base_by_id.get(p_.get("base"))) or {}
+                repro_md(src.get("path"), md, f"Reproduce {code(p_.get('id') or p_.get('base'))}" + (" (on the base build)" if status == "gone" else ""))
             md.append("")
     same = [p for p in pairs if p["status"] == "same"]
     walked_same = [p for p in same if by_id.get(p.get("id"), {}).get("origin") == "walked"]
@@ -845,6 +880,23 @@ def comment_walk(walk_dir, images, md, max_screens):
     if crashes:
         md.append("")
         md.append(f"**{plural(len(crashes), 'crash', 'crashes')} on the new build:** " + "; ".join(code(f.get("detail", ""), 160) for f in crashes[:5]))
+        for f in crashes[:3]:
+            repro_md(f.get("path"), md, "Reproduce a crash")
+    ec = doc.get("edge_changes") or {}
+    if any(ec.get(k) for k in ("added", "removed", "retargeted")):
+        md.append("")
+        md.append("**Transitions** (out of screens walked again):")
+        md.append("")
+        for key in ("removed", "retargeted", "added"):
+            for e in (ec.get(key) or [])[:10]:
+                dest = {"removed": f"was to `{e.get('base_to')}`", "retargeted": f"`{e.get('base_to')}` → `{e.get('to')}`", "added": f"to `{e.get('to')}`"}[key]
+                md.append(f"- {key}: `{e['from']}` {code(e['action'], 100)} {dest}")
+        if incomplete and ec.get("removed"):
+            md.append("")
+            md.append("_The walk was incomplete: a removed transition may only be one that was not tried._")
+    elif ec.get("note"):
+        md.append("")
+        md.append(f"Transitions not compared: {code(ec['note'])}")
     cut = [x for x in doc.get("incomplete", []) if not x.startswith("seed: ")]
     if cut:
         md.append("")

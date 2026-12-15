@@ -190,6 +190,67 @@ A coding agent can follow the same steps from the skill in
 [docs/skills/apksim-bug-to-pr/SKILL.md](skills/apksim-bug-to-pr/SKILL.md): copy that folder into your repository's
 `.claude/skills/`.
 
+## Walking every pull request, with no recording
+
+Reachability and crashes need no recorded bug. Run steps 1, 3 and 4 only: a map of the default branch, kept between
+runs, and on each pull request a walk of the screens the change can reach, written up as one comment. `comment` takes
+the walk alone (`--verify` is left out).
+
+```yaml
+# On every push to the default branch: refresh the baseline (the map of the base build).
+on: { push: { branches: [main] } }
+steps:
+  - uses: actions/checkout@v4
+  - run: ./gradlew :app:assembleDebug
+  - run: |
+      pr-evidence.py baseline app/build/outputs/apk/debug/app-debug.apk --out base-map \
+        --depth 3 --max-seconds 900 --max-screens 150 --rounds 2 -j 2 \
+        --skip-text 'delete|remove|erase|sign out|log out|purchase|pay' -- --no-network
+  - uses: actions/cache/save@v4
+    with: { path: base-map, key: "apksim-map-${{ github.sha }}" }
+```
+
+```yaml
+# On a pull request: restore the newest map, walk the selected screens, post the comment.
+on: { pull_request: {} }
+steps:
+  - uses: actions/checkout@v4
+    with: { fetch-depth: 0 }
+  - uses: actions/cache/restore@v4
+    with: { path: base-map, key: apksim-map-none, restore-keys: "apksim-map-" }
+  - run: ./gradlew :app:assembleDebug
+  - run: |
+      if [ ! -d base-map ]; then echo "no baseline yet: merge to the default branch first"; exit 0; fi
+      pr-evidence.py diff app/build/outputs/apk/debug/app-debug.apk --baseline base-map --out evidence/diff \
+        --repo . --diff "origin/${{ github.base_ref }}...HEAD" --max-seconds 600 --max-screens 60
+      pr-evidence.py comment --out evidence/comment.md --walk evidence/diff
+  - uses: actions/upload-artifact@v4
+    if: always()
+    with: { name: evidence, path: evidence }
+```
+
+(The workflows are a sketch for your repository: they were not run in CI here. Post `evidence/comment.md` the way
+[docs/pr-preview.md](pr-preview.md) posts its comment, and pass `--image-base` with where the artifact's pictures are
+hosted.)
+
+- **Which screens.** `diff` walks only the screens whose recorded files the change touches (step 3). A walk of every
+  screen is needed when the selection says "every screen is walked again" (app start code, a manifest, a build file),
+  when the baseline has no dependencies (it was made without `--record-deps`, or the map is for another build), and
+  once in a while on a schedule: run `pr-evidence.py baseline` with a larger `--depth` and no `--max-screens` nightly,
+  so a screen no file mapped to is still looked at. `--cautious` walks the screens the baseline never explored.
+- **Limits.** `--max-seconds`, `--max-screens`, `--max-depth` (`--depth` for the baseline) and `--max-actions` bound a
+  walk; the job's own `timeout-minutes` should sit above them. Give the app fixtures, not a live server:
+  `-- --no-network`, `--freeze-network` or a `--data-slots` slot made once. The crawler never taps a control whose
+  label matches its skip list (delete, remove, sign out, purchase...: docs/crawl.md "Safety"); add the app's own
+  words with `--skip-text`.
+- **The comment says** which screens are new, changed (texts, controls, pixels) or no longer reached, the transitions
+  added, removed or pointed elsewhere, and crashes on the new build, each with the `drive.py` commands that reach it.
+- **An incomplete walk says so.** When a budget, a signal or a partly explored screen cut the walk, the comment opens
+  with a warning, and a "no longer reached" screen or a "removed" transition carries a note that it may only be one
+  the walk did not reach. A walk that finds nothing and was cut short is not a clean run; one that found nothing and
+  was not cut short says "No walked screen changed". Screens the baseline never explored are counted as "not walked
+  and not counted as unchanged", never as unchanged.
+
 ## Check
 
 `scripts/pr-evidence-check.py APP.apk [OUT] [--image IMAGE]` runs all of it on the test app: a bug recorded against

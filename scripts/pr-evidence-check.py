@@ -219,7 +219,35 @@ def unit_checks(pe):
     got = pe.unanswered_of(log)
     want = ["GET https://a.test/v1/notes", "POST https://a.test/p", "GET https://a.test/big (too big to store)"]
     span = pe.code("crashed after open app://x/y?token=SECRET: java.lang.Error: @someone `x`")
-    return got == want and "SECRET" not in span and span.startswith("`") and span.endswith("`") and span.count("`") == 2
+    ok = got == want and "SECRET" not in span and span.startswith("`") and span.endswith("`") and span.count("`") == 2
+    return ok and walk_comment_ok(pe)
+
+
+def walk_comment_ok(pe):
+    """A cut walk's comment: the incomplete banner, a note on "no longer reached" and removed transitions, reproduction
+    paths without query strings, and a crash; a complete walk has no banner."""
+    import tempfile
+    doc = {"screens": [{"id": "n", "title": "N", "path": {"start": "app://x?token=SECRET", "steps": ["tap 3 4"]}}],
+           "base_screens": [{"id": "g", "title": "G", "path": {"start": None, "steps": ["tap 9 9"]}}],
+           "compare": [{"id": "n", "status": "new"}, {"id": None, "base": "g", "status": "gone"}],
+           "cut_by": ["max-seconds"], "unexplored": ["z"], "incomplete": ["time ran out"],
+           "findings": [{"kind": "crash", "detail": "boom", "path": {"start": None, "steps": ["tap 5 5"]}, "build": "new"}],
+           "edge_changes": {"added": [], "removed": [{"from": "n", "action": "tap Foo", "base_to": "g"}], "retargeted": []}}
+    texts = []
+    for cut in (True, False):
+        d = dict(doc)
+        if not cut:
+            d.update(cut_by=[], unexplored=[], incomplete=[])
+        with tempfile.TemporaryDirectory() as t:
+            with open(os.path.join(t, "crawl.json"), "w") as f:
+                json.dump(d, f)
+            md = []
+            pe.comment_walk(t, pe.Images(os.path.join(t, "i"), t, None), md, 5)
+            texts.append("\n".join(md))
+    cut, whole = texts
+    return ("This walk is incomplete" in cut and "may only be one it did not reach" in cut and "may only be one that was not tried" in cut
+            and "tap 9 9" in cut and "tap 3 4" in cut and "tap 5 5" in cut and "SECRET" not in cut and "removed: `n`" in cut
+            and "This walk is incomplete" not in whole and "did not reach" not in whole and "was not tried" not in whole)
 
 
 def inside(apk, out):

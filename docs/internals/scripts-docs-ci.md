@@ -99,7 +99,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `network replay:` lines, and app text in the Markdown goes in code spans without query strings; the walks' `--data-slots` and `--fresh` after `--` are not given to
   a replay, which has its own slot), `diff` (`crawl-select.py --explored-only`
   by default, `--cautious` for its own default, then the `--seed --only-file --diff-seed` walk with the baseline's saved
-  options), `comment` (Markdown, pictures copied under stable names, `--image-base URL`) and `run` for all four;
+  options), `comment` (Markdown, pictures copied under stable names, `--image-base URL`; a walk's section also names transitions added/removed/retargeted from `edge_changes`, drive.py commands that reach each new, gone or crashing screen, and an "incomplete" banner when a budget, signal or partly explored screen cut the walk, with a note on `gone` and `removed` that they may be unreached, issue 820; `unit_checks` in `pr-evidence-check.py` covers it; docs/bug-to-pr.md "Walking every pull request" has the two CI workflows) and `run` for all four;
   `--hermetic` (docs/ci-network-replay.md: unanswered requests or no network channel is INCONCLUSIVE, exit 2; a base that differs on a non-crash recording is labelled BASELINE NOT REPRODUCED; `redact` strips credentials and id-like path segments from what verify prints); `--base-option`/`--new-option` give one build its own launch options; `pr-evidence-check.py APP [OUT] [--image IMAGE]`
   checks it on the test app, the "fix" a `--feature android.hardware.bluetooth_le=false` launch whose line the Bluetooth
   screen shows, in `ci-smoke.sh`'s crawl part inside the image; a replay applies the flags a recording was made with
