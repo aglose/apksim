@@ -943,6 +943,32 @@ public final class TestActivities {
         if (!REGISTERED_BEFORE_RESET.remove(receiver)) throw e;
       }
     }
+
+    /**
+     * A device's Activity is a visual context: its base is an activity-type ContextImpl, whose getDisplay() answers the
+     * activity's display. Robolectric gives an activity the application's ContextImpl as its base, whose getDisplay()
+     * throws UnsupportedOperationException (issue 810). That shared base answers the default display, the one
+     * getDisplayNoVerify() and so WindowManager.getDefaultDisplay() give; every other non-visual ContextImpl (a
+     * package, configuration or attribution context made from it) keeps the real check. This shadow cannot see the
+     * wrapper that asked, so the Application's getDisplay() answers the display too, where a device throws.
+     */
+    @Implementation(minSdk = 30)  // R
+    protected android.view.Display getDisplay() {
+      android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+      if (app != null && self == app.getBaseContext()) {
+        return org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self).getDisplayNoVerify();
+      }
+      return org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self).getDisplay();
+    }
+
+    @org.robolectric.util.reflector.ForType(className = "android.app.ContextImpl")
+    interface ContextImplReflector {
+      @org.robolectric.util.reflector.Direct
+      android.view.Display getDisplay();
+
+      @org.robolectric.util.reflector.Direct
+      android.view.Display getDisplayNoVerify();
+    }
   }
 
   /**
