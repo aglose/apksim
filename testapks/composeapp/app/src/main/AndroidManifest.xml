@@ -366,7 +366,7 @@
                 <data android:scheme="apksim" android:host="exit" />
             </intent-filter>
         </activity>
-        <!-- apksim://settings-intent: startActivity(ACTION_WIFI_SETTINGS) and ACTION_SETTINGS; no Settings app, so ActivityNotFoundException (issue 504). -->
+        <!-- apksim://settings-intent: Wi-Fi settings throws, general Settings shows a notice (issue 504). -->
         <activity android:name=".SettingsIntentActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
