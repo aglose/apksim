@@ -76,6 +76,13 @@ apksim extracted/              # base.apk and split_*.apk
 
 Options are grouped by what they set. A long explanation sits under its table.
 
+**Saved options.** Options you give every launch can be kept in files instead of typed again:
+`apksim config set --window front --appearance dark` saves the defaults every launch starts from,
+`apksim config set tablet --device pixel-tablet` a named set that `apksim --config tablet app.apk` loads, and
+`--no-defaults` skips the defaults for one launch. Options typed on the command line win over saved ones. Serve, beam
+and the MCP server do not read these files. `apksim finder install` adds an "Open With" entry for `.apk` files in
+Finder (opt-in). Details: [saved options](https://github.com/aglose/apksim/blob/main/docs/saved-options.md).
+
 ### Start
 
 | Option | Effect |
