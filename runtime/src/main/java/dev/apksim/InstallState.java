@@ -27,7 +27,8 @@ final class InstallState {
     }
     grantInstallPermissions(app);
     launchPeers(app);
-    hostNetworks(app);
+    if (TestActivities.testRun() || dev.apksim.net.Net.offline() || Radios.custom()) hostNetworks(app);
+    else HostNetworks.arm(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
     installProviders(app);
   }
@@ -71,7 +72,6 @@ final class InstallState {
       eligible(pm, app.getPackageName(), p, false);
     }
     org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.INTERNET");
-    hostNetworks(app);
   }
 
   /** The stand-in browser's package: what resolves a web link, as a device with Chrome does. */

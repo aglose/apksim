@@ -40,13 +40,45 @@ import org.robolectric.util.reflector.Reflector;
 final class SystemBroadcasts {
   private SystemBroadcasts() {}
 
+  /** Constant copies so posting default startup stickies does not load WifiManager (~68 android.net.wifi classes) or ConnectivityManager. */
+  private static final int WIFI_STATE_UNKNOWN = 4;
+  private static final int WIFI_STATE_ENABLED = 3;
+  private static final int TYPE_WIFI = 1;
+  private static final String ACTION_WIFI_STATE_CHANGED = "android.net.wifi.WIFI_STATE_CHANGED";
+  private static final String ACTION_NETWORK_STATE_CHANGED = "android.net.wifi.STATE_CHANGE";
+  private static final String ACTION_CONNECTIVITY_CHANGE = "android.net.conn.CONNECTIVITY_CHANGE";
+  private static final String EXTRA_WIFI_STATE = "wifi_state";
+  private static final String EXTRA_PREVIOUS_WIFI_STATE = "previous_wifi_state";
+  private static final String EXTRA_NETWORK_INFO = "networkInfo";
+  private static final String EXTRA_NETWORK_TYPE = "networkType";
+
   /** The last Wi-Fi state broadcast, for the next one's EXTRA_PREVIOUS_WIFI_STATE. */
-  private static int lastWifiState = WifiManager.WIFI_STATE_UNKNOWN;
+  private static int lastWifiState = WIFI_STATE_UNKNOWN;
 
   static void beforeApplicationOnCreate(Context app) {
-    lastWifiState = WifiManager.WIFI_STATE_UNKNOWN;
+    lastWifiState = WIFI_STATE_UNKNOWN;
     battery(app);
-    network(app);
+    if (dev.apksim.net.Net.offline() || Radios.custom()) {
+      network(app);
+    } else {
+      networkOnlineDefault(app);
+    }
+  }
+
+  /** Posts the default online Wi-Fi sticky broadcasts without touching WifiManager or ConnectivityManager. */
+  @SuppressWarnings("deprecation")
+  private static void networkOnlineDefault(Context context) {
+    Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+    wifiState(app, WIFI_STATE_ENABLED);
+    NetworkInfo wifi = ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED, TYPE_WIFI, 0,
+        true, NetworkInfo.State.CONNECTED);
+    sticky(app, new Intent(ACTION_NETWORK_STATE_CHANGED)
+        .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_REPLACE_PENDING)
+        .putExtra(EXTRA_NETWORK_INFO, wifi));
+    sticky(app, new Intent(ACTION_CONNECTIVITY_CHANGE)
+        .addFlags(Intent.FLAG_RECEIVER_REPLACE_PENDING)
+        .putExtra(EXTRA_NETWORK_INFO, wifi)
+        .putExtra(EXTRA_NETWORK_TYPE, TYPE_WIFI));
   }
 
   /**
@@ -107,12 +139,12 @@ final class SystemBroadcasts {
    */
   static void wifiState(Context context, int state) {
     Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-    int previous = lastWifiState != state ? lastWifiState : WifiManager.WIFI_STATE_UNKNOWN;
+    int previous = lastWifiState != state ? lastWifiState : WIFI_STATE_UNKNOWN;
     lastWifiState = state;
-    sticky(app, new Intent(WifiManager.WIFI_STATE_CHANGED_ACTION)
+    sticky(app, new Intent(ACTION_WIFI_STATE_CHANGED)
         .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
-        .putExtra(WifiManager.EXTRA_WIFI_STATE, state)
-        .putExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, previous));
+        .putExtra(EXTRA_WIFI_STATE, state)
+        .putExtra(EXTRA_PREVIOUS_WIFI_STATE, previous));
   }
 
   /**

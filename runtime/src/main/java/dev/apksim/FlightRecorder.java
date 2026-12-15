@@ -23,12 +23,6 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandle;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -1162,40 +1156,15 @@ final class FlightRecorder {
     if (b != null) out.write(b);
   }
 
-  // A folder cloned (APFS: copy-on-write, no bytes copied), or copied where that is not possible (Linux, other volumes).
-  private static final MethodHandle COPYFILE = copyfile();
-
-  private static MethodHandle copyfile() {
-    if (!HostOs.MAC) return null;
-    try {
-      Linker l = Linker.nativeLinker();
-      return l.defaultLookup().find("copyfile").map(s -> l.downcallHandle(s, FunctionDescriptor.of(ValueLayout.JAVA_INT,
-          ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT))).orElse(null);
-    } catch (RuntimeException e) {
-      return null;
-    }
-  }
-
-  private static final int COPYFILE_ALL = 15;
-  private static final int COPYFILE_RECURSIVE = 1 << 15;
-  private static final int COPYFILE_NOFOLLOW_SRC = 1 << 18;
-  private static final int COPYFILE_CLONE = 1 << 24;
-
   /**
-   * Clones `from` to `to`. APFS: copy-on-write (clonefile, which opens no descriptor, so the app's locks stay; checked
-   * against a held fcntl lock). Elsewhere (Linux, other volumes) a `cp` process copies it: copying here would open and
-   * close the app's open databases' files and drop its POSIX locks on them. Without cp, a copy here that leaves out
-   * the files of the open databases in `live`, noted.
+   * Clones `from` to `to`. APFS: copy-on-write (clonefile via JNI {@code copyfile}, which opens no descriptor, so the
+   * app's locks stay; checked against a held fcntl lock). Elsewhere (Linux, other volumes) a `cp` process copies it:
+   * copying here would open and close the app's open databases' files and drop its POSIX locks on them. Without cp, a
+   * copy here that leaves out the files of the open databases in `live`, noted.
    */
   static void cloneTree(Path from, Path to, List<Path> live, List<String> notes) throws IOException {
-    if (COPYFILE != null) {
-      try (Arena a = Arena.ofConfined()) {
-        int r = (int) COPYFILE.invokeExact(a.allocateFrom(from.toString()), a.allocateFrom(to.toString()), MemorySegment.NULL,
-            COPYFILE_CLONE | COPYFILE_RECURSIVE | COPYFILE_ALL | COPYFILE_NOFOLLOW_SRC);
-        if (r == 0) return;
-      } catch (Throwable t) {
-        // copied below
-      }
+    if (HostOs.MAC) {
+      if (HeapTrim.copyfileClone(from.toString(), to.toString()) == 0) return;
       Storage.deleteTree(to);
     }
     try {

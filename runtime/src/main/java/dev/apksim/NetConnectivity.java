@@ -85,6 +85,7 @@ final class NetConnectivity {
    */
   @SuppressWarnings("deprecation")
   static void publish(boolean announce) {
+    HostNetworks.ensureInstalled();
     ShadowConnectivityManager shadow = new ShadowConnectivityManager();  // its state is static: any instance has it
     if (host == null) host = snapshot();
     shadow.clearAllNetworks();

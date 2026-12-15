@@ -47,10 +47,10 @@ final class Cameras {
 
   /** Lists the fake camera in CameraManager (or no camera at all when off), as a reset leaves it, and sets its source. */
   static void install(Context context) {
+    if (!fake()) return;
     CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
     if (cm == null) return;
     ShadowCameraManager shadow = Shadows.shadowOf(cm);
-    if (!fake()) return;
     shadow.addCamera("0", characteristics(CameraMetadata.LENS_FACING_BACK, 90));
     shadow.addCamera("1", characteristics(CameraMetadata.LENS_FACING_FRONT, 270));
     String v = System.getProperty("apksim.camera");

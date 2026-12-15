@@ -56,6 +56,7 @@ final class HwRenderer {
   private Image current;
   private boolean renderThreadBoosted;
   private volatile boolean closed;
+  private volatile boolean surfaceTrimmed;
   private final Thread worker;
   private final long[] intervals = new long[8192];
   private long intervalCount;
@@ -199,6 +200,12 @@ final class HwRenderer {
     long t1 = System.nanoTime();
     // Recording may overlap the previous frame's raster, but HWUI takes one frame at a time.
     idle.acquireUninterruptibly();
+    if (reader == null) {
+      reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
+      surface = reader.getSurface();
+      renderer.setSurface(surface);
+      surfaceTrimmed = false;
+    }
     syncSignalled.set(false);
     renderer.setFrameCallback(frame -> {
       // Runs on HWUI's render thread, the only way to reach that native thread from here.
@@ -269,17 +276,52 @@ final class HwRenderer {
       reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
       surface = reader.getSurface();
       renderer.setSurface(surface);
+      surfaceTrimmed = false;
       rootNode.setPosition(0, 0, w, h);
       width = w;
       height = h;
       setLight();
-      old.discardFreeBuffers();
-      old.close();
+      if (old != null) {
+        old.discardFreeBuffers();
+        old.close();
+      }
       if (oldSurface != null) oldSurface.release();
       SimWindow.resize(w, h, actualSize);
     } finally {
       idle.release();
     }
+  }
+
+  /**
+   * Releases the idle {@link ImageReader} and its native {@code HostBufferQueue} pixel buffer (~5.6 MB on a phone,
+   * ~16 MB on a tablet) while the instance is quiet. The next {@link #draw} (or screenshot via {@code flushRaster})
+   * recreates it on demand. Off with {@code -Dapksim.idleSurfaceTrim=false}.
+   */
+  void trimIdleSurface() {
+    if ("false".equals(System.getProperty("apksim.idleSurfaceTrim"))) return;
+    idle.acquireUninterruptibly();
+    try {
+      if (reader == null) return;
+      renderer.setSurface(null);
+      synchronized (frameLock) {
+        if (current != null) current.close();
+        current = null;
+      }
+      reader.discardFreeBuffers();
+      reader.close();
+      reader = null;
+      if (surface != null) {
+        surface.release();
+        surface = null;
+      }
+      surfaceTrimmed = true;
+    } finally {
+      idle.release();
+    }
+  }
+
+  boolean isSurfaceTrimmed() {
+    return surfaceTrimmed;
   }
 
   /** Frees the renderer, its surface, and stops its raster thread so the native proxy Cleaner can run. */
@@ -299,8 +341,11 @@ final class HwRenderer {
       if (current != null) current.close();
       current = null;
     }
-    reader.discardFreeBuffers();
-    reader.close();
+    if (reader != null) {
+      reader.discardFreeBuffers();
+      reader.close();
+      reader = null;
+    }
     if (surface != null) {
       surface.release();
       surface = null;

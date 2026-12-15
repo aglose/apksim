@@ -169,9 +169,7 @@ public class Host {
     app = RuntimeEnvironment.getApplication();
     Timing.detail("got-application");
     useDeviceGestureThresholds(app);
-    // The host's networks (HostNetworks, kept away by --network-profile offline until online), the permissions
-    // installing grants, ANDROID_ID and the app's providers are set up before Application.onCreate (InstallState).
-    dev.apksim.video.ShadowSimMediaCodec.install();
+    // MediaCodec decoders (VideoToolbox / AudioToolbox) install lazily on first MediaCodec / MediaCodecList use.
     w = app.getResources().getDisplayMetrics().widthPixels;
     h = app.getResources().getDisplayMetrics().heightPixels;
     hw = new HwRenderer(app, w, h);
@@ -427,7 +425,7 @@ public class Host {
           }
           boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
               && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
-          memory.tick(nothing, false);
+          memory.tick(nothing, false, hw);
           pace(last, idleSleep && nothing);
           continue;
         }
@@ -487,7 +485,7 @@ public class Host {
         boolean quiet = idleSleep && still && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
         // Not a turn that drew or has a frame coming: render() has cleared the dirty flags quiet reads, so a screen that
         // animates without input would otherwise count as still.
-        memory.tick(still && frames == framesAtTurnStart && ShadowChoreographer.getNextVsyncTimeNanos() == 0, firstFrame);
+        memory.tick(still && frames == framesAtTurnStart && ShadowChoreographer.getNextVsyncTimeNanos() == 0, firstFrame, hw);
         if (!firstFrame || ShadowChoreographer.getNextVsyncTimeNanos() == 0) pace(last, quiet);
       } catch (Throwable crash) {
         // App code (a posted Runnable, input, a lifecycle callback, a draw) threw out of the main looper: on a
@@ -1015,7 +1013,7 @@ public class Host {
      *     to the first frame, and ran in nearly every launch on a Mac already at the warning level, which the first
      *     reading took for a rise). The level is read once, so a rise during the launch is answered after it.
      */
-    void tick(boolean quiet, boolean launching) {
+    void tick(boolean quiet, boolean launching, HwRenderer hw) {
       long now = System.nanoTime();
       if (!quiet) {
         busySince = now;
@@ -1027,10 +1025,13 @@ public class Host {
         trimmed = true;
         trimAt = now;
         trimFloor = -1;
-        if (IDLE_GPU_TRIM) trimGpuAndHwui(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+        if (IDLE_GPU_TRIM) trimGpuAndHwui(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, hw);
         boolean full = !firstIdleDone && !"false".equals(System.getProperty("apksim.idleFullTrim"));
         firstIdleDone = true;
         HeapTrim.idle(full);
+      } else if (trimmed && IDLE_GPU_TRIM && hw != null && !hw.isSurfaceTrimmed()
+          && TRIM_AFTER_NANOS > 0 && now - busySince > TRIM_AFTER_NANOS) {
+        hw.trimIdleSurface();
       }
       if (now - nextCheck < 0) return;
       nextCheck = now + 1_000_000_000L;
@@ -1063,7 +1064,7 @@ public class Host {
       if (pressed || IDLE_GPU_TRIM) {
         trimGpuAndHwui(pressed
             ? android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
-            : android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
+            : android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, hw);
       }
       long t0 = System.nanoTime();
       // A full collection whose end gives the heap's unused pages back to the system.
@@ -1083,8 +1084,9 @@ public class Host {
      * {@code TRIM_MEMORY_UI_HIDDEN} (resources only, keeping the rendering context alive); memory pressure uses
      * {@code TRIM_MEMORY_COMPLETE}. Main thread only.
      */
-    private static void trimGpuAndHwui(int hwuiLevel) {
+    private static void trimGpuAndHwui(int hwuiLevel, HwRenderer hw) {
       dev.apksim.gpu.GpuBitmaps.trim();
+      if (hw != null) hw.trimIdleSurface();
       android.graphics.HardwareRenderer.trimMemory(hwuiLevel);
     }
   }
@@ -2447,7 +2449,7 @@ public class Host {
   }
 
   private void flushRaster() {
-    if (!rasterDirty) return;
+    if (!rasterDirty && !hw.isSurfaceTrimmed()) return;
     hw.draw(rootViews(), this::position);
     rasterDirty = false;
   }

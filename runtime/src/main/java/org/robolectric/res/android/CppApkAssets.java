@@ -124,7 +124,52 @@ public class CppApkAssets {
   private String path_;
   Asset resources_asset_;
   Asset idmap_asset_;
-  private LoadedArsc loaded_arsc_;
+  private volatile LoadedArsc loaded_arsc_;
+  private ByteBuffer mappedArsc_;
+  private LoadedIdmap loadedIdmap_;
+  private boolean loadAsSharedLib_;
+
+  /**
+   * System resources.arsc locale filtering (apksim): the framework table has 4,251 ResTable_type chunks (~2.3 MB in
+   * Tenured), 86% of which are non-English languages. Keep default + active language on initial parse; if any
+   * AssetManager later configures another language, re-parse all locales lazily from the mmapped buffer.
+   */
+  private static volatile CppApkAssets systemApkAssets_;
+  private static volatile boolean allSystemLocalesLoaded_ =
+      "false".equals(System.getProperty("apksim.filterSystemArsc"));
+  private static volatile byte sysLang0_ = 'e';
+  private static volatile byte sysLang1_ = 'n';
+
+  static void addResType(LoadedArsc.TypeSpecPtrBuilder builder, ResourceTypes.ResTable_type type, boolean system) {
+    if (system && !allSystemLocalesLoaded_ && type != null && type.config != null && type.config.language != null
+        && type.config.language.length >= 2) {
+      byte l0 = type.config.language[0];
+      byte l1 = type.config.language[1];
+      if ((l0 != 0 || l1 != 0) && (l0 != sysLang0_ || l1 != sysLang1_)) {
+        return;
+      }
+    }
+    builder.AddType(type);
+  }
+
+  static boolean ensureSystemLocale(ResTable_config config) {
+    if (allSystemLocalesLoaded_ || config == null || config.language == null || config.language.length < 2) {
+      return false;
+    }
+    byte l0 = config.language[0];
+    byte l1 = config.language[1];
+    if ((l0 == 0 && l1 == 0) || (l0 == sysLang0_ && l1 == sysLang1_)) return false;
+    synchronized (CppApkAssets.class) {
+      if (allSystemLocalesLoaded_) return false;
+      allSystemLocalesLoaded_ = true;
+      CppApkAssets sys = systemApkAssets_;
+      if (sys != null && sys.mappedArsc_ != null) {
+        sys.loaded_arsc_ = LoadedArsc.Load(new StringPiece(sys.mappedArsc_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
+        return true;
+      }
+    }
+    return false;
+  }
 
   // };
   //
@@ -323,6 +368,18 @@ public class CppApkAssets {
     }
     if (mapped != null) {
       loaded_apk.idmap_asset_ = idmap_asset;
+      loaded_apk.mappedArsc_ = mapped;
+      loaded_apk.loadedIdmap_ = loaded_idmap;
+      loaded_apk.loadAsSharedLib_ = load_as_shared_library;
+      if (system) {
+        String loc = System.getProperty("apksim.locale");
+        if (loc == null || loc.isEmpty()) loc = java.util.Locale.getDefault().getLanguage();
+        if (loc != null && loc.length() >= 2) {
+          sysLang0_ = (byte) loc.charAt(0);
+          sysLang1_ = (byte) loc.charAt(1);
+        }
+        systemApkAssets_ = loaded_apk;
+      }
       loaded_apk.loaded_arsc_ =
           LoadedArsc.Load(new StringPiece(mapped, 0), loaded_idmap, system, load_as_shared_library);
       return loaded_apk;

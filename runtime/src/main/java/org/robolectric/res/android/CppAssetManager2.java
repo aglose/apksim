@@ -436,6 +436,9 @@ public class CppAssetManager2 {
   // caches that are related to the configuration change to be invalidated.
   //  void SetConfiguration(final ResTable_config& configuration);
   public void SetConfiguration(final ResTable_config configuration) {
+    if (CppApkAssets.ensureSystemLocale(configuration) && apk_assets_ != null && !apk_assets_.isEmpty()) {
+      SetApkAssets(apk_assets_, false);
+    }
     final int diff = configuration_.diff(configuration);
     configuration_ = configuration;
 

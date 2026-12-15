@@ -61,6 +61,11 @@ public class SimRunner extends RobolectricTestRunner {
    * the runner's children, so Main builds the runner again once the APK is known (see Main's prebuilt runner).
    */
   static volatile boolean manifestWithoutApk;
+  private static volatile boolean mediaCodecInstalled;
+
+  public static void noteMediaCodecInstalled() {
+    mediaCodecInstalled = true;
+  }
 
   static {
     // A window gets the size its view hierarchy measured (WRAP_CONTENT), placed by its gravity, as from a device's
@@ -236,6 +241,14 @@ public class SimRunner extends RobolectricTestRunner {
         FIND_LOADED.setAccessible(true);
       } catch (ReflectiveOperationException e) {
         throw new ExceptionInInitializerError(e);
+      }
+    }
+
+    private static boolean isLoaded(ClassLoader loader, String name) {
+      try {
+        return FIND_LOADED.invoke(loader, name) != null;
+      } catch (ReflectiveOperationException e) {
+        return true;
       }
     }
 
@@ -453,16 +466,23 @@ public class SimRunner extends RobolectricTestRunner {
     /** As AndroidTestEnvironment.resetState, but with a tracker this process can answer. */
     @Override
     public void resetState() {
-      SlotDevice.close();  // a running instance's settings are written, and no longer, before the reset empties them
-      RealTimeClock.endTest();
-      Thermal.reset();
-      Sensors.reset();
-      Fold.set(null);  // the launch's --fold again
-      FoldExtensions.reset();
-      CompatTable.resetCounts();
-      Gaps.reset();
-      dev.apksim.net.NetFailures.reset();
-      dev.apksim.camera.FakeCamera.reset();  // a camera a test left streaming stops before the next test
+      ClassLoader loader = ClassLoader.getSystemClassLoader();
+      // Only reset apksim subsystems whose classes were actually loaded (avoids pulling Thermal, Sensors,
+      // FoldExtensions, FakeCamera, Health, etc. into a waiting standby during StandbyWarmup teardown).
+      if (isLoaded(loader, "dev.apksim.SlotDevice")) SlotDevice.close();
+      if (isLoaded(loader, "dev.apksim.RealTimeClock")) RealTimeClock.endTest();
+      if (isLoaded(loader, "dev.apksim.Thermal")) Thermal.reset();
+      if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
+      if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
+      if (isLoaded(loader, "dev.apksim.FoldExtensions")) FoldExtensions.reset();
+      if (isLoaded(loader, "dev.apksim.CompatTable")) CompatTable.resetCounts();
+      if (isLoaded(loader, "dev.apksim.Gaps")) Gaps.reset();
+      if (isLoaded(loader, "dev.apksim.net.NetFailures")) dev.apksim.net.NetFailures.reset();
+      if (isLoaded(loader, "dev.apksim.camera.FakeCamera")) dev.apksim.camera.FakeCamera.reset();
+      if (mediaCodecInstalled) {
+        mediaCodecInstalled = false;
+        dev.apksim.video.ShadowSimMediaCodec.resetInstalled();
+      }
       if (System.getProperty("apksim.instrument") != null) TestActivities.beforeReset();
       Locale.setDefault(ReflectionHelpers.getField(this, "initialLocale"));
       FakeMediaProvider media = ReflectionHelpers.getField(this, "fakeMediaProvider");
@@ -470,14 +490,9 @@ public class SimRunner extends RobolectricTestRunner {
         media.shutdown();
         ReflectionHelpers.setField(AndroidTestEnvironment.class, this, "fakeMediaProvider", null);
       }
-      ClassLoader loader = ClassLoader.getSystemClassLoader();
-      ClassTracker loaded = name -> {
-        try {
-          return FIND_LOADED.invoke(loader, name) != null;
-        } catch (ReflectiveOperationException e) {
-          return true;
-        }
-      };
+      // Only check whether the shadow class itself was actually loaded: checking target classes (e.g. Canvas)
+      // causes Robolectric's Shadows.reset() to load unused shadows that have zero static state to reset.
+      ClassTracker loaded = name -> name.contains("Shadow") && isLoaded(loader, name);
       RuntimeException failed = null;
       for (ShadowProvider p : providers) {
         try {
@@ -504,28 +519,131 @@ public class SimRunner extends RobolectricTestRunner {
   }
 
   @Override
-  protected Class<?>[] getExtraShadows(FrameworkMethod method) {
-    List<Class<?>> shadows = new ArrayList<>(java.util.Arrays.asList(baseShadows()));
-    if (RealTimeClock.requested()) {  // --realtime-clock
-      shadows.add(RealTimeClock.ShadowRealTimeSystemClock.class);
-      shadows.add(RealTimeClock.ShadowRealTimeDisplayEventReceiver.class);
-      if (REPEAT_FOREVER) shadows.add(ShadowRepeatingAnimator.class);  // frames at vsyncs: INFINITE can mean it
-    } else if (!TestActivities.testRun()) {
-      shadows.add(ShadowRealSleep.class);  // running instances: SystemClock.sleep takes real time, not simulated
-      shadows.add(dev.apksim.video.ShadowSimMediaPlayer.class);  // running instances: unknown MediaPlayer sources play silently
-      shadows.add(Exits.ShadowKillableProcess.class);  // running instances: killing the app's own process ends it
-      shadows.add(RemoteFds.ShadowSharedParcelFileDescriptor.class);  // running instances: ParcelFileDescriptors can go to another app
-      if (NativeMemory.on()) shadows.add(NativeMemory.ShadowNativeCountingVMRuntime.class);  // running instances: native bytes towards collection
-      if (REPEAT_FOREVER) shadows.add(ShadowRepeatingAnimator.class);  // Host's paused Choreographer: INFINITE repeats
-      if (ShadowUiThreadVectorAnimations.ON) shadows.add(ShadowUiThreadVectorAnimations.class);  // AVDs (spinners) animate on the UI thread
-    }
-    if (Snapshot.ON || !TestActivities.testRun()) shadows.add(Snapshot.ShadowSteadyCaret.class);  // steady when headless
-    return shadows.toArray(new Class<?>[0]);
+  protected void configureSandbox(org.robolectric.internal.bytecode.Sandbox sandbox, FrameworkMethod method) {
+    org.robolectric.internal.bytecode.ShadowMap.Builder builder =
+        INJECTOR.getInstance(ShadowProviders.class).getBaseShadowMap().newBuilder();
+    addLazyShadows(builder);
+    Class<?>[] extra = super.getExtraShadows(method);
+    if (extra.length > 0) builder.addShadowClasses(extra);
+    org.robolectric.internal.bytecode.ShadowMap shadowMap = builder.build();
+    sandbox.replaceShadowMap(shadowMap);
+    sandbox.configure(createClassHandler(shadowMap, sandbox, decorators), getInterceptors());
   }
 
-  private static Class<?>[] baseShadows() {
-    return new Class<?>[] {ShadowFastRipple.class, ShadowDeviceKeyCharacterMap.class, ShadowNoBiometrics.class, ShadowSimBiometricPrompt.class, ShadowSimUiAutomation.class, TestActivities.ShadowSimActivityClient.class, TestActivities.ShadowSimActivity.class, TestActivities.ShadowSimContextImpl.class, TestActivities.ShadowSimStrictMode.class, dev.apksim.gl.ShadowSimGLES20.class, dev.apksim.gl.ShadowSimGLES30.class, dev.apksim.gl.ShadowSimEGL14.class, TestActivities.ShadowSimDecorView.class, TestActivities.ShadowSimInstrumentation.class, AppCallbacks.ShadowSimApplication.class, dev.apksim.video.ShadowSimTextureView.class, dev.apksim.video.ShadowSimSurfaceView.class, dev.apksim.video.ShadowSimMediaCodec.class, dev.apksim.video.ShadowSimAudioTrack.class, LocalSockets.ShadowSimLocalServerSocket.class, LocalSockets.ShadowSimLocalSocket.class, LocalSockets.ShadowSimLinux.class, ShadowSimSSLSockets.class, Bluetooth.ShadowSimBluetoothAdapter.class, dev.apksim.ble.Devices.ShadowSimBluetoothLeScanner.class, dev.apksim.ble.Devices.ShadowSimBluetoothGatt.class, dev.apksim.ble.Devices.ShadowSimBluetoothDevice.class, ShadowSimViewRootImpl.class, ShadowSimWindowManagerImpl.class, dev.apksim.gpu.ShadowGpuRecordingCanvas.class, dev.apksim.gpu.ShadowGpuRecordingCanvas.Recording.class, ShadowSimUiAutomation.ShadowSimAccessibilityManager.class, ShadowSimConnectivityManager.class, ShadowSimBroadcastReceiver.class, SystemBroadcasts.ShadowSimAudioManager.class, VolumeKeys.ShadowSimMediaSessionManager.class, SimWifi.ShadowSimWifiManager.class, TimeZones.ShadowSimAlarmManager.class, Thermal.ShadowSimPowerManager.class, CompatShadows.ShadowSimCompatibility.class, LogTags.ShadowSimLog.class, CompatShadows.ShadowSimCompatChanges.class, Sensors.ShadowSimSensorManager.class, AudioFx.class, dev.apksim.camera.ShadowSimCameraCaptureSession.class, dev.apksim.camera.ShadowSimImageReader.class, dev.apksim.camera.ShadowSimCameraManager.class, dev.apksim.camera.ShadowSimCameraDevice.class, dev.apksim.video.ShadowSimSurface.class, dev.apksim.video.ShadowSimSurfaceTexture.class, SkinShape.ShadowSimDisplay.class, SkinShape.ShadowSimInsetsController.class, dev.apksim.health.ShadowSimPackageManager.class, ShadowSimPackageParser.class};
+  /**
+   * Registers apksim's override shadows by class name so unused framework subsystems (Bluetooth, Camera, GLES,
+   * MediaCodec, Wi-Fi, Biometrics, etc.) and their shadow classes stay unloaded until an app actually uses them.
+   * Each entry is {@code {realClassName, shadowClassName, callNativeMethodsByDefault ("1"/"0")}}.
+   */
+  private static void addLazyShadows(org.robolectric.internal.bytecode.ShadowMap.Builder builder) {
+    for (String[] s : BASE_SHADOWS) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, s[0], s[1], "1".equals(s[2]));
+    }
+    boolean testRun = System.getProperty("apksim.instrument") != null;
+    boolean realTimeClock = Boolean.getBoolean("apksim.realtimeClock");
+    if (realTimeClock) {  // --realtime-clock
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.SystemClock",
+          "dev.apksim.RealTimeClock$ShadowRealTimeSystemClock", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.view.DisplayEventReceiver",
+          "dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver", false);
+      if (REPEAT_FOREVER) {  // frames at vsyncs: INFINITE can mean it
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.animation.ValueAnimator",
+            "dev.apksim.ShadowRepeatingAnimator", false);
+      }
+    } else if (!testRun) {
+      // running instances: SystemClock.sleep takes real time, not simulated
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.SystemClock",
+          "dev.apksim.ShadowRealSleep", false);
+      // running instances: unknown MediaPlayer sources play silently
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.media.MediaPlayer",
+          "dev.apksim.video.ShadowSimMediaPlayer", false);
+      // running instances: killing the app's own process ends it
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.Process",
+          "dev.apksim.Exits$ShadowKillableProcess", false);
+      // running instances: ParcelFileDescriptors can go to another app
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.ParcelFileDescriptor",
+          "dev.apksim.RemoteFds$ShadowSharedParcelFileDescriptor", false);
+      // running instances: native bytes towards collection
+      if (!"false".equals(System.getProperty("apksim.nativeMemory"))) {
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "dalvik.system.VMRuntime",
+            "dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime", false);
+      }
+      // Host's paused Choreographer: INFINITE repeats
+      if (REPEAT_FOREVER) {
+        org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.animation.ValueAnimator",
+            "dev.apksim.ShadowRepeatingAnimator", false);
+      }
+      // AVDs (spinners) animate on the UI thread
+      if (!"false".equals(System.getProperty("apksim.uiVectorAnimations"))) {
+        org.robolectric.internal.bytecode.LazyShadows.add(builder,
+            "android.graphics.drawable.AnimatedVectorDrawable$VectorDrawableAnimatorRT",
+            "dev.apksim.ShadowUiThreadVectorAnimations", false);
+      }
+    }
+    // steady when headless
+    if (System.getProperty("apksim.snapshot") != null || !testRun) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.widget.Editor",
+          "dev.apksim.Snapshot$ShadowSteadyCaret", false);
+    }
   }
+
+  private static final String[][] BASE_SHADOWS = {
+      {"android.graphics.drawable.RippleDrawable", "dev.apksim.ShadowFastRipple", "0"},
+      {"android.view.KeyCharacterMap", "dev.apksim.ShadowDeviceKeyCharacterMap", "0"},
+      {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
+      {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},
+      {"android.app.UiAutomation", "dev.apksim.ShadowSimUiAutomation", "0"},
+      {"android.app.ActivityClient", "dev.apksim.TestActivities$ShadowSimActivityClient", "0"},
+      {"android.app.Activity", "dev.apksim.TestActivities$ShadowSimActivity", "0"},
+      {"android.app.ContextImpl", "dev.apksim.TestActivities$ShadowSimContextImpl", "0"},
+      {"android.os.StrictMode", "dev.apksim.TestActivities$ShadowSimStrictMode", "0"},
+      {"android.opengl.GLES20", "dev.apksim.gl.ShadowSimGLES20", "0"},
+      {"android.opengl.GLES30", "dev.apksim.gl.ShadowSimGLES30", "0"},
+      {"android.opengl.EGL14", "dev.apksim.gl.ShadowSimEGL14", "0"},
+      {"com.android.internal.policy.DecorView", "dev.apksim.TestActivities$ShadowSimDecorView", "0"},
+      {"android.app.Instrumentation", "dev.apksim.TestActivities$ShadowSimInstrumentation", "0"},
+      {"android.app.Application", "dev.apksim.AppCallbacks$ShadowSimApplication", "0"},
+      {"android.view.TextureView", "dev.apksim.video.ShadowSimTextureView", "0"},
+      {"android.view.SurfaceView", "dev.apksim.video.ShadowSimSurfaceView", "0"},
+      {"android.media.MediaCodec", "dev.apksim.video.ShadowSimMediaCodec", "0"},
+      {"android.media.MediaCodecList", "dev.apksim.video.ShadowSimMediaCodec$CodecList", "0"},
+      {"android.media.AudioTrack", "dev.apksim.video.ShadowSimAudioTrack", "0"},
+      {"android.net.LocalServerSocket", "dev.apksim.LocalSockets$ShadowSimLocalServerSocket", "0"},
+      {"android.net.LocalSocket", "dev.apksim.LocalSockets$ShadowSimLocalSocket", "0"},
+      {"libcore.io.Linux", "dev.apksim.LocalSockets$ShadowSimLinux", "0"},
+      {"android.net.ssl.SSLSockets", "dev.apksim.ShadowSimSSLSockets", "0"},
+      {"android.bluetooth.BluetoothAdapter", "dev.apksim.Bluetooth$ShadowSimBluetoothAdapter", "0"},
+      {"android.bluetooth.le.BluetoothLeScanner", "dev.apksim.ble.Devices$ShadowSimBluetoothLeScanner", "0"},
+      {"android.bluetooth.BluetoothGatt", "dev.apksim.ble.Devices$ShadowSimBluetoothGatt", "0"},
+      {"android.bluetooth.BluetoothDevice", "dev.apksim.ble.Devices$ShadowSimBluetoothDevice", "0"},
+      {"android.view.ViewRootImpl", "dev.apksim.ShadowSimViewRootImpl", "0"},
+      {"android.view.WindowManagerImpl", "dev.apksim.ShadowSimWindowManagerImpl", "0"},
+      {"android.graphics.BaseRecordingCanvas", "dev.apksim.gpu.ShadowGpuRecordingCanvas", "1"},
+      {"android.graphics.RecordingCanvas", "dev.apksim.gpu.ShadowGpuRecordingCanvas$Recording", "1"},
+      {"android.view.accessibility.AccessibilityManager", "dev.apksim.ShadowSimUiAutomation$ShadowSimAccessibilityManager", "0"},
+      {"android.net.ConnectivityManager", "dev.apksim.ShadowSimConnectivityManager", "0"},
+      {"android.content.BroadcastReceiver", "dev.apksim.ShadowSimBroadcastReceiver", "0"},
+      {"android.media.AudioManager", "dev.apksim.SystemBroadcasts$ShadowSimAudioManager", "0"},
+      {"android.media.session.MediaSessionManager", "dev.apksim.VolumeKeys$ShadowSimMediaSessionManager", "0"},
+      {"android.net.wifi.WifiManager", "dev.apksim.SimWifi$ShadowSimWifiManager", "0"},
+      {"android.app.AlarmManager", "dev.apksim.TimeZones$ShadowSimAlarmManager", "0"},
+      {"android.os.PowerManager", "dev.apksim.Thermal$ShadowSimPowerManager", "0"},
+      {"android.compat.Compatibility", "dev.apksim.CompatShadows$ShadowSimCompatibility", "0"},
+      {"android.util.Log", "dev.apksim.LogTags$ShadowSimLog", "0"},
+      {"android.app.compat.CompatChanges", "dev.apksim.CompatShadows$ShadowSimCompatChanges", "0"},
+      {"android.hardware.SensorManager", "dev.apksim.Sensors$ShadowSimSensorManager", "0"},
+      {"android.media.audiofx.Visualizer", "dev.apksim.AudioFx", "0"},
+      {"android.hardware.camera2.impl.CameraCaptureSessionImpl", "dev.apksim.camera.ShadowSimCameraCaptureSession", "0"},
+      {"android.media.ImageReader", "dev.apksim.camera.ShadowSimImageReader", "1"},
+      {"android.hardware.camera2.CameraManager", "dev.apksim.camera.ShadowSimCameraManager", "0"},
+      {"android.hardware.camera2.impl.CameraDeviceImpl", "dev.apksim.camera.ShadowSimCameraDevice", "0"},
+      {"android.view.Surface", "dev.apksim.video.ShadowSimSurface", "1"},
+      {"android.graphics.SurfaceTexture", "dev.apksim.video.ShadowSimSurfaceTexture", "0"},
+      {"android.view.Display", "dev.apksim.SkinShape$ShadowSimDisplay", "0"},
+      {"android.view.InsetsController", "dev.apksim.SkinShape$ShadowSimInsetsController", "0"},
+      {"android.app.ApplicationPackageManager", "dev.apksim.health.ShadowSimPackageManager", "0"},
+      {"android.content.pm.PackageParser", "dev.apksim.ShadowSimPackageParser", "0"},
+  };
 
   @Override
   protected Config buildGlobalConfig() {

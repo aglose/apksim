@@ -222,10 +222,13 @@ final class AppCallbacks {
     return list;
   }
 
-  /** A class translated from the app's or the test APK's DEX: served from AppClasses' {@code apksim:} URL. */
+  /** A class translated from the app's or the test APK's DEX: served from AppClasses' {@code apksim:} URL or per-APK CDS JAR. */
   static boolean fromApk(Class<?> c) {
     CodeSource source = c.getProtectionDomain().getCodeSource();
-    return source != null && source.getLocation() != null && "apksim".equals(source.getLocation().getProtocol());
+    if (source == null || source.getLocation() == null) return false;
+    if ("apksim".equals(source.getLocation().getProtocol())) return true;
+    String path = source.getLocation().getPath();
+    return path != null && path.contains("/cache/cds/");
   }
 
   /** Records who registers Application callbacks (test runs only; otherwise the framework's calls, unchanged). */

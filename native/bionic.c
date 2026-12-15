@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <malloc/malloc.h>
 #include <math.h>
 #include <netdb.h>
@@ -909,12 +911,70 @@ static int s_fputc(int c, FILE *f) { return fputc(c, map_file(f)); }
 static int s_fflush(FILE *f) { return fflush(f ? map_file(f) : NULL); }
 static int s_ferror(FILE *f) { return ferror(map_file(f)); }
 
+// Dual-mapped W^X closures (libffi/JNA dlmmap): on macOS Apple Silicon, mmap(PROT_READ|PROT_EXEC, MAP_SHARED, fd) on an
+// unlinked temp file fails with EACCES. Back the RX mapping with an anonymous RW region aliased via mach_vm_remap and
+// hand out the RW backing when the paired MAP_SHARED PROT_READ|PROT_WRITE mmap arrives for the same (fd, off, len).
+typedef struct {
+  int fd;
+  off_t off;
+  size_t len;
+  void *rw;
+} DualMap;
+static pthread_mutex_t g_dual_mu = PTHREAD_MUTEX_INITIALIZER;
+static DualMap g_dual[64];
+
 static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   int d = flags & 3;
   if (flags & 0x10) d |= MAP_FIXED;
   if (flags & 0x20) d |= MAP_ANON;
   if (flags & 0x4000) d |= MAP_NORESERVE;
-  return mmap(addr, len, prot, d, flags & 0x20 ? -1 : fd, off);
+  if (!(flags & 0x20) && (d & MAP_SHARED) && fd >= 0 && (prot & PROT_WRITE) && !(prot & PROT_EXEC)) {
+    pthread_mutex_lock(&g_dual_mu);
+    for (int i = 0; i < 64; i++) {
+      if (g_dual[i].rw && g_dual[i].fd == fd && g_dual[i].off == off && g_dual[i].len == len) {
+        void *rw = g_dual[i].rw;
+        g_dual[i].rw = NULL;
+        pthread_mutex_unlock(&g_dual_mu);
+        return rw;
+      }
+    }
+    pthread_mutex_unlock(&g_dual_mu);
+  }
+  void *p = mmap(addr, len, prot, d, flags & 0x20 ? -1 : fd, off);
+  if (p == MAP_FAILED && (flags & 0x20) && (prot & PROT_WRITE) && (prot & PROT_EXEC)) {
+    // macOS refuses RWX anonymous mmap with EINVAL/ENOMEM; Linux/SELinux returns EACCES, which libffi checks before
+    // falling back to dual-mapped (RX + RW) closures.
+    set_errno(EACCES);
+    return MAP_FAILED;
+  }
+  if (p == MAP_FAILED && !(flags & 0x20) && (d & MAP_SHARED) && fd >= 0
+      && (prot & PROT_EXEC) && !(prot & PROT_WRITE) && len > 0) {
+    void *rw = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (rw != MAP_FAILED) {
+      mach_vm_address_t rx = 0;
+      vm_prot_t cur = 0, max = 0;
+      kern_return_t kr = mach_vm_remap(mach_task_self(), &rx, len, 0, VM_FLAGS_ANYWHERE,
+          mach_task_self(), (mach_vm_address_t)rw, FALSE, &cur, &max, VM_INHERIT_NONE);
+      if (kr == KERN_SUCCESS && mprotect((void *)rx, len, PROT_READ | PROT_EXEC) == 0) {
+        pthread_mutex_lock(&g_dual_mu);
+        int slot = -1;
+        for (int i = 0; i < 64; i++) {
+          if (!g_dual[i].rw) { slot = i; break; }
+        }
+        if (slot >= 0) {
+          g_dual[slot] = (DualMap){fd, off, len, rw};
+          pthread_mutex_unlock(&g_dual_mu);
+          return (void *)rx;
+        }
+        pthread_mutex_unlock(&g_dual_mu);
+        munmap((void *)rx, len);
+      } else if (kr == KERN_SUCCESS) {
+        munmap((void *)rx, len);
+      }
+      munmap(rw, len);
+    }
+  }
+  return p;
 }
 static void *s_mremap(void *a, size_t o, size_t n, int f, ...) {
   errno = ENOMEM;

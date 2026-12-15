@@ -35,6 +35,7 @@ public final class ClassTranslator implements Opcodes {
   private final Predicate<String> isInterface;
   private final Hierarchy hierarchy;
   private final Consumer<String> refSink;
+  private final boolean stripKotlinMetadata;
   private ClassWriter cw;
   private Set<String> split = Set.of();
   private String name;
@@ -68,11 +69,21 @@ public final class ClassTranslator implements Opcodes {
 
   /** {@code refSink}, if non-null, hears internal names of classes referenced by this class during translation. */
   public ClassTranslator(DexFile dex, int classDefIdx, Predicate<String> isInterface, Hierarchy hierarchy, Consumer<String> refSink) {
+    this(dex, classDefIdx, isInterface, hierarchy, refSink, false);
+  }
+
+  /**
+   * When {@code stripKotlinMetadata} is true, omits {@code @kotlin.Metadata} runtime annotations (typically 15-20% of
+   * translated class bytes, unused when the APK does not bundle kotlin-reflect).
+   */
+  public ClassTranslator(DexFile dex, int classDefIdx, Predicate<String> isInterface, Hierarchy hierarchy, Consumer<String> refSink,
+      boolean stripKotlinMetadata) {
     this.dex = dex;
     this.hierarchy = hierarchy;
     this.def = dex.classDefOffset(classDefIdx);
     this.isInterface = isInterface;
     this.refSink = refSink;
+    this.stripKotlinMetadata = stripKotlinMetadata;
   }
 
   /**
@@ -485,6 +496,7 @@ public final class ClassTranslator implements Opcodes {
       if (item[0] != VIS_RUNTIME) continue;
       DexFile.Cursor cur = dex.new Cursor(item[1]);
       String type = dex.type(cur.uleb());
+      if (stripKotlinMetadata && "Lkotlin/Metadata;".equals(type)) continue;
       AnnotationVisitor av = sink.visit(type, true);
       if (av != null) {
         writeValues(av, readElements(cur));

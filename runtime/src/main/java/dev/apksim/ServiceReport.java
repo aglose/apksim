@@ -79,6 +79,11 @@ public final class ServiceReport {
   }
 
   /** Whether a class named {@code n} is a system service's manager (the call sites worth counting). */
+  public static boolean isManagerName(String n) {
+    return managerName(n);
+  }
+
+  /** Whether a class named {@code n} is a system service's manager (the call sites worth counting). */
   private static boolean managerName(String n) {
     String x = extra;
     if (x != null && n.startsWith(x)) return true;
@@ -184,6 +189,8 @@ public final class ServiceReport {
       for (Map.Entry<?, ?> e : names.entrySet()) {
         if (e.getKey() instanceof Class<?> k && k.isAssignableFrom(c)) return e.getValue().toString();
       }
+      String lazy = LazySystemServices.serviceNameForHierarchy(c);
+      if (lazy != null) return lazy;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
       // not a framework class, or the registry is not there: the class name stands
     }

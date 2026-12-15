@@ -99,6 +99,7 @@ rm -f "$STATE/train.failed"
 # write STATE): its own copy of the APK (checked again, for a release), and a class cache, extracted libraries and
 # resource table made fresh, not ones an app could have planted in STATE/cache. Its class cache and resource table go
 # to STATE after, as before. Elsewhere (Linux: no sandbox) the stages use STATE as they always did.
+ORIG_APK="$APK"
 TS="$STATE"
 if [[ "$(uname -s)" == Darwin ]]; then
   # A training killed outright (SIGKILL, power loss) leaves its folder: those over a day old go.
@@ -131,10 +132,20 @@ stage() {
 # kernel everything else near the top of the address space (60 of 60 launches in the two images). APKSIM_AOT_BASE overrides.
 AOT_BASE="${APKSIM_AOT_BASE:-}"
 [[ -z "$AOT_BASE" && "$(uname -s)" == Darwin ]] && AOT_BASE=0x100000000000
-# -Dapksim.classCache=false during record: ensures ClassTranslator, MethodTranslator, DexFile and ASM are archived in app.aot,
-# speeding up every first-ever launch of a new APK even when the test app's class cache is already warm.
-stage record --jvm -XX:AOTMode=record --jvm "-XX:AOTConfiguration=$CONF" --jvm -XX:TieredStopAtLevel=1 --jvm -Dapksim.classCache=false "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
-stage create --jvm -XX:AOTMode=create --jvm "-XX:AOTConfiguration=$CONF" --jvm "-XX:AOTCache=$NEW" ${AOT_BASE:+--jvm "-XX:SharedBaseAddress=$AOT_BASE"} "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
+# Seed the temp cache's translated class packs and fontmap from STATE when present, then run a pre-warm pass so
+# `stage record` hits 100% cached classes and fontmap without archiving ASM/ClassTranslator/MethodTranslator/DexFile
+# or fonts.xml XML/SharedMemory classes into every process's RW.
+if [[ "$TS" != "$STATE" ]]; then
+  mkdir -p "$TS/cache"
+  for sub in classes framework; do
+    if [[ -d "$STATE/cache/$sub" && ! -L "$STATE/cache/$sub" ]]; then
+      cp -Rc "$STATE/cache/$sub" "$TS/cache/$sub" 2>/dev/null || cp -R "$STATE/cache/$sub" "$TS/cache/$sub" 2>/dev/null || true
+    fi
+  done
+fi
+stage prewarm --jvm -XX:TieredStopAtLevel=1 --jvm -Dapksim.mappedClassPath=false "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
+stage record --jvm -XX:AOTMode=record --jvm "-XX:AOTConfiguration=$CONF" --jvm -XX:TieredStopAtLevel=1 --jvm -Dapksim.mappedClassPath=false "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
+stage create --jvm -XX:AOTMode=create --jvm "-XX:AOTConfiguration=$CONF" --jvm "-XX:AOTCache=$NEW" --jvm -Dapksim.mappedClassPath=false ${AOT_BASE:+--jvm "-XX:SharedBaseAddress=$AOT_BASE"} "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
 # Into place by rename, so running instances keep the cache they mapped; the root last, as launches check it. From the
 # private folder, a copy beside it first (another volume than the home folder is possible with APKSIM_HOME).
 if [[ "$TS" != "$STATE" ]]; then
@@ -160,3 +171,8 @@ if [[ -f "$ROOT/work/release" ]]; then cat "$ROOT/work/release" > "$REL"; else :
 mv -f "$REL" "$STATE/app.aot.release"
 printf '%s' "$ROOT" > "$STATE/app.aot.root.$$" && mv -f "$STATE/app.aot.root.$$" "$STATE/app.aot.root"
 ls -la "$STATE/app.aot"
+# Build the per-APK Leyden AOT cache for the trained APK so its cold launches immediately map startup APK classes
+# from clean shared file pages (dev.apksim.ApkAot); other APKs build theirs in the background after their first launch.
+if [[ -z "$BACKGROUND" && "${APKSIM_APK_AOT:-1}" != 0 && -f "$ORIG_APK" && "$ORIG_APK" == *.apk ]]; then
+  APKSIM_HOME="$STATE" "$ROOT/apksim" --build-apk-aot "$ORIG_APK" || true
+fi

@@ -49,8 +49,44 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     }
   }
 
+  private static volatile boolean installed;
+
+  /** Installs decoders lazily on first {@code MediaCodec} or {@code MediaCodecList} use. */
+  public static void ensureInstalled() {
+    if (installed) return;
+    synchronized (ShadowSimMediaCodec.class) {
+      if (installed) return;
+      installed = true;
+      dev.apksim.SimRunner.noteMediaCodecInstalled();
+      install();
+    }
+  }
+
+  /** Called by {@code SimRunner.resetState()} only when decoders were installed in this process. */
+  public static void resetInstalled() {
+    synchronized (ShadowSimMediaCodec.class) {
+      installed = false;
+    }
+  }
+
+  /** Lazy trigger for {@code android.media.MediaCodecList}: installs VideoToolbox/AudioToolbox codecs on first query. */
+  @Implements(android.media.MediaCodecList.class)
+  public static class CodecList extends ShadowMediaCodecList {
+    @Implementation
+    protected static int native_getCodecCount() {
+      ensureInstalled();
+      return ShadowMediaCodecList.native_getCodecCount();
+    }
+
+    @Implementation
+    protected static MediaCodecInfo getNewCodecInfoAt(int index) {
+      ensureInstalled();
+      return ShadowMediaCodecList.getNewCodecInfoAt(index);
+    }
+  }
+
   /**
-   * Lists the decoders with MediaCodecList and Robolectric's codec table. Run once at startup. Not the video ones with
+   * Lists the decoders with MediaCodecList and Robolectric's codec table. Run once on first use. Not the video ones with
    * --video off, nor the audio ones with --audio off (Features): the app then sees a device without them.
    */
   public static void install() {
@@ -189,6 +225,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
   @Implementation
   @Override
   protected void __constructor__(String name, boolean nameIsType, boolean encoder) {
+    ensureInstalled();
     super.__constructor__(name, nameIsType, encoder);
     Object codec = ReflectionHelpers.getField(this, "fakeCodec");
     if (codec == AVC || codec == HEVC || codec == VP9) {

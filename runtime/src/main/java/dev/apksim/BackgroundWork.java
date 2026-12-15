@@ -64,7 +64,7 @@ final class BackgroundWork {
 
   void tick() {
     startServices();
-    runJobs(-1);
+    if (LazySystemServices.isLoaded("jobscheduler")) runJobs(-1);
   }
 
   private void startServices() {

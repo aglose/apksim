@@ -123,7 +123,6 @@ final class DeviceControls {
 
   /** Launch options (--appearance, --locale, --font-scale), applied before the first activity starts. */
   static void applyLaunchOptions() {
-    BackgroundWork.enableAlarms();
     String appearance = System.getProperty("apksim.appearance");
     if (appearance != null) overlayQualifiers(nightQualifier(appearance));
     String locale = System.getProperty("apksim.locale");
@@ -400,9 +399,12 @@ final class DeviceControls {
     }
     if (now - slowTickNanos < 300_000_000L || now - createdNanos < 1_000_000_000L) return;
     slowTickNanos = now;
-    location().tick();
-    notifications().tick();
-    background().tick();
+    if (location != null) location.tick();
+    if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
+    if (background != null || LazySystemServices.isLoaded("jobscheduler")
+        || org.robolectric.Shadows.shadowOf(app).peekNextStartedService() != null) {
+      background().tick();
+    }
     if (SimWindow.isHeadless()) return;
     if (clipboard == null) {
       clipboard = (ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE);

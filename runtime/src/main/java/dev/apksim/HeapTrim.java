@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Off with {@code -Dapksim.heapTrim=false} or {@code APKSIM_HEAP_TRIM=0}, with another collector than the serial one, and on a JDK whose
  * structure table lacks the names read (see heaptrim.c). {@code -Dapksim.heapTrim.log=true} prints each trim.
  */
-final class HeapTrim {
+public final class HeapTrim {
   private HeapTrim() {}
 
   /** The environment variable is for A/B runs of warm launches: a standby boots before any launch's options exist. */
@@ -31,13 +31,27 @@ final class HeapTrim {
   @SuppressWarnings("unused")
   private static volatile byte[] sink;
 
+  /** Checks JVM arguments for SerialGC without loading java.lang.management / JMX / JFR (~60-80 unshared classes). */
+  private static boolean isSerialGc() {
+    String[] args = ProcessHandle.current().info().arguments().orElse(null);
+    if (args == null) return false;
+    boolean serial = false;
+    for (String a : args) {
+      if ("-XX:+UseSerialGC".equals(a)) serial = true;
+      else if ("-XX:-UseSerialGC".equals(a) || "-XX:+UseG1GC".equals(a) || "-XX:+UseParallelGC".equals(a)
+          || "-XX:+UseZGC".equals(a) || "-XX:+UseShenandoahGC".equals(a)) {
+        serial = false;
+      }
+    }
+    return serial;
+  }
+
   private static synchronized boolean ready() {
     if (state != 0) return state > 0;
     state = -1;
     if (!ON) return false;
     try {
-      var hotspot = java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
-      if (hotspot == null || !"true".equals(hotspot.getVMOption("UseSerialGC").getValue())) return false;
+      if (!isSerialGc()) return false;
       System.load(HostOs.runtimeLib("libheaptrim").toString());
       Runtime rt = Runtime.getRuntime();
       // What the native side read must be what the JVM says its heap is (eden, a survivor space and the old
@@ -86,14 +100,18 @@ final class HeapTrim {
           try {
             if (wantFull && wanted) {
               wantFull = false;
-              // Drop lazy DEX/class-pack caches and any cached URLJarFiles. The first GC advances SoftReference's
-              // clock and queues Cleaners; after a short pause (cancelled if the app goes busy), trim(true) clears
-              // dead SoftReferences (with -XX:SoftRefLRUPolicyMSPerMB=0) and returns unused Tenured + young pages.
+              // Flush any pending class-cache save first so the 3 s saver does not run right after trim and re-inflate
+              // DexFile caches or dirty Eden. Then drop lazy DEX/class-pack caches and cached URLJarFiles.
+              ClassCache.saveBeforeTrim();
               MappedClassPath.trimIdle();
               AppClasses.trimIdle();
+              org.robolectric.res.android.ZipArchiveHandle.trimIdle();
               System.gc();
               Thread.sleep(20);
-              if (wanted) trim(true);
+              if (wanted) {
+                trim(true);
+                scheduleDelayedMallocTrim();
+              }
             } else {
               trim(false);
             }
@@ -170,6 +188,30 @@ final class HeapTrim {
 
   private static final int CHUNK = 1 << 20;
 
+  private static final AtomicBoolean delayedMallocScheduled = new AtomicBoolean();
+
+  /**
+   * HotSpot's WatcherThread purges freed C1 compiler arenas every 5 s (ChunkPoolCleaner). After the 3 s idle trim,
+   * flush malloc once more ~2.2 s later (if still idle) so macOS reclaims those empty compiler arena pages too.
+   */
+  private static void scheduleDelayedMallocTrim() {
+    if (!delayedMallocScheduled.compareAndSet(false, true)) return;
+    Thread t = new Thread(() -> {
+      try {
+        Thread.sleep(1500);
+        if (wanted) {
+          org.robolectric.res.android.ZipArchiveHandle.trimIdle();
+          trim(true);
+        }
+      } catch (InterruptedException ignored) {
+      } finally {
+        delayedMallocScheduled.set(false);
+      }
+    }, "apksim-malloc-trim");
+    t.setDaemon(true);
+    t.start();
+  }
+
   /** Flushes per-thread malloc arenas back to the OS (macOS malloc_zone_pressure_relief / Linux malloc_trim). */
   static void trimMalloc() {
     if (ready()) nativeMallocTrim();
@@ -181,7 +223,63 @@ final class HeapTrim {
 
   private static native long nativeCollections();
 
+  private static boolean libLoaded;
+  private static boolean libLoadAttempted;
+
+  private static synchronized boolean ensureLibLoaded() {
+    if (!libLoadAttempted) {
+      libLoadAttempted = true;
+      try {
+        java.nio.file.Path lib = HostOs.runtimeLib("libheaptrim");
+        if (java.nio.file.Files.isRegularFile(lib)) {
+          System.load(lib.toString());
+          libLoaded = true;
+        }
+      } catch (Throwable ignored) {
+      }
+    }
+    return libLoaded;
+  }
+
   private static native long nativeEdenBytes();
 
   private static native void nativeMallocTrim();
+
+  private static native void nativeReleaseRefBase(long ptr);
+
+  private static native long nativePhysFootprint();
+
+  private static native int nativeSysctlInt(String name);
+
+  private static native int nativeCopyfileClone(String from, String to);
+
+  /**
+   * Releases an {@code android::RefBase*} (e.g. {@code Surface.mNativeObject}) through {@code libandroid_runtime}'s
+   * exported {@code RefBase::decStrong} when Robolectric's {@code SurfaceNatives.nativeRelease} is missing.
+   */
+  public static void releaseRefBase(long ptr) {
+    if (ptr == 0 || !ensureLibLoaded()) return;
+    nativeReleaseRefBase(ptr);
+  }
+
+  static long physFootprint() {
+    return ensureLibLoaded() ? nativePhysFootprint() : -1;
+  }
+
+  static int sysctlInt(String name) {
+    return ensureLibLoaded() ? nativeSysctlInt(name) : -1;
+  }
+
+  static int copyfileClone(String from, String to) {
+    return ensureLibLoaded() ? nativeCopyfileClone(from, to) : -1;
+  }
+
+  /**
+   * Backing cache allocator for Robolectric's {@code ResStringPool.mCache} (patched in {@code relocate-libs.java}):
+   * huge pools (the framework jar has 173,826 strings = 679 KB of mostly-null {@code String[]}) decode directly from
+   * their mapped {@code ByteBuffer} on demand instead of pinning a permanent array in Tenured.
+   */
+  public static String[] stringPoolCache(int count) {
+    return count > 4096 ? null : new String[count];
+  }
 }

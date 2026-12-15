@@ -1851,8 +1851,8 @@ android.media.MediaCodecList	getCanonicalName	(I)Ljava/lang/String;	unshadowed	i
 android.media.MediaCodecList	getCodecCapabilities	(ILjava/lang/String;)Landroid/media/MediaCodecInfo$CodecCapabilities;	unshadowed	internal
 android.media.MediaCodecList	getCodecName	(I)Ljava/lang/String;	unshadowed	internal
 android.media.MediaCodecList	getSupportedTypes	(I)[Ljava/lang/String;	unshadowed	internal
-android.media.MediaCodecList	native_getCodecCount	()I	shadowed-by org.robolectric.shadows.ShadowMediaCodecList	internal
-android.media.MediaCodecList	native_getGlobalSettings	()Ljava/util/Map;	shadowed-by org.robolectric.shadows.ShadowMediaCodecList	internal
+android.media.MediaCodecList	native_getCodecCount	()I	shadowed-by dev.apksim.video.ShadowSimMediaCodec$CodecList	internal
+android.media.MediaCodecList	native_getGlobalSettings	()Ljava/util/Map;	shadowed-by dev.apksim.video.ShadowSimMediaCodec$CodecList	internal
 android.media.MediaCodecList	native_init	()V	unshadowed	internal
 android.media.MediaCrypto	isCryptoSchemeSupportedNative	([B)Z	unshadowed	internal
 android.media.MediaCrypto	native_finalize	()V	unshadowed	internal

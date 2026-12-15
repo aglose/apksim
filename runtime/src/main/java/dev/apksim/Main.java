@@ -21,6 +21,9 @@ public final class Main {
       args = Standby.await();
     } else {
       Timing.mark("jvm-main");
+      // Still single-threaded before initTestEnvironmentAhead(): replace JarLoaders with zero-heap mmapped readers
+      // so cold launches never retain ~9 MB of ZipFile$Source CEN tables on the Java heap (disabled during AOT train).
+      MappedClassPath.install(true);
       initTestEnvironmentAhead();
     }
     if (System.getProperty("apksim.replay.secrets") != null) Secrets.readLauncher();
@@ -340,18 +343,8 @@ public final class Main {
         // Loaded on demand otherwise.
       }
     }
-    // Split cold-boot prerequisites across parallel threads so BouncyCastle, Robolectric's Guice/SimRunner injector,
-    // framework resources.arsc, and metadata tables initialize concurrently while Main handles window + APK setup.
-    Thread bc = new Thread(() -> {
-      try {
-        Class.forName("org.robolectric.android.internal.AndroidTestEnvironment", true, ClassLoader.getSystemClassLoader());
-        SimKeyStore.install();
-      } catch (Throwable e) {
-        // The main thread meets the same error when it gets there, and reports it.
-      }
-    }, "apksim-init-bc");
-    bc.setDaemon(true);
-    bc.start();
+    // Register AndroidKeyStore synchronously (<0.2 ms) before AndroidTestEnvironment installs LazyBouncyCastle.
+    SimKeyStore.install();
 
     if (System.getProperty("apksim.instrument") == null) {
       java.util.concurrent.CompletableFuture<org.junit.runner.Runner> rf = new java.util.concurrent.CompletableFuture<>();

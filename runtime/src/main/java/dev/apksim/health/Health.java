@@ -81,6 +81,7 @@ public final class Health {
    * run, the seeds alone.
    */
   public static void reset(Application app, Path deviceDir, java.util.function.Supplier<String> tmpTag) {
+    dev.apksim.LazyBinderServices.markHealthInitialized();
     Health h = get();
     h.tmpTag = tmpTag;
     h.publish();
@@ -330,6 +331,7 @@ public final class Health {
    * {@code health clear [TYPE]}; {@code health types}.
    */
   public static String command(String[] a) {
+    dev.apksim.LazyBinderServices.ensureHealth();
     Health h = get();
     String op = a.length > 1 ? a[1] : "";
     try {

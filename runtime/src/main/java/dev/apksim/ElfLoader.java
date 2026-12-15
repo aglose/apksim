@@ -149,7 +149,7 @@ final class ElfLoader {
   private static void bindOne(long handle, String sym) throws ClassNotFoundException {
     String body = sym.substring("Java_".length());
     String signaturePart = null;
-    int dbl = body.indexOf("__");
+    int dbl = signatureSeparator(body);
     if (dbl >= 0) {
       signaturePart = body.substring(dbl + 2);
       body = body.substring(0, dbl);
@@ -165,6 +165,25 @@ final class ElfLoader {
       if (signaturePart != null && !mangle(desc.substring(1, desc.indexOf(')'))).equals(signaturePart)) continue;
       nativeBind(handle, cls, methodName, desc, sym);
     }
+  }
+
+  /**
+   * Finds the {@code __} separating an overloaded JNI method's name from its mangled argument signature, ignoring
+   * {@code __0}/{@code __1}/{@code __2} formed when a method name starts with an escaped character (e.g.
+   * {@code Java_com_sun_jna_Native__1getPointer} for {@code Native._getPointer}).
+   */
+  private static int signatureSeparator(String body) {
+    for (int i = body.length() - 2; i >= 0; i--) {
+      if (body.charAt(i) == '_' && body.charAt(i + 1) == '_') {
+        if (i + 2 < body.length()) {
+          char c = body.charAt(i + 2);
+          if (c == '0' || c == '1' || c == '2') continue;
+          if (c == '3' && i > 0 && body.charAt(i - 1) == '_') return i - 1;
+        }
+        return i;
+      }
+    }
+    return -1;
   }
 
   /** The '_' between class and method: the last one not part of an escape (_0, _1, _2, _3). */

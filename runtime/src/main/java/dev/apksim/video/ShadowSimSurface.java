@@ -62,7 +62,12 @@ public class ShadowSimSurface extends ShadowNativeSurface {
 
   @Implementation
   protected static void nativeRelease(long handle) {
-    if (!ours(handle)) or(() -> ShadowNativeSurface.nativeRelease(handle));
+    if (ours(handle) || handle == 0) return;
+    try {
+      ShadowNativeSurface.nativeRelease(handle);
+    } catch (UnsatisfiedLinkError e) {
+      dev.apksim.HeapTrim.releaseRefBase(handle);
+    }
   }
 
   @Implementation

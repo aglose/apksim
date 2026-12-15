@@ -80,7 +80,7 @@ final class ClassCache {
   private final Map<String, Fresh>[] fresh;
   private final Path hintFile;
   private final LinkedHashSet<String> hints = new LinkedHashSet<>();
-  private final List<String> previous;
+  private volatile List<String> previous;
   private final boolean content;
   private final Path indexFile;
   /** Content hash to the key of the pack holding that class; read when the first class misses its own pack. */
@@ -198,12 +198,17 @@ final class ClassCache {
    * hints are kept under {@code hintName} (the package, or the package plus ".test" for its test APK).
    */
   static ClassCache open(String[] keys, String hintName) {
+    return open(keys, hintName, false);
+  }
+
+  static ClassCache open(String[] keys, String hintName, boolean stripKotlinMetadata) {
     if (!Boolean.parseBoolean(System.getProperty("apksim.classCache", "true"))) return null;
     String runtime = runtimeHash();
     if (runtime == null) return null;
     // Classes translated with debug info (--debug) are kept apart, so neither kind is ever used for the other.
     if (Boolean.getBoolean("apksim.debugInfo")) runtime += "-debug";
     else if (!dev.apksim.dex.ClassTranslator.PEEPHOLE) runtime += "-raw";
+    if (stripKotlinMetadata) runtime += "-nokm";
     runtime += dev.apksim.dex.Probes.cacheKey();  // test-impact recording: probed classes
     runtime += dev.apksim.dex.Coverage.cacheKey();  // coverage: classes with counters
     Path root = BeamSandbox.ON ? BeamSandbox.classCacheRoot() : Path.of(System.getProperty("apksim.cacheRoot"), "classes");
@@ -261,10 +266,24 @@ final class ClassCache {
 
   /** Drops parsed pack indices on idle trim; reloaded lazily from the pack files if another class is loaded later. */
   void trimIdle() {
+    previous = List.of();
     synchronized (saving) {
       synchronized (this) {
         for (int i = 0; i < loaded.length; i++) loaded[i] = null;
         otherPacks.clear();
+        index = null;
+      }
+    }
+  }
+
+  /** Flushes any unsaved classes/hints before idle trim so the background saver does not re-inflate DEX caches after trim. */
+  static void saveBeforeTrim() {
+    for (ClassCache cache : OPEN) {
+      synchronized (cache.saving) {
+        synchronized (cache) {
+          if (cache.unsaved == 0) continue;
+        }
+        cache.save(Long.MAX_VALUE);
       }
     }
   }

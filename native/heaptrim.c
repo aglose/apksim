@@ -23,7 +23,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <copyfile.h>
+#include <libproc.h>
 #include <malloc/malloc.h>
+#include <sys/sysctl.h>
 #elif defined(__GLIBC__)
 #include <malloc.h>
 #endif
@@ -202,5 +205,63 @@ JNIEXPORT void JNICALL Java_dev_apksim_HeapTrim_nativeMallocTrim(JNIEnv *env, jc
   malloc_zone_pressure_relief(NULL, 0);
 #elif defined(__GLIBC__)
   malloc_trim(0);
+#endif
+}
+
+// Releases a native android::RefBase* (such as Surface.mNativeObject) via libandroid_runtime's exported
+// android::RefBase::decStrong(const void*) when Robolectric's SurfaceNatives.nativeRelease is unbound.
+JNIEXPORT void JNICALL Java_dev_apksim_HeapTrim_nativeReleaseRefBase(JNIEnv *env, jclass cls, jlong ptr) {
+  if (!ptr) return;
+  typedef void (*dec_fn)(const void *, const void *);
+  static _Atomic(uintptr_t) cached;
+  static atomic_int resolved;
+  if (!atomic_load_explicit(&resolved, memory_order_acquire)) {
+    void *sym = dlsym(RTLD_DEFAULT, "_ZNK7android7RefBase9decStrongEPKv");
+    atomic_store_explicit(&cached, (uintptr_t)sym, memory_order_relaxed);
+    atomic_store_explicit(&resolved, 1, memory_order_release);
+  }
+  dec_fn fn = (dec_fn)atomic_load_explicit(&cached, memory_order_relaxed);
+  if (fn) fn((const void *)(uintptr_t)ptr, NULL);
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_HeapTrim_nativePhysFootprint(JNIEnv *env, jclass cls) {
+#ifdef __APPLE__
+  struct rusage_info_v0 ri;
+  if (proc_pid_rusage(getpid(), RUSAGE_INFO_V0, (rusage_info_t *)&ri) == 0) {
+    return (jlong)ri.ri_phys_footprint;
+  }
+#endif
+  return -1;
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_HeapTrim_nativeSysctlInt(JNIEnv *env, jclass cls, jstring jname) {
+#ifdef __APPLE__
+  if (!jname) return -1;
+  const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
+  if (!name) return -1;
+  int val = -1;
+  size_t sz = sizeof(val);
+  int r = sysctlbyname(name, &val, &sz, NULL, 0);
+  (*env)->ReleaseStringUTFChars(env, jname, name);
+  return r == 0 ? (jint)val : -1;
+#else
+  return -1;
+#endif
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_HeapTrim_nativeCopyfileClone(JNIEnv *env, jclass cls, jstring jfrom, jstring jto) {
+#ifdef __APPLE__
+  if (!jfrom || !jto) return -1;
+  const char *from = (*env)->GetStringUTFChars(env, jfrom, NULL);
+  const char *to = (*env)->GetStringUTFChars(env, jto, NULL);
+  int r = -1;
+  if (from && to) {
+    r = copyfile(from, to, NULL, COPYFILE_CLONE | COPYFILE_RECURSIVE | COPYFILE_ALL | COPYFILE_NOFOLLOW_SRC);
+  }
+  if (from) (*env)->ReleaseStringUTFChars(env, jfrom, from);
+  if (to) (*env)->ReleaseStringUTFChars(env, jto, to);
+  return (jint)r;
+#else
+  return -1;
 #endif
 }

@@ -45,6 +45,14 @@ public class InvokeDynamicSupport {
 
   private static final boolean DIRECT = !"false".equals(System.getProperty("apksim.directCallSites"));
   private static final boolean CLEAN = !DIRECT || Boolean.getBoolean("apksim.cleanStackTraces");
+  /**
+   * Non-instrument app launches and standbys keep one immutable ShadowMap for the life of the process: non-manager
+   * call sites never need rebinding, so they can bind to a {@link ConstantCallSite} without retaining a
+   * {@link MethodCallSite}, original {@link MethodHandle}, or {@link #SITES} entry (~1-1.5 MB Tenured + C1 deps).
+   * Manager classes stay mutable in {@link #SITES} so {@code gaps services on|off} ({@link dev.apksim.ServiceReport})
+   * can still rebind them dynamically.
+   */
+  private static final boolean SINGLE_SHADOW_MAP = Boolean.getBoolean("apksim.singleShadowMap");
 
   /** Sites bound directly, by the name of the class that declares them: what an invalidation must reset. */
   private static final Map<String, List<RoboCallSite>> SITES = new HashMap<>();
@@ -74,14 +82,23 @@ public class InvokeDynamicSupport {
   public InvokeDynamicSupport() {}
 
   public static CallSite bootstrapInit(MethodHandles.Lookup caller, String name, MethodType type) {
-    RoboCallSite site = new RoboCallSite(type, caller.lookupClass());
+    Class<?> owner = caller.lookupClass();
+    if (DIRECT && !CLEAN && SINGLE_SHADOW_MAP && !dev.apksim.ServiceReport.isManagerName(owner.getName())) {
+      MethodHandle mh = RobolectricInternals.getShadowCreator(owner);
+      return new ConstantCallSite(mh.asType(type));
+    }
+    RoboCallSite site = new RoboCallSite(type, owner);
     bindInitCallSite(site);
     return site;
   }
 
   public static CallSite bootstrap(MethodHandles.Lookup caller, String name, MethodType type, MethodHandle original,
       int isNative) throws IllegalAccessException {
-    MethodCallSite site = new MethodCallSite(caller.lookupClass(), type, name, original, MethodCallSite.Kind.REGULAR,
+    Class<?> owner = caller.lookupClass();
+    if (DIRECT && !CLEAN && SINGLE_SHADOW_MAP && !dev.apksim.ServiceReport.isManagerName(owner.getName())) {
+      return new ConstantCallSite(resolveDirect(owner, name, type, original, false, isNative == 1));
+    }
+    MethodCallSite site = new MethodCallSite(owner, type, name, original, MethodCallSite.Kind.REGULAR,
         isNative == 1);
     bindCallSite(site);
     return site;
@@ -89,10 +106,35 @@ public class InvokeDynamicSupport {
 
   public static CallSite bootstrapStatic(MethodHandles.Lookup caller, String name, MethodType type, MethodHandle original,
       int isNative) throws IllegalAccessException {
-    MethodCallSite site = new MethodCallSite(caller.lookupClass(), type, name, original, MethodCallSite.Kind.STATIC,
+    Class<?> owner = caller.lookupClass();
+    if (DIRECT && !CLEAN && SINGLE_SHADOW_MAP && !dev.apksim.ServiceReport.isManagerName(owner.getName())) {
+      return new ConstantCallSite(resolveDirect(owner, name, type, original, true, isNative == 1));
+    }
+    MethodCallSite site = new MethodCallSite(owner, type, name, original, MethodCallSite.Kind.STATIC,
         isNative == 1);
     bindCallSite(site);
     return site;
+  }
+
+  private static MethodHandle resolveDirect(Class<?> owner, String name, MethodType type, MethodHandle original,
+      boolean isStatic, boolean isNative) throws IllegalAccessException {
+    MethodHandle mh = RobolectricInternals.findShadowMethodHandle(owner, name, type, isStatic, isNative);
+    if (mh == null) {
+      mh = original;
+      if (isNative && dev.apksim.Gaps.ON) {
+        mh = dev.apksim.Gaps.count(owner, name, type, isStatic, mh);
+      }
+    } else if (!isStatic) {
+      Class<?> shadowType = mh.type().parameterType(0);
+      if (!shadowType.equals(owner)) {
+        mh = MethodHandles.filterArguments(mh, 0, GET_SHADOW.asType(MethodType.methodType(shadowType, type.parameterType(0))));
+      }
+    }
+    try {
+      return mh.asType(type);
+    } catch (java.lang.invoke.WrongMethodTypeException e) {
+      throw new RuntimeException((isStatic ? owner : type.parameterType(0)) + "." + name, e);
+    }
   }
 
   public static CallSite bootstrapIntrinsic(MethodHandles.Lookup caller, String name, MethodType type, String callee) {

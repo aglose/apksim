@@ -28,7 +28,32 @@ import org.robolectric.shadows.ShadowNetworkInfo;
 final class HostNetworks {
   private HostNetworks() {}
 
+  private static volatile Context pendingApp;
+
+  /** Arms lazy installation on first ConnectivityManager/WifiManager lookup (avoids ~200 android.net/wifi classes when unused). */
+  static void arm(Context app) {
+    pendingApp = app;
+  }
+
+  /** Installs the host's networks once if armed (safe to call re-entrantly while installing). */
+  static void ensureInstalled() {
+    Context app = pendingApp;
+    if (app == null) return;
+    synchronized (HostNetworks.class) {
+      app = pendingApp;
+      if (app == null) return;
+      pendingApp = null;
+      try {
+        install(app);
+        NetConnectivity.networksReplaced();
+      } catch (Exception e) {
+        System.err.println("[apksim] host networks: " + e);
+      }
+    }
+  }
+
   static void install(Context context) throws Exception {
+    pendingApp = null;
     ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
     var shadow = shadowOf(cm);
     shadow.clearAllNetworks();

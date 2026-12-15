@@ -333,6 +333,32 @@ static void apply_relr(Module *m, const uint64_t *r, size_t bytes) {
 #ifdef __APPLE__
 // Android code reads its thread pointer from TPIDR_EL0 (stack protector, TLS). macOS keeps that in
 // TPIDRRO_EL0, so patch the instruction. Stack-guard reads then see a stable per-thread value.
+// On macOS Apple Silicon, EL0 cannot execute `mrs xN, CTR_EL0` inside NDK compiler-rt's __aarch64_sync_cache_range /
+// __clear_cache (used by libffi/JNA after emitting closure trampolines), causing SIGILL. Redirect both to
+// sys_icache_invalidate before the code segment becomes RX.
+static void s_clear_cache(void *start, void *end) {
+  if (end > start) sys_icache_invalidate(start, (size_t)((const char *)end - (const char *)start));
+}
+
+static void patch_clear_cache_at(uintptr_t addr) {
+  uint32_t *ins = (uint32_t *)addr;
+  ins[0] = 0x58000050u;  // ldr x16, .+8
+  ins[1] = 0xd61f0200u;  // br  x16
+  uint64_t target = (uint64_t)(uintptr_t)&s_clear_cache;
+  memcpy(ins + 2, &target, sizeof(target));
+}
+
+static void patch_clear_cache(Module *m) {
+  const Sym *sync_s = find_sym(m, "__aarch64_sync_cache_range");
+  const Sym *clear_s = find_sym(m, "__clear_cache");
+  uintptr_t sync_a = sync_s ? symbol_address(m, sync_s) : 0;
+  uintptr_t clear_a = clear_s ? symbol_address(m, clear_s) : 0;
+  if (sync_a) patch_clear_cache_at(sync_a);
+  if (clear_a && (!sync_a || clear_a + 16 <= sync_a || sync_a + 16 <= clear_a)) {
+    patch_clear_cache_at(clear_a);
+  }
+}
+
 static void patch_thread_pointer(uint8_t *start, size_t size) {
   uint32_t *code = (uint32_t *)start;
   size_t n = size / 4;
@@ -1108,6 +1134,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
     move_dynamic_addresses(m, (uint64_t *)d);
     if (m->symtab) move_symbol_values(m);
   }
+  patch_clear_cache(m);
 #endif
 
   for (int i = 0; i < phnum; i++) {

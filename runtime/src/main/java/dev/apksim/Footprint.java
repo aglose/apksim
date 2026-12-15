@@ -1,54 +1,25 @@
 package dev.apksim;
 
-import java.lang.foreign.Arena;
-import java.lang.foreign.FunctionDescriptor;
-import java.lang.foreign.Linker;
-import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
-import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
  * This process's memory as the system counts it, for `stats` and scripts/bench.py. On macOS the physical footprint
  * (what Activity Monitor and `footprint PID` show: dirty and compressed memory, the figure memory pressure acts on),
- * read with proc_pid_rusage; on Linux the resident set (VmRSS). Java's own counters miss most of an instance: the
- * AOT cache's written pages, metaspace, the JIT's code and the framework's native allocations.
+ * read via JNI {@code proc_pid_rusage} in {@code libheaptrim}; on Linux the resident set (VmRSS). Uses JNI rather than
+ * {@code java.lang.foreign.Linker} so standbys and apps without OpenGL ES never load ~320 FFM/classfile classes.
  */
 final class Footprint {
   private Footprint() {}
-
-  /** rusage_info_v0: uuid[16], then u64 user, system, pkg_idle_wkups, interrupt_wkups, pageins, wired, resident, phys_footprint. */
-  private static final long PHYS_FOOTPRINT = 72;
-  private static final int RUSAGE_SIZE = 96;
-  private static MethodHandle rusage;
-  private static boolean looked;
 
   /** Bytes, or -1 if it cannot be read. */
   static long bytes() {
     try {
       if (!HostOs.MAC) return linuxRss();
-      MethodHandle h = handle();
-      if (h == null) return -1;
-      try (Arena a = Arena.ofConfined()) {
-        MemorySegment info = a.allocate(RUSAGE_SIZE, 8);
-        int r = (int) h.invokeExact((int) ProcessHandle.current().pid(), 0, info);
-        return r == 0 ? info.get(ValueLayout.JAVA_LONG, PHYS_FOOTPRINT) : -1;
-      }
+      return HeapTrim.physFootprint();
     } catch (Throwable e) {
       return -1;
     }
-  }
-
-  private static synchronized MethodHandle handle() {
-    if (!looked) {
-      looked = true;
-      Linker l = Linker.nativeLinker();
-      rusage = l.defaultLookup().find("proc_pid_rusage").map(s -> l.downcallHandle(s,
-          FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS)))
-          .orElse(null);
-    }
-    return rusage;
   }
 
   private static long linuxRss() throws java.io.IOException {
@@ -89,27 +60,13 @@ final class Footprint {
       }
     }
     if (!HostOs.MAC) return 1;
-    try {
-      MethodHandle h = sysctl();
-      if (h == null) return 1;
-      try (Arena a = Arena.ofConfined()) {
-        MemorySegment value = a.allocate(ValueLayout.JAVA_INT);
-        MemorySegment size = a.allocate(ValueLayout.JAVA_LONG);
-        size.set(ValueLayout.JAVA_LONG, 0, 4);
-        int r = (int) h.invokeExact(a.allocateFrom("kern.memorystatus_vm_pressure_level"), value, size, MemorySegment.NULL, 0L);
-        return r == 0 ? value.get(ValueLayout.JAVA_INT, 0) : 1;
-      }
-    } catch (Throwable e) {
-      return 1;
-    }
+    int v = HeapTrim.sysctlInt("kern.memorystatus_vm_pressure_level");
+    return v > 0 ? v : 1;
   }
 
   /**
    * Whether the machine (or its container) is short of memory, for a standby to give way: macOS's memory pressure
-   * above normal; on Linux, memory still to be had below a tenth of the limit, and below 256 MB. The limit is the
-   * cgroup's (v2 memory.max, or v1's), what a pod's memory budget is, with its reclaimable file cache counted free;
-   * without one, the machine's (MemAvailable of MemTotal). Only standbys ask: an instance's own reactions to pressure
-   * (Host.Memory) stay macOS's.
+   * above normal; on Linux, memory still to be had below a tenth of the limit, and below 256 MB.
    */
   static boolean memoryShort() {
     if (HostOs.MAC) return pressure() > 1;
@@ -125,19 +82,8 @@ final class Footprint {
    */
   static int availablePercent() {
     if (HostOs.MAC) {
-      try {
-        MethodHandle h = sysctl();
-        if (h == null) return 100;
-        try (Arena a = Arena.ofConfined()) {
-          MemorySegment value = a.allocate(ValueLayout.JAVA_INT);
-          MemorySegment size = a.allocate(ValueLayout.JAVA_LONG);
-          size.set(ValueLayout.JAVA_LONG, 0, 4);
-          int r = (int) h.invokeExact(a.allocateFrom("kern.memorystatus_level"), value, size, MemorySegment.NULL, 0L);
-          return r == 0 ? value.get(ValueLayout.JAVA_INT, 0) : 100;
-        }
-      } catch (Throwable e) {
-        return 100;
-      }
+      int v = HeapTrim.sysctlInt("kern.memorystatus_level");
+      return v >= 0 ? v : 100;
     }
     long[] m = linuxMemory();
     return m == null ? 100 : (int) (100 * m[0] / m[1]);
@@ -182,19 +128,6 @@ final class Footprint {
       }
     }
     return new long[] {Math.max(0, limit - Math.max(0, used)), limit};
-  }
-
-  private static MethodHandle sysctl;
-  private static boolean sysctlLooked;
-
-  private static synchronized MethodHandle sysctl() {
-    if (!sysctlLooked) {
-      sysctlLooked = true;
-      Linker l = Linker.nativeLinker();
-      sysctl = l.defaultLookup().find("sysctlbyname").map(s -> l.downcallHandle(s, FunctionDescriptor.of(ValueLayout.JAVA_INT,
-          ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG))).orElse(null);
-    }
-    return sysctl;
   }
 
   /** CPU time this process has used, in ms, or -1. */

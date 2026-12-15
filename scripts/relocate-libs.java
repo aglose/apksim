@@ -6,7 +6,10 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.Remapper;
 
@@ -135,6 +138,342 @@ public class RelocateLibs {
     return mapName(n);
   }
 
+  /**
+   * Patches Robolectric's {@code AndroidTestEnvironment} so it does not eagerly construct {@code BouncyCastleProvider}
+   * (709 classes) in {@code <clinit>}, delegating instead to {@code dev.apksim.LazyBouncyCastle.provider()}.
+   */
+  static ClassVisitor patchAndroidTestEnvironment(ClassVisitor next) {
+    final String env = "org/robolectric/android/internal/AndroidTestEnvironment";
+    final String bc = "org/bouncycastle/jce/provider/BouncyCastleProvider";
+    final String bcDesc = "L" + bc + ";";
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor mv = super.visitMethod(access, name, desc, sig, ex);
+        if ("<clinit>".equals(name)) {
+          return new MethodVisitor(Opcodes.ASM9, mv) {
+            private int state;  // 0=idle, 1=saw NEW bc, 2=saw DUP, 3=saw INVOKESPECIAL <init>
+
+            private void flush() {
+              if (state >= 1) super.visitTypeInsn(Opcodes.NEW, bc);
+              if (state >= 2) super.visitInsn(Opcodes.DUP);
+              if (state >= 3) super.visitMethodInsn(Opcodes.INVOKESPECIAL, bc, "<init>", "()V", false);
+              state = 0;
+            }
+
+            @Override public void visitTypeInsn(int op, String type) {
+              if (state == 0 && op == Opcodes.NEW && bc.equals(type)) { state = 1; return; }
+              flush(); super.visitTypeInsn(op, type);
+            }
+            @Override public void visitInsn(int op) {
+              if (state == 1 && op == Opcodes.DUP) { state = 2; return; }
+              flush(); super.visitInsn(op);
+            }
+            @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
+              if (state == 2 && op == Opcodes.INVOKESPECIAL && bc.equals(o) && "<init>".equals(n) && "()V".equals(d)) {
+                state = 3; return;
+              }
+              flush(); super.visitMethodInsn(op, o, n, d, itf);
+            }
+            @Override public void visitFieldInsn(int op, String o, String n, String d) {
+              if (state == 3 && op == Opcodes.PUTSTATIC && env.equals(o) && "BOUNCY_CASTLE_PROVIDER".equals(n) && bcDesc.equals(d)) {
+                state = 0; return;  // drop eager new BouncyCastleProvider()
+              }
+              flush(); super.visitFieldInsn(op, o, n, d);
+            }
+            @Override public void visitEnd() { flush(); super.visitEnd(); }
+          };
+        }
+        return new MethodVisitor(Opcodes.ASM9, mv) {
+          @Override
+          public void visitFieldInsn(int op, String o, String n, String d) {
+            if (op == Opcodes.GETSTATIC && env.equals(o) && "BOUNCY_CASTLE_PROVIDER".equals(n) && bcDesc.equals(d)) {
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/LazyBouncyCastle", "provider",
+                  "()Ljava/security/Provider;", false);
+              return;
+            }
+            super.visitFieldInsn(op, o, n, d);
+          }
+        };
+      }
+    };
+  }
+
+  /**
+   * Patches Robolectric's {@code ResStringPool.setTo} so large pools (e.g. the framework's 173,826-entry table,
+   * 679 KB of mostly-null {@code String[]}) skip allocating {@code mCache}, delegating to
+   * {@code dev.apksim.HeapTrim.stringPoolCache(int)}. {@code stringAt_measured} already guards every access with
+   * {@code mCache != null}.
+   */
+  static ClassVisitor patchResStringPool(ClassVisitor next) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor mv = super.visitMethod(access, name, desc, sig, ex);
+        if (!"setTo".equals(name)) return mv;
+        return new MethodVisitor(Opcodes.ASM9, mv) {
+          private boolean pendingStringArray;
+
+          private void flush() {
+            if (pendingStringArray) {
+              super.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/String");
+              pendingStringArray = false;
+            }
+          }
+
+          @Override public void visitTypeInsn(int op, String type) {
+            flush();
+            if (op == Opcodes.ANEWARRAY && "java/lang/String".equals(type)) {
+              pendingStringArray = true;
+              return;
+            }
+            super.visitTypeInsn(op, type);
+          }
+
+          @Override public void visitFieldInsn(int op, String o, String n, String d) {
+            if (pendingStringArray && op == Opcodes.PUTFIELD && "mCache".equals(n) && "[Ljava/lang/String;".equals(d)) {
+              pendingStringArray = false;
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/HeapTrim", "stringPoolCache",
+                  "(I)[Ljava/lang/String;", false);
+              super.visitFieldInsn(op, o, n, d);
+              return;
+            }
+            flush();
+            super.visitFieldInsn(op, o, n, d);
+          }
+
+          @Override public void visitInsn(int op) { flush(); super.visitInsn(op); }
+          @Override public void visitIntInsn(int op, int operand) { flush(); super.visitIntInsn(op, operand); }
+          @Override public void visitVarInsn(int op, int var) { flush(); super.visitVarInsn(op, var); }
+          @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) { flush(); super.visitMethodInsn(op, o, n, d, itf); }
+          @Override public void visitJumpInsn(int op, org.objectweb.asm.Label l) { flush(); super.visitJumpInsn(op, l); }
+          @Override public void visitLabel(org.objectweb.asm.Label l) { flush(); super.visitLabel(l); }
+          @Override public void visitLdcInsn(Object v) { flush(); super.visitLdcInsn(v); }
+          @Override public void visitIincInsn(int var, int inc) { flush(); super.visitIincInsn(var, inc); }
+          @Override public void visitEnd() { flush(); super.visitEnd(); }
+        };
+      }
+    };
+  }
+
+  /**
+   * Patches Robolectric's {@code ShadowServiceManager} so {@code buildBinderServicesMap()} registers ~110 AIDL
+   * {@code I*Manager} interfaces by class name string instead of eagerly loading every AIDL interface class in
+   * {@code <clinit>}, and hooks {@code getBinderForService} misses into {@code LazyBinderServices.onMiss}.
+   */
+  static ClassVisitor patchShadowServiceManager(ClassVisitor next) {
+    final String ssm = "org/robolectric/shadows/ShadowServiceManager";
+    final String bs = ssm + "$BinderService";
+    final String bt = ssm + "$BinderType";
+    final String btDesc = "L" + bt + ";";
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if ("buildBinderServicesMap".equals(name)) {
+          return new MethodVisitor(Opcodes.ASM9, out) {
+            private org.objectweb.asm.Type pendingType;
+
+            private void flush() {
+              if (pendingType != null) {
+                super.visitLdcInsn(pendingType);
+                pendingType = null;
+              }
+            }
+
+            @Override public void visitLdcInsn(Object value) {
+              flush();
+              if (value instanceof org.objectweb.asm.Type t && t.getSort() == org.objectweb.asm.Type.OBJECT) {
+                pendingType = t;
+                return;
+              }
+              super.visitLdcInsn(value);
+            }
+
+            @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
+              if (pendingType != null) {
+                if (op == Opcodes.INVOKESTATIC && ssm.equals(o) && "addBinderService".equals(n)
+                    && "(Ljava/util/Map;Ljava/lang/String;Ljava/lang/Class;)V".equals(d)) {
+                  String cname = pendingType.getClassName();
+                  pendingType = null;
+                  super.visitLdcInsn(cname);
+                  super.visitMethodInsn(op, o, n, "(Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;)V", false);
+                  return;
+                }
+                if (op == Opcodes.INVOKEVIRTUAL && "java/lang/Class".equals(o) && "getName".equals(n)
+                    && "()Ljava/lang/String;".equals(d)) {
+                  String cname = pendingType.getClassName();
+                  pendingType = null;
+                  super.visitLdcInsn(cname);
+                  return;
+                }
+              }
+              flush();
+              super.visitMethodInsn(op, o, n, d, itf);
+            }
+
+            @Override public void visitInsn(int op) { flush(); super.visitInsn(op); }
+            @Override public void visitIntInsn(int op, int operand) { flush(); super.visitIntInsn(op, operand); }
+            @Override public void visitVarInsn(int op, int var) { flush(); super.visitVarInsn(op, var); }
+            @Override public void visitTypeInsn(int op, String type) { flush(); super.visitTypeInsn(op, type); }
+            @Override public void visitFieldInsn(int op, String o, String n, String d) { flush(); super.visitFieldInsn(op, o, n, d); }
+            @Override public void visitJumpInsn(int op, org.objectweb.asm.Label l) { flush(); super.visitJumpInsn(op, l); }
+            @Override public void visitLabel(org.objectweb.asm.Label l) { flush(); super.visitLabel(l); }
+            @Override public void visitIincInsn(int var, int inc) { flush(); super.visitIincInsn(var, inc); }
+            @Override public void visitInvokeDynamicInsn(String n, String d, org.objectweb.asm.Handle h, Object... a) {
+              flush(); super.visitInvokeDynamicInsn(n, d, h, a);
+            }
+            @Override public void visitEnd() { flush(); super.visitEnd(); }
+          };
+        }
+        if (("addBinderService".equals(name) || "addBinderServiceIfClassExists".equals(name))
+            && "(Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;)V".equals(desc)) {
+          // Replace eager Class.forName(className) with a lazy BinderService(null, className, NULL_PROXY, null).
+          return new MethodVisitor(Opcodes.ASM9) {
+            @Override public void visitCode() {
+              out.visitCode();
+              out.visitVarInsn(Opcodes.ALOAD, 0); // map
+              out.visitVarInsn(Opcodes.ALOAD, 1); // name
+              out.visitTypeInsn(Opcodes.NEW, bs);
+              out.visitInsn(Opcodes.DUP);
+              out.visitInsn(Opcodes.ACONST_NULL);
+              out.visitVarInsn(Opcodes.ALOAD, 2); // className
+              out.visitFieldInsn(Opcodes.GETSTATIC, bt, "NULL_PROXY", btDesc);
+              out.visitInsn(Opcodes.ACONST_NULL);
+              out.visitMethodInsn(Opcodes.INVOKESPECIAL, bs, "<init>",
+                  "(Ljava/lang/Class;Ljava/lang/String;" + btDesc + "Ljava/lang/Object;)V", false);
+              out.visitMethodInsn(Opcodes.INVOKEINTERFACE, "java/util/Map", "put",
+                  "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", true);
+              out.visitInsn(Opcodes.POP);
+              out.visitInsn(Opcodes.RETURN);
+              out.visitMaxs(8, 3);
+              out.visitEnd();
+            }
+          };
+        }
+        if ("getBinderForService".equals(name) && "(Ljava/lang/String;)Landroid/os/IBinder;".equals(desc)) {
+          return new MethodVisitor(Opcodes.ASM9, out) {
+            @Override public void visitInsn(int op) {
+              if (op == Opcodes.ACONST_NULL) {
+                super.visitVarInsn(Opcodes.ALOAD, 0);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/LazyBinderServices", "onMiss",
+                    "(Ljava/lang/String;)Landroid/os/IBinder;", false);
+                return;
+              }
+              super.visitInsn(op);
+            }
+          };
+        }
+        return out;
+      }
+    };
+  }
+
+  /**
+   * Patches {@code ShadowServiceManager$BinderService.createBinderImplementation} to resolve {@code clazz} lazily
+   * from {@code className} via {@code LazyBinderServices.resolve} on first {@code getBinder()} call.
+   */
+  static ClassVisitor patchShadowServiceManagerBinderService(ClassVisitor next) {
+    final String bs = "org/robolectric/shadows/ShadowServiceManager$BinderService";
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor mv = super.visitMethod(access, name, desc, sig, ex);
+        if (!"createBinderImplementation".equals(name)) return mv;
+        return new MethodVisitor(Opcodes.ASM9, mv) {
+          @Override public void visitFieldInsn(int op, String o, String n, String d) {
+            if (op == Opcodes.GETFIELD && bs.equals(o) && "clazz".equals(n) && "Ljava/lang/Class;".equals(d)) {
+              super.visitInsn(Opcodes.DUP);
+              super.visitFieldInsn(Opcodes.GETFIELD, bs, "clazz", "Ljava/lang/Class;");
+              super.visitInsn(Opcodes.SWAP);
+              super.visitFieldInsn(Opcodes.GETFIELD, bs, "className", "Ljava/lang/String;");
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/LazyBinderServices", "resolve",
+                  "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Class;", false);
+              return;
+            }
+            super.visitFieldInsn(op, o, n, d);
+          }
+
+          @Override public void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(Math.max(maxStack + 1, 5), maxLocals);
+          }
+        };
+      }
+    };
+  }
+
+  /**
+   * Patches Robolectric's {@code GraphicsShadowPicker}, {@code SQLiteShadowPicker}, and {@code LooperShadowPicker}
+   * subclasses so they pass {@code null} instead of the unused {@code ShadowLegacy*} class literal to
+   * {@code super(legacy, native)}. apksim always runs in {@code GraphicsMode.NATIVE}, {@code SQLiteMode.NATIVE}, and
+   * {@code LooperMode.PAUSED}, so legacy shadows are never selected and loading them wastes Metaspace and AOT RW.
+   */
+  static ClassVisitor patchShadowPicker(ClassVisitor next, String superName) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if (!"<init>".equals(name)) return out;
+        return new MethodVisitor(Opcodes.ASM9, out) {
+          private boolean afterAload0;
+          private boolean replacedFirst;
+
+          @Override public void visitVarInsn(int op, int var) {
+            afterAload0 = (op == Opcodes.ALOAD && var == 0);
+            super.visitVarInsn(op, var);
+          }
+
+          @Override public void visitLdcInsn(Object value) {
+            if (!replacedFirst && afterAload0 && value instanceof org.objectweb.asm.Type t && t.getSort() == org.objectweb.asm.Type.OBJECT) {
+              replacedFirst = true;
+              afterAload0 = false;
+              super.visitInsn(Opcodes.ACONST_NULL);
+              return;
+            }
+            afterAload0 = false;
+            super.visitLdcInsn(value);
+          }
+
+          @Override public void visitInsn(int op) { afterAload0 = false; super.visitInsn(op); }
+        };
+      }
+    };
+  }
+
+  /**
+   * Patches {@code LoadedArsc$LoadedPackage.Load} so system {@code resources.arsc} skips allocating Java objects for
+   * the ~3,655 non-active-locale {@code ResTable_type} chunks (~2 MB Tenured), delegating to
+   * {@code CppApkAssets.addResType(TypeSpecPtrBuilder, ResTable_type, boolean)}.
+   */
+  static ClassVisitor patchLoadedPackage(ClassVisitor next) {
+    final String builder = "org/robolectric/res/android/LoadedArsc$TypeSpecPtrBuilder";
+    final String resType = "Lorg/robolectric/res/android/ResourceTypes$ResTable_type;";
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if (!"Load".equals(name)) return out;
+        return new MethodVisitor(Opcodes.ASM9, out) {
+          @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
+            if (op == Opcodes.INVOKEVIRTUAL && builder.equals(o) && "AddType".equals(n)
+                && ("(" + resType + ")V").equals(d)) {
+              // Local 2 is `boolean system` in LoadedPackage.Load(Chunk, LoadedIdmap, boolean, boolean).
+              super.visitVarInsn(Opcodes.ILOAD, 2);
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "org/robolectric/res/android/CppApkAssets", "addResType",
+                  "(L" + builder + ";" + resType + "Z)V", false);
+              return;
+            }
+            super.visitMethodInsn(op, o, n, d, itf);
+          }
+
+          @Override public void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(maxStack + 1, maxLocals);
+          }
+        };
+      }
+    };
+  }
+
   static void relocate(Path in, Path out) throws IOException {
     try (ZipFile z = new ZipFile(in.toFile());
          ZipOutputStream zo = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(out)))) {
@@ -148,7 +487,24 @@ public class RelocateLibs {
         if (n.endsWith(".class")) {
           ClassReader r = new ClassReader(b);
           ClassWriter w = new ClassWriter(0);
-          r.accept(new ClassRemapper(w, REMAPPER), 0);
+          ClassVisitor cv = new ClassRemapper(w, REMAPPER);
+          String sup = r.getSuperName();
+          if (n.equals("org/robolectric/android/internal/AndroidTestEnvironment.class")) {
+            cv = patchAndroidTestEnvironment(cv);
+          } else if (n.equals("org/robolectric/res/android/ResStringPool.class")) {
+            cv = patchResStringPool(cv);
+          } else if (n.equals("org/robolectric/res/android/LoadedArsc$LoadedPackage.class")) {
+            cv = patchLoadedPackage(cv);
+          } else if (n.equals("org/robolectric/shadows/ShadowServiceManager.class")) {
+            cv = patchShadowServiceManager(cv);
+          } else if (n.equals("org/robolectric/shadows/ShadowServiceManager$BinderService.class")) {
+            cv = patchShadowServiceManagerBinderService(cv);
+          } else if ("org/robolectric/shadows/GraphicsShadowPicker".equals(sup)
+              || "org/robolectric/shadows/SQLiteShadowPicker".equals(sup)
+              || "org/robolectric/shadows/LooperShadowPicker".equals(sup)) {
+            cv = patchShadowPicker(cv, sup);
+          }
+          r.accept(cv, 0);
           b = w.toByteArray();
         } else if (n.equals("META-INF/MANIFEST.MF") && !e.isDirectory()) {
           b = stripManifestEntries(b);

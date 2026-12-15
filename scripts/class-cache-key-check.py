@@ -57,6 +57,7 @@ ALLOWED = {
 PROPERTIES = {
     "apksim.debugInfo": "the -debug suffix",
     "apksim.peephole": "the -raw suffix",
+    "apksim.stripKotlinMetadata": "the -nokm suffix",
     "apksim.coverage": "Coverage.cacheKey",
     "apksim.deps": "Probes.cacheKey",
     "apksim.deps.packages": "Probes.cacheKey",

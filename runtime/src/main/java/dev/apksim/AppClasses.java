@@ -90,6 +90,7 @@ final class AppClasses {
   private volatile ZipFile lazyZip;
   private volatile List<ZipFile> splitZips;
   private volatile ClassCache cache;
+  private volatile boolean stripKotlinMetadata;
   /** Where this APK's files appear on the class path: "/app/", or "/test/" for a test APK. */
   private final String root;
   /** Classes of the APK this one is tested against (a test APK calls the app's classes), or null. */
@@ -164,13 +165,32 @@ final class AppClasses {
       a.profileQueue.clear();
       a.seenSpec.clear();
       a.ahead.clear();
+      a.asked.clear();
     }
   }
 
-  /** Drops decoded DEX string/member caches and parsed class-pack indices on idle trim. */
+  /** Drops decoded DEX string/member caches, open APK ZipFiles, and parsed class-pack indices on idle trim. */
   static void trimIdle() {
     AppClasses a = activeApp;
     if (a == null || a.ready.getCount() != 0) return;
+    a.found.clear();
+    a.otherInterfaces.clear();
+    a.shapeHashes.clear();
+    a.asked.clear();
+    a.usableHints = null;
+    synchronized (a) {
+      if (a.lazyZip != null) {
+        try { a.lazyZip.close(); } catch (IOException ignored) {}
+        a.lazyZip = null;
+      }
+      if (a.splitZips != null) {
+        for (ZipFile z : a.splitZips) {
+          try { z.close(); } catch (IOException ignored) {}
+        }
+        a.splitZips = null;
+      }
+    }
+    for (int i = 0; i < a.defsByType.size(); i++) a.defsByType.set(i, null);
     for (DexFile dex : a.dexes) dex.clearCaches();
     ClassCache c = a.cache;
     if (c != null) c.trimIdle();
@@ -321,13 +341,15 @@ final class AppClasses {
         dexes.add(loadedDex[i]);
         defsByType.add(loadedDefs[i]);
       }
-      cache = hintName == null ? null : ClassCache.open(keys, hintName);
+      stripKotlinMetadata = shouldStripKotlinMetadata();
+      cache = hintName == null ? null : ClassCache.open(keys, hintName, stripKotlinMetadata);
     } else {
       initDexViaZipFile();
     }
     ready.countDown();
     // Kick off background acceleration immediately (while the main thread is still booting the framework).
-    if (cache != null) {
+    // Skip when a per-APK AOT cache already provides startup classes on -cp, or when opened offline by ApkAot.
+    if (cache != null && !Boolean.getBoolean("apksim.apkAot") && !"/isolated/".equals(root)) {
       if (!hints().isEmpty()) {
         startTranslateAhead();
         startLoadAhead();
@@ -445,7 +467,43 @@ final class AppClasses {
       dexes.add(dex);
       defsByType.add(dex.classDefsByType());
     }
-    cache = hintName == null ? null : ClassCache.open(keys, hintName);
+    stripKotlinMetadata = shouldStripKotlinMetadata();
+    cache = hintName == null ? null : ClassCache.open(keys, hintName, stripKotlinMetadata);
+  }
+
+  private int[] defsByType(int i) {
+    int[] d = defsByType.get(i);
+    if (d != null) return d;
+    synchronized (defsByType) {
+      d = defsByType.get(i);
+      if (d == null) {
+        d = dexes.get(i).classDefsByType();
+        defsByType.set(i, d);
+      }
+      return d;
+    }
+  }
+
+  private boolean hasClassInDexes(String name) {
+    for (int i = 0; i < dexes.size(); i++) {
+      int t = dexes.get(i).findClassType(name);
+      if (t >= 0 && defsByType(i)[t] >= 0) return true;
+    }
+    return false;
+  }
+
+  private boolean usesKotlinReflect() {
+    if (hasClassInDexes("kotlin/reflect/jvm/internal/ReflectionFactoryImpl")
+        || hasClassInDexes("com/squareup/moshi/kotlin/reflect/KotlinJsonAdapterFactory")
+        || hasClassInDexes("com/fasterxml/jackson/module/kotlin/KotlinModule")) {
+      return true;
+    }
+    return target != null && target.usesKotlinReflect();
+  }
+
+  private boolean shouldStripKotlinMetadata() {
+    if ("false".equals(System.getProperty("apksim.stripKotlinMetadata"))) return false;
+    return !usesKotlinReflect();
   }
 
   /** Single-pass scan of the APK's ZIP central directory for all classes*.dex entries, or null for zip64. */
@@ -553,9 +611,12 @@ final class AppClasses {
       at = NONE;
       for (int i = 0; i < dexes.size(); i++) {
         int t = dexes.get(i).findClassType(name);
-        if (t >= 0 && defsByType.get(i)[t] >= 0) {
-          at = new int[] {i, defsByType.get(i)[t]};
-          break;
+        if (t >= 0) {
+          int[] defs = defsByType(i);
+          if (defs[t] >= 0) {
+            at = new int[] {i, defs[t]};
+            break;
+          }
         }
       }
       found.putIfAbsent(name, at);
@@ -685,11 +746,13 @@ final class AppClasses {
   byte[] translate(String internalName) {
     int[] at = find(internalName);
     if (at == null) return null;
-    asked.add(internalName);
+    if (!firstFrame) asked.add(internalName);
     if (profileSet != null) profileAsk(internalName);
     if (cache != null) {
-      if (!aheadStarted) startTranslateAhead();
-      cache.loaded(internalName);
+      if (!aheadStarted && !Boolean.getBoolean("apksim.apkAot") && !"/isolated/".equals(root)) startTranslateAhead();
+      // Only record classes needed before first frame in normal launches: recording later screens or --instrument
+      // tests bloats the startup hint list and makes startLoadAhead() eagerly define thousands of unused classes.
+      if (!firstFrame && !"/isolated/".equals(root) && System.getProperty("apksim.instrument") == null) cache.loaded(internalName);
       Ahead done = ahead.remove(internalName);
       if (done != null) {
         commitAhead(internalName, at, done);
@@ -754,7 +817,7 @@ final class AppClasses {
         answers.computeIfAbsent(question, o -> (byte) answer(o));
         answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
         return shape(cls, name, desc);
-      }, sink).translate();
+      }, sink, stripKotlinMetadata).translate();
     } catch (RuntimeException e) {
       // The class loader would report this only as "class not found".
       System.err.println("[apksim] cannot translate " + internalName);
@@ -1194,6 +1257,29 @@ final class AppClasses {
    */
   static AppClasses isolated(Path apk) throws IOException {
     return new AppClasses(apk, "/isolated/", null, null, false);
+  }
+
+  /** Opens the APK's DEX files and class cache offline (no URLClassPath changes, no background threads) for {@link ApkAot}. */
+  static AppClasses forHints(Path apk, String hintName) throws IOException {
+    return new AppClasses(apk, "/isolated/", null, hintName, false);
+  }
+
+  /** Startup hints recorded for this APK, or empty if none yet. */
+  List<String> startupHints() {
+    ensureReady();
+    return hints();
+  }
+
+  /** The APK's loaded DEX files, in lookup order. */
+  List<DexFile> dexFiles() {
+    ensureReady();
+    return dexes;
+  }
+
+  /** True if {@code internalName} is defined in this APK's DEX files. */
+  boolean hasClass(String internalName) {
+    ensureReady();
+    return find(internalName) != null;
   }
 
   /** The test APK's classes, in DEX order, as "a.b.C". */

@@ -97,6 +97,9 @@ final class MappedClassPath {
     if (!ON) return;
     if (!INSTALLED.compareAndSet(false, true)) return;
     try {
+      // Ensure apksim.jar (index 0 on the class path) is already opened into ucp.loaders on cold launches where
+      // app.aot loaded Main without opening URLClassPath yet; otherwise it sits at the head of unopenedUrls.
+      ClassLoader.getSystemResource("dev/apksim/Main.class");
       ClassLoader app = ClassLoader.getSystemClassLoader();
       Field ucpField = findField(app.getClass(), "ucp");
       if (ucpField == null) return;
@@ -168,11 +171,14 @@ final class MappedClassPath {
           newLoaders.add(loader);
         }
 
+        List<URL> keptUnopened = new ArrayList<>();
         while (!unopened.isEmpty()) {
-          URL next = unopened.peekFirst();
+          URL next = unopened.pollFirst();
           File file = replaceableJar(next);
-          if (file == null) break;
-          unopened.pollFirst();
+          if (file == null) {
+            keptUnopened.add(next);
+            continue;
+          }
           String key = urlNoFragString(next);
           if (lmap.containsKey(key)) continue;
           jarCount++;
@@ -189,6 +195,7 @@ final class MappedClassPath {
           }
         }
         flushLibGroup(pendingLibs, pendingKeys, newLoaders, lmap, installedGroups, loaderCtor);
+        for (URL u : keptUnopened) unopened.addLast(u);
 
         loaders.clear();
         loaders.addAll(newLoaders);
@@ -515,7 +522,7 @@ final class MappedClassPath {
           }
           mapped = bufs;
         }
-        GroupIndex built = GroupIndex.build(bufs);
+        GroupIndex built = GroupIndex.loadOrBuild(files, bufs);
         if (built == null) {
           initFallbacks();
           return null;
@@ -588,34 +595,100 @@ final class MappedClassPath {
   }
 
   /**
-   * Unified open-addressed hash table over one or more mapped JARs. Multi-release versioned entries
-   * ({@code META-INF/versions/<v>/<name>} with {@code v <= RUNTIME_VERSION}) are resolved at build time directly under
-   * their logical name {@code <name>}, so every lookup is a single O(1) probe with zero string allocations.
+   * Unified open-addressed hash table over one or more mapped JARs, stored in a read-only mmapped index file under
+   * {@code STATE/cache/framework/} so it consumes zero Java heap across standbys and launches. Multi-release versioned
+   * entries ({@code META-INF/versions/<v>/<name>} with {@code v <= RUNTIME_VERSION}) are resolved at build time
+   * directly under their logical name {@code <name>}, so every lookup is a single O(1) probe with zero allocations.
    */
   private static final class GroupIndex {
+    private static final int IDX_MAGIC = 0x41504B49;  // "APKI"
+    private static final int IDX_VERSION = 1;
+    private static final int HEADER_BYTES = 16;
+
     private final ByteBuffer[] bufs;
-    private final int[] cenOffs;
-    private final short[] jarIds;
-    /** Byte offset added to the CEN name offset (0 for ordinary entries; length of "META-INF/versions/N/" for MR). */
-    private final byte[] namePrefixLens;
+    /** Little-endian read-only buffer (mmapped from disk cache, or heap ByteBuffer fallback if cache dir unwritable). */
+    private final ByteBuffer idx;
+    private final int jarIdsOff;    // -1 if single-jar group
+    private final int prefixOff;    // -1 if no multi-release entries
     private final int mask;
 
-    private GroupIndex(ByteBuffer[] bufs, int[] cenOffs, short[] jarIds, byte[] namePrefixLens) {
+    private GroupIndex(ByteBuffer[] bufs, ByteBuffer idx, int cap, boolean multiJar, boolean anyMr) {
       this.bufs = bufs;
-      this.cenOffs = cenOffs;
-      this.jarIds = jarIds;
-      this.namePrefixLens = namePrefixLens;
-      this.mask = cenOffs.length - 1;
+      this.idx = idx;
+      this.mask = cap - 1;
+      int next = HEADER_BYTES + (cap << 2);
+      this.jarIdsOff = multiJar ? next : -1;
+      if (multiJar) next += (cap << 1);
+      this.prefixOff = anyMr ? next : -1;
     }
 
-    static GroupIndex build(MappedByteBuffer[] mbb) {
+    static GroupIndex loadOrBuild(List<File> files, MappedByteBuffer[] mbb) {
       int nJars = mbb.length;
       if (nJars > Short.MAX_VALUE) return null;
       ByteBuffer[] bufs = new ByteBuffer[nJars];
+      for (int j = 0; j < nJars; j++) {
+        bufs[j] = mbb[j].duplicate().order(ByteOrder.LITTLE_ENDIAN);
+      }
+      java.nio.file.Path cacheFile = indexCachePath(files);
+      if (cacheFile != null) {
+        GroupIndex cached = tryMapCache(cacheFile, bufs, nJars > 1);
+        if (cached != null) return cached;
+      }
+      return buildAndCache(bufs, cacheFile);
+    }
+
+    private static java.nio.file.Path indexCachePath(List<File> files) {
+      String cacheRoot = System.getProperty("apksim.cacheRoot");
+      if (cacheRoot == null || cacheRoot.isEmpty()) return null;
+      try {
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        md.update((byte) IDX_VERSION);
+        md.update(Integer.toString(RUNTIME_VERSION).getBytes(StandardCharsets.UTF_8));
+        for (File f : files) {
+          md.update(f.getName().getBytes(StandardCharsets.UTF_8));
+          md.update((byte) ':');
+          md.update(Long.toString(f.length()).getBytes(StandardCharsets.UTF_8));
+          md.update((byte) ':');
+          md.update(Long.toString(f.lastModified()).getBytes(StandardCharsets.UTF_8));
+          md.update((byte) '\n');
+        }
+        byte[] d = md.digest();
+        String hex = java.util.HexFormat.of().formatHex(d, 0, 8);
+        return java.nio.file.Path.of(cacheRoot, "framework", "cp-" + hex + ".idx");
+      } catch (Exception e) {
+        return null;
+      }
+    }
+
+    private static GroupIndex tryMapCache(java.nio.file.Path file, ByteBuffer[] bufs, boolean expectMulti) {
+      try {
+        if (!java.nio.file.Files.isRegularFile(file)) return null;
+        long size = java.nio.file.Files.size(file);
+        if (size < HEADER_BYTES || size > Integer.MAX_VALUE) return null;
+        try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
+          MappedByteBuffer m = ch.map(FileChannel.MapMode.READ_ONLY, 0, size);
+          m.order(ByteOrder.LITTLE_ENDIAN);
+          if (m.getInt(0) != IDX_MAGIC || m.getInt(4) != IDX_VERSION) return null;
+          int cap = m.getInt(8);
+          int flags = m.getInt(12);
+          if (cap < 16 || (cap & (cap - 1)) != 0) return null;
+          boolean multiJar = (flags & 1) != 0;
+          boolean anyMr = (flags & 2) != 0;
+          if (multiJar != expectMulti) return null;
+          long expected = HEADER_BYTES + ((long) cap << 2) + (multiJar ? ((long) cap << 1) : 0L) + (anyMr ? cap : 0L);
+          if (size != expected) return null;
+          return new GroupIndex(bufs, m, cap, multiJar, anyMr);
+        }
+      } catch (Throwable ignored) {
+        return null;
+      }
+    }
+
+    private static GroupIndex buildAndCache(ByteBuffer[] bufs, java.nio.file.Path cacheFile) {
+      int nJars = bufs.length;
       CenInfo[] infos = new CenInfo[nJars];
       long totalEntries = 0;
       for (int j = 0; j < nJars; j++) {
-        bufs[j] = mbb[j].duplicate().order(ByteOrder.LITTLE_ENDIAN);
         infos[j] = readCenInfo(bufs[j]);
         if (infos[j] == null) return null;
         totalEntries += infos[j].entryCount;
@@ -634,17 +707,14 @@ final class MappedClassPath {
       Arrays.fill(cenOffs, -1);
       int mask = cap - 1;
 
-      // Insert jars in classpath order so earlier jars win on duplicate entry names.
-      // Within a multi-release jar, insert higher-versioned META-INF/versions/<v>/ entries before lower/base entries.
       for (int j = 0; j < nJars; j++) {
         ByteBuffer b = bufs[j];
         CenInfo ci = infos[j];
         int pos = ci.cenOffset;
         int end = ci.cenOffset + ci.cenSize;
         int manifestCen = -1;
-        List<int[]> mrEntries = null; // {version, cenPos, prefixLen}
+        List<int[]> mrEntries = null;
 
-        // First pass: check if this jar has any META-INF/versions/ entries and locate manifest.
         for (int i = 0; i < ci.entryCount; i++) {
           if (pos + 46 > end || b.getInt(pos) != CEN_SIG) return null;
           int nameLen = b.getShort(pos + 28) & 0xffff;
@@ -675,7 +745,6 @@ final class MappedClassPath {
           pos = nameOff + nameLen + extraLen + commentLen;
         }
 
-        // Insert resolved multi-release entries first (highest version descending) so they shadow base entries in this jar.
         if (mrEntries != null && manifestCen >= 0 && isMultiRelease(b, manifestCen)) {
           if (prefixLens == null) prefixLens = new byte[cap];
           anyMr = true;
@@ -691,7 +760,6 @@ final class MappedClassPath {
           }
         }
 
-        // Insert all regular entries of jar j.
         pos = ci.cenOffset;
         for (int i = 0; i < ci.entryCount; i++) {
           int nameLen = b.getShort(pos + 28) & 0xffff;
@@ -702,7 +770,39 @@ final class MappedClassPath {
           pos = nameOff + nameLen + extraLen + commentLen;
         }
       }
-      return new GroupIndex(bufs, cenOffs, jarIds, anyMr ? prefixLens : null);
+
+      int totalBytes = HEADER_BYTES + (cap << 2) + (multiJar ? (cap << 1) : 0) + (anyMr ? cap : 0);
+      ByteBuffer packed = ByteBuffer.allocate(totalBytes).order(ByteOrder.LITTLE_ENDIAN);
+      packed.putInt(IDX_MAGIC);
+      packed.putInt(IDX_VERSION);
+      packed.putInt(cap);
+      packed.putInt((multiJar ? 1 : 0) | (anyMr ? 2 : 0));
+      for (int v : cenOffs) packed.putInt(v);
+      if (multiJar) {
+        for (short s : jarIds) packed.putShort(s);
+      }
+      if (anyMr) {
+        packed.put(prefixLens);
+      }
+      packed.flip();
+
+      if (cacheFile != null && !BeamSandbox.ON) {
+        try {
+          java.nio.file.Files.createDirectories(cacheFile.getParent());
+          java.nio.file.Path tmp = cacheFile.resolveSibling(cacheFile.getFileName() + ".tmp." + ProcessHandle.current().pid());
+          try (FileChannel out = FileChannel.open(tmp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+            while (packed.hasRemaining()) out.write(packed);
+          }
+          java.nio.file.Files.move(tmp, cacheFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+              java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+          GroupIndex mapped = tryMapCache(cacheFile, bufs, multiJar);
+          if (mapped != null) return mapped;
+        } catch (Throwable ignored) {
+          // Fall back to in-memory buffer.
+        }
+      }
+      packed.rewind();
+      return new GroupIndex(bufs, packed, cap, multiJar, anyMr);
     }
 
     private static void insertIfAbsent(ByteBuffer[] bufs, int[] cenOffs, short[] jarIds, byte[] prefixLens, int mask,
@@ -727,6 +827,18 @@ final class MappedClassPath {
       }
     }
 
+    private int cenOffAt(int slot) {
+      return idx.getInt(HEADER_BYTES + (slot << 2));
+    }
+
+    private int jarIdAt(int slot) {
+      return jarIdsOff >= 0 ? idx.getShort(jarIdsOff + (slot << 1)) : 0;
+    }
+
+    private int prefixLenAt(int slot) {
+      return prefixOff >= 0 ? (idx.get(prefixOff + slot) & 0xff) : 0;
+    }
+
     int findSlot(String name) {
       byte[] utf8 = null;
       int len = name.length();
@@ -744,10 +856,10 @@ final class MappedClassPath {
       }
       int slot = h & mask;
       while (true) {
-        int cenOff = cenOffs[slot];
+        int cenOff = cenOffAt(slot);
         if (cenOff < 0) return -1;
-        ByteBuffer b = bufs[jarIds != null ? jarIds[slot] : 0];
-        int pLen = namePrefixLens != null ? (namePrefixLens[slot] & 0xff) : 0;
+        ByteBuffer b = bufs[jarIdAt(slot)];
+        int pLen = prefixLenAt(slot);
         int nLen = (b.getShort(cenOff + 28) & 0xffff) - pLen;
         if (nLen == len) {
           int nOff = cenOff + 46 + pLen;
@@ -762,12 +874,12 @@ final class MappedClassPath {
     }
 
     long uncompSize(int slot) {
-      ByteBuffer b = bufs[jarIds != null ? jarIds[slot] : 0];
-      return b.getInt(cenOffs[slot] + 24) & 0xffffffffL;
+      ByteBuffer b = bufs[jarIdAt(slot)];
+      return b.getInt(cenOffAt(slot) + 24) & 0xffffffffL;
     }
 
     byte[] readSlot(int slot) throws IOException {
-      return readBytesFrom(bufs[jarIds != null ? jarIds[slot] : 0], cenOffs[slot]);
+      return readBytesFrom(bufs[jarIdAt(slot)], cenOffAt(slot));
     }
 
     private static byte[] readBytesFrom(ByteBuffer b, int cenOff) throws IOException {

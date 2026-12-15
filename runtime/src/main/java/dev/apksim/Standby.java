@@ -74,9 +74,9 @@ final class Standby {
       quit(pidFile, sock);
     }
     awaitCompilerIdle();
-    // Launch work that needs no APK: sweeping dead instances' scratch, and the window's library (Cocoa).
+    // Launch work that needs no APK: sweeping dead instances' scratch.
+    // SimWindow.preload() is deferred to SimWindow.open() so headless launches and waiting standbys do not map AppKit/Metal.
     Storage.initScratch();
-    SimWindow.preload();
     // Pre-initialize HeapTrim (ManagementFactory's ServiceLoader walks the class path) and libstandby + Footprint
     // BEFORE closing the class path's JarFiles so nothing reopens them right after.
     HeapTrim.available();
@@ -86,6 +86,7 @@ final class Standby {
     // Replace class-path JarLoaders with zero-heap mapped ZIP readers (android-all-flat.jar alone is ~7.4 MB of
     // ZipFile$Source CEN/entries), closing the already-opened JarFiles while single-threaded before listening.
     MappedClassPath.install(true);
+    org.robolectric.res.android.ZipArchiveHandle.trimIdle();
     // First GC queues Cleaners (HardwareRenderer's native proxy) and Finalizers (ResStringPool) and advances the
     // SoftReference clock; runFinalization drains them; the second GC clears dead SoftReferences and trims pages.
     System.gc();
@@ -105,11 +106,19 @@ final class Standby {
     long readyAt = System.currentTimeMillis();
     long until = readyAt + idleMs;
     long[] tight = tightRule();
+    boolean postMallocTrimmed = false;
     while (true) {
       byte[] msg = nativeAccept(listen, 2000);
       boolean stale = jarStamp() != jar || !ownsPidFile(pidFile);
       if (msg == null) {
-        // A standby is a cache (~150 MB): it gives way when the Mac, or the container on Linux, runs short of
+        // HotSpot's WatcherThread purges freed C1 compiler arena chunks every 5 s: flush malloc once after that so
+        // waiting standbys return those empty arena pages to macOS.
+        long now = System.currentTimeMillis();
+        if (!postMallocTrimmed && now - readyAt >= 5500) {
+          postMallocTrimmed = true;
+          HeapTrim.trimMalloc();
+        }
+        // A standby is a cache: it gives way when the Mac, or the container on Linux, runs short of
         // memory, and the next launch is cold.
         if (Footprint.memoryShort()) {
           System.err.println("[apksim] standby: the system is short of memory, quitting");
@@ -117,7 +126,6 @@ final class Standby {
         }
         // Before that: with memory getting tight, a standby unused for a while is unlikely to be wanted soon enough
         // to be worth what it holds.
-        long now = System.currentTimeMillis();
         if (now - readyAt > tight[1] && Footprint.availablePercent() < tight[0]) {
           System.err.printf("[apksim] standby: unused for %d s with %d%% of memory left, quitting%n", (now - readyAt) / 1000,
               Footprint.availablePercent());
@@ -193,24 +201,12 @@ final class Standby {
    */
   private static void awaitCompilerIdle() {
     if (!Boolean.parseBoolean(System.getProperty("apksim.standbyJitIdle", "true"))) return;
-    var jit = java.lang.management.ManagementFactory.getCompilationMXBean();
-    if (jit == null || !jit.isCompilationTimeMonitoringSupported()) return;
-    long last = -1;
-    long quietSince = System.nanoTime();
-    long until = System.nanoTime() + 10_000_000_000L;
-    while (System.nanoTime() < until) {
-      long t = jit.getTotalCompilationTime();
-      if (t != last) {
-        last = t;
-        quietSince = System.nanoTime();
-      } else if (System.nanoTime() - quietSince > 300_000_000L) {
-        break;
-      }
-      try {
-        Thread.sleep(50);
-      } catch (InterruptedException e) {
-        return;
-      }
+    // Brief pause for C1 to drain any queued warm-up compilations without loading java.lang.management / JMX / JFR
+    // (~24-40 unshared classes in Metaspace).
+    try {
+      Thread.sleep(150);
+    } catch (InterruptedException ignored) {
+      Thread.currentThread().interrupt();
     }
     Timing.mark("standby-jit-idle");
   }

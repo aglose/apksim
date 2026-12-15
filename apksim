@@ -56,7 +56,7 @@ fi
 if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
       && ( "$ROOT" == */Caskroom/apksim/* || "$ROOT" == "${HOME:-}/.local/share/apksim/"* ) \
       && ! ( "${1:-}" == beam && ( "${2:-}" == install || "${2:-}" == uninstall ) ) \
-      && "${1:-}" != --spawn-standby && "${1:-}" != --standby && "${1:-}" != --crash-summary ]]; then
+      && "${1:-}" != --spawn-standby && "${1:-}" != --standby && "${1:-}" != --crash-summary && "${1:-}" != --build-apk-aot ]]; then
   PIN=""; { read -r PIN < "$VERSIONS/use"; } 2>/dev/null || true
   # Not one before 0.71.0 (MIN in scripts/use.sh), pinned while `use` still took it: its sandbox lets an app rewrite a
   # Homebrew install of apksim.
@@ -81,6 +81,61 @@ read_aot_root() {
   { read -r built < "$STATE/app.aot.release"; } 2>/dev/null || true
   { read -r now < "$ROOT/work/release"; } 2>/dev/null || true
   if [[ -z "$built" || "$built" != "$now" || "$ROOT/work/apksim.jar" -nt "$STATE/app.aot" ]]; then AOT_ROOT=""; fi
+}
+# Per-APK AOT cache key and runtime stamp: one stat call covers the APK, runtime jar, flattened framework jar, and
+# framework AOT cache so any APK rebuild or runtime/training change cleanly invalidates the per-APK cache.
+apk_cds_info() {
+  local apk="$1" s1 s2 s3 s4
+  APK_CDS_KEY="" APK_CDS_RT_STAT=""
+  if [[ "$OS" == Darwin ]]; then
+    { read -r s1; read -r s2; read -r s3; read -r s4; } < <(
+      stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" 2>/dev/null
+    ) || return 1
+  else
+    { read -r s1; read -r s2; read -r s3; read -r s4; } < <(
+      stat -L -c '%i_%s_%Y' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" 2>/dev/null
+    ) || return 1
+  fi
+  [[ -n "$s1" && -n "$s2" && -n "$s3" && -n "$s4" ]] || return 1
+  APK_CDS_KEY="$s1"
+  APK_CDS_RT_STAT="$s2:$s3:$s4"
+}
+# Resolves the JDK binary into JAVA (shared by --build-apk-aot and normal launches).
+find_java() {
+  if [[ "$OS" == Darwin ]]; then
+    JAVA="${APKSIM_JAVA:-}"
+    if [[ -z "$JAVA" ]]; then
+      local jh=""
+      [[ -f "$ROOT/work/jdk.path" ]] && read -r jh < "$ROOT/work/jdk.path" || true
+      [[ -n "$jh" && "$jh" != /* ]] && jh="$ROOT/$jh"
+      for jh in "$jh" "$ROOT/work/jdk-24/Contents/Home" /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home; do
+        [[ -n "$jh" && -x "$jh/bin/java" ]] && break
+      done
+      JAVA="$jh/bin/java"
+    fi
+  else
+    JAVA="${APKSIM_JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}"
+  fi
+}
+# Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).
+build_base_cp() {
+  TMP="${TMPDIR:-/tmp}"
+  LIBDIR="$ROOT/work/runtime/lib"
+  LIBS="${TMP%/}/apksim-rt-$(printf '%s' "$ROOT" | { shasum 2>/dev/null || sha1sum; } | cut -c1-12)"
+  [[ -L "$LIBS" && ! -e "$LIBS" ]] && rm -f "$LIBS"
+  if [[ -e "$LIBS" && "$(readlink "$LIBS")" != "$LIBDIR" ]]; then
+    if [[ -n "${APKSIM_SANDBOXED:-}" ]]; then LIBS="$LIBDIR"; else rm -f "$LIBS"; fi
+  fi
+  if [[ ! -e "$LIBS" ]] && ! ln -sn "$LIBDIR" "$LIBS" 2>/dev/null && [[ ! -e "$LIBS" ]]; then
+    if [[ -n "${APKSIM_SANDBOXED:-}" && "$ROOT" != *" "* ]]; then LIBS="$LIBDIR"
+    else echo "[apksim] cannot link $LIBS to $LIBDIR" >&2; exit 1; fi
+  fi
+  if [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && -f "$ROOT/work/runtime/android-all-flat.jar" ]]; then
+    CP="$ROOT/work/apksim.jar:$ROOT/work/runtime/android-all-flat.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | grep -v android-all-instrumented- | tr '\n' ':')"
+  else
+    CP="$ROOT/work/apksim.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | tr '\n' ':')"
+  fi
+  CP="${CP%:}"
 }
 # An installed release builds the startup cache in the background (once, and after an upgrade: a new folder or release), from the
 # first launch that finds app.aot.root naming another folder, or when the beam agent starts. Detached, so the launch goes
@@ -228,6 +283,61 @@ EOF
     # upgrade, which a beamed launch cannot (issue 559).
     [[ ( -z "${2:-}" || "${2:-}" == --* ) && "${2:-}" != --help && "${2:-}" != -h ]] && start_training ;;
 esac
+# Builds a per-APK framed JAR and Leyden AOT cache in STATE/cache/cds so cold launches map startup APK classes from
+# clean shared file pages instead of private Metaspace (dev.apksim.ApkAot).
+if [[ "${1:-}" == --build-apk-aot ]]; then
+  shift
+  CDS_BG="" CDS_WAIT_PID=""
+  while [[ $# -gt 1 ]]; do
+    case "$1" in
+      --background) CDS_BG=1; shift ;;
+      --wait-pid) CDS_WAIT_PID="$2"; shift 2 ;;
+      *) break ;;
+    esac
+  done
+  CDS_APK="${1:-}"
+  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] APK" >&2; exit 2; }
+  [[ "$CDS_APK" == /* ]] || CDS_APK="$PWD/${CDS_APK#./}"
+  [[ "$CDS_APK" == *.apk && -f "$CDS_APK" ]] || exit 0
+  if [[ -n "$CDS_WAIT_PID" && "$CDS_WAIT_PID" =~ ^[0-9]+$ ]]; then
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      kill -0 "$CDS_WAIT_PID" 2>/dev/null || break
+      sleep 0.5
+    done
+  fi
+  read_aot_root
+  [[ "$AOT_ROOT" == "$ROOT" && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 ]] || exit 0
+  apk_cds_info "$CDS_APK" || exit 0
+  CDS_DIR="$STATE/cache/cds"
+  [[ -L "$CDS_DIR" ]] && rm -f "$CDS_DIR"
+  mkdir -p "$CDS_DIR"
+  [[ -L "$CDS_DIR/build.pid" ]] && rm -f "$CDS_DIR/build.pid"
+  if ! (set -C; echo $$ > "$CDS_DIR/build.pid") 2>/dev/null; then
+    OTHER="$(cat "$CDS_DIR/build.pid" 2>/dev/null || true)"
+    if [[ -n "$OTHER" ]] && kill -0 "$OTHER" 2>/dev/null; then exit 0; fi
+    echo $$ > "$CDS_DIR/build.pid"
+  fi
+  trap '[[ "$(cat "$CDS_DIR/build.pid" 2>/dev/null || true)" == "$$" ]] && rm -f "$CDS_DIR/build.pid"; true' EXIT
+  find_java
+  build_base_cp
+  CDS_STAMP="$CDS_DIR/$APK_CDS_KEY.stamp"
+  CDS_JAR="$CDS_DIR/$APK_CDS_KEY.jar"
+  CDS_AOT="$CDS_DIR/$APK_CDS_KEY.aot"
+  if [[ -f "$CDS_STAMP" && ! -L "$CDS_STAMP" && -f "$CDS_JAR" && ! -L "$CDS_JAR" && -f "$CDS_AOT" && ! -L "$CDS_AOT" ]]; then
+    { read -r L1; read -r L2; read -r L3; } < "$CDS_STAMP" 2>/dev/null || true
+    [[ "${L1:-}" == "$ROOT" && "${L2:-}" == "$APK_CDS_RT_STAT" && "${L3:-}" == "$CP" ]] && exit 0
+  fi
+  PRIO=()
+  if [[ -n "$CDS_BG" ]]; then
+    if [[ "$OS" == Darwin ]]; then PRIO=(taskpolicy -c utility); else PRIO=(nice -n 15); fi
+  fi
+  "${PRIO[@]+"${PRIO[@]}"}" "$JAVA" -XX:+UseSerialGC -Xmx2g -XX:TieredStopAtLevel=1 -Djava.awt.headless=true \
+    -Drobolectric.dependency.dir="$LIBS" \
+    -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" \
+    -Dapksim.apkAot=true -Dapksim.quiet=true -cp "$CP" dev.apksim.ApkAot \
+    "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP"
+  exit $?
+fi
 # Warm launches: a standby is a JVM that has already booted the framework and waits for an APK (Standby.java). It
 # is per apksim folder and sandbox flags. Instances start one in the background after their first
 # frame (--spawn-standby); a launch hands its APK and terminal to it (apksim-client), or launches cold if there is
@@ -367,10 +477,10 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       CONTROL_TOKEN_FILE="$2"; [[ "$2" == /* ]] || CONTROL_TOKEN_FILE="$PWD/$2"
       EXTRA+=("-Dapksim.controlTokenFile=$CONTROL_TOKEN_FILE"); shift 2 ;;
     --adb) EXTRA+=("-Dapksim.adb=$2"); shift 2 ;;
-    --jvm) EXTRA+=("$2"); shift 2 ;;
+    --jvm) EXTRA+=("$2"); USER_JVM=1; shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache).
-    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); shift 2 ;;
+    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;
     --device) EXTRA+=("-Dapksim.device=$2"); shift 2 ;;
     # A folding device's posture at launch (pixel-10-pro-fold): closed starts on the cover display.
     --fold)
@@ -586,7 +696,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # Failure bundles (test runs): what each failing test left, in DIR/<class>/<method>-<hash>/ (docs/plan.md phase 5).
     --bundles) mkdir -p "$2" && BUNDLES="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.bundles=$BUNDLES"); shift 2 ;;
     # Coverage (test runs): hit counts per method and line, one file per process in DIR (docs/coverage.md).
-    --coverage) mkdir -p "$2" && COVERAGE_DIR="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.coverage=true" "-Dapksim.coverage.dir=$COVERAGE_DIR"); shift 2 ;;
+    --coverage) mkdir -p "$2" && COVERAGE_DIR="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.coverage=true" "-Dapksim.coverage.dir=$COVERAGE_DIR"); APK_AOT_OFF=1; shift 2 ;;
     --bundles-on) EXTRA+=("-Dapksim.bundles.on=$2"); shift 2 ;;
     --bundles-max) EXTRA+=("-Dapksim.bundles.max=$2"); shift 2 ;;
     --bundles-redact) EXTRA+=("-Dapksim.bundles.redact.${REDACT_N:-0}=$2"); REDACT_N=$((${REDACT_N:-0} + 1)); shift 2 ;;
@@ -613,7 +723,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # sites, recomposition counts, views' XML attributes. Without it each is a control command and a `recreate`.
     --ui-inspect)
       [[ "$2" =~ ^(names|recompositions|attributes)(,(names|recompositions|attributes))*$ ]] || { echo "--ui-inspect takes names, recompositions, attributes (comma-separated)" >&2; exit 2; }
-      EXTRA+=("-Dapksim.uiInspect=$2"); shift 2 ;;
+      EXTRA+=("-Dapksim.uiInspect=$2"); APK_AOT_OFF=1; shift 2 ;;
     # The network inspector (serve --inspect-network, docs/pr-preview.md): exchanges kept in memory and reported to a viewer.
     --network-inspect) EXTRA+=("-Dapksim.networkInspect=true"); shift ;;
     # A serve or beam session that opted out of the inspector (issue 389): the server's own marker, nothing to turn on.
@@ -817,22 +927,7 @@ if [[ ( -n "${APKSIM_BEAM_SANDBOX:-}" || -n "${APKSIM_COLD_WHY_LOG:-}" ) && -z "
   fi
   [[ -n "$COLD_WHY" ]] && printf '[apksim] cold launch: %s (standby name "%s")\n' "$COLD_WHY" "$FLAGS" >&2
 fi
-if [[ "$OS" == Darwin ]]; then
-  # The JDK scripts/build.sh compiled with (scripts/jdk.sh finds it), read with a builtin. A path relative to this
-  # folder is setup's own work/jdk-24. If the recorded JDK is gone (moved or removed), fall back to work/jdk-24,
-  # then Homebrew's openjdk.
-  JAVA="${APKSIM_JAVA:-}"
-  if [[ -z "$JAVA" ]]; then
-    JDK_HOME=""; [[ -f "$ROOT/work/jdk.path" ]] && read -r JDK_HOME < "$ROOT/work/jdk.path" || true
-    [[ -n "$JDK_HOME" && "$JDK_HOME" != /* ]] && JDK_HOME="$ROOT/$JDK_HOME"
-    for JDK_HOME in "$JDK_HOME" "$ROOT/work/jdk-24/Contents/Home" /opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home; do
-      [[ -n "$JDK_HOME" && -x "$JDK_HOME/bin/java" ]] && break
-    done
-    JAVA="$JDK_HOME/bin/java"
-  fi
-else
-  JAVA="${APKSIM_JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}"
-fi
+find_java
 if [[ -n "${SKIN:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx512m -XX:TieredStopAtLevel=1 -Djava.awt.headless=true -cp "$ROOT/work/apksim.jar" dev.apksim.skin.Skins "$@"
 fi
@@ -937,27 +1032,7 @@ unset APKSIM_RESTART APKSIM_RELAUNCH
 # The runtime's class path is work/runtime/lib: work/lib's jars with the runtime's own libraries relocated, so an app's
 # copy of Guava is the one its code gets (scripts/build.sh, relocate-libs.java). Robolectric mishandles spaces in its
 # dependency path, so always go through a link without any.
-TMP="${TMPDIR:-/tmp}"
-LIBDIR="$ROOT/work/runtime/lib"
-LIBS="${TMP%/}/apksim-rt-$(printf '%s' "$ROOT" | { shasum 2>/dev/null || sha1sum; } | cut -c1-12)"
-# Two launches starting together (a first launch and the training it starts) can both find no link. Never `ln -f`:
-# its unlink would take away a link the other launch is already reading. The slower one fails "File exists" once the
-# other's link is there, which is what it wanted. Only a dangling link (work/runtime/lib gone and back) is removed first.
-# A link to anywhere else (planted by an app before its sandbox refused it) is replaced; inside a sandbox, which may not
-# touch it, the folder is used as it is when its path has no space.
-[[ -L "$LIBS" && ! -e "$LIBS" ]] && rm -f "$LIBS"
-if [[ -e "$LIBS" && "$(readlink "$LIBS")" != "$LIBDIR" ]]; then
-  if [[ -n "${APKSIM_SANDBOXED:-}" ]]; then LIBS="$LIBDIR"; else rm -f "$LIBS"; fi
-fi
-if [[ ! -e "$LIBS" ]] && ! ln -sn "$LIBDIR" "$LIBS" 2>/dev/null && [[ ! -e "$LIBS" ]]; then
-  if [[ -n "${APKSIM_SANDBOXED:-}" && "$ROOT" != *" "* ]]; then LIBS="$LIBDIR"
-  else echo "[apksim] cannot link $LIBS to $LIBDIR" >&2; exit 1; fi
-fi
-if [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && -f "$ROOT/work/runtime/android-all-flat.jar" ]]; then
-  CP="$ROOT/work/apksim.jar:$ROOT/work/runtime/android-all-flat.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | grep -v android-all-instrumented- | tr '\n' ':')"
-else
-  CP="$ROOT/work/apksim.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | tr '\n' ':')"
-fi
+build_base_cp
 # `exec` keeps this PID, which is how a later launch knows whether this scratch dir is still in use.
 mkdir -p "$STATE/tmp/$$"
 # An APK runs as ordinary code in this process, with no VM around it, so confine it: it can only
@@ -974,6 +1049,7 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_SANDBOXED:-}" == beam ]]; then
   mkdir -p "$STATE/beam" 2>/dev/null
   if ( : > "$STATE/beam/.sandbox-probe.$$" ) 2>/dev/null; then rm -f "$STATE/beam/.sandbox-probe.$$"; BEAM_INSIDE=""; fi
 fi
+WAS_SANDBOXED="${APKSIM_SANDBOXED:-}"
 if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}" && -z "$BEAM_INSIDE" \
       || -z "${APKSIM_BEAM_SANDBOX:-}" && -z "${APKSIM_NOCACHE:-}" && -z "${APKSIM_SANDBOXED:-}" ) ]]; then
   if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then export APKSIM_SANDBOXED=beam; else export APKSIM_SANDBOXED=1; fi
@@ -1005,7 +1081,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (literal \"$NET_RECORD_FILE\") (literal \"$NET_RECORD_FILE.apksim-tmp\"))}${NET_FETCH_FILE:+
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
-(deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.])\")
+(deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")
   (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|linux-arm64|site-venv|release|testapp)\")
   (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
 (deny file-read* (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\") (subpath \"$HOME/.gnupg\") (subpath \"$HOME/.config\")
@@ -1146,7 +1222,7 @@ if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}
 # APKSIM_STANDBY_C2=1 keeps full tiered compilation on standbys for A/B checks; `--jvm -XX:TieredStopAtLevel=4` on cold.
 JIT=()
 if [[ -z "$STANDBY_SOCK" || -n "${APKSIM_STANDBY_SLOT:-}" || "${APKSIM_STANDBY_C2:-0}" != 1 ]]; then
-  JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m)
+  JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:CompileThresholdScaling=20.0 -XX:CICompilerCount=1)
 fi
 # ArchiveRelocationMode=0: the cache is mapped where it was built for (train.sh picks an address macOS leaves free),
 # so its 60 MB of read-only metadata stay clean file pages, shared by every instance and standby. The JDK's default
@@ -1159,9 +1235,51 @@ fi
 # APKSIM_AOT_RELOCATE=1 (that value) keeps the JDK's relocation for any other launch (read as a JVM starts: a standby
 # already running keeps what it started with).
 AOT=()
-if [[ "$AOT_ROOT" == "$ROOT" ]]; then
+if [[ "${APKSIM_APK_AOT:-}" == build && -z "${APKSIM_BEAM_SANDBOX:-}" && -n "${APKSIM_APK_AOT_JAR:-}" && -f "$APKSIM_APK_AOT_JAR" && ! -L "$APKSIM_APK_AOT_JAR" ]]; then
+  # ApkAot's own record/create invocations: attach the framed per-APK JAR on -cp and let its --jvm AOTMode flags run.
+  CP="$CP:$APKSIM_APK_AOT_JAR"
+elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
   AOT=("-XX:AOTCache=$STATE/app.aot")
   if [[ -z "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_AOT_RELOCATE:-}" != 1 ]]; then AOT+=(-XX:ArchiveRelocationMode=0); fi
+  # Per-APK Leyden AOT cache for eligible cold launches (dev.apksim.ApkAot): maps startup APK classes and lambdas
+  # from clean shared file pages instead of private Metaspace (~-9 MB idle, faster cold first frame).
+  if [[ "${APKSIM_APK_AOT:-1}" != 0 && -z "$STANDBY_SOCK" && -z "${TEST_RUN:-}" && -z "${APKSIM_NOCACHE:-}" \
+        && -z "${APKSIM_BEAM_SANDBOX:-}" && -z "${USER_JVM:-}" && -z "${APK_AOT_OFF:-}" \
+        && "${APKSIM_AOT_RELOCATE:-}" != 1 && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 \
+        && "$APK" == *.apk && -f "$APK" ]]; then
+    APK_AOT_OK=1
+    for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
+      case "$e" in
+        -Dapksim.deps=*|-Dapksim.debugInfo=*|-Dapksim.coverage=*|-Dapksim.peephole=*|-Dapksim.stripKotlinMetadata=*|-Dapksim.classCache=false)
+          APK_AOT_OK=""; break ;;
+      esac
+    done
+    if [[ -n "$APK_AOT_OK" ]] && apk_cds_info "$APK"; then
+      CDS_DIR="$STATE/cache/cds"
+      CDS_STAMP="$CDS_DIR/$APK_CDS_KEY.stamp"
+      CDS_JAR="$CDS_DIR/$APK_CDS_KEY.jar"
+      CDS_AOT="$CDS_DIR/$APK_CDS_KEY.aot"
+      if [[ -f "$CDS_STAMP" && ! -L "$CDS_STAMP" && -f "$CDS_JAR" && ! -L "$CDS_JAR" && -f "$CDS_AOT" && ! -L "$CDS_AOT" ]]; then
+        { read -r L1; read -r L2; read -r L3; } < "$CDS_STAMP" 2>/dev/null || true
+        if [[ "${L1:-}" == "$ROOT" && "${L2:-}" == "$APK_CDS_RT_STAT" && "${L3:-}" == "$CP" ]]; then
+          CP="$CP:$CDS_JAR"
+          AOT=("-XX:AOTCache=$CDS_AOT" -XX:ArchiveRelocationMode=0)
+          EXTRA+=("-Dapksim.apkAot=true")
+          APK_AOT_OK=hit
+        fi
+      fi
+      if [[ "$APK_AOT_OK" != hit && "${APKSIM_APK_AOT_AUTO:-1}" != 0 && -z "$WAS_SANDBOXED" && -x "$CLIENT" \
+            && ! -f "$CDS_DIR/$APK_CDS_KEY.failed" ]]; then
+        CDS_BPID=""; { read -r CDS_BPID < "$CDS_DIR/build.pid"; } 2>/dev/null || true
+        if [[ -z "$CDS_BPID" ]] || ! kill -0 "$CDS_BPID" 2>/dev/null; then
+          [[ -L "$CDS_DIR" ]] && rm -f "$CDS_DIR"
+          mkdir -p "$CDS_DIR"
+          [[ -L "$CDS_DIR/build.log" ]] && rm -f "$CDS_DIR/build.log"
+          APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background --wait-pid $$ "$APK" 2>/dev/null || true
+        fi
+      fi
+    fi
+  fi
 elif [[ -n "$AOT_ROOT" && ! -f "$ROOT/work/release" ]]; then
   echo "[apksim] the startup cache was built in another folder; run scripts/train.sh once for faster launches" >&2
 fi
@@ -1202,10 +1320,11 @@ if [[ "$OS" == Linux ]]; then MALLOC_TRIM=(-XX:TrimNativeHeapInterval=5000); fi
 # flag and 1.7 s with it on a simulated 128 GB Mac, 2.3 s and 1.2 s in the Linux image at 256 GB. Asked for, it caps
 # that default heap at ~30 GB instead; on smaller machines the heap is what it was (docs/perf-plan.md, "Memory in the
 # Linux image"). An --jvm -Xmx of 32 GB or more still turns them off, with a warning, and loses the cache.
-HEAP_FLAGS=(-Xmn64m -Xms512m -XX:MetaspaceSize=256m -XX:SoftRefLRUPolicyMSPerMB=0 -Xss4m)
+HEAP_FLAGS=(-Xmn64m -Xms80m -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
 if [[ -n "${APKSIM_CRAWL_MEM:-}" ]]; then
-  HEAP_FLAGS=(-Xmn64m -Xms128m -Xmx512m -XX:MetaspaceSize=128m -XX:SoftRefLRUPolicyMSPerMB=0 -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -Xss2m)
+  HEAP_FLAGS=(-Xmn64m -Xms80m -Xmx512m -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -Xss2m)
 fi
+if [[ -z "${TEST_RUN:-}" ]]; then EXTRA+=("-Dapksim.singleShadowMap=true"); fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \

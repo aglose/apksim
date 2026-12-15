@@ -36,14 +36,42 @@ public final class Bluetooth {
     return !(v.equals("off") || v.equals("false") || v.equals("0") || v.equals("disabled"));
   }
 
-  /** At the application's (a test's) start: the launch's state. */
+  private static volatile Application pendingApp;
+
+  /** At the application's (a test's) start: the launch's state (lazy unless --bluetooth/--ble is set). */
   static void beforeApplicationOnCreate(Application app) {
-    apply(app, launchState());
-    dev.apksim.ble.Ble.reset(app);  // the launch's BLE peripherals (--ble), nothing connected or scanning
+    boolean explicit = System.getProperty("apksim.bluetooth") != null || System.getProperty("apksim.ble") != null;
+    if (explicit || TestActivities.testRun()) {
+      pendingApp = null;
+      apply(app, launchState());
+      dev.apksim.ble.Ble.reset(app);  // the launch's BLE peripherals (--ble), nothing connected or scanning
+    } else {
+      pendingApp = app;
+      boolean hasBt = app.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH);
+      Settings.Global.putInt(app.getContentResolver(), Settings.Global.BLUETOOTH_ON, hasBt ? 1 : 0);
+    }
+  }
+
+  /** Completes deferred Bluetooth/BLE initialization on first BluetoothManager / BluetoothAdapter / command use. */
+  static void ensureInitialized() {
+    Application app = pendingApp;
+    if (app == null) return;
+    synchronized (Bluetooth.class) {
+      app = pendingApp;
+      if (app == null) return;
+      pendingApp = null;
+      apply(app, launchState());
+      dev.apksim.ble.Ble.reset(app);
+    }
   }
 
   /** The device's features changed (`device` switched kinds): Bluetooth or none, an adapter keeping its state. */
   static void featuresChanged(Application app) {
+    if (pendingApp != null) {
+      boolean hasBt = app.getPackageManager().hasSystemFeature(PackageManager.FEATURE_BLUETOOTH);
+      Settings.Global.putInt(app.getContentResolver(), Settings.Global.BLUETOOTH_ON, hasBt ? 1 : 0);
+      return;
+    }
     apply(app, null);
   }
 
@@ -94,6 +122,7 @@ public final class Bluetooth {
 
   /** bluetooth [on|off|toggle]: the state, or a switch to another. Main thread (or a test run's test thread). */
   static String command(String[] a) {
+    ensureInitialized();
     Application app = RuntimeEnvironment.getApplication();
     String op = a.length > 1 ? a[1] : "";
     if (op.isEmpty()) return status(app);
@@ -212,6 +241,10 @@ public final class Bluetooth {
    */
   @Implements(BluetoothAdapter.class)
   public static class ShadowSimBluetoothAdapter extends ShadowBluetoothAdapter {
+    static {
+      ensureInitialized();
+    }
+
     @Implementation
     @Override
     protected boolean enable() {

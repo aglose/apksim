@@ -44,11 +44,13 @@ public class ZipArchiveHandle {
   private final Map<String, Long> dataOffsetCache;
   private RandomAccessFile randomAccessFile;
 
+  private static final List<java.lang.ref.WeakReference<ZipArchiveHandle>> MAPPED_HANDLES = new ArrayList<>();
+
   final MappedByteBuffer mapped;
   private final int cenStart;
   private final int cenEnd;
-  private final int[] hashTable;
-  private final int mask;
+  private final int tableCap;
+  private volatile int[] hashTable;
 
   public ZipArchiveHandle(ZipFile zipFile, File file, Map<String, Long> localHeaderOffsets) {
     this.zipFile = zipFile;
@@ -58,8 +60,8 @@ public class ZipArchiveHandle {
     this.mapped = null;
     this.cenStart = 0;
     this.cenEnd = 0;
+    this.tableCap = 0;
     this.hashTable = null;
-    this.mask = 0;
   }
 
   private ZipArchiveHandle(File file, MappedByteBuffer mapped, int cenStart, int cenEnd, int[] hashTable) {
@@ -70,8 +72,57 @@ public class ZipArchiveHandle {
     this.mapped = mapped;
     this.cenStart = cenStart;
     this.cenEnd = cenEnd;
+    this.tableCap = hashTable.length;
     this.hashTable = hashTable;
-    this.mask = hashTable.length - 1;
+    if (hashTable.length >= 4096) {
+      synchronized (MAPPED_HANDLES) {
+        MAPPED_HANDLES.removeIf(ref -> ref.get() == null);
+        MAPPED_HANDLES.add(new java.lang.ref.WeakReference<>(this));
+      }
+    }
+  }
+
+  /** Releases large CEN hash tables on idle trim; rebuilt lazily from the mapped buffer on the next lookup. */
+  public static void trimIdle() {
+    synchronized (MAPPED_HANDLES) {
+      var it = MAPPED_HANDLES.iterator();
+      while (it.hasNext()) {
+        ZipArchiveHandle h = it.next().get();
+        if (h == null) it.remove();
+        else h.hashTable = null;
+      }
+    }
+  }
+
+  private int[] table() {
+    int[] t = hashTable;
+    if (t != null) return t;
+    synchronized (this) {
+      t = hashTable;
+      if (t != null) return t;
+      t = buildTable(mapped, cenStart, cenEnd, tableCap);
+      hashTable = t;
+      return t;
+    }
+  }
+
+  private static int[] buildTable(ByteBuffer buf, int cStart, int cEnd, int cap) {
+    int[] table = new int[cap];
+    Arrays.fill(table, -1);
+    int mask = cap - 1;
+    int p = cStart;
+    while (p < cEnd) {
+      int nameLen = buf.getShort(p + 28) & 0xffff;
+      int extraLen = buf.getShort(p + 30) & 0xffff;
+      int commentLen = buf.getShort(p + 32) & 0xffff;
+      if (!endsWithDotClass(buf, p + 46, nameLen)) {
+        int slot = hashBytes(buf, p + 46, nameLen) & mask;
+        while (table[slot] != -1) slot = (slot + 1) & mask;
+        table[slot] = p;
+      }
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return table;
   }
 
   static ZipArchiveHandle open(File file) throws IOException {
@@ -144,25 +195,7 @@ public class ZipArchiveHandle {
 
     int cap = 16;
     while (cap < count * 2) cap <<= 1;
-    int[] table = new int[cap];
-    Arrays.fill(table, -1);
-    int mask = cap - 1;
-
-    // Pass 2: index non-.class entries by CEN offset.
-    p = cStart;
-    while (p < cEnd) {
-      int nameLen = buf.getShort(p + 28) & 0xffff;
-      int extraLen = buf.getShort(p + 30) & 0xffff;
-      int commentLen = buf.getShort(p + 32) & 0xffff;
-      if (!endsWithDotClass(buf, p + 46, nameLen)) {
-        int slot = hashBytes(buf, p + 46, nameLen) & mask;
-        while (table[slot] != -1) slot = (slot + 1) & mask;
-        table[slot] = p;
-      }
-      p += 46 + nameLen + extraLen + commentLen;
-    }
-
-    return new ZipArchiveHandle(file, buf, cStart, cEnd, table);
+    return new ZipArchiveHandle(file, buf, cStart, cEnd, buildTable(buf, cStart, cEnd, cap));
   }
 
   private static boolean endsWithDotClass(ByteBuffer buf, int off, int len) {
@@ -206,10 +239,12 @@ public class ZipArchiveHandle {
       h ^= c;
       h *= 0x01000193;
     }
+    int[] ht = table();
+    int mask = ht.length - 1;
     if (ascii) {
       int slot = (h ^ (h >>> 16)) & mask;
       while (true) {
-        int cen = hashTable[slot];
+        int cen = ht[slot];
         if (cen < 0) return -1;
         if ((mapped.getShort(cen + 28) & 0xffff) == n && equalsAscii(mapped, cen + 46, name, n)) {
           return cen;
@@ -220,7 +255,7 @@ public class ZipArchiveHandle {
     byte[] utf8 = name.getBytes(StandardCharsets.UTF_8);
     int slot = hashBytes(utf8) & mask;
     while (true) {
-      int cen = hashTable[slot];
+      int cen = ht[slot];
       if (cen < 0) return -1;
       if ((mapped.getShort(cen + 28) & 0xffff) == utf8.length && equalsBytes(mapped, cen + 46, utf8)) {
         return cen;
