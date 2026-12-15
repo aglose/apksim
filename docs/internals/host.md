@@ -142,6 +142,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - Screenshot tests (docs/snapshots.md): `Snapshot` (`--snapshot`: CPU-only drawing, carets drawn and not
   blinking; headless running instances' carets are steady too, `-Dapksim.caretBlink=true|false` decides for any running instance, read when a caret is made, on the launcher's warm list), `SimClock` (`clock`, `--clock`), `ImageDiff` (`diff`), and in `Host` the
   `settle` idle signal and `restart`.
+- `ShadowSimMagnifier` leaves the floating lens hidden. Android's two-coordinate `show` calls the four-coordinate
+  overload, which the shadow skips. Without a compositor the popup's buffer queue returns a null surface, so
+  dismissing it after a failed pixel copy used to crash text selection. Checked by `apksim://exit?kind=magnifier`.
 - `ShadowFastRipple`: forces the SOLID ripple with software animation. The patterned ripple's per-pixel shader
   cost ~15 ms a frame, and its render-thread animation never finished, because there is no native looper.
 - `ShadowUiThreadVectorAnimations` (running instances only): an AnimatedVectorDrawable (a framework indeterminate
@@ -159,6 +162,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `--realtime-clock`, where frames come at vsyncs. Robolectric's shadow makes it 1, so an endless View animation
   stopped after two cycles. Default test runs keep that cap: their unpaused Choreographer would never let the looper
   go idle. `-Dapksim.repeatForever=false` keeps the cap everywhere (docs/conformance.md, cause 4).
+- ProcessPhoenix 3 runs its helper activity in a second process on Android. Here its first call to kill the old
+  process ends the helper too. `Host.start` calls `Restarts.beforeCreate` to record the first target it carries
+  when the PID matches, even if the original start of the helper has expired. The test app's `apksim://exit?kind=phoenix`
+  delays delivery past one second. The smoke test uses a marker file to check that the launcher came back.
 - **An app's restart** (`Restarts`, issue 658, docs/restart.md): `Restarts.started` (every `execStartActivity` of one
   of the app's activities) and `resumed` keep the last start that has not landed; `Exits.appExit`/`killed` call
   `Restarts.exiting(CALL)` before the exit line. Within 1 s of such a start it prints the restart line and, by

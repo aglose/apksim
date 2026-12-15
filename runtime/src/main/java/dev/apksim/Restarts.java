@@ -59,6 +59,23 @@ final class Restarts {
     }
   }
 
+  /**
+   * ProcessPhoenix 3 starts a helper in a separate process. Its onCreate kills the original PID
+   * <em>before</em> starting the activities it was handed. Here both share a PID, so the kill
+   * ends the instance before those starts reach Instrumentation. The helper start itself may
+   * already have timed out or been cleared by a resume. Record the actual pending start now.
+   */
+  static void beforeCreate(String className, Intent intent) {
+    if (!"com.jakewharton.processphoenix.PhoenixActivity".equals(className)) return;
+    try {
+      if (intent.getIntExtra("phoenix_main_process_pid", -1) != android.os.Process.myPid()) return;
+      java.util.List<Intent> targets = intent.getParcelableArrayListExtra("phoenix_restart_intents", Intent.class);
+      if (targets != null && !targets.isEmpty()) started(targets.get(0));
+    } catch (RuntimeException ignored) {
+      // Leave malformed extras to the activity itself.
+    }
+  }
+
   /** From Instrumentation.callActivityOnResume: the pending start, if any, has landed. */
   static void resumed() {
     lastStart = null;

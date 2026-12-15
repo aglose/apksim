@@ -1383,6 +1383,7 @@ public class Host {
       if (top != null) top.pause();
       ActivityController<? extends Activity> c = Robolectric.buildActivity(cls, started);
       stack.push(c);
+      Restarts.beforeCreate(className, started);
       c.setup();
       // One that finished in onCreate (a redirect trampoline that started the real target and finished) never comes
       // up on a device, and the one below is not resumed for it: it gets the pending start's onNewIntent first. Resumed

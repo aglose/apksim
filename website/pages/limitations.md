@@ -19,6 +19,7 @@ title: Limitations
 | Area | How apksim handles it |
 |---|---|
 | **Android framework & UI** | Real AOSP Android 16 (API 36), Skia, HWUI, and SQLite. |
+| **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
 | **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. |
 | **Other apps & intents** | No other apps are installed. `http(s)` and `mailto` open on the Mac; sharing uses macOS share sheet; a stand-in browser answers OAuth browser checks. |
 | **Camera** | Simulated (`--camera fake`): 30 fps test pattern or static image via Camera2/CameraX, not the Mac's webcam. |

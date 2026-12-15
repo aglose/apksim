@@ -1,8 +1,7 @@
 # An app that restarts its own process
 
 Some apps restart themselves on purpose: a developer screen switches a feature flag or the backend environment, a
-sign-out or a language change wants a clean process. The usual pattern (ProcessPhoenix and other "restart my process"
-helpers) is
+sign-out or a language change wants a clean process. A common pattern is
 
 ```kotlin
 startActivity(Intent.makeRestartActivityTask(launchIntent.component))   // or NEW_TASK | CLEAR_TASK
@@ -23,6 +22,10 @@ second of real time by `System.exit`, `Runtime.exit` or `Process.killProcess(Pro
 ```
 [apksim] restart: the app started .MainActivity (NEW_TASK|CLEAR_TASK) 2 ms before Runtime.exit(0), restarting its process; launching it again
 ```
+
+ProcessPhoenix 3 hands its restart intents to a helper activity that kills the original process first. When the
+helper starts, apksim treats its first target in the same app as pending. This also works when the main thread
+took more than a second to deliver the helper. The new instance still opens at the launcher activity.
 
 An exit with no start before it, or a start that landed before the exit, ends the instance as before, with its
 `[apksim] exit N: ...` line. So does every exit in a test run (`--instrument`): there a killed process fails the

@@ -684,6 +684,8 @@ exit_run() {  # exit_run KIND STATUS LINE [APKSIM_ARGS...]
 exit_run affinity 0 'the last activity, dev.apksim.composeapp.ExitActivity, finished (Activity.finishAffinity() from dev.apksim.composeapp.ExitActivity'
 exit_run handoff 3 'the app called System.exit(3) on thread'
 exit_run halt 4 'the app called Runtime.halt(4) on thread'
+# A failed copy for the text-selection lens used to crash on dismiss instead of reaching the app's exit.
+exit_run magnifier 3 'the app called System.exit(3) on thread'
 exit_run kill 137 'the app called Process.killProcess(myPid()) on thread'
 # An app restarting its own process (issue 658, docs/restart.md): a start of its launcher activity just before the
 # exit is named. With --no-relaunch-on-exit the exit stands, as it did before apksim launched such an app again.
@@ -701,6 +703,10 @@ exit_run restart-once 7 'the app called System.exit(7) on thread' --fresh
 grep -qF 'ms before Runtime.exit(0), restarting its process; launching it again' "$OUT/exit-restart-once.log" \
   && [[ "$(grep -c '^\[apksim\] exit ' "$OUT/exit-restart-once.log")" == 1 ]] \
   || { echo "ExitActivity restart-once: the app was not launched again" >&2; tail -40 "$OUT/exit-restart-once.log" >&2; exit 1; }
+# The helper can arrive after the original start timed out. Its own pending launcher must still win.
+exit_run phoenix 7 'the app called System.exit(7) on thread' --fresh
+grep -qF '[apksim] restart: the app started .MainActivity ' "$OUT/exit-phoenix.log" \
+  || { echo "ProcessPhoenix did not restart the launcher" >&2; tail -40 "$OUT/exit-phoenix.log" >&2; exit 1; }
 # --timeout ends the run with 124, and an unresponsive main thread (the test app's apksim://anr screen) with 11 and
 # every thread's stack, after --anr-timeout seconds (docs/exit-statuses.md; scripts/check-exit-statuses.sh on the Mac).
 crash_run timeout.log --timeout 5

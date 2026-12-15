@@ -589,6 +589,7 @@ public class SimRunner extends RobolectricTestRunner {
 
   private static final String[][] BASE_SHADOWS = {
       {"android.graphics.drawable.RippleDrawable", "dev.apksim.ShadowFastRipple", "0"},
+      {"android.widget.Magnifier", "dev.apksim.ShadowSimMagnifier", "0"},
       {"android.view.KeyCharacterMap", "dev.apksim.ShadowDeviceKeyCharacterMap", "0"},
       {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
       {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},

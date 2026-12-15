@@ -83,6 +83,9 @@ dependencies {
   implementation(composeBom)
   androidTestImplementation(composeBom)
 
+  // Exercise a restart that goes through a helper activity in another process.
+  implementation("com.jakewharton:process-phoenix:3.0.0")
+
   // Core Android dependencies
   implementation(libs.androidx.core.ktx)
   // apksim://drawer: a DrawerLayout settles through ViewDragHelper's Scroller, with no animator (issue 215)

@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
  * - `restart`: starts the launcher activity with Intent.makeRestartActivityTask, then Runtime.exit(0), as ProcessPhoenix
  *   and other restart helpers do (issue 658): apksim adds `[apksim] restart: ...` before the exit line.
  * - `restart-kill`: the same start, then Process.killProcess(myPid()).
+ * - `magnifier`: exercise text selection's popup on an attached view, then exit 3 after queued callbacks.
+ * - `phoenix`: restart through ProcessPhoenix's helper activity, which kills the old process first.
  * - `restart-once`: as `restart`, after writing a marker file; the process apksim launches again finds it in
  *   MainActivity ([backFromRestart]), says so and exits 7: a check with no control channel (ci-smoke.sh) sees the
  *   app come back in a new process with the data it wrote.
@@ -52,6 +54,24 @@ class ExitActivity : androidx.activity.ComponentActivity() {
               Intent(Intent.ACTION_VIEW, android.net.Uri.parse("apksim://exit?kind=exit"), app, ExitActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
           }, 200)
+        }
+        "magnifier" -> {
+          check(android.os.Build.VERSION.SDK_INT >= 29)
+          val lens = android.widget.Magnifier.Builder(window.decorView).build()
+          lens.show(40f, 40f)
+          handler.post {
+            lens.update()
+            lens.dismiss()
+            lens.show(40f, 40f, 50f, 50f)
+            lens.dismiss()
+            System.exit(3)
+          }
+        }
+        "phoenix" -> {
+          java.io.File(filesDir, MARKER).writeText("pid " + android.os.Process.myPid() + " starts " + STARTS)
+          com.jakewharton.processphoenix.ProcessPhoenix.triggerRebirth(app)
+          // Delay dispatch beyond the ordinary one-second start/exit window, as on a busy launch.
+          Thread.sleep(1200)
         }
         "exit" -> System.exit(3)
         "halt" -> Runtime.getRuntime().halt(4)
@@ -88,7 +108,8 @@ class ExitActivity : androidx.activity.ComponentActivity() {
     /** From MainActivity.onCreate: the launch after `restart-once` says what it found and exits 7. */
     fun backFromRestart(activity: android.app.Activity) {
       STARTS++
-      if (System.getProperty("dev.apksim.testapp.exit_kind") != "restart-once") return
+      val kind = System.getProperty("dev.apksim.testapp.exit_kind")
+      if (kind != "restart-once" && kind != "phoenix") return
       val marker = java.io.File(activity.filesDir, MARKER)
       if (!marker.exists()) return
       Log.i(TAG, "restart-once: back in a new process (starts $STARTS), the marker says: " + marker.readText())
