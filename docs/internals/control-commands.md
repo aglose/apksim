@@ -292,6 +292,18 @@ when asked with a non-null argument Bundle (`Node.testTag`). It answers in `Host
 not in test runs, whose shell has no `ui` (`AdbShell.testRunControl`). `Selector.parse`/`find` are the one place selectors are read and matched: `mcp.py`'s `selector` sends `ui find`.
 `ui-inspect-check.py` (tag with testTagsAsResourceId off, a view id), `ci-smoke.sh` (three same-label icons told apart
 by tag, `role`/`actions` in `nodes`), `mcp-check.py` (selectors in `nodes`, `tap`, `type`; an ambiguous one refused).
+`wait until SELECTOR [present|absent] [MAX_MS]` (`WaitUntil`, issue 837; also `adb shell apksim wait until ...`): waits in the
+instance for a node that meets the `ui find` selector to be there (`present`, the default) or gone (`absent`: a dialog,
+a loading label), at most MAX_MS (5000). Host's loop reads the reported windows' tree once per frame drawn (every 100 ms
+when none is, as in the background), on the turn of that frame, so it answers in the frame that shows the condition, and
+a spinner or an animation elsewhere does not hold it up as it does `settle`. Answers `ok MS` and the matches as `ui
+find` gives them (`ok MS` alone for `absent`), or `error: timed out after MS:` and what was there last: `still there:
+{...}` for `absent`, else `closest, K of N keys: {node}` (the first node meeting the most keys) or `none`, so a wrong key
+is told from a slow app. A value is a selector key, so `text=VALUE` is `present` with that text. The last word is
+MAX_MS when it is a number and then `present`/`absent`, so a value ending in either needs `textContains`. A node
+scrolled away counts as there (`ui find` lists it, `offscreen`). A second `wait until` replaces the first (`error:
+replaced`). Not in `--instrument` runs (no Host loop). `drive.py`/`ctl.py` sleep for `wait MS` only. `ci-smoke.sh`:
+beside a spinning ProgressBar, a node after 1.5 s and a label going away (`apksim://faults?load=MS`), a timeout.
 `ctl.py apps|container PKG|erase PKG` lists, locates and deletes app data (erase refuses while an instance holds it),
 erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotDevice`).
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves

@@ -316,6 +316,19 @@ public class Host {
             waitTree = new WaitTree(cmd, maxMs, stack.isEmpty() ? "" : Nodes.tree(AccessibleWindows.reported(rootViews()), false));
             continue;
           }
+          if (cmd.args[0].equals("wait")) {
+            // Answered later, from the loop, once a frame shows the condition (or it gives up).
+            WaitUntil next;
+            try {
+              next = new WaitUntil(cmd);
+            } catch (IllegalArgumentException ex) {
+              cmd.finish(ex.getMessage());
+              continue;
+            }
+            if (waitUntil != null) waitUntil.pending.finish("error: replaced by another wait until");
+            waitUntil = next;
+            continue;
+          }
           String reply;
           boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
           if (hostOwned) Watchdog.hold();
@@ -423,7 +436,8 @@ public class Host {
             waitTree.pending.finish("none");
             waitTree = null;
           }
-          boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
+          if (waitUntil != null && waitUntil.check(List.of(), frames)) waitUntil = null;
+          boolean nothing = waitUntil == null && drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
               && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
           memory.tick(nothing, false, hw);
           pace(last, idleSleep && nothing);
@@ -476,8 +490,9 @@ public class Host {
         if (waitTree != null && waitTree.check(roots,
             !firstFrame && pendingScript.isEmpty() && drag == null,
             looper.isIdle() && !anyNeedsLayout(roots))) waitTree = null;
+        if (waitUntil != null && waitUntil.check(roots, frames)) waitUntil = null;
         // Nothing to do until a message is due or something arrives: sleep (idleWait) rather than poll every 2 ms.
-        boolean still = !firstFrame && settle == null && waitTree == null && drag == null && pendingScript.isEmpty()
+        boolean still = !firstFrame && settle == null && waitTree == null && waitUntil == null && drag == null && pendingScript.isEmpty()
             && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && !Inspect.wanted()
             && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
@@ -503,6 +518,9 @@ public class Host {
 
   /** The `wait-tree` waiting for a post-tap UI transition, if any. Main thread only. */
   private WaitTree waitTree;
+
+  /** The `wait until` waiting for a node to show or go, if any. Main thread only. */
+  private WaitUntil waitUntil;
 
   private final class WaitTree {
     final Control.Pending pending;

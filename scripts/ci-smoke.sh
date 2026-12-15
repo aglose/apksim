@@ -436,7 +436,23 @@ drive 'back' >/dev/null  # leave the screen: the checks below expect the one und
 # answer, and must name it. Its render-thread animator stopped after ~250 ms, and settle said settled.
 drive 'open apksim://idle-zoo?on=progress' 'wait 1500' 'settle 1500 300' | tail -1 | grep -q 'not settled.*spinning ProgressBar' \
   || { echo "a screen with a spinning ProgressBar settled, or settle did not name it" >&2; exit 1; }
+# `wait until` (issue 837) answers once a frame shows the node, with that spinner still turning.
+drive 'wait until desc=refresh 3000' | grep -q -- '-> ok [0-9]* {"count":1,' \
+  || { echo "wait until did not answer beside a spinning ProgressBar" >&2; exit 1; }
 drive 'back' >/dev/null
+# A node shown after a delay and a spinner's label going away (apksim://faults?load=MS), and a timeout saying what is there.
+reply() { sed -n '$s/.*-> //p'; }
+shown="$(drive 'open apksim://faults?load=1500' 'wait until text=Trips loaded 5000' | reply)"
+gone="$(drive 'open apksim://faults?load=1500' 'wait until textContains=Loading trips absent 5000' | reply)"
+late="$(drive 'wait until text=Trips loaded absent 500' | reply)"
+drive 'back' 'back' >/dev/null
+echo "wait until: shown ${shown%% \{*}, gone $gone, ${late%%: still*}"
+[[ "$shown" =~ ^ok\ ([0-9]+)\ \{\"count\":1, ]] && (( BASH_REMATCH[1] >= 1000 )) \
+  || { echo "wait until did not wait for a node shown after 1.5 s: $shown" >&2; exit 1; }
+[[ "$gone" =~ ^ok\ ([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 1000 )) \
+  || { echo "wait until absent did not wait for a loading label to go: $gone" >&2; exit 1; }
+[[ "$late" == 'error: timed out after '*' ms: still there: {"count":1,'*'"text":"Trips loaded"'* ]] \
+  || { echo "a wait until timeout did not say what was there: $late" >&2; exit 1; }
 # A ValueAnimator that draws keeps resetting settle's idle-frame-loop count: not settled (issue 612).
 drive 'open apksim://idle-zoo?on=animator' 'wait 1500' 'settle 2500 300' | tail -1 | grep -q 'not settled' \
   || { echo "a screen with a running ValueAnimator settled" >&2; exit 1; }

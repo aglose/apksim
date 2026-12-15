@@ -58,6 +58,12 @@ final class Selector {
   }
 
   boolean matches(Nodes.Node n) {
+    return met(n) == want.size();
+  }
+
+  /** How many of the selector's keys [n] meets (`wait until`'s closest node on a timeout). */
+  int met(Nodes.Node n) {
+    int met = 0;
     for (Map.Entry<String, String> e : want.entrySet()) {
       String v = e.getValue();
       boolean ok = switch (e.getKey()) {
@@ -73,9 +79,13 @@ final class Selector {
         case "enabled" -> n.info.isEnabled() == v.equals("true");
         default -> n.info.isEditable() == v.equals("true");  // field
       };
-      if (!ok) return false;
+      if (ok) met++;
     }
-    return true;
+    return met;
+  }
+
+  int keys() {
+    return want.size();
   }
 
   /** Every node under [roots] that matches, in `nodes` order. */
@@ -92,21 +102,30 @@ final class Selector {
     JsonOut j = new JsonOut(256 + 256 * Math.min(limit, found.size()));
     j.obj().kv("count", found.size()).key("nodes").arr();
     Rect r = new Rect();
-    for (Nodes.Node n : found.subList(0, Math.min(limit, found.size()))) {
-      n.info.getBoundsInScreen(r);
-      j.obj().kv("id", n.uiId()).ints("bounds", r.left, r.top, r.right, r.bottom);
-      put(j, "text", text(n));
-      put(j, "desc", n.description());
-      put(j, "hint", n.hint());
-      put(j, "resId", resId(n));
-      put(j, "testTag", n.testTag());
-      j.kv("role", n.role()).key("actions").arr();
-      for (String a : n.actions()) j.str(a);
-      j.endArr().kv("clickable", n.info.isClickable()).kv("enabled", n.info.isEnabled()).kv("field", n.info.isEditable());
-      if (!n.info.isVisibleToUser()) j.kv("offscreen", true);
-      j.endObj();
-    }
+    for (Nodes.Node n : found.subList(0, Math.min(limit, found.size()))) node(j, n, r);
     return j.endArr().endObj().b.toString();
+  }
+
+  /** One node as `ui find` gives it. */
+  static String json(Nodes.Node n) {
+    JsonOut j = new JsonOut(256);
+    node(j, n, new Rect());
+    return j.b.toString();
+  }
+
+  private static void node(JsonOut j, Nodes.Node n, Rect r) {
+    n.info.getBoundsInScreen(r);
+    j.obj().kv("id", n.uiId()).ints("bounds", r.left, r.top, r.right, r.bottom);
+    put(j, "text", text(n));
+    put(j, "desc", n.description());
+    put(j, "hint", n.hint());
+    put(j, "resId", resId(n));
+    put(j, "testTag", n.testTag());
+    j.kv("role", n.role()).key("actions").arr();
+    for (String a : n.actions()) j.str(a);
+    j.endArr().kv("clickable", n.info.isClickable()).kv("enabled", n.info.isEnabled()).kv("field", n.info.isEditable());
+    if (!n.info.isVisibleToUser()) j.kv("offscreen", true);
+    j.endObj();
   }
 
   private static void put(JsonOut j, String k, String v) {

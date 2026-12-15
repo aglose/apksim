@@ -114,7 +114,7 @@ def main(argv):
     s.settimeout(60)
     f = s.makefile("rw")
     for cmd in cmds:
-        if cmd.startswith("wait "):
+        if cmd.startswith("wait ") and cmd.split()[1].isdigit():  # not `wait until`, an instance command
             time.sleep(int(cmd.split()[1]) / 1000)
             continue
         f.write(cmd + "\n")

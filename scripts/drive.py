@@ -18,7 +18,7 @@ if token_file:
     if f.readline().strip() != "ok":
         sys.exit("drive.py: the instance refused the token in " + token_file)
 for cmd in sys.argv[2:]:
-    if cmd.startswith("wait "):
+    if cmd.startswith("wait ") and cmd.split()[1].isdigit():  # not `wait until`, an instance command
         time.sleep(int(cmd.split()[1]) / 1000); continue
     f.write(cmd + "\n"); f.flush()
     print(cmd, "->", f.readline().strip())

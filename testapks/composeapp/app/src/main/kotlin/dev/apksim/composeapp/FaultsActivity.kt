@@ -44,7 +44,8 @@ import kotlinx.coroutines.delay
  * - "count" is kept with `remember` and lost on a recreate or process death; "saved" is `rememberSaveable` and kept.
  * - A label that fits at font scale 1.0 and is ellipsized or clipped at 2.0 (Compose Text with maxLines, one with a
  *   fixed height; "Views version" has the same in plain Views), and one that fits at any size.
- * - "Loading" shows a spinner for ever when the device has no network (no error, no timeout) and the list when it has.
+ * - "Loading" shows a spinner for ever when the device has no network (no error, no timeout) and the list when it has,
+ *   after 100 ms or `?load=MS` (`wait until` in ci-smoke.sh).
  * - A control of 24 dp with no label (the a11y audit).
  * - "Back"/"Next" placed with absolute positions, so a right-to-left locale does not mirror them.
  */
@@ -96,7 +97,7 @@ class FaultsActivity : ComponentActivity() {
       // The fault: with no network nothing ever ends the wait (no error state, no timeout).
       val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
       if (cm.activeNetwork != null) {
-        delay(100)
+        delay(intent?.data?.getQueryParameter("load")?.toLongOrNull() ?: 100)
         loaded = true
       }
     }
