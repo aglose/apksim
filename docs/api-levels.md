@@ -134,6 +134,7 @@ on one fails). Against the API 36 jar it reports none of these but the 3 methods
 | `ShadowSimConnectivityManager`, `SimWifi`, `HostNetworks` | `registerBestMatchingNetworkCallback` (31), `WifiSsid.fromBytes` (33), WifiInfo as TransportInfo (31), one capability constant. |
 | `BackgroundWork` | `JobParameters`' constructor, `JobInfo.isExpedited`/`isUserInitiated`. |
 | `ShadowSimSurface`, `ShadowSimBiometricPrompt`, `ShadowSimSSLSockets` | Native or private methods whose signatures differ, so the shadow method stops binding. |
+| `ShadowSimX509TrustManagerExtensions` | `checkServerTrusted` with OCSP and SCT data (36): its shadow method binds to nothing, which is harmless, since an app on 30 cannot call it. |
 | `ShadowSimViewRootImpl` | `draw` is gated at 34 and `setFrame` at 36 (other signatures below): no draw after a traversal in test runs, and no window-position sync, which is what puts a centred dialog's nodes and `getLocationOnScreen` where it is drawn. The spike opened no dialog in a running instance. |
 | `NativeBitmaps` | `ColorSpace.Named.BT2020_PQ`/`BT2020_HLG` (34) in a static table, `Bitmap.Config.RGBA_1010102` (33) (#11). |
 | `FlightRecorder`, `DeviceControls` | `SQLiteDatabase.beginTransactionReadOnly` (35), `Intent.getParcelableExtra(String, Class)` (33). |

@@ -392,7 +392,15 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - In app code everywhere (the translator): `KeyStore.getDefaultType()` is "BKS", Android's, with Bouncy Castle added
   after the JDK's providers (`KeyStores`), and AES/GCM set up again with the same key and IV is allowed, as Android's
   provider allows it (`Ciphers`: unsafe, but what the app gets on a device); `android.net.ssl.SSLSockets` supports
-  the JDK's TLS sockets, so OkHttp's Android platform sets ALPN and offers HTTP/2 (`ShadowSimSSLSockets`).
+  the JDK's TLS sockets, so OkHttp's Android platform sets ALPN and offers HTTP/2 (`ShadowSimSSLSockets`);
+  `android.net.http.X509TrustManagerExtensions` wraps the JDK's default trust manager, which the framework's refused
+  (IllegalArgumentException: it wants Conscrypt's or a `checkServerTrusted(chain, authType, host)` overload; #815):
+  a trust manager with that overload is called through it, as on a device, any other is checked with the 2-argument
+  check, and the result is the chain from the leaf to the trust anchor, as Conscrypt returns it (pinning code hashes
+  it), built with the JDK's PKIX builder over the accepted issuers (`ShadowSimX509TrustManagerExtensions`,
+  `TrustManagerExtensionsTest`). Not done: no network security config (the host changes nothing, every host has the
+  same trust configuration), no OCSP or certificate transparency checks, no user CAs (`isUserAddedCertificate` is
+  false).
 **The UiAutomator engine** (`--uia engine`, `-Dapksim.uia=engine`; a prototype, off by default: `--uia classic` is
 everything above; docs/uiautomator-engine.md has the design, the measurements and what is not done). `Uia` decides
 what UiAutomator otherwise waits for: an idle wait runs the main queue until nothing is due soon, or frames keep
