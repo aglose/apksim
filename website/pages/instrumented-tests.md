@@ -160,6 +160,8 @@ Pass `--bundles out/bundles` to automatically capture a self-contained diagnosti
 
 Open `out/bundles/index.html` to browse every failure with thumbnails, or drop a zipped bundle into the [Trace Viewer](trace-viewer.md). Pass `-- --bundles-redact REGEX` to blank sensitive values from text logs before uploading CI artifacts (screenshots and `repro.sh` are not redacted).
 
+Each run also writes `out/bundles/index.json`, keyed by test, shard (`--shard-label`) and attempt, with links to each file and a `partial` flag for a test whose process died. [CI failure dashboards](ci-bundles.md) merges the shards' indexes and has a workflow that keeps the evidence when tests fail.
+
 ## More CI tools
 
 <div class="sim-cards" markdown>

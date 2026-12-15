@@ -74,7 +74,8 @@ def summary(doc, public=False, base_url=None):
             evidence = ", ".join(f"[{k}]({urls[k]})" for k in sorted(urls)) or "none"
             evidence += f" (missing: {', '.join(t['missing'])})" if t["partial"] else ""
         msg = "" if public else (" " + t["message"].replace("|", "\\|").replace("\n", " ") if t["message"] else "")
-        lines.append(f"| `{t['test']}` | {t['shard']} | {t['attempt']} | {t['kind']}{msg} | {evidence} |")
+        name = t['test'].replace('|', '\\|')
+        lines.append(f"| `{name}` | {t['shard']} | {t['attempt']} | {t['kind']}{msg} | {evidence} |")
     return "\n".join(lines) + "\n"
 
 

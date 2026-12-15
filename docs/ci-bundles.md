@@ -70,14 +70,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { pattern: 'bundles-*', path: all }       # one folder per shard: all/bundles-0, all/bundles-1, ...
       - name: Merge the indexes
-        run: python3 scripts/bundle-index.py all --expect 4 --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --summary "$GITHUB_STEP_SUMMARY"
+        # the job summary of a public repository is public: it gets the --public one (no messages, no file links);
+        # all/summary.md, with both, is uploaded as a private artifact
+        run: |
+          rc=0
+          python3 scripts/bundle-index.py all --expect 4 || rc=$?
+          python3 scripts/bundle-index.py all --expect 4 --public --summary "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: bundle-index, path: all/index.json, retention-days: 7 }
+        with: { name: bundle-index, path: 'all/index.json\nall/summary.md', retention-days: 7 }
 ```
 
 A dashboard reads the `bundle-index` artifact (or the same file from your artifact store), finds the failed test by
-`test` + `shard` + `attempt`, and links each `files` entry. With GitHub's own artifact pages a file lives inside the shard's
+`test` + `shard` + `attempt`, and links each `files` entry (`all/index.json` and `all/summary.md`, which have messages and file names, go to the private artifact; only the `--public` summary goes to the job summary). With GitHub's own artifact pages a file lives inside the shard's
 zip, so link to the shard's artifact and give the path within it; with an object store (upload the `all` folder to
 `BASE/<run id>/`) `--base-url` makes every file a direct link. Other CIs: any system that keeps a folder per shard
 whatever the test step's status (GitLab `artifacts: when: always`, Jenkins `post { always { archiveArtifacts } }`) works the same.
