@@ -38,6 +38,10 @@ FAIL=0
 # value pool's native id (the Java StringBlock's) must survive a GC, and a manager built before must answer in French.
 "$JDK/bin/java" -cp "$CP" -Dapksim.cacheRoot="$TMP/cache" -Dapksim.locale=en dev.apksim.MappedResourcesCheck --system-locales "system:$ALL" \
   || { echo "FAIL: the framework table's re-parse for another language (above)"; FAIL=1; }
+# Read without the mapped buffer (nothing to re-parse from), the table keeps every language from the start.
+"$JDK/bin/java" -cp "$CP" -Dapksim.cacheRoot="$TMP/cache" -Dapksim.locale=en -Dapksim.mappedResources=false \
+  dev.apksim.MappedResourcesCheck --system-locales "system:$ALL" \
+  || { echo "FAIL: another language with the framework table in an array (above)"; FAIL=1; }
 [[ "$FIRST" == "$SECOND" ]] || { echo "FAIL: a second run (table already in the cache) differs:"; echo "$SECOND"; FAIL=1; }
 if grep -v '^decodeString' <<<"$FIRST" | grep -q 'mapped=false'; then echo "FAIL: a table was not mapped"; FAIL=1; fi
 if grep -q 'mapped=true' <<<"$OFF"; then echo "FAIL: -Dapksim.mappedResources=false still mapped a table"; FAIL=1; fi

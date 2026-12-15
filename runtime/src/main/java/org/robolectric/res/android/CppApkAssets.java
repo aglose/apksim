@@ -137,11 +137,18 @@ public class CppApkAssets {
   private static volatile CppApkAssets systemApkAssets_;
   private static volatile boolean allSystemLocalesLoaded_ =
       "false".equals(System.getProperty("apksim.filterSystemArsc"));
+  /**
+   * What {@link #addResType} reads: true from the start of the re-parse (or for a table read without the mapped
+   * buffer, which cannot be re-parsed), while {@link #allSystemLocalesLoaded_} turns true only once the re-parsed table
+   * and its generation are published, so a manager configured meanwhile waits for them instead of keeping the
+   * filtered packages.
+   */
+  private static volatile boolean parseAllSystemLocales_ = allSystemLocalesLoaded_;
   private static volatile byte sysLang0_ = 'e';
   private static volatile byte sysLang1_ = 'n';
 
   static void addResType(LoadedArsc.TypeSpecPtrBuilder builder, ResourceTypes.ResTable_type type, boolean system) {
-    if (system && !allSystemLocalesLoaded_ && type != null && type.config != null && type.config.language != null
+    if (system && !parseAllSystemLocales_ && type != null && type.config != null && type.config.language != null
         && type.config.language.length >= 2) {
       byte l0 = type.config.language[0];
       byte l1 = type.config.language[1];
@@ -161,15 +168,21 @@ public class CppApkAssets {
     if ((l0 == 0 && l1 == 0) || (l0 == sysLang0_ && l1 == sysLang1_)) return false;
     synchronized (CppApkAssets.class) {
       if (allSystemLocalesLoaded_) return false;
-      allSystemLocalesLoaded_ = true;
-      CppApkAssets sys = systemApkAssets_;
-      if (sys != null && sys.mappedArsc_ != null) {
-        LoadedArsc old = sys.loaded_arsc_;
-        LoadedArsc all = LoadedArsc.Load(new StringPiece(sys.mappedArsc_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
-        keepGlobalStringPool(old, all);
-        sys.loaded_arsc_ = all;
-        systemTableGeneration_++;
-        return true;
+      parseAllSystemLocales_ = true;
+      try {
+        CppApkAssets sys = systemApkAssets_;
+        if (sys != null && sys.mappedArsc_ != null) {
+          LoadedArsc old = sys.loaded_arsc_;
+          LoadedArsc all =
+              LoadedArsc.Load(new StringPiece(sys.mappedArsc_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
+          keepGlobalStringPool(old, all);
+          sys.loaded_arsc_ = all;
+          systemTableGeneration_++;
+          return true;
+        }
+      } finally {
+        // Last: another thread's fast path sees it only with the re-parsed table and the new generation.
+        allSystemLocalesLoaded_ = true;
       }
     }
     return false;
@@ -421,6 +434,10 @@ public class CppApkAssets {
           LoadedArsc.Load(new StringPiece(mapped, 0), loaded_idmap, system, load_as_shared_library);
       return loaded_apk;
     }
+
+    // apksim: this table has no mapped buffer to re-parse from when another language is configured, so a system
+    // table read here keeps every language (no filtering from now on in this process).
+    if (system) parseAllSystemLocales_ = true;
 
     // Open the resource table via mmap unless it is compressed. This logic is taken care of by
     // Open.

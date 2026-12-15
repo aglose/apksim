@@ -139,11 +139,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     kept the one-language table and answered, for example, `android:string/cancel` in English after being configured
     for French. Each manager now records `CppApkAssets.systemTableGeneration()` when it builds its package groups and
     rebuilds them at its next `SetConfiguration` once the generation moved (once per manager; a manager is only asked
-    for another language through `SetConfiguration`).
+    for another language through `SetConfiguration`). The fast path's flag (`allSystemLocalesLoaded_`) turns true only
+    after the re-parsed table and the new generation are published (filtering reads `parseAllSystemLocales_`, set at
+    the start), so a manager configured on another thread during the re-parse waits for it rather than keeping the
+    filtered packages.
+  - A framework table read without the mapped buffer (`-Dapksim.mappedResources=false`, a cache folder that cannot be
+    written, a beam sandbox without the cached table) has nothing to re-parse from, so it is not filtered at all
+    (before, it kept English only and never recovered).
   `scripts/check-mapped-resources.sh` (`MappedResourcesCheck --system-locales`, a plain JVM, `-Dapksim.locale=en`):
   loads the framework table, keeps only its pool's id, builds a manager for English, one for French (the re-parse),
   GCs and runs finalizers five times, then looks the id up and configures the first manager for French. On 0.92.0's
-  runtime both fail (the id names nothing; "Cancel" for "Annuler"); after, both pass.
+  runtime both fail (the id names nothing, or a collected pool; "Cancel" for "Annuler"); after, both pass. It runs
+  again with `-Dapksim.mappedResources=false` (the unmapped table: "Cancel" in French before, "Annuler" after).
   docs/perf-plan.md, "Resources mapped", has the measurements.
 - `CppApkAssets.ForEachFile` (the same copy; `AssetManager.list`): answers from an index of the archive's `assets/`
   entries, built at the first call, with the device's rule (ApkAssets::ForEachFile, quoted in the file): the files

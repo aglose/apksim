@@ -60,7 +60,9 @@ public final class MappedResourcesCheck {
    */
   private static void systemLocales(String arg) throws Exception {
     String path = arg.startsWith("system:") ? arg.substring(7) : arg;
+    int before = MappedResources.mapped();
     CppApkAssets sys = CppApkAssets.Load(path, true);
+    boolean mapped = MappedResources.mapped() > before;
     if (sys == null) throw new AssertionError("did not load: " + path);
     // As ShadowArscApkAssets9.nativeGetStringBlock hands the pool to the Java side: by id only.
     long id = sys.GetLoadedArsc().GetStringPool().getNativePtr();
@@ -81,7 +83,10 @@ public final class MappedResourcesCheck {
     } catch (RuntimeException e) {
       failures.add("the value pool's native id " + id + " names nothing after the re-parse and a GC: " + e.getMessage());
     }
-    if (byId != null && byId != sys.GetLoadedArsc().GetStringPool()) {
+    if (byId == null && failures.isEmpty()) {
+      // The registry holds pools weakly: a collected pool whose finalizer has not unregistered it yet reads as null.
+      failures.add("the value pool's native id " + id + " names a collected pool after the re-parse and a GC");
+    } else if (byId != null && byId != sys.GetLoadedArsc().GetStringPool()) {
       failures.add("the value pool's native id " + id + " names another pool than the re-parsed table's");
     }
     if (sys.GetLoadedArsc().GetStringPool().size() != strings) {
@@ -94,7 +99,7 @@ public final class MappedResourcesCheck {
       failures.add("a manager built before the re-parse answers \"" + earlyFr + "\" in French, not \"" + otherFr + "\"");
     }
     if (!failures.isEmpty()) throw new AssertionError("system locales:\n  " + String.join("\n  ", failures));
-    System.out.println("system locales: the value pool keeps its native id across the re-parse and a GC; android:string/cancel "
+    System.out.println("system locales (mapped=" + mapped + "): the value pool keeps its native id across a GC; android:string/cancel "
         + earlyEn + " -> " + otherFr + " in managers built before and after");
   }
 
