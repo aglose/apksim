@@ -11,8 +11,19 @@ object LoaderFixture {
     System.loadLibrary("loaderfixture")
   }
 
-  /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, looperThread, looperJava*. */
+  /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, assignable, looperThread, looperJava*. */
   external fun check(name: String): String
+
+  /** Bionic-only fortified stdio/unistd calls, h_errno and ATrace, on a file in [dir] (a writable folder). */
+  external fun bionicExtras(dir: String): String
+
+  /** A nested type, so an overload's long JNI name spells its '$' as _00024. */
+  interface Callback
+
+  /** Overloads, so each is bound by its long JNI name (the argument types after "__"). */
+  external fun overloaded(callback: Callback?): String
+
+  external fun overloaded(n: Int): String
 
   /** The app's assets under loader-fixture/ read through libandroid's AAssetManager_* and AAsset_*. */
   external fun assets(am: AssetManager): String

@@ -228,6 +228,11 @@ final class ElfLoader {
     return b.toString();
   }
 
+  /**
+   * JNI's mangling of an argument signature: every character but ASCII letters and digits is escaped, {@code '$'} of a
+   * nested class as {@code _00024} and any other one as {@code _0xxxx} (lowercase hex of its UTF-16 unit, as javac -h and
+   * ART write it). Passing them through left an overload naming a nested class unbound (issue 813).
+   */
   private static String mangle(String s) {
     StringBuilder b = new StringBuilder();
     for (char c : s.toCharArray()) {
@@ -236,7 +241,10 @@ final class ElfLoader {
         case '_' -> b.append("_1");
         case ';' -> b.append("_2");
         case '[' -> b.append("_3");
-        default -> b.append(c);
+        default -> {
+          if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) b.append(c);
+          else b.append("_0").append(String.format("%04x", (int) c));
+        }
       }
     }
     return b.toString();

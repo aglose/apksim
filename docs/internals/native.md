@@ -21,6 +21,30 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`.
 - `__fwrite_chk` (FORTIFY's fwrite, React Native's glog): `fwrite`, aborting as bionic does when the write would read
   past the caller's buffer. Was a stub returning 0.
+- Exported `Java_*` functions are registered by `ElfLoader.bindJavaSymbols` (JNI's by-name lookup cannot see ELF
+  symbols). An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
+  descriptor as JNI does: `/` `_`, `_` `_1`, `;` `_2`, `[` `_3`, and every other character but ASCII letters and
+  digits `_0xxxx` (lowercase hex). Before, only the first four were escaped, so an overload whose signature named a
+  nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound
+  (UnsatisfiedLinkError at its first call; issue 813). `loaderfixture.c` `overloaded` /
+  `NativeLoaderTest.overloadedNativesWithANestedClassInTheSignatureAreBound`. JNI's own table is HotSpot's apart from the
+  varargs slots and RegisterNatives (`jnibridge.c`), so `IsAssignableFrom(clazz1, clazz2)` is HotSpot's, and right: "can
+  clazz1 be cast to clazz2", as ART's `c2->IsAssignableFrom(c1)` (issue 812 read it the other way round);
+  `loaderfixture.c` `assignable` / `NativeLoaderTest.isAssignableFromFollowsTheJniSpec` pins it.
+- `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
+  FIONCLEX as `fcntl(F_SETFD)` without reading the third argument, which those two do not take (libuv's `uv__cloexec`
+  leaves a stale value there: issue 829, a SIGSEGV in `net_ioctl`, which copied an interface name from it before even
+  looking at the request). `net_ioctl` handles only SIOCGIFFLAGS, SIOCGIFINDEX and SIOCGIFMTU and answers ENOTTY for
+  anything else without touching the argument. `syscall(SYS_ioctl)` goes the same way. `loaderfixture.c` `ioctl` /
+  `NativeLoaderTest.ioctlCloexecIgnoresItsThirdArgument`.
+- Bionic-only names a large libuv-based library imports (issue 829; Mac and Linux): `__fgets_chk`, `__fread_chk`,
+  `__pread_chk`, `__pwrite_chk`, `__readlink_chk` and `__strncpy_chk2`, which abort as bionic does when the call would
+  go past the compiler's buffer size and otherwise make the call (glibc's own `__fgets_chk` and `__fread_chk` take
+  their arguments in another order, so Linux must not find them by name); `__assert2` (assert: logs bionic's
+  `F/libc: file:line: function: assertion "x" failed`, then aborts); `__get_h_errno` (the host's h_errno: macOS's
+  global, glibc's per-thread one); libandroid's `ATrace_beginSection`, `endSection`, `isEnabled` (false),
+  `begin`/`endAsyncSection` and `setCounter` as no-ops. `loaderfixture.c` `bionicExtras` /
+  `NativeLoaderTest.bionicFortifyHErrnoAndATraceWork`.
 - `simwindow.m`: Cocoa window and IOSurface present, input queue, Cmd+V paste, `wshot` self-capture.
 - `threadqos.c`: the main, drawing and VM threads' priority, with a window or headless (`ThreadQos`, launch.md
   "Launches on a busy machine").
@@ -81,8 +105,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   SIGSEGV in `libflutter.so` in Impeller's `eglCreatePbufferSurface` call with a NULL config, after `eglGetDisplay` and
   `eglInitialize` (stubs) fail and Flutter logs `Could not create context with invalid EGL display`;
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
-  `accept4`, `sendfile64`, `ftruncate64`; in some apps also `__fwrite_chk`, `__poll_chk`, `__pread_chk`,
-  `__readlink_chk`, `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
+  `accept4`, `sendfile64`, `ftruncate64`; in some apps also `__poll_chk`, `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   `bionic_lookup` nor the host): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names

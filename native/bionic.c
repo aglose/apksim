@@ -869,9 +869,23 @@ static int s_fcntl(int fd, int cmd, long arg) {
       return -1;
   }
 }
-static int s_ioctl(int fd, unsigned long req, void *arg) {
-  if (req == 0x5421) return ioctl(fd, FIONBIO, arg);
-  if (req == 0x541B) return ioctl(fd, FIONREAD, arg);
+// Bionic's ioctl(int, int, ...) with Linux request numbers. FIOCLEX and FIONCLEX take no argument, so the third
+// register holds whatever an earlier call left there (libuv's uv__cloexec; issue 829: net_ioctl read through it as an
+// interface name and crashed): only the requests that take an argument may touch it. The request is an int, so the
+// upper half of its register is not the caller's to set.
+static int s_ioctl(int fd, int request, void *arg) {
+  unsigned req = (unsigned)request;
+  switch (req) {
+    case 0x5421: return ioctl(fd, FIONBIO, arg);
+    case 0x541B: return ioctl(fd, FIONREAD, arg);
+    case 0x5452: return ioctl(fd, FIOASYNC, arg);
+    case 0x5450:    // FIONCLEX
+    case 0x5451: {  // FIOCLEX
+      int f = fcntl(fd, F_GETFD);
+      if (f < 0) return -1;
+      return fcntl(fd, F_SETFD, req == 0x5451 ? f | FD_CLOEXEC : f & ~FD_CLOEXEC);
+    }
+  }
   return net_ioctl(fd, req, arg);
 }
 
@@ -1011,7 +1025,7 @@ static int s_clock_gettime(int id, struct timespec *t) {
   return clock_gettime(c, t);
 }
 // Linux arm64 system call numbers the APK's native code makes through syscall() rather than libc.
-enum { SYS_FUTEX = 98, SYS_GETPID = 172, SYS_GETTID = 178, SYS_GETRANDOM = 278 };
+enum { SYS_IOCTL = 29, SYS_FUTEX = 98, SYS_GETPID = 172, SYS_GETTID = 178, SYS_GETRANDOM = 278 };
 enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_CMD_MASK = 0x7f };
 
 // syscall() with AAPCS arguments: variadic ones travel in registers like named ones, so fixed parameters read them.
@@ -1024,6 +1038,8 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
       return s_gettid();
     case SYS_GETPID:
       return getpid();
+    case SYS_IOCTL:
+      return s_ioctl((int)a, (int)b, (void *)c);
     case SYS_GETRANDOM:
       arc4random_buf((void *)a, (size_t)b);
       return b;
@@ -1080,6 +1096,16 @@ static void s_stack_chk_fail(void) {
   fprintf(stderr, "[apksim] stack corruption detected in native code\n");
   abort();
 }
+// assert() in bionic: the message a device logs, then abort.
+static void s_assert2(const char *file, int line, const char *fn, const char *msg) {
+  fprintf(stderr, "F/libc: %s:%d: %s: assertion \"%s\" failed\n", file, line, fn, msg);
+  abort();
+}
+// h_errno is a function call in bionic; macOS's netdb functions set its global h_errno.
+static int *s_get_h_errno(void) { return &h_errno; }
+// libandroid's ATrace: no systrace here, so tracing is off and its sections are no-ops.
+static void s_atrace_noop(void) {}
+static int s_atrace_enabled(void) { return 0; }
 static char abort_msg[512];
 static void s_set_abort_message(const char *m) {
   fprintf(stderr, "F/libc: %s\n", m ? m : "(null)");
@@ -1279,6 +1305,38 @@ static size_t s_strlcpy_chk(char *d, const char *s, size_t n, size_t c) { return
 static size_t s_strlcat_chk(char *d, const char *s, size_t n, size_t c) { return strlcat(d, s, n); }
 static ssize_t s_read_chk(int f, void *b, size_t n, size_t c) { return events_read(f, b, n); }
 static ssize_t s_write_chk(int f, const void *b, size_t n, size_t c) { return events_write(f, b, n); }
+// Fortify checks a large libuv-based library imports (issue 829). Bionic aborts when the call would go past the
+// buffer the compiler saw, so these do too; then they do the call (the stdio ones on the mapped __sF streams).
+static void fortify_fatal(const char *fn, size_t n, size_t c) {
+  fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
+  abort();
+}
+static char *s_strncpy_chk2(char *d, const char *s, size_t n, size_t dst_len, size_t src_len) {
+  if (n > dst_len) fortify_fatal("strncpy", n, dst_len);
+  if (n > src_len && strnlen(s, src_len) == src_len) fortify_fatal("strncpy (read)", n, src_len);
+  return strncpy(d, s, n);
+}
+static char *s_fgets_chk(char *d, int n, FILE *f, size_t c) {
+  if (n < 0 || (size_t)n > c) fortify_fatal("fgets", (size_t)n, c);
+  return fgets(d, n, map_file(f));
+}
+static size_t s_fread_chk(void *b, size_t size, size_t count, FILE *f, size_t c) {
+  size_t total;
+  if (__builtin_mul_overflow(size, count, &total) || total > c) fortify_fatal("fread", total, c);
+  return fread(b, size, count, map_file(f));
+}
+static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
+  if (n > c) fortify_fatal("pread", n, c);
+  return pread(fd, b, n, off);
+}
+static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c) {
+  if (n > c) fortify_fatal("pwrite", n, c);
+  return pwrite(fd, b, n, off);
+}
+static ssize_t s_readlink_chk(const char *p, char *b, size_t n, size_t c) {
+  if (n > c) fortify_fatal("readlink", n, c);
+  return readlink(p, b, n);
+}
 static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
 static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(fd, s); }
@@ -1471,7 +1529,11 @@ static const Entry table[] = {
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
     E("__read_chk", s_read_chk), E("__write_chk", s_write_chk), E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("__ctype_get_mb_cur_max", s_ctype_mb_cur_max),
-    E("__gnu_strerror_r", s_gnu_strerror_r),
+    E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
+    E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
+    E("__gnu_strerror_r", s_gnu_strerror_r), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
+    E("ATrace_beginSection", s_atrace_noop), E("ATrace_endSection", s_atrace_noop), E("ATrace_isEnabled", s_atrace_enabled),
+    E("ATrace_beginAsyncSection", s_atrace_noop), E("ATrace_endAsyncSection", s_atrace_noop), E("ATrace_setCounter", s_atrace_noop),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror), E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
 };

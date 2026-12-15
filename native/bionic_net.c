@@ -534,7 +534,17 @@ static void net_freeaddrinfo(struct addrinfo *a) {
 
 // Interface ioctls: Android's ifreq is 40 bytes and BSD's 32, but the name and the first union member
 // share offsets. Flags agree except IFF_MULTICAST.
+// The interface requests (a struct ifreq argument); anything else is ENOTTY without touching arg, which a request
+// that takes no argument leaves holding garbage (issue 829: FIOCLEX crashed in the memcpy below).
 int net_ioctl(int fd, unsigned long req, void *arg) {
+  if (req != 0x8913 && req != 0x8933 && req != 0x8921) {
+    errno = ENOTTY;
+    return -1;
+  }
+  if (!arg) {
+    errno = EFAULT;
+    return -1;
+  }
   struct ifreq r;
   memset(&r, 0, sizeof r);
   memcpy(r.ifr_name, arg, IFNAMSIZ);

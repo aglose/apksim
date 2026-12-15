@@ -1201,6 +1201,93 @@ static const char *check_libc_names(void) {
   return "ok";
 }
 
+// ioctl's argument-free Linux requests (libuv's uv__cloexec): FIOCLEX and FIONCLEX take no third argument, so the
+// register holds whatever was there; the shim once read through it as an interface name (issue 829: SIGSEGV). Read
+// back with fcntl(F_GETFD). FIONBIO and FIONREAD keep working beside them.
+#include <sys/ioctl.h>
+static const char *check_ioctl(void) {
+  int p[2];
+  if (pipe(p)) FAIL("pipe: errno %d", errno);
+  void *junk = (void *)(uintptr_t)0x80000;  // the stale value from the report: O_CLOEXEC, an unmapped address
+  if (ioctl(p[0], FIOCLEX, junk) != 0) FAIL("ioctl(FIOCLEX): errno %d", errno);
+  if (!(fcntl(p[0], F_GETFD) & FD_CLOEXEC)) FAIL("FIOCLEX did not set FD_CLOEXEC");
+  if (ioctl(p[0], FIONCLEX, junk) != 0) FAIL("ioctl(FIONCLEX): errno %d", errno);
+  if (fcntl(p[0], F_GETFD) & FD_CLOEXEC) FAIL("FIONCLEX did not clear FD_CLOEXEC");
+  int on = 1;
+  if (ioctl(p[0], FIONBIO, &on) != 0) FAIL("ioctl(FIONBIO): errno %d", errno);
+  if (!(fcntl(p[0], F_GETFL) & O_NONBLOCK)) FAIL("FIONBIO did not set O_NONBLOCK");
+  write(p[1], "abc", 3);
+  int avail = -1;
+  if (ioctl(p[0], FIONREAD, &avail) != 0 || avail != 3) FAIL("ioctl(FIONREAD) gave %d (errno %d)", avail, errno);
+  // A request nobody handles fails with ENOTTY, not a fault, whatever the third argument holds.
+  if (ioctl(p[0], 0x5401 /* TCGETS */, junk) != -1 || errno != ENOTTY) FAIL("ioctl(TCGETS) on a pipe was not ENOTTY (errno %d)", errno);
+  close(p[0]);
+  close(p[1]);
+  return "ok";
+}
+
+// Bionic-only entry points a large libuv-based library imports (issue 829): the fortified stdio and unistd calls
+// FORTIFY compiles fgets, fread, pread, pwrite, readlink and strncpy to, h_errno's accessor, and libandroid's ATrace.
+// Called directly, as the compiler's fortified code calls them, in the folder the test passes (the app's cache).
+char *__fgets_chk(char *, int, FILE *, size_t);
+size_t __fread_chk(void *, size_t, size_t, FILE *, size_t);
+ssize_t __pread_chk(int, void *, size_t, off_t, size_t);
+ssize_t __pwrite_chk(int, const void *, size_t, off_t, size_t);
+ssize_t __readlink_chk(const char *, char *, size_t, size_t);
+char *__strncpy_chk2(char *, const char *, size_t, size_t, size_t);
+int *__get_h_errno(void);
+#include <android/trace.h>
+static const char *check_bionic_extras(const char *dir) {
+  char path[512], link[512], got[64];
+  snprintf(path, sizeof path, "%s/loaderfixture-io.txt", dir);
+  snprintf(link, sizeof link, "%s/loaderfixture-io.lnk", dir);
+  unlink(path);
+  unlink(link);
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0) FAIL("open(%s): errno %d", path, errno);
+  if (__pwrite_chk(fd, "hello\nworld\n", 12, 0, 12) != 12) FAIL("__pwrite_chk: errno %d", errno);
+  memset(got, 0, sizeof got);
+  if (__pread_chk(fd, got, 5, 6, sizeof got) != 5 || strcmp(got, "world")) FAIL("__pread_chk read '%s' (errno %d)", got, errno);
+  close(fd);
+  FILE *f = fopen(path, "re");
+  if (!f) FAIL("fopen(%s): errno %d", path, errno);
+  if (!__fgets_chk(got, sizeof got, f, sizeof got) || strcmp(got, "hello\n")) FAIL("__fgets_chk read '%s'", got);
+  memset(got, 0, sizeof got);
+  if (__fread_chk(got, 1, 6, f, sizeof got) != 6 || strcmp(got, "world\n")) FAIL("__fread_chk read '%s'", got);
+  fclose(f);
+  if (symlink(path, link)) FAIL("symlink: errno %d", errno);
+  char target[512];
+  ssize_t n = __readlink_chk(link, target, sizeof target - 1, sizeof target);
+  if (n < 0) FAIL("__readlink_chk: errno %d", errno);
+  target[n] = 0;
+  if (!strstr(target, "loaderfixture-io.txt")) FAIL("__readlink_chk gave '%s'", target);
+  unlink(link);
+  unlink(path);
+  char dst[8];
+  memset(dst, 'x', sizeof dst);
+  __strncpy_chk2(dst, "abc", sizeof dst, sizeof dst, 4);
+  if (strcmp(dst, "abc") || dst[7] != 0) FAIL("__strncpy_chk2 did not copy and pad");
+  int *h = __get_h_errno();
+  if (!h) FAIL("__get_h_errno returned NULL");
+  *h = 3;  // NO_RECOVERY: h_errno is a writable int
+  if (*__get_h_errno() != 3) FAIL("h_errno did not keep its value");
+  ATrace_beginSection("loader-fixture");
+  ATrace_endSection();
+  return "ok";
+}
+
+// JNI's IsAssignableFrom(clazz1, clazz2): whether an object of clazz1 can be cast to clazz2 (the JNI spec; ART returns
+// c2->IsAssignableFrom(c1)). Issue 812 read the arguments the other way round; apksim is right, and this pins it.
+static const char *check_assignable(JNIEnv *env) {
+  jclass string = (*env)->FindClass(env, "java/lang/String");
+  jclass object = (*env)->FindClass(env, "java/lang/Object");
+  if (!string || !object) FAIL("FindClass failed");
+  if (!(*env)->IsAssignableFrom(env, string, object)) FAIL("IsAssignableFrom(String, Object) was false");
+  if ((*env)->IsAssignableFrom(env, object, string)) FAIL("IsAssignableFrom(Object, String) was true");
+  if (!(*env)->IsAssignableFrom(env, string, string)) FAIL("IsAssignableFrom(String, String) was false");
+  return "ok";
+}
+
 // System properties as native code reads them through the API-26 calls (Flutter's engine does): an absent name is
 // NULL, and a property found reads back what __system_property_get gives.
 static char prop_name[PROP_NAME_MAX], prop_value[PROP_VALUE_MAX];
@@ -1324,6 +1411,28 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_assets(JNIEnv
 }
 
 // ---------------------------------------------------------------- JNI
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_bionicExtras(JNIEnv *env, jobject self, jstring jdir) {
+  (void)self;
+  const char *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
+  const char *r = check_bionic_extras(dir);
+  (*env)->ReleaseStringUTFChars(env, jdir, dir);
+  return (*env)->NewStringUTF(env, r);
+}
+
+// Overloaded natives, so each is bound by its long name (issue 813): the first one's signature names a nested class,
+// whose '$' the name spells _00024 (JNI escapes every character but [A-Za-z0-9] as _0xxxx).
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_overloaded__Ldev_apksim_composeapp_LoaderFixture_00024Callback_2(
+    JNIEnv *env, jobject self, jobject cb) {
+  (void)self;
+  return (*env)->NewStringUTF(env, cb ? "callback" : "null callback");
+}
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_overloaded__I(JNIEnv *env, jobject self, jint n) {
+  (void)self;
+  char b[32];
+  snprintf(b, sizeof b, "int %d", n);
+  return (*env)->NewStringUTF(env, b);
+}
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv *env, jobject self, jstring jname) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
@@ -1342,6 +1451,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "epoll")    ? check_epoll()
                   : !strcmp(name, "properties") ? check_properties()
                   : !strcmp(name, "libcNames") ? check_libc_names()
+                  : !strcmp(name, "ioctl")    ? check_ioctl()
+                  : !strcmp(name, "assignable") ? check_assignable(env)
                   : !strcmp(name, "looperThread") ? check_looper_thread()
                   : !strcmp(name, "looperJavaAdd") ? looper_java_add()
                   : !strcmp(name, "looperJavaWrite") ? looper_java_write()

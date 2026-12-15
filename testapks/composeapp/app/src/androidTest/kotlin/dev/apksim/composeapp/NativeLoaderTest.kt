@@ -81,6 +81,29 @@ class NativeLoaderTest {
   // __openat_2, lseek64, malloc_usable_size: bionic names macOS lacks, which Dart's file code calls next.
   @Test fun bionicOnlyLibcNamesWork() = assertEquals("ok", LoaderFixture.check("libcNames"))
 
+  // ioctl(FIOCLEX/FIONCLEX) with a stale pointer in the unused third argument (libuv's uv__cloexec): the shim read
+  // through it and crashed (issue 829). FIONBIO, FIONREAD and an unhandled request's ENOTTY beside them.
+  @Test fun ioctlCloexecIgnoresItsThirdArgument() = assertEquals("ok", LoaderFixture.check("ioctl"))
+
+  // Bionic-only imports that were missing (issue 829): __fgets_chk, __fread_chk, __pread_chk, __pwrite_chk,
+  // __readlink_chk, __strncpy_chk2, __get_h_errno, ATrace_beginSection/endSection.
+  @Test fun bionicFortifyHErrnoAndATraceWork() = assertEquals(
+    "ok",
+    LoaderFixture.bionicExtras(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path),
+  )
+
+  // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled
+  // _00024 in the symbol): the binder compared against an unescaped '$' and left it unbound (issue 813).
+  @Test fun overloadedNativesWithANestedClassInTheSignatureAreBound() {
+    assertEquals("null callback", LoaderFixture.overloaded(null as LoaderFixture.Callback?))
+    assertEquals("callback", LoaderFixture.overloaded(object : LoaderFixture.Callback {}))
+    assertEquals("int 7", LoaderFixture.overloaded(7))
+  }
+
+  // JNI IsAssignableFrom(clazz1, clazz2) is "can clazz1 be cast to clazz2": (String, Object) true, (Object, String)
+  // false, as on a device (issue 812 read the arguments the other way round).
+  @Test fun isAssignableFromFollowsTheJniSpec() = assertEquals("ok", LoaderFixture.check("assignable"))
+
   // The APK's assets through AAssetManager_*/AAsset_*/AAssetDir_* (Flutter's engine reads flutter_assets so), on the
   // test's thread and on a native thread: lengths, buffer, read, seek, a folder's files, a stored asset's descriptor.
   @Test fun assetsReadThroughLibandroid() =

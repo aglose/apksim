@@ -272,6 +272,44 @@ static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t bu
   }
   return s_fwrite(p, a, b, f);
 }
+// Bionic's fortify entry points glibc lacks or declares differently (glibc's __fgets_chk and __fread_chk take their
+// arguments in another order, so finding them by name would be wrong), assert, h_errno and libandroid's ATrace
+// (issue 829). Like bionic, a call that would go past the compiler's buffer size aborts.
+static void fortify_fatal(const char *fn, size_t n, size_t c) {
+  fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
+  abort();
+}
+static char *s_strncpy_chk2(char *d, const char *s, size_t n, size_t dst_len, size_t src_len) {
+  if (n > dst_len) fortify_fatal("strncpy", n, dst_len);
+  if (n > src_len && strnlen(s, src_len) == src_len) fortify_fatal("strncpy (read)", n, src_len);
+  return strncpy(d, s, n);
+}
+static char *s_fgets_chk(char *d, int n, FILE *f, size_t c) {
+  if (n < 0 || (size_t)n > c) fortify_fatal("fgets", (size_t)n, c);
+  return fgets(d, n, map_file(f));
+}
+static size_t s_fread_chk(void *b, size_t size, size_t count, FILE *f, size_t c) {
+  size_t total;
+  if (__builtin_mul_overflow(size, count, &total) || total > c) fortify_fatal("fread", total, c);
+  return fread(b, size, count, map_file(f));
+}
+static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
+  if (n > c) fortify_fatal("pread", n, c);
+  return pread(fd, b, n, off);
+}
+static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c) {
+  if (n > c) fortify_fatal("pwrite", n, c);
+  return pwrite(fd, b, n, off);
+}
+static ssize_t s_readlink_chk(const char *p, char *b, size_t n, size_t c) {
+  if (n > c) fortify_fatal("readlink", n, c);
+  return readlink(p, b, n);
+}
+static void s_assert2(const char *file, int line, const char *fn, const char *msg) {
+  fprintf(stderr, "F/libc: %s:%d: %s: assertion \"%s\" failed\n", file, line, fn, msg);
+  abort();
+}
+static int *s_get_h_errno(void) { return __h_errno_location(); }
 static int s_fputs(const char *s, FILE *f) { return fputs(s, map_file(f)); }
 static int s_fputc(int c, FILE *f) { return fputc(c, map_file(f)); }
 static int s_fflush(FILE *f) { return fflush(f ? map_file(f) : NULL); }
@@ -538,6 +576,10 @@ static const Entry table[] = {
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),
     E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
     E("__memcpy_chk", s_memcpy_chk),
+    E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
+    E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
+    E("ATrace_beginSection", s_noop), E("ATrace_endSection", s_noop), E("ATrace_isEnabled", s_zero),
+    E("ATrace_beginAsyncSection", s_noop), E("ATrace_endAsyncSection", s_noop), E("ATrace_setCounter", s_noop),
     E("__cxa_atexit", s_cxa_atexit), E("__cxa_finalize", s_cxa_finalize), E("__cxa_thread_atexit_impl", s_cxa_atexit),
     E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror), E("dladdr", s_dladdr),
     E("dl_iterate_phdr", s_dl_iterate_phdr),
