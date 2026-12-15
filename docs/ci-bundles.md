@@ -79,7 +79,12 @@ jobs:
           exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: bundle-index, path: 'all/index.json\nall/summary.md', retention-days: 7 }
+        with:
+          name: bundle-index
+          path: |
+            all/index.json
+            all/summary.md
+          retention-days: 7
 ```
 
 A dashboard reads the `bundle-index` artifact (or the same file from your artifact store), finds the failed test by
