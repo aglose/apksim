@@ -108,4 +108,18 @@ with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as art:
     r, p = plan(deps_path=bad, meta_path=os.path.join(art, "bad-meta.json"))
     check("unreadable map falls back", p and p["decision"] == "full" and "cannot be read" in p["reason"], r.stdout)
 
+    # The fallback run with no map downloaded: instrument.py must not be handed a --timings file that is not there.
+    fake = os.path.join(art, "fake-instrument.py")
+    write(art, "fake-instrument.py", "import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    there = os.path.join(art, "timings-there.xml")
+    write(art, "timings-there.xml", "<testsuites/>")
+    r, p = plan(deps_path=os.path.join(art, "missing.json.gz"))
+    r = subprocess.run([sys.executable, TOOL, "run", "--plan", os.path.join(art, "plan.json"), "--mode", "enforce",
+                        "--deps", deps, "--timings", os.path.join(art, "none.xml"), "--", sys.executable, fake,
+                        "--timings", os.path.join(art, "none.xml"), "--timings=" + os.path.join(art, "none.xml"),
+                        "--timings", there, "--xml", "out.xml"], capture_output=True, text=True)
+    passed = next((json.loads(l) for l in r.stdout.splitlines() if l.startswith("[")), None) if r.returncode == 0 else None
+    check("a missing --timings file is left out of the fallback run",
+          passed == ["--timings", there, "--xml", "out.xml"], r.stdout + r.stderr)
+
 sys.exit(1 if failures else 0)

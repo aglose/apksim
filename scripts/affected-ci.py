@@ -139,12 +139,34 @@ def cmd_plan(a):
     emit(summary_text(plan, "plan"), a.summary)
 
 
+def drop_missing_timings(args):
+    """instrument.py stops on a --timings file that is not there; with no map downloaded (the first run, an expired
+    artifact) there is none, and the whole-suite fallback must still run, so the option is left out."""
+    out, i = [], 0
+    while i < len(args):
+        x = args[i]
+        if x == "--timings" and i + 1 < len(args):
+            if os.path.exists(args[i + 1]):
+                out += [x, args[i + 1]]
+            else:
+                print(f"run: {args[i + 1]} is not there: instrument.py runs without --timings", file=sys.stderr)
+            i += 2
+            continue
+        if x.startswith("--timings=") and not os.path.exists(x.split("=", 1)[1]):
+            print(f"run: {x.split('=', 1)[1]} is not there: instrument.py runs without --timings", file=sys.stderr)
+            i += 1
+            continue
+        out.append(x)
+        i += 1
+    return out
+
+
 def cmd_run(a, rest):
     with open(a.plan) as f:
         plan = json.load(f)
     if not rest:
         sys.exit("run: give instrument.py and its arguments after --")
-    args = list(rest)
+    args = drop_missing_timings(list(rest))
     if a.mode == "enforce" and plan["decision"] != "full":
         args += ["--affected-by", a.deps, "--diff", plan["diff"]] + [x for g in a.ignore for x in ("--ignore", g)]
     start = time.time()
