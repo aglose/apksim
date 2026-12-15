@@ -8,6 +8,7 @@
 name: visual-diff
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths-ignore: ['**.md', '**.txt', 'docs/**', 'website/**', '.claude/**']
   workflow_dispatch:
 
@@ -35,11 +36,15 @@ jobs:
         with:
           fetch-depth: 0
       - id: branch
-        run: echo "name=$(python3 scripts/visual-diff.py default-branch)" >> "$GITHUB_OUTPUT"
+        run: |
+          name="${{ github.event.repository.default_branch }}"
+          echo "name=${name:-$(python3 scripts/visual-diff.py default-branch)}" >> "$GITHUB_OUTPUT"
       - name: Check out the default branch
         run: git checkout --detach "origin/${{ steps.branch.outputs.name }}"
       - id: record
         run: |
+          # The pull request's spec draws both revisions, so a change to the spec itself is not read as a regression.
+          git checkout "$GITHUB_SHA" -- "$SPEC" 2>/dev/null || true
           if [ -f scripts/snapshot.py ] && [ -f "$SPEC" ]; then echo available=true >> "$GITHUB_OUTPUT"
           else echo available=false >> "$GITHUB_OUTPUT"; echo "::notice::the default branch has no $SPEC: every capture will be reported as having no baseline"; fi
       - uses: ./.github/actions/linux-build
@@ -51,7 +56,8 @@ jobs:
         if: steps.record.outputs.available == 'true'
         run: |
           mkdir -p base && cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk base/app.apk && cp "$SPEC" base/spec.json
-          docker run --rm -v "$PWD/base:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens goldens --update --out record
+          docker run --rm -v "$PWD/base:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens goldens --update --out record > base/record.log 2>&1 || test $? -eq 1 || { cat base/record.log; exit 1; }
+          tail -3 base/record.log
       - uses: actions/upload-artifact@v4
         if: steps.record.outputs.available == 'true'
         with:
@@ -100,7 +106,7 @@ jobs:
           set +e
           python3 scripts/visual-diff.py report cand/run --out visual-diff --title "Visual diff against $BASE_BRANCH" ${THRESHOLD:+--fail-threshold "$THRESHOLD"} > /dev/null
           status=$?
-          cat visual-diff/report.md >> "$GITHUB_STEP_SUMMARY"
+          { echo "Pictures: the \`visual-diff\` artifact of [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."; echo; sed 's/(changes\/[^)]*)/(#)/g' visual-diff/report.md; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
       - uses: actions/upload-artifact@v4
         if: always()

@@ -14,7 +14,7 @@ difference map. It builds on [screenshot tests](snapshots.md) (`scripts/snapshot
    `changes/SCREEN/COMBINATION-{baseline,candidate,diff}.png`. The `visual-diff` artifact holds only that, plus the
    run's full HTML report.
 
-Both revisions run in the image on the same kind of runner, with the same spec: the same screens, devices, locales,
+Both revisions run in the image with the same spec (the pull request's, so a change to the spec is not a regression): the same screens, devices, locales,
 font scales and appearances (`matrix`), a fixed `clock` and `timezone`, and `--snapshot`'s deterministic drawing
 (CPU only, no blinking carets, animations off). Captures are told apart:
 
@@ -36,6 +36,11 @@ If the default branch has no spec yet (the pull request adds it), every capture 
   (`snapshot.py --update`, in the image, see "Where goldens must be made" in snapshots.md) change only in a pull
   request carrying the `goldens-approved` label: `visual-diff.py guard` fails the job otherwise. The folder is
   `VISUAL_DIFF_GOLDENS` (default `testapks/composeapp/snapshots/goldens`).
+
+Notes: the job is only a gate if `visual-diff` is added to the branch ruleset's required checks, and the pull request
+carries its own copy of the workflow. Labelling re-runs it. `--fail-on-missing` has no variable. Cross-runner pixel
+determinism (two jobs, maybe different CPUs) is not measured: keep the threshold off, or set a `tolerance.delta` in the
+spec, until it is.
 
 ## What was checked
 
