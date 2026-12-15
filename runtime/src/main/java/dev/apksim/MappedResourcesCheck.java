@@ -19,6 +19,10 @@ import org.robolectric.res.android.ResourceString;
  */
 public final class MappedResourcesCheck {
   public static void main(String[] args) throws Exception {
+    if (args.length == 2 && args[0].equals("--system-locales")) {
+      systemLocales(args[1]);
+      return;
+    }
     decoding();
     for (String arg : args) {
       boolean system = arg.startsWith("system:");
@@ -45,6 +49,78 @@ public final class MappedResourcesCheck {
       System.out.println(path.substring(path.lastIndexOf('/') + 1) + " mapped=" + mapped + " strings=" + n
           + " nonAscii=" + nonAscii + " sha256=" + HexFormat.of().formatHex(sha.digest()));
     }
+  }
+
+  /**
+   * The framework table parsed for one language and re-parsed for all once a manager asks for another (PR 830's
+   * filtering, CppApkAssets.ensureSystemLocale), run with -Dapksim.locale=en. The value pool's native id, which the
+   * Java ApkAssets' StringBlock holds, must still name a pool after the re-parse and a GC (0.92.0 lost it: "Could not
+   * find object with nativeId" at the next framework string read), and a manager built before the re-parse must
+   * answer the new language's strings once it is configured for it.
+   */
+  private static void systemLocales(String arg) throws Exception {
+    String path = arg.startsWith("system:") ? arg.substring(7) : arg;
+    CppApkAssets sys = CppApkAssets.Load(path, true);
+    if (sys == null) throw new AssertionError("did not load: " + path);
+    // As ShadowArscApkAssets9.nativeGetStringBlock hands the pool to the Java side: by id only.
+    long id = sys.GetLoadedArsc().GetStringPool().getNativePtr();
+    int strings = sys.GetLoadedArsc().GetStringPool().size();
+    org.robolectric.res.android.CppAssetManager2 early = manager(sys, "en");
+    String earlyEn = cancel(early);
+    org.robolectric.res.android.CppAssetManager2 other = manager(sys, "fr");  // re-parses the table
+    String otherFr = cancel(other);
+    for (int i = 0; i < 5; i++) {
+      System.gc();
+      System.runFinalization();
+      Thread.sleep(20);
+    }
+    java.util.List<String> failures = new java.util.ArrayList<>();
+    ResStringPool byId = null;
+    try {
+      byId = ResStringPool.getNativeObject(id);
+    } catch (RuntimeException e) {
+      failures.add("the value pool's native id " + id + " names nothing after the re-parse and a GC: " + e.getMessage());
+    }
+    if (byId != null && byId != sys.GetLoadedArsc().GetStringPool()) {
+      failures.add("the value pool's native id " + id + " names another pool than the re-parsed table's");
+    }
+    if (sys.GetLoadedArsc().GetStringPool().size() != strings) {
+      failures.add("the value pool has " + sys.GetLoadedArsc().GetStringPool().size() + " strings, not " + strings);
+    }
+    configure(early, "fr");
+    String earlyFr = cancel(early);
+    if (earlyEn.equals(otherFr)) failures.add("android:string/cancel is \"" + otherFr + "\" in French too");
+    if (!earlyFr.equals(otherFr)) {
+      failures.add("a manager built before the re-parse answers \"" + earlyFr + "\" in French, not \"" + otherFr + "\"");
+    }
+    if (!failures.isEmpty()) throw new AssertionError("system locales:\n  " + String.join("\n  ", failures));
+    System.out.println("system locales: the value pool keeps its native id across the re-parse and a GC; android:string/cancel "
+        + earlyEn + " -> " + otherFr + " in managers built before and after");
+  }
+
+  private static org.robolectric.res.android.CppAssetManager2 manager(CppApkAssets sys, String language) {
+    org.robolectric.res.android.CppAssetManager2 am = new org.robolectric.res.android.CppAssetManager2();
+    am.SetApkAssets(java.util.List.of(sys), true);
+    configure(am, language);
+    return am;
+  }
+
+  private static void configure(org.robolectric.res.android.CppAssetManager2 am, String language) {
+    org.robolectric.res.android.ResTable_config config = new org.robolectric.res.android.ResTable_config();
+    config.language[0] = (byte) language.charAt(0);
+    config.language[1] = (byte) language.charAt(1);
+    am.SetConfiguration(config);
+  }
+
+  /** android:string/cancel (0x01040000) as the manager resolves it. */
+  private static String cancel(org.robolectric.res.android.CppAssetManager2 am) {
+    var value = new org.robolectric.res.android.Ref<org.robolectric.res.android.ResourceTypes.Res_value>(null);
+    var selected = new org.robolectric.res.android.Ref<org.robolectric.res.android.ResTable_config>(null);
+    var flags = new org.robolectric.res.android.Ref<Integer>(0);
+    var cookie = am.GetResource(0x01040000, false, (short) 0, value, selected, flags);
+    if (cookie.intValue() < 0) throw new AssertionError("android:string/cancel did not resolve");
+    ResStringPool pool = am.GetApkAssets().get(cookie.intValue()).GetLoadedArsc().GetStringPool();
+    return pool.stringAt(value.get().data);
   }
 
   /** decodeString gives the same string from a heap buffer, a direct one and a read-only direct one. */

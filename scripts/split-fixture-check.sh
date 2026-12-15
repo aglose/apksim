@@ -64,6 +64,16 @@ for f, b in apks.items():
     open(os.path.join(out, "split-unpacked", f), "wb").write(b)
 PY
 fail=0
+show_failure() {  # LOG: the fixture's own lines, then the crash with its first stack lines and causes, else the tail
+  grep -m 5 -E "splitfixture: |\[apksim\] (split|archive)" "$1" || true
+  if grep -q -E "FATAL EXCEPTION|^Exception in thread|^[A-Za-z0-9_.$]+(Exception|Error)(: |$)" "$1"; then
+    awk '/FATAL EXCEPTION|^Exception in thread|^[A-Za-z0-9_.$]+(Exception|Error)(: |$)/ && !n { n = 1 }
+         n && (/^[[:space:]]+at / ? at++ < 12 : 1) { print; if (++lines >= 40) exit }
+         n && /^Caused by/ { at = 0 }' "$1"
+  else
+    tail -8 "$1"
+  fi
+}
 launch() {  # NAME TARGET (relative to OUT): the exit status, the log in OUT/NAME.log
   local code=0
   if [[ -n "${APKSIM:-}" ]]; then
@@ -79,7 +89,7 @@ for t in split-fixture.apks split-fixture-toc.apks split-fixture.xapk split-fixt
     echo "ok   $t: $(grep -o 'splitfixture: ok.*' "$OUT/$t.log" | head -1)"
   else
     echo "FAIL $t did not run as one app (exit $code):"
-    grep -m 3 -E "splitfixture|Error|Exception|\[apksim\] (split|archive)" "$OUT/$t.log" || tail -5 "$OUT/$t.log"
+    show_failure "$OUT/$t.log"
     fail=1
   fi
 done

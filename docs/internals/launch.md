@@ -356,7 +356,8 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   an algorithm falls through to it; `-Dapksim.lazyBouncyCastle=false`), `LazyShadows` (apksim's override shadows
   registered by name, not loaded), the framework's `resources.arsc` parsed for the default and active languages only
   (`CppApkAssets`: 86% of its 4,251 type chunks are other languages; all are parsed from the mapped buffer once an
-  AssetManager asks for another), Robolectric's `ResStringPool` cache decoded from the mapped buffer on demand,
+  AssetManager asks for another, keeping the value pool and its native id and rebuilding every manager's packages at
+  its next configuration: robolectric-overrides.md), Robolectric's `ResStringPool` cache decoded from the mapped buffer on demand,
   `FrameworkFlattener` b2-v13 (`$$robo$$` bodies and constructors inlined, legacy shadows pruned,
   `Typeface.staticInitializer()` a no-op), a smaller `StandbyWarmup`, and `HeapTrim`'s second malloc flush ~2.2 s
   after the idle trim (HotSpot frees C1's arenas every 5 s).

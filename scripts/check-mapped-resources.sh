@@ -2,7 +2,8 @@
 # Checks resource tables mapped from a file (dev.apksim.MappedResources) against the same tables read into an array,
 # on a plain JVM (dev.apksim.MappedResourcesCheck): string decoding from a buffer with no array, then the framework
 # jar's table (deflated: inflated once into a cache folder, then mapped from there) and each APK's given (stored:
-# mapped in place), whose every string must be the same either way, and with a cache folder that cannot be written.
+# mapped in place), whose every string must be the same either way, and with a cache folder that cannot be written;
+# and the framework table's re-parse for a second language (MappedResourcesCheck --system-locales).
 # Exits 1 if any check fails.
 # Usage: check-mapped-resources.sh [APK...]. Needs work/apksim.jar (scripts/build.sh).
 set -euo pipefail
@@ -33,6 +34,10 @@ OFF="$(run -Dapksim.mappedResources=false)"
 : > "$TMP/file"
 NOCACHE="$("$JDK/bin/java" -cp "$CP" -Dapksim.cacheRoot="$TMP/file/cache" dev.apksim.MappedResourcesCheck "system:$ALL")"
 FAIL=0
+# The framework table parsed for English only, then re-parsed for all languages when a manager asks for French: the
+# value pool's native id (the Java StringBlock's) must survive a GC, and a manager built before must answer in French.
+"$JDK/bin/java" -cp "$CP" -Dapksim.cacheRoot="$TMP/cache" -Dapksim.locale=en dev.apksim.MappedResourcesCheck --system-locales "system:$ALL" \
+  || { echo "FAIL: the framework table's re-parse for another language (above)"; FAIL=1; }
 [[ "$FIRST" == "$SECOND" ]] || { echo "FAIL: a second run (table already in the cache) differs:"; echo "$SECOND"; FAIL=1; }
 if grep -v '^decodeString' <<<"$FIRST" | grep -q 'mapped=false'; then echo "FAIL: a table was not mapped"; FAIL=1; fi
 if grep -q 'mapped=true' <<<"$OFF"; then echo "FAIL: -Dapksim.mappedResources=false still mapped a table"; FAIL=1; fi

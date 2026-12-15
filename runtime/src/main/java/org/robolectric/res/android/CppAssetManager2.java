@@ -198,6 +198,9 @@ public class CppAssetManager2 {
   // immutable ApkAssets class.
   private final List<PackageGroup> package_groups_ = new ArrayList<>();
 
+  // apksim: CppApkAssets.systemTableGeneration() when package_groups_ was built.
+  private int builtForSystemTable_;
+
   // An array mapping package ID to index into package_groups. This keeps the lookup fast
   // without taking too much memory.
   //  private std.array<byte, std.numeric_limits<byte>.max() + 1> package_ids_;
@@ -290,6 +293,7 @@ public class CppAssetManager2 {
   // Should be called whenever the ApkAssets are changed.
   //  void BuildDynamicRefTable();
   void BuildDynamicRefTable() {
+    builtForSystemTable_ = CppApkAssets.systemTableGeneration();
     package_groups_.clear();
     //    package_ids_.fill(0xff);
     Arrays.fill(package_ids_, (byte) 0xff);
@@ -436,7 +440,11 @@ public class CppAssetManager2 {
   // caches that are related to the configuration change to be invalidated.
   //  void SetConfiguration(final ResTable_config& configuration);
   public void SetConfiguration(final ResTable_config configuration) {
-    if (CppApkAssets.ensureSystemLocale(configuration) && apk_assets_ != null && !apk_assets_.isEmpty()) {
+    // apksim: the system table is parsed for one language until a manager asks for another (CppApkAssets); then
+    // every manager built from the filtered table, not only this one, rebuilds its package groups when next
+    // configured, or it would keep answering the first language's strings for the new one.
+    CppApkAssets.ensureSystemLocale(configuration);
+    if (builtForSystemTable_ != CppApkAssets.systemTableGeneration() && apk_assets_ != null && !apk_assets_.isEmpty()) {
       SetApkAssets(apk_assets_, false);
     }
     final int diff = configuration_.diff(configuration);

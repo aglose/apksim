@@ -135,7 +135,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Guava `Joiner` is the one its code gets, statically through `link-check.java` and by launching it),
   `split-fixture-check.sh` (ci-smoke's app leg, and the Mac: `testapks/split-fixture`'s archive repacked as `.xapk`,
   `.apkm` and a folder, each launched `--locale de-DE` to its first frame, the base alone refused, and with adb on the
-  PATH `adb install-multiple` of the running set and of another build; translator-and-caches.md "Split APKs"),
+  PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines
+  and the crash with its first stack lines; translator-and-caches.md "Split APKs"),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the

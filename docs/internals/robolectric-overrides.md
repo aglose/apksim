@@ -116,7 +116,34 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   removed. `-Dapksim.mappedResources=false`, or `APKSIM_MAPPED_RESOURCES=0` in the environment, reads tables into
   arrays again (A/B; a standby keeps the environment it was started with, so `--stop-standbys` between runs).
   `scripts/check-mapped-resources.sh [APK...]` (CI, `MappedResourcesCheck`) decodes every string of the framework's
-  table and the APKs' both ways and compares them, with a deflated copy of the first APK's table.
+  table and the APKs' both ways and compares them, with a deflated copy of the first APK's table, then
+  (`--system-locales`) the framework table's re-parse for a second language (below).
+- The framework table parsed for one language (`CppApkAssets.addResType`/`ensureSystemLocale`, PR 830; launch.md
+  "Lazy framework start"): the first `CppAssetManager2.SetConfiguration` with another language re-parses the whole
+  table from the mapped buffer. Two things the re-parse must keep (fixed after 0.92.0, whose release image's split
+  fixture crashed in `new TextView` with "Could not find object with nativeId: 1"):
+  - The value pool's native id. The Java `ApkAssets`' `StringBlock` names the framework table's global
+    `ResStringPool` by the id `ShadowArscApkAssets9.nativeGetStringBlock` handed out; Robolectric's registry holds
+    pools weakly and a pool's finalizer unregisters its id, so a re-parse that dropped the old `LoadedArsc` left the
+    id dangling after the next GC (timing-dependent: CI images missed the window, the release image hit it every
+    time). The re-parsed table now takes the old one's pool (the same bytes: only type chunks were left out), set
+    reflectively since `LoadedArsc.global_string_pool_` is final; if that ever fails the old pool is kept in a static
+    field instead (and the check below fails). That is the only pool handed to Java by id (`nativeGetStringBlock`; the
+    package type and key pools are read in Java). Memory: none extra, one pool as before; the filtered table's
+    packages are collected once no manager holds them (a manager not configured again keeps them, ~14% of the type
+    chunks' ~2.3 MB, as in 0.92.0; the proposed alternative, keeping the whole old `LoadedArsc` reachable, would
+    have kept them for good and left two pools).
+  - Every manager's packages, not only the one that asked. A `CppAssetManager2` holds the `LoadedPackage`s of the
+    table it was built from in its package groups; before, only the manager whose `SetConfiguration` caused the
+    re-parse rebuilt them, so any other manager built earlier (`Resources.getSystem()`'s, an earlier context's)
+    kept the one-language table and answered, for example, `android:string/cancel` in English after being configured
+    for French. Each manager now records `CppApkAssets.systemTableGeneration()` when it builds its package groups and
+    rebuilds them at its next `SetConfiguration` once the generation moved (once per manager; a manager is only asked
+    for another language through `SetConfiguration`).
+  `scripts/check-mapped-resources.sh` (`MappedResourcesCheck --system-locales`, a plain JVM, `-Dapksim.locale=en`):
+  loads the framework table, keeps only its pool's id, builds a manager for English, one for French (the re-parse),
+  GCs and runs finalizers five times, then looks the id up and configures the first manager for French. On 0.92.0's
+  runtime both fail (the id names nothing; "Cancel" for "Annuler"); after, both pass.
   docs/perf-plan.md, "Resources mapped", has the measurements.
 - `CppApkAssets.ForEachFile` (the same copy; `AssetManager.list`): answers from an index of the archive's `assets/`
   entries, built at the first call, with the device's rule (ApkAssets::ForEachFile, quoted in the file): the files

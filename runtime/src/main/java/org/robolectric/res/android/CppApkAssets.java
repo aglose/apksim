@@ -164,11 +164,48 @@ public class CppApkAssets {
       allSystemLocalesLoaded_ = true;
       CppApkAssets sys = systemApkAssets_;
       if (sys != null && sys.mappedArsc_ != null) {
-        sys.loaded_arsc_ = LoadedArsc.Load(new StringPiece(sys.mappedArsc_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
+        LoadedArsc old = sys.loaded_arsc_;
+        LoadedArsc all = LoadedArsc.Load(new StringPiece(sys.mappedArsc_, 0), sys.loadedIdmap_, true, sys.loadAsSharedLib_);
+        keepGlobalStringPool(old, all);
+        sys.loaded_arsc_ = all;
+        systemTableGeneration_++;
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Bumped each time the system table is re-parsed with all languages: a {@link CppAssetManager2} built before holds
+   * the filtered table's packages in its package groups and rebuilds them at its next SetConfiguration.
+   */
+  private static volatile int systemTableGeneration_;
+
+  static int systemTableGeneration() {
+    return systemTableGeneration_;
+  }
+
+  /** The filtered table's value pool, when it could not be moved into the re-parsed table (kept reachable). */
+  private static volatile ResStringPool retiredSystemStringPool_;
+
+  /**
+   * The re-parsed table takes the filtered one's value pool (the same bytes: only type chunks were left out). The Java
+   * ApkAssets' StringBlock names that pool by its native id, which Robolectric's registry holds weakly and a pool's
+   * finalizer unregisters: a new pool in its place would leave the id dangling after the next GC, and the next
+   * framework string read threw "Could not find object with nativeId" (0.92.0's split fixture, in TextView). The field
+   * is final in Robolectric's LoadedArsc, so it is set reflectively; failing that, the old pool is kept reachable.
+   */
+  private static void keepGlobalStringPool(LoadedArsc old, LoadedArsc all) {
+    if (old == null || old.GetStringPool() == null) return;
+    try {
+      java.lang.reflect.Field pool = LoadedArsc.class.getDeclaredField("global_string_pool_");
+      pool.setAccessible(true);
+      pool.set(all, old.GetStringPool());
+      if (all.GetStringPool() == old.GetStringPool()) return;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      // Below.
+    }
+    retiredSystemStringPool_ = old.GetStringPool();
   }
 
   // };
