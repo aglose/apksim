@@ -5,7 +5,7 @@ Launch options can be kept in files, so a launch (from a terminal or from Finder
 
 ```bash
 apksim config set --window front --appearance dark     # the defaults every launch starts from
-apksim config set tablet --device pixel-tablet         # a named configuration
+apksim config set tablet --device tablet         # a named configuration
 apksim --config tablet app.apk                         # load it; --no-defaults skips the defaults
 apksim config show [NAME] | list | path [NAME] | rm [NAME] | add [NAME] --option ...
 ```
