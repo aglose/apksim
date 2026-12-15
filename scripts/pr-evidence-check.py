@@ -334,6 +334,17 @@ def inside(apk, out):
     check(pe.replay_options(["--data-slots", "map", "--fresh", "--network-trust", "c.pem"]) == ["--network-trust", "c.pem"],
           "the walks' --data-slots and --fresh do not reach a replay")
     check(unit_checks(pe), "unanswered requests are counted once each, without query strings")
+    check(pe.code("app/src/main/java/com/example/ui/FeatureViewModelImpl.kt") == "`app/src/main/java/com/example/ui/FeatureViewModelImpl.kt`",
+          "a long file name in the comment is left whole (only request URLs are redacted)")
+    red = pe.redact("GET https://u:pw@a.test/v1/users/3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b/notes?token=SECRET")
+    check("u:pw" not in red and "3f2a9c1e" not in red and "SECRET" not in red and "/notes" in red,
+          "a request URL loses its password, id-like segments and query", red)
+    nonet = {"crash": None, "requests": None}
+    clean = {"name": "base", "requests": {"unanswered": 0, "unanswered_list": []}}
+    missed = {"name": "new", "requests": {"unanswered": 1, "unanswered_list": ["GET https://a.test/v1/users/12345678"]}}
+    check(len(pe.hermetic_problems(nonet, clean, clean)) == 1, "--hermetic: a recording without a network channel is a problem")
+    hp = pe.hermetic_problems(dict(nonet, requests=3), clean, missed)
+    check(len(hp) == 1 and "new:" in hp[0] and "12345678" not in hp[0], "--hermetic: an unanswered request is a problem, redacted", hp)
 
     print("== comment --image-base")
     hosted = os.path.join(out, "hosted.md")

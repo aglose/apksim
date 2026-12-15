@@ -118,7 +118,7 @@ def redact(s):
 def code(s, limit=300):
     """Text the app, a recording or a launch chose, for Markdown: one code span (so an @name mentions nobody) without
     query strings."""
-    t = " ".join(redact(s).replace("`", "'").split())[:limit]
+    t = " ".join(strip_queries(s).replace("`", "'").split())[:limit]
     return f"`{t}`" if t else "(none)"
 
 
@@ -478,7 +478,7 @@ def hermetic_problems(info, base, new):
         q = r["requests"]
         if q["unanswered"]:
             out.append(f"{r['name']}: {plural(q['unanswered'], 'request')} had no recorded answer, so the recording is "
-                       "incomplete for this build: " + "; ".join(code(u) for u in q["unanswered_list"][:5]))
+                       "incomplete for this build: " + "; ".join(code(redact(u)) for u in q["unanswered_list"][:5]))
     return out
 
 
@@ -505,13 +505,13 @@ def cmd_verify(a, sim):
     base, new = res["base"], res["new"]
     ok, sentence = verdict_of(base, new, a.expect, info["crash"])
     label = {True: "PASS", False: "FAIL", None: "NOT RUN"}[ok]
-    if ok is False and not info["crash"] and base["result"] in ("diverged", "crashed"):
+    if ok is False and (base["result"] != "crashed" if info["crash"] else base["result"] in ("diverged", "crashed")):
         label = "BASELINE NOT REPRODUCED"  # the bug did not happen on the base build: not a verdict on the change
     problems = hermetic_problems(info, base, new) if getattr(a, "hermetic", False) else []
     if problems:
+        why = "--hermetic: the replay was not answered from the recording alone, so the builds cannot be compared. " + " ".join(problems)
+        sentence = sentence + " " + why if ok is None else why  # a replay that could not run keeps its own reason first
         ok, label = None, "INCONCLUSIVE"
-        sentence = ("--hermetic: the replay was not answered from the recording alone, so the builds cannot be compared. "
-                    + " ".join(problems))
     warnings = []
     if info["requests"] == 0:
         warnings.append("the recording holds no requests. If the app talked to a server on this machine, record it through "
@@ -520,7 +520,7 @@ def cmd_verify(a, sim):
     for r in (base, new):
         if r["requests"]["unanswered"]:
             warnings.append(f"{r['name']}: {plural(r['requests']['unanswered'], 'request')} had no recorded answer (answered 599): "
-                            + "; ".join(code(u) for u in r["requests"]["unanswered_list"][:3]))
+                            + "; ".join(code(redact(u)) for u in r["requests"]["unanswered_list"][:3]))
     if getattr(a, "hermetic", False) and not problems:
         warnings.append("hermetic: every request either build made was answered from the recording.")
     lines = [f"Replay of `{os.path.basename(a.bundle)}`" + (f" ({info['package']})" if info["package"] else "") + ":",
