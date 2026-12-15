@@ -1,0 +1,63 @@
+# Example: run only the instrumentation tests a pull request reaches (docs/affected-tests.md "In CI").
+# Copy to .github/workflows/ and adapt the build steps. Two jobs:
+#   record  (default branch): a full run that records the dependency map and publishes it with the build that made it.
+#   pr      (pull requests):  plans from the PR's diff; starts in REPORT mode (runs everything, shows what selection
+#                             would have skipped). Set MODE: enforce once the reports have matched what you expect.
+# The plan falls back to the whole suite when the map is missing, not from these APKs, older than 14 days, not from
+# this branch's history, or when the diff has a file the class map cannot see (manifest, resources, Gradle files).
+name: affected-tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+env:
+  MODE: report            # report | enforce
+  IGNORE: --ignore '*.md' --ignore '*/src/test/*'
+jobs:
+  record:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # - build apksim and the app's two APKs (app.apk, app-androidTest.apk) here
+      - name: Full run, recording
+        run: |
+          scripts/instrument.py app.apk app-androidTest.apk --record-deps deps.json.gz --xml timings.xml
+          python3 scripts/affected-ci.py meta deps.json.gz --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --apk app.apk --apk app-androidTest.apk --out meta.json
+      # Only a successful full run publishes: a failed one leaves the previous map in place.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: affected-map
+          path: |
+            deps.json.gz
+            meta.json
+            timings.xml
+          retention-days: 30
+  pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the map's commit and the merge base must be in the history
+      # - build apksim and the app's two APKs here
+      - name: Download the latest map from the default branch
+        continue-on-error: true   # none yet: the plan says so and runs everything
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow affected-tests.yml --branch main --status success --event push --limit 1 \
+                --json databaseId --jq '.[0].databaseId')
+          gh run download "$run" --name affected-map
+      - name: Plan
+        run: |
+          python3 scripts/affected-ci.py plan --deps deps.json.gz --meta meta.json --apk app.apk --apk app-androidTest.apk \
+            --diff origin/${{ github.base_ref }}...HEAD --base origin/${{ github.base_ref }} $IGNORE \
+            --out plan.json --summary "$GITHUB_STEP_SUMMARY"
+      - name: Run (${{ env.MODE }})
+        run: |
+          python3 scripts/affected-ci.py run --plan plan.json --mode "$MODE" --deps deps.json.gz --timings timings.xml \
+            --diff origin/${{ github.base_ref }}...HEAD $IGNORE --summary "$GITHUB_STEP_SUMMARY" -- \
+            scripts/instrument.py app.apk app-androidTest.apk --shards 4 --timings timings.xml --xml out.xml
