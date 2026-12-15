@@ -950,7 +950,8 @@ public final class TestActivities {
      * throws UnsupportedOperationException (issue 810). That shared base answers the default display, the one
      * getDisplayNoVerify() and so WindowManager.getDefaultDisplay() give; every other non-visual ContextImpl (a
      * package, configuration or attribution context made from it) keeps the real check. This shadow cannot see the
-     * wrapper that asked, so the Application's getDisplay() answers the display too, where a device throws.
+     * wrapper that asked, so the Application's and a Service's getDisplay() (Robolectric attaches services to the same
+     * base) answer the display too, where a device throws.
      */
     @Implementation(minSdk = 30)  // R
     protected android.view.Display getDisplay() {

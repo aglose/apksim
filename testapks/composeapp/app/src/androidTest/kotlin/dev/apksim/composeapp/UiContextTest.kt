@@ -78,4 +78,26 @@ class UiContextTest {
       }
     }
   }
+
+  /** Only the application's shared base answers a display: a non-UI context made from it keeps a device's check. */
+  @Test
+  fun aContextMadeFromTheApplicationKeepsTheDisplayCheck() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      scenario.onActivity { activity ->
+        val app = activity.applicationContext
+        for ((name, context) in listOf(
+          "configuration" to app.createConfigurationContext(android.content.res.Configuration(app.resources.configuration)),
+          "package" to app.createPackageContext(app.packageName, 0),
+          "attribution" to app.createAttributionContext("apksim"))) {
+          try {
+            context.display
+            org.junit.Assert.fail("$name context answered a display")
+          } catch (expected: UnsupportedOperationException) {
+          }
+        }
+        @Suppress("DEPRECATION") val display = activity.windowManager.defaultDisplay
+        assertEquals("display context", display.displayId, app.createDisplayContext(display).display!!.displayId)
+      }
+    }
+  }
 }
