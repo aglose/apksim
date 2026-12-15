@@ -257,17 +257,25 @@ def main(argv):
     p.add_argument("--title", default="Coverage of changed lines")
     a = p.parse_args(argv)
 
+    def no_diff(why):  # informational: say so and exit 0
+        os.makedirs(a.out, exist_ok=True)
+        msg = f"### {a.title}\n\n> **Warning:** the diff could not be read, so nothing is reported: {why}\n"
+        with open(os.path.join(a.out, "changed.md"), "w", encoding="utf-8") as f:
+            f.write(msg)
+        sys.stdout.write(msg)
+
     if a.diff:
-        text = open(a.diff, encoding="utf-8", errors="replace").read()
+        try:
+            with open(a.diff, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError as e:
+            return no_diff(e)
     else:
-        r = subprocess.run(["git", "-C", a.repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{a.base}...HEAD"],
+        r = subprocess.run(["git", "-C", a.repo, "diff", "-U0", "--no-color", "--no-ext-diff",
+                            "--src-prefix=a/", "--dst-prefix=b/", f"{a.base}...HEAD"],
                            capture_output=True, text=True)
-        if r.returncode:  # informational: say so and exit 0 (a shallow checkout has no merge base)
-            os.makedirs(a.out, exist_ok=True)
-            msg = f"### {a.title}\n\n> **Warning:** the diff could not be read, so nothing is reported: {r.stderr.strip()}\n"
-            open(os.path.join(a.out, "changed.md"), "w", encoding="utf-8").write(msg)
-            sys.stdout.write(msg)
-            return
+        if r.returncode:  # a shallow checkout has no merge base
+            return no_diff(r.stderr.strip())
         text = r.stdout
     diff = parse_diff(text)
     os.makedirs(a.out, exist_ok=True)
