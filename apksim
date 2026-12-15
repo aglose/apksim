@@ -1222,7 +1222,12 @@ if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}
 # APKSIM_STANDBY_C2=1 keeps full tiered compilation on standbys for A/B checks; `--jvm -XX:TieredStopAtLevel=4` on cold.
 JIT=()
 if [[ -z "$STANDBY_SOCK" || -n "${APKSIM_STANDBY_SLOT:-}" || "${APKSIM_STANDBY_C2:-0}" != 1 ]]; then
-  JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:CompileThresholdScaling=20.0 -XX:CICompilerCount=1)
+  if [[ "$OS" == Darwin ]]; then
+    JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:CompileThresholdScaling=4.0 -XX:CICompilerCount=1)
+  else
+    # Keep default C1 compile threshold on Linux so software video/render loops compile quickly on slower CI VMs.
+    JIT=(-XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:CICompilerCount=1)
+  fi
 fi
 # ArchiveRelocationMode=0: the cache is mapped where it was built for (train.sh picks an address macOS leaves free),
 # so its 60 MB of read-only metadata stay clean file pages, shared by every instance and standby. The JDK's default
