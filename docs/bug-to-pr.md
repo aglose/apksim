@@ -204,8 +204,7 @@ steps:
   - run: ./gradlew :app:assembleDebug
   - run: |
       pr-evidence.py baseline app/build/outputs/apk/debug/app-debug.apk --out base-map \
-        --depth 3 --max-seconds 900 --max-screens 150 --rounds 2 -j 2 \
-        --skip-text 'delete|remove|erase|sign out|log out|purchase|pay' -- --no-network
+        --depth 3 --max-seconds 900 --max-screens 150 --rounds 2 -j 2 -- --no-network
   - uses: actions/cache/save@v4
     with: { path: base-map, key: "apksim-map-${{ github.sha }}" }
 ```
@@ -222,7 +221,7 @@ steps:
   - run: |
       if [ ! -d base-map ]; then echo "no baseline yet: merge to the default branch first"; exit 0; fi
       pr-evidence.py diff app/build/outputs/apk/debug/app-debug.apk --baseline base-map --out evidence/diff \
-        --repo . --diff "origin/${{ github.base_ref }}...HEAD" --max-seconds 600 --max-screens 60
+        --repo . --diff "origin/${{ github.base_ref }}...HEAD"
       pr-evidence.py comment --out evidence/comment.md --walk evidence/diff
   - uses: actions/upload-artifact@v4
     if: always()
@@ -238,17 +237,21 @@ hosted.)
   when the baseline has no dependencies (it was made without `--record-deps`, or the map is for another build), and
   once in a while on a schedule: run `pr-evidence.py baseline` with a larger `--depth` and no `--max-screens` nightly,
   so a screen no file mapped to is still looked at. `--cautious` walks the screens the baseline never explored.
-- **Limits.** `--max-seconds`, `--max-screens`, `--max-depth` (`--depth` for the baseline) and `--max-actions` bound a
-  walk; the job's own `timeout-minutes` should sit above them. Give the app fixtures, not a live server:
+- **Limits.** `--max-seconds`, `--max-screens`, `--depth` (the baseline only: `diff` uses its depth) and `--max-actions`
+  bound a walk; the job's own `timeout-minutes` should sit above them. `diff` uses the crawl options the baseline was
+  made with: crawl options given to `diff` replace all of them, so repeat the whole set (`-j`, `--keep-data`,
+  `--skip-text`, the options after `--`) or give none. Carried screens count against `--max-screens`, so a `diff`
+  limit below the baseline's screen count stops it from exploring new screens. Give the app fixtures, not a live server:
   `-- --no-network`, `--freeze-network` or a `--data-slots` slot made once. The crawler never taps a control whose
-  label matches its skip list (delete, remove, sign out, purchase...: docs/crawl.md "Safety"); add the app's own
-  words with `--skip-text`.
+  label matches its skip list (delete, remove, sign out, purchase...: docs/crawl.md "Safety"). `--skip-text` replaces
+  that list, so start from the default and add the app's own words.
 - **The comment says** which screens are new, changed (texts, controls, pixels) or no longer reached, the transitions
   added, removed or pointed elsewhere, and crashes on the new build, each with the `drive.py` commands that reach it.
 - **An incomplete walk says so.** When a budget, a signal or a partly explored screen cut the walk, the comment opens
   with a warning, and a "no longer reached" screen or a "removed" transition carries a note that it may only be one
-  the walk did not reach. A walk that finds nothing and was cut short is not a clean run; one that found nothing and
-  was not cut short says "No walked screen changed". Screens the baseline never explored are counted as "not walked
+  the walk did not reach. Read "No walked screen changed" with that banner above it: on a cut walk it means nothing was
+  found, not that nothing is there. The reproduction commands leave out the crawler's waits and a start URL's query,
+  so they may need a `wait` or `settle` between steps. Screens the baseline never explored are counted as "not walked
   and not counted as unchanged", never as unchanged.
 
 ## Check

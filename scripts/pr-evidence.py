@@ -801,13 +801,13 @@ def comment_walk(walk_dir, images, md, max_screens):
     changed = [p for p in pairs if p["status"] == "changed"]
     cut_by = [c for c in sorted(doc.get("cut_by") or []) if c != "max-depth"]
     unexplored, partly = list(doc.get("unexplored") or []), list(doc.get("partly_explored") or [])
-    cut_lines = [x for x in doc.get("incomplete", []) if not x.startswith("seed: ")]
+    cut_lines = [x for x in doc.get("incomplete", []) if not x.startswith("seed: ") and not x.startswith("--max-depth")]
     incomplete = bool(cut_lines or doc.get("stopped") or cut_by or partly)
     if incomplete:
         md.append("> **This walk is incomplete.** " + (f"Ended by: {', '.join(code(c) for c in cut_by)}. " if cut_by else "")
                   + (f"{plural(len(unexplored), 'screen')} found and not explored" + (f", {len(partly)} only partly" if partly else "") + ". " if unexplored or partly else "")
                   + "A screen or transition missing below may be one the walk did not reach, not one the change removed, and a run "
-                  "with no findings is not a clean run. Raise the limits (`--max-seconds`, `--max-screens`) or go on with `--seed`.")
+                  "with no findings is not a clean run. Raise the limits (`--max-seconds`, `--max-screens`) and walk again.")
         md.append("")
     shown = 0
     for p in changed:
@@ -894,9 +894,9 @@ def comment_walk(walk_dir, images, md, max_screens):
         if incomplete and ec.get("removed"):
             md.append("")
             md.append("_The walk was incomplete: a removed transition may only be one that was not tried._")
-    elif ec.get("note"):
+    if ec.get("note"):
         md.append("")
-        md.append(f"Transitions not compared: {code(ec['note'])}")
+        md.append(f"Removed transitions not compared: {code(ec['note'])}")
     cut = [x for x in doc.get("incomplete", []) if not x.startswith("seed: ")]
     if cut:
         md.append("")
