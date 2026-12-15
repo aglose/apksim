@@ -82,6 +82,26 @@ With a matrix of `--shard I` jobs, upload each job's `cov/` folder as an artifac
 of several reports to Codecov also merge on its side, but then a line's covered state is per report, not summed. The
 files are plain text (about 3 KB of a process's own plus the shared universe, 150 KB for the test app).
 
+## Changed lines (pull requests)
+
+`scripts/coverage-diff.py COVDIR... --base origin/main` (or `--diff FILE`) looks up the lines a pull request adds in the
+merged coverage of one or more test jobs (one COVDIR per shard job; retries are extra `cov-*.cov` files in a folder) and
+writes `changed.md` (for a PR comment or the job summary), `changed.html` (every added line with its count),
+`changed.json`, and the complete `index.html`, `jacoco.xml` and `lcov.info`. `--mapping` and `--source-prefix` work as
+above (the prefix is also stripped from the diff's paths to find the report's file). Uncovered lines link to the file
+with `--link-base https://github.com/OWNER/REPO/blob/SHA`. It is informational: the exit status is 0 whatever the numbers.
+
+Not everything that is not covered is zero: *no data* (no cov file in any folder: nothing is claimed), *unmapped* (a
+`.kt`/`.java` file the report has no source file for, or a path that matches two), *no executable lines* (comments and
+declarations only) and *unknown* (no `universe-*.cov`, so an unreached line is absent rather than 0) are reported apart
+from covered lines. A COVDIR without cov files, fewer folders than `--expect-shards N`, and `--partial TEXT` put a
+warning at the top. Not done: wiring it into a pull request workflow (the androidTest suite runs in the `tests` leg
+without `--coverage`); `scripts/coverage-diff-check.py` (CI quick check) runs the example below on made-up files.
+
+Example (the check's): two shards and a retry cover lines 10-13 of `Foo.kt`; a diff adds lines 10-14 there, comments
+only in `Bar.kt`, a new `Baz.kt` and a README line. Result: 4 of 5 executable changed lines covered (line 14 uncovered),
+`Bar.kt` no executable lines, `Baz.kt` unmapped, the README not source.
+
 ## Check and cost
 
 `scripts/coverage-check.py APP TEST` (CI: `ci-smoke.sh`, in the image): `NullBindingTest` hits `NullBindingService.onBind`,

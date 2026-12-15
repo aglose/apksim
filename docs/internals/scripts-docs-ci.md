@@ -24,6 +24,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   method's instructions and are counted for the app's own classes, its libraries and the manifest separately; also
   manifest attributes by resource id, `lib/*/*.so` imports, `--json`; update the table when a stand-in lands;
   `subsystem-audit-check.py` in CI's quick checks, with `testapks/subsystem-audit-fixture`'s binary manifest),
+  `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
+  files; docs/coverage.md "Changed lines"),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and
