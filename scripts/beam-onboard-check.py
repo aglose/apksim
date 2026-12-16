@@ -9,12 +9,15 @@ Mac" card is hidden at first and shown once the server's session has run a while
 documents, and nothing reaches the agent's port meanwhile (a listener there counts connections); "shown" is drawn (not
 just without the hidden attribute), and nothing the page hides is drawn. Not shown with `?install=0`, in an embedded
 page, to a browser that says it is not on a Mac or does not know the loopback-network permission (Safari, Firefox: the
-query made to throw), nor by a server without `--offer-install` (whose /api/beam says so). "Not now" keeps it hidden after a reload. Then a visitor whose browser
-allows the agent's port but who has no agent yet: picking "On this Mac" shows the card at once; Continue waits; an
-agent started meanwhile (the install) is found, and the session moves there with its data (the test app's slot screen:
-what it wrote on the server is there at its start on this Mac). A page that finds an agent shows no card.
-A serve with the option, one without, and an agent on loopback ports, Chrome with a fresh profile; the page's origin is
-allowed for the run and revoked after.
+query made to throw), to a visitor who refused that permission after the page loaded (the query made to say so), nor by
+a server without `--offer-install` (whose /api/beam says so). "Not now" keeps it hidden after a reload. Then a visitor
+whose browser allows the agent's port but who has no agent yet: picking "On this Mac" shows the card at once; Continue
+turns its button off before its first wait, and "Not now" while the browser would ask (the page's hello held back)
+starts no wait once it answers; a double click starts one hello, not two; Continue waits; an agent started meanwhile
+(the install) is found, and the session moves there, once, with its data (the test app's slot screen: what it wrote on
+the server is there at its start on this Mac). A page that finds an agent shows no card.
+Two serves (one with the option, one without), the agent and Chrome's debugging port on N..N+3, and a serve that must
+refuse to start on N+4; Chrome with a fresh profile; the page's origin is allowed for the run and revoked after.
 """
 import argparse
 import importlib.util
@@ -42,6 +45,15 @@ SHOWN = 'document.getElementById("getMac").checkVisibility()'
 # Every element the page hides (the card, the menu, rows and cards for later) is not drawn: the [hidden] rule holds.
 HIDDEN_HIDDEN = '[...document.querySelectorAll("[hidden]")].filter(e => e.checkVisibility()).map(e => e.id || e.tagName).join(",")'
 # A browser without the loopback-network permission (Safari, Firefox, an older Chrome): the query throws.
+# A visitor who refused it after the page loaded (the browser's prompt, the site's settings): asked then, it was not.
+REFUSED_LATER = ('{ const q = navigator.permissions.query.bind(navigator.permissions); let n = 0; navigator.permissions.query = d =>'
+                 ' d && d.name === "loopback-network" ? Promise.resolve({ state: n++ ? "denied" : "prompt" }) : q(d); }')
+# Counts the page's hellos to the agent's port, and holds them back while hold is set, as a browser asking its visitor
+# would (the fetch pending until they answer); release lets them go.
+HELLO_HOOK = ('(() => { if (window.__hello) return 1; const f = window.fetch; window.__hello = { n: 0, hold: false, held: [] };'
+              ' window.fetch = (u, o) => { if (!String(u).endsWith("/beam/hello")) return f(u, o); __hello.n++;'
+              ' return __hello.hold ? new Promise((ok, no) => __hello.held.push(() => f(u, o).then(ok, no))) : f(u, o); }; return 1; })()')
+RELEASE = '__hello.hold = false; __hello.held.splice(0).forEach(go => go()); 1'
 NO_LOOPBACK = ('{ const q = navigator.permissions.query.bind(navigator.permissions); navigator.permissions.query = d =>'
                ' d && d.name === "loopback-network" ? Promise.reject(new TypeError("unknown permission")) : q(d); }')
 
@@ -101,11 +113,11 @@ def close(srv):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk", nargs="?", default=os.path.join(ROOT, "work/testapp.apk"))
-    ap.add_argument("--ports", type=int, default=0, help="first of five ports to use (default: free ones)")
+    ap.add_argument("--ports", type=int, default=0, help="first of five ports to use, N..N+4 (default: free ones)")
     a = ap.parse_args()
     apk = os.path.abspath(a.apk)
     apksim = os.path.join(ROOT, "apksim")
-    sp, sp2, gp, cp = (a.ports, a.ports + 1, a.ports + 2, a.ports + 3) if a.ports else (bp.free_port(), bp.free_port(), bp.free_port(), bp.free_port())
+    sp, sp2, gp, cp, rp = range(a.ports, a.ports + 5) if a.ports else [bp.free_port() for _ in range(5)]
     page = f"http://localhost:{sp}"     # not allowed to reach apps on this device: the browser has not asked
     granted = f"http://127.0.0.1:{sp}"  # allowed (as the prompt's Allow would)
     plain = f"http://127.0.0.1:{sp2}"   # a server without --offer-install
@@ -123,7 +135,7 @@ def main():
         cfg2 = json.load(urllib.request.urlopen(plain + "/api/beam"))
         check(cfg.get("offerInstall") is True and cfg2.get("offerInstall") is False,
               f"/api/beam says offerInstall with the option and not without ({cfg.get('offerInstall')}, {cfg2.get('offerInstall')})")
-        r = subprocess.run([apksim, "serve", "--port", str(bp.free_port()), "--offer-install"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([apksim, "serve", "--port", str(rp), "--offer-install"], capture_output=True, text=True, timeout=60)
         check(r.returncode == 2 and "--allow-beam" in r.stderr, "serve refuses --offer-install without --allow-beam")
         app = json.load(urllib.request.urlopen(granted + "/api/apps"))[0]["id"]
         procs.append(subprocess.Popen([bp.CHROME, f"--remote-debugging-port={cp}", f"--user-data-dir={prof}", "--no-first-run",
@@ -155,7 +167,8 @@ def main():
         tabs = {"offered": tab(f"{page}/?app={app}"), "install=0": tab(f"{page}/?app={app}&install=0"),
                 "embedded": tab(f"{page}/?embed=1&app={app}"), "not a Mac": tab(f"{page}/?app={app}", win),
                 "no --offer-install": tab(f"{plain}/?app={app}"),
-                "a browser without the loopback permission": tab(f"{page}/?app={app}", script=NO_LOOPBACK)}
+                "a browser without the loopback permission": tab(f"{page}/?app={app}", script=NO_LOOPBACK),
+                "refused after the page loaded": tab(f"{page}/?app={app}", script=REFUSED_LATER)}
         check(until(lambda: all(frames(s) for s, _ in tabs.values()), 60), f"a session on the server in each of {len(tabs)} tabs")
         s1 = tabs["offered"][0]
         drawn = cdp.ev(s1, HIDDEN_HIDDEN)
@@ -167,7 +180,13 @@ def main():
         check(shown, "shown once the session has run a while")
         check(cdp.ev(s1, 'document.getElementById("getMacCmd").textContent') == COMMANDS, "  with the README's install commands")
         check(cdp.ev(s1, 'document.getElementById("getMac").getAttribute("aria-labelledby") === "getMacTitle" '
-                         '&& document.getElementById("getMacState").getAttribute("role") === "status"'), "  a labelled region with a status line")
+                         '&& document.getElementById("getMacState").getAttribute("role") === "status" '
+                         '&& getComputedStyle(document.getElementById("getMacState")).display !== "none"'),
+              "  a labelled region with a status line (in the accessibility tree while empty: not display:none)")
+        # Its session's timer ran (armed at its first frame, 20 s on): it found the permission refused, and showed nothing.
+        sr = tabs["refused after the page loaded"][0]
+        check(until(lambda: cdp.ev(sr, "getMac.gen > 0 && getMac.timer === 0"), 30, 0.5)
+              and cdp.ev(sr, "!(" + SHOWN + ") && !getMac.on"), "not shown once the timer runs: refused after the page loaded")
         check(cdp.ev(s1, "!document.getElementById('getMacGo').disabled && document.activeElement !== document.getElementById('getMacGo')"),
               "  Continue enabled, and focus not taken")
         for name in ("install=0", "embedded", "not a Mac", "no --offer-install", "a browser without the loopback permission"):
@@ -216,7 +235,24 @@ def main():
         wrote = until(lambda: "now: setting=written" in ctl("nodes"), 10)
         ctl.close()
         check(wrote, "  the app on the server wrote a setting and an /sdcard file (its slot screen's Write)")
-        cdp.ev(s, 'document.getElementById("getMacGo").click(); 1')
+        # Continue while the browser asks (its hello held back), then Not now: once it answers, nothing goes on.
+        cdp.ev(s, HELLO_HOOK)
+        cdp.ev(s, '__hello.hold = true; __hello.n = 0; document.getElementById("getMacGo").click(); 1')
+        check(cdp.ev(s, 'document.getElementById("getMacGo").disabled && __hello.n === 1'),
+              "Continue turns its button off at once, while the browser asks")
+        cdp.ev(s, 'document.getElementById("getMacClose").click(); ' + RELEASE)
+        time.sleep(5)  # past the wait's first look (every 3 s)
+        st = cdp.ev(s, 'JSON.stringify([__hello.n, getMac.waiting, getMac.claim])')
+        check(st == "[1,0,0]", f"  Not now meanwhile: no wait starts once the browser answers (hellos, waiting, claim: {st})")
+        # Shown again by the menu; a double click (and the handler called again) while the browser asks: one hello.
+        cdp.ev(s, 'localStorage.removeItem("apksim.getMac"); document.getElementById("runOn").value = "mac"; '
+                  'document.getElementById("runOn").onchange(); 1')
+        check(until(lambda: cdp.ev(s, SHOWN), 10), "  shown again by the menu")
+        cdp.ev(s, '__hello.hold = true; __hello.n = 0; { const b = document.getElementById("getMacGo"); b.click(); b.click(); b.onclick(); } 1')
+        time.sleep(0.5)
+        n = cdp.ev(s, "__hello.n")
+        check(n == 1, f"a double click while the browser asks starts one hello ({n})")
+        cdp.ev(s, RELEASE)
         waiting = until(lambda: cdp.ev(s, 'document.getElementById("getMacGo").disabled && /Waiting/.test(document.getElementById("getMacState").textContent)'), 10)
         check(waiting, "Continue with no agent waits for one")
         time.sleep(4)
@@ -227,7 +263,7 @@ def main():
         t0 = time.time()
         moved = until(lambda: "moved to this Mac" in cdp.ev(s, 'document.getElementById("log").textContent.slice(window.__logFrom)'), 90, 0.5)
         tail = cdp.ev(s, 'document.getElementById("log").textContent.slice(window.__logFrom)')
-        check(moved and "could not move" not in tail and "without" not in tail,
+        check(moved and tail.count("moved to this Mac") == 1 and "could not move" not in tail and "without" not in tail,
               f"the agent started: found and moved there with its data in {time.time() - t0:.1f} s ({tail.replace(chr(10), ' | ')[-200:]})")
         check(cdp.ev(s, "!(" + SHOWN + ") && ws.onMac && getMac.waiting === 0"), "  the card gone, the session on this Mac")
         check(until(lambda: len(json.load(urllib.request.urlopen(granted + "/api/status"))["sessions"]) == 0, 10), "  the server's session ended")

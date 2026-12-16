@@ -1004,11 +1004,13 @@ Mac" has the rules: when the card shows, what it says, the switches):
   Simulator", "Fit to tab" and "Copy view-only link" without `--allow-share`. A `[hidden]` rule now wins.
 - **Checked**: `scripts/beam-onboard-check.py [APK] [--ports N]` (Chrome; a listener on the agent's port counts the
   page's requests): hidden in the first seconds, shown after, with the exact commands, a labelled region with a status
-  line that takes no focus; not shown with `?install=0`, embedded, to a browser that says it is on Windows, or by a
-  server without the option (`offerInstall: false`); nothing reached the agent's port; "Not now" holds across a
-  reload; then with the permission given and no agent, "On this Mac" shows it at once and leaves the session as it was,
-  Continue waits, an agent started meanwhile is found and the session moves there with what the app wrote on the
-  server; with an agent found, no card. `beam-check.py` checks `offerInstall` is false without the option.
+  line that takes no focus; not shown with `?install=0`, embedded, to a browser that says it is on Windows, to one
+  whose visitor refused the permission after the page loaded, or by a server without the option (`offerInstall:
+  false`); nothing reached the agent's port; "Not now" holds across a reload; then with the permission given and no
+  agent, "On this Mac" shows it at once and leaves the session as it was; while the browser would ask (the page's
+  hello held back) Continue's button is off at once, "Not now" then starts no wait once it answers, and a double click
+  sends one hello; Continue waits, an agent started meanwhile is found and the session moves there, once, with what
+  the app wrote on the server; with an agent found, no card. `beam-check.py` checks `offerInstall` is false without the option.
 - **Not done**: Safari and Firefox (beam is not offered there: the page cannot reach the agent, so nothing is said);
   the install script (`install.sh`) as a second way, shown only by the docs; a measure of how often visitors use it
   (nothing is counted, by design).

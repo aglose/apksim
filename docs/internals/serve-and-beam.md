@@ -86,7 +86,13 @@ downloads it with a ticket (`GET /api/beam/data`) into the slot the app starts i
 "Run it on your Mac" card (`getMac`, `getMacArm` from the first `draw` of a server session, `getMacFound` through the
 menu's `onchange` and `moveSession`) shows a Mac visitor with no agent the README's install commands and waits for the
 agent to answer, then moves the session there with its data (docs/beam.md "Getting apksim from the page";
-`scripts/beam-onboard-check.py`). The menu's "On this Mac" with no agent answering now leaves a server session as it is
+`scripts/beam-onboard-check.py`). Continue claims a token (`getMacClaim`) and turns its button off before its first
+await, since the browser's prompt can keep `beamHello(true)` pending for as long as the visitor takes; each later step
+goes on only while that token is current, and Not now or the menu drop it (`getMacWait(false)`), so neither a double
+click nor a change of mind meanwhile moves the session or starts a wait. The 20 s timer asks the permission again
+before it shows the card (a refusal since the page loaded turns the offer off). `beamHello(true)`'s own overlay ("Allow
+this site...") is replaced by the one it covered (Stopped and its Start again, the Home screen) once the browser
+answers, unless something else replaced it meanwhile. The menu's "On this Mac" with no agent answering now leaves a server session as it is
 (it used to move it to a new server session), and serve.html's `[hidden] { display: none !important }` keeps hidden
 cards and rows hidden (a `.card` or `.row`'s `display: flex` used to show them).
 Files in and recordings out (issue 187, docs/serve.md): `POST /api/sessions/ID/files?path=PATH` writes the body into the
