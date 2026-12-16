@@ -71,6 +71,12 @@ final class Pacer {
   /** No frame is in flight. */
   static final long NONE = -1;
 
+  /** Whether the tab has acked nothing for {@link #STALL_NANOS} while a frame was owed that long. */
+  boolean isStalled(long now, long oldestSentNanos) {
+    long since = oldestSentNanos == UNKNOWN ? lastAckNanos : oldestSentNanos == NONE ? now : Math.max(lastAckNanos, oldestSentNanos);
+    return lastAckNanos != 0 && now - since > STALL_NANOS;
+  }
+
   /**
    * As above, with oldestSentNanos, when the oldest unacked frame was sent ({@link #NONE}: none in flight). The tab is
    * stalled when it has acked nothing for {@link #STALL_NANOS} while a frame has been owed that long: a still screen's
@@ -78,8 +84,7 @@ final class Pacer {
    */
   int dropped(long now, double tabFrameMs, long oldestSentNanos) {
     keyDrops++;
-    long since = oldestSentNanos == UNKNOWN ? lastAckNanos : oldestSentNanos == NONE ? now : Math.max(lastAckNanos, oldestSentNanos);
-    if (lastAckNanos != 0 && now - since > STALL_NANOS) {
+    if (isStalled(now, oldestSentNanos)) {
       // A tab that acks nothing says nothing about how fast it decodes: its drops must not slow the pace (issue 401).
       if (eased) {
         eased = false;

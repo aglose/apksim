@@ -165,6 +165,18 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
   return (jlong)e;
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeSetBitrate(JNIEnv *env, jclass c, jlong h, jint kbps) {
+  Encoder *e = (Encoder *)h;
+  if (!e || !e->session || kbps < 100 || kbps > 100000) return JNI_FALSE;
+  e->kbps = kbps;
+  int bps = kbps * 1000;
+  CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &bps);
+  if (!n) return JNI_FALSE;
+  OSStatus s = VTSessionSetProperty(e->session, kVTCompressionPropertyKey_AverageBitRate, n);
+  CFRelease(n);
+  return s == noErr ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_dev_apksim_video_H264Encoder_nativeClose(JNIEnv *env, jclass c, jlong h) {
   Encoder *e = (Encoder *)h;
   if (!e) return;

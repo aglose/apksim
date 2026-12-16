@@ -131,6 +131,23 @@ final class FrameStream {
   }
 
   /**
+   * `bitrate KBPS` from the serve relay: updates the H.264 target bit rate in place on the next frame (no keyframe).
+   * 0 resets this subscriber's request to the stream's initial bit rate.
+   */
+  private static void setBitrate(Subscriber s, String arg) {
+    try {
+      int v = Integer.parseInt(arg.trim());
+      int clamped = v <= 0 ? 0 : Math.max(100, Math.min(100_000, v));
+      synchronized (LOCK) {
+        s.bitrateKbps = clamped;
+        recomputeBitrate();
+      }
+    } catch (NumberFormatException e) {
+      // ignored
+    }
+  }
+
+  /**
    * `viewport W H` from the serve relay (issue 499): the size, in device pixels, at which the tab shows the stream.
    * Frames are scaled down by a whole factor before encoding when it is about half the device's size or less (see
    * {@link #target}); `viewport 0 0` or a larger size goes back to full resolution. Frames carry their own size in the
@@ -233,6 +250,15 @@ final class FrameStream {
     paceNanos = pace;
   }
 
+  /** Called with LOCK held: the lowest non-zero H.264 bitrate request, or {@link #initialKbps}. */
+  private static void recomputeBitrate() {
+    int min = 0;
+    for (Subscriber s : SUBSCRIBERS) {
+      if (s.h264 && s.bitrateKbps > 0) min = min == 0 ? s.bitrateKbps : Math.min(min, s.bitrateKbps);
+    }
+    kbps = min > 0 ? min : initialKbps;
+  }
+
   private static long epochMicros() {
     java.time.Instant now = java.time.Instant.now();
     return now.getEpochSecond() * 1_000_000L + now.getNano() / 1000;
@@ -268,6 +294,7 @@ final class FrameStream {
           String cmd = line.toString().trim();
           if (h264 && cmd.equals("key")) s.askKey();
           else if (h264 && cmd.startsWith("pace ")) setPace(s, cmd.substring(5));
+          else if (h264 && cmd.startsWith("bitrate ")) setBitrate(s, cmd.substring(8));
           else if (cmd.startsWith("viewport ")) setViewport(s, cmd.substring(9));
           line.setLength(0);
         }
@@ -281,11 +308,12 @@ final class FrameStream {
     startEncoder();
     synchronized (LOCK) {
       FrameStream.quality = Math.max(10, Math.min(100, quality));
-      if (h264) FrameStream.kbps = Math.max(100, Math.min(100_000, kbps));
+      if (h264) FrameStream.initialKbps = Math.max(100, Math.min(100_000, kbps));
       // A first stream with bars: they are drawn afresh at the next tick (the overlay kept may be an old one's).
       if (bars && !drawsBars()) StreamBars.invalidate();
       SUBSCRIBERS.add(s);
       recomputePace();
+      recomputeBitrate();
       SimWindow.closeHides(true);
       // The new subscriber needs the current screen even if it does not change (s.needsFrame): the last frame is
       // encoded again for it, and the redraw below covers a first subscriber, before any frame was kept.
@@ -306,6 +334,7 @@ final class FrameStream {
           for (Subscriber o : SUBSCRIBERS) o.needsFrame = true;
         }
         recomputePace();  // its pace goes with it
+        recomputeBitrate();
         if (s.still && !wantsStill()) Stills.release();
         SimWindow.closeHides(!SUBSCRIBERS.isEmpty());
         wake = true;  // the encoder lets go of an H.264 encoder no one needs any more
@@ -321,6 +350,7 @@ final class FrameStream {
   private static final long RETRY_MS = 200;
 
   private static int quality = 80;
+  private static int initialKbps = 4000;
   private static int kbps = 4000;
   private static byte[] lastEncoded;  // raw pixels of the last frame encoded, guarded by LOCK
   private static int lastW;
@@ -484,9 +514,16 @@ final class FrameStream {
       }
       if (hasCodec(true)) {
         long t0 = System.nanoTime();
-        if (video != null && (video.width != (ew & ~1) || video.height != (eh & ~1) || videoKbps != rate)) {
+        if (video != null && (video.width != (ew & ~1) || video.height != (eh & ~1))) {
           video.close();
           video = null;
+        } else if (video != null && videoKbps != rate) {
+          if (video.setBitrate(rate)) {
+            videoKbps = rate;
+          } else {
+            video.close();
+            video = null;
+          }
         }
         if (video == null) {
           video = H264Encoder.open(ew, eh, rate);
@@ -787,6 +824,8 @@ final class FrameStream {
     private boolean closed;  // guarded by this
     /** This viewer's `pace` request in ns (0: none). Guarded by LOCK. */
     long paceNanos;
+    /** This viewer's `bitrate` request in kbps (0: use stream default). Guarded by LOCK. */
+    int bitrateKbps;
     /** No frame offered yet (H.264: no keyframe): the encoder sends it the current screen even if unchanged. */
     volatile boolean needsFrame = true;
     /** This viewer's `viewport` in device pixels (0: full resolution). Guarded by LOCK. */

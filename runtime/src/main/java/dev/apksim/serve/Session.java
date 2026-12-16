@@ -177,6 +177,8 @@ final class Session {
   private static final int MAX_WAITING = 3;
   /** Pacing for a tab slower than the app (issue 232). Guarded by this. */
   private Pacer pacer = new Pacer();
+  /** Adaptive H.264 bit rate on serve when `--bitrate` was not pinned. Null on beam or with explicit `--bitrate`. Guarded by this. */
+  private BitrateAdaptor bitrate;
 
   Session(Serve serve, String id, Catalog.App app, Map<String, String> options, WebSocket ws) {
     this.serve = serve;
@@ -186,6 +188,7 @@ final class Session {
     // A copy the session updates as the tab changes its settings (trackSetting): a kept session records what it ended with.
     this.options = new java.util.concurrent.ConcurrentHashMap<>(options);
     this.tabStill = "1".equals(options.get("still"));
+    this.bitrate = !serve.beam && !serve.bitrateGiven ? new BitrateAdaptor(serve.bitrateKbps) : null;
     // The animation scale the app is launched with (the launcher takes the last --anim-scale), so a first toggle starts from it.
     List<String> launchArgs = app.launch();
     int animScaleIndex = launchArgs.lastIndexOf("--anim-scale");
@@ -2247,6 +2250,10 @@ final class Session {
       dropToKey = true;
       if (pacer.paceMs > 0) sendStream("pace 0\n");
       pacer = new Pacer();
+      if (bitrate != null) {
+        if (bitrate.kbps() != serve.bitrateKbps) sendStream("bitrate " + serve.bitrateKbps + "\n");
+        bitrate = new BitrateAdaptor(serve.bitrateKbps);
+      }
       lastInput = System.currentTimeMillis();
     }
     old.abort();  // closed by the browser already: its descriptor goes now, not when the session ends
@@ -2372,6 +2379,7 @@ final class Session {
         }
         boolean askKey = false;
         int paceAsk = -1;
+        int bitrateAsk = -1;
         synchronized (this) {
           if (held) continue;  // no tab until a rejoin, which starts from a keyframe (or the last JPEG): nothing waits
           // A still frame not sent yet shows older pixels than this one: it goes.
@@ -2398,14 +2406,18 @@ final class Session {
             waiting.clear();
             dropToKey = askKey = true;
             long[] oldest = flying.peek();
-            int p = pacer.dropped(n, tabFrameMs(), oldest == null ? Pacer.NONE : oldest[0]);
+            long oldestSent = oldest == null ? Pacer.NONE : oldest[0];
+            boolean stalled = pacer.isStalled(n, oldestSent);
+            int p = pacer.dropped(n, tabFrameMs(), oldestSent);
             if (p >= 0) paceAsk = p;
+            if (bitrate != null) bitrateAsk = bitrate.dropped(n, stalled);
           } else if (!dropToKey) {
             waiting.add(frame);
           }
           notifyAll();
-          // Under the lock, as acked() sends its own: a pace from each thread must reach the instance in the pacer's order.
+          // Under the lock, as acked() sends its own: pace and bitrate updates reach the instance in order.
           if (paceAsk >= 0) sendStream("pace " + paceAsk + "\n");
+          if (bitrateAsk > 0) sendStream("bitrate " + bitrateAsk + "\n");
         }
         if (askKey) askKey();
       }
@@ -2477,6 +2489,7 @@ final class Session {
 
   private synchronized void acked() {
     int paceAsk = -1;
+    int bitrateAsk = -1;
     long[] f = flying.poll();
     // A still frame put aside while the tab was behind goes once nothing waits before it.
     if (asideStill != null && waiting.isEmpty() && !dropToKey && !held) {
@@ -2490,14 +2503,24 @@ final class Session {
       inFlight--;
       inFlightBytes -= f[1];
       long t = System.nanoTime();
+      double ackMs = (t - f[0]) / 1e6;
       if (h264) {
-        paceAsk = pacer.acked(t, f[0], pingRttMs());
+        double ping = pingRttMs();
+        paceAsk = pacer.acked(t, f[0], ping);
+        if (bitrate != null) {
+          bitrateAsk = bitrate.acked(t, ackMs, ping, inFlightBytes, IN_FLIGHT_BYTES, pacer.paceMs);
+        }
       }
-      ackRtts[ackCount++ % ackRtts.length] = (System.nanoTime() - f[0]) / 1e6;
+      ackRtts[ackCount++ % ackRtts.length] = ackMs;
     }
     notifyAll();
-    // Under the lock, as the reader thread sends its own: paces must reach the instance in the pacer's order.
+    // Under the lock, as the reader thread sends its own: pace and bitrate updates reach the instance in order.
     if (paceAsk >= 0) sendStream("pace " + paceAsk + "\n");
+    if (bitrateAsk > 0) sendStream("bitrate " + bitrateAsk + "\n");
+  }
+
+  private synchronized int streamBitrateKbps() {
+    return bitrate != null ? bitrate.kbps() : serve.bitrateKbps;
   }
 
   private synchronized long stillsDropped() {
@@ -3426,7 +3449,7 @@ final class Session {
         + ",\"pid\":" + pid + ",\"rssMb\":" + rssMb + ",\"heapMb\":" + heapMb + ",\"firstFrameMs\":" + firstFrameMillis
         + ",\"ageS\":" + (System.currentTimeMillis() - started) / 1000 + ",\"idleS\":" + idle
         + ",\"idleLimitS\":" + serve.idleSeconds + ",\"stopping\":" + ended + ",\"held\":" + held() + ",\"framesSent\":" + framesSent + ",\"mbSent\":" + (bytesSent >> 20)
-        + ",\"window\":" + window() + ",\"pingRttMs\":" + Math.round(pingRttMs()) + ",\"ackRttMs\":" + Math.round(ackRttMs()) + ",\"frameMs\":" + Math.round(frameIntervalMs) + ",\"keyDrops\":" + pacerKeyDrops() + ",\"paceMs\":" + pacerPaceMs() + ",\"busyMs\":" + Math.round(pacerBusyMs()) + ",\"tabFrameMs\":" + Math.round(tabFrameMs())
+        + ",\"window\":" + window() + ",\"pingRttMs\":" + Math.round(pingRttMs()) + ",\"ackRttMs\":" + Math.round(ackRttMs()) + ",\"frameMs\":" + Math.round(frameIntervalMs) + ",\"keyDrops\":" + pacerKeyDrops() + ",\"paceMs\":" + pacerPaceMs() + ",\"bitrateKbps\":" + streamBitrateKbps() + ",\"busyMs\":" + Math.round(pacerBusyMs()) + ",\"tabFrameMs\":" + Math.round(tabFrameMs())
         + ",\"stillsSent\":" + stillsSent + ",\"stillsDropped\":" + stillsDropped()
         + (viewers != null ? ",\"viewers\":" + viewers.json() : "") + "}";
   }

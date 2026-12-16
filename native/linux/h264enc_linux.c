@@ -70,7 +70,9 @@ static void setRate(Encoder *e, long long ms) {
   e->lastMs = ms ? ms : 1;
   double f = e->gapMs * 60 / 1000;
   f = f < RATE_MIN ? RATE_MIN : f > RATE_MAX ? RATE_MAX : f;
-  int want = (int)(e->kbps * 1000.0 * f);
+  double wantD = e->kbps * 1000.0 * f;
+  if (wantD > 200000000.0) wantD = 200000000.0;
+  int want = (int)wantD;
   if (e->rate && abs(want - e->rate) <= e->rate / 10) return;  // within 10%: no change
   SBitrateInfo target = {SPATIAL_LAYER_ALL, want};  // under the peak nativeOpen set
   if ((*e->enc)->SetOption(e->enc, ENCODER_OPTION_BITRATE, &target) != cmResultSuccess) return;
@@ -158,6 +160,27 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
   e->kbps = kbps;
   e->gapMs = RATE_FIRST_GAP_MS;
   return (jlong)e;
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeSetBitrate(JNIEnv *env, jclass c, jlong h, jint kbps) {
+  Encoder *e = (Encoder *)h;
+  if (!e || !e->enc || kbps < 100 || kbps > 100000) return JNI_FALSE;
+  int64_t peak = (int64_t)kbps * 1000 * (int)(RATE_MAX * 2);
+  if (peak > 200000000) peak = 200000000;  // keep within int32 and level 5.1's 288 Mbps
+  SBitrateInfo maxInfo = {SPATIAL_LAYER_ALL, (int)peak};
+  int64_t base = (int64_t)kbps * 1000;
+  SBitrateInfo targetInfo = {SPATIAL_LAYER_ALL, (int)base};
+  // OpenH264 requires target <= max: raise max first when stepping up, lower target first when stepping down.
+  if (kbps >= e->kbps) {
+    (*e->enc)->SetOption(e->enc, ENCODER_OPTION_MAX_BITRATE, &maxInfo);
+    if ((*e->enc)->SetOption(e->enc, ENCODER_OPTION_BITRATE, &targetInfo) != cmResultSuccess) return JNI_FALSE;
+  } else {
+    if ((*e->enc)->SetOption(e->enc, ENCODER_OPTION_BITRATE, &targetInfo) != cmResultSuccess) return JNI_FALSE;
+    (*e->enc)->SetOption(e->enc, ENCODER_OPTION_MAX_BITRATE, &maxInfo);
+  }
+  e->kbps = kbps;
+  e->rate = 0;  // force setRate() on the next frame to apply the scaled target
+  return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_video_H264Encoder_nativeClose(JNIEnv *env, jclass c, jlong h) {

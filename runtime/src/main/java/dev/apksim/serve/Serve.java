@@ -71,7 +71,7 @@ public final class Serve {
   int inFlightMax = 8;
   /** H.264 streams' bit rate in kilobits a second (`--bitrate`; the agent's default is {@link #BEAM_KBPS}). */
   int bitrateKbps = 4000;
-  private boolean bitrateGiven;
+  boolean bitrateGiven;
   /**
    * The agent's stream never leaves the Mac, so it has no network to spare: 20 Mbps gives the Shader tab 16 KB a frame
    * against 4 (fine detail in motion) for ~0.6 ms more encode, with the same pacing and latency (beam-parity.py).

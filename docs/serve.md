@@ -92,8 +92,10 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
   the 128-connection limit, so a large `--max-viewers` times `--max` sessions needs the process's descriptor limit
   (`ulimit -n`) to allow it.
 - `--quality Q` (default 80): the JPEG quality of the stream.
-- `--bitrate KBPS` (default 4000): the H.264 stream's average bit rate (see "Stream"). An app's ordinary screens use
-  1-2 Mbps of it; more sharpens heavy motion and new screens (measured below).
+- `--bitrate KBPS` (default 4000): the H.264 stream's bit rate (see "Stream"). When left at the default on `serve`,
+  the server adapts the bit rate to the link (ramping from 4000 up to 16000 kbps on fast links, stepping down to
+  1000 kbps under congestion) in place without forcing keyframes; passing `--bitrate` explicitly pins it. An app's
+  ordinary screens use 1-2 Mbps of it; more sharpens heavy motion and new screens (measured below).
 - `--in-flight N` (default 8, 1-32): the most frames in flight to a tab (below); 2 is the old fixed window.
 - `--codec auto|jpeg` (default `auto`): `auto` gives a tab H.264 when it asks and the instance has an encoder;
   `jpeg` always streams JPEG. In a macOS virtual machine, where VideoToolbox's low-latency H.264 session opens but
@@ -888,8 +890,7 @@ an app writes itself (WAV, say) reaches it.
   gestures from the browser, file pickers (`pick`), multiple tabs sharing one session.
 - A pool of more than one warm standby (one per apksim folder today, refilled ~2 s after each launch: a second
   session within that time launches cold).
-- Other video codecs (VP8/VP9/AV1), a bit rate that adapts to the link, and sending only the changed region of a
-  JPEG frame.
+- Other video codecs (VP8/VP9/AV1) and sending only the changed region of a JPEG frame.
 
 ## How it is built
 

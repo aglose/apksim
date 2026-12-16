@@ -14,7 +14,10 @@ after which `FrameStream` sends each presented frame that differs from the last 
 on its own thread; `redraw` makes the Host draw one for a new subscriber), or as H.264 when the tab asked
 (`codec=h264`, sent by the page when WebCodecs decodes it) and the instance has an encoder (VideoToolbox; OpenH264
 in the image: "Linux encoder" below), answered `c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
-request, and a still screen encoded twice more to sharpen it; `--bitrate` (4000 kbps), `--codec jpeg` turns it off.
+request, and a still screen encoded twice more to sharpen it; `--bitrate` (4000 kbps, pinned when given; otherwise `serve`
+adapts between 1000 and 16000 kbps with `serve.BitrateAdaptor` via `bitrate KBPS` on the stream connection, updating
+VideoToolbox's `AverageBitRate` or OpenH264's `ENCODER_OPTION_MAX_BITRATE`/`ENCODER_OPTION_BITRATE` in place without
+reopening or forcing a keyframe; `scripts/check-bitrate.sh` in CI; `s` stats `bitrateKbps`), `--codec jpeg` turns it off.
 With `still=1` (the page asks when it decodes H.264 and has `createImageBitmap`; `?still=0` off) serve asks the stream
 `... h264 KBPS still bars`, and after the second refinement `FrameStream.Stills` sends the same pixels once more as a
 PNG flagged 2 at offset 20 (a lossless 4:4:4 picture of the settled screen, cropped to the video's even size and

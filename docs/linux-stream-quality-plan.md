@@ -109,6 +109,8 @@ Refactor `native/linux/h264enc_linux.c` behind a tiny internal vtable (`open / e
    - Instance picks the best encoder it has that the browser decodes and answers `c <codec>` (keeping `c h264` / `c jpeg` compatibility).
 
 ### 2B. Adaptive bitrate & dynamic quality (CRF + VBV)
+**Status: live + adaptive bitrate done; CRF/CQ + VBV stays for Phase 2A's encoders.** Added `H264Encoder.setBitrate(int kbps)` (`nativeSetBitrate` in `native/h264enc.m` and `native/linux/h264enc_linux.c`, updating bitrate in place with no keyframe), the `bitrate KBPS` stream control line in `FrameStream`, and `dev.apksim.serve.BitrateAdaptor` (ladder 1000..16000 kbps, active on `serve` when `--bitrate` is not pinned; tested by `scripts/check-bitrate.sh` in CI; reported as `bitrateKbps` in `s` stats).
+
 **Files:** `runtime/src/main/java/dev/apksim/serve/Session.java`, `runtime/src/main/java/dev/apksim/serve/Pacer.java`, `runtime/src/main/java/dev/apksim/FrameStream.java`, `native/h264enc.m`, `native/linux/h264enc_linux.c`
 
 - Add a `bitrate KBPS` stream control line (just like `pace MS` and `viewport W H`) that updates the encoder's target/maxrate live without closing/reopening the session.

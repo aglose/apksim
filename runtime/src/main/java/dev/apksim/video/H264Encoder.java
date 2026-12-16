@@ -83,6 +83,11 @@ public final class H264Encoder implements AutoCloseable {
     return nativeEncode(handle, pixels, stride, VideoToolbox.BITMAP_BGRA, micros, key);
   }
 
+  /** Updates the encoder's target bit rate in place (no keyframe), returning false if it must be reopened. */
+  public boolean setBitrate(int kbps) {
+    return nativeSetBitrate(handle, kbps);
+  }
+
   @Override
   public void close() {
     nativeClose(handle);
@@ -91,6 +96,8 @@ public final class H264Encoder implements AutoCloseable {
   private static native boolean nativeAvailable();
 
   private static native long nativeOpen(int w, int h, int kbps);
+
+  private static native boolean nativeSetBitrate(long handle, int kbps);
 
   private static native byte[] nativeEncode(long handle, byte[] pixels, int stride, boolean bgra, long micros, boolean key);
 
