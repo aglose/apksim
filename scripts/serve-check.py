@@ -840,7 +840,13 @@ def check_still(url, token, app, a):
     if not got:
         s.ws.s.close()
         return
-    s.pump(0.5)
+    # The test app's first screen changes again shortly after it settles (a second change, a second still): wait until
+    # nothing has come for a second, so the last still is the settled screen's and the motion below is the tap's own.
+    for _ in range(10):
+        n = len(s.frames)
+        s.pump(1.0)
+        if len(s.frames) == n:
+            break
     i, png = s.stills[-1]
     f = s.frames[i]
     size = png_size(png)
