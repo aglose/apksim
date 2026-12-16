@@ -121,6 +121,8 @@ const codecReady = (async () => {
   try { h264Ok = (await VideoDecoder.isConfigSupported({ codec: "avc1.640033", optimizeForLatency: true })).supported === true; }
   catch (e) { /* JPEG then */ }
 })();
+// Still frames (Side.stillFrame), unless the address says still=0; how long one waits for the decoder to empty.
+const stillOk = params.get("still") !== "0" && typeof createImageBitmap === "function", STILL_WAIT_MS = 150;
 function log(line) {
   const el = $("log");
   el.textContent += (el.textContent ? "\n" : "") + line;
@@ -150,6 +152,7 @@ class Side {
     this.decoding = []; this.chain = Promise.resolve(); this.sessionId = ""; this.up = false; this.gen = 0; this.ts = 0;
     this.pending = [];  // commands sent before the socket opened
     this.videoSeq = 0; this.still = null;  // the still frame decoding or waiting for the decoder (stillFrame)
+    this.stillTimer = 0; this.stillSeq = 0;  // the last drawn still's videoSeq: decoder frames up to it are older
   }
   say(text, button, action) {
     this.overlay.hidden = !text;
@@ -162,7 +165,7 @@ class Side {
     if (state.device) q.set("device", state.device);
     for (const k of ["locale", "fontscale", "open", "orientation"]) if (state[k]) q.set(k, state[k]);
     if (h264Ok) q.set("codec", "h264");
-    if (h264Ok && typeof createImageBitmap === "function") q.set("still", "1");
+    if (h264Ok && stillOk) q.set("still", "1");
     this.reset();
     this.gen = gen;
     this.say("Starting…");
@@ -219,8 +222,9 @@ class Side {
     }).catch(() => { if (sock === this.sock) this.send("ack"); });
   }
   // A still frame (flag 2: a settled screen's exact pixels as a PNG, after its last H.264 frame), as the main page
-  // shows it: never given to the decoder, drawn only if no video frame came meanwhile and none is still in the decoder,
-  // otherwise dropped; acknowledged once either way.
+  // shows it: never given to the decoder, drawn only if no video frame came meanwhile (else dropped), once none is left
+  // in the decoder or, past STILL_WAIT_MS, with the older frames held there not drawn when they come out; acknowledged
+  // once either way.
   stillFrame(buf, w, h) {
     this.dropStill();
     const s = this.still = { seq: this.videoSeq, image: null, sock: this.sock, w, h };
@@ -228,13 +232,19 @@ class Side {
       if (this.still !== s) { bmp.close(); return; }
       s.image = bmp;
       this.showStill();
-    }).catch(() => { if (this.still === s) this.dropStill(); });
+    }).catch(e => { log(this.key.toUpperCase() + ": still frame: " + (e && e.message || e)); if (this.still === s) this.dropStill(); });
   }
-  showStill() {
+  showStill(late) {
     const s = this.still;
-    if (!s || !s.image || this.decoding.length) return;
+    if (!s || !s.image) return;
+    if (this.decoding.length && !late) {
+      if (!this.stillTimer) this.stillTimer = setTimeout(() => { this.stillTimer = 0; this.showStill(true); }, STILL_WAIT_MS);
+      return;
+    }
+    clearTimeout(this.stillTimer); this.stillTimer = 0;
     this.still = null;
     if (s.seq !== this.videoSeq || s.sock !== this.sock || ended) { s.image.close(); if (s.sock === this.sock) this.send("ack"); return; }
+    this.stillSeq = s.seq;
     this.show(s.image, s.w, s.h, true);
   }
   dropStill() {
@@ -274,7 +284,7 @@ class Side {
         const d = this.decoder = new VideoDecoder({
           output: frame => {
             const m = this.decoding.shift();
-            if (d !== this.decoder || !m || ended) { frame.close(); if (m) this.send("ack"); this.showStill(); return; }
+            if (d !== this.decoder || !m || ended || m.seq <= this.stillSeq) { frame.close(); if (m) this.send("ack"); this.showStill(); return; }
             this.show(frame, m.w, m.h);
             this.showStill();
           },
@@ -295,7 +305,7 @@ class Side {
       if (!this.keyAsked) { this.send("key"); this.keyAsked = true; }
       return;
     }
-    this.decoding.push({ w, h });
+    this.decoding.push({ w, h, seq: this.videoSeq });
     try { this.decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: this.ts += 1000, data })); }
     catch (e) { this.lost(e.message); }
   }

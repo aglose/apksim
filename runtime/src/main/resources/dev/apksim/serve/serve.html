@@ -1047,29 +1047,50 @@ function socketClosed(sock) { if (decoderSock === sock) { closeDecoder(); decode
 // Still frames (flag 2, asked for with still=1; docs/serve.md "Stream"): once the screen has settled, after its last
 // H.264 frame, the same pixels once more as a lossless PNG (4:4:4, where H.264 here is 4:2:0), drawn over the video
 // frame. Outside the H.264 chain: never given to the decoder, never asked for or waited on as a keyframe. Decoding it
-// takes a moment, so it is drawn only if no video frame came meanwhile and every one before it has come out of the
-// decoder (else that one would draw over it); otherwise dropped. Acknowledged once either way, as every frame is.
+// takes a moment, so it is drawn only if no video frame came meanwhile (else dropped), once every one before it has
+// come out of the decoder (else that one would draw over it). A decoder that holds a frame back past STILL_WAIT_MS
+// would strand it until the next change, so it is then drawn anyway and the frames still in the decoder, all older,
+// are not drawn when they come out (stillSeq). Acknowledged once either way, as every frame is.
 let stillOk = params.get("still") !== "0" && typeof createImageBitmap === "function", videoSeq = 0, pendingStill = null, stills = 0;
+// For apksimStats: still frames that came, those dropped here (a video frame first, another socket), those whose PNG
+// did not decode (logged), and those that found a video frame still in the decoder when decoded.
+const stillCounts = { stillsIn: 0, stillsDropped: 0, stillsFailed: 0, stillsWaited: 0 };
+const STILL_WAIT_MS = 150;
+let stillTimer = 0, stillSeq = 0;  // stillSeq: the last drawn still's videoSeq; decoder frames up to it are older
 function onStill(buf, sock, w, h, presented, encode) {
+  stillCounts.stillsIn++;
   dropStill();
   const s = pendingStill = { seq: videoSeq, image: null, sock, w, h, presented, encode, bytes: buf.byteLength };
   createImageBitmap(new Blob([new Uint8Array(buf, 21)], { type: "image/png" })).then(bmp => {
     if (pendingStill !== s) { bmp.close(); return; }
     s.image = bmp;
+    if (decoding.length) stillCounts.stillsWaited++;
     showStill();
-  }).catch(() => { if (pendingStill === s) dropStill(); });
+  }).catch(e => {
+    stillCounts.stillsFailed++;
+    log("still frame: " + (e && e.message || e));
+    if (pendingStill === s) dropStill();
+  });
 }
-function showStill() {
+function showStill(late) {
   const s = pendingStill;
-  if (!s || !s.image || decoding.length) return;  // not decoded yet, or a video frame still to come out
+  if (!s || !s.image) return;  // not decoded yet
+  if (decoding.length && !late) {  // a video frame still to come out: wait for it, a while
+    if (!stillTimer) stillTimer = setTimeout(() => { stillTimer = 0; showStill(true); }, STILL_WAIT_MS);
+    return;
+  }
+  clearTimeout(stillTimer); stillTimer = 0;
   pendingStill = null;
-  if (s.seq !== videoSeq || s.sock !== ws || ended) { s.image.close(); if (s.sock === ws) send("ack"); return; }
+  if (s.seq !== videoSeq || s.sock !== ws || ended) { s.image.close(); stillCounts.stillsDropped++; if (s.sock === ws) send("ack"); return; }
+  if (decoding.length) log("still frame: drawn with " + decoding.length + " video frame(s) held in the decoder");
+  stillSeq = s.seq;
   present(s.image, s.w, s.h, s.presented, s.encode, s.bytes, s.sock, true);
 }
 function dropStill() {
   const s = pendingStill;
   if (!s) return;
   pendingStill = null;
+  stillCounts.stillsDropped++;
   if (s.image) s.image.close();
   if (s.sock === ws) send("ack");
 }
@@ -1085,7 +1106,8 @@ function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
       const d = decoder = new VideoDecoder({
         output: frame => {
           const m = decoding.shift();
-          if (d !== decoder || !m || m.sock !== ws || ended) { frame.close(); if (m && m.sock === ws) send("ack"); showStill(); return; }
+          // (m.seq <= stillSeq: a still of a later frame was drawn while this one was held in the decoder)
+          if (d !== decoder || !m || m.sock !== ws || ended || m.seq <= stillSeq) { frame.close(); if (m && m.sock === ws) send("ack"); showStill(); return; }
           present(frame, m.w, m.h, m.presented, m.encode, m.bytes, m.sock);
           showStill();  // one that waited for this frame to come out
         },
@@ -1103,7 +1125,7 @@ function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
     if (!keyAsked) { send("key"); keyAsked = true; }
     return;
   }
-  decoding.push({ sock, w: dw, h: dh, presented, encode, bytes: buf.byteLength });
+  decoding.push({ sock, w: dw, h: dh, presented, encode, bytes: buf.byteLength, seq: videoSeq });
   try { decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: Number(dv.getBigInt64(8)), data })); }
   catch (e) { videoLost(e.message); }
 }
@@ -1127,7 +1149,7 @@ window.apksimStats = () => ({ fps: drawnAt.filter(x => x > now() - 1000).length,
   encodeMs: median(encodes), kb: sizes.length ? sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024 : NaN,
   frames: (ws && ws.shownFrames) || 0,
   width: frameW, height: frameH, streamWidth: streamW, streamHeight: streamH, viewport: (ws && ws.viewportSent) || "", codec: mode,
-  stills });  // still frames drawn (onStill)
+  stills, ...stillCounts });  // still frames drawn (onStill), and what came of the others
 // The size the stream is shown at, in device pixels (issue 499): the instance encodes no larger than that when it is
 // clearly smaller than the display (a small window, a split layout, a display that is not HiDPI). Sent once the first
 // frame has set the canvas's size and again whenever the layout settles on another; per socket, so a new session (or a
