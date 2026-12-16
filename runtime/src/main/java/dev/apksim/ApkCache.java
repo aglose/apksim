@@ -141,14 +141,21 @@ public final class ApkCache {
   static synchronized Path take(Path root, Path apk) throws IOException {
     if (BeamSandbox.ON) BeamSandbox.seedApkCache(root);
     Path entry = root.resolve(apk.getFileName() + "-" + key(apk));
-    Files.createDirectories(root);
-    try (FileChannel global = FileChannel.open(root.resolve(LOCK), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
-         FileLock g = global.lock(0, Long.MAX_VALUE, true)) {
-      Files.createDirectories(entry);
-      FileChannel ch = FileChannel.open(entry.resolve(IN_USE), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
-      heldLock = ch.lock(0, Long.MAX_VALUE, true);
-      held = ch;
-      touch(entry.resolve(LAST_USED));
+    try {
+      Files.createDirectories(root);
+      try (FileChannel global = FileChannel.open(root.resolve(LOCK), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+           FileLock g = global.lock(0, Long.MAX_VALUE, true)) {
+        Files.createDirectories(entry);
+        FileChannel ch = FileChannel.open(entry.resolve(IN_USE), StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        heldLock = ch.lock(0, Long.MAX_VALUE, true);
+        held = ch;
+        touch(entry.resolve(LAST_USED));
+      }
+    } catch (java.nio.file.AccessDeniedException | java.nio.file.ReadOnlyFileSystemException e) {
+      throw notWritable(root, e);
+    } catch (java.nio.file.FileSystemException e) {
+      if (e.getReason() == null || !e.getReason().toLowerCase(java.util.Locale.ROOT).contains("read-only")) throw e;
+      throw notWritable(root, e);
     }
     // A beamed instance's entry is in its own scratch, and every other is out of its reach (BeamSandbox).
     if (BeamSandbox.ON) return entry;
@@ -176,6 +183,19 @@ public final class ApkCache {
     t.start();
     sweeper = t;
     return entry;
+  }
+
+  /**
+   * The cache folder cannot be written (a volume mounted read-only, say): one line that says what to mount instead,
+   * where the launch would otherwise stop on a stack trace. It holds the launches' lock, each APK's entry and, beside
+   * them, the apps' data, so only its `classes` folder (the translated classes, ClassCache) may be read-only.
+   */
+  private static AppInfo.LaunchError notWritable(Path root, Exception e) {
+    String why = e instanceof java.nio.file.FileSystemException f && f.getReason() != null ? f.getReason()
+        : e instanceof java.nio.file.AccessDeniedException ? "permission denied" : "read-only file system";
+    return new AppInfo.LaunchError("the cache folder " + root + " is not writable (" + why + "): it holds the launches' lock,"
+        + " each APK's entry and the apps' data. To share translated classes read-only, make only " + root.resolve("classes")
+        + " read-only (in a container: -v CACHE/classes:/opt/apksim/work/cache/classes:ro, not CACHE:/opt/apksim/work/cache:ro)");
   }
 
   /** Lets a sweep not yet run (at most once an hour) finish before the process halts: up to 10 s. */

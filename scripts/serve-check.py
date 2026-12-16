@@ -644,7 +644,13 @@ def signin_check(s):
         s.pump(0.5)
     check(state == "r autofill: done: filled Username, Password; pressed Sign in", f"the form is filled and sent ({state!r})")
     check(not any(v in t for t in s.texts for v in ("apksim-test", "secret", "te st%er")), "no value is in any answer")
-    tapped = answer("tap-text Account", "r tap-text", lambda t: True, 3)
+    # The press shows the signed-in screen at once, but it is laid out (and so found) only at the next frame: a
+    # tap-text sent straight after the answer could get there first (seen 0.2 s early in the arm64 image).
+    for _ in range(15):
+        tapped = answer("tap-text Account", "r tap-text", lambda t: True, 3)
+        if not tapped.startswith("r tap-text: not found"):
+            break
+        s.pump(0.2)
     check(tapped.startswith("r tap-text: tapped"), f"`tap-text` finds the signed-in screen's Account button ({tapped!r})")
     s.after(["back", "back", "back"], 2.0)
 

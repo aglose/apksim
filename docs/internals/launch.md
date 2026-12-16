@@ -96,10 +96,30 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   outside the Java heap (`VM_ALLOCATE` 76 → 82 MB: JIT code and metaspace as the compiler finishes). What it holds
   (`footprint`, `jcmd`): the heap's live old generation ~50 MB (20 MB of `byte[]`), the AOT cache's written pages
   27-31 MB, malloc ~30 MB, metaspace 14 MB, JIT code 12 MB.
-- Linux (issue 561): opt-in, `APKSIM_STANDBY=1` (the client hands a refused launch back as `cold`, which still starts
-  the next one); off by default, as a container running one app or suite has no next launch. The image builds
-  `libstandby.so` and `apksim-client` from the same sources. In the arm64 image (4 CPUs) the test app's first frame is
-  ~0.22 s from a standby against 0.94-1.7 s cold; an idle standby is ~175 MB of anonymous memory (~290 MB resident).
+- Linux (issue 561): opt-in for a plain launch, `APKSIM_STANDBY=1` (the client hands a refused launch back as `cold`,
+  which still starts the next one); off by default there, as a container running one app or suite has no next launch.
+  `apksim serve` keeps one by default on Linux too (`Serve.standbys`; `--warm-standby 0` or `APKSIM_STANDBY=0` off),
+  measured before turning it on (PR 854, `scripts/standby-linux-bench.py`, the test app, its cache warm): first frame
+  516 ms cold against 222 ms from the standby in the arm64 image (7 interleaved pairs), 1689 against 697 ms in the
+  amd64 one under Rosetta (5 pairs); an idle standby adds ~56 MB to the container's cgroup memory on arm64 (~47 MB
+  anonymous, ~138 MB resident) and ~105 MB on amd64, and takes 0.2-0.4% of a core; four sessions and one standby fit
+  in 1.5 GiB on arm64 (1 GiB does not fit four sessions with or without it). The image builds `libstandby.so` and
+  `apksim-client` from the same sources. The plain launcher's Linux default was left off: nothing measured it outside
+  serve, and a one-app container pays for a standby it never uses.
+- **Who refills** (`-Dapksim.standbyRefill`, always passed, from `APKSIM_STANDBY_REFILL`): an instance starts the
+  next standby itself unless it is `false`. serve sets `APKSIM_STANDBY_REFILL=0` for its instances and refills itself
+  (`Serve.warmStandby`: at its start, a second after each session's first frame, and as a session ends), and starts
+  none while its sessions are at `--max`, where no start could take it (the PR 854 measurement found a fifth JVM
+  left idle in a full container). A waiting standby filling a pool (`Standby.await`) is not affected. A booting
+  standby a session launched cold beside is not stopped when the sessions reach `--max`: it quits by the usual rules.
+- **A launch that throws** (`Main.main`): any exception out of the launch is printed as the JVM prints it and ends
+  the process with status 1 through `Standby.haltNow`, so the client gets its exit code. Before, `main` simply threw:
+  a cold JVM then exited 1, but a standby's warm-up leaves Robolectric's non-daemon `SDK 36 Main Thread`, so a warm
+  launch that threw stayed up with its client waiting (traced with `jstack` on a launch with a read-only
+  `cache/apk-cache.lock`; in the Linux image with `work/cache:ro` the measurement's warm launch ran into its 120 s timeout).
+  `ApkCache.take` now turns a cache folder it cannot write (permission denied, read-only file system) into one line
+  saying to mount only `cache/classes` read-only, and exit 2: the folder also holds the launches' lock, each APK's
+  entry and `cache/data` (Storage). Making a read-only cache root work (lock and data elsewhere) was not done.
   A JVM a standby became is not the launching process's child: the container's PID 1 must reap it, or it stays a
   zombie (`docker run --init`; `apksim serve` re-runs itself under the image's tini when it is PID 1).
 - The client's answer from the instance is `X` + the exit code, or `R` + a length + state when the app restarted its

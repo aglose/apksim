@@ -100,8 +100,13 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
     ```bash
     docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/builds:/apps:ro" \
       --entrypoint apksim ghcr.io/aglose/apksim:latest \
-      serve --bind 0.0.0.0 --token /apps/token --apps /apps --warm-standby 1
+      serve --bind 0.0.0.0 --token /apps/token --apps /apps
     ```
+
+    serve keeps one standby JVM pre-booted for the next session here too, so a session's first frame takes ~0.22 s
+    instead of ~0.52 s (arm64 image, test app), for ~56 MB more of the container's memory (~105 MB on amd64). To keep
+    translated classes across containers, mount a volume at `/opt/apksim/work/cache`; to share a pre-warmed one
+    read-only, mount only `/opt/apksim/work/cache/classes:ro` (the rest of the cache must stay writable).
 
 ## Common options
 
@@ -116,7 +121,7 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 | `--codec auto\|jpeg` | `auto` | `auto` uses H.264 when supported; tune with `--bitrate` / `--quality` |
 | `--in-flight N` | `24` | Most frames in flight to a tab; enough for 120 fps on a 150 ms link |
 | `--warm auto\|on\|off` | `auto` | Pre-warm APK class caches in the background (on by default on Linux) |
-| `--warm-standby 0\|1` | `1` Mac, `0` Linux | Keep one standby JVM pre-booted for ~0.3 s session starts |
+| `--warm-standby 0\|1` | `1` | Keep one standby JVM pre-booted for ~0.2-0.3 s session starts (none while `--max` sessions run) |
 | `--allow-beam` | off | Allow visitors with local apksim to run sessions via [Beam](beam.md) |
 | `--offer-install` | off | With `--allow-beam`: show Mac visitors without apksim how to install it, then move their session to their Mac |
 | `--allow-share`, `--max-viewers N` | off, `100` | Enable view-only share links for running sessions |

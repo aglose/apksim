@@ -830,6 +830,9 @@ fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-front}}")
 [[ "${FLOAT_ON_TOP:-${APKSIM_FLOAT_ON_TOP:-0}}" == 1 ]] && EXTRA+=("-Dapksim.floatOnTop=true") || EXTRA+=("-Dapksim.floatOnTop=false")
+# Whether an instance starts the next standby itself (Standby.spawnNext): not when APKSIM_STANDBY_REFILL=0, which
+# apksim serve sets for its sessions, as it refills the standby itself while a session could still take one.
+[[ "${APKSIM_STANDBY_REFILL:-1}" == 0 ]] && EXTRA+=("-Dapksim.standbyRefill=false") || EXTRA+=("-Dapksim.standbyRefill=true")
 FLAGS="${NO_NET:+n}${NO_SANDBOX:+s}${APKSIM_NO_CORE:+k}${APKSIM_CRAWL_MEM:+m}"
 if [[ "${APKSIM_STANDBY_SLOT:-}" =~ ^[0-9]+$ && -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
   FLAGS="${FLAGS}w${APKSIM_STANDBY_SLOT}"
@@ -910,7 +913,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.networkUnmatched=fetch:*) [[ "${e#*=fetch:}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="--network-unmatched fetch: (its file is outside the state folder)"; } ;;
       -Dapksim.networkIgnoreQuery=*|-Dapksim.networkIgnoreHeader=*|-Dapksim.networkUnmatched=*|-Dapksim.networkLoose=*) ;;
       # Class probes and resource hits (crawl.py --record-deps): Probes.reload reads them as the standby takes the launch.
-      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
+      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbyRefill=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
       -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*|-Dapksim.uiInspect=*) ;;
       *) WARM_OK=""; COLD_OPT="the option ${e%%=*}" ;;
     esac

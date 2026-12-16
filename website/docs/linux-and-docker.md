@@ -13,5 +13,8 @@ has no HEVC or VP9 decoder; an image you build can add them). Nothing is played 
 `apksim serve` tab (as Opus, encoded with libopus, where the browser decodes it). APKs need native libraries for the host's CPU there: x86_64, or
 arm64-v8a on arm64 (4 KB-aligned ones load). On an Apple Silicon Mac or an arm64 runner the arm64 image runs without
 emulation, so it is the faster choice there. There is no sandbox inside the container,
-so use `docker run --network none` to keep an app off the network. Building the image and
+so use `docker run --network none` to keep an app off the network. `apksim serve` in the image keeps a warm-launch
+standby for its next session (`--warm-standby 0` turns it off); other launches there are cold unless `APKSIM_STANDBY=1`.
+A cache volume at `/opt/apksim/work/cache` must be writable: share a pre-warmed one read-only by mounting only
+`/opt/apksim/work/cache/classes:ro`. Building the image and
 running it on a Mac are covered in [docs/linux-docker.md](linux-docker.md).

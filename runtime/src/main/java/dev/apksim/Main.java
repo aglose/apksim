@@ -26,6 +26,26 @@ public final class Main {
       MappedClassPath.install(true);
       initTestEnvironmentAhead();
     }
+    try {
+      launch(args);
+    } catch (Throwable t) {
+      // A launch that fails with an exception ends here, at once, with the JVM's own report and status. Leaving main
+      // would not end it from a standby: its warm-up left Robolectric's non-daemon sandbox thread ("SDK 36 Main
+      // Thread"), so the JVM, and the launcher's client waiting for its exit code, stayed up for good (a read-only
+      // cache folder, traced 2026-12-16).
+      try {
+        System.err.print("Exception in thread \"main\" ");
+        t.printStackTrace();
+        Exits.log(1, "the launch failed: " + t);
+      } catch (Throwable ignored) {
+        // Ending anyway.
+      }
+      Standby.haltNow(1);
+    }
+  }
+
+  /** The launch itself, from a standby's hand-off or a cold JVM's start: it always ends in {@link Standby#halt}. */
+  private static void launch(String[] args) throws Exception {
     if (System.getProperty("apksim.replay.secrets") != null) Secrets.readLauncher();
     Watchdog.startTimeout();  // --timeout
     if (Boolean.getBoolean("apksim.profile")) Sampler.start();

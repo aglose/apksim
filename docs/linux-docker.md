@@ -96,7 +96,10 @@ Keep the cache between runs with a volume at `/opt/apksim/work/cache` (translate
 native libraries, app data). Per-APK entries are keyed by the APK's contents and evicted past 2 GB or 14 days unused
 (`-Dapksim.apkCacheMB`), never while a container on the volume uses one. The image's own cache holds one file, the
 framework's inflated resource table (`cache/framework`, 17 MB, mapped by every launch); a volume mounted there hides
-it, and the first run inflates it into the volume once. Without one every `docker run` translates the app's classes again: for a large app's
+it, and the first run inflates it into the volume once. The volume must be writable (the launches' lock, the per-APK
+entries and app data live in it; a launch on a read-only one stops with a line saying so). To share a pre-warmed cache
+read-only, mount only its translated classes: `-v CACHE/classes:/opt/apksim/work/cache/classes:ro`, not
+`CACHE:/opt/apksim/work/cache:ro`. Without one every `docker run` translates the app's classes again: for a large app's
 journey run alone (one container per test, `instrument.py --isolate`) that was 15.6 s a test against 10.4-10.6 s with
 the cache warm, under Rosetta.
 
@@ -128,7 +131,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 | GLES (test runs, offscreen) | ANGLE on Metal | Mesa llvmpipe (software), EGL's surfaceless platform (`EGL_PLATFORM=surfaceless`): pbuffers; a window surface is a pbuffer of its size, as on the Mac |
 | App native code | `lib/arm64-v8a` | `lib/x86_64` on amd64, `lib/arm64-v8a` on arm64 (most APKs ship both); 4 KB-aligned libraries load too |
 | Sandbox | `sandbox-exec` | The container |
-| Warm launches (standby) | On by default | Opt-in: `APKSIM_STANDBY=1` (see "Warm launches" below) |
+| Warm launches (standby) | On by default | `apksim serve`: on by default (`--warm-standby 0` off). Other launches: opt-in, `APKSIM_STANDBY=1` (see "Warm launches" below) |
 | JDK | 24 (`scripts/jdk.sh`: a JDK 24 found on the Mac, else Temurin 24 in `work/jdk-24`) | Temurin 24. JDK 25's AOT record mode verifies translated app classes and rejects them (missing stack maps), so training fails there |
 
 Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s for x86_64 relocations and
@@ -144,10 +147,12 @@ object beside each, as the Mac shim does. Both Linux shims map `setjmp`/`sigsetj
 ## Warm launches
 
 A standby (AGENTS.md "Warm launches") is a JVM that has booted the framework and waits for the next launch, which
-then skips the JVM's and the framework's start. On the Mac every launch uses one; in the image only when
-`APKSIM_STANDBY=1` is set (`apksim serve --warm-standby 1` sets it for its sessions, docs/serve.md), since a container
-that runs one app or one suite has no next launch to keep it for. With it, a launch's instance starts the next standby
-a second after its first frame (or on exit), and the next launch hands over to it.
+then skips the JVM's and the framework's start. On the Mac every launch uses one. In the image `apksim serve` keeps
+one by default for its next session (`--warm-standby 0` or `APKSIM_STANDBY=0` turns it off; docs/serve.md), as a server
+has a next launch; it starts none while its sessions are at `--max`. Any other launch uses one only when
+`APKSIM_STANDBY=1` is set, since a container that runs one app or one suite has no next launch to keep it for. With
+it, a launch's instance starts the next standby a second after its first frame (or on exit), and the next launch
+hands over to it.
 
 It pays off only in a container that outlives one launch, e.g. one kept running and launched into:
 
@@ -157,8 +162,10 @@ docker exec sim apksim --headless --exit-after-first-frame app.apk   # cold; sta
 docker exec sim apksim --headless app.apk                            # from the standby
 ```
 
-Measured (arm64 image, 4 CPUs, the test app, its class cache warm): first frame 0.94-1.7 s cold, 0.22-0.23 s from a
-standby. An idle standby holds ~175 MB of anonymous memory (~290 MB resident with the shared AOT cache and libraries);
+Measured (arm64 image, 4 CPUs, the test app, its class cache warm; 7 interleaved pairs, 2026-12): first frame 516 ms
+cold, 222 ms from a standby (amd64 image under Rosetta, 5 pairs: 1689 against 697 ms). An idle standby adds ~56 MB to
+the container's (cgroup) memory on arm64 (~47 MB anonymous, ~138 MB resident with the shared AOT cache and libraries;
+~105 MB on amd64) and uses 0.2-0.4% of a core;
 it quits when the container's memory runs short (under a tenth of its cgroup limit and under 256 MB left, the
 inactive file cache counted free; a heuristic, which may count a large active file cache as used), and the next launch is cold. The instance a standby becomes is not the launching
 process's child, so the container's PID 1 must reap it when it exits: run long-lived containers with an init

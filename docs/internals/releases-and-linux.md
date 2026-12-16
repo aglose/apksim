@@ -139,7 +139,9 @@ the test app is ~330 MB resident on arm64, ~200 of it private (413 and 324 befor
 the launcher's `-XX:TrimNativeHeapInterval=5000`). `stats` footprintMb is VmRSS there, which counts shared file pages:
 compare the anonymous part (`/proc/PID/smaps_rollup`) or PSS when the question is what one more instance costs, and
 read it 40 s after the first frame (settling work refills eden once after the first trim). Under Rosetta the amd64
-image holds 160-180 MB more, the translator's.
+image holds 160-180 MB more, the translator's. `apksim serve` keeps one warm-launch standby by default in the image
+(~56 MB of cgroup memory on arm64, ~105 MB on amd64; launch.md "Warm launches"). A cache volume must be writable
+(`cache/apk-cache.lock`, the per-APK entries, `cache/data`); only `cache/classes` may be mounted read-only.
 zlib imports (`libz.so` is a system library to the loader) resolve in the host's `libz.so.1` (`bionic_lookup`'s last step): a Temurin JVM keeps
 its zlib private, so `dlsym(RTLD_DEFAULT)` found none and inflate/deflate were stubs (issue 148). Not built or run on a Linux host yet.
 Colima shares only the home folder with its VM, so mount folders under it (`work/...`), not the scratchpad in

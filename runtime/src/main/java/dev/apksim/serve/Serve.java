@@ -156,8 +156,11 @@ public final class Serve {
   String warm = "auto";
   /**
    * `--warm-standby 0|1` (issue 561): keep a warm-launch standby booted for the next session start. -1 (not given):
-   * on on the Mac, off on Linux, where it is a JVM of ~200-300 MB that the pod's memory has to hold beside its
-   * sessions. A standby quits when the machine or its container runs short of memory (Footprint.memoryShort).
+   * on, on the Mac and on Linux (`APKSIM_STANDBY=0` in serve's environment turns it off there too): a session's first
+   * frame in half the time or less (516 to 222 ms in the arm64 image, 1689 to 697 ms on amd64), for ~56 MB of the
+   * container's memory on arm64 (~105 MB on amd64) and 0.2-0.4% of a core while it waits. A standby quits when the
+   * machine or its container runs short of memory (Footprint.memoryShort), and none is started or refilled while the
+   * sessions are at `--max` (warmStandby).
    */
   int warmStandby = -1;
   Warmer warmer;
@@ -750,6 +753,7 @@ public final class Serve {
       }, 5, 5, TimeUnit.SECONDS);
     }
     Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+      shuttingDown = true;  // the sessions ending below boot no standby
       List<Thread> stopping = new ArrayList<>();
       stopping.add(Thread.ofVirtual().start(warmer::shutdown));  // ends a running warm-up and erases its data slot
       for (Session x : new ArrayList<>(sessions.values())) stopping.add(Thread.ofVirtual().start(() -> x.stop("server stopping")));
@@ -801,27 +805,35 @@ public final class Serve {
     return started != null && (!Files.exists(launcher) || !Beam.version(root).equals(started));
   }
 
-  /** Whether sessions' instances use warm-launch standbys: `--warm-standby`, by default on the Mac only. */
+  /**
+   * Whether sessions' instances use warm-launch standbys: `--warm-standby`, else on unless serve's environment has
+   * `APKSIM_STANDBY=0`, on Linux too (the launcher's own default there stays off: serve tells its instances, below).
+   */
   boolean standbys() {
     if (warmStandby >= 0) return warmStandby == 1;
-    // Not given: the environment as the launcher reads it (on the Mac unless 0, on Linux only when 1).
-    String env = System.getenv("APKSIM_STANDBY");
-    return isMac() ? !"0".equals(env) : "1".equals(env);
+    return !"0".equals(System.getenv("APKSIM_STANDBY"));
   }
+
+  /** Set as serve stops (its shutdown hook): a session ending then boots no standby. */
+  private volatile boolean shuttingDown;
 
   static boolean isMac() {
     return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
   }
 
   /**
-   * A warm-launch standby for the first session (each instance starts the next a second after its first frame, so a
-   * session start refills it), where {@link #standbys} are on.
+   * A warm-launch standby for the next session, where {@link #standbys} are on: at the start, a second after each
+   * session's first frame (Session; serve's instances start none themselves, APKSIM_STANDBY_REFILL=0), and as a
+   * session ends. None while the sessions are at `--max` (the launcher starts none if one is there).
    */
   void warmStandby() {
-    if (!standbys()) return;
+    if (!standbys() || shuttingDown) return;
     if (releaseReplaced()) return;  // no launcher to start it from; the agent exits once idle
     synchronized (sessions) {
       if (switching) return;  // it would be one of the release being left
+      // With every session in use no start could take it: an extra JVM for nothing, in a container's memory most of
+      // all. A session's end refills it (ended).
+      if (sessions.size() >= max) return;
     }
     try {
       // The standby is the JVM sessions' instances become: it gets the no-core policy too (APKSIM_NO_CORE reaches its flags).
@@ -894,6 +906,10 @@ public final class Serve {
     if (!standbys()) pb.environment().put("APKSIM_STANDBY", "0");
     else if (isMac()) pb.environment().remove("APKSIM_STANDBY");
     else pb.environment().put("APKSIM_STANDBY", "1");
+    // The instance that takes a standby does not start the next one itself: serve does, knowing whether a session
+    // could still take it (warmStandby). A standby booted from here carries it too, and the launch passes it again.
+    if (standbys()) pb.environment().put("APKSIM_STANDBY_REFILL", "0");
+    else pb.environment().remove("APKSIM_STANDBY_REFILL");
     // The agent's: an APK a web site sent, in a sandbox of its own (docs/beam.md "The beam sandbox").
     if (beam) {
       pb.environment().put("APKSIM_BEAM_SANDBOX", "1");
@@ -1019,6 +1035,8 @@ public final class Serve {
 
   void ended(Session s) {
     sessions.remove(s.id);
+    // Room again for a session: the standby the sessions at --max went without (warmStandby; none if one is there).
+    if (standbys() && !shuttingDown) Thread.ofVirtual().name("serve-standby-refill").start(this::warmStandby);
     Session.Kept k = s.kept();
     if (k != null) {
       long now = System.currentTimeMillis();

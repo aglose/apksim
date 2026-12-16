@@ -107,13 +107,18 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
 - `--warm auto|on|off` (default `auto`): warm each APK's cache in the background (below). `auto` is on for Linux,
   where a first launch translates the app's classes, and off on the Mac, where a launch is already fast and a warm-up
   would take the standby a session wants. On Linux a warm-up never takes the standby: it launches cold.
-- `--warm-standby 0|1` (default 1 on the Mac, 0 on Linux; issue 561): keep one warm-launch standby, a JVM with the
-  framework booted and no APK, for the next session start (see "Sessions"). serve starts it at its own start, and
-  each session's instance starts the next a second after its first frame, so it is refilled after every session
-  start. Count it in the pod's memory: idle, ~175 MB of anonymous memory in the arm64 image (~190 MB of the
-  container's), beside each session's. It quits when the container's memory runs short (under a tenth of its cgroup
-  limit and under 256 MB left), and the next session start is cold. In the image serve then runs under tini when it
-  is PID 1 (the entrypoint), which reaps the instances standbys become: they are not serve's children.
+- `--warm-standby 0|1` (default 1, on the Mac and on Linux; issue 561): keep one warm-launch standby, a JVM with the
+  framework booted and no APK, for the next session start (see "Sessions"). `--warm-standby 0`, or `APKSIM_STANDBY=0`
+  in serve's environment, turns it off. serve starts it at its own start, again a second after each session's first
+  frame, and as a session ends, so it is refilled after every session start; while the sessions are at `--max` it
+  starts none (no session could take it), and the first session to end makes room for one again. On Linux it halves
+  a session's first frame or better: the test app, cache warm, 516 ms cold against 222 ms from the standby in the
+  arm64 image, 1689 against 697 ms in the amd64 image under Rosetta (7 and 5 interleaved pairs). Count it in the
+  pod's memory: idle, ~56 MB more of the container's (cgroup) memory in the arm64 image (~47 MB anonymous), ~105 MB
+  in the amd64 one, and 0.2-0.4% of a core while it waits; four sessions and the standby fit in 1.5 GiB on arm64. It
+  quits when the container's memory runs short (under a tenth of its cgroup limit and under 256 MB left), and the next
+  session start is cold. In the image serve then runs under tini when it is PID 1 (the entrypoint), which reaps the
+  instances standbys become: they are not serve's children.
 - `--core-dumps`: let a crashed instance write a core file. Off by default (instances run with
   `-XX:-CreateCoredumpOnCrash`, set through `APKSIM_NO_CORE=1`, which the launcher reads): a large app's core is
   gigabytes and a few crashes fill a volume. The JVM's crash report is kept in any case, as below.
@@ -130,11 +135,11 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
 - The instance is a normal launch: `apksim --headless --fresh --no-autofill --data-slots serve --control auto
   [options] APK` (`--no-autofill`: never the owner's saved sign-ins from `work/autofill`, which would sign a visitor
   in as them; `--data-slots serve`: app data in `serve-0`, `serve-1`..., never the `default`/`instance-N` slots an
-  ordinary launch keeps, which `--fresh` would otherwise empty). On the Mac it is taken
-  by the warm-launch standby when one is ready (serve starts one at its own start, and each instance starts the next
-  after its first frame); on Linux the same with `--warm-standby 1`, else each session is a cold launch. Measured in
-  the arm64 image (4 CPUs, the test app, its cache warm), session start to the tab's first frame: 0.32-0.35 s from the
-  standby, 1.10-1.13 s cold.
+  ordinary launch keeps, which `--fresh` would otherwise empty). It is taken
+  by the warm-launch standby when one is ready (serve starts one at its own start, and the next a second after each
+  session's first frame and as a session ends, none while the sessions are at `--max`); with `--warm-standby 0` each
+  session is a cold launch. Measured in the arm64 image (4 CPUs, the test app, its cache warm), session start to the
+  tab's first frame: ~0.22 s from the standby, ~0.52 s cold (2026-12, `scripts/standby-linux-bench.py`).
 - Each instance takes its own app data slot (`serve-N`), emptied first (`--fresh`), and serve deletes the slot's
   contents, with its `serve-N.device` (the slot's /sdcard and Settings values), when the session ends (the instance prints the slot as soon as it takes it, so this holds even for an app
   that never finishes starting), so one session never sees another's data through the app.
@@ -389,13 +394,18 @@ the cache itself:
   or the reason), and `GET /api/status` lists `"apps"` with the same for the catalog's apps only (`--apps`; an upload's or URL add's id is an unlisted capability and never shown there). A failed warm-up
   only means no head start (an uploaded file that is not a real APK fails it).
 - Keep the cache across container restarts with a volume at `/opt/apksim/work/cache` (translated classes and extracted
-  libraries, keyed by the APK's content). Uploads under `STATE/serve/uploads` are lost on a restart without a volume
+  libraries, keyed by the APK's content). That folder must be writable: it also holds the launches' lock, each APK's
+  entry and the apps' data, and a launch on a read-only one stops with a line saying so. To share a pre-warmed cache
+  read-only between pods, mount only its translated classes, `-v CACHE/classes:/opt/apksim/work/cache/classes:ro`,
+  not `CACHE:/opt/apksim/work/cache:ro` (in the arm64 image a fresh container's first session took 301 ms from the
+  standby with `classes:ro`, against 288 ms with the whole cache writable). Uploads under `STATE/serve/uploads` are lost on a restart without a volume
   there too, and their ids stop working; mount `/opt/apksim/work/serve` as well if uploaded builds must outlive the
   container.
-- The standby serve starts, and the ones its instances start, carry the no-core setting in their name (`k`:
-  a standby's JVM fixes its flags at its start), so a session is only handed to a standby started with it, never to an
-  ordinary launch's (which may allow cores); with none ready it launches cold and starts one. macOS writes no core by
-  default anyway.
+- The standbys serve starts carry the no-core setting in their name (`k`: a standby's JVM fixes its flags at its
+  start), so a session is only handed to a standby started with it, never to an ordinary launch's (which may allow
+  cores); with none ready it launches cold, and serve starts one after its first frame. macOS writes no core by
+  default anyway. A session's instance starts no standby itself (serve sets `APKSIM_STANDBY_REFILL=0` for it): serve
+  does, as it knows whether a session could still take one.
 - Not done: a standby with the most recently used APK already indexed (`--warm-standby` boots a generic one).
 
 ### Behind a reverse proxy

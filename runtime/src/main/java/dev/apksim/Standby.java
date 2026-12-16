@@ -337,6 +337,9 @@ final class Standby {
   static synchronized void spawnNext() {
     String flags = System.getProperty("apksim.spawnStandby");
     if (spawned || flags == null) return;
+    // An instance whose launcher refills the standby itself (apksim serve, which knows whether a session could still
+    // take one: -Dapksim.standbyRefill=false). Not a waiting standby filling a pool (Standby.await).
+    if (!requested() && "false".equals(System.getProperty("apksim.standbyRefill"))) return;
     spawned = true;
     // Not into memory already short: it would quit once booted, and its boot (-Xms512m) could push a container over its
     // limit and get the running instance killed.

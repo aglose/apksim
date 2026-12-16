@@ -170,6 +170,8 @@ final class Warmer {
     // On Linux a warm-up launches cold (issue 561): it exits at its first frame, and taking the standby would leave the
     // session it warms for a cold start while the next one boots, for ~2 s saved on a warm-up of minutes.
     if (!Serve.isMac()) pb.environment().put("APKSIM_STANDBY", "0");
+    // A warm-up that took the standby on the Mac starts the next one itself, as before (serve refills for sessions only).
+    pb.environment().remove("APKSIM_STANDBY_REFILL");
     Process p;
     synchronized (this) {
       if (closed) throw new IOException("the server is stopping");
