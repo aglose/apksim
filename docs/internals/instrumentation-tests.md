@@ -141,7 +141,7 @@ drawn, unlike a bundle's screen.png), and a frame slower than 2 s ends that test
 `--record-format mp4` (issue 454, `Mp4Recorder`) writes `<method>-<hash>.mp4` instead: the frames and real-time pacing of the
 AVI, encoded by `H264Encoder` (VideoToolbox, OpenH264 in the image), as avc1 with `moov` before `mdat`, in `.part` while it
 runs and put together at the end, so a dead process leaves no .mp4. A frame the encoder drops extends the previous one's
-duration (stts has runs). With no encoder (Linux without libopenh264) apksim says so once on stderr and writes the AVI;
+duration (stts has runs). In the image the encoder budgets by the time between frames (serve-and-beam.md "Linux encoder"): since 2026-12-15 a movie uses about 0.75x its `kbps` rather than 0.25x, 2.3x the bytes, sharper. With no encoder (Linux without libopenh264) apksim says so once on stderr and writes the AVI;
 `instrument.py` links whichever exists. Each kept movie has a sidecar `<method>-<hash>.json` (`start_epoch_ms` of its first
 frame, `duration_ms`, `fps`, `width`, `height`, `format`), and the JUnit XML a property `apksim.recording.startEpochMs`
 (`scripts/record-check.py` checks both formats). Not done: `adb shell screenrecord` in test runs; a process that dies mid-test leaves an

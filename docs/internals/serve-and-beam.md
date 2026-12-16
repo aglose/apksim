@@ -133,6 +133,22 @@ RGB PSNR is capped near 44 dB on a phone screen by 4:2:0 itself):
   output (the build checks it against the reference). It runs inside `GetPrimitiveArrayCritical`; the instance's GC is
   SerialGC, where a collection waits for a critical section to end, now 0.24 ms.
 
+The peak rate (`iMaxBitrate` and the layer's) is set at 6x `--bitrate` so that `SetOption(BITRATE)` takes setRate's
+targets (3x at most). OpenH264 clamps it to the level's (level 5.1's 288 Mbps, which is also what an unset peak
+becomes), so at beam's default 20000 and `--bitrate`'s 100000 it opens with the same SPS level and keyframe as with
+no peak set (368x640, 822x1782 and 1644x3564 at 500-100000 kbps; the level follows the rate as before, e.g. 4.2 at
+822x1782 up to 50000 and 5.0 at 100000, within the 5.1 the page checks for). Should a version refuse the peak,
+`nativeOpen` opens again without it; `--selftest` opens a phone-size encoder at 20000 and 100000 and decodes its
+keyframe.
+
+Test movies (`--record-format mp4`, `Mp4Recorder`) use the same encoder at a fixed 15 fps (`kbps` = w*h*fps/8000,
+2746 at 822x1782), so setRate gives them 3x the 60 fps share, which is their own rate's 0.75x where they had 0.25x:
+on a 15 s recorder-like sequence (the Home and Settings scrolls and the dense feed, each 2 s still, 2 s moving, 2 s
+still, a keyframe every 2 s) the movie grew 2.3x (1.05 → 2.42 MB, 0.56 → 1.29 Mbps, still under its 2.7 Mbps), luma
+PSNR moving 36.4 → 39.5 dB, a new screen settling 37.2 → 44.8, still frames 36.3 → 35.8 (on the dense feed one
+second sat 3 dB lower after a 146 KB frame drained the budget), encode p50 2.5-8.7 → 1.6-2.0 ms. Kept: the movies
+are sharper and stay under the rate the recorder asks for, as VideoToolbox's do on the Mac.
+
 Measured (arm64 image's build stage on Colima, 6 CPUs; phone 822x1782; `--bitrate 4000`; encode p50/p95; "settled":
 luma PSNR of the second refinement; frames: the test app's Home list and Settings scrolled by a held touch, `shot`
 after each step; six screens switched once a second; a synthetic feed of 1/f-noise pictures and Roboto text slid at
@@ -176,9 +192,13 @@ Tried and not kept (same frames, 4000 kbps unless said):
 - libyuv or swscale for the conversion: not needed once the C loops vectorize.
 
 Run it on frames of your own: `h264enc_bench SEQ WIDTH HEIGHT KBPS [--csv]` (a line per frame: raw BGRA file, present
-time in ms, 1 for a keyframe, a tag), built against libopenh264-dev and libavcodec (any FFmpeg); settings to compare
-come from the environment (`USAGE`, `RC`, `CPLX`, `MINQP`, `THREADS`/`SLICES`... in `benchTune`). The image's build
-runs `h264enc_bench --selftest` (synthetic frames).
+time in ms, 1 for a keyframe, a tag), built against libopenh264-dev and libavcodec (any FFmpeg), for example in a
+container with those packages: `gcc -O3 -I$JAVA_HOME/include -I$JAVA_HOME/include/linux -o h264enc_bench
+native/linux/h264enc_bench.c -lavcodec -lavutil -ldl -lm -lpthread` (the Dockerfile links the build stage's static
+FFmpeg instead). It exits 1 on a stream `FrameStream` cannot use (a keyframe asked for and not given, one not asked
+for, a frame that does not decode at once), after printing its table. Settings to compare come from the environment
+(`USAGE`, `RC`, `CPLX`, `MINQP`, `THREADS`/`SLICES`, `MAXBR`... in `benchTune`). The image's build runs
+`h264enc_bench --selftest` (synthetic frames; scripts-docs-ci.md lists the build-stage checks).
 
 ## MCP server
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
