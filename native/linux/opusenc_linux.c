@@ -115,7 +115,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_video_OpusEncoder_nativeLookahead(JNIEnv 
 JNIEXPORT jint JNICALL Java_dev_apksim_video_OpusEncoder_nativeEncode(JNIEnv *env, jclass c, jlong h, jshortArray pcm,
                                                                      jint offset, jbyteArray out) {
   OpusStream *s = (OpusStream *)(intptr_t)h;
-  if (!s) return -1;
+  if (!s || !pcm || !out) return -1;
   jsize n = (*env)->GetArrayLength(env, pcm);
   jsize cap = (*env)->GetArrayLength(env, out);
   if (offset < 0 || offset > n - s->frame * s->channels || cap < 1) return -1;

@@ -25,6 +25,8 @@ static OSStatus feedInput(AudioConverterRef c, UInt32 *frames, AudioBufferList *
   OpusStream *s = user;
   if (s->feedFrames == 0) {
     *frames = 0;
+    buffers->mBuffers[0].mData = NULL;
+    buffers->mBuffers[0].mDataByteSize = 0;
     return kNoMoreInput;  // this call's frame is all taken: the converter keeps what it has for the next call
   }
   UInt32 n = *frames < s->feedFrames ? *frames : s->feedFrames;
@@ -84,7 +86,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_video_OpusEncoder_nativeLookahead(JNIEnv 
 JNIEXPORT jint JNICALL Java_dev_apksim_video_OpusEncoder_nativeEncode(JNIEnv *env, jclass c, jlong h, jshortArray pcm,
                                                                      jint offset, jbyteArray outArray) {
   OpusStream *s = (OpusStream *)(intptr_t)h;
-  if (!s) return -1;
+  if (!s || !pcm || !outArray) return -1;
   jsize n = (*env)->GetArrayLength(env, pcm);
   jsize cap = (*env)->GetArrayLength(env, outArray);
   if (offset < 0 || offset > n - s->frame * s->channels || cap < 1) return -1;

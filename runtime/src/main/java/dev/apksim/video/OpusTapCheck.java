@@ -5,7 +5,9 @@ import java.util.List;
 
 /**
  * scripts/check-opus-tap.sh: how {@link OpusTap} cuts a track's sound into packets and times them, with a stand-in
- * encoder that keeps each frame (no Opus library needed), and {@link Resampler} on tones. Exits 1 on any failure.
+ * encoder that keeps each frame (no Opus library needed), and {@link Resampler} on tones; its thread with stand-ins
+ * (an encoder that fails, a release behind a full queue, a write after a release); and {@link OpusEncoder} itself
+ * where it loads (closed twice, used after closing, mono and stereo). Exits 1 on any failure.
  */
 public final class OpusTapCheck {
   private static int failed;
@@ -16,8 +18,9 @@ public final class OpusTapCheck {
   }
 
   /** Keeps every frame it is given; a 1-byte packet; the libopus AUDIO application's lookahead. */
-  private static final class Keeper implements OpusTap.Encoder {
+  private static class Keeper implements OpusTap.Encoder {
     final List<short[]> frames = new ArrayList<>();
+    volatile boolean closed;
 
     @Override
     public int lookahead() {
@@ -32,7 +35,36 @@ public final class OpusTapCheck {
     }
 
     @Override
-    public void close() {}
+    public void close() {
+      closed = true;
+    }
+  }
+
+  /** An encoder whose every call fails, as a native error does. */
+  private static final class Failing extends Keeper {
+    @Override
+    public int encode(short[] pcm, int offset, byte[] out) {
+      return -2;
+    }
+  }
+
+  private static boolean waitFor(java.util.function.BooleanSupplier ok, long ms) {
+    long end = System.currentTimeMillis() + ms;
+    while (System.currentTimeMillis() < end) {
+      if (ok.getAsBoolean()) return true;
+      try {
+        Thread.sleep(5);
+      } catch (InterruptedException e) {
+        return false;
+      }
+    }
+    return ok.getAsBoolean();
+  }
+
+  private static long count(List<String> lines, int track) {
+    synchronized (lines) {
+      return lines.stream().filter(l -> l.split(" ")[2].equals(String.valueOf(track))).count();
+    }
   }
 
   private static short[] tone(int rate, int channels, int frames, double hz, int from) {
@@ -147,11 +179,17 @@ public final class OpusTapCheck {
     for (int f = 2; f < k.frames.size(); f++) for (int i = 0; i < 960; i++) y[(f - 2) * 960 + i] = k.frames.get(f)[i * 2];
     check(sinad(y, 1000) > 80, "and the samples go on without silence");
 
-    // The end of a sound: not sent while the track writes, nor before the frame is 80 ms past its time; then padded.
-    long partialStart = time(lines.get(lines.size() - 1)) + 20_000 + 6500;
-    check(!s.partialDue(partialStart + 200_000, ns + 10_000_000), "a track that wrote 10 ms ago keeps its partial frame");
-    check(!s.partialDue(partialStart + 50_000, ns + 100_000_000), "a partial frame 50 ms past its time waits");
-    check(s.partialDue(partialStart + 80_000, ns + 100_000_000), "one 80 ms past its time, the track quiet, is due");
+    // The end of a sound: not sent while the track writes, nor before what it wrote has played and END_US more (a Mac's
+    // next burst comes up to 29 ms after that); then padded, and at most 20 + 40 + 6.5 ms after its time (the page has 120).
+    long writtenEnd = s.writtenEnd();
+    check(!s.partialDue(writtenEnd + 200_000, ns + 10_000_000), "a track that wrote 10 ms ago keeps its partial frame");
+    check(!s.partialDue(writtenEnd + 30_000, ns + 100_000_000), "a stream 30 ms past the end of what it wrote waits");
+    long dueAt = writtenEnd;
+    while (!s.partialDue(dueAt, ns + 100_000_000) && dueAt < writtenEnd + 1_000_000) dueAt += 1000;
+    check(dueAt == writtenEnd + 40_000, "it is due 40 ms past it, the track quiet (" + (dueAt - writtenEnd) / 1000 + " ms)");
+    long partialTime = time(lines.get(lines.size() - 1)) + 20_000;
+    check(dueAt - partialTime <= 66_500, "its partial frame then goes out " + (dueAt - partialTime) / 1000
+        + " ms after its time (at most 66.5: a 40 ms link still leaves it within the page's 120)");
     int packets = lines.size();
     s.end();
     short[] padded = k.frames.get(packets);
@@ -196,6 +234,90 @@ public final class OpusTapCheck {
     boolean started = false;
     for (Thread t : Thread.getAllStackTraces().keySet()) started |= t.getName().equals("apksim-audio-opus");
     check(!started, "a release with no Opus listener starts nothing");
+
+    // An encoder that fails (a native error, < 0): the stream fails rather than going on without packets.
+    Failing bad = new Failing();
+    OpusTap.Stream sf = new OpusTap.Stream(10, 48000, 1, bad, line -> {});
+    boolean threw = false;
+    try {
+      sf.add(new OpusTap.Chunk(10, 48000, 1, new short[960], 960, t0), 0);
+    } catch (IllegalStateException e) {
+      threw = true;
+    }
+    check(threw, "an encoder's error fails its stream");
+
+    // The thread, with stand-in encoders: what each track opened, in order.
+    List<String> out = new ArrayList<>();
+    OpusTap.output(line -> {
+      synchronized (out) {
+        out.add(line);
+      }
+    });
+    List<Keeper> opened = java.util.Collections.synchronizedList(new ArrayList<>());
+    java.util.concurrent.atomic.AtomicBoolean failNext = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.atomic.AtomicBoolean blockNext = new java.util.concurrent.atomic.AtomicBoolean();
+    OpusTap.opener = ch -> {
+      if (blockNext.getAndSet(false)) {
+        try {
+          gate.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+      Keeper e = failNext.getAndSet(false) ? new Failing() : new Keeper();
+      opened.add(e);
+      return e;
+    };
+    long now = System.currentTimeMillis() * 1000L;
+
+    // A failing encoder is dropped (closed, reported once) and the track's next chunk opens one that works.
+    failNext.set(true);
+    OpusTap.offer(20, 48000, 1, new short[960 * 3], 960 * 3, now);
+    waitFor(() -> opened.size() == 1 && opened.get(0).closed, 2000);
+    OpusTap.offer(20, 48000, 1, new short[960 * 3], 960 * 3, now + 60_000);
+    waitFor(() -> count(out, 20) >= 3, 2000);
+    check(opened.size() == 2 && opened.get(0).closed && OpusTap.failures() == 1 && count(out, 20) >= 3,
+        "a failed encoder is closed (" + opened.get(0).closed + "), reported once (" + OpusTap.failures() + "), and the track goes on with a new one ("
+            + count(out, 20) + " packets)");
+
+    // A write that raced its track's release (queued after it): it opens no encoder for the released track.
+    int before2 = opened.size();
+    OpusTap.offer(21, 48000, 1, new short[960], 960, now);
+    OpusTap.release(21);
+    OpusTap.offer(21, 48000, 1, new short[960], 960, now + 20_000);
+    OpusTap.offer(22, 48000, 1, new short[960], 960, now);  // a marker: everything before it has been taken
+    waitFor(() -> count(out, 22) >= 1, 2000);
+    check(opened.size() == before2 + 2 && opened.get(before2).closed, "a chunk of a released track opens no encoder ("
+        + (opened.size() - before2 - 1) + " opened for it, 1 wanted)");
+
+    // A release behind a full queue (one track's burst while the thread is busy) is never dropped.
+    OpusTap.offer(23, 48000, 1, new short[960], 960, now);
+    waitFor(() -> count(out, 23) >= 1, 2000);
+    Keeper t23 = opened.get(opened.size() - 1);
+    blockNext.set(true);
+    OpusTap.offer(24, 48000, 1, new short[960], 960, now);  // the thread waits in its encoder's open
+    waitFor(() -> opened.size() > 0 && Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals("apksim-audio-opus")
+        && t.getState() == Thread.State.WAITING), 2000);
+    for (int i = 0; i < OpusTap.MAX_QUEUED + 200; i++) OpusTap.offer(25, 48000, 1, new short[48], 48, now + i * 1000L);
+    OpusTap.release(23);
+    gate.countDown();
+    waitFor(() -> t23.closed, 5000);
+    check(t23.closed, "a release behind " + OpusTap.MAX_QUEUED + " queued chunks still closes its track's encoder");
+
+    // OpusEncoder itself, where it loads (the Mac's AudioToolbox, the image's libopus): mono and stereo, closed twice,
+    // used after closing.
+    if (OpusEncoder.works()) {
+      check(OpusEncoder.works(1) && OpusEncoder.works(2), "the encoder takes mono and stereo here");
+      OpusEncoder e = OpusEncoder.open(2);
+      int got = e.encode(new short[960 * 2], 0, new byte[1500]);
+      e.close();
+      e.close();
+      int after = e.encode(new short[960 * 2], 0, new byte[1500]);
+      check(got > 0 && after < 0, "an encoder closed twice is fine, and one used after closing answers an error (" + got + ", then " + after + ")");
+    } else {
+      System.out.println("skip: no Opus encoder here (work/runtime/libaudioenc): OpusEncoder's own checks");
+    }
     System.exit(failed == 0 ? 0 : 1);
   }
 }

@@ -438,30 +438,54 @@ anything). `Session` keeps it (`audioOpus`) and opens the instance's tap with `a
 from the tab becomes a `codec opus|pcm` line on that connection, and a rejoining tab's own `audiocodec` is applied the
 same way (`Session.audioCodecTab`), so an older page that reloads into a session gets PCM. The instance answers `ok
 audiowatch` either way (old serves read only that) and sends `o PRESENTED_US TRACK 48000 CHANNELS BASE64` lines for
-the listeners that asked, where `OpusEncoder.works()` (an encoder opens and gives a packet, once per process) and the
-track has one or two channels; everything else stays `u`. `Session` relays both (`AUDIO_CHUNK`, `OPUS_PACKET`
-patterns). Text lines, not binary WebSocket messages: the audio path is line-based end to end (`audiowatch`, the
+the listeners that asked, of the tracks whose channel count (mono or stereo) opened an encoder and gave a packet
+(`OpusEncoder.works()`, both probed once per process); everything else stays `u`. `Session` relays both
+(`AUDIO_CHUNK`, `OPUS_PACKET` patterns), `o` only while its `audioOpus` is set: a packet the instance encoded before it
+read `codec pcm` (a switch, or a rejoining page that asks for no Opus) is dropped there, not sent to a page that cannot
+play it. The `audiowatch` request line is written before the socket is published, and it and every `stream`/`codec`
+line go out under one lock (`audioLock`), so a switch never reaches the instance ahead of the request. Text lines, not binary WebSocket messages: the audio path is line-based end to end (`audiowatch`, the
 relay, the page's `onText`), an old page ignores an unknown text kind, and Base64 costs ~32 kbit/s at these rates.
 A kind of its own, not a codec field in `u`: a page that only knows `u` would read the packet as PCM.
 
-On the instance, `AudioTap.offer` (the app's audio thread) copies each write's samples into a bounded queue (1000
-chunks; dropped past it, as PCM lines are) for one thread, `apksim-audio-opus` (`OpusTap`), which keeps a `Stream`
+On the instance, `AudioTap.offer` (the app's audio thread) copies each write's samples into one queue that all tracks
+share (1000 chunks counted; a chunk past that is dropped, as PCM lines are, but a track's release or end never is, so
+one track's burst cannot cost another its release) for one thread, `apksim-audio-opus` (`OpusTap`), which keeps a `Stream`
 per track: `Resampler` to 48 kHz when the track runs at another rate (Opus takes 8/12/16/24/48 kHz, and an
 AudioTrack is often 44.1 or 22.05), 20 ms frames, `OpusEncoder.encode`. A packet's time is its stream's base plus its
 first sample's offset at 48 kHz, minus the encoder's lookahead (312 samples, 6.5 ms, with both encoders), so its
 first decoded sample is where the PCM's would be. Times: the stream follows its chunks' times while each is within
 30 ms of where the stream has got to (what the page's join tolerates); past that (a pause, a flush, the Mac's output
 clock jumping) the base is set again from the chunk, the samples going on unchanged, and the page then joins or
-resyncs as it does PCM. An end of a sound waits in a partial frame: once the track has written nothing for 25 ms and
-the frame's first sample is 80 ms past its time, the frame is padded with silence and sent, the resampler's tail
-first, then a frame of silence when the sound's last samples are still in the encoder's lookahead (more than 648 in the
-padded frame, or a sound ending on a frame boundary: without it a sound lost its last 6.5 ms, which came out ahead of
-the track's next sound), and the stream ends. Padding sooner put silence in the middle of sounds: on the Mac a playing ExoPlayer track
-writes in bursts up to 340 ms apart, and a stream ended on each quiet moment (25 or 100 ms with the frame's time come)
-broke the tone 5 times in 3 s (zero-crossing pitch 400-676 Hz in a tenth of a second at each). A format change ends
-the stream; a released track, or one silent for 30 s, has its encoder closed. A stream whose encoding throws is closed
-and dropped (the track's next chunk opens another), and `offer` starts the thread again if it has died, so one failure
-does not silence the tab for the rest of the process.
+resyncs as it does PCM. An end of a sound waits in a partial frame, so a stream ends (the resampler's tail, the
+partial frame padded with silence, then a frame of silence when the sound's last samples are still in the encoder's
+lookahead: more than 648 in the padded frame, or a sound ending on a frame boundary; without it a sound lost its last
+6.5 ms, which came out ahead of the track's next sound) when the track pauses, stops or is flushed
+(`ShadowSimAudioTrack` → `AudioTap.ended` → `OpusTap.end`; ExoPlayer stops its track after its last write, so the
+test app's clip ends 150-240 ms ahead of its time), and otherwise once the track has written nothing for 25 ms and
+what it wrote has played 40 ms ago (`END_US`; the thread's poll wakes when that is due). Until 2026-12 a partial
+frame waited until its first sample was 80 ms past its time: the end of every sound reached the tab 86-109 ms after
+its time (`serve-audio-check.py`, 4 runs on a Mac), so with 40 ms each way (`--link-delay 40`) 2 of 152 packets came
+after the page's 120 ms in each run; now an end waits at most about 67 ms (20 of frame, 40, the lookahead), and
+any packet came at most 34-58 ms after its time on a Mac (8 runs; 93-110 with `--link-delay 40`, none late) and 50-80
+in the arm64 image (3 runs; 89-95 with the delay, none late): the rest is a frame filling across write bursts that
+came late. Why 40 and not less: on the Mac a playing ExoPlayer
+track writes in bursts up to 340 ms apart, and of 223 gaps between bursts 35 came after the time the last burst's
+samples end, by 14 ms median and 35 at most (the burst's own time moving by as much: CoreAudio's pending count had run
+out); 20 ms put silence inside the clip in 2 of 3 runs, 40 in none of 9. A write later than 30 ms past that would
+start the page's line again anyway (`JOIN_US`), and in the arm64 image (Colima) that is common: ExoPlayer writes every
+250 ms there, and of 116 gaps between its writes 42 came after the virtual output had played what it had, 17 of them by
+40-147 ms (an underrun of the track itself, which a PCM page hears as a resync too); each such stream ends padded, so `serve-audio-check.py`
+excuses silence at a break whose next stream starts more than 30 ms after the last one's sound. A format change ends the stream; a released track, or one silent for
+30 s, has its encoder closed, and the release is sent only once the track's writers have returned
+(`native_release` waits for them first), with a chunk still queued behind it dropped, so no encoder opens again for a
+released track. A stream whose encoding fails (`encode` < 0 throws) is closed and dropped (the track's next chunk opens
+another; reported once per process), and `offer` starts the thread again if it has died, so one failure does not
+silence the tab for the rest of the process. `OpusEncoder.close` may come twice and `encode` after it answers -3 (the
+handle is zeroed under the encoder's lock).
+
+The page (`serve.html`) keeps an `AudioDecoder` per track and closes one silent for 30 s, the least recently used past
+16, and all of them when the socket their packets came on closes or the app restarts its process (its tracks are
+numbered from 1 again); a decoder's output or error is used only while it is still its track's.
 
 `Resampler`: windowed sinc (Blackman), 32 taps each side at the lower rate (64 at 44.1 kHz), cutoff at 90% of the
 lower Nyquist, unity DC gain; output j is centred exactly on input position j*rate/48000, so the timeline is the
@@ -507,7 +531,8 @@ End to end (`serve-audio-check.py`, `audio-page-check.py`; the test app's Settin
 Muted tracks (the media screen's samples play at volume 0) cost 13.6 kbit/s as Opus against PCM's 1.9 Mbit/s of
 zeros. A message's lead shrinks by 30-55 ms with Opus (the frame filling across write bursts, the lookahead); the page
 plays both 120 ms after their time, so sound stays where it was against the picture and nothing was dropped late in
-these runs (the minimum, 27-29 ms of the 120 left, is the end of the clip, sent padded 80 ms past its time). The PCM
+these runs (the minimum, 27-29 ms of the 120 left, was the end of the clip, sent padded 80 ms past its time; with
+the end sent when the track stops, 76-85 ms on a Mac, the clip's 3.04 s played joined end to end). The PCM
 and Opus pages resync as often (1-3 times in 3 s on both): the tracks' times themselves jump by 30-75 ms now and then
 (the Mac's output clock, the image's virtual one), not the encoding. Not done: Opus to viewers, AudioToolbox's
 bit rate (it undershoots), and lowering the page's 120 ms delay where Opus and the link would allow it.
@@ -515,7 +540,7 @@ bit rate (it undershoots), and lowering the page's 120 ms delay where Opus and t
 Checks: `opusenc_check` in the image's build stage (encodes a tone, decodes it back with libopus: pitch, level, SINAD,
 the TOC byte, the bit rate on noise; and must fail with `OPUSENC_MIN_SNR=99`); `scripts/check-opus-tap.sh` (CI quick
 checks, `OpusTapCheck`: the resampler and a `Stream` with a stand-in encoder, so packet times, joins, jumps and the
-padded end are checked without a codec); `serve-audio-check.py --opus required` in ci-smoke's serve leg (decoded in
+padded end are checked without a codec, then the thread with stand-ins and `OpusEncoder` where it loads); `serve-audio-check.py --opus required` in ci-smoke's serve leg (decoded in
 the container); `audio-page-check.py` by hand in Chrome.
 
 ## MCP server

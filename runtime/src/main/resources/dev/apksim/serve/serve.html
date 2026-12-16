@@ -687,8 +687,8 @@ function audioChunk(body) {
 // Each packet's time goes into its decoder's queue as it is decoded; its output takes the time that matches its own
 // timestamp (the packet's, where the browser keeps it) or else the oldest waiting, so a browser that renumbers its
 // output from the first packet still plays each at its packet's time after a gap.
-let opusOk = false;
-const opusDecoders = new Map();
+let opusOk = false, opusSock = null, opusSwept = 0;
+const opusDecoders = new Map(), OPUS_IDLE_MS = 30000, OPUS_MAX = 16;
 const opusReady = (async () => {
   if (params.get("audiocodec") === "pcm" || typeof AudioDecoder !== "function") return;
   try {
@@ -700,19 +700,36 @@ const opusReady = (async () => {
 })();
 function opusDecoder(track, ch) {
   let d = opusDecoders.get(track);
-  if (d && d.ch === ch && d.dec.state === "configured") return d;
+  if (d && d.ch === ch && d.dec.state === "configured") { d.last = now(); return d; }
   if (d && d.dec.state !== "closed") d.dec.close();
-  d = { ch, times: [], dec: null };
+  opusSweep();
+  d = { ch, times: [], dec: null, last: now() };
   d.dec = new AudioDecoder({
     output: data => opusOut(track, d, data),
-    error: e => opusFailed(e && e.message || String(e)),
+    // Only the decoder still in use fails the stream: one closed or replaced meanwhile is nothing to go on.
+    error: e => { if (opusDecoders.get(track) === d) opusFailed(e && e.message || String(e)); },
   });
   d.dec.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: ch });
   opusDecoders.set(track, d);
+  opusSock = ws;  // the decoders go with the socket their packets came on (socketClosed)
   return d;
+}
+// Decoders of tracks the app has not played for OPUS_IDLE_MS (it released them, or stopped using them) are closed, and
+// past OPUS_MAX the least recently used go too: a long session that opens many AudioTracks keeps only a few open.
+function opusSweep() {
+  const t = now();
+  if (t - opusSwept < 1000 && opusDecoders.size < OPUS_MAX) return;
+  opusSwept = t;
+  const byUse = [...opusDecoders.entries()].sort((a, b) => a[1].last - b[1].last);
+  for (const [track, d] of byUse) {
+    if (t - d.last <= OPUS_IDLE_MS && opusDecoders.size < OPUS_MAX) break;
+    if (d.dec.state !== "closed") d.dec.close();
+    opusDecoders.delete(track);
+  }
 }
 function opusOut(track, d, data) {
   try {
+    if (opusDecoders.get(track) !== d) return;  // a decoder closed or replaced since: its output is not played
     const ctx = audioCtx;
     let i = d.times.indexOf(data.timestamp);
     if (i < 0) i = 0;
@@ -723,11 +740,14 @@ function opusOut(track, d, data) {
     const buf = ctx.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
     for (let c = 0; c < data.numberOfChannels; c++) data.copyTo(buf.getChannelData(c), { planeIndex: c, format: "f32-planar" });
     audioPlay(ctx, track, presented, buf);
+  } catch (e) {
+    opusFailed(e && e.message || String(e));
   } finally { data.close(); }
 }
 function opusClose() {
   for (const d of opusDecoders.values()) if (d.dec.state !== "closed") d.dec.close();
   opusDecoders.clear();
+  opusSock = null;
 }
 // The decoder failed on this stream: PCM from now on, for this session and the ones after it.
 function opusFailed(why) {
@@ -744,7 +764,7 @@ function audioPacket(body) {
   if (!ctx || ctx.state !== "running") { audioStats.dropped++; return; }
   if (!opusOk) return;  // sent before the server took `audio codec pcm`
   audioStats.packets++;
-  audioStats.codec = audioStats.codec === "pcm" ? "opus+pcm" : "opus";
+  audioStats.codec = audioStats.codec === "pcm" || audioStats.codec === "opus+pcm" ? "opus+pcm" : "opus";
   try {
     const d = opusDecoder(track, ch), bin = atob(f[4]), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -836,7 +856,11 @@ function onText(t) {
     if ("hold" in d) { held(d); return; }
     if ("adb" in d) { log("adb device on this Mac: adb connect localhost:" + d.adb); adbPort = d.adb; return; }
     // The app restarted its own process (docs/restart.md): the session launches it again; the next frame clears this.
-    if ("restart" in d) { overlay("The app is restarting…"); log("the app restarted its process: launching it again"); return; }
+    if ("restart" in d) {
+      overlay("The app is restarting…"); log("the app restarted its process: launching it again");
+      opusClose(); audioTracks.clear();  // the new process numbers its tracks from 1 again
+      return;
+    }
     const said = { reopened: "it starts on its kept data", copied: "it starts on a copy of the data an earlier build kept",
       new: "nothing kept under this key yet: its data is kept when it ends", restored: "its data is kept when it ends",
       busy: "another session has this key: it starts without the kept data, and keeps nothing",
@@ -1162,7 +1186,10 @@ let retryTimer = 0;
 // The decoder belongs to one socket: when that socket closes (Stop, the session ending, a disconnect) it goes too,
 // and an older socket closing never touches a newer session's decoder.
 let decoderSock = null;
-function socketClosed(sock) { if (decoderSock === sock) { closeDecoder(); decoderSock = null; } }
+function socketClosed(sock) {
+  if (decoderSock === sock) { closeDecoder(); decoderSock = null; }
+  if (opusSock === sock) { opusClose(); audioTracks.clear(); }  // the sound's decoders go with it too
+}
 // Still frames (flag 2, asked for with still=1; docs/serve.md "Stream"): once the screen has settled, after its last
 // H.264 frame, the same pixels once more as a lossless PNG (4:4:4, where H.264 here is 4:2:0), drawn over the video
 // frame. Outside the H.264 chain: never given to the decoder, never asked for or waited on as a keyframe. Decoding it

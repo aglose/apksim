@@ -53,7 +53,7 @@ public final class AudioTap {
     return active;
   }
 
-  private static void recount() {
+  private static synchronized void recount() {
     boolean any = false;
     for (Listener l : LISTENERS) any |= l.on;
     active = any;
@@ -111,9 +111,11 @@ public final class AudioTap {
   static void offer(int track, int rate, int channels, ByteBuffer pcm16, int bytes, long queuedFrames, long atMicros) {
     if (!active || rate <= 0 || channels <= 0) return;
     long presented = atMicros + queuedFrames * 1_000_000L / rate;
-    // Who wants which: Opus for a listener that asked, of a track an encoder takes (OpusEncoder.works() was answered
-    // when it asked); PCM for everyone else.
-    boolean opusTrack = channels <= 2, wantOpus = false, wantPcm = false;
+    // Who wants which: Opus for a listener that asked, of a track an encoder takes (OpusEncoder.works() probed mono and
+    // stereo when it asked); PCM for everyone else.
+    boolean anyOpus = false, wantOpus = false, wantPcm = false;
+    for (Listener l : LISTENERS) anyOpus |= l.on && l.opus;
+    boolean opusTrack = anyOpus && OpusEncoder.works(channels);  // no listener asked: OpusEncoder is not even loaded
     for (Listener l : LISTENERS) {
       if (!l.on) continue;
       if (l.opus && opusTrack) wantOpus = true;
@@ -147,9 +149,14 @@ public final class AudioTap {
     }
   }
 
-  /** The track was released: its Opus stream (if it has one) ends and its encoder is closed. */
+  /** The track was released, its writes all returned: its Opus stream (if it has one) ends and its encoder is closed. */
   static void released(int track) {
     OpusTap.release(track);
+  }
+
+  /** The track paused, stopped or was flushed: its Opus stream (if it has one) ends, the end of the sound sent now. */
+  static void ended(int track) {
+    OpusTap.end(track);
   }
 
   /** Native-order 16-bit samples to little-endian bytes. */

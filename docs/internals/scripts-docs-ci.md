@@ -126,11 +126,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `serve-audio-check.py URL APP_ID [--opus required] [--decode-exec CMD]` (a tab's sound, docs/serve.md "Sound": `u`
   messages for a tab that did not ask for Opus, `o` messages for one that did, their TOC bytes and 20 ms steps, the
   packets decoded with libopus, here or in the image through `--decode-exec "docker exec -i NAME"`, into the test app's
-  clip's tone against the PCM tab's, `audio codec pcm|opus`; ci-smoke's serve leg), `audio-page-check.py URL` (the
+  clip's tone against the PCM tab's, no silence inside the decoded sound but at the track's own underruns, no packet at
+  the tab past the page's 120 ms after its time (`--link-delay MS`: through a proxy holding each byte MS ms each way;
+  by hand with 40), `audio codec
+  pcm|opus`, and no `o` message once the server has answered a `t` sent after `audio codec pcm`, 12 times mid-sound;
+  ci-smoke's serve leg), `audio-page-check.py URL` (the
   same in Chrome: what the page hands Web Audio for PCM and for Opus; by hand), `check-opus-tap.sh` (CI quick checks,
   `OpusTapCheck`: `Resampler` on tones and `OpusTap.Stream` with a stand-in encoder: 20 ms packets timed from the first
   chunk less the lookahead, a jump moving the times without silence put in, the end of a sound sent padded once quiet
-  and late), `restart-check.py APK` (an app restarting its own process is launched again, docs/restart.md: a plain
+  and played, at most 66.5 ms after its time; `OpusTap`'s thread with stand-ins: an encoder's error closes the stream
+  and the track goes on, a write queued after its track's release opens no encoder, a release behind a full queue is
+  not dropped; `OpusEncoder` where work/runtime has it: mono and stereo, closed twice, used after closing), `restart-check.py APK` (an app restarting its own process is launched again, docs/restart.md: a plain
   launch cold and warm, a serve session and, on a Mac, a beam session with an agent and state folder of its own;
   `--serve-url URL` checks a running server's session only, which ci-smoke's serve leg runs), `slot-check.sh` (a data slot's /sdcard and Settings across launches, `SlotDevice`, and `--data-file`), `check-thread-priority.sh` (Mac, by hand: a headless instance's main, drawing and VM threads at a foreground app's priority, none with `-Dapksim.noBoost=true`; `ThreadQos`), `check-memory-pressure.sh` (`Host.Memory`: no collection during a launch or for pressure that was there before it, one for a rise afterwards; the level from a file), `standby-pool-check.sh` (`APKSIM_STANDBYS`: launches started together after a pool filled are all warm; ci-smoke's device leg, in a container with `--init`), `crossapp-check.py` (cross-app activities with the script as the system process, over `SystemLink`'s protocol: package visibility by `<queries>`, the test app's startActivityForResult answered and declined by the peer fixture, an activity that is not exported refused; the peer's AIDL service bound and called with a callback and a one-way call, ParcelFileDescriptors handed each way with their offset, 10,000 calls timed (under 1 ms each), a service that is not exported refused, unbinding, the peer's content provider used from the test app (the main thread waiting for it, the caller's identity, a file, one that is not exported refused), an explicit broadcast with a URI grant answered by the peer's broadcast, and the binding's death when the peer ends; ci-smoke's device leg, when the peer APK was built), `relaunch.sh`,
   `both.py`/`vshift.py` (emulator comparison),

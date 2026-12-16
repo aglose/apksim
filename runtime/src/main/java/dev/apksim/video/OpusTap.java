@@ -4,13 +4,16 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 
 /**
  * The app's sound as Opus for the {@link AudioTap} listeners that asked for it: each AudioTrack's chunks are taken off
- * the app's audio thread (a bounded queue, dropped past it, as the PCM listeners' lines are), resampled to 48 kHz
+ * the app's audio thread into one queue that all tracks share (bounded at {@link #MAX_QUEUED} chunks, past which a
+ * chunk is dropped, as the PCM listeners' lines are; a track's release or end is never dropped), resampled to 48 kHz
  * ({@link Resampler}), cut into 20 ms frames and encoded ({@link OpusEncoder}) on one thread, `apksim-audio-opus`. A
  * line per packet: {@code o PRESENTED_US TRACK 48000 CHANNELS BASE64}, PRESENTED_US being when the packet's first
  * decoded sample is to play, on the clock of the `u` lines (the encoder's lookahead taken out).
@@ -19,24 +22,30 @@ import java.util.function.Consumer;
  * last ones' within {@link #JOIN_US} (the page joins PCM chunks within the same 30 ms); past that (a pause, a seek, a
  * flush, the Mac's output clock jumping), the stream's times are set again from the chunk's own, its samples left as
  * they are (no silence put in): its packets then name times that jump as the PCM chunks' would, and the page joins
- * or resyncs them as it does those. The end of a sound would wait
- * in a partial frame for samples that never come: a partial frame is sent, padded with silence, once the track has
- * written nothing for {@link #QUIET_NS} and its first sample's time is {@link #LATE_US} past, so that it still reaches
- * the page within its 120 ms, and a frame of silence after it when the encoder's lookahead still holds the sound's
- * last samples. The stream then ends (the next chunk starts another). Waiting less put silence in the
- * middle of sounds: on the Mac a playing track writes in bursts up to 340 ms apart. A track released, or not heard
- * from for {@link #IDLE_NS}, has its encoder closed. A stream whose encoding throws is closed and dropped (its next
- * chunk opens another), so one track's failure never silences the others or the thread.
+ * or resyncs them as it does those. The end of a sound would wait in a partial frame for samples that never come: the
+ * stream ends (the partial frame padded with silence, then a frame of silence when the encoder's lookahead still holds
+ * the sound's last samples, and the next chunk starts another) when the track pauses, stops or is flushed
+ * ({@link #end}), and otherwise once the track has written nothing for {@link #QUIET_NS} and what it wrote has played,
+ * {@link #END_US} past the time of its last sample, so that the end reaches the page well within its 120 ms. END_US is
+ * more than {@link #JOIN_US}: on the Mac a playing track writes in bursts up to 340 ms apart, and a burst comes up to
+ * 35 ms after the time its previous one's samples end (its own time moving by as much; 35 of 223 gaps came after it,
+ * median 14 ms); a write later than JOIN_US past that is a new start on the page anyway. A track released, or not heard from for {@link #IDLE_NS}, has its
+ * encoder closed, and a chunk of a released track still in the queue is dropped. A stream whose encoding fails is
+ * closed and dropped (its next chunk opens another), so one track's failure never silences the others or the thread.
  */
 final class OpusTap {
   private OpusTap() {}
 
   static final long JOIN_US = 30_000;
   static final long QUIET_NS = 25_000_000L;
-  static final long LATE_US = 80_000;
+  static final long END_US = 40_000;
   static final long IDLE_NS = 30_000_000_000L;
+  static final int MAX_QUEUED = 1000;  // 20 s of 20 ms chunks
 
+  /** One write of a track; [frames] {@link #RELEASE} or {@link #END} for those events. */
   record Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented) {}
+
+  private static final int RELEASE = -1, END = -2;
 
   /** What a stream encodes with: {@link OpusEncoder}, or OpusTapCheck's stand-in. */
   interface Encoder extends AutoCloseable {
@@ -50,9 +59,14 @@ final class OpusTap {
     void close();
   }
 
-  private static final ArrayBlockingQueue<Chunk> QUEUE = new ArrayBlockingQueue<>(1000);  // 20 s of 20 ms chunks
+  // Unbounded, so a release or an end always gets in behind the chunks before it; the chunks are counted in QUEUED.
+  private static final LinkedBlockingQueue<Chunk> QUEUE = new LinkedBlockingQueue<>();
+  private static final AtomicInteger QUEUED = new AtomicInteger();
+  private static final AtomicInteger FAILURES = new AtomicInteger();
   private static Thread thread;
   private static volatile Consumer<String> out;
+  /** Opens a stream's encoder (OpusTapCheck puts a stand-in here). */
+  static volatile IntFunction<Encoder> opener = OpusEncoder::open;
 
   /** Where packets' lines go (AudioTap, to the listeners that want Opus). */
   static void output(Consumer<String> sink) {
@@ -68,39 +82,63 @@ final class OpusTap {
         thread.start();
       }
     }
+    if (QUEUED.incrementAndGet() > MAX_QUEUED) {
+      QUEUED.decrementAndGet();
+      return;
+    }
     QUEUE.offer(new Chunk(track, rate, channels, pcm, frames, presented));
   }
 
-  /** The app released the track ({@link ShadowSimAudioTrack}): its stream ends and its encoder is closed, in turn. */
+  /** The app released the track ({@link ShadowSimAudioTrack}), its writes all done: its stream ends and its encoder is closed, in turn. */
   static void release(int track) {
+    event(track, RELEASE);
+  }
+
+  /** The track paused, stopped or was flushed: its stream ends now, the partial frame padded (the encoder is kept). */
+  static void end(int track) {
+    event(track, END);
+  }
+
+  private static void event(int track, int kind) {
     synchronized (OpusTap.class) {
       if (thread == null) return;  // never encoded anything
     }
-    QUEUE.offer(new Chunk(track, 0, 0, null, -1, 0));  // full: closed when idle instead
+    QUEUE.offer(new Chunk(track, 0, 0, null, kind, 0));  // never dropped: the queue is unbounded
+  }
+
+  /** Streams dropped after their encoder failed, since the process started. */
+  static int failures() {
+    return FAILURES.get();
   }
 
   private static void run() {
     Map<Integer, Stream> streams = new HashMap<>();
+    Map<Integer, Long> released = new HashMap<>();  // track -> when (nanoTime): its chunks still queued are dropped
+    long waitNs = 10_000_000L;
     while (true) {
       Chunk c;
       try {
-        c = QUEUE.poll(10, TimeUnit.MILLISECONDS);
+        c = QUEUE.poll(waitNs, TimeUnit.NANOSECONDS);
       } catch (InterruptedException e) {
         return;
       }
       long nowNs = System.nanoTime();
       if (c != null) {
+        if (c.frames >= 0) QUEUED.decrementAndGet();
         try {
-          take(streams, c, nowNs);
+          take(streams, released, c, nowNs);
         } catch (RuntimeException e) {
           drop(streams, c.track, e);
         }
       }
       long nowUs = System.currentTimeMillis() * 1000L;
+      released.values().removeIf(at -> nowNs - at > IDLE_NS);  // track ids are never reused: a late chunk comes within ms
+      waitNs = 10_000_000L;  // and less when a stream's end is due sooner, so that it goes out on time
       for (Iterator<Stream> it = streams.values().iterator(); it.hasNext(); ) {
         Stream s = it.next();
         try {
           if (s.partialDue(nowUs, nowNs)) s.end();
+          waitNs = Math.max(500_000L, Math.min(waitNs, s.untilDueNs(nowUs, nowNs)));
           if (nowNs - s.lastInputNs > IDLE_NS) {
             s.end();
             s.close();
@@ -115,17 +153,26 @@ final class OpusTap {
     }
   }
 
-  /** One chunk (or a release, frames < 0) into its track's stream. */
-  private static void take(Map<Integer, Stream> streams, Chunk c, long nowNs) {
+  /** One chunk (or a release or an end, frames < 0) into its track's stream. */
+  private static void take(Map<Integer, Stream> streams, Map<Integer, Long> released, Chunk c, long nowNs) {
     Stream s = streams.get(c.track);
-    if (c.frames < 0) {
+    if (c.frames == END) {
+      if (s != null) s.end();
+      return;
+    }
+    if (c.frames == RELEASE) {
+      released.put(c.track, nowNs);
       if (s != null) {
-        s.end();
-        s.close();
         streams.remove(c.track);
+        try {
+          s.end();
+        } finally {
+          s.close();
+        }
       }
       return;
     }
+    if (released.containsKey(c.track)) return;  // written as the track was released: no encoder opens for it
     if (s != null && (s.rate != c.rate || s.channels != c.channels)) {
       s.end();  // the track was set up again with another format
       s.close();
@@ -133,7 +180,7 @@ final class OpusTap {
       s = null;
     }
     if (s == null) {
-      OpusEncoder e = OpusEncoder.open(c.channels);
+      Encoder e = opener.apply(c.channels);
       if (e == null) return;  // checked by AudioTap before it offers: not expected
       streams.put(c.track, s = new Stream(c.track, c.rate, c.channels, e, line -> {
         Consumer<String> sink = out;
@@ -143,9 +190,11 @@ final class OpusTap {
     s.add(c, nowNs);
   }
 
-  /** A stream whose encoding threw: closed and forgotten (the track's next chunk opens a fresh one). */
+  /** A stream whose encoding threw: closed and forgotten (the track's next chunk opens a fresh one). Reported once. */
   private static void drop(Map<Integer, Stream> streams, int track, RuntimeException e) {
-    System.err.println("[apksim] Opus encoding failed for track " + track + ": " + e);
+    if (FAILURES.getAndIncrement() == 0) {
+      System.err.println("[apksim] Opus encoding failed for track " + track + ": " + e + " (its stream starts again; later failures are not reported)");
+    }
     if (streams == null) return;
     Stream s = streams.remove(track);
     if (s != null) s.closeQuietly();
@@ -181,8 +230,8 @@ final class OpusTap {
     }
 
     void add(Chunk c, long nowNs) {
-      lastInputNs = nowNs;
       long expected = inBase + inFrames * 1_000_000L / rate;
+      lastInputNs = nowNs;
       // Times set again from this chunk's, the samples going on: a packet in progress takes the new times.
       if (open && Math.abs(c.presented - expected) > JOIN_US) inBase = c.presented - inFrames * 1_000_000L / rate;
       if (!open) {
@@ -201,10 +250,24 @@ final class OpusTap {
       inFrames += c.frames;
     }
 
-    /** Whether the track stopped writing ({@link #QUIET_NS}) with a partial frame {@link #LATE_US} past its time: it then goes out padded. */
+    /**
+     * Whether the track stopped writing ({@link #QUIET_NS}) and what it wrote has played ({@link #END_US} past the time of
+     * its last sample): the sound has ended, and its partial frame goes out padded.
+     */
     boolean partialDue(long nowUs, long nowNs) {
       if (!open || nowNs - lastInputNs < QUIET_NS) return false;
-      return inBase + outFrames * 1_000_000L / OpusEncoder.RATE + LATE_US <= nowUs;
+      return writtenEnd() + END_US <= nowUs;
+    }
+
+    /** How long until {@link #partialDue} would say so, in ns (Long.MAX_VALUE with no stream going). */
+    long untilDueNs(long nowUs, long nowNs) {
+      if (!open) return Long.MAX_VALUE;
+      return Math.max(QUIET_NS - (nowNs - lastInputNs), (writtenEnd() + END_US - nowUs) * 1000L);
+    }
+
+    /** When the stream's last input sample plays. */
+    long writtenEnd() {
+      return inBase + inFrames * 1_000_000L / rate;
     }
 
     /**
@@ -246,7 +309,8 @@ final class OpusTap {
       outFrames += OpusEncoder.FRAME;
       filled = 0;
       int n = enc.encode(frame, 0, packet);
-      if (n <= 0) return;
+      if (n < 0) throw new IllegalStateException("the encoder failed (" + n + ")");
+      if (n == 0) return;  // no packet for this frame
       sink.accept("o " + presented + " " + track + " " + OpusEncoder.RATE + " " + channels + " "
           + Base64.getEncoder().encodeToString(java.util.Arrays.copyOf(packet, n)));
     }

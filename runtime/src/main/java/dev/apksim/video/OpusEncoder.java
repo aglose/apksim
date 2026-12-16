@@ -5,7 +5,8 @@ package dev.apksim.video;
  * macOS (native/opusenc.m), libopus opened at run time on Linux (native/linux/opusenc_linux.c, libopus0 in the image).
  * 48 kHz input, one 20 ms packet per call, OPUS_APPLICATION_AUDIO (music and speech; the Mac's encoder has no other),
  * VBR at {@link #STEREO_BPS} for two channels and {@link #MONO_BPS} for one (docs/internals/serve-and-beam.md "Opus").
- * Null from {@link #open} where there is no encoder: such a tab gets 16-bit PCM, as one that did not ask.
+ * Null from {@link #open} where there is no encoder: such a tab gets 16-bit PCM, as one that did not ask (per channel
+ * count: {@link #works(int)}). {@link #close} may come more than once; {@link #encode} after it answers an error.
  */
 public final class OpusEncoder implements OpusTap.Encoder {
   public static final int RATE = 48_000;
@@ -14,9 +15,9 @@ public final class OpusEncoder implements OpusTap.Encoder {
   static final int STEREO_BPS = 96_000;
   static final int MONO_BPS = 64_000;
   private static final boolean AVAILABLE = load();
-  private static volatile Boolean works;
+  private static volatile boolean[] works;  // by channels - 1, once probed
 
-  private final long handle;
+  private long handle;  // 0 once closed; guarded by this
   public final int channels;
   /** The encoder's delay in samples: a packet's decoded sound is its input this much later. */
   public final int lookahead;
@@ -38,20 +39,36 @@ public final class OpusEncoder implements OpusTap.Encoder {
     }
   }
 
-  /** Whether an encoder opens and gives a packet here (once per process), so that Opus is sent only where it can be. */
+  /**
+   * Whether an encoder opens and gives a packet here, for mono or stereo (both probed once per process, off the app's
+   * threads), so that Opus is sent only where it can be.
+   */
   public static boolean works() {
-    Boolean w = works;
+    boolean[] w = probe();
+    return w[0] || w[1];
+  }
+
+  /** Whether a track of [channels] gets Opus: as {@link #works()} found (false before it was asked). */
+  public static boolean works(int channels) {
+    boolean[] w = works;
+    return w != null && channels >= 1 && channels <= 2 && w[channels - 1];
+  }
+
+  private static boolean[] probe() {
+    boolean[] w = works;
     if (w != null) return w;
     synchronized (OpusEncoder.class) {
       if (works != null) return works;
-      boolean ok = false;
-      try (OpusEncoder e = open(2)) {
-        ok = e != null && e.encode(new short[FRAME * 2], 0, new byte[1500]) > 0;
-      } catch (Throwable t) {
-        System.err.println("[apksim] no Opus encoder: " + t);
+      w = new boolean[2];
+      for (int ch = 1; ch <= 2; ch++) {
+        try (OpusEncoder e = open(ch)) {
+          w[ch - 1] = e != null && e.encode(new short[FRAME * ch], 0, new byte[1500]) > 0;
+        } catch (Throwable t) {
+          System.err.println("[apksim] no Opus encoder for " + ch + " channel(s): " + t);
+        }
       }
-      works = ok;
-      return ok;
+      works = w;
+      return w;
     }
   }
 
@@ -67,15 +84,21 @@ public final class OpusEncoder implements OpusTap.Encoder {
     return lookahead;
   }
 
-  /** One packet from {@link #FRAME} interleaved samples per channel of [pcm] from [offset]: its length in [out], or <= 0. */
+  /**
+   * One packet from {@link #FRAME} interleaved samples per channel of [pcm] from [offset]: its length in [out], 0 for
+   * no packet, or < 0 on an error (-3 once closed).
+   */
   @Override
-  public int encode(short[] pcm, int offset, byte[] out) {
+  public synchronized int encode(short[] pcm, int offset, byte[] out) {
+    if (handle == 0) return -3;
     return nativeEncode(handle, pcm, offset, out);
   }
 
   @Override
-  public void close() {
-    nativeClose(handle);
+  public synchronized void close() {
+    long h = handle;
+    handle = 0;
+    if (h != 0) nativeClose(h);
   }
 
   private static native boolean nativeAvailable();

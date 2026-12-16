@@ -675,6 +675,8 @@ final class Session {
   private static final java.util.regex.Pattern OPUS_PACKET = java.util.regex.Pattern.compile("o [0-9]{10,18} [0-9]{1,9} 48000 [12] [A-Za-z0-9+/=]{4,1800}");
   /** Whether the tab takes the sound as Opus (`audiocodec=opus` at the start, `audio codec opus|pcm` later). */
   private volatile boolean audioOpus;
+  /** Orders what is written to [audiowatch]: its request line, then `stream` and `codec` lines (the tab's thread, a rejoin). */
+  private final Object audioLock = new Object();
 
   /**
    * What the `i` message says of sound: "stream" where this session's tab can have it (asked for with `audio=stream`
@@ -695,28 +697,35 @@ final class Session {
    * encoder, passed on as text messages while a tab holds the session. `audio stream off|on` from the tab stops and
    * starts the copying, `audio codec opus|pcm` switches what it is sent as.
    */
-  private synchronized void watchAudio(int port) {
-    if (audiowatch != null || ended) return;
-    try {
-      Socket s = audiowatch = connect(port);
-      s.getOutputStream().write(("audiowatch" + (audioOpus ? " opus" : "") + "\n").getBytes(StandardCharsets.US_ASCII));
-      Thread.ofVirtual().name("serve-audio-" + id).start(() -> {
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII))) {
-          String first = r.readLine();
-          if (first == null || !first.equals("ok audiowatch")) {
-            closeQuietly(s);
-            return;
+  private void watchAudio(int port) {
+    synchronized (audioLock) {
+      if (audiowatch != null || ended) return;
+      try {
+        // The request line goes out before the socket is published: a `codec` line written by audioStreamCommand (under
+        // the same lock) then always follows it, never comes ahead of it.
+        Socket s = connect(port);
+        s.getOutputStream().write(("audiowatch" + (audioOpus ? " opus" : "") + "\n").getBytes(StandardCharsets.US_ASCII));
+        audiowatch = s;
+        Thread.ofVirtual().name("serve-audio-" + id).start(() -> {
+          try (BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII))) {
+            String first = r.readLine();
+            if (first == null || !first.equals("ok audiowatch")) {
+              closeQuietly(s);
+              return;
+            }
+            for (String line; (line = r.readLine()) != null; ) {
+              if (held() || ended) continue;  // no tab: the sound has no one to reach
+              // An `o` line only while the tab takes Opus: one encoded before the instance read `codec pcm` (a switch, a
+              // rejoining page that asks for no Opus) is dropped here, not sent to a page that cannot play it.
+              if (AUDIO_CHUNK.matcher(line).matches() || audioOpus && OPUS_PACKET.matcher(line).matches()) ws.sendText(line);
+            }
+          } catch (IOException e) {
+            // the instance went away
           }
-          for (String line; (line = r.readLine()) != null; ) {
-            if (held() || ended) continue;  // no tab: the sound has no one to reach
-            if (AUDIO_CHUNK.matcher(line).matches() || OPUS_PACKET.matcher(line).matches()) ws.sendText(line);
-          }
-        } catch (IOException e) {
-          // the instance went away
-        }
-      });
-    } catch (IOException e) {
-      logLine("[serve] the app's sound is not streamed: " + e);
+        });
+      } catch (IOException e) {
+        logLine("[serve] the app's sound is not streamed: " + e);
+      }
     }
   }
 
@@ -727,18 +736,20 @@ final class Session {
   }
 
   private void audioStreamCommand(String text) {
-    if (text.startsWith("audio codec ")) audioOpus = text.endsWith(" opus");  // for a watch started later too
-    Socket s = audiowatch;
-    if (s == null) {
-      // Not asked for at the start: the first `audio stream on` begins it (a new listener starts on).
-      int p = controlPort;
-      if (text.endsWith("stream on") && p > 0 && audioStreamState().equals("stream")) watchAudio(p);
-      return;
-    }
-    try {
-      s.getOutputStream().write((text.substring(6) + "\n").getBytes(StandardCharsets.US_ASCII));
-    } catch (IOException e) {
-      // the instance went away
+    synchronized (audioLock) {
+      if (text.startsWith("audio codec ")) audioOpus = text.endsWith(" opus");  // for a watch started later too
+      Socket s = audiowatch;
+      if (s == null) {
+        // Not asked for at the start: the first `audio stream on` begins it (a new listener starts on).
+        int p = controlPort;
+        if (text.endsWith("stream on") && p > 0 && audioStreamState().equals("stream")) watchAudio(p);
+        return;
+      }
+      try {
+        s.getOutputStream().write((text.substring(6) + "\n").getBytes(StandardCharsets.US_ASCII));
+      } catch (IOException e) {
+        // the instance went away
+      }
     }
   }
 

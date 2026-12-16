@@ -6,17 +6,26 @@ option gets none until it sends `audio stream on`. With `audiocodec=opus` (a pag
 names, packets follow one another 20 ms apart, there is no `u` message for the track, and the packets, decoded with
 libopus, are the same tone as the PCM session's (pitch within 1%, level within 1 dB, SINAD at least 20 dB);
 `audio codec pcm` turns the same session to `u` messages and `audio codec opus` back. It prints the bytes per second
-of both, and how far ahead of its time each message arrived (the server's clock, synced with `t` messages).
+of both, and how far ahead of its time each message arrived (the server's clock, synced with `t` messages). No `o`
+message reaches the tab once the server has taken `audio codec pcm`. Each Opus packet must reach the tab early enough
+for the page to play it (within the page's 120 ms of its time), the end of each sound too (OpusTap ends a stream when
+the track stops, pauses or flushes, or has played what it wrote): run with `--link-delay 40` for a link's share of
+those 120 ms (before the end was sent on a stop, 2 of 152 packets came late so); and the
+packets, decoded one after another, have no silence inside the sound (a stream ended in the middle of it would put its
+padding there), but where the track itself wrote late, its next stream starting more than 30 ms after its sound ended
+(an underrun, which the page hears for PCM too).
 
-  scripts/serve-audio-check.py URL APP_ID [--token FILE] [--opus required|optional|skip] [--decode-exec CMD]
+  scripts/serve-audio-check.py URL APP_ID [--token FILE] [--opus required|optional|skip] [--decode-exec CMD] [--link-delay MS]
 The sound is the test app's Settings > Media > Play clip (a 3 s clip whose sound is a tone, 44.1 kHz stereo AAC, played
 by ExoPlayer at full volume); --open URL plays a deep link's instead (apksim://media?sample=aac-lc.m4a is muted: lines
 of silence, so only the format is checked).
 --opus required: the server must send Opus (the Linux image, a Mac); optional (the default) checks it when it comes.
 --decode-exec CMD: decode with the libopus CMD reaches (`docker exec -i NAME`: the image's libopus0, through its
 python3) where this machine has none; else this machine's libopus, or the TOC and timing checks alone.
+--link-delay MS: talk to the server through a proxy that holds every byte MS ms each way (a link's one-way latency),
+so the lateness check counts it.
 """
-import base64, importlib.util, json, math, os, shlex, struct, subprocess, sys, time, urllib.parse
+import base64, importlib.util, json, math, os, queue, shlex, socket, struct, subprocess, sys, threading, time, urllib.parse
 
 spec = importlib.util.spec_from_file_location("sc", __file__.replace("serve-audio-check.py", "serve-check.py"))
 sc = importlib.util.module_from_spec(spec)
@@ -33,6 +42,56 @@ token = open(opt("--token")).read().strip() if opt("--token") else None
 open_url = opt("--open")
 opus_mode = opt("--opus", "optional")
 decode_exec = opt("--decode-exec")
+link_delay = float(opt("--link-delay", "0")) / 1000
+
+
+def delay_proxy(target, delay):
+    """A local TCP proxy to [target] (host:port) holding every byte [delay] s each way; its URL."""
+    host, port = target.rsplit(":", 1)
+    ls = socket.socket()
+    ls.bind(("127.0.0.1", 0))
+    ls.listen(16)
+
+    def pipe(src, dst):
+        q = queue.Queue()
+
+        def writer():
+            while True:
+                due, data = q.get()
+                time.sleep(max(0, due - time.time()))
+                try:
+                    dst.sendall(data) if data else dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    return
+                if not data:
+                    return
+
+        threading.Thread(target=writer, daemon=True).start()
+        while True:
+            try:
+                data = src.recv(1 << 16)
+            except OSError:
+                data = b""
+            q.put((time.time() + delay, data))
+            if not data:
+                return
+
+    def accept():
+        while True:
+            c, _ = ls.accept()
+            u = socket.create_connection((host, int(port)))
+            for x in (c, u):
+                x.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            threading.Thread(target=pipe, args=(c, u), daemon=True).start()
+            threading.Thread(target=pipe, args=(u, c), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    return "http://127.0.0.1:%d%s" % (ls.getsockname()[1], sc.parts(url)[1])
+
+
+if link_delay:
+    url = delay_proxy(sc.parts(url)[0], link_delay)
+    print("     through a proxy holding every byte %d ms each way: %s" % (link_delay * 1000, url))
 
 # Decodes {"channels": C, "packets": [base64...]} from stdin (or decode() below) to base64 16-bit PCM at 48 kHz, with
 # libopus through ctypes: here, or in the image (python3 and libopus0 are there).
@@ -194,6 +253,58 @@ def pcm_tone(lines):
     return list(struct.unpack("<%dh" % (len(pcm) // 2), pcm[: len(pcm) // 2 * 2]))[0::ch], rate
 
 
+def lateness(lines):
+    """How long after its time each Opus packet reached the tab (ms; the page has 120), all and the ends of streams (a
+    packet not followed 20 ms on by the next of its track)."""
+    by, late, ends = {}, [], []
+    for a, t in lines:
+        f = t.split(" ")
+        by.setdefault(f[2], []).append((int(f[1]), a * 1000 + offset_ms - int(f[1]) / 1000))
+    for pk in by.values():
+        for i, (pt, l) in enumerate(pk):
+            late.append(l)
+            if i + 1 == len(pk) or abs(pk[i + 1][0] - pt - 20000) > 1:
+                ends.append(l)
+    return late, ends
+
+
+def silence_inside(mine, pcm, ch):
+    """5 ms windows under -50 dBFS between the first and last above -40 dBFS in the packets decoded one after another
+    (a stream ended in the middle of the sound leaves its padding there; a jump in the times does not), and the sound's
+    seconds, and the windows excused: those after a stream's last sound when the next stream starts more than 30 ms
+    after it, an underrun of the track itself (it wrote late), which the page resyncs for PCM too, leaving a gap."""
+    left = list(struct.unpack("<%dh" % (len(pcm) // 2), pcm))[0::ch]
+    w, per = 240, len(left) // len(mine)
+    rms = [math.sqrt(sum(v * v for v in left[i:i + w]) / w) / 32768 for i in range(0, len(left) - w + 1, w)]
+    loud = [i for i, r in enumerate(rms) if r > 10 ** (-40 / 20)]
+    if not loud or not per:
+        return 0, 0, 0
+    excused = set()
+    for i in range(len(mine) - 1):
+        if abs(mine[i + 1][1] - mine[i][1] - 20000) <= 1:
+            continue
+        end = (i + 1) * per // w  # the first window of the next stream
+        last = max((k for k in loud if k < end), default=None)
+        if last is None:
+            continue
+        j = (last + 1) * w - 1  # the stream's last sample of sound, decoded: its time from its packet's
+        sound_end = mine[j // per][1] + (j % per + 1) * 1000 / 48
+        if os.environ.get("SAC_DEBUG"):
+            print("     break after packet %d (window %d): step %.1f ms, sound ends at window %d, the next stream %.1f ms after it; rms dB %s" % (i, end, (mine[i + 1][1] - mine[i][1]) / 1000, last, (mine[i + 1][1] + 6500 - sound_end) / 1000,
+                  " ".join("%.0f" % (20 * math.log10(r + 1e-9)) for r in rms[end - 6:end + 4])))
+        # The next stream's sound starts a lookahead (6.5 ms) after its first packet's time: the decoder gives the
+        # encoder's held samples first.
+        if mine[i + 1][1] + 6500 - sound_end > 30000:
+            excused.update(range(last + 1, end + 1))
+    quiet = [i for i in range(loud[0], loud[-1] + 1) if rms[i] < 10 ** (-50 / 20)]
+    counted = [i for i in quiet if i not in excused]
+    if counted:
+        print("     silent windows at (s): " + " ".join("%.3f" % ((i - loud[0]) * w / 48000) for i in counted))
+        if os.environ.get("SAC_DEBUG"):
+            print("     (windows %s, first loud %d)" % (counted, loud[0]))
+    return len(counted), (loud[-1] - loud[0] + 1) * w / 48000, len(quiet) - len(counted)
+
+
 offset_ms = 0.0
 
 # PCM: a tab that does not ask for Opus gets what it always got.
@@ -264,6 +375,11 @@ if opus_mode != "skip":
         joined = sum(1 for d in steps if abs(d - 20000) <= 1)
         sc.check(joined >= len(steps) * 0.9, "packets follow one another 20 ms apart (%d of %d; the rest new streams)" % (joined, len(steps)))
         summary("Opus", os_, sound_seconds(os_, True))
+        late, ends = lateness(os_)
+        print("     Opus: after its time at the tab (ms): max %.0f; ends of streams (%d): %s" % (max(late), len(ends), " ".join("%.0f" % e for e in sorted(ends)[-8:])))
+        n_late = sum(1 for x in late if x > 120)
+        sc.check(n_late == 0, "%sno packet reaches the tab after the page's 120 ms (%d of %d; the end of each sound at most %.0f ms after its time)"
+                 % ("with %d ms each way, " % (link_delay * 1000) if link_delay else "", n_late, len(late), max(ends)))
         ch = mine[0][2]
         pcm = decode(ch, [p[3] for p in mine])
         # The tone is measured within the longest run of packets 20 ms apart (a new stream, padded, breaks its phase).
@@ -286,18 +402,43 @@ if opus_mode != "skip":
             if pcm_level is not None:
                 sc.check(abs(level - pcm_level) < 1, "its level is the PCM's within 1 dB (%.2f against %.2f dBFS)" % (level, pcm_level))
             sc.check(sinad >= 20, "its SINAD is at least 20 dB (%.1f)" % sinad)
+            if not open_url:
+                gaps, secs, underruns = silence_inside(mine, pcm, ch)
+                sc.check(gaps == 0, "no silence inside the sound (%d windows of 5 ms in %.2f s; %d streams; %d windows at the track's own underruns)"
+                         % (gaps, secs, len(mine) - joined, underruns))
         # The same session switched to PCM and back, as a page whose decoder fails does.
         tab.s.ws.send("audio codec pcm")
         tab.pump(1)
         mark = len(tab.sound)
         tab.play()
         tab.pump(15, until=lambda: len(tab.lines("u", mark)) > 10)
-        sc.check(len(tab.lines("u", mark)) > 10 and not tab.lines("o", mark + 5), "audio codec pcm turns the session to u messages")
+        sc.check(len(tab.lines("u", mark)) > 10, "audio codec pcm turns the session to u messages")
+        sc.check(not tab.lines("o", mark), "and no o message reaches it after (%d)" % len(tab.lines("o", mark)))
         tab.s.ws.send("audio codec opus")
         tab.pump(1)
         mark = len(tab.sound)
         tab.play()
         tab.pump(15, until=lambda: len(tab.lines("o", mark)) > 10)
         sc.check(len(tab.lines("o", mark)) > 10, "audio codec opus turns it back")
+        # Switched to PCM while the sound plays, again and again: once the server has answered a `t` sent after
+        # `audio codec pcm` (it handles the tab's messages in order), no `o` message may come, not even one the
+        # instance had encoded before it read the switch.
+        tab.pump(4)
+        tab.play()
+        tab.pump(15, until=lambda: len(tab.lines("o", mark)) > 20)
+        leaks = rounds = 0
+        for i in range(12):
+            fence = "t %.3f" % (time.time() * 1000)
+            tab.s.ws.send("audio codec pcm")
+            tab.s.ws.send(fence)
+            if not tab.pump(2, until=lambda: any(t.startswith(fence + " ") for t in tab.s.texts)):
+                continue
+            m = len(tab.sound)
+            tab.pump(0.08)
+            leaks += len(tab.lines("o", m))
+            rounds += 1
+            tab.s.ws.send("audio codec opus")
+            tab.pump(0.08)
+        sc.check(rounds >= 10 and leaks == 0, "switched to PCM %d times mid-sound, no o message after the server took it (%d)" % (rounds, leaks))
     tab.close()
 sys.exit(1 if sc.FAILED else 0)

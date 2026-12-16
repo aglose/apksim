@@ -244,22 +244,28 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     native_start();
   }
 
+  // Pause, stop and flush also end the track's Opus stream for a serve tab (AudioTap.ended): no samples follow the
+  // last ones written until the app plays or writes again, so the sound's end goes out now rather than once it has played.
   @Implementation
   protected void native_pause() {
     synchronized (lock) {
       if (out() != 0) oPlay(out, false);
     }
+    AudioTap.ended(trackId);
   }
 
   /** Streaming tracks keep playing what was written, as on a device: the head stops once it is all played. */
   @Implementation
-  protected void native_stop() {}
+  protected void native_stop() {
+    AudioTap.ended(trackId);
+  }
 
   @Implementation
   protected void native_flush() {
     synchronized (lock) {
       if (out() != 0) oFlush(out);
     }
+    AudioTap.ended(trackId);
   }
 
   @Implementation
@@ -330,7 +336,6 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
       SimAudio.track(this, false);
       oPlay(o, false);
     }
-    AudioTap.released(trackId);
     synchronized (lock) {
       boolean interrupted = false;
       while (using > 0) {
@@ -342,6 +347,9 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
       }
       if (interrupted) Thread.currentThread().interrupt();
     }
+    // After the writers have returned: a write that was blocked for room hands its chunk to the tap before it returns,
+    // so the release comes after it, and the track's Opus stream is not opened again for it.
+    AudioTap.released(trackId);
     if (virt != null) {
       STATS.addAndGet(2, virt.underruns());
       virt.close();

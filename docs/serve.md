@@ -895,8 +895,9 @@ of a shared session never get sound.
 PCM is about 1.9 Mbit/s for 44.1 kHz stereo as the tab gets it (Base64), which a real link shares with the video.
 `/ws?audiocodec=opus` (the page asks whenever WebCodecs' `AudioDecoder.isConfigSupported` accepts Opus, mono and
 stereo at 48 kHz; `?audiocodec=pcm` in the page's address keeps PCM) takes it as Opus instead: text messages
-`o PRESENTED_US TRACK 48000 CHANNELS BASE64`, one 20 ms Opus packet each (RFC 6716, no container), about 100 kbit/s as
-sent for stereo (96 kbit/s VBR before Base64; 64 for mono). `PRESENTED_US` is the packet's first decoded sample's time,
+`o PRESENTED_US TRACK 48000 CHANNELS BASE64`, one 20 ms Opus packet each (RFC 6716, no container), asked
+at 96 kbit/s VBR for stereo (64 for mono): as the tab gets it (Base64 and the line's fields) about 140 kbit/s from the
+Linux image's libopus and about 105 from a Mac, whose AudioToolbox encoder stays under the rate asked. `PRESENTED_US` is the packet's first decoded sample's time,
 on the same clock as `u` messages, so the page plays a decoded packet exactly as a PCM chunk (the same delay, joins,
 resyncs and drops). The instance encodes on its own thread, resampling a track that is not at 48 kHz (44.1 kHz,
 22.05 kHz...) first: on the Mac with AudioToolbox's Opus encoder, in the Linux image with libopus (`libopus0`). A
@@ -905,8 +906,12 @@ that asks takes both kinds; one that does not ask never gets `o`. A page whose d
 and goes on with PCM (`audio codec opus` turns it back); a reloaded page that rejoins says again what it takes.
 `window.apksimAudio()` counts `packets`, `decoded` and `decodeErrors` beside the chunks, and names the `codec` it
 played. Opus adds about 30 ms before a packet leaves (the 20 ms frame filling, and the encoder's 6.5 ms lookahead),
-taken from the page's 120 ms margin, not added to when the sound plays; the end of a sound waits at most 80 ms past its
-time in a partial frame, then goes padded with silence.
+taken from the page's 120 ms margin, not added to when the sound plays. The end of a sound waits in a partial frame:
+it goes padded with silence as soon as the track pauses, stops or is flushed (ahead of its time: a player stops its
+track once it has written the last samples), and otherwise once the track has written nothing for 25 ms and what it
+wrote has played 40 ms ago, at most about 67 ms after its time, so a link of 40 ms each way still leaves it within the
+120. The page keeps a decoder per track for at most 30 s of silence (16 at most), and closes them all when its socket
+closes or the app restarts its process.
 
 Not done: a per-session switch for viewers, a beam session in a tab (the agent's route is not checked), sound in
 compare mode's panes, and a seekable resync beyond dropping late chunks. `scripts/audio-tap-check.py PORT CLIP.aac`
