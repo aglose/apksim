@@ -1650,15 +1650,18 @@ async function beamSetup() {
   } catch (e) { return; }
   if (typeof cfg.protocol !== "number") return;
   beam.site = typeof cfg.apksim === "string" ? cfg.apksim : "";
-  // serve --offer-install: never in an embedded page (the host page owns what its visitors see) or with ?install=0.
-  getMac.on = cfg.offerInstall === true && !embed && params.get("install") !== "0";
   beam.max = cfg.protocol; beam.min = typeof cfg.minProtocol === "number" ? cfg.minProtocol : cfg.protocol;
+  // A browser that does not know the permission (Safari, Firefox) cannot reach an agent: no menu, and no card either.
   try { perm = (await navigator.permissions.query({ name: "loopback-network" })).state; } catch (e) { return; }
-  if (perm === "denied") { getMac.on = false; return; }
+  if (perm === "denied") return;
+  // serve --offer-install, only where beam is offered (set here, past the returns above): never in an embedded page (the
+  // host page owns what its visitors see) or with ?install=0.
+  let offer = cfg.offerInstall === true && !embed && params.get("install") !== "0";
   // apksim needs Apple Silicon: a browser that says it runs on an Intel Mac is not offered it.
-  try { if (getMac.on && navigator.userAgentData && (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture === "x86") getMac.on = false; }
+  try { if (offer && navigator.userAgentData && (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture === "x86") offer = false; }
   catch (e) { /* not said: offered */ }
   beam.port = cfg.port; beam.url = "http://127.0.0.1:" + cfg.port;
+  getMac.on = offer;
   $("runOn").hidden = false;
   // Already allowed: find the agent now, and run there when the visitor chose it (or this site is allowed there).
   if (perm === "granted") {
@@ -1894,7 +1897,7 @@ function macFallback(sock, why) {
 // waits for it, asking it every few seconds; once it answers, the session moves there as the menu moves it (with its data
 // unless "With its data" is unticked). Nothing is asked before the visitor presses something, and nothing leaves this
 // machine but those requests to 127.0.0.1. "Not now" hides it for GETMAC_SNOOZE_MS in this browser.
-const getMac = { on: false, timer: 0, waiting: 0, shown: false };
+const getMac = { on: false, timer: 0, gen: 0, waiting: 0, shown: false };
 const GETMAC_AFTER_MS = 20000, GETMAC_POLL_MS = 3000, GETMAC_WAIT_MS = 15 * 60000, GETMAC_SNOOZE_MS = 14 * 86400000;
 const GETMAC_KEY = "apksim.getMac";
 function macOption() { return $("runOn").querySelector('option[value="mac"]'); }
@@ -1906,15 +1909,18 @@ function getMacSnoozed() {
 }
 function getMacSay(text) { $("getMacState").textContent = text || ""; }
 // A session on the server showed its first frame: offered after it has run a while, if still no agent is known.
+// Counted from that session's first frame: a timer an earlier session (or socket: a Start, a reconnect) armed is dropped.
 function getMacArm() {
+  if (getMac.timer && getMac.gen !== startGen) { clearTimeout(getMac.timer); getMac.timer = 0; }
   if (!getMac.on || getMac.shown || getMac.timer || beam.ok || !ws || ws.onMac || viewer) return;
+  const gen = getMac.gen = startGen;
   getMac.timer = setTimeout(() => {
     getMac.timer = 0;
-    if (ws && !ws.onMac && !ended && !beam.ok && !macOption().disabled) getMacShow();
+    if (gen === startGen && ws && !ws.onMac && !ended && !beam.ok && !macOption().disabled) getMacShow();
   }, GETMAC_AFTER_MS);
 }
 function getMacShow(why) {
-  if (!getMac.on || beam.ok || getMacSnoozed() && !why) return;
+  if (!getMac.on || !beam.url || beam.ok || getMacSnoozed() && !why) return;
   getMac.shown = true;
   $("getMac").hidden = false;
   if (why) getMacSay(why);

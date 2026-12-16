@@ -99,7 +99,7 @@ Inspect HTTP(S) traffic live, forward app requests to a backend running on your 
 <div class="beam-step-num">1</div>
 **Silent when not installed**
 
-Visitors without apksim never see a browser prompt or extra UI. In Chromium on an Apple Silicon Mac, a **Run on this Mac** control appears and connects only when clicked. A server started with `--offer-install` also shows them how to get apksim (still with no prompt until they click).
+Visitors without apksim never see a browser prompt, and nothing connects until they click: in Chromium on an Apple Silicon Mac, a **Run on this Mac** control appears and connects only when clicked. By default that control is all they see; a server started with `--offer-install` also shows them, there, a card with how to get apksim.
 </div>
 <div class="beam-step" markdown>
 <div class="beam-step-num">2</div>

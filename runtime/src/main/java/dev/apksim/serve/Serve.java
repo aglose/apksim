@@ -456,7 +456,7 @@ public final class Serve {
       }
       i++;
     }
-    if (s.offerInstall && !s.allowBeam) {
+    if (s.offerInstall && !s.allowBeam && !s.beam) {  // `apksim beam` refuses it with the options it takes (run)
       System.err.println("apksim serve: --offer-install needs --allow-beam (the page moves the session to the visitor's Mac with it)");
       System.exit(2);
     }

@@ -75,7 +75,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   fallback to the server), `beam-size-check.py` (Fill mode and the simulator window as two views of one display, in
   Chrome), `beam-move-check.py` (a running session moved between the server and this Mac with no blank frame, and
   with its data, in Chrome), `beam-onboard-check.py` (`serve --offer-install`: the page's "Run it on your Mac" card
-  shown only when it should be, `?install=0` and the server's default turning it off, no request to the agent's port
+  drawn only when it should be (not in a browser without the loopback permission either), nothing the page hides
+  drawn, `?install=0` and the server's default turning it off, no request to the agent's port
   before a click, and Continue waiting for an agent started meanwhile and moving the session there with its data, in
   Chrome), `beam-launchd-check.py` (the launchd agent's jobs and its socket-activated start and idle exit, with a
   stand-in for launchd; `--real` installs a test LaunchAgent), `beam-version-check.py` (a page switching the version,

@@ -6,9 +6,10 @@ over the DevTools protocol:
 
 A Mac visitor with no apksim, on a page whose browser has not been asked for apps on this device: the "Run it on your
 Mac" card is hidden at first and shown once the server's session has run a while, with the install commands the README
-documents, and nothing reaches the agent's port meanwhile (a listener there counts connections). Not shown with
-`?install=0`, in an embedded page, to a browser that says it is not on a Mac, nor by a server without
-`--offer-install` (whose /api/beam says so). "Not now" keeps it hidden after a reload. Then a visitor whose browser
+documents, and nothing reaches the agent's port meanwhile (a listener there counts connections); "shown" is drawn (not
+just without the hidden attribute), and nothing the page hides is drawn. Not shown with `?install=0`, in an embedded
+page, to a browser that says it is not on a Mac or does not know the loopback-network permission (Safari, Firefox: the
+query made to throw), nor by a server without `--offer-install` (whose /api/beam says so). "Not now" keeps it hidden after a reload. Then a visitor whose browser
 allows the agent's port but who has no agent yet: picking "On this Mac" shows the card at once; Continue waits; an
 agent started meanwhile (the install) is found, and the session moves there with its data (the test app's slot screen:
 what it wrote on the server is there at its start on this Mac). A page that finds an agent shows no card.
@@ -35,7 +36,14 @@ spec.loader.exec_module(bp)
 OK = True
 # What the card must say: the README's install line, then the launchd agent (website/pages/beam.md).
 COMMANDS = "brew tap aglose/apksim && brew trust aglose/apksim && brew install apksim\napksim beam install"
-SHOWN = '!document.getElementById("getMac").hidden'
+# Drawn, not just without its hidden attribute: the card is a flex .card, shown whatever the attribute says unless the
+# page's [hidden] rule hides it.
+SHOWN = 'document.getElementById("getMac").checkVisibility()'
+# Every element the page hides (the card, the menu, rows and cards for later) is not drawn: the [hidden] rule holds.
+HIDDEN_HIDDEN = '[...document.querySelectorAll("[hidden]")].filter(e => e.checkVisibility()).map(e => e.id || e.tagName).join(",")'
+# A browser without the loopback-network permission (Safari, Firefox, an older Chrome): the query throws.
+NO_LOOPBACK = ('{ const q = navigator.permissions.query.bind(navigator.permissions); navigator.permissions.query = d =>'
+               ' d && d.name === "loopback-network" ? Promise.reject(new TypeError("unknown permission")) : q(d); }')
 
 
 def check(c, what):
@@ -104,7 +112,7 @@ def main():
     subprocess.run([apksim, "beam", "trust", "allow", granted], capture_output=True, check=True)
     prof = tempfile.mkdtemp(prefix="beam-onboard-chrome-")
     procs = [subprocess.Popen([apksim, "serve", "--port", str(sp), "--allow-beam", "--offer-install", "--beam-port", str(gp),
-                               "--apps", apk, "--max", "5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+                               "--apps", apk, "--max", "8"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
              subprocess.Popen([apksim, "serve", "--port", str(sp2), "--allow-beam", "--beam-port", str(gp), "--apps", apk],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
     listener, hits = counter(gp)
@@ -125,12 +133,15 @@ def main():
         until(lambda: up(cp, "/json/version"), 20)
         cdp = bp.Cdp(cp)
 
-        def tab(url, ua=None):
+        def tab(url, ua=None, script=None):
             # A window each: a tab behind another is hidden, and a hidden page draws no frame (nor arms the card).
             t = cdp.call("Target.createTarget", {"url": "about:blank", "newWindow": True})
             s = cdp.call("Target.attachToTarget", {"targetId": t["targetId"], "flatten": True})["sessionId"]
             if ua:
                 cdp.call("Emulation.setUserAgentOverride", ua, s)
+            if script:
+                cdp.call("Page.enable", {}, s)
+                cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": script}, s)
             cdp.call("Page.navigate", {"url": url}, s)
             return s, t["targetId"]
 
@@ -143,9 +154,12 @@ def main():
                                                           "model": "", "mobile": False}}
         tabs = {"offered": tab(f"{page}/?app={app}"), "install=0": tab(f"{page}/?app={app}&install=0"),
                 "embedded": tab(f"{page}/?embed=1&app={app}"), "not a Mac": tab(f"{page}/?app={app}", win),
-                "no --offer-install": tab(f"{plain}/?app={app}")}
-        check(until(lambda: all(frames(s) for s, _ in tabs.values()), 60), "a session on the server in each of five tabs")
+                "no --offer-install": tab(f"{plain}/?app={app}"),
+                "a browser without the loopback permission": tab(f"{page}/?app={app}", script=NO_LOOPBACK)}
+        check(until(lambda: all(frames(s) for s, _ in tabs.values()), 60), f"a session on the server in each of {len(tabs)} tabs")
         s1 = tabs["offered"][0]
+        drawn = cdp.ev(s1, HIDDEN_HIDDEN)
+        check(drawn == "", f"nothing with the hidden attribute is drawn ({drawn or 'none'})")
         perm = cdp.ev(s1, '(async () => { try { return (await navigator.permissions.query({name: "loopback-network"})).state; } catch (e) { return "n/a"; } })()')
         time.sleep(8)
         check(not cdp.ev(s1, SHOWN), f"not shown in the first seconds of the session (the browser's permission: {perm})")
@@ -156,9 +170,11 @@ def main():
                          '&& document.getElementById("getMacState").getAttribute("role") === "status"'), "  a labelled region with a status line")
         check(cdp.ev(s1, "!document.getElementById('getMacGo').disabled && document.activeElement !== document.getElementById('getMacGo')"),
               "  Continue enabled, and focus not taken")
-        for name in ("install=0", "embedded", "not a Mac", "no --offer-install"):
+        for name in ("install=0", "embedded", "not a Mac", "no --offer-install", "a browser without the loopback permission"):
             check(not cdp.ev(tabs[name][0], SHOWN), f"not shown: {name}")
-        check(cdp.ev(tabs["not a Mac"][0], 'document.getElementById("runOn").hidden'), "  (nor the menu, off a Mac)")
+        for name in ("not a Mac", "a browser without the loopback permission"):
+            check(not cdp.ev(tabs[name][0], 'document.getElementById("runOn").checkVisibility() || getMac.on'),
+                  f"  (nor the menu, nor offered at all: {name})")
         check(hits[0] == 0, f"nothing reached the agent's port before a click ({hits[0]} connections)")
 
         # "Not now" keeps it hidden in this browser, a reload included.
@@ -171,7 +187,9 @@ def main():
                 cdp.call("Target.closeTarget", {"targetId": t})
         until(lambda: frames(s1), 40)
         time.sleep(25)
-        check(frames(s1) and not cdp.ev(s1, SHOWN), "and after a reload, past the delay")
+        f1, sh1 = frames(s1), cdp.ev(s1, SHOWN)
+        check(f1 and not sh1, f"and after a reload, past the delay (frames: {f1}, shown: {sh1}, "
+              + str(cdp.ev(s1, 'document.getElementById("log").textContent.slice(-160)')).replace(chr(10), " | ") + ")")
         cdp.ev(s1, 'document.getElementById("stop").click(); 1')
         cdp.call("Target.closeTarget", {"targetId": tabs["offered"][1]})
 
