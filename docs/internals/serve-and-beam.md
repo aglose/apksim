@@ -253,7 +253,8 @@ containers' `eth0`, plus `rate CAP` on server egress; `limit 1000` packets). Sha
 five `t` messages (verified offset `-2.0..+3.1 ms`; measured RTT 20.6-26.6 / 80.8-87.8 / 150.4-155.3 ms), runs a 5 s
 continuous alternating 120 Hz drag on the Home list (~110-115 fps unshaped), then switches to the Shader tab (~9-10 fps
 on Linux CPU Skia) for 3.5 s. Full grid: 3 RTTs (20, 80, 150 ms) x 5 losses (0, 0.5, 1, 2, 5%) x 3 caps (none, 10,
-3 Mbps) x 2 codecs (`vp9`, `h264`) x 2 modes (adaptive default vs pinned `--bitrate 4000`) = 180 cells.
+3 Mbps) x 2 codecs (`vp9`, `h264`) x 2 modes (adaptive default vs pinned `--bitrate 4000`) = 180 cells. The grid was run with
+`--symmetric-loss` (loss on both containers' `eth0`); without it the script shapes loss on the downlink only.
 
 **Adaptive bitrate (default) — VP9 vs H.264, `cap=none` and `cap=3 Mbps`** (`cap=10 Mbps` tracks `cap=none` within
 run-to-run noise because VP9 drag uses 0.03-0.14 MB/s and H.264 drag 0.04-0.24 MB/s; "Stall" is the longest gap
@@ -342,7 +343,8 @@ bitrate slashed 4000 -> 1500 kbps). Three interactions in `Session.java` and `Pa
    release a pace below `1.15 * RTT` (92 ms at 80 ms RTT, 173 ms at 150 ms RTT); once set, a transient stall pins the
    stream at 25-40 fps for 8-128 s.
 
-Measured A/B (2 interleaved rounds, VP9 adaptive, symmetric loss, `Session.frameIntervalMs` initialized to `16.7 ms`
+Measured A/B with a local prototype of the changes below (not in this commit; the follow-up WebSocket-tuning pull
+request ships them) (2 interleaved rounds, VP9 adaptive, symmetric loss, `Session.frameIntervalMs` initialized to `16.7 ms`
 with downward EMA `0.5`, `MAX_WAITING = 6`, `Pacer.fastEase` subtracting `linkMs`, plus `--in-flight 24`; plus a 1-round
 isolation pass with `--in-flight 8`):
 
@@ -376,13 +378,16 @@ isolation pass with `--in-flight 8`):
 a fresh amd64 image hit an active Ubuntu `archive.ubuntu.com`/`security.ubuntu.com` mirror-sync 404/size-mismatch, and
 `Standby.java`/`apksim` are unchanged since 0.92.1 — 5 interleaved pairs):
 
-| Platform | Cold client first frame med (min-max) | Warm standby first frame med (min-max) | Speedup | Standby boot / refill med | `serve` idle cgroup | `serve` + standby cgroup (peak) | Standby delta cgroup / `RssAnon` / `VmRSS` | Standby 30 s idle CPU |
+| Platform | Cold client first frame med (min-max) | Warm standby first frame med (min-max) | Speedup | Standby ready after health OK / refill med | `serve` idle cgroup | `serve` + standby cgroup (peak) | Standby delta cgroup / `RssAnon` / `VmRSS` | Standby 30 s idle CPU |
 |---|---|---|---|---|---|---|---|---|
 | `linux/arm64` (native, 7 pairs) | 516 ms (506-539) | **222 ms** (214-239) | **2.3x (-294 ms)** | 607 ms / 832 ms (816-843) | 38.8 MB | 94.7 MB (160.0 MB) | **+55.9 MB** / 47.1 MB / 138.2 MB | **0.20%** (0.77 s boot CPU) |
 | `linux/amd64` (Rosetta, 5 pairs) | 1689 ms (1663-1968) | **697 ms** (682-792) | **2.4x (-992 ms)** | 1719 ms / 1833 ms (1826-1848) | 84.9 MB | 190.0 MB (244.8 MB) | **+105.1 MB** / 105.2 MB / 186.7 MB | **0.40%** (2.03 s boot CPU) |
 
 Note: idle standby anonymous memory on `linux/arm64` is now **47.1 MB** (+55.9 MB container cgroup after the 5.5 s
-`HeapTrim.trimMalloc()`), ~3x smaller than the earlier ~175-190 MB figure in `docs/serve.md`.
+`HeapTrim.trimMalloc()`), ~3x smaller than the earlier ~175-190 MB figure in `docs/serve.md` (the follow-up pull
+request that turns the Linux standby on updates it). "Standby ready after health OK" is timed from `serve` answering
+its health check, so the standby's full boot is somewhat longer; refill is timed from the warm session's first frame
+and includes closing that session.
 
 **Concurrent sessions in one container (`linux/arm64`, `--max 4`, warm APK cache):**
 
@@ -393,7 +398,8 @@ Note: idle standby anonymous memory on `linux/arm64` is now **47.1 MB** (+55.9 M
 | Tight memory `--memory 1g`, `--warm-standby 1` | — | S1-S3 ok (227 / 231 / 222 ms, 886 MB, 3 inst + standby); S4 triggers kernel OOM-kill of 1 earlier instance (882 MB, 3 inst) | 1 GiB cannot fit 4 concurrent sessions regardless of standby (~250-300 MB/session). |
 | Tight memory `--memory 1536m`, `--warm-standby 1` | — | S1-S4 all healthy (**278 / 276 / 262 / 235 ms**, 1171 MB, 4 inst + standby, 0 OOMs) | 1.5 GiB comfortably fits 4 sessions + `serve` + 1 standby on arm64. |
 
-**First-session time in a fresh container with cache volume mounts (`linux/arm64`, 3 runs each, `--warm off`):**
+**First-session time in a fresh container with cache volume mounts (`linux/arm64`, 3 runs each, `--warm off`; the
+`work/cache:ro` row is one run of each, since both fail):**
 
 | Cache mount | Cold (`--warm-standby 0`) med (min-max) | Warm (`--warm-standby 1`) med (min-max) | Notes |
 |---|---|---|---|

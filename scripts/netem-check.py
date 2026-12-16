@@ -6,11 +6,14 @@ second container on a dedicated Docker bridge network, applying `tc qdisc replac
 RTT, packet loss and downlink bandwidth without touching loopback traffic between `serve` and its Android instance.
 
 Usage:
-    # Full Track 3B grid (RTT 20/80/150 ms x loss 0/0.5/1/2/5% x cap none/10/3 Mbps x vp9/h264 x adaptive/pinned):
-    python3 scripts/netem-check.py --image apksim:neon-p3-netem --apk testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+    # Build a Linux image first (`scripts/docker-build.sh apksim:mine --platform linux/arm64`); the script adds `tc` on
+    # top of it as `apksim:mine-netem` once and keeps that image as a cache (`docker rmi` it when done).
+    # Full Track 3B grid (RTT 20/80/150 ms x loss 0/0.5/1/2/5% x cap none/10/3 Mbps x vp9/h264 x adaptive/pinned),
+    # with loss on both directions as in docs/internals/serve-and-beam.md:
+    python3 scripts/netem-check.py --image apksim:mine --symmetric-loss --apk testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
 
     # Focused subset or quick check:
-    python3 scripts/netem-check.py --image apksim:neon-p3-netem --apk ... --rtts 20,80 --losses 0,1,2 --caps none,3 --codecs vp9,h264 --modes adaptive
+    python3 scripts/netem-check.py --image apksim:mine --symmetric-loss --apk ... --rtts 20,80 --losses 0,1,2 --caps none,3 --codecs vp9,h264 --modes adaptive
 
     # Worker mode (drive an already-running server directly, no Docker/tc orchestration):
     python3 scripts/netem-check.py --worker --url http://server:8080 --token /tmp/tok --app ID --codec vp9
@@ -77,6 +80,7 @@ def summarize_phase(frames, start_ms, end_ms, stats_samples, start_stats, end_st
     if prev_pace is not None and end_pace is not None and end_pace != prev_pace:
         pace_changes += 1
 
+    stats_missing = start_stats is None or end_stats is None
     kd0 = (start_stats or {}).get("keyDrops", 0)
     kd1 = (end_stats or {}).get("keyDrops", kd0)
     if end_stats and "bitrateKbps" in end_stats:
@@ -98,7 +102,8 @@ def summarize_phase(frames, start_ms, end_ms, stats_samples, start_stats, end_st
         "stallMaxMs": round(longest_stall, 1),
         "interGapP95Ms": r1(percentile(inter_gaps, 95)),
         "keyframesRx": keyframes_rx,
-        "keyDrops": max(0, kd1 - kd0),
+        "keyDrops": None if stats_missing else max(0, kd1 - kd0),
+        "statsMissing": stats_missing,
         "keyDropsTotal": kd1,
         "paceChanges": pace_changes,
         "paceMaxMs": max(paces) if paces else 0,
@@ -145,8 +150,9 @@ def run_worker(args):
     def fetch_stats(timeout=3.0):
         s.stats = {}
         s.ws.send("stats")
-        s.pump(timeout, until=lambda: "keyDrops" in s.stats)
-        return dict(s.stats)
+        got = s.pump(timeout, until=lambda: "keyDrops" in s.stats)
+        # None (not {}) when no answer came, so a missing snapshot is reported rather than read as 0 keyframe drops.
+        return dict(s.stats) if got else None
 
     # Capture every `s ` message as a timestamped stats sample by tracking s.texts length.
     def collect_s_messages(texts_from):
@@ -521,7 +527,7 @@ def main():
     ap.add_argument("--shader-secs", type=float, default=4.0)
 
     # Orchestrator args
-    ap.add_argument("--image", default="apksim:neon-p3-netem", help="Docker image to test.")
+    ap.add_argument("--image", required=True, help="Linux apksim image to test (scripts/docker-build.sh TAG).")
     ap.add_argument("--apk", help="Path to APK under $HOME.")
     ap.add_argument("--rtts", default="20,80,150", help="Comma-separated RTTs in ms.")
     ap.add_argument("--losses", default="0,0.5,1,2,5", help="Comma-separated packet loss percentages.")

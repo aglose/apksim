@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures `apksim serve` warm-launch standbys (`--warm-standby 1` vs `0`) on Linux Docker (Track 3C).
 
-Runs five measurements against a Linux apksim Docker image:
+Runs four measurements against a Linux apksim Docker image:
   1. Interleaved cold vs warm-standby first-frame time (N pairs, warm APK cache), plus standby refill time.
   2. Idle memory (VmRSS, RssAnon, PSS, container cgroup memory.current) and idle CPU of `serve` alone vs with a standby.
   3. Concurrent sessions (2-4 sessions in one container): staggered arrivals, simultaneous burst, and tight memory limits.
@@ -9,8 +9,8 @@ Runs five measurements against a Linux apksim Docker image:
      and `work/cache:rw`), each with `--warm-standby 0` and `1`.
 
 Usage:
-    python3 scripts/standby-linux-bench.py --image apksim:neon-p3 --apk testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
-    python3 scripts/standby-linux-bench.py --image apksim:neon-p3-amd64 --platform linux/amd64 --apk ... --only interleaved,idle
+    python3 scripts/standby-linux-bench.py --image apksim:mine --apk testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+    python3 scripts/standby-linux-bench.py --image apksim:mine-amd64 --platform linux/amd64 --apk ... --only interleaved,idle
 """
 import argparse
 import concurrent.futures
@@ -177,9 +177,9 @@ for pid in sorted(os.listdir('/proc')):
         cmd = open(f'/proc/{pid}/cmdline', 'rb').read().replace(b'\x00', b' ').decode('utf-8', 'replace').strip()
     except Exception:
         continue
-    if 'java' not in cmd:
-        continue
     ipid = int(pid)
+    if 'java' not in cmd or ipid == os.getpid():  # this probe's own command line names java and Serve
+        continue
     role = 'serve' if 'dev.apksim.serve.Serve' in cmd else ('standby' if ipid in waiting_standbys else 'instance')
     status = {}
     try:
@@ -286,6 +286,7 @@ def bench_interleaved(args, token, run_dir, apk_dir, apk_name, warm_cache):
     shutil.copytree(warm_cache, c_cache)
     shutil.copytree(warm_cache, w_cache)
     cold_client, cold_srv, warm_client, warm_srv, refill_ms = [], [], [], [], []
+    failed_runs = []  # (kind, run, error): kept out of the medians, printed and saved
     try:
         start_serve(c_name, args.image, args.platform, c_port, apk_dir, apk_name, run_dir,
                     warm_standby=0, cache_mount=f"{c_cache}:/opt/apksim/work/cache")
@@ -312,8 +313,11 @@ def bench_interleaved(args, token, run_dir, apk_dir, apk_name, warm_cache):
                     s, m = open_session_first_frame(c_port, token, c_app)
                     close_session(s)
                     wait_no_sessions(c_port, token)
-                    cold_client.append(m.get("clientFirstFrameMs"))
-                    cold_srv.append(m.get("serverFirstFrameMs"))
+                    if "error" in m:
+                        failed_runs.append(("cold", i + 1, m["error"]))
+                    else:
+                        cold_client.append(m.get("clientFirstFrameMs"))
+                        cold_srv.append(m.get("serverFirstFrameMs"))
                     print(f"  run {i+1} cold: client={m.get('clientFirstFrameMs')}ms srv={m.get('serverFirstFrameMs')}ms", flush=True)
                 else:
                     wait_standby_sock(w_name, timeout=45)
@@ -325,8 +329,11 @@ def bench_interleaved(args, token, run_dir, apk_dir, apk_name, warm_cache):
                     # Measure standby refill from first frame until next socket is ready.
                     rf = wait_standby_sock(w_name, timeout=45)
                     rf_from_ff = round((time.time() - t_ff) * 1000.0, 1) if rf is not None else None
-                    warm_client.append(m.get("clientFirstFrameMs"))
-                    warm_srv.append(m.get("serverFirstFrameMs"))
+                    if "error" in m:
+                        failed_runs.append(("warm", i + 1, m["error"]))
+                    else:
+                        warm_client.append(m.get("clientFirstFrameMs"))
+                        warm_srv.append(m.get("serverFirstFrameMs"))
                     if rf_from_ff is not None:
                         refill_ms.append(rf_from_ff)
                     print(f"  run {i+1} warm: client={m.get('clientFirstFrameMs')}ms srv={m.get('serverFirstFrameMs')}ms refill={rf_from_ff}ms", flush=True)
@@ -334,13 +341,17 @@ def bench_interleaved(args, token, run_dir, apk_dir, apk_name, warm_cache):
         stop_container(c_name)
         stop_container(w_name)
     res = {
-        "initialStandbyBootMs": init_boot,
+        # From serve answering its health check, not from the container start: the standby is already booting by then.
+        "standbyReadyAfterHealthMs": init_boot,
+        "failedRuns": failed_runs,
         "coldClientMs": summary_stats(cold_client),
         "coldServerMs": summary_stats(cold_srv),
         "warmClientMs": summary_stats(warm_client),
         "warmServerMs": summary_stats(warm_srv),
         "standbyRefillFromFirstFrameMs": summary_stats(refill_ms),
     }
+    for kind, run, err in failed_runs:
+        print(f"  FAILED {kind} run {run}: {err}", flush=True)
     print("  SUMMARY:", json.dumps({k: {kk: vv for kk, vv in v.items() if kk != "values"} if isinstance(v, dict) else v for k, v in res.items()}), flush=True)
     return res
 
@@ -440,7 +451,8 @@ def bench_concurrent(args, token, run_dir, apk_dir, apk_name, warm_cache):
                     time.sleep(2.5)
                     mem = container_mem_mb(name)
                     procs = proc_snapshot(name)
-                    ffs = sorted(m.get("clientFirstFrameMs") for m in metrics if m.get("clientFirstFrameMs") is not None)
+                    ffs = sorted(m.get("clientFirstFrameMs") for m in metrics
+                                 if "error" not in m and m.get("clientFirstFrameMs") is not None)
                     out[scenario][label] = {
                         "sessions": metrics,
                         "firstFramesSortedMs": ffs,
@@ -554,7 +566,7 @@ def bench_cache_volume(args, token, run_dir, apk_dir, apk_name, warm_cache):
 
 def main():
     ap = argparse.ArgumentParser(description="Benchmark apksim serve warm standbys on Linux Docker (Track 3C).")
-    ap.add_argument("--image", default="apksim:neon-p3")
+    ap.add_argument("--image", required=True, help="Linux apksim image (scripts/docker-build.sh TAG --platform ...)")
     ap.add_argument("--platform", help="Optional docker --platform (e.g. linux/arm64, linux/amd64).")
     ap.add_argument("--apk", required=True)
     ap.add_argument("--port", type=int, default=18080)
