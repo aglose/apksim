@@ -92,7 +92,8 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
   the 128-connection limit, so a large `--max-viewers` times `--max` sessions needs the process's descriptor limit
   (`ulimit -n`) to allow it.
 - `--quality Q` (default 80): the JPEG quality of the stream.
-- `--bitrate KBPS` (default 4000): the H.264 stream's average bit rate (see "Stream").
+- `--bitrate KBPS` (default 4000): the H.264 stream's average bit rate (see "Stream"). An app's ordinary screens use
+  1-2 Mbps of it; more sharpens heavy motion and new screens (measured below).
 - `--in-flight N` (default 8, 1-32): the most frames in flight to a tab (below); 2 is the old fixed window.
 - `--codec auto|jpeg` (default `auto`): `auto` gives a tab H.264 when it asks and the instance has an encoder;
   `jpeg` always streams JPEG. In a macOS virtual machine, where VideoToolbox's low-latency H.264 session opens but
@@ -582,8 +583,10 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
   - H.264, when the tab asks for it (`/ws?...&codec=h264`: the page does when `VideoDecoder.isConfigSupported`
     says it decodes `avc1`; `?codec=jpeg` in the page's URL keeps it on JPEG) and the instance has an encoder:
     VideoToolbox on the Mac, OpenH264 on Linux (the image installs `libopenh264-7`; without it the stream stays
-    JPEG). Serve tells the tab which it got (`c h264` or `c jpeg`) before the first frame. Low-latency settings: no
-    frame reordering (no B-frames), each frame out as it goes in, an average of `--bitrate` kbps, keyframes only for
+    JPEG; its budget per frame follows the time between frames, so 120 fps stays near `--bitrate` and the frames
+    after a pause, a new screen and the sharpening passes below, get up to three times the share). Serve tells the
+    tab which it got (`c h264` or `c jpeg`) before the first frame. Low-latency settings: no frame reordering (no
+    B-frames), each frame out as it goes in, an average of `--bitrate` kbps, keyframes only for
     a new viewer, a size change (rotation, device), or when asked (`key` from the tab, after a decoder error). BT.709,
     limited range, named in the stream. Each frame is one access unit in Annex B, the SPS and PPS in front of every
     keyframe, so the page configures its decoder from the keyframe itself (codec string from the SPS). Once the screen
@@ -954,9 +957,19 @@ under Rosetta), the client on the Mac through the published port.
   visibly blockier at 4 Mbps (`--bitrate` raises it).
 - VideoToolbox's encode is waited for on the encoder thread, ~2 ms longer than JPEG on a phone screen, which costs
   some frames while dragging (72 against 82 fps); on a tablet screen it is half JPEG's time.
-- Linux: OpenH264 in software (the image, `SCREEN_CONTENT_REAL_TIME`), from CI's run of the check (x86-64 image on
-  a GitHub runner, 2026-11-08): dragging 3.1 MB/s, 75 fps with JPEG, against 0.07 MB/s, 51 fps with H.264; encode
-  17 ms median (JPEG 8 ms). The Shader tab runs on the CPU there (a few frames a second), so it says nothing about
-  the stream. The encode is single-threaded (`iMultipleThreadIdc` 1); not measured on Colima here.
+- Linux: OpenH264 in software (the image). From CI's run of the check (x86-64 image on a GitHub runner, 2026-11-08),
+  with the encoder's first settings (its screen-content preset): dragging 3.1 MB/s, 75 fps with JPEG, against 0.07
+  MB/s, 51 fps with H.264; encode 17 ms median (JPEG 8 ms). The Shader tab runs on the CPU there (a few frames a
+  second), so it says nothing about the stream.
+- Linux since 2026-12-15 (the camera preset, the budget following the time between frames, a vectorized conversion;
+  docs/internals/serve-and-beam.md "Linux encoder"), the arm64 image on Colima (4 CPUs for the container), the check
+  twice against 0.92.0's image, interleaved: H.264 encode 10.5-10.8 → 2.4-2.6 ms median, drag 82-83 → 78-81 fps (the
+  check's drag moves every ~11 ms: the app's rate, not the encoder's), 0.11 → 0.17-0.18 MB/s; the Shader tab's
+  9 fps 0.05 → 0.22 MB/s (frames 110 ms apart get 3x the share). On recorded phone frames (the test app's lists, six
+  screens switched, a dense synthetic feed, 4000 kbps): a frame encoded in 1.6-2.5 ms instead of 9-12 (a new screen
+  6 instead of 24-53), the BGRA to I420 conversion 0.24 instead of 1.44 ms, still screens settling up to 5 dB sharper
+  (luma PSNR: the test app's lists 52.9 and 50.2 dB against 47.6 and 45.1; after a new screen 42.2 against 38.4), the
+  dense feed scrolling at 4.2 Mbps and 36.6 dB (was 3.2 Mbps, 35.1 dB at 60 fps, and 5.4 Mbps at 120 fps). Before,
+  `--bitrate` above 4000 changed little on Linux; now 6000 settles a new screen at 47.2 dB.
 - The latency figures in the tab (and the check) compare the instance's clock with the tab's after matching them
   over the WebSocket (the quickest of a few round trips), so they hold across machines.

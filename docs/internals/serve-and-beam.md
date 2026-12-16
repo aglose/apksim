@@ -13,7 +13,7 @@ the rest goes to `STATE/serve/logs/<session>.log`). Serve opens two control conn
 after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
 on its own thread; `redraw` makes the Host draw one for a new subscriber), or as H.264 when the tab asked
 (`codec=h264`, sent by the page when WebCodecs decodes it) and the instance has an encoder (VideoToolbox; OpenH264
-in the image), answered `c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
+in the image: "Linux encoder" below), answered `c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
 request, and a still screen encoded twice more to sharpen it; `--bitrate` (4000 kbps), `--codec jpeg` turns it off.
 Serve relays frames with at most two in flight per tab (the page acknowledges each one decoded and shows it at its
 next display refresh, from a queue of at most two, pacing the instance to that display with `vsync`; with H.264 a tab that
@@ -106,6 +106,79 @@ memory; `ci-smoke.sh` runs it against the image. Measured 2026-11-05 (test app):
 tap to frame ~25 ms, Shader tab streamed at 120 fps (4 ms encode, ~100 KB a frame), 370-620 MB resident per session;
 Linux image (Rosetta) first frame 6-10 s cold, tap to frame 44-61 ms, ~700 MB a session. The page's latency figures
 match the tab's clock to the server's (`t` messages), so frame times compare across machines.
+
+### Linux encoder (`native/linux/h264enc_linux.c`)
+
+OpenH264 2.4 (Ubuntu's `libopenh264-7`, Constrained Baseline only), one thread, one slice, `RC_BITRATE_MODE`, no
+frame skipping, keyframes only when asked. Three things changed after measuring it (2026-12-15) with
+`native/linux/h264enc_bench.c`, which compiles the encoder in, drives it as `FrameStream` does (present times as
+they come, a new viewer's keyframe, the two refinements 120 and 240 ms after the last frame, a `key` on a still
+screen) and decodes every access unit with libavcodec (PSNR of luma against the source's I420, the codec's own loss;
+RGB PSNR is capped near 44 dB on a phone screen by 4:2:0 itself):
+- `CAMERA_VIDEO_REAL_TIME`, not `SCREEN_CONTENT_REAL_TIME`, with background and scene-change detection off. The
+  screen preset took 9-12 ms a phone frame on arm64 (8-17 under Rosetta), and 24 ms (p50) to 53 ms (p95) on a frame
+  that shows a new screen, which it turns into an unasked IDR and encodes twice; the camera preset takes 1.6-2.5 ms,
+  6-12 ms on a new screen, with no unasked keyframes. Its quality for the bits is about the same in motion (on a dense
+  synthetic feed of photo-like pictures and text, 1 dB lower at the same rate) and better on UI screens.
+- The target follows the real time between frames (`setRate`): OpenH264 budgets bitrate / frame rate per frame, the
+  rate at most 60 (a higher one is clamped: 120 gave the same bytes as 60), while the stream sends 0-120 frames a
+  second. So the target is `--bitrate` times the smoothed gap over 1/60 s (each gap counted up to 100 ms), between 0.5
+  and 3: at 120 fps the stream stays near `--bitrate` (the old setting sent 5.4 Mbps at 4000 on the dense feed at 120
+  fps, 7.9 on the Shader tab's frames), and the first frames after a pause (a new screen, the refinements) get up to
+  3x the share, which is most of the sharpness gained. The first frame counts as after 33 ms, which lowers the
+  starting quantizer. `--bitrate` now also does something above 4000: the old setting's quantizer floor (screen preset,
+  above 24) held the dense feed at ~3 Mbps whatever it was set to (2.8-3.2 Mbps at 4000-12000).
+- BGRA to I420 in two loops per row pair that GCC vectorizes at -O3 (the image builds `libh264enc.so` with -O3):
+  0.24 ms a phone frame on arm64, 0.62 under Rosetta, against 1.44 and 1.72 for the per-block loop, with the same
+  output (the build checks it against the reference). It runs inside `GetPrimitiveArrayCritical`; the instance's GC is
+  SerialGC, where a collection waits for a critical section to end, now 0.24 ms.
+
+Measured (arm64 image's build stage on Colima, 6 CPUs; phone 822x1782; `--bitrate 4000`; encode p50/p95; "settled":
+luma PSNR of the second refinement; frames: the test app's Home list and Settings scrolled by a held touch, `shot`
+after each step; six screens switched once a second; a synthetic feed of 1/f-noise pictures and Roboto text slid at
+960 and 2400 px/s; the Shader tab's frames):
+
+| Sequence | Encode, old → new (ms) | Rate (Mbps) | Motion PSNR-Y (dB) | Settled (dB) |
+|---|---|---|---|---|
+| Home list, 6 px a frame at 120 fps | 9.2/9.8 → 1.6/1.9 | 1.23 → 1.76 | 49.2 → 62.2 | 47.6 → 52.9 |
+| Settings, 8 px a frame at 60 fps | 8.7/9.5 → 1.8/3.0 | 0.47 → 1.72 | 45.4 → 58.1 | 45.1 → 50.2 |
+| A new screen (12 switches) | 23.5/53.4 → 6.0/11.9 (39 → 72 KB a frame) | | | 38.4 → 42.2 |
+| Dense feed, 960 px/s at 60 fps | 9.9/11.1 → 2.2/2.8 | 3.24 → 4.17 | 35.1 → 36.6 | 34.6 → 36.8 |
+| Dense feed, 960 px/s at 120 fps | 9.8/11.0 → 2.2/2.5 | 5.38 → 4.22 | 35.8 → 35.6 | 34.8 → 36.2 |
+| Dense feed, 2400 px/s at 60 fps | 11.9/13.2 → 2.3/2.9 | 3.73 → 4.70 | 31.8 → 35.3 | 32.2 → 35.5 |
+| Shader tab frames at 120 fps | 5.3/5.7 → 3.8/6.3 | 7.88 → 7.32 | 42.9 → 41.8 | 43.9 → 44.0 |
+
+Under Rosetta (linux/amd64 on the same Mac) the bytes and PSNR are identical and the times 8.2-17.4 ms → 2.8-3.5 ms
+(Shader frames 9.1 → 6.2). A fresh encoder's first keyframe: 43.7 → 45.8 dB on Home (14 → 16 KB), 42.9 → 44.6 on
+Settings (29 → 33 KB); a keyframe asked for on a still Settings screen 43.6 → 51.4 dB (32 → 51 KB). At other rates
+(new, settled after a new screen / dense feed at 60 fps): 2000 37.7 dB / 1.9 Mbps 32.3 dB; 6000 47.2 / 6.2 Mbps
+39.6; 8000 48.1 / 8.6 Mbps 42.5 (old: 37.2, 39.2 and 39.7 dB settled, the feed 2.0-3.1 Mbps). Heavy motion overshoots
+more as the rate rises (the 2400 px/s feed: 4.7 Mbps at 4000, 7.9 at 6000, 12.1 at 8000; the Shader frames 11.2 and
+14.7), as the old setting already did on the Shader frames; UI screens use 1-2 Mbps at any of them.
+
+Tried and not kept (same frames, 4000 kbps unless said):
+- `RC_TIMESTAMP_MODE` (the plan's first idea for the frame-rate mismatch): refinements no better or worse (dense feed
+  settled 33.3 against 34.6 dB) and over the rate on fast motion (5.9 Mbps at 2400 px/s; camera preset 6.9).
+  `RC_QUALITY_MODE`: up to 1.8 dB lower at the same bytes. `RC_BUFFERBASED_MODE`: no rate control (keyframes 214-643 KB,
+  the dense feed at 10-18 Mbps once the quantizer floor is lowered).
+- `HIGH_COMPLEXITY` or `MEDIUM`: no better (screen preset 0.2 dB lower, 5-10% slower; camera preset +0.3 dB, 20%
+  slower on the Shader frames). Adaptive quantization and background detection: the screen preset turns both off
+  itself (OpenH264 logs it); in the camera preset adaptive quantization changed nothing, and turning background
+  detection off gave 0.8-2 dB (for up to 20% more bits on fast motion). Long-term reference, `iMaxSpatialBitrate` 3x or 4x, a frame rate of 120: the same bytes and
+  PSNR. A frame rate of 30: the camera preset then sends twice the rate at 60 fps.
+- `iMinQp` 16 with the screen preset: +0.5-2.2 dB settled, and `--bitrate` then scales; with the gap-scaled target
+  (up to 6x) a new screen settles at 42.2 dB, as with the camera preset's 3x, at 4-5x its encode time.
+- Two or four threads with as many slices (screen preset): 9.1 → 7.3 or 7.0 ms (Rosetta 12.6 → 8.6 or 8.3), 1.4 dB
+  lower settled (slices); not needed at 2 ms.
+- `RATE_MAX` 6: a new screen 1.3 dB sharper for 90 KB frames instead of 72 (a slow link waits for each); 2: 49 KB,
+  40.1 dB, and the fast feed further over the rate (5.9 Mbps). Starting at 50 ms instead of 33 (with 6): +3 dB more on
+  new screens, heavy motion 5-21% further over the rate.
+- libyuv or swscale for the conversion: not needed once the C loops vectorize.
+
+Run it on frames of your own: `h264enc_bench SEQ WIDTH HEIGHT KBPS [--csv]` (a line per frame: raw BGRA file, present
+time in ms, 1 for a keyframe, a tag), built against libopenh264-dev and libavcodec (any FFmpeg); settings to compare
+come from the environment (`USAGE`, `RC`, `CPLX`, `MINQP`, `THREADS`/`SLICES`... in `benchTune`). The image's build
+runs `h264enc_bench --selftest` (synthetic frames).
 
 ## MCP server
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
