@@ -704,7 +704,12 @@ final class Session {
         // The request line goes out before the socket is published: a `codec` line written by audioStreamCommand (under
         // the same lock) then always follows it, never comes ahead of it.
         Socket s = connect(port);
-        s.getOutputStream().write(("audiowatch" + (audioOpus ? " opus" : "") + "\n").getBytes(StandardCharsets.US_ASCII));
+        try {
+          s.getOutputStream().write(("audiowatch" + (audioOpus ? " opus" : "") + "\n").getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+          closeQuietly(s);
+          throw e;
+        }
         audiowatch = s;
         Thread.ofVirtual().name("serve-audio-" + id).start(() -> {
           try (BufferedReader r = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII))) {
@@ -1656,9 +1661,12 @@ final class Session {
       }
       controlPort = 0;
       streamReady = false;
-      for (Socket s : new Socket[] {control, stream, netwatch, relaywatch, fwdwatch, hostwatch, audiowatch}) closeQuietly(s);
-      synchronized (this) {
+      for (Socket s : new Socket[] {control, stream, netwatch, relaywatch, fwdwatch, hostwatch}) closeQuietly(s);
+      synchronized (audioLock) {  // watchAudio's lock: one it is opening to the old instance is closed here too
+        closeQuietly(audiowatch);
         audiowatch = null;  // watchAudio opens one per instance
+      }
+      synchronized (this) {
         waiting.clear();
         asideStill = null;
         dropToKey = false;

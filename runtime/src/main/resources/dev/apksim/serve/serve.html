@@ -700,8 +700,15 @@ const opusReady = (async () => {
 })();
 function opusDecoder(track, ch) {
   let d = opusDecoders.get(track);
-  if (d && d.ch === ch && d.dec.state === "configured") { d.last = now(); return d; }
-  if (d && d.dec.state !== "closed") d.dec.close();
+  if (d && d.ch === ch && d.dec.state === "configured") {
+    d.last = now();
+    opusSweep();  // throttled to once a second; also on this path, or a track that keeps playing leaves idle ones open
+    return d;
+  }
+  if (d) {  // replaced in place: out of the map first, so the sweep does not count it and close another track's
+    if (d.dec.state !== "closed") d.dec.close();
+    opusDecoders.delete(track);
+  }
   opusSweep();
   d = { ch, times: [], dec: null, last: now() };
   d.dec = new AudioDecoder({
