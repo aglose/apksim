@@ -50,7 +50,7 @@ https://sim.example.com/?compare=BASE_ID,NEW_ID&labels=Base,PR&appearance=dark&d
 
 - **Mirrored input:** every tap, swipe, key press, deep link, locale, and theme switch goes to both apps. Use **Drive: A only / B only** in the toolbar to re-align screens if flows diverge.
 - **Pixel diff screen:** marks changed pixels in red with a yellow bounding box and displays the diff count and percentage. Adjust the tolerance threshold (`exact`, `8`, `16`, `32`) in the toolbar.
-- **Shared query parameters:** `device`, `appearance`, `locale`, `fontscale`, `open`, `orientation`, `labels=A,B`, and `codec=jpeg` apply to both sessions.
+- **Shared query parameters:** `device`, `appearance`, `locale`, `fontscale`, `open`, `orientation`, `labels=A,B`, `codec=jpeg` and `still=0` (no lossless still frames) apply to both sessions.
 
 ## Automated PR previews in GitHub Actions
 

@@ -85,6 +85,9 @@ CANVAS = """(() => { const d = ctx.getImageData(0, 0, canvas.width, canvas.heigh
   for (let i = 0, j = 0; i < d.length; i += 4) { rgb[j++] = d[i]; rgb[j++] = d[i + 1]; rgb[j++] = d[i + 2]; }
   let s = ""; for (let i = 0; i < rgb.length; i += 32768) s += String.fromCharCode.apply(null, rgb.subarray(i, i + 32768));
   return JSON.stringify([canvas.width, canvas.height, btoa(s)]); })()"""
+# A cheap digest of the canvas (every 7th byte summed with its position), to tell when it stops changing.
+DIGEST = """(() => { const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data; let h = 0;
+  for (let i = 0; i < d.length; i += 7) h = (h * 31 + d[i]) | 0; return canvas.width + "x" + canvas.height + ":" + h; })()"""
 try:
     until(lambda: urllib.request.urlopen(f"http://127.0.0.1:{cp}/json/version").status == 200, 20)
     cdp = bp.Cdp(cp)
@@ -94,6 +97,25 @@ try:
         time.sleep(2)
         cdp.call("Target.closeTarget", {"targetId": t["targetId"]})
     stats = lambda n: json.loads(cdp.ev(pages[n], "JSON.stringify(window.apksimStats())"))
+
+    def settled(n, quiet=1.5, limit=20):
+        """Waits until the page's frame and still counts and its canvas have not changed for `quiet` seconds (a fixed
+        wait read a canvas mid-settle), at most `limit` seconds."""
+        last, since, end = None, time.time(), time.time() + limit
+        while time.time() < end:
+            st = stats(n)
+            now = (st["frames"], st["stills"], st.get("stillsIn"), cdp.ev(pages[n], DIGEST))
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= quiet:
+                return True
+            time.sleep(0.25)
+        print(f"     {n}: not settled after {limit} s: {stats(n)}")
+        return False
+
+    def counters(n):
+        st = stats(n)
+        return {k: st.get(k) for k in ("frames", "stills", "stillsIn", "stillsDropped", "stillsFailed", "stillsWaited")}
     img, targets = {}, {}
     # One page at a time: headless Chrome stops drawing (requestAnimationFrame) in a window another one covers.
     for name, extra in (("h264", "&still=0"), ("still", "")):
@@ -107,9 +129,10 @@ try:
         check(ok, f"{name}: the page streams the session" + ("" if ok else f" ({stats(name)}, {log!r})"))
         if name == "still":
             st = until(lambda: (lambda x: x if x["stills"] > 0 else None)(stats("still")), 20) or stats("still")
-            print("   ", {k: st[k] for k in ("width", "height", "streamWidth", "streamHeight", "codec", "frames", "stills")})
+            print("   ", {k: st.get(k) for k in ("width", "height", "streamWidth", "streamHeight", "codec", "frames", "stills",
+                                           "stillsIn", "stillsDropped", "stillsFailed", "stillsWaited")})
             check(st["codec"] == "h264" and st["stills"] > 0, f"the page draws a still frame once the screen settles ({st['stills']})")
-        time.sleep(3)  # settled
+        settled(name)
         if name == "h264":
             check(stats("h264")["stills"] == 0, "the page with still=0 draws none")
         w, h, b = json.loads(cdp.ev(s, CANVAS))
@@ -132,7 +155,7 @@ try:
         check(p_still == math.inf, f"the page shows the still exactly: every pixel as shot ({p_still:.2f} dB)")
         if p_still != math.inf:
             sess = json.loads(urllib.request.urlopen(urllib.request.Request(url + "/api/status", headers=auth)).read()).get("sessions", [])
-            print("     page:", stats("still"), "server:", [{k: x.get(k) for k in ("stillsSent", "stillsDropped", "framesSent", "keyDrops", "window")} for x in sess])
+            print("     page:", counters("still"), stats("still"), "server:", [{k: x.get(k) for k in ("stillsSent", "stillsDropped", "framesSent", "keyDrops", "window")} for x in sess])
     else:
         p = psnr(img["h264"][2], img["still"][2], W, y0, y1)
         print(f"     H.264 page against the still page, rows {y0}-{y1}: {p:.2f} dB")
@@ -145,7 +168,10 @@ try:
     for kind in ("mousePressed", "mouseReleased"):
         cdp.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": yy, "button": "left", "clickCount": 1}, pages["still"])
     st = until(lambda: (lambda x: x if x["stills"] > n0 else None)(stats("still")), 10) or stats("still")
-    check(st["frames"] > f0 and st["stills"] > n0, f"after a tap, video frames ({st['frames'] - f0}) and a still again ({st['stills'] - n0})")
+    ok = st["frames"] > f0 and st["stills"] > n0
+    check(ok, f"after a tap, video frames ({st['frames'] - f0}) and a still again ({st['stills'] - n0})"
+          + ("" if ok else f" {counters('still')}"))
+    print("RESULT-STILL-COUNTERS " + json.dumps(counters("still")))
 finally:
     chrome.terminate()
     try:

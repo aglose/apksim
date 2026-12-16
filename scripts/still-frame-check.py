@@ -68,6 +68,8 @@ def png_rgb(data):
 
 
 def psnr(x, y):
+    if x == y:  # the usual case, at C speed
+        return math.inf
     se = sum((p - q) ** 2 for p, q in zip(x, y))
     return math.inf if se == 0 else 10 * math.log10(255 ** 2 * len(x) / se)
 
@@ -127,8 +129,19 @@ def wait_still(n0, seconds=4.0):
     return False
 
 
+def quiet(seconds=1.0, limit=10.0):
+    """Waits until no frame has come for `seconds` (at most `limit`): the stream's first screen, its refinements and
+    its still (or the last step's) have all come, so the next step's frames are its own."""
+    end = time.time() + limit
+    while time.time() < end:
+        if still.frames and time.time() - still.frames[-1][0] >= seconds:
+            return
+        time.sleep(0.1)
+
+
 results = []
 for name, tap in (("home", "tap 130 1690"), ("settings", "tap 515 1690"), ("trips", "tap 300 1690")):
+    quiet()  # the stream's first screen settles (with a still of its own) before the first tap
     n0 = len(still.frames)
     cmd(tap)
     got = wait_still(n0)
@@ -155,6 +168,7 @@ for name, tap in (("home", "tap 130 1690"), ("settings", "tap 515 1690"), ("trip
 
 # Motion after a still: the H.264 chain goes on with delta frames, no keyframe (a still is outside it). The Home tab's
 # transition.
+quiet()
 n0 = len(still.frames)
 cmd("tap 130 1690")
 wait_still(n0)

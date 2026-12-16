@@ -18,7 +18,8 @@ http://localhost:8080/?compare=BASE_ID,NEW_ID&labels=Base,PR&appearance=dark&dev
   slot, runs a launch with the app's own launch options, and is erased when it ends. The server does not know they belong
   together; the page does. A server with room for one session says so (`a comparison needs two sessions...`) and starts
   neither. The page's other query parameters, `device`, `appearance`, `locale`, `fontscale`, `open`, `orientation`, apply to
-  both. `labels=A,B` names the two columns; `codec=jpeg` keeps the page off H.264.
+  both. `labels=A,B` names the two columns; `codec=jpeg` keeps the page off H.264, `still=0` off still frames (docs/serve.md
+  "Stream").
 - **Input goes to both.** A tap, drag, scroll, key, text, Back, Home, rotation, dark mode, device, text size, locale or deep
   link goes to both sessions, from either screen (or the third). A pointer position is a fraction of the screen it is over,
   and each session turns it into its own pixels, so two devices of different shapes get the same touch at the same relative

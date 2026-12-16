@@ -860,12 +860,14 @@ def check_still(url, token, app, a):
     check(len([x for x in moved if x != 2]) >= 2 and (ACK_DELAY_MS or 1 not in moved),
           f"after a still, motion is H.264 delta frames, no keyframe (flags {moved[:16]})")
     check(len(s.stills) > k0, "and a still again once it settles")
+    s.pump(0.5)  # serve counts a still once its send has returned, which may be after the tab has it
     s.stats = {}
     s.ws.send("stats")
     s.pump(3, until=lambda: "stillsSent" in s.stats)
     sent, video = s.stats.get("stillsSent"), s.stats.get("framesSent")
-    # (A frame may go out while the stats are being written: framesSent within one of what came.)
-    check(sent == len(s.stills) and video is not None and abs(video - (len(s.frames) - len(s.stills))) <= 1,
+    # (A frame may go out while the stats are being written, and a still that came be counted just after them: each
+    # within one of what came.)
+    check(sent is not None and len(s.stills) - 1 <= sent <= len(s.stills) and video is not None and abs(video - (len(s.frames) - len(s.stills))) <= 1,
           f"the stats count stills apart from video frames (stillsSent {sent} of {len(s.stills)}, framesSent {video},"
           f" key drops {s.stats.get('keyDrops')}, pace {s.stats.get('paceMs')})")
     s.ws.send("touch down 130 1690")

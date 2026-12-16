@@ -591,8 +591,8 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
     limited range, named in the stream. Each frame is one access unit in Annex B, the SPS and PPS in front of every
     keyframe, so the page configures its decoder from the keyframe itself (codec string from the SPS). Once the screen
     stops changing, the last frame is encoded twice more, 120 ms apart, to sharpen what the bit rate left out of it.
-- Still frames (H.264 only, asked for with `/ws?...&still=1`: the page does when it decodes H.264 and has
-  `createImageBitmap`; `?still=0` in the page's URL turns them off): once the screen has settled, right after the last
+- Still frames (H.264 only, asked for with `/ws?...&still=1`: the page and the compare page do when they decode H.264
+  and have `createImageBitmap`; `?still=0` in their URL turns them off): once the screen has settled, right after the last
   of those two refinements, the same pixels go once more as a PNG, exactly the screen (bars included, at the encoded
   size). H.264 here is 4:2:0 (and on Linux OpenH264's Constrained Baseline at a few Mbps), which blurs and tints
   colored 1 px text, icons and lines; the still is 4:4:4 and lossless, so a screen at rest looks as sharp as the Mac
@@ -605,8 +605,11 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
   frame that comes first replaces it (the instance drops it outright if an H.264 frame went out meanwhile). It is
   acknowledged like any frame but counts in neither the pacer nor the frame interval; the `s` stats message has
   `stillsSent` and `stillsDropped`. The page draws it through the same display-refresh queue, and only if no video
-  frame came while it was decoding and none is still in the decoder (which would draw over it); otherwise it is
-  dropped and acknowledged. An older page, script or instance never sees one: the word goes after the bit rate in
+  frame came while it was decoding (else it is dropped and acknowledged), once no frame is left in the decoder (which
+  would draw over it); a decoder that holds a frame back for more than 150 ms does not strand it: it is drawn then,
+  and the older frames still in the decoder are not drawn when they come out. `window.apksimStats()` counts them:
+  `stills` drawn, `stillsIn` received, `stillsDropped`, `stillsFailed` (the PNG did not decode; logged) and
+  `stillsWaited` (a video frame was still in the decoder when it was ready). An older page, script or instance never sees one: the word goes after the bit rate in
   `stream`, where an older instance ignores it.
   Measured on the test app's screens (822x1782, Apple M-series; the Linux image arm64 under Colima, 6 cores): the
   PNG is 91-128 KB (Home 128, Settings 113, Trips 91) and takes 24-45 ms to encode on the Mac, 31-45 ms in the image,
