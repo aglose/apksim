@@ -452,6 +452,9 @@ and includes closing that session.
   `sessions.size() >= max` so a full container does not keep an unreachable extra standby; (2) for shared read-only
   pre-warmed caches across pods, mount `/opt/apksim/work/cache/classes:ro` (not `/opt/apksim/work/cache:ro`), or make
   `ApkCache` lock/data paths separate from the read-only cache root.
+- **Done since:** the default is on (`Serve.standbys`), serve refills the standby itself and starts none at `--max`
+  (`APKSIM_STANDBY_REFILL`), and a read-only cache root stops a launch with one line naming the `classes:ro` mount
+  instead of hanging a warm launch (`Main` ends any launch that throws; launch.md "Warm launches").
 
 ### Opus (`video/OpusTap`, `video/OpusEncoder`, `video/Resampler`; `native/opusenc.m`, `native/linux/opusenc_linux.c`)
 
