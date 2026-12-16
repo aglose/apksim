@@ -430,6 +430,89 @@ and includes closing that session.
   pre-warmed caches across pods, mount `/opt/apksim/work/cache/classes:ro` (not `/opt/apksim/work/cache:ro`), or make
   `ApkCache` lock/data paths separate from the read-only cache root.
 
+### Opus (`video/OpusTap`, `video/OpusEncoder`, `video/Resampler`; `native/opusenc.m`, `native/linux/opusenc_linux.c`)
+
+A tab whose browser decodes Opus (`AudioDecoder.isConfigSupported({codec: "opus", sampleRate: 48000,
+numberOfChannels: 1 and 2})`) adds `audiocodec=opus` to its `/ws` query (a list, as `codec=` is; only `opus` means
+anything). `Session` keeps it (`audioOpus`) and opens the instance's tap with `audiowatch opus`; `audio codec opus|pcm`
+from the tab becomes a `codec opus|pcm` line on that connection, and a rejoining tab's own `audiocodec` is applied the
+same way (`Session.audioCodecTab`), so an older page that reloads into a session gets PCM. The instance answers `ok
+audiowatch` either way (old serves read only that) and sends `o PRESENTED_US TRACK 48000 CHANNELS BASE64` lines for
+the listeners that asked, where `OpusEncoder.works()` (an encoder opens and gives a packet, once per process) and the
+track has one or two channels; everything else stays `u`. `Session` relays both (`AUDIO_CHUNK`, `OPUS_PACKET`
+patterns). Text lines, not binary WebSocket messages: the audio path is line-based end to end (`audiowatch`, the
+relay, the page's `onText`), an old page ignores an unknown text kind, and Base64 costs ~32 kbit/s at these rates.
+A kind of its own, not a codec field in `u`: a page that only knows `u` would read the packet as PCM.
+
+On the instance, `AudioTap.offer` (the app's audio thread) copies each write's samples into a bounded queue (1000
+chunks; dropped past it, as PCM lines are) for one thread, `apksim-audio-opus` (`OpusTap`), which keeps a `Stream`
+per track: `Resampler` to 48 kHz when the track runs at another rate (Opus takes 8/12/16/24/48 kHz, and an
+AudioTrack is often 44.1 or 22.05), 20 ms frames, `OpusEncoder.encode`. A packet's time is its stream's base plus its
+first sample's offset at 48 kHz, minus the encoder's lookahead (312 samples, 6.5 ms, with both encoders), so its
+first decoded sample is where the PCM's would be. Times: the stream follows its chunks' times while each is within
+30 ms of where the stream has got to (what the page's join tolerates); past that (a pause, a flush, the Mac's output
+clock jumping) the base is set again from the chunk, the samples going on unchanged, and the page then joins or
+resyncs as it does PCM. An end of a sound waits in a partial frame: once the track has written nothing for 25 ms and
+the frame's first sample is 80 ms past its time, the frame is padded with silence and sent, the resampler's tail
+first, and the stream ends. Padding sooner put silence in the middle of sounds: on the Mac a playing ExoPlayer track
+writes in bursts up to 340 ms apart, and a stream ended on each quiet moment (25 or 100 ms with the frame's time come)
+broke the tone 5 times in 3 s (zero-crossing pitch 400-676 Hz in a tenth of a second at each). A format change ends
+the stream; a track silent for 30 s has its encoder closed.
+
+`Resampler`: windowed sinc (Blackman), 32 taps each side at the lower rate (64 at 44.1 kHz), cutoff at 90% of the
+lower Nyquist, unity DC gain; output j is centred exactly on input position j*rate/48000, so the timeline is the
+same at both rates and only the last 32 input samples wait (`drain` at a stream's end). Rational ratios up to 4096
+phases use a table per phase, others compute their taps per output. On a tone at 1, 5 and 15 kHz from 8, 11.025, 16,
+22.05, 24, 32, 44.1, 88.2 and 96 kHz (and 44056 Hz, which computes its taps): SINAD 92-99 dB, amplitude 1.0000, phase
+error under 0.01 µs, exactly ceil(n*48000/rate) outputs; 2-6 ms of CPU per second of stereo (34 ms at 44056 Hz).
+
+Encoders: OPUS_APPLICATION_AUDIO, VBR, complexity 10, 20 ms frames, 96 kbit/s for stereo and 64 for mono. On the Mac
+AudioToolbox's encoder (`kAudioFormatOpus` through an AudioConverter, one packet per 960-frame call; it has no
+application or complexity setting and its VBR stays under the target: 42-72 kbit/s on a noisy mix asked 64-128, 75
+on a pure tone and 58 on the speech and music mix below asked 96); on Linux libopus 1.4 (`libopus0`, opened with dlopen, `libaudioenc.so` exports only
+its JNI functions; `opusenc_check.c` in the build stage). Measured with `opusenc_check --bench FILE` (arm64 image's
+build stage, Colima; a 1 kHz / 1.5 kHz stereo tone at 0.3 of full scale, and 19.6 s of `say` speech then a synthetic
+music mix):
+
+| Application, frame | 64 kbit/s: tone SINAD, CPU per s (tone / mix) | 96 | 128 |
+|---|---|---|---|
+| AUDIO, 20 ms | 29.5 dB, 2.8 / 4.4 ms | 38.8 dB, 3.2 / 5.2 ms | 44.6 dB, 3.4 / 5.8 ms |
+| AUDIO, 10 ms | 30.1 dB, 3.8 / 4.9 ms | 41.2 dB, 3.3 / 5.8 ms | 46.6 dB, 4.8 / 6.5 ms |
+| RESTRICTED_LOWDELAY, 20 ms | 29.5 dB, 2.7 / 4.4 ms | 38.8 dB, 3.2 / 5.2 ms | 43.3 dB, 3.4 / 5.8 ms |
+| RESTRICTED_LOWDELAY, 10 ms | 30.2 dB, 2.8 / 4.6 ms | 41.2 dB, 3.1 / 5.6 ms | 46.6 dB, 4.1 / 6.1 ms |
+
+The bit rates hold the target within 1% on both. At these rates libopus codes CELT either way, so the application
+changes nothing measurable but the lookahead (2.5 against 6.5 ms), which the page's fixed delay does not see (the
+packet's time takes it out); AUDIO keeps SILK and hybrid for speech, and the Mac has only it. 10 ms frames buy ~2 dB
+on a tone and 10 ms of lead for twice the messages (100 a second, each with its Base64 and line overhead); the lead
+lost is mostly the track's write bursts, not the frame. Mono 64 kbit/s: 49.8 dB. The whole path (resampling 44.1
+kHz, framing, encoding), on the mix: 7.4-9.0 ms of CPU per second of audio in the arm64 image, 7.8-8.2 on the Mac
+(5.4-6.8 and 5.7-6.1 from 48 kHz), under 1% of a core.
+
+End to end (`serve-audio-check.py`, `audio-page-check.py`; the test app's Settings > Media clip, a 440 Hz tone at
+-24 dBFS, 44.1 kHz stereo AAC played by ExoPlayer; the app's own decode is 36.2 dB SINAD):
+
+| | PCM | Opus, Mac | Opus, arm64 image |
+|---|---|---|---|
+| As the tab gets it | 1903 kbit/s | 103-110 kbit/s | 142 kbit/s |
+| Decoded tone: pitch, level, SINAD | 440.0 Hz, -24.07 dBFS, 36.2 dB | 440.0 Hz, -24.05, 36.5-36.7 dB | 440.0 Hz, -24.07, 35.7 dB |
+| Message ahead of its time at the tab, p10 / p50 | Mac 41 / 152 ms, image 16 / 128 | 6 / 114 ms | -25 / 73 ms |
+| In Chrome, scheduled ahead of the audio clock, min / p10 / p50 | Mac 100 / 176 / 281, image 96 / 137 / 234 | 27 / 132 / 248 | 29 / 127 / 246 |
+
+Muted tracks (the media screen's samples play at volume 0) cost 13.6 kbit/s as Opus against PCM's 1.9 Mbit/s of
+zeros. A message's lead shrinks by 30-55 ms with Opus (the frame filling across write bursts, the lookahead); the page
+plays both 120 ms after their time, so sound stays where it was against the picture and nothing was dropped late in
+these runs (the minimum, 27-29 ms of the 120 left, is the end of the clip, sent padded 80 ms past its time). The PCM
+and Opus pages resync as often (1-3 times in 3 s on both): the tracks' times themselves jump by 30-75 ms now and then
+(the Mac's output clock, the image's virtual one), not the encoding. Not done: Opus to viewers, AudioToolbox's
+bit rate (it undershoots), and lowering the page's 120 ms delay where Opus and the link would allow it.
+
+Checks: `opusenc_check` in the image's build stage (encodes a tone, decodes it back with libopus: pitch, level, SINAD,
+the TOC byte, the bit rate on noise; and must fail with `OPUSENC_MIN_SNR=99`); `scripts/check-opus-tap.sh` (CI quick
+checks, `OpusTapCheck`: the resampler and a `Stream` with a stand-in encoder, so packet times, joins, jumps and the
+padded end are checked without a codec); `serve-audio-check.py --opus required` in ci-smoke's serve leg (decoded in
+the container); `audio-page-check.py` by hand in Chrome.
+
 ## MCP server
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
 

@@ -890,11 +890,29 @@ ducked, faded or turned-down track is quieter in the tab too. Browsers start sou
 "Sound" box is that gesture: the page resumes its `AudioContext` when it is ticked. The `i` message says `"audio":
 "stream"` when the session can stream it (a Mac's or the Linux image's instance), else `"off"` (`--audio off`). `audio stream off|on` stops and starts the
 copying without touching the app, and `on` also starts it in a session that did not ask at its start; `audio mute` still decides what the Mac plays, and the stream carries the sound either way. Viewers
-of a shared session never get sound. Not done: Opus (no encoder is linked, so 48 kHz stereo is ~1.5 Mbit/s before
-Base64; the line format leaves room for a codec field), a per-session switch for viewers, a beam session in a tab (the
-agent's route is not checked), and a seekable resync beyond dropping late chunks. `scripts/audio-tap-check.py PORT
-CLIP.aac` (an instance) and `scripts/serve-audio-check.py URL APP_ID` (a running serve, with the test app's
-`apksim://media?sample=aac-lc.m4a`) check it; by hand, no CI.
+of a shared session never get sound.
+
+PCM is about 1.9 Mbit/s for 44.1 kHz stereo as the tab gets it (Base64), which a real link shares with the video.
+`/ws?audiocodec=opus` (the page asks whenever WebCodecs' `AudioDecoder.isConfigSupported` accepts Opus, mono and
+stereo at 48 kHz; `?audiocodec=pcm` in the page's address keeps PCM) takes it as Opus instead: text messages
+`o PRESENTED_US TRACK 48000 CHANNELS BASE64`, one 20 ms Opus packet each (RFC 6716, no container), about 100 kbit/s as
+sent for stereo (96 kbit/s VBR before Base64; 64 for mono). `PRESENTED_US` is the packet's first decoded sample's time,
+on the same clock as `u` messages, so the page plays a decoded packet exactly as a PCM chunk (the same delay, joins,
+resyncs and drops). The instance encodes on its own thread, resampling a track that is not at 48 kHz (44.1 kHz,
+22.05 kHz...) first: on the Mac with AudioToolbox's Opus encoder, in the Linux image with libopus (`libopus0`). A
+track of more than two channels, and every track of an instance with no encoder, still comes as `u` messages, so a page
+that asks takes both kinds; one that does not ask never gets `o`. A page whose decoder fails sends `audio codec pcm`
+and goes on with PCM (`audio codec opus` turns it back); a reloaded page that rejoins says again what it takes.
+`window.apksimAudio()` counts `packets`, `decoded` and `decodeErrors` beside the chunks, and names the `codec` it
+played. Opus adds about 30 ms before a packet leaves (the 20 ms frame filling, and the encoder's 6.5 ms lookahead),
+taken from the page's 120 ms margin, not added to when the sound plays; the end of a sound waits at most 80 ms past its
+time in a partial frame, then goes padded with silence.
+
+Not done: a per-session switch for viewers, a beam session in a tab (the agent's route is not checked), sound in
+compare mode's panes, and a seekable resync beyond dropping late chunks. `scripts/audio-tap-check.py PORT CLIP.aac`
+(an instance), `scripts/serve-audio-check.py URL APP_ID` (a running serve: PCM and Opus, the test app's Settings >
+Media clip, the packets decoded with libopus; CI runs it against the Linux image) and `scripts/audio-page-check.py URL`
+(Chrome: what the page plays, PCM and Opus; by hand) check it.
 
 On Linux (issue 545) a track has no sound device: `VirtualOut` is its output, a clock that moves the playback head at the
 track's rate from `play()`, takes writes into the track's buffer and makes a blocking write wait for room, so a
@@ -907,7 +925,7 @@ an app writes itself (WAV, say) reaches it.
 
 ### Not in scope (yet)
 
-- Sound as Opus, a mix of viewers' hearing it, the tab's microphone, the Mac's own camera (an app launch option `--camera fake` gives a session the test pattern, and a tab may
+- A mix of viewers' hearing the sound, the tab's microphone, the Mac's own camera (an app launch option `--camera fake` gives a session the test pattern, and a tab may
   send `camera pattern` or `camera off`; never `camera image`, which names a host file), `sysfs /sys/PATH VALUE` and `sysfs clear /sys/PATH` (a hardware state file under `/sys`: a plain path, a value of at most 128 characters), the soft keyboard (a hardware keyboard counts as connected, as in the Mac window), two-finger
   gestures from the browser, file pickers (`pick`), multiple tabs sharing one session.
 - A pool of more than one warm standby (one per apksim folder today, refilled ~2 s after each launch: a second

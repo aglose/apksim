@@ -15,8 +15,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * output. A line per chunk: {@code u PRESENTED_US TRACK RATE CHANNELS BASE64}; PRESENTED_US is epoch microseconds, the
  * clock of the screen frames' header, at which the chunk's first sample is expected to play (when written, plus what
  * the track still had queued). The tab sends {@code stream off|on} lines, which stop and start the copying for that
- * connection without touching the app. PCM, not Opus: no encoder is linked here, so the bit rate is 1.5 Mbit/s for
- * 48 kHz stereo before Base64.
+ * connection without touching the app.
+ *
+ * <p>`audiowatch opus` (or a {@code codec opus} line later; {@code codec pcm} goes back) asks for Opus instead, where
+ * an encoder works here ({@link OpusEncoder}): {@code o PRESENTED_US TRACK 48000 CHANNELS BASE64} lines, one 20 ms
+ * packet each ({@link OpusTap}), about 96 kbit/s for stereo where PCM is 1.4-1.5 Mbit/s. Tracks of more than two
+ * channels, and every track where no encoder works, stay PCM for that listener too, so a listener must take both kinds.
  */
 public final class AudioTap {
   private AudioTap() {}
@@ -24,6 +28,7 @@ public final class AudioTap {
   private static final class Listener {
     final PrintWriter out;
     volatile boolean on = true;
+    volatile boolean opus;  // wants Opus (o lines) for the tracks that can have it
     // Chunks wait here for the sender thread, so a slow reader never blocks the app's audio thread; past the bound they are dropped.
     final java.util.concurrent.ArrayBlockingQueue<String> queue = new java.util.concurrent.ArrayBlockingQueue<>(1000);  // 20 s: one large write (a static track) is hundreds of chunks at once
 
@@ -34,6 +39,14 @@ public final class AudioTap {
 
   private static final CopyOnWriteArrayList<Listener> LISTENERS = new CopyOnWriteArrayList<>();
   private static volatile boolean active;
+
+  static {
+    OpusTap.output(line -> {
+      for (Listener l : LISTENERS) {
+        if (l.on && l.opus) l.queue.offer(line);  // full: this packet is dropped
+      }
+    });
+  }
 
   /** Whether anyone is listening and wants audio now: the track's write path asks before it copies a byte. */
   static boolean wanted() {
@@ -46,10 +59,17 @@ public final class AudioTap {
     active = any;
   }
 
-  /** The control connection's `audiowatch`: chunks go out until the watcher hangs up. */
-  public static void serve(BufferedReader in, PrintWriter out) {
+  /** Whether a listener that asks for Opus gets it: an encoder opens here (checked once, off the app's threads). */
+  private static boolean opusWorks() {
+    return OpusEncoder.works();
+  }
+
+  /** The control connection's `audiowatch [opus]`: chunks go out until the watcher hangs up. */
+  public static void serve(String[] args, BufferedReader in, PrintWriter out) {
+    boolean opus = args.length > 1 && args[1].equals("opus") && opusWorks();
     out.println("ok audiowatch");
     Listener l = new Listener(out);
+    l.opus = opus;
     LISTENERS.add(l);
     recount();
     Thread sender = new Thread(() -> {
@@ -70,6 +90,8 @@ public final class AudioTap {
         String t = line.trim();
         if (t.equals("stream off")) l.on = false;
         else if (t.equals("stream on")) l.on = true;
+        else if (t.equals("codec opus")) l.opus = opusWorks();
+        else if (t.equals("codec pcm")) l.opus = false;
         else continue;
         recount();
       }
@@ -88,9 +110,26 @@ public final class AudioTap {
    */
   static void offer(int track, int rate, int channels, ByteBuffer pcm16, int bytes, long queuedFrames, long atMicros) {
     if (!active || rate <= 0 || channels <= 0) return;
-    int frameBytes = channels * 2;
-    int chunk = Math.max(1, rate / 50) * frameBytes;  // 20 ms
     long presented = atMicros + queuedFrames * 1_000_000L / rate;
+    // Who wants which: Opus for a listener that asked, of a track an encoder takes (OpusEncoder.works() was answered
+    // when it asked); PCM for everyone else.
+    boolean opusTrack = channels <= 2, wantOpus = false, wantPcm = false;
+    for (Listener l : LISTENERS) {
+      if (!l.on) continue;
+      if (l.opus && opusTrack) wantOpus = true;
+      else wantPcm = true;
+    }
+    int frameBytes = channels * 2;
+    if (wantOpus) {
+      int frames = bytes / frameBytes;
+      short[] samples = new short[frames * channels];
+      ByteBuffer src = pcm16.duplicate().order(ByteOrder.nativeOrder());
+      src.position(pcm16.position()).limit(pcm16.position() + frames * frameBytes);
+      src.asShortBuffer().get(samples);
+      if (frames > 0) OpusTap.offer(track, rate, channels, samples, frames, presented);
+    }
+    if (!wantPcm) return;
+    int chunk = Math.max(1, rate / 50) * frameBytes;  // 20 ms
     byte[] raw = new byte[Math.min(chunk, bytes)];
     ByteBuffer src = pcm16.duplicate().order(ByteOrder.nativeOrder());
     for (int off = 0; off + frameBytes <= bytes; ) {
@@ -101,7 +140,7 @@ public final class AudioTap {
       ShortBufferCopy.littleEndian(src, raw);
       String line = "u " + presented + " " + track + " " + rate + " " + channels + " " + Base64.getEncoder().encodeToString(raw);
       for (Listener l : LISTENERS) {
-        if (l.on) l.queue.offer(line);  // full: this chunk is dropped
+        if (l.on && !(l.opus && opusTrack)) l.queue.offer(line);  // full: this chunk is dropped
       }
       presented += (long) (n / frameBytes) * 1_000_000L / rate;
       off += n;

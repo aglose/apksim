@@ -2009,11 +2009,12 @@ public final class Serve {
     }
     Map<String, String> options = new LinkedHashMap<>();
     for (String k : List.of("device", "appearance", "locale", "fontscale", "open", "orientation", "permissions", "codec",
-        "still")) {
+        "still", "audiocodec")) {
       String v = r.param(k);
       if (v != null && !v.isEmpty()) options.put(k, v);
     }
-    // Issue 532: `audio=stream` asks for the app's sound as `u` messages on this tab's socket (never a viewer's).
+    // Issue 532: `audio=stream` asks for the app's sound as `u` messages on this tab's socket (never a viewer's);
+    // `audiocodec=opus` (kept above) as `o` messages, Opus packets, where the instance has an encoder.
     if ("stream".equals(r.param("audio"))) options.put("audiostream", "1");
     // Issue 554: `logcat=1` starts the session with the app's Log output in its log, where it may (the tab can say `logcat on` later).
     if ("1".equals(r.param("logcat")) && (beam || allowLogcat)) options.put("logcat", "1");
@@ -2189,6 +2190,8 @@ public final class Serve {
       Http.text(out, 409, why);
       return;
     }
+    // The sound as the reloaded page takes it: an older page, which asks for no Opus, gets PCM.
+    x.audioCodecTab(r.param("audiocodec"));
     s.setSoTimeout(0);
     // The session's first socket still holds a place among the connections (its thread runs the session): this one
     // gives its own back, as a viewer's does.

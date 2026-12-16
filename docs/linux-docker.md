@@ -212,6 +212,12 @@ checked on Linux yet: the fixtures are AAC-LC and MP3.
 The build stage decodes a 440 Hz tone per codec (`native/linux/avaudio_check.c`: access units, rate, channels, pitch, a reset, and
 that an absent decoder does not open); the clips are `testapks/media-fixture/clip.aac` and `clip.mp3`.
 
+A serve tab whose browser decodes Opus gets the sound as Opus packets, about 140 kbit/s as sent for stereo where PCM is
+1.9 Mbit/s (docs/serve.md "Sound"): the image encodes with libopus (BSD-3-Clause; Ubuntu's `libopus0`, opened at run
+time by `libaudioenc.so`, `native/linux/opusenc_linux.c`, under 1% of a core per playing track). Without `libopus0` a
+tab that asked gets PCM. The build stage encodes a tone and decodes it back (`native/linux/opusenc_check.c`: pitch,
+level and SINAD per channel, each packet's TOC byte, the bit rate on noise, and that the check can fail).
+
 ## Measured (M4 Pro, Colima 4 vCPU)
 
 The same source built as both images, run interleaved on a busy Mac (load average 6-7), 2026-11-05. Each `docker run`

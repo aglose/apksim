@@ -98,8 +98,9 @@ final class Control {
           return;
         }
         if (args[0].equals("audiowatch")) {
-          // audiowatch: this connection becomes the app's audio as PCM chunks, `u ...` lines (dev.apksim.video.AudioTap).
-          dev.apksim.video.AudioTap.serve(in, out);
+          // audiowatch [opus]: this connection becomes the app's audio as PCM chunks, `u ...` lines, or Opus packets,
+          // `o ...` lines, where asked for and an encoder works (dev.apksim.video.AudioTap).
+          dev.apksim.video.AudioTap.serve(args, in, out);
           return;
         }
         if (args[0].equals("relaywatch")) {

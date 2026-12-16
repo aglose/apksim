@@ -9,7 +9,7 @@ RUN for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
+        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \
@@ -71,6 +71,9 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
     # apksim serve's VP9 stream: libvpx (BSD-3-Clause), opened at run time (libvpx9 below).
     gcc -O3 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libvp9enc.so native/linux/vp9enc_linux.c -ldl && \
+    # apksim serve's sound as Opus for tabs that ask: libopus (BSD-3-Clause), opened at run time (libopus0 below).
+    gcc -O2 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+      -o /opt/apksim/work/runtime/libaudioenc.so native/linux/opusenc_linux.c -ldl && \
     # Warm launches (Standby.java; opt-in on Linux, APKSIM_STANDBY=1 or serve --warm-standby): the standby's socket
     # hand-off and the launcher's client, the same sources as the Mac's.
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
@@ -102,7 +105,17 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libh264enc.so && \
     /tmp/vp9enc_check && \
     ! ldd $V | grep -E 'libvpx|libav' && \
     ! nm -D --defined-only $V | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_Vp9Encoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
-    rm /tmp/vp9enc_check
+    rm /tmp/vp9enc_check && \
+    # The Opus encoder, checked with native/linux/opusenc_check.c (its code compiled in, decoded back with libopus): a
+    # tone's pitch, level and SINAD per channel, every packet's TOC, the bit rate on noise. It must be able to fail
+    # (OPUSENC_MIN_SNR=99); the library exports only its JNI functions and links no libopus (opened at run time).
+    O=/opt/apksim/work/runtime/libaudioenc.so && \
+    gcc -O2 -Wall -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -o /tmp/opusenc_check native/linux/opusenc_check.c -ldl -lopus -lm && \
+    /tmp/opusenc_check && \
+    ! OPUSENC_MIN_SNR=99 /tmp/opusenc_check >/dev/null 2>&1 && \
+    ! ldd $O | grep -E 'libopus' && \
+    ! nm -D --defined-only $O | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_OpusEncoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
+    rm /tmp/opusenc_check
 # MediaCodec's video decoders: libvtdecoder.so (dev.apksim.video.VideoToolbox's natives on libavcodec). FFmpeg's archives
 # are linked in with their symbols private (an APK may bring its own FFmpeg), so only the JNI functions are exported.
 # The decoder is checked here on a clip per codec (B-frames and reordering, pts, size, colours, a reset), which is not
@@ -184,14 +197,15 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
       org.opencontainers.image.licenses=Apache-2.0
 # GLES for test runs that render offscreen (dev.apksim.gl): Mesa's software EGL and GLES, on EGL's surfaceless platform
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
-# snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream.
+# snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream,
+# libvpx for its VP9 stream, libopus for its sound as Opus.
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
 RUN for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \

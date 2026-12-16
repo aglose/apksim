@@ -169,6 +169,8 @@ jobs:
         run: scripts/check-control-auth.sh
       - name: virtual audio output check (a track's head as a clock, blocking writes, underruns)
         run: scripts/check-virtual-out.sh
+      - name: Opus packet check (serve's sound as Opus: resampling, 20 ms packets, their times, the end of a sound)
+        run: scripts/check-opus-tap.sh
       - name: crash report check (an hs_err report's header and crashing thread into the log, nothing else)
         run: scripts/check-crash.sh
       - name: tab relay check (a stand-in tab, both clients, bodies, limits, timeouts)

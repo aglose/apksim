@@ -352,6 +352,7 @@ async function loadApps() {
   $("url").value = state.open;
   refresh();
   await codecReady;
+  await opusReady;
   await beamSetup();
   await loadMacSkins();
   if (await tryRejoin()) return;
@@ -455,6 +456,7 @@ function sessionQuery() {
   if (reqCodec) q.set("codec", reqCodec);
   if (reqCodec && stillOk) q.set("still", "1");  // a settled screen once more as a lossless PNG (onStill)
   if ($("sound").checked) q.set("audio", "stream");  // issue 532: the app's sound as `u` messages, played by audioChunk
+  if (opusOk) q.set("audiocodec", "opus");  // and as Opus (`o` messages, audioPacket) where the instance encodes it
   // A kept session (issue 221): the page's own link names the key (an embedding page's, or a shared link's).
   for (const k of ["keep", "keepBusy", "inspect"]) if (params.get(k)) q.set(k, params.get(k));
   return q;
@@ -635,33 +637,42 @@ function shell(line) {
 }
 window.apksimShell = shell;
 
-// ---- Sound (issue 532): the app's AudioTracks as 16-bit PCM chunks, `u PRESENTED_US TRACK RATE CHANNELS BASE64`.
+// ---- Sound (issue 532): the app's AudioTracks as 16-bit PCM chunks, `u PRESENTED_US TRACK RATE CHANNELS BASE64`, or,
+// where this browser decodes Opus (audiocodec=opus) and the instance encodes it, as Opus packets of 20 ms,
+// `o PRESENTED_US TRACK 48000 CHANNELS BASE64`, decoded by WebCodecs' AudioDecoder (one per track).
 // A chunk plays when its presentation time says (the server's clock, as the screen frames carry it, turned into this
 // machine's with clockOffset), a fixed delay later to ride out jitter: so sound stays where the picture is, a lost
 // chunk leaves its gap, and a chunk that arrives after its time is dropped rather than played late. Chunks that
-// follow one another within a few ms are joined sample to sample, so clock rounding is not heard.
+// follow one another within a few ms are joined sample to sample, so clock rounding is not heard. Decoded Opus goes
+// the same way, at its packet's time.
 let audioCtx = null;
-const audioTracks = new Map(), audioStats = { chunks: 0, dropped: 0, resyncs: 0, lastLateMs: 0 };
+const audioTracks = new Map(), audioStats = { chunks: 0, dropped: 0, resyncs: 0, lastLateMs: 0, packets: 0, decoded: 0, decodeErrors: 0, codec: "" };
 const AUDIO_DELAY = 0.12, AUDIO_JOIN = 0.03;
 function audioContext() {
   if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
   if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});  // allowed once the page has had a gesture
   return audioCtx;
 }
+// Plays [buf] at [presented] (the server's epoch ms) on track [track]'s line: joined to its last chunk, or resynced.
+function audioPlay(ctx, track, presented, buf) {
+  const due = ctx.currentTime + (presented - clockOffset - now()) / 1000 + AUDIO_DELAY;
+  audioStats.lastLateMs = Math.round((ctx.currentTime - due) * 1000);
+  let t = audioTracks.get(track);
+  if (t === undefined || Math.abs(t - due) > AUDIO_JOIN) { if (t !== undefined) audioStats.resyncs++; t = due; }
+  if (t < ctx.currentTime) { audioStats.dropped++; audioTracks.delete(track); return; }  // late: never played late
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.connect(ctx.destination); src.start(t);
+  audioTracks.set(track, t + buf.duration);
+}
 function audioChunk(body) {
   if (!$("sound").checked) return;
-  const f = body.split(" "), presented = Number(f[0]) / 1000 - clockOffset, track = f[1], rate = +f[2], ch = +f[3];
+  const f = body.split(" "), presented = Number(f[0]) / 1000, track = f[1], rate = +f[2], ch = +f[3];
   const ctx = audioContext();
   if (!ctx || ctx.state !== "running") { audioStats.dropped++; return; }
   const bin = atob(f[4]), frames = Math.floor(bin.length / (2 * ch));
   if (!frames) return;
   audioStats.chunks++;
-  // Where its time falls on the context's clock.
-  const due = ctx.currentTime + (presented - now()) / 1000 + AUDIO_DELAY;
-  audioStats.lastLateMs = Math.round((ctx.currentTime - due) * 1000);
-  let t = audioTracks.get(track);
-  if (t === undefined || Math.abs(t - due) > AUDIO_JOIN) { if (t !== undefined) audioStats.resyncs++; t = due; }
-  if (t < ctx.currentTime) { audioStats.dropped++; audioTracks.delete(track); return; }  // late: never played late
+  audioStats.codec = audioStats.codec === "opus" ? "opus+pcm" : audioStats.codec || "pcm";
   const buf = ctx.createBuffer(ch, frames, rate);
   for (let c = 0; c < ch; c++) {
     const d = buf.getChannelData(c);
@@ -670,16 +681,84 @@ function audioChunk(body) {
       d[i] = (v > 32767 ? v - 65536 : v) / 32768;
     }
   }
-  const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination); src.start(t);
-  audioTracks.set(track, t + buf.duration);
+  audioPlay(ctx, track, presented, buf);
+}
+// Opus: whether this browser decodes it (probed with codecReady; ?audiocodec=pcm keeps PCM), and a decoder per track.
+// Each packet's time goes into its decoder's queue as it is decoded; its output takes the time that matches its own
+// timestamp (the packet's, where the browser keeps it) or else the oldest waiting, so a browser that renumbers its
+// output from the first packet still plays each at its packet's time after a gap.
+let opusOk = false;
+const opusDecoders = new Map();
+const opusReady = (async () => {
+  if (params.get("audiocodec") === "pcm" || typeof AudioDecoder !== "function") return;
+  try {
+    for (const ch of [1, 2]) {
+      if ((await AudioDecoder.isConfigSupported({ codec: "opus", sampleRate: 48000, numberOfChannels: ch })).supported !== true) return;
+    }
+    opusOk = true;
+  } catch (e) { /* no Opus */ }
+})();
+function opusDecoder(track, ch) {
+  let d = opusDecoders.get(track);
+  if (d && d.ch === ch && d.dec.state === "configured") return d;
+  if (d && d.dec.state !== "closed") d.dec.close();
+  d = { ch, times: [], dec: null };
+  d.dec = new AudioDecoder({
+    output: data => opusOut(track, d, data),
+    error: e => opusFailed(e && e.message || String(e)),
+  });
+  d.dec.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: ch });
+  opusDecoders.set(track, d);
+  return d;
+}
+function opusOut(track, d, data) {
+  try {
+    const ctx = audioCtx;
+    let i = d.times.indexOf(data.timestamp);
+    if (i < 0) i = 0;
+    const presented = d.times.length ? d.times[i] / 1000 : data.timestamp / 1000;
+    d.times.splice(0, i + 1);
+    if (!ctx || ctx.state !== "running" || !$("sound").checked || !data.numberOfFrames) return;
+    audioStats.decoded++;
+    const buf = ctx.createBuffer(data.numberOfChannels, data.numberOfFrames, data.sampleRate);
+    for (let c = 0; c < data.numberOfChannels; c++) data.copyTo(buf.getChannelData(c), { planeIndex: c, format: "f32-planar" });
+    audioPlay(ctx, track, presented, buf);
+  } finally { data.close(); }
+}
+function opusClose() {
+  for (const d of opusDecoders.values()) if (d.dec.state !== "closed") d.dec.close();
+  opusDecoders.clear();
+}
+// The decoder failed on this stream: PCM from now on, for this session and the ones after it.
+function opusFailed(why) {
+  if (!opusOk) return;
+  opusOk = false; audioStats.decodeErrors++;
+  log("sound: this browser cannot decode the Opus stream (" + why + "): going on with PCM");
+  opusClose();
+  send("audio codec pcm");
+}
+function audioPacket(body) {
+  if (!$("sound").checked) return;
+  const f = body.split(" "), presentedUs = Number(f[0]), track = f[1], ch = +f[3];
+  const ctx = audioContext();
+  if (!ctx || ctx.state !== "running") { audioStats.dropped++; return; }
+  if (!opusOk) return;  // sent before the server took `audio codec pcm`
+  audioStats.packets++;
+  audioStats.codec = audioStats.codec === "pcm" ? "opus+pcm" : "opus";
+  try {
+    const d = opusDecoder(track, ch), bin = atob(f[4]), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    d.times.push(presentedUs);
+    if (d.times.length > 200) d.times.splice(0, d.times.length - 200);  // outputs that never came
+    d.dec.decode(new EncodedAudioChunk({ type: "key", timestamp: presentedUs, duration: 20000, data: bytes }));
+  } catch (e) { opusFailed(e && e.message || String(e)); }
 }
 $("sound").addEventListener("change", () => {
   if ($("sound").checked) audioContext();  // this click is the gesture a browser wants
   if (ws && ws.readyState === 1) send($("sound").checked ? "audio stream on" : "audio stream off");
-  if (!$("sound").checked) audioTracks.clear();
+  if (!$("sound").checked) { audioTracks.clear(); opusClose(); }
 });
-window.apksimAudio = () => ({ ...audioStats, state: audioCtx ? audioCtx.state : "none", tracks: audioTracks.size });
+window.apksimAudio = () => ({ ...audioStats, state: audioCtx ? audioCtx.state : "none", tracks: audioTracks.size, opus: opusOk });
 window.apksimAdbPort = () => adbPort;
 async function runShell() {
   let line = $("shellLine").value.trim().replace(/^adb\s+(-s\s+\S+\s+)?shell\s+/, "");
@@ -706,6 +785,7 @@ function onText(t) {
     // after a reload hears from the box as it is now (the server would otherwise keep sending what the page drops).
     $("soundBox").hidden = !!i.viewer || i.audio !== "stream";
     if (i.rejoined && i.audio === "stream") send($("sound").checked ? "audio stream on" : "audio stream off");
+    if (!i.rejoined) opusClose();  // a new session's tracks are not the last one's
     sessionId = i.id; shareKey = i.share || ""; $("shareRow").hidden = !shareKey; $("viewers").textContent = "";
     if (i.viewer) document.getElementById("watching").textContent = "Watching " + (i.app || "a session") + " (view only)";
     // Only the agent says it (docs/beam.md): a session on this Mac may keep its data when it ends.
@@ -719,6 +799,7 @@ function onText(t) {
       : "am start, am broadcast and settings get|put, for this app.";
   }
   else if (kind === "u") audioChunk(body);
+  else if (kind === "o") audioPacket(body);
   else if (kind === "a") {
     const a = JSON.parse(body), f = shellWaiting.get(a.id);
     shellWaiting.delete(a.id);
@@ -832,6 +913,7 @@ async function tryRejoin() {
   const reqCodec = videoCodecList();
   if (h.codec && reqCodec) q.set("codec", reqCodec);
   if (h.codec && reqCodec && stillOk) q.set("still", "1");
+  if (opusOk) q.set("audiocodec", "opus");
   let url;
   if (h.onMac) {
     if (!h.port || !h.key) return false;

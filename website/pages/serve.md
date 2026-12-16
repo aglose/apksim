@@ -30,7 +30,7 @@ Point `apksim serve` at a folder or catalog of APKs (local paths or `https://` U
 <div class="sim-card-label">Smooth streaming</div>
 **H.264 video &amp; live audio**
 
-Streams H.264 (via WebCodecs) or JPEG with ~30 ms tap-to-frame latency on a Mac, plus live app audio on both macOS and Linux.
+Streams H.264 (via WebCodecs) or JPEG with ~30 ms tap-to-frame latency on a Mac, plus live app audio on both macOS and Linux: Opus (about 100-140 kbit/s) where the browser decodes it, 16-bit PCM otherwise.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Collaboration</div>

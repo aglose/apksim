@@ -14,6 +14,8 @@ full guide.
     are as sharp as in the Mac window. A tab that decodes slower than the app draws gets fewer frames, not freezes. The frames carry the system bars, as the Mac
     window draws them: the clock, Wi-Fi and battery, and the gesture handle, or with `--nav-bar buttons` Back, Home
     and Recents, which act when pressed.
+- **Sound:** the "Sound" box plays the app's sound in the tab, as Opus (about 100-140 kbit/s) where the browser
+    decodes it with WebCodecs, as 16-bit PCM (about 1.9 Mbit/s) otherwise, in step with the picture.
 - **Controls:** Back, Home, rotation, dark mode, device type, text size, locale and deep links are buttons. "Copy
     link" gives a URL that opens the same app in the same settings.
 - **Speed:** on a Mac a session's first frame comes in 0.2-0.4 s, a tap shows in ~30 ms on the same machine, and

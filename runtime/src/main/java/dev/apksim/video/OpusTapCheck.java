@@ -1,0 +1,161 @@
+package dev.apksim.video;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * scripts/check-opus-tap.sh: how {@link OpusTap} cuts a track's sound into packets and times them, with a stand-in
+ * encoder that keeps each frame (no Opus library needed), and {@link Resampler} on tones. Exits 1 on any failure.
+ */
+public final class OpusTapCheck {
+  private static int failed;
+
+  private static void check(boolean ok, String what) {
+    System.out.println((ok ? "ok: " : "FAIL: ") + what);
+    if (!ok) failed++;
+  }
+
+  /** Keeps every frame it is given; a 1-byte packet; the libopus AUDIO application's lookahead. */
+  private static final class Keeper implements OpusTap.Encoder {
+    final List<short[]> frames = new ArrayList<>();
+
+    @Override
+    public int lookahead() {
+      return 312;
+    }
+
+    @Override
+    public int encode(short[] pcm, int offset, byte[] out) {
+      frames.add(java.util.Arrays.copyOfRange(pcm, offset, pcm.length));
+      out[0] = 1;
+      return 1;
+    }
+
+    @Override
+    public void close() {}
+  }
+
+  private static short[] tone(int rate, int channels, int frames, double hz, int from) {
+    short[] p = new short[frames * channels];
+    for (int i = 0; i < frames; i++)
+      for (int c = 0; c < channels; c++) p[i * channels + c] = (short) Math.round(12000 * Math.sin(2 * Math.PI * hz * (from + i) / rate) * (c == 0 ? 1 : -1));
+    return p;
+  }
+
+  /** SINAD in dB of [x] (one channel) against a sine at [hz] fitted to it, at 48 kHz. */
+  private static double sinad(double[] x, double hz) {
+    double ss = 0, sc = 0, cc = 0, xs = 0, xc = 0;
+    for (int i = 0; i < x.length; i++) {
+      double s = Math.sin(2 * Math.PI * hz * i / 48000), c = Math.cos(2 * Math.PI * hz * i / 48000);
+      ss += s * s; sc += s * c; cc += c * c; xs += x[i] * s; xc += x[i] * c;
+    }
+    double det = ss * cc - sc * sc, a = (xs * cc - xc * sc) / det, b = (xc * ss - xs * sc) / det, fit = 0, res = 0;
+    for (int i = 0; i < x.length; i++) {
+      double f = a * Math.sin(2 * Math.PI * hz * i / 48000) + b * Math.cos(2 * Math.PI * hz * i / 48000);
+      fit += f * f;
+      res += (x[i] - f) * (x[i] - f);
+    }
+    return 10 * Math.log10(fit / res);
+  }
+
+  private static long time(String line) {
+    return Long.parseLong(line.split(" ")[1]);
+  }
+
+  public static void main(String[] args) {
+    // The resampler on tones: exact timeline (output j at input j*rate/48000), unity gain, a clean signal.
+    for (int rate : new int[] {44100, 22050, 16000, 32000, 96000, 44056}) {
+      int frames = rate * 2;
+      short[] in = tone(rate, 2, frames, 1000, 0);
+      Resampler r = new Resampler(rate, 2);
+      List<float[]> out = new ArrayList<>();
+      java.util.Random rnd = new java.util.Random(rate);
+      for (int off = 0; off < frames; ) {
+        int n = Math.min(frames - off, 1 + rnd.nextInt(3000));
+        r.push(java.util.Arrays.copyOfRange(in, off * 2, (off + n) * 2), n, f -> out.add(f.clone()));
+        off += n;
+      }
+      r.drain(f -> out.add(f.clone()));
+      double[] x = new double[48000];
+      double worst = 0;
+      for (int i = 0; i < x.length; i++) {
+        x[i] = out.get(24000 + i)[0];
+        double want = 12000 * Math.sin(2 * Math.PI * 1000 * (24000 + i) / 48000.0);
+        worst = Math.max(worst, Math.abs(x[i] - want));
+      }
+      double snr = sinad(x, 1000);
+      check(out.size() == (long) Math.ceil(frames * 48000.0 / rate) && snr > 85 && worst < 4,
+          "resampling " + rate + " Hz: " + out.size() + " outputs, SINAD " + Math.round(snr) + " dB, at most " + Math.round(worst)
+              + " off the tone at 48 kHz, in time");
+    }
+
+    // A 44.1 kHz stereo track written in uneven chunks whose times wander within 30 ms: one stream, packets 20 ms apart
+    // from the first chunk's time less the lookahead, the samples continuous (no silence put in).
+    Keeper k = new Keeper();
+    List<String> lines = new ArrayList<>();
+    OpusTap.Stream s = new OpusTap.Stream(7, 44100, 2, k, lines::add);
+    long t0 = 1_800_000_000_000_000L, ns = 0;
+    int written = 0;
+    java.util.Random rnd = new java.util.Random(1);
+    while (written < 44100) {
+      int n = 200 + rnd.nextInt(2000);
+      long jitter = rnd.nextInt(21) * 1000L - 10_000;  // +-10 ms: within 30 ms of each other
+      s.add(new OpusTap.Chunk(7, 44100, 2, tone(44100, 2, n, 1000, written), n, t0 + written * 1_000_000L / 44100 + jitter), ns);
+      written += n;
+      ns += 5_000_000;
+    }
+    long first = time(lines.get(0));
+    boolean steps = true;
+    for (int i = 1; i < lines.size(); i++) steps &= time(lines.get(i)) - time(lines.get(i - 1)) == 20_000 || time(lines.get(i)) - time(lines.get(i - 1)) == 19_999;
+    check(lines.size() == k.frames.size() && lines.size() == (int) (written * 48000L / 44100 / 960), "a packet per 20 ms frame (" + lines.size() + ")");
+    check(lines.get(0).startsWith("o ") && lines.get(0).split(" ")[2].equals("7") && lines.get(0).split(" ")[3].equals("48000") && lines.get(0).split(" ")[4].equals("2"),
+        "lines name the track, 48000 and the channels: " + lines.get(0));
+    long firstChunkJitter;
+    {
+      java.util.Random again = new java.util.Random(1);
+      again.nextInt(2000);
+      firstChunkJitter = again.nextInt(21) * 1000L - 10_000;
+    }
+    check(first == t0 + firstChunkJitter - 6500, "the first packet's time is the first chunk's less the lookahead (" + (first - t0) + " us)");
+    check(steps, "packets 20 ms apart while chunks' times wander within 30 ms");
+    double[] x = new double[k.frames.size() * 960];
+    for (int f = 0; f < k.frames.size(); f++) for (int i = 0; i < 960; i++) x[f * 960 + i] = k.frames.get(f)[i * 2];
+    check(sinad(java.util.Arrays.copyOfRange(x, 960, x.length), 1000) > 80, "the frames are the tone, unbroken");
+
+    // A jump of 100 ms (a pause, a flush): the times move by it, the samples go on.
+    int before = lines.size();
+    long expected = time(lines.get(before - 1)) + 20_000;
+    int n = 4410;
+    s.add(new OpusTap.Chunk(7, 44100, 2, tone(44100, 2, n, 1000, written), n, t0 + written * 1_000_000L / 44100 + 100_000), ns);
+    written += n;
+    long jump = time(lines.get(before)) - expected;
+    check(Math.abs(jump - (100_000 - firstChunkJitter)) <= 2, "a 100 ms jump moves the next packet's time by it (" + jump / 1000 + " ms)");
+    double[] y = new double[(k.frames.size() - 2) * 960];
+    for (int f = 2; f < k.frames.size(); f++) for (int i = 0; i < 960; i++) y[(f - 2) * 960 + i] = k.frames.get(f)[i * 2];
+    check(sinad(y, 1000) > 80, "and the samples go on without silence");
+
+    // The end of a sound: not sent while the track writes, nor before the frame is 80 ms past its time; then padded.
+    long partialStart = time(lines.get(lines.size() - 1)) + 20_000 + 6500;
+    check(!s.partialDue(partialStart + 200_000, ns + 10_000_000), "a track that wrote 10 ms ago keeps its partial frame");
+    check(!s.partialDue(partialStart + 50_000, ns + 100_000_000), "a partial frame 50 ms past its time waits");
+    check(s.partialDue(partialStart + 80_000, ns + 100_000_000), "one 80 ms past its time, the track quiet, is due");
+    int packets = lines.size();
+    s.end();
+    short[] last = k.frames.get(k.frames.size() - 1);
+    check(lines.size() == packets + 1 && last[last.length - 1] == 0 && last[last.length - 2] == 0 && last[20] != 0, "it goes out padded with silence");
+    check(!s.partialDue(Long.MAX_VALUE / 2, Long.MAX_VALUE / 2), "and the stream has ended");
+    // The next chunk starts a stream of its own at its own time.
+    s.add(new OpusTap.Chunk(7, 44100, 2, tone(44100, 2, 44100, 1000, 0), 44100, t0 + 5_000_000), ns);
+    check(time(lines.get(packets + 1)) == t0 + 5_000_000 - 6500, "a new stream starts at its chunk's time");
+
+    // 48 kHz mono needs no resampling: a packet per 960 samples, the samples as given.
+    Keeper m = new Keeper();
+    List<String> mono = new ArrayList<>();
+    OpusTap.Stream sm = new OpusTap.Stream(8, 48000, 1, m, mono::add);
+    short[] ramp = new short[9600];
+    for (int i = 0; i < ramp.length; i++) ramp[i] = (short) i;
+    sm.add(new OpusTap.Chunk(8, 48000, 1, ramp, ramp.length, t0), 0);
+    check(mono.size() == 10 && m.frames.get(3)[5] == 3 * 960 + 5 && mono.get(0).split(" ")[4].equals("1"), "48 kHz mono is framed as given");
+    System.exit(failed == 0 ? 0 : 1);
+  }
+}
