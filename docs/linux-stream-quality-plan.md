@@ -1,6 +1,6 @@
 # Plan: Linux Docker stream quality for zero-install web onboarding (draft, 2026-12-13)
 
-Not started: this is a draft plan, nothing here is built.
+Status (2026-12-15): Phase 1 is done (1A in #843, 1B in #844); Phases 2 and 3 are not started.
 
 **Goal:** make `apksim serve` running in the Linux Docker image look and feel close to a local `apksim beam` session on a Mac, so first-time users trying an app in a browser get crisp text, smooth motion, and instant startup without having to install the CLI first—and can then graduate to `apksim beam` (via `handoff` + `SlotPack`) when they want local 120 fps / adb.
 
@@ -37,6 +37,8 @@ Measure before/after with interleaved runs on the Linux Docker image (`linux/arm
 Split into two small, independent PRs so each can be built and verified in a single short session.
 
 ### 1A. Fix OpenH264 encoding, rate control, and YUV conversion on Linux
+**Status: done (#843).** What was built differs from the list below, which is kept as the plan was written. OpenH264 now uses its camera preset (scene-change and background detection off) instead of screen content. The screen preset took 9-12 ms a phone frame, held the rate near 2-3 Mbps whatever `--bitrate` said, and sent IDRs nobody asked for. The camera preset takes 1.6-2.5 ms (about 3 ms on amd64 under Rosetta), and a new screen takes 6 ms instead of 24-53. Each frame's budget follows the measured gap between frames (0.5-3x `--bitrate`). The layer peak is set at open to 6x, because `ENCODER_OPTION_MAX_BITRATE` does not raise it; if the encoder refuses it, it reopens without one. BGRA->I420 is vectorized at -O3: 0.24 ms instead of 1.44, with identical output. `native/linux/h264enc_bench.c` replays recorded frames, and its self-test runs in the image's build stage. At 4000 kbps, luma PSNR settles at 52.9/50.2 dB on the test app's lists (was 47.6/45.1) and at 42.2 dB after a new screen (was 38.4). End to end, the median encode on the arm64 image fell from about 10.6 to 2.5 ms. The plan's `RC_TIMESTAMP_MODE`, HIGH complexity, AQ, LTR, threads, and libyuv/swscale were measured and rejected; the numbers are in docs/internals/serve-and-beam.md "Linux encoder". `--bitrate` stays at 4000. Linux test movies (`Mp4Recorder`, same encoder) are now about 2.3x larger and sharper while moving.
+
 **Files:** `native/linux/h264enc_linux.c`, `docker/Dockerfile`, `runtime/src/main/java/dev/apksim/serve/Serve.java` (optional default or docs)
 
 1. **Fix VFR rate control in `h264enc_linux.c`:**
@@ -58,6 +60,8 @@ Split into two small, independent PRs so each can be built and verified in a sin
 ---
 
 ### 1B. Crisp RGB still-frame "settle" upgrade
+**Status: done (#844).** A page that decodes H.264 asks with `still=1` (`?still=0` turns it off), and serve sends `stream Q h264 KBPS still bars`. After the second refinement of a settled screen, `FrameStream.Stills` sends the same pixels, cropped to the video's even size, as an opaque PNG flagged 2. It is encoded on its own thread (nice 10 on Linux) and dropped if an H.264 frame went out meanwhile. It is never queued behind video, never touches `dropToKey`/`needKey`, and stays out of the pacer. The page draws it only when no newer video frame came (waiting at most 150 ms for a decoder that holds an older frame). PNG, not WebP: Skia's lossless WebP was larger on every screen (Home/Settings/Trips 128/113/91 KB as PNG against 160/142/148 KB), and lossy WebP is 4:2:0. Encoding takes 24-45 ms on the Mac and 31-45 ms in the arm64 image. The settled screen equals `shot` pixel for pixel on the Mac and on Linux; H.264 alone gave 42-50 dB (VideoToolbox) and 38-39 dB (OpenH264) at 4 Mbps. `viewport` k=2 is unchanged: it applies only at half size or less. Checks: `scripts/still-frame-check.py` (in ci-smoke), serve-check's `check_still`, share-check, and `scripts/still-page-check.py` (Chrome, run by hand). Not done: stills on JPEG streams.
+
 **Files:** `runtime/src/main/java/dev/apksim/FrameStream.java`, `runtime/src/main/java/dev/apksim/Control.java`, `runtime/src/main/java/dev/apksim/serve/Session.java`, `runtime/src/main/java/dev/apksim/serve/Viewers.java`, `runtime/src/main/resources/dev/apksim/serve/serve.html`, `runtime/src/main/resources/dev/apksim/serve/compare.html`
 
 **Idea:** Keep H.264 for motion/scrolling, and ~120 ms after the screen stops changing (replacing or following `REFINES` in `FrameStream`), send **one full-RGB 4:4:4 still frame** (lossless WebP or high-Q WebP / PNG) so settled UI text, icons, and colored 1 px lines snap to exact native-window sharpness.
