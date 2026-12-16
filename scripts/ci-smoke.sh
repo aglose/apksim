@@ -894,6 +894,10 @@ for _ in $(seq 1 60); do curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.to
 python3 "$ROOT/scripts/serve-skin-check.py" --api "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" | tee "$OUT/serve-skin-check.log"
 python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" --ack-delay 200 --in-flight 4 \
   | tee "$OUT/serve-check-slow.log"
+# The same link against the first serve, at the default --in-flight: during a drag the window covers the link and the
+# video never drops to a keyframe (a lower default, or a window that grows too late, drops; docs/serve.md "Stream").
+python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --ack-delay 200 --window-only \
+  | tee "$OUT/serve-check-window.log"
 # Kept sessions (issue 221): a third serve that keeps them; the check reads the running app's slot inside the container.
 SERVE3_NAME=apksim-serve-kept-$$ SERVE3_PORT=7404
 docker run -d --name "$SERVE3_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE3_PORT:8080" -v "$OUT:/work" "$IMAGE" \

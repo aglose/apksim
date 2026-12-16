@@ -36,7 +36,7 @@ import java.util.stream.Stream;
  * One browser tab and the apksim instance it drives. The instance is an ordinary launch (`apksim --headless --fresh
  * --control auto ... APK`, taken by a warm standby on the Mac when one is ready); this reads its control port from its
  * stderr, opens two control connections to it on loopback (commands, pipelined, and a frame stream), and relays: frames
- * to the tab, a window in flight (two to eight, sized from the ping round trip and the frame interval, see
+ * to the tab, a window in flight (two to `--in-flight`, sized from the ping round trip and the frame interval, see
  * {@link #window}; the tab acknowledges each one it draws, and newer frames replace the one waiting; with H.264,
  * a tab that falls behind drops to the next keyframe instead), and the tab's input to the instance, only as the
  * commands {@link #check} allows.
@@ -147,12 +147,17 @@ final class Session {
   /** Recent WebSocket ping round trips in ms (a ring of 8): the link alone, with no queue of frames to decode behind. */
   private final double[] pingRtts = new double[8];
   private int pingCount;
-  private long lastProbe;
+  /** When the sender last pinged (nanoTime; 0: ping with the next frame). Written by a rejoin too. */
+  private volatile long lastProbe;
+  /** Pongs for pings sent before this (nanoTime: a rejoin's) are the old tab's link, not the new one's. Guarded by this. */
+  private long pingsSince = System.nanoTime();
   /**
    * Starts at 60 fps, not slower: a window sized for a slow app when a drag begins fills at once on a link with delay,
-   * and the tab drops to a keyframe (from 100 ms, PR 854 measured drags at 27-39 fps on 80-150 ms links that carry 95+).
+   * and the tab drops to a keyframe (from 100 ms, drags ran at 27-39 fps on 80-150 ms links that carry 95+:
+   * docs/internals/serve-and-beam.md "Internet links and warm standbys on Linux").
    */
-  private double frameIntervalMs = 16.7;
+  private static final double FIRST_FRAME_INTERVAL_MS = 16.7;
+  private double frameIntervalMs = FIRST_FRAME_INTERVAL_MS;
   private long lastFrameNanos;
   private boolean dropToKey;
   /**
@@ -2266,6 +2271,14 @@ final class Session {
       inFlight = 0;
       inFlightBytes = 0;
       dropToKey = true;
+      // And a new link: the old tab's round trips and frame interval would size the window for it (a tab moving from a
+      // 20 ms link to a 150 ms one kept the 20 ms ping for seconds of motion). Until the first pong the window is 2.
+      pingCount = 0;
+      ackCount = 0;
+      pingsSince = System.nanoTime();
+      lastProbe = 0;
+      frameIntervalMs = FIRST_FRAME_INTERVAL_MS;
+      lastFrameNanos = 0;
       if (pacer.paceMs > 0) sendStream("pace 0\n");
       pacer = new Pacer();
       if (bitrate != null) {
@@ -2411,10 +2424,10 @@ final class Session {
           long n = System.nanoTime();
           // Gaps over 250 ms are a still screen (unchanged images are not sent), not the app's frame rate.
           double gap = (n - lastFrameNanos) / 1e6;
-          // Quick to follow frames speeding up (the window must grow as a drag starts, or frames wait and the tab drops
-          // to a keyframe), slow to follow them slowing down (a window a little too large costs only bytes in flight,
-          // which IN_FLIGHT_BYTES bounds).
-          if (lastFrameNanos != 0 && gap <= 250) frameIntervalMs += (gap - frameIntervalMs) * (gap < frameIntervalMs ? 0.5 : 0.1);
+          // 0.3 a frame, the same both ways: quick enough that the window has grown a few frames into a drag. Following
+          // a shorter gap faster than a longer one biased it low (120 Hz frames 5 and 12 ms apart settled at ~6 ms), so
+          // the window grew past what the link needs and a slow decoder queued more frames (p95 172 -> 458 ms).
+          if (lastFrameNanos != 0 && gap <= 250) frameIntervalMs += (gap - frameIntervalMs) * 0.3;
           lastFrameNanos = n;
           if (video) paceAsk = pacer.frame(n);
           if (!video) {
@@ -2529,7 +2542,7 @@ final class Session {
       double ackMs = (t - f[0]) / 1e6;
       if (isVideo()) {
         double ping = pingRttMs();
-        paceAsk = pacer.acked(t, f[0], ping);
+        paceAsk = pacer.acked(t, f[0], ping, serve.inFlightMax);
         if (bitrate != null) {
           bitrateAsk = bitrate.acked(t, f[0], ping, inFlightBytes, IN_FLIGHT_BYTES, pacer.paceMs);
         }
@@ -2578,7 +2591,9 @@ final class Session {
 
   private void ponged(long sentNanos) {
     double ms = (System.nanoTime() - sentNanos) / 1e6;
+    if (ms < 0 || ms > 60_000) return;  // the payload is the tab's to echo: not one of our pings
     synchronized (this) {
+      if (sentNanos - pingsSince < 0) return;  // a ping sent to the tab before a rejoin
       pingRtts[pingCount++ % pingRtts.length] = ms;
       notifyAll();
     }

@@ -396,8 +396,9 @@ def run_orchestrator(args):
                 "--apps", f"/apks/{apk_name}",
                 "--warm", "off",
                 "--warm-standby", "1",
-                "--in-flight", str(args.in_flight),
             ]
+            if args.in_flight is not None:  # else serve's own default
+                serve_args += ["--in-flight", str(args.in_flight)]
             if mode == "pinned":
                 serve_args += ["--bitrate", str(args.pinned_bitrate)]
             elif mode != "adaptive":
@@ -527,7 +528,7 @@ def main():
     ap.add_argument("--shader-secs", type=float, default=4.0)
 
     # Orchestrator args
-    ap.add_argument("--image", required=True, help="Linux apksim image to test (scripts/docker-build.sh TAG).")
+    ap.add_argument("--image", help="Linux apksim image to test (scripts/docker-build.sh TAG); needed but in --worker mode.")
     ap.add_argument("--apk", help="Path to APK under $HOME.")
     ap.add_argument("--rtts", default="20,80,150", help="Comma-separated RTTs in ms.")
     ap.add_argument("--losses", default="0,0.5,1,2,5", help="Comma-separated packet loss percentages.")
@@ -535,7 +536,7 @@ def main():
     ap.add_argument("--codecs", default="vp9,h264", help="Comma-separated codecs.")
     ap.add_argument("--modes", default="adaptive,pinned", help="Comma-separated modes: adaptive, pinned.")
     ap.add_argument("--pinned-bitrate", type=int, default=4000, help="Bitrate kbps for pinned mode.")
-    ap.add_argument("--in-flight", type=int, default=8, help="Server --in-flight cap.")
+    ap.add_argument("--in-flight", type=int, help="Server --in-flight cap (default: serve's own).")
     ap.add_argument("--symmetric-loss", action="store_true",
                     help="Apply loss%% on both server->client and client->server (default: downlink only, RTT/2 symmetric).")
     ap.add_argument("--netem-limit", type=int, default=1000, help="tc netem queue limit in packets.")
@@ -550,6 +551,8 @@ def main():
     else:
         if not a.apk:
             ap.error("--apk is required in orchestrator mode")
+        if not a.image:
+            ap.error("--image is required in orchestrator mode")
         run_orchestrator(a)
 
 

@@ -15,8 +15,9 @@ package dev.apksim.serve;
  *       128 s at most, so a tab at its limit is probed ever more rarely instead of freezing every few seconds.
  *   <li>A tab that was slow and is quick again does not wait for those 8 s steps (issue 465: 20+ s to get from 23 fps
  *       back to the app's 30): once {@link #FAST_ACKS} acks since the pace last changed all came back well within it,
- *       the pace goes straight to what their latency allows (the slowest of them less the link's round trip, plus
- *       15%; none under 8 ms), as a trial like the slow easing: a drop puts the pace back.
+ *       the pace goes straight to what their latency allows (the slowest of them less the link's round trip, but no
+ *       less than the link's round trip per window of frames, plus 15%; none under 8 ms), as a trial like the slow
+ *       easing: a drop puts the pace back.
  * </ul>
  */
 final class Pacer {
@@ -147,9 +148,17 @@ final class Pacer {
    * The first ack after a stall (nothing acked for {@link #STALL_NANOS}, and this frame owed that long: a still screen
    * sends nothing) starts the tab again from no pace, trial or backoff; neither that gap nor the acks of the other
    * frames sent before it (they come in a burst) are busy time. Returns the pace to send the instance (0), or -1 for
-   * no change.
+   * no change. No window cap: the quick-ack easing has no floor from the link.
    */
   int acked(long now, long sentNanos, double linkMs) {
+    return acked(now, sentNanos, linkMs, 0);
+  }
+
+  /**
+   * As above, on a link that carries at most windowCap frames in flight (`--in-flight`; 0: not known): such a link
+   * carries a frame per linkMs / windowCap at best, which is a floor for the quick-ack easing.
+   */
+  int acked(long now, long sentNanos, double linkMs, int windowCap) {
     if (sentNanos < resumedNanos) {
       lastAckNanos = now;
       return -1;
@@ -171,7 +180,11 @@ final class Pacer {
     lastAckNanos = now;
     // Less the link's round trip, which is not the tab's time per frame (frames overlap on the link): counted, it kept
     // any pace under 1.15 round trips (173 ms on a 150 ms link), so a ~30 ms pace held such a link at ~33 fps.
-    return fastEase(now, Math.max(0, now - arrived));
+    // But a link whose window is full is itself the limit, a round trip per window of frames: once paced there, acks
+    // come back a link's round trip plus ~1 ms, and with no floor the pace went to 0, the frames overflowed, dropped to
+    // a keyframe and cut the bit rate, again at every trial (--in-flight 4 at 200 ms, or 24 at 300 ms).
+    double floorMs = linkMs > 0 && windowCap > 0 ? linkMs / windowCap : 0;
+    return fastEase(now, Math.max(0, now - arrived), floorMs);
   }
 
   /**
@@ -181,8 +194,11 @@ final class Pacer {
   private final long[] ackLatency = new long[FAST_ACKS];
   private int fastAcks;
 
-  /** After an ack with the given latency: the quicker pace the recent acks allow, or -1 for no change. */
-  private int fastEase(long now, long latencyNanos) {
+  /**
+   * After an ack with the given latency: the quicker pace the recent acks allow, never under floorMs (the link's own
+   * time per frame), or -1 for no change.
+   */
+  private int fastEase(long now, long latencyNanos, double floorMs) {
     if (paceMs <= 0) return -1;
     ackLatency[fastAcks++ % FAST_ACKS] = latencyNanos;
     if (fastAcks >= 2 * FAST_ACKS) fastAcks = FAST_ACKS + fastAcks % FAST_ACKS;
@@ -193,7 +209,7 @@ final class Pacer {
     long worst = 0;
     for (long l : ackLatency) worst = Math.max(worst, l);
     // Conservative: frames overlap in a window of two or more, so a frame per latency is slower than the tab can go.
-    int want = (int) Math.ceil(worst / 1e6 * 1.15);
+    int want = (int) Math.ceil(Math.max(worst / 1e6, floorMs) * 1.15);
     if (want >= paceMs * 85 / 100) return -1;
     // A trial only just begun keeps the pace that held as its way back; one that has lasted is the pace that holds.
     if (!eased || now - lastPaceNanos > easeWaitNanos) goodPaceMs = paceMs;

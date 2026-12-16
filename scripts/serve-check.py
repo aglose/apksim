@@ -15,7 +15,8 @@ It also checks that /api/health answers without the token, that an upload sent c
 with a launch option outside the allowed set is refused. With --allow-origin (the server's own), that origin may open a
 WebSocket and frame the page, and an embedded page's token link is served rather than redirected. With --add-url, the
 session runs that APK, added with POST /api/apps (and --add-options, a JSON list of launch options), once it has
-downloaded.
+downloaded. --ack-delay MS holds every ack and pong that long, a link with delay; with --window-only only a drag on that
+link is checked: the window covers it (up to --in-flight, the server's cap) and video never drops to a keyframe.
 """
 import http.client as httpc
 import argparse
@@ -298,7 +299,11 @@ def main():
     ap.add_argument("--rejoin", action="store_true",
                     help="issue 529: a held session outlives its socket and the reloaded tab takes it back (waits out one grace period)")
     ap.add_argument("--rejoin-only", action="store_true", help="only the --rejoin checks (with the token checks before them)")
+    ap.add_argument("--window-only", action="store_true",
+                    help="with --ack-delay: only the slow link's window during a drag (with the token checks before it)")
     a = ap.parse_args()
+    if a.window_only and not a.ack_delay:
+        ap.error("--window-only needs --ack-delay")
     global ACK_DELAY_MS
     ACK_DELAY_MS = a.ack_delay
     url = a.url.rstrip("/")
@@ -438,6 +443,9 @@ def main():
         return finish()
     if a.rejoin_only:
         rejoin_check(url, token, app, a.device, a.first_frame_timeout)
+        return finish()
+    if a.window_only:
+        window_check(url, token, app, a)
         return finish()
 
     t0 = time.time()
@@ -1118,6 +1126,49 @@ def crash_check(url, token, app, device, expect=("uncaught exception", "native c
     left = [f for f in os.listdir(os.environ.get("APKSIM_SERVE_LOGS", ".")) if f.startswith(("core", "hs_err"))] \
         if os.environ.get("APKSIM_SERVE_LOGS") else []
     check(not left, f"no core files or crash reports left in the logs folder ({left})")
+    s.ws.s.close()
+
+
+def window_check(url, token, app, a):
+    """A link with delay (--ack-delay holds acks and pongs): during a drag the window grows to cover the link, up to the
+    server's --in-flight (24 by default), and a video stream never drops to a keyframe, its start included. A cap below
+    what the link needs shows as one of the two: as a window under the need, or (once that drop has set a pace and the
+    frames have slowed to what the window carries) as the drop itself. The default before, 8, failed the second."""
+    print(f"  -- the window on a {ACK_DELAY_MS} ms link during a drag")
+    s = Session(url, token, app, a.device, codec="vp9,h264")
+    if not s.pump(a.first_frame_timeout, until=lambda: len(s.frames) > 0):
+        check(False, "first frame")
+        return
+    s.pump(2)
+
+    def stats():
+        s.stats = {}
+        s.ws.send("stats")
+        s.pump(3, until=lambda: "window" in s.stats)
+        return s.stats
+
+    k0 = stats().get("keyDrops", 0)
+    s.ws.send("touch down 400 1500")
+    s.pump(0.1)
+    n0, t0 = len(s.frames), time.time()
+    for i in range(1, 121):
+        s.ws.send(f"touch move 400 {1500 - i * 8}")
+        s.pump(0.008)
+    fps = (len(s.frames) - n0) / (time.time() - t0)
+    st = stats()  # still dragging: after it, a settling screen's slower frames lengthen the interval
+    s.ws.send("touch up 400 540")
+    s.pump(0.5)
+    w, ping, frame = st.get("window", 0), st.get("pingRttMs", -1), st.get("frameMs", 0)
+    cap = a.in_flight or 24
+    need = math.ceil(ping / max(frame, 4)) + 1 if ping > 0 else 2
+    print(f"     {s.codec}: drag {fps:.0f} fps; window {w}, ping {ping} ms, frames every {frame} ms (needs {need}, cap {cap}),"
+          f" key drops {k0} -> {st.get('keyDrops')}")
+    check(ping >= ACK_DELAY_MS * 0.9, f"the ping round trip includes the link's delay ({ping} ms)")
+    check(4 < w <= cap if cap > 4 else w == cap, f"the window grew past 4 during the drag, within the cap ({w}, cap {cap})")
+    # Not below what the link needs (rounded stats: one frame of slack), unless the cap is.
+    check(w >= min(need - 1, cap), f"the window covers the link ({w}, needs {need}, cap {cap})")
+    if s.codec in ("vp9", "h264"):
+        check(st.get("keyDrops", 0) == k0, f"{s.codec}: no drop to a keyframe during the drag ({k0} -> {st.get('keyDrops')})")
     s.ws.s.close()
 
 

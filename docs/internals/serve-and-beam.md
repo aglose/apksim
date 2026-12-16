@@ -55,19 +55,7 @@ draws, serve sends the instance `pace MS` and `FrameStream` encodes at most one 
 stream stays a delta chain at the tab's rate instead of freezing on keyframes: `serve.Pacer`, issue 232, checked on a
 simulated clock by `scripts/check-pacer.sh` (CI) and end to end by `serve-check.py`'s slow tab (Mac only: the Linux
 image's CPU shader is too slow to outrun a tab; a tab acking nothing for 2 s is stalled, not slow: its drops set no pace and its first late ack resets it, issue 401); `s` stats `keyDrops`, `paceMs`, `busyMs`, `tabFrameMs`), and passes on only input and device commands
-(`Session.check`): never `shot`, `record`, `pick` or anything else that reads or writes files.
-Links with delay (PR 854's `tc netem` runs on the Linux image, 0% loss: a 120 Hz drag that carries ~110 fps unshaped
-fell to 39 fps at 80 ms and 27-35 fps at 150 ms, with 2 drops to a keyframe, a pace and the bit rate cut to 1500 kbps)
-needed four changes together, each measured A/B (`--in-flight 24` alone gained nothing; the code without it reached
-94 fps at 80 ms but 44 at 150 ms). `Session.frameIntervalMs` started at 100 ms and moved a tenth of the way per frame,
-so the window stayed at 2-4 frames as a drag began and three frames waiting (`MAX_WAITING`) dropped to a keyframe: it
-now starts at 16.7 ms and moves half way towards a shorter gap (a tenth towards a longer one), and six may wait. The
-`--in-flight` default went from 8 to 24 (120 fps on a 150 ms link needs ceil(150 / 8.3) + 1 = 19). And
-`Pacer.fastEase` took the whole ack round trip for the tab's latency, so a pace under 1.15 round trips was never
-released: it now takes it less the quickest ping (`PacerCheck.fastRecoveryOverALink`). With all four: 80 ms 39 -> 97
-fps, 150 ms 27-35 -> 94 fps, no drops to a keyframe, the bit rate up to 12000 kbps; 80 ms with 1% loss 21-33 -> 70
-fps. Loss on a 150 ms link still stalls on TCP retransmits (300-700 ms), which only a UDP transport would avoid.
-Loopback by default;
+(`Session.check`): never `shot`, `record`, `pick` or anything else that reads or writes files. Loopback by default;
 another `--bind` needs `--token`; WebSocket upgrades and POSTs from another Origin are refused, and on loopback a
 non-loopback `Host` header (DNS rebinding). Instances are never given `--adb` or `--control-bind`. A session ends when
 its tab closes, after `--idle` seconds without input, or when the app exits; its data slot is then emptied. Instances
@@ -369,8 +357,8 @@ bitrate slashed 4000 -> 1500 kbps). Three interactions in `Session.java` and `Pa
    release a pace below `1.15 * RTT` (92 ms at 80 ms RTT, 173 ms at 150 ms RTT); once set, a transient stall pins the
    stream at 25-40 fps for 8-128 s.
 
-Measured A/B with a local prototype of the changes below (not in this commit; the follow-up WebSocket-tuning pull
-request ships them) (2 interleaved rounds, VP9 adaptive, symmetric loss, `Session.frameIntervalMs` initialized to `16.7 ms`
+Measured A/B with a local prototype of the changes below (the WebSocket-tuning pull request that followed shipped them,
+with two corrections: see "What shipped" after the table) (2 interleaved rounds, VP9 adaptive, symmetric loss, `Session.frameIntervalMs` initialized to `16.7 ms`
 with downward EMA `0.5`, `MAX_WAITING = 6`, `Pacer.fastEase` subtracting `linkMs`, plus `--in-flight 24`; plus a 1-round
 isolation pass with `--in-flight 8`):
 
@@ -388,6 +376,28 @@ isolation pass with `--in-flight 8`):
 | 3M | 150 | 0.0% | 36.4 / 31.5 | **93.8 / 92.6** | — | 163 / 150 | **88 / 102** | 2 / 2 | **0 / 0** | 1500k | **12000k** |
 | 3M | 150 | 1.0% | 9.0 / 18.2 | **54.4 / 60.5** | — | 346 / 217 | 259 / 216 | 2 / 3 | 4 / 2 | 1500/1000k | 1000k |
 | 3M | 150 | 2.0% | 14.4 / 17.6 | **25.4 / 35.4** | — | 402 / 482 | **327 / 260** | 3 / 6 | **0 / 0** | 1000k | 2500k |
+
+**What shipped** (`Session`, `Pacer`, `Serve`): `frameIntervalMs` starts at 16.7 ms and moves 0.3 of the way to each
+gap, both ways; `MAX_WAITING = 6`; `--in-flight` defaults to 24; `Pacer.fastEase` takes an ack's latency less the
+link's round trip (the quickest ping), floored at the link's round trip per `--in-flight` frames. Measured again on the
+arm64 image with `tc netem`, 0% loss: 80-150 ms went from 27-40 to 92-108 fps with no drops to a keyframe, and a 20 ms
+link did not change. The two corrections to the prototype, each found by that run:
+
+- The prototype's EMA followed a shorter gap at 0.5 and a longer one at 0.1. That settles low (120 Hz frames 5 and
+  12 ms apart: ~6 ms), so the window grew past what the link needs (19 -> 24 at 150 ms) and a slow tab (30 ms a frame)
+  queued 17 frames, its decode p95 172 -> 458 ms. Symmetric 0.3: 12 queued, p95 287 ms, the 80/150 ms gains kept
+  (96 fps, no drops, 12000 kbps).
+- With no floor, a paced link whose window is the limit (round trip / `--in-flight` over ~8 ms: `--in-flight 4` at
+  200 ms, the default 24 at 300 ms) acks a round trip plus ~1 ms, so the quick-ack easing dropped the pace to 0 at every
+  trial (1, 2, 4, 8, 16 s) and each overflowed into a drop to a keyframe and a bit rate cut (keyDrops 2 -> 5, 1500 ->
+  1000 kbps). Floored at a round trip per `--in-flight` frames (6.25 ms at 150 ms / 24: still no pace): keyDrops 2,
+  1500-2500 kbps. `PacerCheck` covers both links.
+
+A rejoin also clears the round trips and the frame interval (a tab moving from a 20 ms link to a 150 ms one kept the
+20 ms ping for seconds), and a pong whose echoed time is negative or over 60 s is ignored. Still open: on a 3 Mbit/s cap
+at 80-150 ms, a drag that no longer drops lets `BitrateAdaptor` climb to 12000 kbps, and the Shader tab then bursts
+~4.2 Mbit/s into the 3 Mbit/s link (H.264 Shader p95 84 -> 876 ms). The 1 MB byte budget bounds memory and backlog,
+not delay: at 3 Mbit/s it is 2.7 s of queue.
 
 - **Track 3B conclusion:** **Do not build WebRTC/WebTransport yet.** Ship the ~8-line `Session`/`Pacer` tuning + higher
   default `--in-flight` (16-24; `TCP_NODELAY` is already on in `Serve.java:1076`). That alone fixes the 80-150 ms

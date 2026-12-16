@@ -21,6 +21,8 @@ public final class PacerCheck {
     easingAndBackoff();
     fastRecovery();
     fastRecoveryOverALink();
+    fastEaseFloorOnAFullWindow(4, 200);
+    fastEaseFloorOnAFullWindow(24, 300);
     easedToNothing();
     oneFrameWindow();
     ackGapIgnoresIdle();
@@ -134,9 +136,10 @@ public final class PacerCheck {
   }
 
   private static void fastRecoveryOverALink() {
-    // A 150 ms link (PR 854's netem runs): a transient drop sets a ~30 ms pace; then the tab acks every frame 3 ms after
-    // it arrives. Counting the link's round trip in the ack latency (153 ms x 1.15 = 176) never released a pace under
-    // 176 ms, which held a 120 fps drag at ~33 fps; less the link, the acks allow no pace at all.
+    // A 150 ms link (serve-and-beam.md "Internet links and warm standbys on Linux"): a transient drop sets a ~30 ms
+    // pace; then the tab acks every frame 3 ms after it arrives. Counting the link's round trip in the ack latency
+    // (153 ms x 1.15 = 176) never released a pace under 176 ms, which held a 120 fps drag at ~33 fps; less the link,
+    // the acks allow no pace at all, and a window of 24 carries a frame per 6.25 ms, under the 8 ms that is no pace.
     Pacer p = new Pacer();
     long t = 100 * S;
     for (int i = 1; i <= 10; i++) p.acked(t + i * 30 * MS + 150 * MS, t + (i - 1) * 30 * MS, 150);
@@ -144,8 +147,8 @@ public final class PacerCheck {
     check(p.dropped(t + S + 100 * MS, 26) == 30, "a pace on a 150 ms link (30)");
     long n = t + 3 * S;
     int ask = -1;
-    for (int i = 0; i < Pacer.FAST_ACKS; i++) ask = p.acked(n + i * 8 * MS + 153 * MS, n + i * 8 * MS, 150);
-    check(ask == 0 && p.paceMs == 0 && p.eased, "quick acks on a 150 ms link release it (" + ask + ")");
+    for (int i = 0; i < Pacer.FAST_ACKS; i++) ask = p.acked(n + i * 8 * MS + 153 * MS, n + i * 8 * MS, 150, 24);
+    check(ask == 0 && p.paceMs == 0 && p.eased, "quick acks on a 150 ms link, 24 in flight, release it (" + ask + ")");
     // The link's round trip not known yet: the latency is the whole ack round trip, as before.
     Pacer q = new Pacer();
     for (int i = 1; i <= 10; i++) q.acked(t + i * 30 * MS + 150 * MS, t + (i - 1) * 30 * MS, -1);
@@ -153,6 +156,38 @@ public final class PacerCheck {
     q.dropped(t + S + 100 * MS, 26);
     for (int i = 0; i < Pacer.FAST_ACKS; i++) ask = q.acked(n + i * 8 * MS + 153 * MS, n + i * 8 * MS, -1);
     check(ask == -1 && q.paceMs == 30, "without a ping round trip the same acks keep the pace (" + ask + ")");
+  }
+
+  private static void fastEaseFloorOnAFullWindow(int cap, int linkMs) {
+    // A link whose window is the limit (cap frames per round trip) and a tab that decodes at once: paced at a round trip
+    // per window, acks come back a round trip plus 1 ms. Less the link that is 1 ms, and with no floor the pace went to
+    // nothing at every trial (1, 2, 4, 8, 16 s), overflowing what waits into a drop to a keyframe and a bit rate cut.
+    long t = 100 * S;
+    String link = linkMs + " ms link, " + cap + " in flight";
+    for (int capped = 0; capped < 2; capped++) {
+      Pacer p = new Pacer();
+      for (int round = 1; round <= 6; round++) {
+        for (int k = 0; k < cap; k++) {
+          long now = t + round * linkMs * MS + k * MS;
+          p.acked(now, now - linkMs * MS, linkMs, cap);
+        }
+      }
+      double frame = Pacer.tabFrameMs(p.busyMs(), cap, linkMs + 1);
+      p.dropped(t + 2 * S, frame);
+      int pace = p.dropped(t + 2 * S + 100 * MS, frame);
+      check(pace > 0 && pace == (int) Math.ceil(frame * 1.15), "a " + link + ": a pace of a round trip per window (" + pace + ")");
+      long n = t + 4 * S;
+      int ask = -1;
+      for (int i = 0; i < Pacer.FAST_ACKS; i++) {
+        long sent = n + i * pace * MS;
+        ask = capped == 1 ? p.acked(sent + (linkMs + 1) * MS, sent, linkMs, cap) : p.acked(sent + (linkMs + 1) * MS, sent, linkMs);
+      }
+      if (capped == 1) {
+        check(ask == -1 && p.paceMs == pace, "a " + link + ": acks a round trip plus 1 ms keep that pace (" + ask + ")");
+      } else {
+        check(ask == 0 && p.paceMs == 0, "a " + link + ", the cap not given: the same acks drop the pace (" + ask + ")");
+      }
+    }
   }
 
   private static void easedToNothing() {
