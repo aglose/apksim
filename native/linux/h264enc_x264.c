@@ -6,6 +6,7 @@
 
 #include "h264enc_backend.h"
 #include <dlfcn.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@ typedef int (*ParamDefaultPresetFn)(x264_param_t *, const char *, const char *);
 typedef int (*ParamApplyProfileFn)(x264_param_t *, const char *);
 typedef void (*PictureInitFn)(x264_picture_t *);
 typedef x264_t *(*EncoderOpenFn)(x264_param_t *);
+typedef void (*EncoderParametersFn)(x264_t *, x264_param_t *);
 typedef int (*EncoderReconfigFn)(x264_t *, x264_param_t *);
 typedef int (*EncoderEncodeFn)(x264_t *, x264_nal_t **, int *, x264_picture_t *, x264_picture_t *);
 typedef void (*EncoderCloseFn)(x264_t *);
@@ -28,13 +30,14 @@ static struct {
   ParamApplyProfileFn paramApplyProfile;
   PictureInitFn pictureInit;
   EncoderOpenFn encoderOpen;
+  EncoderParametersFn encoderParameters;
   EncoderReconfigFn encoderReconfig;
   EncoderEncodeFn encoderEncode;
   EncoderCloseFn encoderClose;
 } x264Api;
+static pthread_once_t x264Once = PTHREAD_ONCE_INIT;
 
-static int x264Load(void) {
-  if (x264Api.loaded) return 1;
+static void x264LoadOnce(void) {
   const char *openSym = "x264_encoder_open_" X264_STR(X264_BUILD);
   const char *names[] = {
     "libx264.so." X264_STR(X264_BUILD),
@@ -50,29 +53,34 @@ static int x264Load(void) {
     ParamApplyProfileFn pap = (ParamApplyProfileFn)dlsym(lib, "x264_param_apply_profile");
     PictureInitFn pi = (PictureInitFn)dlsym(lib, "x264_picture_init");
     EncoderOpenFn eo = (EncoderOpenFn)dlsym(lib, openSym);
+    EncoderParametersFn ep = (EncoderParametersFn)dlsym(lib, "x264_encoder_parameters");
     EncoderReconfigFn er = (EncoderReconfigFn)dlsym(lib, "x264_encoder_reconfig");
     EncoderEncodeFn ee = (EncoderEncodeFn)dlsym(lib, "x264_encoder_encode");
     EncoderCloseFn ec = (EncoderCloseFn)dlsym(lib, "x264_encoder_close");
-    if (pdp && pap && pi && eo && er && ee && ec) {
+    if (pdp && pap && pi && eo && ep && er && ee && ec) {
       x264Api.paramDefaultPreset = pdp;
       x264Api.paramApplyProfile = pap;
       x264Api.pictureInit = pi;
       x264Api.encoderOpen = eo;
+      x264Api.encoderParameters = ep;
       x264Api.encoderReconfig = er;
       x264Api.encoderEncode = ee;
       x264Api.encoderClose = ec;
       x264Api.loaded = 1;
-      return 1;
+      return;
     }
     dlclose(lib);
   }
-  return 0;
+}
+
+static int x264Load(void) {
+  pthread_once(&x264Once, x264LoadOnce);
+  return x264Api.loaded;
 }
 
 typedef struct {
   x264_t *enc;
   x264_param_t param;
-  int w, h;
   int64_t lastPts;
 } X264Ctx;
 
@@ -128,8 +136,7 @@ static void *x264Open(int w, int h, int kbps) {
     free(c);
     return NULL;
   }
-  c->w = w;
-  c->h = h;
+  x264Api.encoderParameters(c->enc, &c->param);
   c->lastPts = -1;
   return c;
 }
@@ -137,9 +144,12 @@ static void *x264Open(int w, int h, int kbps) {
 static int x264SetBitrate(void *ctx, int kbps) {
   X264Ctx *c = (X264Ctx *)ctx;
   if (!c || !c->enc) return 0;
-  c->param.rc.i_vbv_max_bitrate = kbps;
-  c->param.rc.i_vbv_buffer_size = kbps / 2 > 100 ? kbps / 2 : 100;
-  return x264Api.encoderReconfig(c->enc, &c->param) == 0 ? 1 : 0;
+  x264_param_t next = c->param;
+  next.rc.i_vbv_max_bitrate = kbps;
+  next.rc.i_vbv_buffer_size = kbps / 2 > 100 ? kbps / 2 : 100;
+  if (x264Api.encoderReconfig(c->enc, &next) != 0) return 0;
+  c->param = next;
+  return 1;
 }
 
 static size_t x264Encode(void *ctx, const uint8_t *yuv, int w, int h, long long micros, int key,
@@ -162,7 +172,7 @@ static size_t x264Encode(void *ctx, const uint8_t *yuv, int w, int h, long long 
   x264_nal_t *nals = NULL;
   int nnals = 0;
   int bytes = x264Api.encoderEncode(c->enc, &nals, &nnals, &in, &outPic);
-  if (bytes <= 0 || nnals <= 0) return 0;
+  if (bytes <= 0 || nnals <= 0 || !nals || !nals[0].p_payload) return 0;
   size_t total = 1 + (size_t)bytes;
   if (total > *outCap) {
     uint8_t *grown = realloc(*out, total);

@@ -9,6 +9,7 @@
 #include "h264enc_backend.h"
 #include <dlfcn.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -22,9 +23,9 @@ typedef void (*DestroyFn)(ISVCEncoder *);
 
 static CreateFn oh264Create;
 static DestroyFn oh264Destroy;
+static pthread_once_t oh264Once = PTHREAD_ONCE_INIT;
 
-static int oh264Load(void) {
-  if (oh264Create) return 1;
+static void oh264LoadOnce(void) {
   const char *names[] = {"libopenh264.so.7", "libopenh264.so.8", "libopenh264.so.6", "libopenh264.so"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     void *lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
@@ -34,11 +35,15 @@ static int oh264Load(void) {
     if (c && d) {
       oh264Destroy = d;
       oh264Create = c;
-      return 1;
+      return;
     }
     dlclose(lib);
   }
-  return 0;
+}
+
+static int oh264Load(void) {
+  pthread_once(&oh264Once, oh264LoadOnce);
+  return oh264Create != NULL;
 }
 
 typedef struct {
@@ -237,20 +242,21 @@ static const H264Backend H264_BACKEND_OPENH264 = {
 
 static const H264Backend *pickBackend(void) {
   const char *want = getenv("APKSIM_H264_ENCODER");
-  if (want && strcmp(want, "openh264") == 0) {
+  if (!want || !*want || strcmp(want, "auto") == 0) {
+#ifdef APKSIM_WITH_X264
+    if (H264_BACKEND_X264.available()) return &H264_BACKEND_X264;
+#endif
+    return H264_BACKEND_OPENH264.available() ? &H264_BACKEND_OPENH264 : NULL;
+  }
+  if (strcmp(want, "openh264") == 0) {
     return H264_BACKEND_OPENH264.available() ? &H264_BACKEND_OPENH264 : NULL;
   }
 #ifdef APKSIM_WITH_X264
-  if (want && strcmp(want, "x264") == 0) {
+  if (strcmp(want, "x264") == 0) {
     return H264_BACKEND_X264.available() ? &H264_BACKEND_X264 : NULL;
   }
-  if ((!want || !*want || strcmp(want, "auto") == 0) && H264_BACKEND_X264.available()) {
-    return &H264_BACKEND_X264;
-  }
-#else
-  if (want && strcmp(want, "x264") == 0) return NULL;
 #endif
-  return H264_BACKEND_OPENH264.available() ? &H264_BACKEND_OPENH264 : NULL;
+  return NULL;
 }
 
 typedef struct {
@@ -354,6 +360,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncode(JNIE
                                                                             jint stride, jboolean bgra, jlong micros,
                                                                             jboolean key) {
   Encoder *e = (Encoder *)h;
+  if (!e || !e->backend || !e->ctx || !pixels) return NULL;
   jsize n = (*env)->GetArrayLength(env, pixels);
   if (stride < e->w * 4 || (size_t)n < (size_t)stride * e->h) return NULL;
   uint8_t *src = (*env)->GetPrimitiveArrayCritical(env, pixels, NULL);
