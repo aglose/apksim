@@ -952,7 +952,7 @@ spelled-out size or unknown name is refused; with `--app-default-size WXxHY` (pi
 `--device`) that a session naming no device shows it. Then a second tab
 asks for H.264 (`--h264 required|optional|skip`; CI requires it): the first frame is a keyframe with SPS, PPS and IDR,
 a drag gives delta frames only, a `key` request on a still screen brings a keyframe, a tab that stops acknowledging
-gets at most two frames, and once it acknowledges again the stream resumes at a keyframe. It prints the numbers
+gets at most its window (two on a fast link, up to `--in-flight` on a slow one), and once it acknowledges again the stream resumes at a keyframe. It prints the numbers
 below.
 `scripts/ci-smoke.sh` runs it against the Linux image with a token on a non-loopback bind, as CI does.
 `scripts/share-check.py URL [--token FILE] [--viewers 200] [--server-max N] [--stall]` checks shared sessions against a

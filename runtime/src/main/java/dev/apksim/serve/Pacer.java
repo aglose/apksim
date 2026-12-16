@@ -148,7 +148,8 @@ final class Pacer {
    * The first ack after a stall (nothing acked for {@link #STALL_NANOS}, and this frame owed that long: a still screen
    * sends nothing) starts the tab again from no pace, trial or backoff; neither that gap nor the acks of the other
    * frames sent before it (they come in a burst) are busy time. Returns the pace to send the instance (0), or -1 for
-   * no change. No window cap: the quick-ack easing has no floor from the link.
+   * no change. No window cap: the quick-ack easing has no floor from the link. Only {@code PacerCheck} calls this form
+   * (Session passes the cap); it still subtracts the link's round trip, so it is not the easing before the cap existed.
    */
   int acked(long now, long sentNanos, double linkMs) {
     return acked(now, sentNanos, linkMs, 0);
