@@ -82,6 +82,13 @@ the beam sandbox and streams it into the same canvas; the server hands the page 
 which the agent downloads the APK itself (`GET /api/beam/apk`, no token), the tab relaying it when that fails. A move
 to the Mac "With its data" sends `handoff` on the server's socket: the app quits, its slot is packed, and the agent
 downloads it with a ticket (`GET /api/beam/data`) into the slot the app starts in there.
+`--offer-install` (with `--allow-beam`, off by default; `Serve.offerInstall`, `/api/beam`'s `offerInstall`): the page's
+"Run it on your Mac" card (`getMac`, `getMacArm` from the first `draw` of a server session, `getMacFound` through the
+menu's `onchange` and `moveSession`) shows a Mac visitor with no agent the README's install commands and waits for the
+agent to answer, then moves the session there with its data (docs/beam.md "Getting apksim from the page";
+`scripts/beam-onboard-check.py`). The menu's "On this Mac" with no agent answering now leaves a server session as it is
+(it used to move it to a new server session), and serve.html's `[hidden] { display: none !important }` keeps hidden
+cards and rows hidden (a `.card` or `.row`'s `display: flex` used to show them).
 Files in and recordings out (issue 187, docs/serve.md): `POST /api/sessions/ID/files?path=PATH` writes the body into the
 running app's storage (`--max-push MB` a file, default 16; 64 MB a session); the server reads the upload and sends the
 instance `devpush` (`TabFiles`), so no host path is named. With `--allow-rec` (off by default: a recording holds the

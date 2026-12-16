@@ -16,7 +16,7 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
              [--max-upload MB] [--max-push MB] [--allow-rec] [--allow-logcat] [--no-shell] [--issue-url TEMPLATE] [--inspect-network [optional]] [--inspect-max-rules N] [--inspect-forward-allow URL_PREFIX]... [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg] [--in-flight N] [--no-network]
              [--allow-origin ORIGIN]... [--warm auto|on|off] [--warm-standby 0|1] [--core-dumps] [--move-shared-data] [--trust-proxy]
              [--public-origin URL] [--base-path /PATH] [--device-size NAME=WxH@DENSITY]... [--skins DIR]...
-             [--allow-beam] [--beam-port N] [--keep-max N] [--keep-days N] [--allow-share] [--max-viewers N]
+             [--allow-beam] [--beam-port N] [--offer-install] [--keep-max N] [--keep-days N] [--allow-share] [--max-viewers N]
 ```
 
 - `--port` (default 8080) and `--bind` (default `127.0.0.1`). Binding anywhere but loopback needs `--token`, or
@@ -852,6 +852,27 @@ run apps there, the page says so ("apksim is asking on this Mac"). A page that d
 docs/beam.md, "Beam client protocol", and may also name where else its build can be downloaded (`source`, an artifact
 store), which the agent uses only for addresses its owner allowed (`apksim beam config allow-download`, docs/beam.md
 "Builds from an artifact store").
+
+`--offer-install` (needs `--allow-beam`; off by default) also shows how to get apksim to a visitor who has none: a
+public server where people try an app before installing anything is where they would want to go on on their own Mac
+(120 fps, adb, offline). The page shows a "Run it on your Mac" card, with the README's install commands (`brew tap
+aglose/apksim && brew trust aglose/apksim && brew install apksim`, then `apksim beam install`) and a Copy button, when
+all of these hold: the browser says it runs on a Mac (not one that says it is Intel), it is one where beam is offered
+(it knows the `loopback-network` permission, and the visitor has not refused it), no agent of a protocol in common has
+answered, and a session on the server has shown frames for 20 s (or at once, when the visitor picks "On this Mac" and no
+agent answers). It is the first card of the side panel, takes no focus and asks nothing: before the visitor presses
+something the page sends no request to the agent's port, so a visitor without apksim sees no browser prompt. "Continue
+on this Mac" asks the agent (the browser's prompt the first time); with none yet it waits, asking every 3 s for up to 15
+minutes once the browser allows it (never while its prompt is unanswered, which would bring the prompt back), and when
+the agent answers, the session moves there as the menu moves it, with its data unless "With its data" is unticked (the
+agent then asks its owner whether this site may run apps there, as for any new site). Coming back to the tab with the
+permission given checks once and says when apksim is ready. "Not now" hides it for 14 days in that browser. Never in an
+embedded page (the host page decides what its visitors see: it can read `offerInstall` in `GET /api/beam` and offer it
+itself), nor on a share link or the compare page; `?install=0` in the page's address turns it off for that page.
+Nothing is sent anywhere but the server and 127.0.0.1, and the page loads nothing from elsewhere. Off by default because
+it shows something to visitors without apksim, which `--allow-beam` alone never did, and a self-hosted server may
+distribute apksim another way (an internal mirror, a pinned version: `apksim use`). Checked by
+`scripts/beam-onboard-check.py` (Chrome).
 
 ### Sound
 

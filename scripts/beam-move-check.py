@@ -61,6 +61,18 @@ def up(port, path):
         return False
 
 
+def write(cdp, s):
+    """Taps "Write" on the test app's slot screen in the tab's own session, found by its text (it moves down as the
+    screen gains lines: a fixed point missed it), and waits for the screen to show what it wrote."""
+    port, _ = bp.session_port(cdp, s, bp.state_dir())
+    ctl = bp.Control(port)
+    until(lambda: 'text="Write"' in ctl("nodes"), 20)
+    ctl("tap-text Write")
+    wrote = until(lambda: "now: setting=written" in ctl("nodes"), 10)
+    ctl.close()
+    check(wrote, "  the app wrote a setting and an /sdcard file (its slot screen's Write)")
+
+
 def sso_proxy(upstream):
     """A stand-in for a single sign-on proxy in front of serve: a connection whose first request lacks its cookie gets
     a 401 (the visitor's agent has no cookie; the browser, signed in, has), one with it is piped to serve, WebSockets
@@ -214,7 +226,7 @@ def main():
         # server's session again with the hand-off's ticket, and the app comes back there with what it had saved.
         cdp.ev(s, 'document.getElementById("url").value = "apksim://slot"; document.getElementById("go").click(); 1')
         time.sleep(3)
-        cdp.ev(s, 'send("touch down 130 536"); send("touch up 130 536"); 1')  # Write
+        write(cdp, s)
         time.sleep(1.5)
         cdp.ev(s, 'document.getElementById("moveData").checked = true; window.__logFrom = document.getElementById("log").textContent.length; '
                   'document.getElementById("runOn").value = "mac"; document.getElementById("runOn").onchange(); 1')
@@ -238,7 +250,7 @@ def main():
         check(cdp.ev(s, "!ws.onMac") and status() == 1, "on the server again, for a move with its data")
         cdp.ev(s, 'document.getElementById("url").value = "apksim://slot"; document.getElementById("go").click(); 1')
         time.sleep(3)
-        cdp.ev(s, 'send("touch down 130 536"); send("touch up 130 536"); 1')  # Write
+        write(cdp, s)
         time.sleep(1.5)
         cdp.ev(s, 'document.getElementById("moveData").checked = true; window.__logFrom = document.getElementById("log").textContent.length; 1')
         done, t0, last_old, first_new, covered, d = moved("mac")
@@ -275,7 +287,7 @@ def main():
         check(until(lambda: cdp.ev(s3, "window.apksimStats().frames > 0 && !ws.onMac"), 40), "behind a sign-in: a session on the server, through it")
         cdp.ev(s3, 'document.getElementById("url").value = "apksim://slot"; document.getElementById("go").click(); 1')
         time.sleep(3)
-        cdp.ev(s3, 'send("touch down 130 536"); send("touch up 130 536"); 1')  # Write
+        write(cdp, s3)
         time.sleep(1.5)
         cdp.ev(s3, 'document.getElementById("moveData").checked = true; window.__logFrom = document.getElementById("log").textContent.length; '
                    'document.getElementById("runOn").value = "mac"; document.getElementById("runOn").onchange(); 1')

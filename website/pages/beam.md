@@ -99,7 +99,7 @@ Inspect HTTP(S) traffic live, forward app requests to a backend running on your 
 <div class="beam-step-num">1</div>
 **Silent when not installed**
 
-Visitors without apksim never see a browser prompt or extra UI. In Chromium on an Apple Silicon Mac, a **Run on this Mac** control appears and connects only when clicked.
+Visitors without apksim never see a browser prompt or extra UI. In Chromium on an Apple Silicon Mac, a **Run on this Mac** control appears and connects only when clicked. A server started with `--offer-install` also shows them how to get apksim (still with no prompt until they click).
 </div>
 <div class="beam-step" markdown>
 <div class="beam-step-num">2</div>
@@ -138,6 +138,12 @@ The background agent is socket-activated by `launchd`: it uses 0 MB of memory un
 
     ```bash
     apksim serve --apps builds/ --allow-beam
+    ```
+
+    To have visitors who try your app in the browser without apksim graduate to their own Mac, add `--offer-install`. After their session on the server has run for 20 seconds (or when they pick **On this Mac** and no agent answers), the page shows a small **Run it on your Mac** card with the Homebrew install commands and **Continue on this Mac**, which waits for the agent to start and then moves the session there with its data. It is shown only in Chromium on a Mac, never in an embedded page, and `?install=0` in the page's address turns it off:
+
+    ```bash
+    apksim serve --apps builds/ --allow-beam --offer-install
     ```
 
     If you embed `serve` inside a cross-site dashboard `<iframe>`, delegate local network access so Chromium can reach the visitor's agent:

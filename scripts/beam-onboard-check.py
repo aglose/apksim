@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Getting apksim from the serve page (`serve --allow-beam --offer-install`, docs/serve.md "Run on this Mac"), in Chrome
+over the DevTools protocol:
+
+    scripts/beam-onboard-check.py [APK] [--ports N]   (default work/testapp.apk; N..N+4, default free ports)
+
+A Mac visitor with no apksim, on a page whose browser has not been asked for apps on this device: the "Run it on your
+Mac" card is hidden at first and shown once the server's session has run a while, with the install commands the README
+documents, and nothing reaches the agent's port meanwhile (a listener there counts connections). Not shown with
+`?install=0`, in an embedded page, to a browser that says it is not on a Mac, nor by a server without
+`--offer-install` (whose /api/beam says so). "Not now" keeps it hidden after a reload. Then a visitor whose browser
+allows the agent's port but who has no agent yet: picking "On this Mac" shows the card at once; Continue waits; an
+agent started meanwhile (the install) is found, and the session moves there with its data (the test app's slot screen:
+what it wrote on the server is there at its start on this Mac). A page that finds an agent shows no card.
+A serve with the option, one without, and an agent on loopback ports, Chrome with a fresh profile; the page's origin is
+allowed for the run and revoked after.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+spec = importlib.util.spec_from_file_location("bp", os.path.join(ROOT, "scripts/beam-parity.py"))
+bp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bp)
+OK = True
+# What the card must say: the README's install line, then the launchd agent (website/pages/beam.md).
+COMMANDS = "brew tap aglose/apksim && brew trust aglose/apksim && brew install apksim\napksim beam install"
+SHOWN = '!document.getElementById("getMac").hidden'
+
+
+def check(c, what):
+    global OK
+    OK &= bool(c)
+    print(("ok   " if c else "FAIL ") + what, flush=True)
+
+
+def until(f, seconds, step=0.2):
+    end = time.time() + seconds
+    while time.time() < end:
+        v = f()
+        if v:
+            return v
+        time.sleep(step)
+    return f()
+
+
+def up(port, path):
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=2)
+        return True
+    except OSError:
+        return False
+
+
+def counter(port):
+    """A listener on the agent's port that counts connections and closes them: how many times a page probed it."""
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port))
+    srv.listen(16)
+    hits = [0]
+
+    def accept():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            hits[0] += 1
+            c.close()
+    threading.Thread(target=accept, daemon=True).start()
+    return srv, hits
+
+
+def close(srv):
+    try:
+        srv.shutdown(socket.SHUT_RDWR)  # wakes the accepting thread: the port is free for the agent
+    except OSError:
+        pass
+    srv.close()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("apk", nargs="?", default=os.path.join(ROOT, "work/testapp.apk"))
+    ap.add_argument("--ports", type=int, default=0, help="first of five ports to use (default: free ones)")
+    a = ap.parse_args()
+    apk = os.path.abspath(a.apk)
+    apksim = os.path.join(ROOT, "apksim")
+    sp, sp2, gp, cp = (a.ports, a.ports + 1, a.ports + 2, a.ports + 3) if a.ports else (bp.free_port(), bp.free_port(), bp.free_port(), bp.free_port())
+    page = f"http://localhost:{sp}"     # not allowed to reach apps on this device: the browser has not asked
+    granted = f"http://127.0.0.1:{sp}"  # allowed (as the prompt's Allow would)
+    plain = f"http://127.0.0.1:{sp2}"   # a server without --offer-install
+    subprocess.run([apksim, "beam", "trust", "allow", granted], capture_output=True, check=True)
+    prof = tempfile.mkdtemp(prefix="beam-onboard-chrome-")
+    procs = [subprocess.Popen([apksim, "serve", "--port", str(sp), "--allow-beam", "--offer-install", "--beam-port", str(gp),
+                               "--apps", apk, "--max", "5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+             subprocess.Popen([apksim, "serve", "--port", str(sp2), "--allow-beam", "--beam-port", str(gp), "--apps", apk],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)]
+    listener, hits = counter(gp)
+    agent = None
+    try:
+        check(until(lambda: up(sp, "/api/health") and up(sp2, "/api/health"), 30), "both servers answer")
+        cfg = json.load(urllib.request.urlopen(granted + "/api/beam"))
+        cfg2 = json.load(urllib.request.urlopen(plain + "/api/beam"))
+        check(cfg.get("offerInstall") is True and cfg2.get("offerInstall") is False,
+              f"/api/beam says offerInstall with the option and not without ({cfg.get('offerInstall')}, {cfg2.get('offerInstall')})")
+        r = subprocess.run([apksim, "serve", "--port", str(bp.free_port()), "--offer-install"], capture_output=True, text=True, timeout=60)
+        check(r.returncode == 2 and "--allow-beam" in r.stderr, "serve refuses --offer-install without --allow-beam")
+        app = json.load(urllib.request.urlopen(granted + "/api/apps"))[0]["id"]
+        procs.append(subprocess.Popen([bp.CHROME, f"--remote-debugging-port={cp}", f"--user-data-dir={prof}", "--no-first-run",
+                                       "--no-default-browser-check", "--disable-backgrounding-occluded-windows",
+                                       "--disable-renderer-backgrounding", "--window-size=1100,1000", "about:blank"],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        until(lambda: up(cp, "/json/version"), 20)
+        cdp = bp.Cdp(cp)
+
+        def tab(url, ua=None):
+            # A window each: a tab behind another is hidden, and a hidden page draws no frame (nor arms the card).
+            t = cdp.call("Target.createTarget", {"url": "about:blank", "newWindow": True})
+            s = cdp.call("Target.attachToTarget", {"targetId": t["targetId"], "flatten": True})["sessionId"]
+            if ua:
+                cdp.call("Emulation.setUserAgentOverride", ua, s)
+            cdp.call("Page.navigate", {"url": url}, s)
+            return s, t["targetId"]
+
+        def frames(s):
+            return cdp.ev(s, "!!(window.apksimStats && window.apksimStats().frames > 0)")
+
+        # 1. Visitors on a page that may offer it: shown only to the first, after its session ran a while.
+        win = {"userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+               "platform": "Win32", "userAgentMetadata": {"platform": "Windows", "platformVersion": "15.0.0", "architecture": "x86",
+                                                          "model": "", "mobile": False}}
+        tabs = {"offered": tab(f"{page}/?app={app}"), "install=0": tab(f"{page}/?app={app}&install=0"),
+                "embedded": tab(f"{page}/?embed=1&app={app}"), "not a Mac": tab(f"{page}/?app={app}", win),
+                "no --offer-install": tab(f"{plain}/?app={app}")}
+        check(until(lambda: all(frames(s) for s, _ in tabs.values()), 60), "a session on the server in each of five tabs")
+        s1 = tabs["offered"][0]
+        perm = cdp.ev(s1, '(async () => { try { return (await navigator.permissions.query({name: "loopback-network"})).state; } catch (e) { return "n/a"; } })()')
+        time.sleep(8)
+        check(not cdp.ev(s1, SHOWN), f"not shown in the first seconds of the session (the browser's permission: {perm})")
+        shown = until(lambda: cdp.ev(s1, SHOWN), 30, 0.5)
+        check(shown, "shown once the session has run a while")
+        check(cdp.ev(s1, 'document.getElementById("getMacCmd").textContent') == COMMANDS, "  with the README's install commands")
+        check(cdp.ev(s1, 'document.getElementById("getMac").getAttribute("aria-labelledby") === "getMacTitle" '
+                         '&& document.getElementById("getMacState").getAttribute("role") === "status"'), "  a labelled region with a status line")
+        check(cdp.ev(s1, "!document.getElementById('getMacGo').disabled && document.activeElement !== document.getElementById('getMacGo')"),
+              "  Continue enabled, and focus not taken")
+        for name in ("install=0", "embedded", "not a Mac", "no --offer-install"):
+            check(not cdp.ev(tabs[name][0], SHOWN), f"not shown: {name}")
+        check(cdp.ev(tabs["not a Mac"][0], 'document.getElementById("runOn").hidden'), "  (nor the menu, off a Mac)")
+        check(hits[0] == 0, f"nothing reached the agent's port before a click ({hits[0]} connections)")
+
+        # "Not now" keeps it hidden in this browser, a reload included.
+        cdp.ev(s1, 'document.getElementById("getMacClose").click(); 1')
+        check(cdp.ev(s1, "!(" + SHOWN + ")"), "Not now hides it")
+        cdp.call("Page.reload", {}, s1)
+        for name, (s, t) in tabs.items():
+            if name != "offered":
+                cdp.ev(s, 'document.getElementById("stop") && document.getElementById("stop").click(); 1')
+                cdp.call("Target.closeTarget", {"targetId": t})
+        until(lambda: frames(s1), 40)
+        time.sleep(25)
+        check(frames(s1) and not cdp.ev(s1, SHOWN), "and after a reload, past the delay")
+        cdp.ev(s1, 'document.getElementById("stop").click(); 1')
+        cdp.call("Target.closeTarget", {"targetId": tabs["offered"][1]})
+
+        # 2. A browser that may reach the agent's port, and no agent yet: the menu's "On this Mac" shows it at once;
+        # Continue waits; the agent starts (the install), and the session moves there with its data.
+        close(listener)
+        cdp.call("Browser.grantPermissions", {"permissions": ["loopbackNetwork"], "origin": granted})
+        s, t = tab(f"{granted}/?app={app}")
+        check(until(lambda: frames(s), 60), "allowed, no agent: a session on the server")
+        check(not cdp.ev(s, SHOWN), "  no card yet")
+        sid = cdp.ev(s, "sessionId")
+        cdp.ev(s, 'document.getElementById("runOn").value = "mac"; document.getElementById("runOn").onchange(); 1')
+        check(until(lambda: cdp.ev(s, SHOWN), 10), "picking On this Mac with no agent shows it at once ("
+              + str(cdp.ev(s, 'document.getElementById("getMacState").textContent')) + ")")
+        time.sleep(3)
+        check(cdp.ev(s, 'document.getElementById("runOn").value') == "server" and cdp.ev(s, "sessionId") == sid
+              and "moved to the server" not in cdp.ev(s, 'document.getElementById("log").textContent'),
+              "  and the session goes on as it was, on the server (not moved to a new one there)")
+        cdp.ev(s, 'document.getElementById("url").value = "apksim://slot"; document.getElementById("go").click(); 1')
+        port, _ = bp.session_port(cdp, s, bp.state_dir())
+        ctl = bp.Control(port)
+        until(lambda: 'text="Write"' in ctl("nodes"), 20)
+        ctl("tap-text Write")
+        wrote = until(lambda: "now: setting=written" in ctl("nodes"), 10)
+        ctl.close()
+        check(wrote, "  the app on the server wrote a setting and an /sdcard file (its slot screen's Write)")
+        cdp.ev(s, 'document.getElementById("getMacGo").click(); 1')
+        waiting = until(lambda: cdp.ev(s, 'document.getElementById("getMacGo").disabled && /Waiting/.test(document.getElementById("getMacState").textContent)'), 10)
+        check(waiting, "Continue with no agent waits for one")
+        time.sleep(4)
+        check(cdp.ev(s, 'getMac.waiting > 0 && !ws.onMac'), "  still on the server while it waits")
+        cdp.ev(s, 'window.__logFrom = document.getElementById("log").textContent.length; 1')
+        agent = subprocess.Popen([apksim, "beam", "--port", str(gp), "--max", "1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+        t0 = time.time()
+        moved = until(lambda: "moved to this Mac" in cdp.ev(s, 'document.getElementById("log").textContent.slice(window.__logFrom)'), 90, 0.5)
+        tail = cdp.ev(s, 'document.getElementById("log").textContent.slice(window.__logFrom)')
+        check(moved and "could not move" not in tail and "without" not in tail,
+              f"the agent started: found and moved there with its data in {time.time() - t0:.1f} s ({tail.replace(chr(10), ' | ')[-200:]})")
+        check(cdp.ev(s, "!(" + SHOWN + ") && ws.onMac && getMac.waiting === 0"), "  the card gone, the session on this Mac")
+        check(until(lambda: len(json.load(urllib.request.urlopen(granted + "/api/status"))["sessions"]) == 0, 10), "  the server's session ended")
+        port, _ = bp.session_port(cdp, s, bp.state_dir())
+        ctl = bp.Control(port)
+        seen = until(lambda: next((x for x in ctl("nodes").split(";") if "at app start" in x), None), 20) or ""
+        ctl.close()
+        check("setting=written" in seen and "sdcard=written" in seen, f"  the app here started with what it wrote on the server ({seen.strip()[:90]})")
+        cdp.ev(s, 'document.getElementById("stop").click(); 1')
+        cdp.call("Target.closeTarget", {"targetId": t})
+        time.sleep(4)  # the agent's one place is free once that session's instance has gone
+
+        # 3. With an agent there, on the server by choice: no card.
+        s, t = tab(f"{granted}/?app={app}")
+        until(lambda: cdp.ev(s, "beam.ok") or frames(s), 30)
+        cdp.ev(s, 'document.getElementById("stop").click(); document.getElementById("runOn").value = "server"; pref("server"); start(); 1')
+        check(until(lambda: frames(s) and cdp.ev(s, "!ws.onMac"), 40), "an agent found, a session on the server by choice")
+        time.sleep(24)
+        check(cdp.ev(s, "beam.ok && !(" + SHOWN + ")"), "  no card")
+        cdp.ev(s, 'document.getElementById("stop").click(); 1')
+        time.sleep(1)
+    finally:
+        close(listener)
+        if agent:
+            agent.terminate()
+            procs.append(agent)
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+        for p in procs:
+            try:
+                p.wait(15)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(10)
+        subprocess.run([apksim, "beam", "trust", "revoke", granted], capture_output=True)
+        shutil.rmtree(prof, ignore_errors=True)
+    print("beam onboard check", "passed" if OK else "FAILED")
+    sys.exit(0 if OK else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1834,6 +1834,8 @@ def main():
         # ---- the server's side
         st, _, body = req(sp, "GET", "/api/beam")
         check(st == 200 and json.loads(body).get("port") == gp, f"server: /api/beam names the agent's port ({body[:60]!r})")
+        # Getting apksim is offered only with --offer-install (scripts/beam-onboard-check.py checks the page's side).
+        check(st == 200 and json.loads(body).get("offerInstall") is False, "server: /api/beam offers no install without --offer-install")
         st, _, body = req(sp, "GET", f"/api/apps/{app}/beam")
         info = json.loads(body) if st == 200 else {}
         check(info.get("sha256") == sha and info.get("size") == size, "server: an app's SHA-256 and size")

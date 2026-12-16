@@ -37,6 +37,8 @@ This page is the plan: what "seamless" has to mean, the design, then phases with
 5. Input, keyboard and deep links work as in a remote session, with the same page code. The clipboard does not
    follow the Mac's ("The beam sandbox": a site's app would read what the visitor copies).
 6. Nobody without apksim sees a prompt, a probe or a difference. A visitor with apksim chooses once per site.
+   (A server started with `--offer-install` shows a Mac visitor without apksim how to get it: a card, still with no
+   prompt and no probe until they press something; "Getting apksim from the page".)
 7. A web page can never make a Mac run an APK without its owner's consent, and never reaches anything on the Mac
    but the agent's own API.
 
@@ -976,6 +978,41 @@ months apart in either direction.
   (Chrome, agents started with `APKSIM_BEAM_PROTOCOLS=2-3` and `0-0`: the menu's option disabled with each reason, the
   app on the server).
 
+## Getting apksim from the page (2026-12-16)
+
+Phases 4 and 5 move a running session to a Mac that already runs apksim. For a visitor who tries an app on a server
+first and has no apksim yet (the Linux image as a public demo, docs/linux-stream-quality-plan.md item 3D), the page did
+not say how to get it: picking "On this Mac" brought the browser's prompt, then a log line, "no apksim on this Mac (run
+`apksim beam`, docs/beam.md)", and nothing else. `serve --offer-install` adds that step (docs/serve.md "Run on this
+Mac" has the rules: when the card shows, what it says, the switches):
+
+- **The card** ("Run it on your Mac", `getMac` in serve.html): the README's Homebrew line and `apksim beam install` (the
+  launchd agent, which a `brew upgrade` keeps), Copy, "Continue on this Mac" and "Not now". Shown to a Mac browser where
+  beam is offered and no agent answered, 20 s into a session on the server, or at once when "On this Mac" finds no
+  agent. Not with `?install=0`, embedded, on an Intel Mac (`userAgentData`'s architecture, where the browser says it),
+  or for 14 days after "Not now".
+- **No prompt, no probe until asked**: the page reaches the agent's port only after a click, as before. With the
+  `loopback-network` permission already given, it also checks once when the tab gets the focus back (from Terminal).
+- **Waiting for the install**: Continue asks the agent and, with none, asks again every 3 s (15 minutes at most), only
+  while the browser's permission is granted (each request while its prompt is unanswered would show it again). The
+  first answer moves the session through the menu's own path (`moveSession`, with its data by default): the agent's
+  consent dialog, the download of the build, the hand-off of the data, no blank frame.
+- **Found on the way**: picking "On this Mac" when no agent answered set the menu back to "On the server" and then
+  "moved" the running server session to a new server session (its app started again and lost what it held in memory).
+  The menu now leaves it as it is. And the page's `hidden` cards and rows were shown whenever their own rule made them
+  `display: flex` (`.card`, `.row`): every server session showed an empty "The app opened a link" card, "Show in
+  Simulator", "Fit to tab" and "Copy view-only link" without `--allow-share`. A `[hidden]` rule now wins.
+- **Checked**: `scripts/beam-onboard-check.py [APK] [--ports N]` (Chrome; a listener on the agent's port counts the
+  page's requests): hidden in the first seconds, shown after, with the exact commands, a labelled region with a status
+  line that takes no focus; not shown with `?install=0`, embedded, to a browser that says it is on Windows, or by a
+  server without the option (`offerInstall: false`); nothing reached the agent's port; "Not now" holds across a
+  reload; then with the permission given and no agent, "On this Mac" shows it at once and leaves the session as it was,
+  Continue waits, an agent started meanwhile is found and the session moves there with what the app wrote on the
+  server; with an agent found, no card. `beam-check.py` checks `offerInstall` is false without the option.
+- **Not done**: Safari and Firefox (beam is not offered there: the page cannot reach the agent, so nothing is said);
+  the install script (`install.sh`) as a second way, shown only by the docs; a measure of how often visitors use it
+  (nothing is counted, by design).
+
 ## Beam client protocol
 
 What a page that starts sessions on the visitor's Mac does, for a page that draws the stream itself (an embedding
@@ -986,7 +1023,8 @@ dashboard with its own canvas: serve.html refuses framing). serve.html is one im
 readable by any origin. Requests to the server carry its token as everything else (cookie, `?token=` or
 `Authorization: Bearer`), except the two ticket downloads.
 
-1. **Is beam offered?** `GET SERVER/api/beam` → `{"port", "protocol", "minProtocol"}` (404: not offered). Chrome needs
+1. **Is beam offered?** `GET SERVER/api/beam` → `{"port", "protocol", "minProtocol", "offerInstall"}` (404: not offered;
+   `offerInstall`: the server's operator wants visitors without apksim shown how to get it, `serve --offer-install`). Chrome needs
    the `loopback-network` permission for `AGENT`: ask `/beam/hello` only once it is granted or the visitor chose the
    Mac, as the browser prompts on that request.
 2. **Is there an agent, and which protocol?** `GET AGENT/beam/hello` → `{"apksim", "protocol", "minProtocol",

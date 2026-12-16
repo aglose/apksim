@@ -74,7 +74,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `beam-page-check.py` (the page's start on this Mac in Chrome: Stop while the agent has not answered, a full agent's
   fallback to the server), `beam-size-check.py` (Fill mode and the simulator window as two views of one display, in
   Chrome), `beam-move-check.py` (a running session moved between the server and this Mac with no blank frame, and
-  with its data, in Chrome), `beam-launchd-check.py` (the launchd agent's jobs and its socket-activated start and idle exit, with a
+  with its data, in Chrome), `beam-onboard-check.py` (`serve --offer-install`: the page's "Run it on your Mac" card
+  shown only when it should be, `?install=0` and the server's default turning it off, no request to the agent's port
+  before a click, and Continue waiting for an agent started meanwhile and moving the session there with its data, in
+  Chrome), `beam-launchd-check.py` (the launchd agent's jobs and its socket-activated start and idle exit, with a
   stand-in for launchd; `--real` installs a test LaunchAgent), `beam-version-check.py` (a page switching the version,
   issue 768: upgrade, downgrade, refusals, busy, failed downloads, in a HOME of its own with stand-ins for launchd,
   `osascript` and GitHub; with an APK also switches before and after running sessions and their saves, with `--page` the

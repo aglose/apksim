@@ -38,7 +38,7 @@ public final class Serve {
                           [--inspect-forward-allow URL_PREFIX]... [--network-host-allow ADDR[:PORT]]... [--allow-origin ORIGIN]... [--warm auto|on|off] [--warm-standby 0|1] [--core-dumps] [--move-shared-data] [--in-flight N]
                           [--allow-share] [--max-viewers N] [--rejoin-grace SECONDS]
                           [--trust-proxy] [--public-origin URL] [--base-path /PATH] [--device-size NAME=WxH@DENSITY]...
-                          [--skins DIR]... [--allow-beam] [--beam-port N] [--keep-max N] [--keep-days N]
+                          [--skins DIR]... [--allow-beam] [--beam-port N] [--offer-install] [--keep-max N] [--keep-days N]
              apksim beam [--port N] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg]
                          [--keep-days N] [--save-sessions on|off] [--keep-saved-days N|never]
              apksim beam trust [list | allow ORIGIN | deny ORIGIN | revoke ORIGIN]
@@ -193,6 +193,12 @@ public final class Serve {
   /** `--allow-beam`: this server's page offers "Run on this Mac" and serves its APKs to it (docs/beam.md). */
   boolean allowBeam;
   /**
+   * `--offer-install` (with `--allow-beam`): the page offers a Mac visitor with no apksim the commands that install it, and
+   * moves the session there once its agent answers (docs/serve.md "Run on this Mac"). Off by default: a visitor without
+   * apksim then sees nothing of beam but the menu (docs/beam.md, "What seamless means", 6).
+   */
+  boolean offerInstall;
+  /**
    * `apksim beam --launchd` (`apksim beam install`): started by launchd on a page's first connection, with the listening
    * socket on stdin (inetd's way), and gone again after {@link #agentIdleSeconds} with no session or request.
    */
@@ -259,6 +265,10 @@ public final class Serve {
         }
         case "--allow-beam" -> {
           s.allowBeam = true;
+          continue;
+        }
+        case "--offer-install" -> {
+          s.offerInstall = true;
           continue;
         }
         case "--launchd" -> {
@@ -446,6 +456,10 @@ public final class Serve {
       }
       i++;
     }
+    if (s.offerInstall && !s.allowBeam) {
+      System.err.println("apksim serve: --offer-install needs --allow-beam (the page moves the session to the visitor's Mac with it)");
+      System.exit(2);
+    }
     s.run();
   }
 
@@ -532,7 +546,7 @@ public final class Serve {
       // Only what a page on this Mac's own browser needs: loopback, no token (the page's origin is the check), no
       // catalog, proxy or framing of its own.
       if (!bind.equals("127.0.0.1") || token != null || !apps.isEmpty() || trustProxy || publicOrigin != null
-          || !basePath.isEmpty() || !allowedOrigins.isEmpty() || allowBeam) {
+          || !basePath.isEmpty() || !allowedOrigins.isEmpty() || allowBeam || offerInstall) {
         System.err.println("apksim beam: takes only --port, --max, --idle, --rejoin-grace, --quality, --bitrate, --codec, --in-flight,"
             + " --max-upload, --no-network, --launch-timeout, --keep-days, --save-sessions, --keep-saved-days, --launchd, --agent-idle (it listens"
             + " on 127.0.0.1 and asks before a site runs an app)");
@@ -625,7 +639,8 @@ public final class Serve {
         at, token == null ? "" : "?token=...", catalog.listed().size(), max, idleSeconds, maxUploadMb);
     if (trustProxy) System.err.println("[serve] trusting X-Forwarded-Host/-Proto from loopback proxies");
     if (!allowedOrigins.isEmpty()) System.err.println("[serve] pages on " + String.join(", ", allowedOrigins) + " may embed it");
-    if (allowBeam) System.err.println("[serve] the page offers Run on this Mac (an apksim beam agent on port " + beamPort + ")");
+    if (allowBeam) System.err.println("[serve] the page offers Run on this Mac (an apksim beam agent on port " + beamPort + ")"
+        + (offerInstall ? ", and how to install apksim to a Mac visitor without it" : ""));
     if (beam) System.err.printf("[beam] agent on 127.0.0.1:%d (protocol %d), up to %d sessions; sites allowed: %s%n", server.getLocalPort(),
         Beam.PROTOCOL, max, agent.trust().entrySet().stream().filter(e -> e.getValue().equals("always")).map(Map.Entry::getKey).toList());
     if (beam) System.err.println("[beam] keeps: " + store.config.describe() + "; " + store.saved().size() + " saved sessions");
@@ -1174,7 +1189,8 @@ public final class Serve {
     }
     if (allowBeam && r.method().equals("GET") && r.path().equals("/api/beam")) {
       int[] pr = Beam.protocols();  // the page's own (it is this build's)
-      Http.json(out, 200, "{\"port\":" + beamPort + ",\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + "}");
+      Http.json(out, 200, "{\"port\":" + beamPort + ",\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0]
+          + ",\"offerInstall\":" + offerInstall + "}");
       return;
     }
     if (allowBeam && r.method().equals("GET") && r.path().matches("/api/apps/[A-Za-z0-9]{1,40}/(beam|apk)")) {

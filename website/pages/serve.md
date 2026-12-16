@@ -117,6 +117,7 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 | `--warm auto\|on\|off` | `auto` | Pre-warm APK class caches in the background (on by default on Linux) |
 | `--warm-standby 0\|1` | `1` Mac, `0` Linux | Keep one standby JVM pre-booted for ~0.3 s session starts |
 | `--allow-beam` | off | Allow visitors with local apksim to run sessions via [Beam](beam.md) |
+| `--offer-install` | off | With `--allow-beam`: show Mac visitors without apksim how to install it, then move their session to their Mac |
 | `--allow-share`, `--max-viewers N` | off, `100` | Enable view-only share links for running sessions |
 | `--keep-max N`, `--keep-days N` | `0`, `14` | Persist kept session data slots across visits |
 | `--allow-rec`, `--issue-url TPL` | off | Enable flight recorder & one-click bug report zip in the tab |

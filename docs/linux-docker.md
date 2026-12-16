@@ -110,6 +110,11 @@ Containers started together can share it: files are written under a unique tempo
 Not by PID: the image's JVM is PID 1 in every container, so four at once used to write the same temporary files. For no network, use `docker run --network none` (`--no-network` is
 macOS-only).
 
+A server in the image where people try an app in their browser (`apksim serve`, docs/serve.md) can offer the next step
+to those on a Mac: with `--allow-beam --offer-install` the page shows a visitor without apksim how to install it and moves
+their session, with its data, to their own Mac once its agent answers (docs/serve.md "Run on this Mac"). The image
+itself needs nothing for it: the APK and the data go from the server to the visitor's agent.
+
 ## What differs from the Mac
 
 | | Mac | Linux image |

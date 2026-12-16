@@ -15,6 +15,9 @@
     --accent-ink: #0b0b0c; --bezel: #000000; --warn: #ff8a80; --ok: #7bd88f; }
 }
 * { box-sizing: border-box; }
+/* The attribute wins over a rule's display (a .card or .row is flex): without this, cards and rows the page hides
+   (the app's link, Show in Simulator, Fit to tab, the view-only link, the adb shell) were shown anyway. */
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg); color: var(--ink); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   display: flex; flex-direction: column; }
@@ -70,6 +73,12 @@ dd { margin: 0; text-align: right; }
 #shellOut { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 180px; overflow-y: auto; white-space: pre-wrap;
   word-break: break-all; margin: 6px 0 0; }
 #permission { border-color: var(--accent); }
+/* serve --offer-install: how a Mac visitor without apksim gets it, to go on with this session there. */
+#getMacCmd { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; padding: 6px 8px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+#getMacCmd:focus-visible, #getMac button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#getMacClose { align-self: flex-start; border: 0; background: none; padding: 0; min-height: 0; color: var(--muted); text-decoration: underline; }
+#getMacState:empty { display: none; }
 #permission[hidden] { display: none; }
 #linkbox[hidden] { display: none; }
 .hint { color: var(--muted); font-size: 12px; }
@@ -131,6 +140,16 @@ body.viewer #screen { cursor: default; }
     </div>
   </div>
   <aside>
+    <section class="card" id="getMac" hidden aria-labelledby="getMacTitle">
+      <h2 id="getMacTitle">Run it on your Mac</h2>
+      <div>apksim runs Android apps on Apple Silicon Macs. With it this app runs on your Mac, at up to 120 fps, with adb and
+        offline, and this session moves there with its data. In Terminal:</div>
+      <pre id="getMacCmd" tabindex="0" aria-label="Commands that install apksim, to run in Terminal">brew tap aglose/apksim && brew trust aglose/apksim && brew install apksim
+apksim beam install</pre>
+      <div class="row"><button id="getMacCopy">Copy</button><button id="getMacGo" class="primary">Continue on this Mac</button></div>
+      <div id="getMacState" role="status" aria-live="polite"></div>
+      <button id="getMacClose">Not now</button>
+    </section>
     <div class="card" id="permission" hidden>
       <h2>Permission request</h2>
       <div id="permText"></div>
@@ -903,7 +922,7 @@ function presentTick() {
   if (ready.length) { presenting = true; requestAnimationFrame(presentTick); }
 }
 function draw(image, w, h) {
-  if (w !== frameW || h !== frameH) { frameW = canvas.width = w; frameH = canvas.height = h; fit(); fillFrame(w, h); }
+  if (w !== frameW || h !== frameH) { frameW = canvas.width = w; frameH = canvas.height = h; fit(); fillFrame(w, h); getMacArm(); }
   ctx.drawImage(image, 0, 0, w, h);
   drawsSinceVsync++;
   if (ws && !ws.viewportSent && !viewportTimer) sendViewport();  // a socket that has none yet (a move keeps the size)
@@ -1631,9 +1650,14 @@ async function beamSetup() {
   } catch (e) { return; }
   if (typeof cfg.protocol !== "number") return;
   beam.site = typeof cfg.apksim === "string" ? cfg.apksim : "";
+  // serve --offer-install: never in an embedded page (the host page owns what its visitors see) or with ?install=0.
+  getMac.on = cfg.offerInstall === true && !embed && params.get("install") !== "0";
   beam.max = cfg.protocol; beam.min = typeof cfg.minProtocol === "number" ? cfg.minProtocol : cfg.protocol;
   try { perm = (await navigator.permissions.query({ name: "loopback-network" })).state; } catch (e) { return; }
-  if (perm === "denied") return;
+  if (perm === "denied") { getMac.on = false; return; }
+  // apksim needs Apple Silicon: a browser that says it runs on an Intel Mac is not offered it.
+  try { if (getMac.on && navigator.userAgentData && (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture === "x86") getMac.on = false; }
+  catch (e) { /* not said: offered */ }
   beam.port = cfg.port; beam.url = "http://127.0.0.1:" + cfg.port;
   $("runOn").hidden = false;
   // Already allowed: find the agent now, and run there when the visitor chose it (or this site is allowed there).
@@ -1863,9 +1887,106 @@ function macFallback(sock, why) {
   openSocket(serverSocketUrl(q), false);
   return true;
 }
+// ---- Getting apksim (serve --offer-install, docs/serve.md "Run on this Mac"): a visitor on a Mac whose browser could
+// reach an agent, but who has none (or whose browser has not been asked yet), is shown the commands that install it, once
+// a session on the server has shown frames for a while (GETMAC_AFTER_MS) or at once when they pick "On this Mac" and no
+// agent answers. Continue on this Mac asks the agent (the browser's prompt, if it was not answered yet), and without one
+// waits for it, asking it every few seconds; once it answers, the session moves there as the menu moves it (with its data
+// unless "With its data" is unticked). Nothing is asked before the visitor presses something, and nothing leaves this
+// machine but those requests to 127.0.0.1. "Not now" hides it for GETMAC_SNOOZE_MS in this browser.
+const getMac = { on: false, timer: 0, waiting: 0, shown: false };
+const GETMAC_AFTER_MS = 20000, GETMAC_POLL_MS = 3000, GETMAC_WAIT_MS = 15 * 60000, GETMAC_SNOOZE_MS = 14 * 86400000;
+const GETMAC_KEY = "apksim.getMac";
+function macOption() { return $("runOn").querySelector('option[value="mac"]'); }
+async function loopbackState() {
+  try { return (await navigator.permissions.query({ name: "loopback-network" })).state; } catch (e) { return ""; }
+}
+function getMacSnoozed() {
+  try { return Date.now() - Number(localStorage.getItem(GETMAC_KEY) || 0) < GETMAC_SNOOZE_MS; } catch (e) { return false; }
+}
+function getMacSay(text) { $("getMacState").textContent = text || ""; }
+// A session on the server showed its first frame: offered after it has run a while, if still no agent is known.
+function getMacArm() {
+  if (!getMac.on || getMac.shown || getMac.timer || beam.ok || !ws || ws.onMac || viewer) return;
+  getMac.timer = setTimeout(() => {
+    getMac.timer = 0;
+    if (ws && !ws.onMac && !ended && !beam.ok && !macOption().disabled) getMacShow();
+  }, GETMAC_AFTER_MS);
+}
+function getMacShow(why) {
+  if (!getMac.on || beam.ok || getMacSnoozed() && !why) return;
+  getMac.shown = true;
+  $("getMac").hidden = false;
+  if (why) getMacSay(why);
+}
+function getMacWait(on) {
+  getMac.waiting = on ? Date.now() : 0;
+  $("getMacGo").disabled = !!on;
+  $("getMacGo").textContent = on ? "Waiting for apksim…" : "Continue on this Mac";
+}
+// This Mac's agent answered: the menu's own move (or, with no session running, the menu set for the next Start).
+function getMacFound() {
+  getMacWait(false);
+  $("getMac").hidden = true;
+  const running = ws && ws.readyState <= 1 && !ended && frameW && !ws.onMac;
+  log("apksim answered on this Mac: " + (running ? "this session moves there" : "Start runs the app there"));
+  $("runOn").value = "mac";
+  $("runOn").onchange();
+}
+$("getMacGo").onclick = async () => {
+  if (getMac.waiting) return;
+  getMacSay("");
+  if (beam.ok || await beamHello(true)) { getMacFound(); return; }
+  const perm = await loopbackState();
+  if (perm === "denied") {
+    getMacSay("This browser keeps this site from reaching apps on this Mac: allow it in the site's settings, then reload.");
+    return;
+  }
+  // Asked again while the browser's prompt is unanswered, each look would bring the prompt back: only once allowed.
+  if (perm !== "granted") { getMacSay("Allow this site to reach apps on this device when the browser asks, then Continue on this Mac."); return; }
+  if (macOption().disabled) { getMacSay(macOption().title); return; }  // an apksim this page cannot speak with
+  getMacWait(true);
+  const mine = getMac.waiting;
+  getMacSay("Waiting for apksim on this Mac. Run the commands above in Terminal: this page goes on by itself.");
+  while (getMac.waiting === mine) {
+    await new Promise(done => setTimeout(done, GETMAC_POLL_MS));
+    if (getMac.waiting !== mine) return;
+    if (Date.now() - mine > GETMAC_WAIT_MS || await loopbackState() !== "granted") {
+      getMacWait(false); getMacSay("Stopped waiting. Continue on this Mac asks again."); return;
+    }
+    const h = await beamHello(false);
+    if (getMac.waiting !== mine) return;
+    if (h) { getMacFound(); return; }
+    if (macOption().disabled) { getMacWait(false); getMacSay(macOption().title); return; }
+  }
+};
+$("getMacCopy").onclick = async () => {
+  const text = $("getMacCmd").textContent;
+  try { await navigator.clipboard.writeText(text); getMacSay(getMac.waiting ? $("getMacState").textContent : "Copied. Paste it in Terminal, then Continue on this Mac."); }
+  catch (e) { getSelection().selectAllChildren($("getMacCmd")); getMacSay("Copy the selected commands (⌘C)."); }
+};
+$("getMacClose").onclick = () => {
+  getMacWait(false); getMacSay("");
+  $("getMac").hidden = true;
+  try { localStorage.setItem(GETMAC_KEY, String(Date.now())); } catch (e) { /* storage off: hidden for this page only */ }
+};
+// Back from Terminal: with the browser's permission already given, one quiet look tells the visitor it is ready.
+addEventListener("focus", async () => {
+  if ($("getMac").hidden || getMac.waiting || beam.ok || await loopbackState() !== "granted") return;
+  if (await beamHello(false)) getMacSay("apksim is ready on this Mac: Continue on this Mac moves this session there.");
+});
 $("keep").onchange = () => send("keep " + ($("keep").checked ? "on" : "off"));
 $("runOn").onchange = async () => {
-  if ($("runOn").value === "mac" && !beam.ok && !(await beamHello(true))) $("runOn").value = "server";
+  getMacWait(false);  // the menu decides now: a wait for this Mac's apksim (below) stops
+  if ($("runOn").value === "mac" && !beam.ok && !(await beamHello(true))) {
+    // Nothing runs on this Mac without an agent, so a session runs on the server, or none: it stays as it is (this
+    // used to move a server session to a new one on the server, its app starting again).
+    $("runOn").value = "server"; pref("server");
+    // No apksim answered (not a refusal of the browser's prompt, nor a version this page cannot speak): how to get it.
+    if (getMac.on && !macOption().disabled && await loopbackState() !== "denied") getMacShow("No apksim answered on this Mac yet.");
+    return;
+  }
+  if (beam.ok) $("getMac").hidden = true;
   pref($("runOn").value);
   // A running session moves to the other side (phase 4: it goes on until the other side's first frame); one still
   // asking this Mac starts again where it was asked to run.
