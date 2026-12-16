@@ -330,6 +330,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
       SimAudio.track(this, false);
       oPlay(o, false);
     }
+    AudioTap.released(trackId);
     synchronized (lock) {
       boolean interrupted = false;
       while (using > 0) {

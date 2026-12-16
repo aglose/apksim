@@ -58,6 +58,19 @@ public final class OpusTapCheck {
     return 10 * Math.log10(fit / res);
   }
 
+  /** Zeros (in channel 0) at the end of [frames] laid end to end. */
+  private static int trailingZeros(List<short[]> frames, int channels) {
+    int n = 0;
+    for (int f = frames.size() - 1; f >= 0; f--) {
+      short[] x = frames.get(f);
+      for (int i = x.length / channels - 1; i >= 0; i--) {
+        if (x[i * channels] != 0) return n;
+        n++;
+      }
+    }
+    return n;
+  }
+
   private static long time(String line) {
     return Long.parseLong(line.split(" ")[1]);
   }
@@ -141,12 +154,15 @@ public final class OpusTapCheck {
     check(s.partialDue(partialStart + 80_000, ns + 100_000_000), "one 80 ms past its time, the track quiet, is due");
     int packets = lines.size();
     s.end();
-    short[] last = k.frames.get(k.frames.size() - 1);
-    check(lines.size() == packets + 1 && last[last.length - 1] == 0 && last[last.length - 2] == 0 && last[20] != 0, "it goes out padded with silence");
+    short[] padded = k.frames.get(packets);
+    check(lines.size() >= packets + 1 && padded[padded.length - 1] == 0 && padded[padded.length - 2] == 0 && padded[20] != 0, "it goes out padded with silence");
+    check(trailingZeros(k.frames, 2) >= 312 && lines.size() == packets + (trailingZeros(k.frames.subList(0, packets + 1), 2) >= 312 ? 1 : 2),
+        "the sound's last samples are out of the encoder's lookahead (" + (lines.size() - packets) + " packets at the end)");
     check(!s.partialDue(Long.MAX_VALUE / 2, Long.MAX_VALUE / 2), "and the stream has ended");
     // The next chunk starts a stream of its own at its own time.
+    int ended = lines.size();
     s.add(new OpusTap.Chunk(7, 44100, 2, tone(44100, 2, 44100, 1000, 0), 44100, t0 + 5_000_000), ns);
-    check(time(lines.get(packets + 1)) == t0 + 5_000_000 - 6500, "a new stream starts at its chunk's time");
+    check(time(lines.get(ended)) == t0 + 5_000_000 - 6500, "a new stream starts at its chunk's time");
 
     // 48 kHz mono needs no resampling: a packet per 960 samples, the samples as given.
     Keeper m = new Keeper();
@@ -156,6 +172,30 @@ public final class OpusTapCheck {
     for (int i = 0; i < ramp.length; i++) ramp[i] = (short) i;
     sm.add(new OpusTap.Chunk(8, 48000, 1, ramp, ramp.length, t0), 0);
     check(mono.size() == 10 && m.frames.get(3)[5] == 3 * 960 + 5 && mono.get(0).split(" ")[4].equals("1"), "48 kHz mono is framed as given");
+
+    // The end of a sound and the lookahead (312 samples): a sound ending on a frame boundary gets a frame of silence
+    // after it, timed 20 ms on; one ending early in its last frame (the padding covers the lookahead) gets none; one
+    // ending late in it gets one.
+    sm.end();
+    check(mono.size() == 11 && trailingZeros(m.frames, 1) == 960 && time(mono.get(10)) - time(mono.get(9)) == 20_000,
+        "a sound ending on a frame boundary: a frame of silence flushes the lookahead");
+    for (int[] c : new int[][] {{100, 1}, {648, 1}, {649, 2}, {900, 2}}) {
+      Keeper e = new Keeper();
+      List<String> got = new ArrayList<>();
+      OpusTap.Stream se = new OpusTap.Stream(9, 48000, 1, e, got::add);
+      short[] ones = new short[c[0]];
+      java.util.Arrays.fill(ones, (short) 1000);
+      se.add(new OpusTap.Chunk(9, 48000, 1, ones, ones.length, t0), 0);
+      se.end();
+      check(got.size() == c[1] && e.frames.get(0)[c[0] - 1] == 1000 && trailingZeros(e.frames, 1) >= 312,
+          "a sound of " + c[0] + " samples ends in " + got.size() + " packet(s), its last sample before the lookahead's 312");
+    }
+
+    // A released track: OpusTap.release before anything was encoded is a no-op (no thread started for it).
+    OpusTap.release(123);
+    boolean started = false;
+    for (Thread t : Thread.getAllStackTraces().keySet()) started |= t.getName().equals("apksim-audio-opus");
+    check(!started, "a release with no Opus listener starts nothing");
     System.exit(failed == 0 ? 0 : 1);
   }
 }

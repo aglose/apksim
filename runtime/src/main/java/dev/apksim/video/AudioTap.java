@@ -147,6 +147,11 @@ public final class AudioTap {
     }
   }
 
+  /** The track was released: its Opus stream (if it has one) ends and its encoder is closed. */
+  static void released(int track) {
+    OpusTap.release(track);
+  }
+
   /** Native-order 16-bit samples to little-endian bytes. */
   private static final class ShortBufferCopy {
     static void littleEndian(ByteBuffer src, byte[] dst) {

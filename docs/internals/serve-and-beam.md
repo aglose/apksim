@@ -454,15 +454,20 @@ first decoded sample is where the PCM's would be. Times: the stream follows its 
 clock jumping) the base is set again from the chunk, the samples going on unchanged, and the page then joins or
 resyncs as it does PCM. An end of a sound waits in a partial frame: once the track has written nothing for 25 ms and
 the frame's first sample is 80 ms past its time, the frame is padded with silence and sent, the resampler's tail
-first, and the stream ends. Padding sooner put silence in the middle of sounds: on the Mac a playing ExoPlayer track
+first, then a frame of silence when the sound's last samples are still in the encoder's lookahead (more than 648 in the
+padded frame, or a sound ending on a frame boundary: without it a sound lost its last 6.5 ms, which came out ahead of
+the track's next sound), and the stream ends. Padding sooner put silence in the middle of sounds: on the Mac a playing ExoPlayer track
 writes in bursts up to 340 ms apart, and a stream ended on each quiet moment (25 or 100 ms with the frame's time come)
 broke the tone 5 times in 3 s (zero-crossing pitch 400-676 Hz in a tenth of a second at each). A format change ends
-the stream; a track silent for 30 s has its encoder closed.
+the stream; a released track, or one silent for 30 s, has its encoder closed. A stream whose encoding throws is closed
+and dropped (the track's next chunk opens another), and `offer` starts the thread again if it has died, so one failure
+does not silence the tab for the rest of the process.
 
 `Resampler`: windowed sinc (Blackman), 32 taps each side at the lower rate (64 at 44.1 kHz), cutoff at 90% of the
 lower Nyquist, unity DC gain; output j is centred exactly on input position j*rate/48000, so the timeline is the
 same at both rates and only the last 32 input samples wait (`drain` at a stream's end). Rational ratios up to 4096
-phases use a table per phase, others compute their taps per output. On a tone at 1, 5 and 15 kHz from 8, 11.025, 16,
+phases use a table per phase, made once per rate (each sound starts a stream, and 44.1 kHz's table is 160 phases of 64
+taps), others compute their taps per output. On a tone at 1, 5 and 15 kHz from 8, 11.025, 16,
 22.05, 24, 32, 44.1, 88.2 and 96 kHz (and 44056 Hz, which computes its taps): SINAD 92-99 dB, amplitude 1.0000, phase
 error under 0.01 µs, exactly ceil(n*48000/rate) outputs; 2-6 ms of CPU per second of stereo (34 ms at 44056 Hz).
 

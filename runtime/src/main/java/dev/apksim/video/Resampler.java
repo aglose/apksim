@@ -5,13 +5,16 @@ package dev.apksim.video;
  * when upsampling, wider when downsampling), its cutoff at 90% of the lower rate's Nyquist frequency. Output sample j is
  * the input at position j * rate / 48000 exactly (the filter is centred on it), so a stream's timeline is the same at
  * both rates: no delay to take out of timestamps, only {@link #HALF} input samples held back until {@link #drain}.
- * Rational ratios with up to 4096 phases (44.1, 22.05, 11.025, 32, 16, 8 kHz...) use a table of each phase's taps;
- * others compute them per output sample.
+ * Rational ratios with up to 4096 phases (44.1, 22.05, 11.025, 32, 16, 8 kHz...) use a table of each phase's taps,
+ * made once per rate (a stream starts at each sound: {@link OpusTap}); others compute them per output sample.
  */
 final class Resampler {
   static final int OUT = 48_000;
   /** Taps on each side of the centre, at the lower of the two rates. */
   static final int HALF = 32;
+  /** Tables by input rate, read-only once made; a few rates at most in practice, and no more than {@link #TABLES} kept. */
+  private static final java.util.concurrent.ConcurrentHashMap<Integer, float[]> TABLE_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final int TABLES = 16;
 
   private final int rate;
   private final int channels;
@@ -40,12 +43,17 @@ final class Resampler {
     if (l <= 4096) {
       phases = (int) l;
       step = rate / g;
-      table = new float[phases * 2 * half];
-      float[] t = new float[2 * half];
-      for (int p = 0; p < phases; p++) {
-        fill((double) p / phases, t);
-        System.arraycopy(t, 0, table, p * 2 * half, 2 * half);
+      float[] cached = TABLE_CACHE.get(rate);
+      if (cached == null) {
+        cached = new float[phases * 2 * half];
+        float[] t = new float[2 * half];
+        for (int p = 0; p < phases; p++) {
+          fill((double) p / phases, t);
+          System.arraycopy(t, 0, cached, p * 2 * half, 2 * half);
+        }
+        if (TABLE_CACHE.size() < TABLES) TABLE_CACHE.putIfAbsent(rate, cached);
       }
+      table = cached;
     } else {
       phases = 0;
       step = 0;
