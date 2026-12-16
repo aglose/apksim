@@ -93,6 +93,8 @@ Split into two small, independent PRs so each can be built and verified in a sin
 Once Phase 1 makes still screens razor-sharp, Phase 2 upgrades motion, scrolling, and animations to match `beam`.
 
 ### 2A. Pluggable Linux encoder backends in `libh264enc.so` (or `libvideoenc.so`)
+**Status (in progress):** H.264 backend vtable (`native/linux/h264enc_backend.h`) + opt-in `libx264` High Profile (`native/linux/h264enc_x264.c`, `--build-arg ENABLE_X264=1`, `APKSIM_H264_ENCODER=auto|x264|openh264`) built and verified on `linux/arm64` (1.36–1.40 ms p50, 13–17 KB/frame, +8 to +15 dB Y-PSNR over OpenH264 on scrolling 822×1782 frames). Next: BSD `libvpx` VP9 (4:2:0 + 4:4:4) in the public image + WebCodecs multi-codec negotiation.
+
 Refactor `native/linux/h264enc_linux.c` behind a tiny internal vtable (`open / encode / reconfigureBitrate / close`) so the best available encoder is chosen at runtime via `dlopen` (or `--encoder auto|nvenc|vaapi|x264|vp9|av1|openh264`):
 
 1. **Hardware encoding (best for hosted GPU nodes — VideoToolbox parity):**

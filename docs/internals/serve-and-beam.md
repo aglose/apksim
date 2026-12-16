@@ -142,7 +142,10 @@ match the tab's clock to the server's (`t` messages), so frame times compare acr
 
 ### Linux encoder (`native/linux/h264enc_linux.c`)
 
-OpenH264 2.4 (Ubuntu's `libopenh264-7`, Constrained Baseline only), one thread, one slice, `RC_BITRATE_MODE`, no
+Dispatched through an internal backend vtable (`native/linux/h264enc_backend.h`), selected by `APKSIM_H264_ENCODER`
+(`auto`, `x264`, `openh264`; default `auto`):
+- **Opt-in `libx264`** (`native/linux/h264enc_x264.c`, compiled only with `--build-arg ENABLE_X264=1` in `docker/Dockerfile`, GPL so kept out of the public image, opened at run time with `dlopen`): High Profile (CABAC, 8x8 transform), `superfast` + `zerolatency` (`b_vfr_input = 0`, `i_scenecut_threshold = 0`, sliced multi-threading up to 4 threads), CRF 20 with VBV maxrate = `kbps`, live `x264_encoder_reconfig` for adaptive bitrate. On 30 scrolling 822x1782 phone frames on arm64 (Colima): 1.36–1.40 ms p50, 13–17 KB/frame, 35.1 / 42.3 dB Y-PSNR at 4 / 12 Mbps (vs OpenH264's 3.59 ms, 43–45 KB, 26.9 / 27.5 dB); on `h264enc_bench --selftest`: motion 0.30 ms p50, 1.01 Mbps, 43.17 dB (min 42.02) vs OpenH264's 0.36 ms, 1.56 Mbps, 40.23 dB (min 35.83).
+- **OpenH264** (default in the public Apache-2.0 image): OpenH264 2.4 (Ubuntu's `libopenh264-7`, Constrained Baseline only), one thread, one slice, `RC_BITRATE_MODE`, no
 frame skipping, keyframes only when asked. Three things changed after measuring it (2026-12-15) with
 `native/linux/h264enc_bench.c`, which compiles the encoder in, drives it as `FrameStream` does (present times as
 they come, a new viewer's keyframe, the two refinements 120 and 240 ms after the last frame, a `key` on a still

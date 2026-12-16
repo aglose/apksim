@@ -2,7 +2,9 @@
 # ones), each built natively for its CPU. amd64 also runs on Apple Silicon under Rosetta, but arm64 runs there natively
 # and is much faster. Build with scripts/docker-build.sh [TAG] [--platform linux/arm64], which stages the context.
 FROM eclipse-temurin:24-jdk AS build
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev unzip zip libopenh264-dev && rm -rf /var/lib/apt/lists/*
+# Opt-in libx264 High Profile H.264 encoder (`--build-arg ENABLE_X264=1`, GPL; off in the public Apache-2.0 image).
+ARG ENABLE_X264=0
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev unzip zip libopenh264-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && rm -rf /var/lib/apt/lists/*
 # H.264 decoding for MediaCodec (native/linux/avdecoder_linux.c): FFmpeg's libavcodec with only the decoders named in
 # VIDEO_DECODERS and libswscale, built from the pinned release's source and linked statically into libvtdecoder.so below
 # (LGPL 2.1+, see THIRD-PARTY-NOTICES.md). Before COPY native so a change to apksim's own code does not rebuild it.
@@ -41,10 +43,15 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
       -o /opt/apksim/work/runtime/libheaptrim.so native/heaptrim.c -ldl && \
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-delete-null-pointer-checks -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libdevicepaths.so native/devicepaths.c -ldl && \
-    # apksim serve's H.264 stream: OpenH264, opened at run time (libopenh264-7 below; without it the stream stays JPEG).
+    # apksim serve's H.264 stream: OpenH264 (and opt-in libx264 when ENABLE_X264=1), opened at run time.
     # -O3: its BGRA->I420 loops are written for the vectorizer (checked below).
-    gcc -O3 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-      -o /opt/apksim/work/runtime/libh264enc.so native/linux/h264enc_linux.c -ldl && \
+    if [ "$ENABLE_X264" = 1 ]; then \
+      gcc -O3 -Wall -shared -fPIC -DAPKSIM_WITH_X264=1 -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+        -o /opt/apksim/work/runtime/libh264enc.so native/linux/h264enc_linux.c native/linux/h264enc_x264.c -ldl; \
+    else \
+      gcc -O3 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+        -o /opt/apksim/work/runtime/libh264enc.so native/linux/h264enc_linux.c -ldl; \
+    fi && \
     # Warm launches (Standby.java; opt-in on Linux, APKSIM_STANDBY=1 or serve --warm-standby): the standby's socket
     # hand-off and the launcher's client, the same sources as the Mac's.
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
@@ -57,11 +64,18 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
 # with a keyframe that decodes. The check must be able to fail; the library exports only its JNI functions and links no
 # OpenH264 or FFmpeg (OpenH264 is opened at run time).
 RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libh264enc.so && \
-    gcc -O3 -Wall -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include -o /tmp/h264enc_bench \
-      native/linux/h264enc_bench.c $FF/lib/libavcodec.a $FF/lib/libavutil.a -ldl -lm -lpthread && \
-    /tmp/h264enc_bench --selftest && \
+    if [ "$ENABLE_X264" = 1 ]; then \
+      gcc -O3 -Wall -DAPKSIM_WITH_X264=1 -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include -o /tmp/h264enc_bench \
+        native/linux/h264enc_bench.c native/linux/h264enc_x264.c $FF/lib/libavcodec.a $FF/lib/libavutil.a -ldl -lm -lpthread && \
+      APKSIM_H264_ENCODER=openh264 /tmp/h264enc_bench --selftest && \
+      APKSIM_H264_ENCODER=x264 /tmp/h264enc_bench --selftest; \
+    else \
+      gcc -O3 -Wall -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include -o /tmp/h264enc_bench \
+        native/linux/h264enc_bench.c $FF/lib/libavcodec.a $FF/lib/libavutil.a -ldl -lm -lpthread && \
+      /tmp/h264enc_bench --selftest; \
+    fi && \
     ! H264ENC_MIN_PSNR=99 /tmp/h264enc_bench --selftest >/dev/null 2>&1 && \
-    ! ldd $L | grep -E 'libopenh264|libav' && \
+    ! ldd $L | grep -E 'libopenh264|libx264|libav' && \
     ! nm -D --defined-only $L | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_H264Encoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
     rm /tmp/h264enc_bench
 # MediaCodec's video decoders: libvtdecoder.so (dev.apksim.video.VideoToolbox's natives on libavcodec). FFmpeg's archives
@@ -139,6 +153,7 @@ RUN cd /opt/apksim/work/runtime && \
     test -e libandroid_runtime.so && test -e librobolectric-nativeruntime.so
 
 FROM eclipse-temurin:24-jre
+ARG ENABLE_X264=0
 LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
       org.opencontainers.image.description="apksim: run Android APKs and their instrumented tests headless, no emulator" \
       org.opencontainers.image.licenses=Apache-2.0
@@ -146,7 +161,7 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream.
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
-RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 tini && \
+RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && \
     rm -rf /var/lib/apt/lists/*
 ENV EGL_PLATFORM=surfaceless
 # State (startup cache, class cache, app data) stays in the image's own work/, also when work/release marks a version.
