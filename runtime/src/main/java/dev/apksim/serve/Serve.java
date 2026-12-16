@@ -34,12 +34,12 @@ import java.util.concurrent.TimeUnit;
 public final class Serve {
   private static final String USAGE = """
       usage: apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] [--apps DIR|FILE]...
-                          [--max-upload MB] [--max-push MB] [--allow-rec] [--allow-logcat] [--no-shell] [--issue-url TEMPLATE] [--inspect-network [optional]] [--inspect-max-rules N] [--quality Q] [--bitrate KBPS] [--codec auto|jpeg] [--no-network]
+                          [--max-upload MB] [--max-push MB] [--allow-rec] [--allow-logcat] [--no-shell] [--issue-url TEMPLATE] [--inspect-network [optional]] [--inspect-max-rules N] [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg] [--no-network]
                           [--inspect-forward-allow URL_PREFIX]... [--network-host-allow ADDR[:PORT]]... [--allow-origin ORIGIN]... [--warm auto|on|off] [--warm-standby 0|1] [--core-dumps] [--move-shared-data] [--in-flight N]
                           [--allow-share] [--max-viewers N] [--rejoin-grace SECONDS]
                           [--trust-proxy] [--public-origin URL] [--base-path /PATH] [--device-size NAME=WxH@DENSITY]...
                           [--skins DIR]... [--allow-beam] [--beam-port N] [--keep-max N] [--keep-days N]
-             apksim beam [--port N] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--quality Q] [--bitrate KBPS] [--codec auto|jpeg]
+             apksim beam [--port N] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg]
                          [--keep-days N] [--save-sessions on|off] [--keep-saved-days N|never]
              apksim beam trust [list | allow ORIGIN | deny ORIGIN | revoke ORIGIN]
              apksim beam saved | run ID [OPTIONS] | to-device ID [OPTIONS] | forget ID | sweep | status | device-proxy
@@ -77,8 +77,32 @@ public final class Serve {
    * against 4 (fine detail in motion) for ~0.6 ms more encode, with the same pacing and latency (beam-parity.py).
    */
   static final int BEAM_KBPS = 20_000;
-  /** Whether a tab may ask for H.264 (`--codec auto`, the default) or always gets JPEG (`--codec jpeg`). */
-  boolean allowH264 = true;
+  /** Codec policy (`--codec auto|vp9|h264|jpeg`; `auto` lets the instance pick the best video codec the tab decodes). */
+  String codecMode = "auto";
+
+  /** Returns the comma-separated video codecs to ask the instance for, or "" for JPEG. */
+  String negotiateCodec(String requested) {
+    if ("jpeg".equals(codecMode) || requested == null || requested.isEmpty() || "jpeg".equals(requested)) return "";
+    boolean wantsVp9 = false, wantsH264 = false;
+    List<String> order = new ArrayList<>(2);
+    for (String part : requested.split(",")) {
+      String c = part.trim();
+      if ("vp9".equals(c) && !wantsVp9) {
+        wantsVp9 = true;
+        order.add("vp9");
+      } else if ("h264".equals(c) && !wantsH264) {
+        wantsH264 = true;
+        order.add("h264");
+      }
+    }
+    if (order.isEmpty()) return "";
+    if ("h264".equals(codecMode)) return wantsH264 ? "h264" : "";
+    if ("vp9".equals(codecMode)) {
+      if (!wantsVp9) return wantsH264 ? "h264" : "";
+      return wantsH264 ? "vp9,h264" : "vp9";
+    }
+    return String.join(",", order);
+  }
   long maxUploadMb = 300;
   /** Issue 187: a file a tab pushes into its app (MB each, MB in all per session), and whether a tab may record. */
   long maxPushMb = 16;
@@ -325,11 +349,11 @@ public final class Serve {
         }
         case "--codec" -> {
           String c = need(a, v);
-          if (!c.equals("auto") && !c.equals("jpeg")) {
-            System.err.println("--codec takes auto or jpeg\n" + USAGE);
+          if (!c.equals("auto") && !c.equals("vp9") && !c.equals("h264") && !c.equals("jpeg")) {
+            System.err.println("--codec takes auto, vp9, h264 or jpeg\n" + USAGE);
             System.exit(2);
           }
-          s.allowH264 = c.equals("auto");
+          s.codecMode = c;
         }
         case "--device-size" -> {
           String d = need(a, v);

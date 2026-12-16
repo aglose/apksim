@@ -97,8 +97,9 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
   1000 kbps under congestion) in place without forcing keyframes; passing `--bitrate` explicitly pins it. An app's
   ordinary screens use 1-2 Mbps of it; more sharpens heavy motion and new screens (measured below).
 - `--in-flight N` (default 8, 1-32): the most frames in flight to a tab (below); 2 is the old fixed window.
-- `--codec auto|jpeg` (default `auto`): `auto` gives a tab H.264 when it asks and the instance has an encoder;
-  `jpeg` always streams JPEG. In a macOS virtual machine, where VideoToolbox's low-latency H.264 session opens but
+- `--codec auto|vp9|h264|jpeg` (default `auto`): `auto` lets the instance pick the best video codec the tab decodes
+  (VP9 on Linux via `libvpx`, H.264 on Mac via VideoToolbox or Linux fallback); `vp9` prefers VP9, `h264` forces H.264,
+  and `jpeg` always streams JPEG. In a macOS virtual machine, where VideoToolbox's low-latency H.264 session opens but
   fails every frame, the encoder falls back to an ordinary session on the first frame, so the stream is still H.264.
 - `--no-network`: instances run with `--no-network` (Mac only, as for a launch).
 - `--warm auto|on|off` (default `auto`): warm each APK's cache in the background (below). `auto` is on for Linux,
@@ -890,7 +891,7 @@ an app writes itself (WAV, say) reaches it.
   gestures from the browser, file pickers (`pick`), multiple tabs sharing one session.
 - A pool of more than one warm standby (one per apksim folder today, refilled ~2 s after each launch: a second
   session within that time launches cold).
-- Other video codecs (VP8/VP9/AV1) and sending only the changed region of a JPEG frame.
+- Other video codecs (AV1) and sending only the changed region of a JPEG frame.
 
 ## How it is built
 

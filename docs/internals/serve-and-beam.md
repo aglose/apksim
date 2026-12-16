@@ -11,13 +11,12 @@ auto`, warm when the standby is ready: on the Mac by default, on Linux with `--w
 the rest goes to `STATE/serve/logs/<session>.log`). Serve opens two control connections: commands, pipelined, and
 `stream ... bars` (the system bars drawn into the frames, as the Mac window draws them: `StreamBars`, issue 738),
 after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
-on its own thread; `redraw` makes the Host draw one for a new subscriber), or as H.264 when the tab asked
-(`codec=h264`, sent by the page when WebCodecs decodes it) and the instance has an encoder (VideoToolbox; OpenH264
-in the image: "Linux encoder" below), answered `c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
+on its own thread; `redraw` makes the Host draw one for a new subscriber), or as VP9 / H.264 when the tab asked
+(`codec=vp9,h264` or `codec=h264`, sent by the page after probing WebCodecs `VideoDecoder.isConfigSupported` for `vp09.00.41.08` and `avc1.640033`) and the instance has a matching encoder (`VideoEncoder`: `Vp9Encoder` via `libvp9enc.so` on Linux, `H264Encoder` via VideoToolbox on macOS or OpenH264/x264 in the image; "Linux encoder" below), answered `c vp9`/`c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
 request, and a still screen encoded twice more to sharpen it; `--bitrate` (4000 kbps, pinned when given; otherwise `serve`
 adapts between 1000 and 16000 kbps with `serve.BitrateAdaptor` via `bitrate KBPS` on the stream connection, updating
-VideoToolbox's `AverageBitRate` or OpenH264's `ENCODER_OPTION_MAX_BITRATE`/`ENCODER_OPTION_BITRATE` in place without
-reopening or forcing a keyframe; `scripts/check-bitrate.sh` in CI; `s` stats `bitrateKbps`), `--codec jpeg` turns it off.
+VideoToolbox's `AverageBitRate`, `libvpx`'s `vpx_codec_enc_config_set`, or OpenH264's `ENCODER_OPTION_MAX_BITRATE`/`ENCODER_OPTION_BITRATE` in place without
+reopening or forcing a keyframe; `scripts/check-bitrate.sh` in CI; `s` stats `bitrateKbps`), `--codec auto|vp9|h264|jpeg` pins or disables video.
 With `still=1` (the page asks when it decodes H.264 and has `createImageBitmap`; `?still=0` off) serve asks the stream
 `... h264 KBPS still bars`, and after the second refinement `FrameStream.Stills` sends the same pixels once more as a
 PNG flagged 2 at offset 20 (a lossless 4:4:4 picture of the settled screen, cropped to the video's even size and
@@ -140,9 +139,11 @@ tap to frame ~25 ms, Shader tab streamed at 120 fps (4 ms encode, ~100 KB a fram
 Linux image (Rosetta) first frame 6-10 s cold, tap to frame 44-61 ms, ~700 MB a session. The page's latency figures
 match the tab's clock to the server's (`t` messages), so frame times compare across machines.
 
-### Linux encoder (`native/linux/h264enc_linux.c`)
+### Linux encoders (`native/linux/vp9enc_linux.c`, `native/linux/h264enc_linux.c`)
 
-Dispatched through an internal backend vtable (`native/linux/h264enc_backend.h`), selected by `APKSIM_H264_ENCODER`
+- **VP9 (`native/linux/vp9enc_linux.c` → `libvp9enc.so`, default when the browser supports VP9 in `--codec auto`)**: BSD-licensed `libvpx` (`libvpx9` in the public Apache-2.0 image), opened at run time via `dlopen` + `pthread_once`. Profile 0 (4:2:0, BT.709 limited range), `VP9E_CONTENT_SCREEN`, `VP8E_SET_CPUUSED = 9`, `VP9E_SET_ROW_MT = 1`, `VP9E_SET_TILE_COLUMNS = 2` (for `w >= 512`), up to 4 threads, `VPX_KF_DISABLED` (keyframes only on `forceKey`), live `nativeSetBitrate` via `vpx_codec_enc_config_set`. Checked at image build time by `native/linux/vp9enc_check.c`. On 30 scrolling 822x1782 phone frames on arm64 (Colima): 2.52–2.65 ms p50, 15.2–17.1 KB/frame, 40.5 / 43.2 dB Y-PSNR at 4 / 12 Mbps (+13.6 to +15.6 dB over OpenH264 at 1/3 the bytes).
+
+H.264 (`native/linux/h264enc_linux.c`) is dispatched through an internal backend vtable (`native/linux/h264enc_backend.h`), selected by `APKSIM_H264_ENCODER`
 (`auto`, `x264`, `openh264`; default `auto`):
 - **Opt-in `libx264`** (`native/linux/h264enc_x264.c`, compiled only with `--build-arg ENABLE_X264=1` in `docker/Dockerfile`, GPL so kept out of the public image, opened at run time with `dlopen`): High Profile (CABAC, 8x8 transform), `superfast` + `zerolatency` (`b_vfr_input = 0`, `i_scenecut_threshold = 0`, sliced multi-threading up to 4 threads), CRF 20 with VBV maxrate = `kbps`, live `x264_encoder_reconfig` for adaptive bitrate. On 30 scrolling 822x1782 phone frames on arm64 (Colima): 1.36–1.40 ms p50, 13–17 KB/frame, 35.1 / 42.3 dB Y-PSNR at 4 / 12 Mbps (vs OpenH264's 3.59 ms, 43–45 KB, 26.9 / 27.5 dB); on `h264enc_bench --selftest`: motion 0.30 ms p50, 1.01 Mbps, 43.17 dB (min 42.02) vs OpenH264's 0.36 ms, 1.56 Mbps, 40.23 dB (min 35.83).
 - **OpenH264** (default in the public Apache-2.0 image): OpenH264 2.4 (Ubuntu's `libopenh264-7`, Constrained Baseline only), one thread, one slice, `RC_BITRATE_MODE`, no

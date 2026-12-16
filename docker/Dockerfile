@@ -4,7 +4,7 @@
 FROM eclipse-temurin:24-jdk AS build
 # Opt-in libx264 High Profile H.264 encoder (`--build-arg ENABLE_X264=1`, GPL; off in the public Apache-2.0 image).
 ARG ENABLE_X264=0
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev unzip zip libopenh264-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev unzip zip libopenh264-dev libvpx-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && rm -rf /var/lib/apt/lists/*
 # H.264 decoding for MediaCodec (native/linux/avdecoder_linux.c): FFmpeg's libavcodec with only the decoders named in
 # VIDEO_DECODERS and libswscale, built from the pinned release's source and linked statically into libvtdecoder.so below
 # (LGPL 2.1+, see THIRD-PARTY-NOTICES.md). Before COPY native so a change to apksim's own code does not rebuild it.
@@ -52,6 +52,9 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
       gcc -O3 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
         -o /opt/apksim/work/runtime/libh264enc.so native/linux/h264enc_linux.c -ldl; \
     fi && \
+    # apksim serve's VP9 stream: libvpx (BSD-3-Clause), opened at run time (libvpx9 below).
+    gcc -O3 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+      -o /opt/apksim/work/runtime/libvp9enc.so native/linux/vp9enc_linux.c -ldl && \
     # Warm launches (Standby.java; opt-in on Linux, APKSIM_STANDBY=1 or serve --warm-standby): the standby's socket
     # hand-off and the launcher's client, the same sources as the Mac's.
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
@@ -77,7 +80,13 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libh264enc.so && \
     ! H264ENC_MIN_PSNR=99 /tmp/h264enc_bench --selftest >/dev/null 2>&1 && \
     ! ldd $L | grep -E 'libopenh264|libx264|libav' && \
     ! nm -D --defined-only $L | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_H264Encoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
-    rm /tmp/h264enc_bench
+    rm /tmp/h264enc_bench && \
+    V=/opt/apksim/work/runtime/libvp9enc.so && \
+    gcc -O3 -Wall -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -o /tmp/vp9enc_check native/linux/vp9enc_check.c -ldl && \
+    /tmp/vp9enc_check && \
+    ! ldd $V | grep -E 'libvpx|libav' && \
+    ! nm -D --defined-only $V | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_Vp9Encoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
+    rm /tmp/vp9enc_check
 # MediaCodec's video decoders: libvtdecoder.so (dev.apksim.video.VideoToolbox's natives on libavcodec). FFmpeg's archives
 # are linked in with their symbols private (an APK may bring its own FFmpeg), so only the JNI functions are exported.
 # The decoder is checked here on a clip per codec (B-frames and reordering, pts, size, colours, a reset), which is not
@@ -161,7 +170,7 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream.
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
-RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && \
+RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && \
     rm -rf /var/lib/apt/lists/*
 ENV EGL_PLATFORM=surfaceless
 # State (startup cache, class cache, app data) stays in the image's own work/, also when work/release marks a version.

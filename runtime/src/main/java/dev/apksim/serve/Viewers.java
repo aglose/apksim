@@ -50,8 +50,8 @@ final class Viewers {
   /** Told the number of viewers whenever one joins or leaves. */
   private final IntConsumer onCount;
   private final CopyOnWriteArrayList<Viewer> list = new CopyOnWriteArrayList<>();
-  /** The stream's codec once the instance has answered: null before. */
-  private volatile Boolean h264;
+  /** The stream's codec once the instance has answered ("jpeg", "h264", "vp9"): null before. */
+  private volatile String codecName;
   /** The last JPEG frame, for a viewer that joins a still screen. */
   private volatile byte[] last;
   /** What the session told its tab that a viewer needs too (the app's name and device), sent to each as it joins. */
@@ -97,21 +97,21 @@ final class Viewers {
   // ---------------------------------------------------------------- from the session
 
   /** The instance answered which codec the stream is: every viewer is told before any frame. */
-  void codec(boolean isH264) {
-    h264 = isH264;
-    for (Viewer v : list) v.text("c " + (isH264 ? "h264" : "jpeg"));
+  void codec(String name) {
+    codecName = name;
+    for (Viewer v : list) v.text("c " + name);
   }
 
   /**
-   * A frame from the instance (20 bytes of header, then for H.264 a byte that is 1 on a keyframe). Called on the thread
+   * A frame from the instance (20 bytes of header, then for video a byte that is 1 on a keyframe). Called on the thread
    * that reads the instance's stream for the session's own tab, so it only hands the frame to the shards: offering a
    * frame to a viewer wakes its sender (~7 us), and a thousand viewers at 120 frames a second took that thread whole,
    * the tab's frame rate with it.
    */
   void frame(byte[] f) {
-    Boolean codec = h264;
+    String codec = codecName;
     if (codec == null) return;
-    if (!codec) last = f;
+    if ("jpeg".equals(codec)) last = f;
     if (list.isEmpty()) return;
     for (Shard sh : shards) sh.put(f);
   }
@@ -168,7 +168,8 @@ final class Viewers {
             lost = overflowed;
             overflowed = false;
           }
-          boolean video = Boolean.TRUE.equals(h264), isKey = !video || f.length > 20 && f[20] == 1;
+          String codec = codecName;
+          boolean video = codec != null && !"jpeg".equals(codec), isKey = !video || f.length > 20 && f[20] == 1;
           boolean still = video && f.length > 20 && f[20] == 2;
           long now = System.currentTimeMillis(), t0 = System.nanoTime();
           boolean want = false;
@@ -272,17 +273,18 @@ final class Viewers {
     }
     Shard shard = shards[(int) (nextShard.getAndIncrement() % shards.length)];
     joined.incrementAndGet();
-    Boolean codec = h264;
+    String codec = codecName;
+    boolean video = codec != null && !"jpeg".equals(codec);
     String fields = info;
     v.text("i {\"id\":" + Http.q(sessionId) + ",\"viewer\":true" + (fields == null ? "" : "," + fields) + "}");
-    if (codec != null) v.text("c " + (codec ? "h264" : "jpeg"));
+    if (codec != null) v.text("c " + codec);
     // In its shard before the keyframe is asked for: the frame that answers must find it there.
     shard.add(v);
     if (codec != null) {
-      // The screen as it is: a still one sends nothing by itself. H.264 starts at a keyframe, asked for below.
+      // The screen as it is: a still one sends nothing by itself. Video starts at a keyframe, asked for below.
       byte[] f = last;
-      if (!codec && f != null) v.offerFirst(f);
-      if (codec) requestKey();
+      if (!video && f != null) v.offerFirst(f);
+      if (video) requestKey();
     } else {
       v.text("p waiting for the app to start");
     }

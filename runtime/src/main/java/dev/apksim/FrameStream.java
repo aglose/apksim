@@ -2,6 +2,8 @@ package dev.apksim;
 
 import android.graphics.Bitmap;
 import dev.apksim.video.H264Encoder;
+import dev.apksim.video.VideoEncoder;
+import dev.apksim.video.Vp9Encoder;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -84,6 +86,22 @@ final class FrameStream {
   /** Whether `stream ... h264` gets H.264 here: an encoder that opened and encoded a test frame. */
   static boolean h264Available() {
     return H264Encoder.works();
+  }
+
+  /** Whether `stream ... vp9` gets VP9 here (Linux libvpx). */
+  static boolean vp9Available() {
+    return Vp9Encoder.works();
+  }
+
+  /** Picks the first supported video codec from a comma-separated list (e.g. {@code "vp9,h264"}), else {@code "jpeg"}. */
+  static String pickCodec(String requested) {
+    if (requested == null || requested.isEmpty()) return "jpeg";
+    for (String part : requested.split(",")) {
+      String c = part.trim();
+      if ("vp9".equals(c) && vp9Available()) return "vp9";
+      if ("h264".equals(c) && h264Available()) return "h264";
+    }
+    return "jpeg";
   }
 
   /** From the raster thread: the frame just presented. */
@@ -241,7 +259,7 @@ final class FrameStream {
   private static void recomputePace() {
     long pace = 0;
     for (Subscriber s : SUBSCRIBERS) {
-      if (!s.h264) {
+      if (!s.video()) {
         pace = 0;
         break;
       }
@@ -250,11 +268,11 @@ final class FrameStream {
     paceNanos = pace;
   }
 
-  /** Called with LOCK held: the lowest H.264 bitrate across current subscribers. */
+  /** Called with LOCK held: the lowest video bitrate across current subscribers. */
   private static void recomputeBitrate() {
     int min = 0;
     for (Subscriber s : SUBSCRIBERS) {
-      if (s.h264 && s.bitrateKbps > 0) min = min == 0 ? s.bitrateKbps : Math.min(min, s.bitrateKbps);
+      if (s.video() && s.bitrateKbps > 0) min = min == 0 ? s.bitrateKbps : Math.min(min, s.bitrateKbps);
     }
     if (min > 0) kbps = min;
   }
@@ -277,12 +295,13 @@ final class FrameStream {
    * frame at once (`redraw`), so a still screen is sent too. With h264 (only when {@link #h264Available}), the stream
    * is H.264 at about kbps kilobits a second. With bars, the system bars are drawn into the frames.
    */
-  static void serve(java.io.InputStream in, OutputStream out, int quality, boolean h264, int kbps, boolean bars,
+  static void serve(java.io.InputStream in, OutputStream out, int quality, String codec, int kbps, boolean bars,
       boolean still) throws InterruptedException {
-    int initKbps = h264 ? Math.max(100, Math.min(100_000, kbps)) : 0;
-    Subscriber s = new Subscriber(new DataOutputStream(new java.io.BufferedOutputStream(out, 1 << 16)), h264, bars,
-        h264 && still, initKbps);
-    // The reader sends nothing more but `key` lines (H.264: a keyframe, please): its end of the stream is how a still
+    boolean video = !"jpeg".equals(codec);
+    int initKbps = video ? Math.max(100, Math.min(100_000, kbps)) : 0;
+    Subscriber s = new Subscriber(new DataOutputStream(new java.io.BufferedOutputStream(out, 1 << 16)), codec, bars,
+        video && still, initKbps);
+    // The reader sends nothing more but `key` lines (video: a keyframe, please): its end of the stream is how a still
     // screen learns it went away.
     Thread eof = new Thread(() -> {
       try {
@@ -293,9 +312,9 @@ final class FrameStream {
             continue;
           }
           String cmd = line.toString().trim();
-          if (h264 && cmd.equals("key")) s.askKey();
-          else if (h264 && cmd.startsWith("pace ")) setPace(s, cmd.substring(5));
-          else if (h264 && cmd.startsWith("bitrate ")) setBitrate(s, cmd.substring(8));
+          if (video && cmd.equals("key")) s.askKey();
+          else if (video && cmd.startsWith("pace ")) setPace(s, cmd.substring(5));
+          else if (video && cmd.startsWith("bitrate ")) setBitrate(s, cmd.substring(8));
           else if (cmd.startsWith("viewport ")) setViewport(s, cmd.substring(9));
           line.setLength(0);
         }
@@ -365,7 +384,8 @@ final class FrameStream {
   private static void encodeLoop() {
     Bitmap bitmap = null;
     ByteArrayOutputStream jpeg = new ByteArrayOutputStream(1 << 20);
-    H264Encoder video = null;
+    VideoEncoder video = null;
+    String videoCodec = null;
     int videoKbps = 0;
     byte[] raw = null;
     byte[] scaled = null;  // raw divided by a whole factor, for a viewport of half the display or less
@@ -509,51 +529,56 @@ final class FrameStream {
         int encodeMicros = (int) ((System.nanoTime() - t0) / 1000);
         Frame f = new Frame(jpeg.toByteArray(), sized(ew, w, ek > 1), sized(eh, h, ek > 1), micros,
             encodeMicros, true);
-        for (Subscriber s : SUBSCRIBERS) if (!s.h264) s.offer(f);
+        for (Subscriber s : SUBSCRIBERS) if (!s.video()) s.offer(f);
       }
-      if (hasCodec(true)) {
+      String activeVideo = activeVideoCodec();
+      if (activeVideo != null) {
         long t0 = System.nanoTime();
-        if (video != null && (video.width != (ew & ~1) || video.height != (eh & ~1))) {
+        if (video != null && (!activeVideo.equals(videoCodec) || video.width() != (ew & ~1) || video.height() != (eh & ~1))) {
           video.close();
           video = null;
+          videoCodec = null;
         } else if (video != null && videoKbps != rate) {
           if (video.setBitrate(rate)) {
             videoKbps = rate;
           } else {
             video.close();
             video = null;
+            videoCodec = null;
           }
         }
         if (video == null) {
-          video = H264Encoder.open(ew, eh, rate);
+          video = "vp9".equals(activeVideo) ? Vp9Encoder.open(ew, eh, rate) : H264Encoder.open(ew, eh, rate);
+          videoCodec = video == null ? null : activeVideo;
           videoKbps = rate;
           key = true;
         }
-        if (anyNeedsFrame(true)) key = true;  // a new H.264 subscriber starts at a keyframe
+        if (anyNeedsFrame(true)) key = true;  // a new video subscriber starts at a keyframe
         byte[] unit = video == null ? null : video.encode(pix, ew * 4, micros, key);
         if (unit == null) {
           // Nothing came out (or no encoder for this size): a fresh encoder and the last frame again as a keyframe,
-          // RETRY_MS later even on a still screen. Past MAX_FAILURES in a row the H.264 streams end (their tabs see
+          // RETRY_MS later even on a still screen. Past MAX_FAILURES in a row the video streams end (their tabs see
           // the stream close) rather than wait on a screen that never comes.
           if (video != null) video.close();
           video = null;
+          videoCodec = null;
           retryAt = System.nanoTime() + RETRY_MS * 1_000_000;
           if (++failures > MAX_FAILURES) {
-            System.err.println("[apksim] H.264 encoding failed " + failures + " times at " + w + "x" + h
-                + ": ending the H.264 streams");
+            System.err.println("[apksim] " + activeVideo + " encoding failed " + failures + " times at " + w + "x" + h
+                + ": ending the video streams");
             failures = 0;
-            for (Subscriber s : SUBSCRIBERS) if (s.h264) s.close();
+            for (Subscriber s : SUBSCRIBERS) if (s.video()) s.close();
           }
         } else {
           failures = 0;
           refineAt = System.nanoTime() + REFINE_MS * 1_000_000;  // the next refinement, if nothing new comes
           int encodeMicros = (int) ((System.nanoTime() - t0) / 1000);
           boolean small = ek > 1;
-          Frame f = new Frame(unit, sized(video.width, w, small), sized(video.height, h, small), micros, encodeMicros,
+          Frame f = new Frame(unit, sized(video.width(), w, small), sized(video.height(), h, small), micros, encodeMicros,
               unit[0] == 1);
           long seq = ++videoSeq;  // before the offers: a still encoded from older pixels is no longer offered
-          for (Subscriber s : SUBSCRIBERS) if (s.h264) s.offer(f);
-          // The screen has settled: this was the last refinement of a still screen, so no H.264 frame of it follows.
+          for (Subscriber s : SUBSCRIBERS) if (activeVideo.equals(s.codec)) s.offer(f);
+          // The screen has settled: this was the last refinement of a still screen, so no video frame of it follows.
           // One lossless picture of exactly these pixels (bars included, at the encoded size) goes to the subscribers
           // that asked, encoded on its own thread so the next motion frame never waits for it. At the video frame's
           // size and header (an odd width or height cropped as the encoder crops it).
@@ -564,6 +589,7 @@ final class FrameStream {
       } else if (video != null) {
         video.close();
         video = null;
+        videoCodec = null;
       }
       if (bottomLen > 0) System.arraycopy(underBottom, 0, raw, raw.length - bottomLen, bottomLen);
       if (topLen > 0) System.arraycopy(underTop, 0, raw, 0, topLen);
@@ -793,53 +819,62 @@ final class FrameStream {
     }
   }
 
-  private static boolean hasCodec(boolean h264) {
-    for (Subscriber s : SUBSCRIBERS) if (s.h264 == h264) return true;
+  private static String activeVideoCodec() {
+    for (Subscriber s : SUBSCRIBERS) if (s.video()) return s.codec;
+    return null;
+  }
+
+  private static boolean hasCodec(boolean video) {
+    for (Subscriber s : SUBSCRIBERS) if (s.video() == video) return true;
     return false;
   }
 
-  /** Whether a subscriber has had no frame yet (an H.264 one: no keyframe). */
+  /** Whether a subscriber has had no frame yet (a video one: no keyframe). */
   private static boolean anyNeedsFrame() {
     for (Subscriber s : SUBSCRIBERS) if (s.needsFrame) return true;
     return false;
   }
 
-  private static boolean anyNeedsFrame(boolean h264) {
-    for (Subscriber s : SUBSCRIBERS) if (s.h264 == h264 && s.needsFrame) return true;
+  private static boolean anyNeedsFrame(boolean video) {
+    for (Subscriber s : SUBSCRIBERS) if (s.video() == video && s.needsFrame) return true;
     return false;
   }
 
-  /** One encoded frame: a JPEG, or [keyframe flag] + an H.264 access unit. */
+  /** One encoded frame: a JPEG, or [keyframe flag] + an encoded video frame. */
   private record Frame(byte[] data, int w, int h, long presentMicros, int encodeMicros, boolean key) {}
 
   private static final class Subscriber {
     private final DataOutputStream out;
-    final boolean h264;
+    final String codec;
     final boolean bars;
-    /** H.264 only: this subscriber asked for still frames (`still`); one that did not never gets one. */
+    /** Video only: this subscriber asked for still frames (`still`); one that did not never gets one. */
     final boolean still;
     private final ArrayDeque<Frame> queue = new ArrayDeque<>();  // guarded by this
-    private boolean waitKey = true;  // H.264: dropping frames until a keyframe; guarded by this
+    private boolean waitKey = true;  // video: dropping frames until a keyframe; guarded by this
     private boolean closed;  // guarded by this
     /** This viewer's `pace` request in ns (0: none). Guarded by LOCK. */
     long paceNanos;
-    /** This viewer's initial H.264 bit rate in kbps (0 for JPEG). */
+    /** This viewer's initial video bit rate in kbps (0 for JPEG). */
     final int initialKbps;
     /** This viewer's current `bitrate` request in kbps (0 for JPEG). Guarded by LOCK. */
     int bitrateKbps;
-    /** No frame offered yet (H.264: no keyframe): the encoder sends it the current screen even if unchanged. */
+    /** No frame offered yet (video: no keyframe): the encoder sends it the current screen even if unchanged. */
     volatile boolean needsFrame = true;
     /** This viewer's `viewport` in device pixels (0: full resolution). Guarded by LOCK. */
     int viewW;
     int viewH;
 
-    Subscriber(DataOutputStream out, boolean h264, boolean bars, boolean still, int initialKbps) {
+    Subscriber(DataOutputStream out, String codec, boolean bars, boolean still, int initialKbps) {
       this.out = out;
-      this.h264 = h264;
+      this.codec = codec;
       this.bars = bars;
       this.still = still;
       this.initialKbps = initialKbps;
       this.bitrateKbps = initialKbps;
+    }
+
+    boolean video() {
+      return !"jpeg".equals(codec);
     }
 
     synchronized void close() {
@@ -866,7 +901,7 @@ final class FrameStream {
     }
 
     synchronized void offer(Frame f) {
-      if (!h264) {
+      if (!video()) {
         queue.clear();  // the newest only
       } else if (f.key) {
         queue.clear();  // nothing before a keyframe is needed

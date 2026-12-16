@@ -430,8 +430,9 @@ function sessionQuery() {
   const sk = skinFor($("skin").value);
   if (sk && sk.kind && (q.get("device") || "") === sk.device) q.set("kind", sk.kind);
   for (const k of ["locale", "fontscale", "open", "orientation"]) if (state[k]) q.set(k, state[k]);
-  if (h264Ok) q.set("codec", "h264");
-  if (h264Ok && stillOk) q.set("still", "1");  // a settled screen once more as a lossless PNG (onStill)
+  const reqCodec = videoCodecList();
+  if (reqCodec) q.set("codec", reqCodec);
+  if (reqCodec && stillOk) q.set("still", "1");  // a settled screen once more as a lossless PNG (onStill)
   if ($("sound").checked) q.set("audio", "stream");  // issue 532: the app's sound as `u` messages, played by audioChunk
   // A kept session (issue 221): the page's own link names the key (an embedding page's, or a shared link's).
   for (const k of ["keep", "keepBusy", "inspect"]) if (params.get(k)) q.set(k, params.get(k));
@@ -744,7 +745,7 @@ function onText(t) {
   else if (kind === "s") stats(JSON.parse(body));
   else if (kind === "h") { const f = ws && ws.onHandoff; if (f) { ws.onHandoff = null; f(JSON.parse(body)); } }
   else if (kind === "r") log(body);
-  else if (kind === "c") { mode = body === "h264" ? "h264" : "jpeg"; log("stream: " + (mode === "h264" ? "H.264" : "JPEG")); }
+  else if (kind === "c") { mode = body === "vp9" || body === "h264" ? body : "jpeg"; log("stream: " + (mode === "vp9" ? "VP9" : mode === "h264" ? "H.264" : "JPEG")); }
   else if (kind === "t") {
     const [sent, server] = body.split(" ").map(Number), rtt = now() - sent;
     if (rtt < bestRtt) { bestRtt = rtt; clockOffset = server - (sent + rtt / 2); }
@@ -780,7 +781,7 @@ function holdStore(v) { try { v ? sessionStorage.setItem(HOLD_STORE, JSON.string
 function held(d) {
   if (d.hold && ws && sessionId) {
     holdStore({ id: sessionId, hold: d.hold, onMac: !!ws.onMac, port: beam.port, key: sessionKey, app: startedApp,
-      codec: h264Ok ? "h264" : "", until: Date.now() + 60000 });  // an armed hold lapses after a minute unused
+      codec: videoCodecList(), until: Date.now() + 60000 });  // an armed hold lapses after a minute unused
     log("held: a reload within " + d.graceS + " s takes this session back");
   } else {
     holdStore(null);
@@ -807,8 +808,9 @@ async function tryRejoin() {
   if (!h || !h.id || !h.hold || viewer || Date.now() > h.until) return false;
   if (params.get("app") && h.app && params.get("app") !== h.app) return false;  // the address asks for another app
   const q = new URLSearchParams({ rejoin: h.id, hold: h.hold });
-  if (h.codec && h264Ok) q.set("codec", h.codec);
-  if (h.codec && h264Ok && stillOk) q.set("still", "1");
+  const reqCodec = videoCodecList();
+  if (h.codec && reqCodec) q.set("codec", reqCodec);
+  if (h.codec && reqCodec && stillOk) q.set("still", "1");
   let url;
   if (h.onMac) {
     if (!h.port || !h.key) return false;
@@ -858,7 +860,7 @@ function onFrame(buf, sock) {
   const presented = Number(dv.getBigInt64(8)) / 1000 - clockOffset;  // in this machine's time
   received.push([now(), buf.byteLength]);
   while (received.length && received[0][0] < now() - 1000) received.shift();
-  if (mode === "h264") return onVideo(dv, buf, sock, w, h, presented, encode, dw, dh);
+  if (mode === "h264" || mode === "vp9") return onVideo(dv, buf, sock, w, h, presented, encode, dw, dh);
   const jpeg = new Blob([new Uint8Array(buf, 20)], { type: "image/jpeg" });
   chain = chain.then(() => createImageBitmap(jpeg)).then(bmp => {
     // Decoding takes a moment: by now Stop or a new session may have replaced this frame's socket.
@@ -993,13 +995,25 @@ function shown(presented, encode, bytes) {
 // answers "c h264" or "c jpeg". Each frame is [keyframe flag] + one access unit in Annex B, the SPS and PPS in front of
 // keyframes. Frames depend on the ones before, so after a decoder error (or a frame before the first keyframe) this
 // asks for a keyframe ("key") and drops frames until it comes. Each frame is acknowledged once drawn, or dropped.
-let mode = "jpeg", h264Ok = false, decoder = null, decoderCodec = "", decoderW = 0, decoderH = 0, needKey = true,
+let mode = "jpeg", vp9Ok = false, h264Ok = false, decoder = null, decoderCodec = "", decoderW = 0, decoderH = 0, needKey = true,
   keyAsked = false, decoding = [];
+function videoCodecList() {
+  const out = [];
+  if (vp9Ok) out.push("vp9");
+  if (h264Ok) out.push("h264");
+  return out.join(",");
+}
 const codecReady = (async () => {
-  if (params.get("codec") === "jpeg" || typeof VideoDecoder !== "function") return;
-  try {
-    h264Ok = (await VideoDecoder.isConfigSupported({ codec: "avc1.640033", optimizeForLatency: true })).supported === true;
-  } catch (e) { /* JPEG then */ }
+  const forced = params.get("codec");
+  if (forced === "jpeg" || typeof VideoDecoder !== "function") return;
+  if (!forced || forced === "vp9" || forced.includes("vp9")) {
+    try { vp9Ok = (await VideoDecoder.isConfigSupported({ codec: "vp09.00.41.08", optimizeForLatency: true })).supported === true; }
+    catch (e) { /* no VP9 */ }
+  }
+  if (!forced || forced === "h264" || forced.includes("h264")) {
+    try { h264Ok = (await VideoDecoder.isConfigSupported({ codec: "avc1.640033", optimizeForLatency: true })).supported === true; }
+    catch (e) { /* no H.264 */ }
+  }
 })();
 // The codec string from the keyframe's SPS: profile, constraint flags and level.
 function avcCodec(data) {
@@ -1032,9 +1046,11 @@ function unsupported(why) {
     if (ws) ws.close();
     return;
   }
-  log("video: this browser cannot decode the stream (" + why + "): starting again with JPEG");
+  const failedMode = mode;
+  if (failedMode === "vp9") vp9Ok = false;
+  else h264Ok = false;
+  log("video: this browser cannot decode " + failedMode + " (" + why + "): starting again with " + (videoCodecList() || "JPEG"));
   closeDecoder();
-  h264Ok = false;
   fallbackTries = 1;
   start();
 }
@@ -1101,7 +1117,7 @@ function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
   dropStill();  // older pixels than this frame's
   const key = dv.getUint8(20) === 1, data = new Uint8Array(buf, 21);
   if (key) {
-    const codec = avcCodec(data);
+    const codec = mode === "vp9" ? "vp09.00.41.08" : avcCodec(data);
     if (!decoder || decoder.state !== "configured" || codec !== decoderCodec || w !== decoderW || h !== decoderH) {
       closeDecoder();
       const d = decoder = new VideoDecoder({
@@ -1140,7 +1156,7 @@ setInterval(() => {
   $("frLat").textContent = f(median(frameLat));
   $("enc").textContent = isNaN(median(encodes)) ? "–" : median(encodes).toFixed(1) + " ms";
   $("kb").textContent = sizes.length ? Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024) + " KB "
-    + (mode === "h264" ? "H.264" : "JPEG") : "–";
+    + (mode === "vp9" ? "VP9" : mode === "h264" ? "H.264" : "JPEG") : "–";
   $("rate").textContent = drawnAt.length ? (received.filter(r => r[0] > t - 1000).reduce((a, r) => a + r[1], 0) / 1048576).toFixed(2) + " MB/s" : "–";
 }, 500);
 // The latency figures for scripts (and the end-to-end check): medians of the last few.

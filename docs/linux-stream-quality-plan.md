@@ -1,6 +1,6 @@
 # Plan: Linux Docker stream quality for zero-install web onboarding (draft, 2026-12-13)
 
-Status (2026-12-15): Phase 1 is done (1A in #843, 1B in #844); Phases 2 and 3 are not started.
+Status (2026-12-16): Phase 1 (1A #843, 1B #844) and Phase 2 (2B #846, 2A #849 + VP9 multi-codec) are done; Phase 3 is not started.
 
 **Goal:** make `apksim serve` running in the Linux Docker image look and feel close to a local `apksim beam` session on a Mac, so first-time users trying an app in a browser get crisp text, smooth motion, and instant startup without having to install the CLI first—and can then graduate to `apksim beam` (via `handoff` + `SlotPack`) when they want local 120 fps / adb.
 
@@ -93,7 +93,7 @@ Split into two small, independent PRs so each can be built and verified in a sin
 Once Phase 1 makes still screens razor-sharp, Phase 2 upgrades motion, scrolling, and animations to match `beam`.
 
 ### 2A. Pluggable Linux encoder backends in `libh264enc.so` (or `libvideoenc.so`)
-**Status (in progress):** H.264 backend vtable (`native/linux/h264enc_backend.h`) + opt-in `libx264` High Profile (`native/linux/h264enc_x264.c`, `--build-arg ENABLE_X264=1`, `APKSIM_H264_ENCODER=auto|x264|openh264`) built and verified on `linux/arm64` (1.36–1.40 ms p50, 13–17 KB/frame, +8 to +15 dB Y-PSNR over OpenH264 on scrolling 822×1782 frames). Next: BSD `libvpx` VP9 (4:2:0 + 4:4:4) in the public image + WebCodecs multi-codec negotiation.
+**Status: done (#849 + VP9 multi-codec PR).** H.264 backend vtable (`native/linux/h264enc_backend.h`) + opt-in `libx264` High Profile (`native/linux/h264enc_x264.c`, `--build-arg ENABLE_X264=1`, `APKSIM_H264_ENCODER=auto|x264|openh264`), plus BSD `libvpx` VP9 (`native/linux/vp9enc_linux.c`, `libvp9enc.so`, `Vp9Encoder`, `VideoEncoder`) in the public image with WebCodecs multi-codec negotiation (`codec=vp9,h264` → `c vp9`/`c h264`/`c jpeg`, `--codec auto|vp9|h264|jpeg`). Hardware NVENC/VA-API and AV1 remain future options if needed.
 
 Refactor `native/linux/h264enc_linux.c` behind a tiny internal vtable (`open / encode / reconfigureBitrate / close`) so the best available encoder is chosen at runtime via `dlopen` (or `--encoder auto|nvenc|vaapi|x264|vp9|av1|openh264`):
 

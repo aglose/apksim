@@ -382,7 +382,7 @@ public final class DeviceBridge {
       String first = readLine(in);
       if (first == null) return;
       if (first.startsWith("stream")) {
-        boolean h264 = first.contains(" h264");
+        boolean h264 = first.contains(" h264") || first.contains(",h264");
         if (!h264) {
           // The device's own encoder sends H.264 only; a tab that cannot decode it gets a reason, not a broken stream.
           out.write("error: a device session needs H.264 (this browser's WebCodecs): JPEG is not offered\n".getBytes(StandardCharsets.US_ASCII));

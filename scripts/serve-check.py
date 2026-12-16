@@ -162,12 +162,13 @@ class Session:
             op, p = m
             if op == 2:
                 w, h, present_us, encode_us = struct.unpack(">iiqi", p[:20])
-                key = self.codec == "h264" and len(p) > 20 and p[20] == 1
-                flag = p[20] if self.codec == "h264" and len(p) > 20 else None
+                video = self.codec in ("h264", "vp9")
+                key = video and len(p) > 20 and p[20] == 1
+                flag = p[20] if video and len(p) > 20 else None
                 if flag == 2:
                     self.stills.append((len(self.frames), p[21:]))
                 self.frames.append((time.time() * 1000, present_us / 1000 - self.offset, encode_us / 1000, len(p), w, h,
-                                    hashlib.sha1(p[20:]).hexdigest(), key, p[21:] if self.codec == "h264" else b"", flag))
+                                    hashlib.sha1(p[20:]).hexdigest(), key, p[21:] if video else b"", flag))
                 delay = self.frame_ack_delay()
                 if self.acking and delay:
                     self.acks.append((time.time() + delay, "ack", None))
@@ -595,6 +596,7 @@ def main():
         d.ws.s.close()
     if a.h264 != "skip":
         check_h264(url, token, app, a)
+        check_vp9(url, token, app, a)
         check_still(url, token, app, a)
         check_h264_pacing(url, token, app, a)
     return finish()
@@ -815,6 +817,39 @@ def check_h264(url, token, app, a):
           f"shader tab {len(shader) / shader_s:.0f} fps {shader_mb_s:.2f} MB/s")
     print("RESULT-H264 " + json.dumps({"encodeMs": round(enc, 1), "kbPerFrame": round(kb, 1), "dragMBps": round(drag_mb_s, 2),
                                        "shaderFps": round(len(shader) / shader_s), "shaderMBps": round(shader_mb_s, 2)}))
+    s.ws.s.close()
+
+
+def check_vp9(url, token, app, a):
+    """Multi-codec negotiation (codec=vp9,h264): Linux picks VP9 when libvp9enc is present, macOS falls back to H.264."""
+    print("  -- multi-codec stream (codec=vp9,h264)")
+    s = Session(url, token, app, a.device, codec="vp9,h264")
+    got = s.pump(a.first_frame_timeout, until=lambda: len(s.frames) > 0)
+    check(got and s.codec in ("vp9", "h264"),
+          f"codec=vp9,h264 negotiates vp9 or h264 (got {s.codec!r}, {len(s.frames)} frames)")
+    if not got or s.codec not in ("vp9", "h264"):
+        s.ws.s.close()
+        return
+    check(s.frames[0][7], f"{s.codec}: first frame is a keyframe (flag {s.frames[0][9]})")
+    s.pump(2)
+    s.ws.send("touch down 400 1300")
+    s.pump(0.1)
+    n0, t_drag = len(s.frames), time.time()
+    for i in range(1, 61):
+        s.ws.send(f"touch move 400 {1300 - i * 10}")
+        s.pump(0.01)
+    drag_s = time.time() - t_drag
+    drag = s.frames[n0:]
+    s.ws.send("touch up 400 700")
+    s.pump(0.5)
+    check(len(drag) > 5 and (ACK_DELAY_MS or not any(f[7] for f in drag)),
+          f"{s.codec}: delta frames while dragging ({len(drag)}, no keyframes)")
+    s.pump(1)
+    check(any(f[7] for f in s.after(["key"], 1.0)), f"{s.codec}: keyframe after tab asks on a still screen")
+    enc = median([f[2] for f in s.frames if f[9] != 2])
+    kb = sum(f[3] for f in s.frames) / len(s.frames) / 1024
+    drag_mb_s = sum(f[3] for f in drag) / max(drag_s, 0.01) / 1e6
+    print(f"     {s.codec}: encode {enc:.1f} ms median, {kb:.1f} KB/frame; drag {len(drag) / max(drag_s, 0.01):.0f} fps {drag_mb_s:.2f} MB/s")
     s.ws.s.close()
 
 

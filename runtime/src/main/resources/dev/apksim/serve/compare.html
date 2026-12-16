@@ -115,11 +115,19 @@ const state = { appearance: params.get("appearance") === "dark" ? "dark" : "ligh
   orientation: params.get("orientation") || "" };
 const KEYS = { Backspace: "DEL", Delete: "FORWARD_DEL", Enter: "ENTER", Tab: "TAB", ArrowLeft: "DPAD_LEFT", ArrowRight: "DPAD_RIGHT",
   ArrowUp: "DPAD_UP", ArrowDown: "DPAD_DOWN", Home: "MOVE_HOME", End: "MOVE_END", PageUp: "PAGE_UP", PageDown: "PAGE_DOWN" };
-let h264Ok = false, ended = false, gen = 0;
+let vp9Ok = false, h264Ok = false, ended = false, gen = 0;
+function videoCodecList() { const o = []; if (vp9Ok) o.push("vp9"); if (h264Ok) o.push("h264"); return o.join(","); }
 const codecReady = (async () => {
-  if (params.get("codec") === "jpeg" || typeof VideoDecoder !== "function") return;
-  try { h264Ok = (await VideoDecoder.isConfigSupported({ codec: "avc1.640033", optimizeForLatency: true })).supported === true; }
-  catch (e) { /* JPEG then */ }
+  const forced = params.get("codec");
+  if (forced === "jpeg" || typeof VideoDecoder !== "function") return;
+  if (!forced || forced === "vp9" || forced.includes("vp9")) {
+    try { vp9Ok = (await VideoDecoder.isConfigSupported({ codec: "vp09.00.41.08", optimizeForLatency: true })).supported === true; }
+    catch (e) { /* no VP9 */ }
+  }
+  if (!forced || forced === "h264" || forced.includes("h264")) {
+    try { h264Ok = (await VideoDecoder.isConfigSupported({ codec: "avc1.640033", optimizeForLatency: true })).supported === true; }
+    catch (e) { /* no H.264 */ }
+  }
 })();
 // Still frames (Side.stillFrame), unless the address says still=0; how long one waits for the decoder to empty.
 const stillOk = params.get("still") !== "0" && typeof createImageBitmap === "function", STILL_WAIT_MS = 150;
@@ -164,8 +172,9 @@ class Side {
     const q = new URLSearchParams({ app: this.app, appearance: state.appearance });
     if (state.device) q.set("device", state.device);
     for (const k of ["locale", "fontscale", "open", "orientation"]) if (state[k]) q.set(k, state[k]);
-    if (h264Ok) q.set("codec", "h264");
-    if (h264Ok && stillOk) q.set("still", "1");
+    const reqCodec = videoCodecList();
+    if (reqCodec) q.set("codec", reqCodec);
+    if (reqCodec && stillOk) q.set("still", "1");
     this.reset();
     this.gen = gen;
     this.say("Starting…");
@@ -188,7 +197,7 @@ class Side {
       log(this.key.toUpperCase() + ": session " + i.id + ", " + i.app + " on " + i.device);
       if (i.device) devices(i.device);
     }
-    else if (kind === "c") this.mode = body === "h264" ? "h264" : "jpeg";
+    else if (kind === "c") this.mode = body === "vp9" || body === "h264" ? body : "jpeg";
     else if (kind === "q") { this.ask.hidden = false; this.ask.firstChild.textContent = this.key.toUpperCase() + " asks for: " + body; }
     else if (kind === "r") log(this.key.toUpperCase() + ": " + body);
     else if (kind === "x") {
@@ -213,7 +222,7 @@ class Side {
   frame(buf) {
     const dv = new DataView(buf);
     const w = dv.getInt32(0), h = dv.getInt32(4);
-    if (this.mode === "h264") return this.video(dv, buf, w, h);
+    if (this.mode === "h264" || this.mode === "vp9") return this.video(dv, buf, w, h);
     const jpeg = new Blob([new Uint8Array(buf, 20)], { type: "image/jpeg" });
     const sock = this.sock;
     this.chain = this.chain.then(() => createImageBitmap(jpeg)).then(bmp => {
@@ -279,7 +288,7 @@ class Side {
     this.dropStill();
     const key = dv.getUint8(20) === 1, data = new Uint8Array(buf, 21);
     if (key) {
-      const codec = avcCodec(data);
+      const codec = this.mode === "vp9" ? "vp09.00.41.08" : avcCodec(data);
       if (!this.decoder || this.decoder.state !== "configured" || codec !== this.decoderCodec || w !== this.decoderW || h !== this.decoderH) {
         this.closeDecoder();
         const d = this.decoder = new VideoDecoder({
@@ -291,12 +300,16 @@ class Side {
           },
           error: e => {
             if (d !== this.decoder) return;
-            if (e.name === "NotSupportedError") { log("video: this browser cannot decode the stream: starting again with JPEG"); h264Ok = false; startBoth(); }
+            if (e.name === "NotSupportedError") {
+              if (this.mode === "vp9") vp9Ok = false; else h264Ok = false;
+              log("video: this browser cannot decode " + this.mode + ": starting again with " + (videoCodecList() || "JPEG"));
+              startBoth();
+            }
             else this.lost(e.message);
           },
         });
         try { d.configure({ codec, codedWidth: w, codedHeight: h, optimizeForLatency: true }); }
-        catch (e) { this.send("ack"); h264Ok = false; startBoth(); return; }
+        catch (e) { this.send("ack"); if (this.mode === "vp9") vp9Ok = false; else h264Ok = false; startBoth(); return; }
         this.decoderCodec = codec; this.decoderW = w; this.decoderH = h;
       }
       this.needKey = this.keyAsked = false;

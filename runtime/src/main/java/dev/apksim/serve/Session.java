@@ -171,8 +171,17 @@ final class Session {
   /** Still frames sent to the tab, and those dropped here (the tab behind, or a newer frame came first). */
   volatile long stillsSent;
   private long stillsDropped;
-  /** The stream is H.264 (the tab asked, and the instance has an encoder). */
-  private volatile boolean h264;
+  /** The stream's video codec ("h264" or "vp9"), or null when JPEG. */
+  private volatile String videoCodec;
+
+  private boolean isVideo() {
+    return videoCodec != null;
+  }
+
+  private String codecName() {
+    String c = videoCodec;
+    return c != null ? c : "jpeg";
+  }
   /** H.264 frames that may wait for the tab before it drops to the next keyframe. */
   private static final int MAX_WAITING = 3;
   /** Pacing for a tab slower than the app (issue 232). Guarded by this. */
@@ -640,8 +649,9 @@ final class Session {
     }
     if (fileKey != null) ws.sendText("f " + fileKey);  // the key its file requests carry (beam)
     Socket frames = stream = connect(p);
-    // H.264 when the tab can decode it (it says so with codec=h264) and serve allows it; the instance answers which.
-    String ask = serve.allowH264 && "h264".equals(options.get("codec")) ? " h264 " + streamBitrateKbps() : "";
+    // Video (VP9 / H.264) when the tab can decode it and serve allows it; the instance answers which.
+    String wantedCodec = serve.negotiateCodec(options.get("codec"));
+    String ask = !wantedCodec.isEmpty() ? " " + wantedCodec + " " + streamBitrateKbps() : "";
     // Still frames (flag 2) when the tab can show them: after the bit rate, where an older instance ignores the word.
     if (!ask.isEmpty() && "1".equals(options.get("still"))) ask += " still";
     // bars: the tab shows the frames and nothing over them, so the instance draws the system bars into them (issue 738).
@@ -2273,7 +2283,7 @@ final class Session {
     if (keptState != null) nw.sendText("d {\"kept\":" + Http.q(keptState) + "}");
     if (viewers != null) nw.sendText("d {\"viewers\":" + viewers.count() + "}");
     if (adbPort > 0) nw.sendText("d {\"adb\":" + adbPort + "}");
-    if (streamReady) nw.sendText("c " + (h264 ? "h264" : "jpeg"));  // the session's, whatever the new socket asked
+    if (streamReady) nw.sendText("c " + codecName());  // the session's, whatever the new socket asked
     if (firstFrameMillis >= 0) nw.sendText("p first frame after " + firstFrameMillis + " ms");
     synchronized (this) {
       held = false;
@@ -2281,7 +2291,7 @@ final class Session {
       notifyAll();
     }
     if (viewers != null) viewers.text("p reconnected");
-    if (h264) {
+    if (isVideo()) {
       askKey();  // sent even when the screen is still
     } else {
       // A still JPEG screen sends nothing new: the last picture goes again (each JPEG frame is whole).
@@ -2319,13 +2329,14 @@ final class Session {
   private void readFrames(Process instance, Socket stream) {
     try {
       DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(stream.getInputStream(), 1 << 16));
-      // "ok stream", or "ok stream h264|jpeg" when a codec was asked for: the tab is told which before any frame.
+      // "ok stream", or "ok stream vp9|h264|jpeg" when a codec was asked for: the tab is told which before any frame.
       StringBuilder line = new StringBuilder();
       for (int c; (c = in.read()) != '\n'; ) {
         if (c < 0) throw new IOException("the stream ended before its answer");
         line.append((char) c);
       }
-      h264 = line.toString().trim().equals("ok stream h264");
+      String reply = line.toString().trim();
+      videoCodec = reply.equals("ok stream vp9") ? "vp9" : reply.equals("ok stream h264") ? "h264" : null;
       if (line.toString().startsWith("error: ")) {
         // A device session's stream is H.264 only (issue 626): say why rather than a stream that "ended".
         stop("error", line.substring(7));
@@ -2335,8 +2346,8 @@ final class Session {
       // command line, and a `viewport` there would be taken for a command (or swallowed by its reader's buffer).
       streamReady = true;
       sendViewport();
-      if (viewers != null) viewers.codec(h264);
-      if (options.containsKey("codec")) ws.sendText("c " + (h264 ? "h264" : "jpeg"));
+      if (viewers != null) viewers.codec(codecName());
+      if (options.containsKey("codec")) ws.sendText("c " + codecName());
       while (!ended && stream == this.stream) {
         int len = in.readInt();
         if (len < 20 || len > 64 << 20) throw new IOException("a frame of " + len + " bytes");
@@ -2358,8 +2369,9 @@ final class Session {
           });
           System.err.printf("[serve] session %s: %s first frame after %d ms%n", id, app.name(), firstFrameMillis);
         }
-        if (!h264) lastJpeg = frame;
-        if (h264 && isStill(frame)) {
+        boolean video = isVideo();
+        if (!video) lastJpeg = frame;
+        if (video && isStill(frame)) {
           // A still frame: outside the H.264 chain and the pacing. It goes only to a tab that asked, never queued behind
           // video: with frames still waiting for a tab that is behind, it is put aside until they have gone (acked), so
           // a settled screen still ends sharp; a newer frame that comes first replaces it (below), and it is never a
@@ -2383,7 +2395,7 @@ final class Session {
         synchronized (this) {
           if (held) continue;  // no tab until a rejoin, which starts from a keyframe (or the last JPEG): nothing waits
           // A still frame not sent yet shows older pixels than this one: it goes.
-          if (h264 && waiting.removeIf(Session::isStill)) stillsDropped++;
+          if (video && waiting.removeIf(Session::isStill)) stillsDropped++;
           if (asideStill != null) {
             asideStill = null;
             stillsDropped++;
@@ -2393,8 +2405,8 @@ final class Session {
           double gap = (n - lastFrameNanos) / 1e6;
           if (lastFrameNanos != 0 && gap <= 250) frameIntervalMs += (gap - frameIntervalMs) * 0.1;
           lastFrameNanos = n;
-          if (h264) paceAsk = pacer.frame(n);
-          if (!h264) {
+          if (video) paceAsk = pacer.frame(n);
+          if (!video) {
             waiting.clear();
             waiting.add(frame);
           } else if (len > 20 && frame[20] == 1) {
@@ -2459,7 +2471,7 @@ final class Session {
           inFlightBytes += f.length;
           // The third value marks a still frame: its ack keeps the window's count but says nothing of the tab's
           // decoding speed (the pacer) or its round trip (an image decode, not a video frame's).
-          flying.add(new long[] {System.nanoTime(), f.length, h264 && isStill(f) ? 1 : 0});
+          flying.add(new long[] {System.nanoTime(), f.length, isVideo() && isStill(f) ? 1 : 0});
           to = ws;
         }
         long now = System.nanoTime();
@@ -2478,7 +2490,7 @@ final class Session {
           }
           continue;
         }
-        if (h264 && isStill(f)) stillsSent++;
+        if (isVideo() && isStill(f)) stillsSent++;
         else framesSent++;
         bytesSent += f.length;
       }
@@ -2504,7 +2516,7 @@ final class Session {
       inFlightBytes -= f[1];
       long t = System.nanoTime();
       double ackMs = (t - f[0]) / 1e6;
-      if (h264) {
+      if (isVideo()) {
         double ping = pingRttMs();
         paceAsk = pacer.acked(t, f[0], ping);
         if (bitrate != null) {
@@ -2598,7 +2610,7 @@ final class Session {
   private volatile boolean streamReady;
 
   private void sendStream(String line) {
-    if (h264) sendStreamLine(line);
+    if (isVideo()) sendStreamLine(line);
   }
 
   /**

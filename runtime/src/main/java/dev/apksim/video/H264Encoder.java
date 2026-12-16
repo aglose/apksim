@@ -6,7 +6,7 @@ package dev.apksim.video;
  * gives one access unit in Annex B, the parameter sets in front of every keyframe; no frame reordering, so a frame
  * comes out as it goes in. Null from {@link #open} when there is no encoder here: the stream stays JPEG.
  */
-public final class H264Encoder implements AutoCloseable {
+public final class H264Encoder implements VideoEncoder {
   private static final boolean AVAILABLE = load();
   private final long handle;
   public final int width;
@@ -75,15 +75,27 @@ public final class H264Encoder implements AutoCloseable {
     return handle == 0 ? null : new H264Encoder(handle, ew, eh);
   }
 
+  @Override
+  public int width() {
+    return width;
+  }
+
+  @Override
+  public int height() {
+    return height;
+  }
+
   /**
    * Encodes a frame (Bitmap memory order, rows of stride bytes) presented at micros. Returns a keyframe flag byte (1
    * for a keyframe) followed by the access unit, or null on failure.
    */
+  @Override
   public byte[] encode(byte[] pixels, int stride, long micros, boolean key) {
     return nativeEncode(handle, pixels, stride, VideoToolbox.BITMAP_BGRA, micros, key);
   }
 
   /** Updates the encoder's target bit rate in place (no keyframe), returning false if it must be reopened. */
+  @Override
   public boolean setBitrate(int kbps) {
     return nativeSetBitrate(handle, kbps);
   }
