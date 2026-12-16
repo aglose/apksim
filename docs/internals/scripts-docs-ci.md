@@ -110,7 +110,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   over its own, so the recording is made without that flag; `docs/skills/apksim-bug-to-pr/SKILL.md` is a Claude Code
   skill a user's repository copies),
   `serve-check.py` (a running `apksim serve` driven as a browser tab, see
-  "apksim serve"; `check_still`: still frames, docs/serve.md "Stream"), `still-frame-check.py PORT [--shots INSTANCE_DIR
+  "apksim serve"; `check_still`: still frames, docs/serve.md "Stream"), `netem-check.py` (measures `apksim serve` VP9 and
+  H.264 streams, adaptive vs pinned bitrate, across `tc netem` RTT/loss/bandwidth grids in two Docker containers on a
+  bridge network, reusing `serve-check.py`'s client; by hand, not in CI; serve-and-beam.md "Internet links and warm
+  standbys on Linux"), `standby-linux-bench.py` (benchmarks `apksim serve --warm-standby 1` vs `0` in Linux Docker
+  images: interleaved cold vs warm first frame, standby idle RSS/PSS/cgroup memory and CPU, 2-4 concurrent sessions
+  including tight cgroup memory limits, and pre-warmed cache volume mounts; by hand, not in CI), `still-frame-check.py PORT [--shots INSTANCE_DIR
   LOCAL_DIR]` (an instance's still frames: one after each settled screen, the PNG equal to `shot`, H.264 deltas after
   it, none for a stream that did not ask; ci-smoke's app part), `still-page-check.py URL [--no-shot]` (the page's
   still frames in Chrome: the canvas equal to `shot`, the H.264 page's PSNR beside it; Mac, by hand), `restart-check.py APK` (an app restarting its own process is launched again, docs/restart.md: a plain

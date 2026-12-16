@@ -237,6 +237,180 @@ for, a frame that does not decode at once), after printing its table. Settings t
 (`USAGE`, `RC`, `CPLX`, `MINQP`, `THREADS`/`SLICES`, `MAXBR`... in `benchTune`). The image's build runs
 `h264enc_bench --selftest` (synthetic frames; scripts-docs-ci.md lists the build-stage checks).
 
+### Internet links and warm standbys on Linux (Phase 3 measurements, 2026-12-16)
+
+Measured on Colima (Apple Silicon, Linux 6.8 aarch64 VM, 6 CPUs, 8 GB RAM) on the test app (`app-debug.apk`, phone
+822x1782) to decide Track 3B (WebRTC/WebTransport vs WebSocket/TCP) and Track 3C (`--warm-standby` default on Linux)
+of `docs/linux-stream-quality-plan.md`.
+
+#### Track 3B: WebSocket (TCP) stream over impaired links (`scripts/netem-check.py`)
+
+**Method.** Two containers on a dedicated Docker bridge network (`--cap-add=NET_ADMIN`, `iproute2` added on top of the
+`linux/arm64` image): `apksim serve` in one, a client reusing `scripts/serve-check.py`'s `WS`/`Session` in the other.
+Shaped with kernel `tc qdisc replace dev eth0 root netem` (`delay RTT/2` and symmetric per-direction `loss L%` on both
+containers' `eth0`, plus `rate CAP` on server egress; `limit 1000` packets). Shaping `eth0` leaves loopback
+`serve <-> instance` sockets untouched. Each cell opens a fresh WebSocket session (`still=0`), synchronizes clocks with
+five `t` messages (verified offset `-2.0..+3.1 ms`; measured RTT 20.6-26.6 / 80.8-87.8 / 150.4-155.3 ms), runs a 5 s
+continuous alternating 120 Hz drag on the Home list (~110-115 fps unshaped), then switches to the Shader tab (~9-10 fps
+on Linux CPU Skia) for 3.5 s. Full grid: 3 RTTs (20, 80, 150 ms) x 5 losses (0, 0.5, 1, 2, 5%) x 3 caps (none, 10,
+3 Mbps) x 2 codecs (`vp9`, `h264`) x 2 modes (adaptive default vs pinned `--bitrate 4000`) = 180 cells.
+
+**Adaptive bitrate (default) — VP9 vs H.264, `cap=none` and `cap=3 Mbps`** (`cap=10 Mbps` tracks `cap=none` within
+run-to-run noise because VP9 drag uses 0.03-0.14 MB/s and H.264 drag 0.04-0.24 MB/s; "Stall" is the longest gap
+between delivered frames during the phase; `KD` is `keyDrops`; `Pace` is pace change count and max `paceMs`; `BR` is
+final `bitrateKbps`):
+
+| Codec | Cap | RTT | Loss | Drag fps | Drag p50/p95/p99 (ms) | Drag stall | KD | Pace (max) | BR | Drag KB/s | Sh fps | Sh p95 | Sh stall | Sh KD | Sh KB/s |
+|---|---|---:|---:|---:|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| vp9 | none | 20 | 0.0% | 96.9 | 15/17/22 | 53 | 0 | 0 (0) | 12000k | 139 | 9.7 | 23 | 131 | 0 | 115 |
+| vp9 | none | 20 | 0.5% | 92.4 | 16/19/35 | 56 | 0 | 0 (0) | 12000k | 130 | 10.0 | 46 | 131 | 0 | 125 |
+| vp9 | none | 20 | 1.0% | 88.8 | 14/26/48 | 49 | 1 | 0 (0) | 4000k | 131 | 9.7 | 165 | 359 | 0 | 100 |
+| vp9 | none | 20 | 2.0% | 73.8 | 16/52/162 | 198 | 2 | 1 (27) | 4000k | 125 | 10.2 | 75 | 225 | 0 | 76 |
+| vp9 | none | 20 | 5.0% | 55.9 | 23/71/223 | 210 | 2 | 1 (20) | 1000k | 103 | 9.4 | 86 | 232 | 0 | 21 |
+| vp9 | none | 80 | 0.0% | 39.4 | 50/58/115 | 105 | 2 | 1 (24) | 1500k | 80 | 9.7 | 52 | 142 | 0 | 30 |
+| vp9 | none | 80 | 0.5% | 26.2 | 52/75/132 | 115 | 2 | 1 (37) | 1500k | 66 | 10.0 | 56 | 134 | 0 | 31 |
+| vp9 | none | 80 | 1.0% | 32.4 | 47/66/143 | 126 | 2 | 1 (24) | 1500k | 68 | 10.0 | 52 | 165 | 0 | 31 |
+| vp9 | none | 80 | 2.0% | 20.2 | 51/142/188 | 180 | 2 | 1 (43) | 1500k | 51 | 8.9 | 360 | 435 | 1 | 33 |
+| vp9 | none | 80 | 5.0% | 10.6 | 124/236/259 | 314 | 2 | 1 (100) | 1500k | 31 | 8.7 | 292 | 708 | 1 | 33 |
+| vp9 | none | 150 | 0.0% | 26.6 | 85/96/176 | 196 | 2 | 1 (35) | 1500k | 64 | 10.0 | 86 | 134 | 0 | 31 |
+| vp9 | none | 150 | 0.5% | 28.8 | 84/146/253 | 242 | 3 | 2 (37) | 1000k | 72 | 10.0 | 84 | 129 | 0 | 23 |
+| vp9 | none | 150 | 1.0% | 30.5 | 88/227/364 | 299 | 3 | 2 (32) | 1000k | 69 | 9.7 | 255 | 372 | 0 | 24 |
+| vp9 | none | 150 | 2.0% | 16.4 | 140/329/353 | 265 | 2 | 1 (56) | 1500k | 41 | 9.7 | 217 | 300 | 0 | 29 |
+| vp9 | none | 150 | 5.0% | 10.4 | 264/585/672 | 602 | 8 | 6 (112) | 1000k | 52 | 7.7 | 510 | 845 | 1 | 23 |
+| vp9 | 3M | 20 | 0.0% | 93.9 | 18/27/46 | 55 | 1 | 0 (0) | 4000k | 136 | 9.7 | 90 | 147 | 0 | 95 |
+| vp9 | 3M | 20 | 1.0% | 88.9 | 18/42/68 | 59 | 1 | 0 (0) | 4000k | 129 | 10.0 | 115 | 174 | 0 | 103 |
+| vp9 | 3M | 20 | 2.0% | 40.8 | 25/71/117 | 96 | 2 | 1 (22) | 1500k | 80 | 10.0 | 34 | 122 | 0 | 31 |
+| vp9 | 3M | 20 | 5.0% | 36.0 | 28/191/376 | 341 | 5 | 4 (34) | 1000k | 86 | 10.0 | 133 | 231 | 0 | 24 |
+| vp9 | 3M | 80 | 0.0% | 39.2 | 56/81/113 | 115 | 2 | 1 (24) | 1500k | 76 | 10.0 | 64 | 125 | 0 | 31 |
+| vp9 | 3M | 80 | 1.0% | 26.0 | 56/94/141 | 122 | 2 | 1 (33) | 1500k | 64 | 10.0 | 64 | 125 | 0 | 31 |
+| vp9 | 3M | 80 | 2.0% | 27.0 | 60/228/272 | 272 | 4 | 2 (30) | 1000k | 65 | 10.3 | 122 | 235 | 0 | 24 |
+| vp9 | 3M | 80 | 5.0% | 10.4 | 115/331/412 | 386 | 2 | 1 (98) | 1500k | 33 | 8.2 | 409 | 705 | 3 | 36 |
+| vp9 | 3M | 150 | 0.0% | 31.0 | 90/144/233 | 191 | 2 | 1 (30) | 1500k | 68 | 10.3 | 98 | 122 | 0 | 31 |
+| vp9 | 3M | 150 | 1.0% | 22.8 | 100/446/580 | 576 | 6 | 3 (51) | 1000k | 66 | 10.3 | 99 | 156 | 0 | 25 |
+| vp9 | 3M | 150 | 2.0% | 20.2 | 102/266/315 | 226 | 3 | 2 (45) | 1000k | 60 | 10.0 | 281 | 361 | 0 | 23 |
+| vp9 | 3M | 150 | 5.0% | 2.8 | 579/2249/3605 | 2398 | 4 | 3 (79) | 1000k | 19 | 5.4 | 726 | 581 | 2 | 19 |
+| h264 | none | 20 | 0.0% | 98.0 | 15/17/22 | 53 | 0 | 0 (0) | 12000k | 238 | 10.0 | 25 | 140 | 0 | 599 |
+| h264 | none | 20 | 2.0% | 67.3 | 23/61/86 | 124 | 2 | 1 (9) | 1000k | 140 | 8.3 | 35 | 270 | 0 | 40 |
+| h264 | none | 80 | 0.0% | 36.7 | 53/71/110 | 154 | 2 | 1 (24) | 1500k | 150 | 8.8 | 57 | 197 | 0 | 70 |
+| h264 | none | 80 | 2.0% | 24.5 | 59/148/192 | 178 | 2 | 1 (33) | 1500k | 120 | 9.7 | 167 | 294 | 0 | 70 |
+| h264 | none | 80 | 5.0% | 12.4 | 133/507/557 | 530 | 6 | 4 (104) | 1000k | 60 | 8.2 | 494 | 357 | 1 | 40 |
+| h264 | none | 150 | 0.0% | 37.0 | 84/96/196 | 199 | 2 | 1 (25) | 1500k | 110 | 9.7 | 83 | 129 | 0 | 70 |
+| h264 | none | 150 | 2.0% | 20.2 | 127/250/313 | 358 | 6 | 4 (57) | 1000k | 90 | 9.1 | 356 | 440 | 0 | 50 |
+| h264 | none | 150 | 5.0% | 9.2 | 216/598/654 | 516 | 3 | 2 (106) | 1000k | 50 | 5.7 | 3611 | 1101 | 15 | 40 |
+| h264 | 3M | 20 | 0.0% | 48.8 | 31/97/115 | 89 | 2 | 1 (17) | 1500k | 151 | 9.7 | 51 | 130 | 0 | 78 |
+| h264 | 3M | 80 | 0.0% | 26.4 | 63/96/120 | 134 | 2 | 1 (36) | 1500k | 113 | 8.6 | 101 | 166 | 0 | 60 |
+| h264 | 3M | 80 | 2.0% | 17.2 | 98/267/362 | 299 | 3 | 2 (54) | 1000k | 90 | 9.4 | 227 | 197 | 0 | 46 |
+| h264 | 3M | 80 | 5.0% | 5.2 | 301/666/828 | 666 | 3 | 2 (250) | 1000k | 36 | 7.0 | 262 | 473 | 0 | 31 |
+| h264 | 3M | 150 | 0.0% | 20.8 | 103/146/220 | 249 | 2 | 1 (45) | 1500k | 116 | 7.7 | 219 | 277 | 0 | 63 |
+| h264 | 3M | 150 | 2.0% | 12.3 | 131/313/419 | 646 | 2 | 1 (55) | 1500k | 85 | 8.5 | 513 | 494 | 4 | 44 |
+| h264 | 3M | 150 | 5.0% | 5.5 | 550/743/769 | 572 | 5 | 3 (199) | 1000k | 41 | 7.1 | 819 | 736 | 6 | 45 |
+
+**Adaptive vs pinned (`--bitrate 4000`) across all 45 cells** (counting cells with `p95 > 250 ms` or `stall > 500 ms`):
+
+| Mode & codec | Drag bad cells (/45) | Shader bad cells (/45) | Drag median fps / p95 / stall | Shader median fps / p95 |
+|---|---:|---:|---|---|
+| Adaptive VP9 (default) | 9 | 8 | 30.5 fps / 108 ms / 191 ms | 10.0 fps / 88 ms |
+| Pinned 4M VP9 | 13 | 14 | 31.1 fps / 163 ms / 204 ms | 8.8 fps / 141 ms |
+| Adaptive H.264 | 15 | 12 | 28.0 fps / 148 ms / 199 ms | 9.4 fps / 134 ms |
+| Pinned 4M H.264 | 13 | 22 | 27.2 fps / 159 ms / 187 ms | 9.4 fps / 231 ms |
+
+- **VP9 + adaptive bitrate is already a major resilience win**: VP9 emits 2-3x fewer bytes/frame than OpenH264 (fewer TCP
+  segments per frame -> lower per-frame loss probability), and adaptive bitrate cuts bad Shader cells roughly in half
+  (8 vs 14 on VP9; 12 vs 22 on H.264, where pinned 4M H.264 collapsed to 0.7-2.0 fps and 2.5-4.3 s p95 on 80-150 ms /
+  2-5% loss).
+- **Where default adaptive VP9 crosses `p95 > 250 ms` or `stall > 500 ms`**:
+  - 20 ms RTT: **never** (even at 5% symmetric loss and 3 Mbps cap, drag p95 <= 191 ms, stall <= 341 ms).
+  - 80 ms RTT: clean through **2% symmetric loss** across all caps; degrades at **5% loss** (p95 236-522 ms, stall 314-514 ms).
+  - 150 ms RTT: clean through **1% symmetric loss** uncapped/10M (p95 227-235 ms), crosses at **2% loss** (p95 247-329 ms)
+    and badly at **5% loss** (p95 585-606 ms, stall 595-602 ms); under a **3 Mbps cap**, crosses at **0.5-1% loss**
+    (p95 271-446 ms) and stalls 2.4 s at 5% loss.
+- **Uplink `ack` HOL blocking** (150 ms RTT, 2% loss, `cap=none`): downlink-only 2% loss vs symmetric 2% loss — VP9 drag
+  33.0 fps / 179 ms p95 / 227 ms stall vs 12.1 fps / 574 ms p95 / 420 ms stall (H.264: 23.8 fps / 208 ms vs 10.0 fps /
+  351 ms). Losing an uplink TCP segment carrying WebSocket `ack` stalls the entire `inFlight` window for a full RTT.
+
+**Root cause of the 0%-loss 80-150 ms collapse & interleaved A/B WebSocket-path tuning.** Even at **0% loss and
+unlimited bandwidth**, 80-150 ms RTT collapsed drag FPS from ~97-115 fps down to 27-40 fps (`keyDrops=2`, `paceMs=24-35`,
+bitrate slashed 4000 -> 1500 kbps). Three interactions in `Session.java` and `Pacer.java` caused it:
+1. `Session.frameIntervalMs` starts at `100 ms` and decays at `0.1` EMA per frame (~25 frames to reach 8.3 ms), so on a
+   still->drag transition `window()` stays at 2-4 frames while the app emits at 115 fps; `waiting` hits `MAX_WAITING=3`
+   (~25 ms) twice, firing `dropToKey`, `Pacer` (using `ackRttMs / window` while `window` was tiny), and `BitrateAdaptor`
+   (-2 rungs).
+2. Default `--in-flight 8` caps `window()` below 120 fps BDP on 80-150 ms links (`ceil(150/8.3)+1 = 19` frames). Raising
+   `--in-flight` to 24 **alone** (2 interleaved rounds) did nothing at 0% loss (`39.2/39.6 -> 39.8/39.7` at 80 ms,
+   `37.6/32.6 -> 32.9/37.6` at 150 ms) because `frameIntervalMs` EMA still starved `window()` at drag start.
+3. `Pacer.fastEase` compares raw `now - sentNanos` (which includes full network RTT) against `paceMs`, so it can never
+   release a pace below `1.15 * RTT` (92 ms at 80 ms RTT, 173 ms at 150 ms RTT); once set, a transient stall pins the
+   stream at 25-40 fps for 8-128 s.
+
+Measured A/B (2 interleaved rounds, VP9 adaptive, symmetric loss, `Session.frameIntervalMs` initialized to `16.7 ms`
+with downward EMA `0.5`, `MAX_WAITING = 6`, `Pacer.fastEase` subtracting `linkMs`, plus `--in-flight 24`; plus a 1-round
+isolation pass with `--in-flight 8`):
+
+| Cap | RTT | Loss | Baseline (IF=8) fps | Tuned + IF=24 fps | Tuned + IF=8 fps | Base p95 (ms) | Tuned+IF24 p95 | Base KD | Tuned+IF24 KD | Base BR | Tuned+IF24 BR |
+|---|---:|---:|---|---|---|---|---|---|---|---|---|
+| none | 80 | 0.0% | 39.4 / 39.3 | **96.3 / 97.4** | 93.4 | 58 / 60 | **44 / 44** | 2 / 2 | **0 / 0** | 1500k | **12000k** |
+| none | 80 | 1.0% | 20.8 / 33.0 | **70.1 / 71.7** | 44.0 | 91 / 128 | **88 / 47** | 2 / 3 | **0 / 0** | 1500/1000k | **8000/12000k** |
+| none | 80 | 2.0% | 17.8 / 31.4 | **45.6 / 46.9** | 42.1 | 234 / 107 | **152 / 173** | 4 / 3 | **0 / 0** | 1000k | **6000/4000k** |
+| none | 150 | 0.0% | 34.6 / 26.8 | **94.1 / 94.5** | 43.8 | 122 / 99 | **81 / 80** | 2 / 2 | **0 / 0** | 1500k | **12000k** |
+| none | 150 | 1.0% | 20.2 / 24.8 | 22.0 / 34.1 | 34.6 | 259 / 134 | 422 / 251 | 2 / 2 | 0 / 1 | 1500k | 6000/2500k |
+| none | 150 | 2.0% | 19.2 / 24.4 | **54.5 / 25.9** | 29.9 | 273 / 273 | 165 / 375 | 4 / 3 | 1 / 0 | 1000k | 2500k |
+| 3M | 80 | 0.0% | 38.8 / 38.9 | **93.6 / 94.9** | — | 76 / 76 | **50 / 51** | 2 / 2 | **0 / 0** | 1500k | **12000k** |
+| 3M | 80 | 1.0% | 26.8 / 19.2 | **50.7 / 61.5** | — | 158 / 119 | 268 / 130 | 5 / 2 | 2 / 1 | 1000/1500k | 1000/2500k |
+| 3M | 80 | 2.0% | 19.4 / 27.0 | **35.6 / 53.4** | — | 228 / 165 | 209 / 176 | 3 / 4 | 0 / 2 | 1000k | 4000/1000k |
+| 3M | 150 | 0.0% | 36.4 / 31.5 | **93.8 / 92.6** | — | 163 / 150 | **88 / 102** | 2 / 2 | **0 / 0** | 1500k | **12000k** |
+| 3M | 150 | 1.0% | 9.0 / 18.2 | **54.4 / 60.5** | — | 346 / 217 | 259 / 216 | 2 / 3 | 4 / 2 | 1500/1000k | 1000k |
+| 3M | 150 | 2.0% | 14.4 / 17.6 | **25.4 / 35.4** | — | 402 / 482 | **327 / 260** | 3 / 6 | **0 / 0** | 1000k | 2500k |
+
+- **Track 3B conclusion:** **Do not build WebRTC/WebTransport yet.** Ship the ~8-line `Session`/`Pacer` tuning + higher
+  default `--in-flight` (16-24; `TCP_NODELAY` is already on in `Serve.java:1076`). That alone fixes the 80-150 ms
+  zero-loss collapse (+2.4-2.7x fps, zero `keyDrops`, latency down to propagation delay) and lifts 80 ms / 1-2% loss to
+  46-72 fps with zero keyframe drops. WebRTC (UDP + NACK/FEC + GCC) would only materially improve links at **>=150 ms
+  RTT with >=1-2% symmetric loss** (or 80 ms / 5% loss), where TCP RTOs still produce 300-725 ms stalls despite `kd=0`.
+  Even on WebRTC, a VP9/H.264 delta chain still waits 1 RTT (150 ms) for NACK recovery unless FEC (15-25% overhead) or
+  LTR/PLI is added, while introducing a native/Go sidecar, ICE/TURN infrastructure, and a second browser decode path.
+
+#### Track 3C: Warm-launch standbys on Linux (`scripts/standby-linux-bench.py`)
+
+**Interleaved cold vs warm standby first frame (warm APK cache) & idle footprint** (`linux/arm64` native on
+`apksim:neon-p3`, 7 interleaved pairs; `linux/amd64` under Rosetta on `ghcr.io/aglose/apksim:latest` / 0.92.1 — building
+a fresh amd64 image hit an active Ubuntu `archive.ubuntu.com`/`security.ubuntu.com` mirror-sync 404/size-mismatch, and
+`Standby.java`/`apksim` are unchanged since 0.92.1 — 5 interleaved pairs):
+
+| Platform | Cold client first frame med (min-max) | Warm standby first frame med (min-max) | Speedup | Standby boot / refill med | `serve` idle cgroup | `serve` + standby cgroup (peak) | Standby delta cgroup / `RssAnon` / `VmRSS` | Standby 30 s idle CPU |
+|---|---|---|---|---|---|---|---|---|
+| `linux/arm64` (native, 7 pairs) | 516 ms (506-539) | **222 ms** (214-239) | **2.3x (-294 ms)** | 607 ms / 832 ms (816-843) | 38.8 MB | 94.7 MB (160.0 MB) | **+55.9 MB** / 47.1 MB / 138.2 MB | **0.20%** (0.77 s boot CPU) |
+| `linux/amd64` (Rosetta, 5 pairs) | 1689 ms (1663-1968) | **697 ms** (682-792) | **2.4x (-992 ms)** | 1719 ms / 1833 ms (1826-1848) | 84.9 MB | 190.0 MB (244.8 MB) | **+105.1 MB** / 105.2 MB / 186.7 MB | **0.40%** (2.03 s boot CPU) |
+
+Note: idle standby anonymous memory on `linux/arm64` is now **47.1 MB** (+55.9 MB container cgroup after the 5.5 s
+`HeapTrim.trimMalloc()`), ~3x smaller than the earlier ~175-190 MB figure in `docs/serve.md`.
+
+**Concurrent sessions in one container (`linux/arm64`, `--max 4`, warm APK cache):**
+
+| Scenario | Cold (`--warm-standby 0`) | Warm (`--warm-standby 1`) | Notes |
+|---|---|---|---|
+| Staggered 4 sessions (3.5 s apart) | S1-S4: 488 / 449 / 449 / 493 ms; cgroup 1148 MB (peak 1712 MB) | S1-S4: **240 / 207 / 206 / 208 ms**; cgroup 1109 MB (peak 1267 MB) | Every session hits refilled standby; 5th idle standby remains alive after S4 fills `--max 4`. |
+| Simultaneous burst of 4 sessions (quiet run) | [724, 757, 761, 770 ms]; cgroup 1064 MB (peak 1345 MB) | **[430, 698, 711, 723 ms]**; cgroup 1122 MB (peak 1462 MB) | On a busier run burst warm was [643, 1015, 1019, 1036] vs cold [858, 865, 883, 925]: S1 always wins; S2-S4 can contend slightly with S1's refill when CPU is tight. |
+| Tight memory `--memory 1g`, `--warm-standby 1` | — | S1-S3 ok (227 / 231 / 222 ms, 886 MB, 3 inst + standby); S4 triggers kernel OOM-kill of 1 earlier instance (882 MB, 3 inst) | 1 GiB cannot fit 4 concurrent sessions regardless of standby (~250-300 MB/session). |
+| Tight memory `--memory 1536m`, `--warm-standby 1` | — | S1-S4 all healthy (**278 / 276 / 262 / 235 ms**, 1171 MB, 4 inst + standby, 0 OOMs) | 1.5 GiB comfortably fits 4 sessions + `serve` + 1 standby on arm64. |
+
+**First-session time in a fresh container with cache volume mounts (`linux/arm64`, 3 runs each, `--warm off`):**
+
+| Cache mount | Cold (`--warm-standby 0`) med (min-max) | Warm (`--warm-standby 1`) med (min-max) | Notes |
+|---|---|---|---|
+| None (`cold-cache`, built-in `framework` only) | 919 ms (918-949) | **500 ms** (495-502) | Test app's class translation is ~200 ms on arm64 (minutes on a ~200 MB APK). |
+| `/opt/apksim/work/cache:ro` | **crashes** (exit 1) | **hangs** (120 s timeout) | Fails at `ApkCache.take(ApkCache.java:145)` (`apk-cache.lock: Read-only file system`; `Storage.dataDir` also writes `cache/data/`); warm standby hangs because `Main` throws without calling `Standby.halt()`. |
+| `/opt/apksim/work/cache/classes:ro` | 669 ms (654-896) | **301 ms** (294-322) | **Works read-only**: `ClassCache` tolerates a read-only classes dir while `cache/data` and `apk-cache.lock` stay writable in the container overlay. |
+| `/opt/apksim/work/cache` (`:rw`) | 626 ms (553-661) | **288 ms** (285-315) | Within ~13 ms of `classes:ro`. |
+
+- **Track 3C conclusion:** **Turn `--warm-standby 1` on by default for `apksim serve` on Linux** (`Serve.standbys()`).
+  At +56 MB cgroup (+47 MB anon) on arm64 and +105 MB on amd64 with 0.2-0.4% idle CPU, it cuts session first frame by
+  2.3-2.4x (516 -> 222 ms arm64, 1689 -> 697 ms amd64; 919 -> 301 ms fresh container with `classes:ro`), already has a
+  cgroup memory-shortage bailout (`Footprint.memoryShort()`), and fits 4 concurrent sessions + standby inside 1.5 GiB on
+  arm64. Two follow-up guardrails are worth pairing with the default flip: (1) skip refilling the standby when
+  `sessions.size() >= max` so a full container does not keep an unreachable extra standby; (2) for shared read-only
+  pre-warmed caches across pods, mount `/opt/apksim/work/cache/classes:ro` (not `/opt/apksim/work/cache:ro`), or make
+  `ApkCache` lock/data paths separate from the read-only cache root.
+
 ## MCP server
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
 
