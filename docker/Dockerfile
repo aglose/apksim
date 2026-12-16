@@ -4,7 +4,16 @@
 FROM eclipse-temurin:24-jdk AS build
 # Opt-in libx264 High Profile H.264 encoder (`--build-arg ENABLE_X264=1`, GPL; off in the public Apache-2.0 image).
 ARG ENABLE_X264=0
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev unzip zip libopenh264-dev libvpx-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && rm -rf /var/lib/apt/lists/*
+# Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
+RUN for i in 1 2 3 4 5 6; do \
+      rm -rf /var/lib/apt/lists/* && \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
+        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
+      [ "$i" -lt 6 ] || exit 1; \
+      sleep 5; \
+    done && \
+    rm -rf /var/lib/apt/lists/*
 # H.264 decoding for MediaCodec (native/linux/avdecoder_linux.c): FFmpeg's libavcodec with only the decoders named in
 # VIDEO_DECODERS and libswscale, built from the pinned release's source and linked statically into libvtdecoder.so below
 # (LGPL 2.1+, see THIRD-PARTY-NOTICES.md). Before COPY native so a change to apksim's own code does not rebuild it.
@@ -18,7 +27,14 @@ ARG VIDEO_DECODERS=h264
 ARG AUDIO_DECODERS=aac,mp3float
 ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) && \
+RUN for i in 1 2 3 4 5 6; do \
+      rm -rf /var/lib/apt/lists/* && \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
+        curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) && break; \
+      [ "$i" -lt 6 ] || exit 1; \
+      sleep 5; \
+    done && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir /tmp/ffmpeg && cd /tmp/ffmpeg && \
     curl -fsSL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" && \
@@ -170,7 +186,15 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream.
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
-RUN apt-get update && apt-get install -y --no-install-recommends libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && \
+# Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
+RUN for i in 1 2 3 4 5 6; do \
+      rm -rf /var/lib/apt/lists/* && \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+      [ "$i" -lt 6 ] || exit 1; \
+      sleep 5; \
+    done && \
     rm -rf /var/lib/apt/lists/*
 ENV EGL_PLATFORM=surfaceless
 # State (startup cache, class cache, app data) stays in the image's own work/, also when work/release marks a version.
