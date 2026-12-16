@@ -42,13 +42,27 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fno-delete-null-pointer-checks -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libdevicepaths.so native/devicepaths.c -ldl && \
     # apksim serve's H.264 stream: OpenH264, opened at run time (libopenh264-7 below; without it the stream stays JPEG).
-    gcc -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+    # -O3: its BGRA->I420 loops are written for the vectorizer (checked below).
+    gcc -O3 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libh264enc.so native/linux/h264enc_linux.c -ldl && \
     # Warm launches (Standby.java; opt-in on Linux, APKSIM_STANDBY=1 or serve --warm-standby): the standby's socket
     # hand-off and the launcher's client, the same sources as the Mac's.
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libstandby.so native/standby.c && \
     gcc -O2 -Wall -D_GNU_SOURCE -o /opt/apksim/work/runtime/apksim-client native/apksim-client.c
+# The H.264 encoder, checked with native/linux/h264enc_bench.c (its code compiled in, frames decoded with the FFmpeg
+# above, not shipped): on synthetic frames driven as FrameStream drives it, a keyframe with SPS and PPS whenever one is
+# asked for and none otherwise, every frame decoding at once, refined still frames sharp, and the BGRA->I420 conversion
+# exactly the reference's. The check must be able to fail; the library exports only its JNI functions and links no
+# OpenH264 or FFmpeg (OpenH264 is opened at run time).
+RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libh264enc.so && \
+    gcc -O3 -Wall -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include -o /tmp/h264enc_bench \
+      native/linux/h264enc_bench.c $FF/lib/libavcodec.a $FF/lib/libavutil.a -ldl -lm -lpthread && \
+    /tmp/h264enc_bench --selftest && \
+    ! H264ENC_MIN_PSNR=99 /tmp/h264enc_bench --selftest >/dev/null 2>&1 && \
+    ! ldd $L | grep -E 'libopenh264|libav' && \
+    ! nm -D --defined-only $L | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_H264Encoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
+    rm /tmp/h264enc_bench
 # MediaCodec's video decoders: libvtdecoder.so (dev.apksim.video.VideoToolbox's natives on libavcodec). FFmpeg's archives
 # are linked in with their symbols private (an APK may bring its own FFmpeg), so only the JNI functions are exported.
 # The decoder is checked here on a clip per codec (B-frames and reordering, pts, size, colours, a reset), which is not
