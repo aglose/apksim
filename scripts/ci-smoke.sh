@@ -897,6 +897,7 @@ python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE2_PORT" --token "
 # The same link against the first serve, at the default --in-flight: during a drag the window covers the link and the
 # video never drops to a keyframe (a lower default, or a window that grows too late, drops; docs/serve.md "Stream").
 python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --ack-delay 200 --window-only \
+  --allow-origin https://dash.example \
   | tee "$OUT/serve-check-window.log"
 # Kept sessions (issue 221): a third serve that keeps them; the check reads the running app's slot inside the container.
 SERVE3_NAME=apksim-serve-kept-$$ SERVE3_PORT=7404
