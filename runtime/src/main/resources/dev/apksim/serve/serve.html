@@ -1087,6 +1087,7 @@ function showStill(late) {
   present(s.image, s.w, s.h, s.presented, s.encode, s.bytes, s.sock, true);
 }
 function dropStill() {
+  clearTimeout(stillTimer); stillTimer = 0;  // its wait goes with it: a later still arms its own
   const s = pendingStill;
   if (!s) return;
   pendingStill = null;

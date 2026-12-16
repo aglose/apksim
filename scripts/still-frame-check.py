@@ -181,6 +181,14 @@ check(bool(moved) and moved[-1] == 2, "and a still again once it settles")
 # A stream that did not ask never gets one.
 check(len(plain.frames) > 5 and not any(f[1] == 2 for f in plain.frames),
       f"a stream without `still` got no still frame ({len(plain.frames)} frames)")
+# The still thread ends when the last stream that wants stills goes; a new one starts it again.
+still.close()
+time.sleep(1.0)
+still = Stream("stream 80 h264 4000 still")
+quiet()
+n0 = len(still.frames)
+cmd("tap 515 1690")
+check(wait_still(n0), "a still again on a stream opened after the last still stream closed (the thread restarts)")
 still.close()
 plain.close()
 for name, ms, size, vid in results:

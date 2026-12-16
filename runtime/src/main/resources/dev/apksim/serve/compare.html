@@ -152,7 +152,7 @@ class Side {
     this.decoding = []; this.chain = Promise.resolve(); this.sessionId = ""; this.up = false; this.gen = 0; this.ts = 0;
     this.pending = [];  // commands sent before the socket opened
     this.videoSeq = 0; this.still = null;  // the still frame decoding or waiting for the decoder (stillFrame)
-    this.stillTimer = 0; this.stillSeq = 0;  // the last drawn still's videoSeq: decoder frames up to it are older
+    clearTimeout(this.stillTimer); this.stillTimer = 0; this.stillSeq = 0;  // the last drawn still's videoSeq: decoder frames up to it are older
   }
   say(text, button, action) {
     this.overlay.hidden = !text;
@@ -248,6 +248,7 @@ class Side {
     this.show(s.image, s.w, s.h, true);
   }
   dropStill() {
+    clearTimeout(this.stillTimer); this.stillTimer = 0;  // its wait goes with it: a later still arms its own
     const s = this.still;
     if (!s) return;
     this.still = null;
