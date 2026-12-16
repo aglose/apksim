@@ -641,7 +641,7 @@ final class Session {
     if (fileKey != null) ws.sendText("f " + fileKey);  // the key its file requests carry (beam)
     Socket frames = stream = connect(p);
     // H.264 when the tab can decode it (it says so with codec=h264) and serve allows it; the instance answers which.
-    String ask = serve.allowH264 && "h264".equals(options.get("codec")) ? " h264 " + serve.bitrateKbps : "";
+    String ask = serve.allowH264 && "h264".equals(options.get("codec")) ? " h264 " + streamBitrateKbps() : "";
     // Still frames (flag 2) when the tab can show them: after the bit rate, where an older instance ignores the word.
     if (!ask.isEmpty() && "1".equals(options.get("still"))) ask += " still";
     // bars: the tab shows the frames and nothing over them, so the instance draws the system bars into them (issue 738).
@@ -2508,7 +2508,7 @@ final class Session {
         double ping = pingRttMs();
         paceAsk = pacer.acked(t, f[0], ping);
         if (bitrate != null) {
-          bitrateAsk = bitrate.acked(t, ackMs, ping, inFlightBytes, IN_FLIGHT_BYTES, pacer.paceMs);
+          bitrateAsk = bitrate.acked(t, f[0], ping, inFlightBytes, IN_FLIGHT_BYTES, pacer.paceMs);
         }
       }
       ackRtts[ackCount++ % ackRtts.length] = ackMs;

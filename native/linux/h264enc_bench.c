@@ -257,6 +257,27 @@ int main(int argc, char **argv) {
       av_frame_free(&f), av_packet_free(&k), avcodec_free_context(&d);
       Java_dev_apksim_video_H264Encoder_nativeClose(NULL, NULL, (jlong)t);
     }
+    // Live adaptive bitrate: 4000 -> 16000 -> 1000 -> 16000 in place without reopening or forcing a keyframe.
+    Encoder *ad = (Encoder *)Java_dev_apksim_video_H264Encoder_nativeOpen(NULL, NULL, pw, ph, 4000);
+    if (!ad) {
+      fprintf(stderr, "no encoder for adaptive bitrate selftest\n");
+      fails++;
+    } else {
+      toI420(ad, phone, pw * 4, 1);
+      size_t n0 = encodeFrame(ad, 0, 1);
+      const int steps[] = {16000, 1000, 16000};
+      int ok = n0 > 1 && ad->out[0] == 1;
+      for (int s = 0; s < 3 && ok; s++) {
+        jboolean set = Java_dev_apksim_video_H264Encoder_nativeSetBitrate(NULL, NULL, (jlong)ad, steps[s]);
+        size_t n = encodeFrame(ad, (long long)(s + 1) * 100000, 0);
+        if (!set || n <= 1 || ad->out[0] != 0) ok = 0;
+      }
+      if (!ok) {
+        fprintf(stderr, "live nativeSetBitrate 4000->16000->1000->16000 failed\n");
+        fails++;
+      }
+      Java_dev_apksim_video_H264Encoder_nativeClose(NULL, NULL, (jlong)ad);
+    }
     free(phone);
   } else if (!(seq = fopen(argv[1], "r"))) {
     return perror(argv[1]), 2;

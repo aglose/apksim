@@ -44,6 +44,7 @@ typedef struct {
   uint8_t *out;
   size_t outCap;
   int kbps;
+  int maxBps;  // spatial layer peak set at open (0 if left to level's own)
   long long lastMs;  // the last frame's present time (ms; 0 before the first)
   double gapMs;  // the time between frames, smoothed
   int rate;  // the target the encoder has now (bits/s)
@@ -83,8 +84,8 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeAvailable(JNI
   return load() ? JNI_TRUE : JNI_FALSE;
 }
 
-// An encoder initialized for w x h at kbps, or NULL; peak: whether to set the peak rate setRate needs.
-static ISVCEncoder *openEncoder(int w, int h, int kbps, int peak) {
+// An encoder initialized for w x h at kbps, or NULL; peakBps: spatial layer peak to set (0: leave to the level's own).
+static ISVCEncoder *openEncoder(int w, int h, int kbps, int peakBps) {
   ISVCEncoder *enc = NULL;
   if (create(&enc) != 0 || !enc) return NULL;
   SEncParamExt p;
@@ -113,11 +114,11 @@ static ISVCEncoder *openEncoder(int w, int h, int kbps, int peak) {
   l->iVideoHeight = h;
   l->fFrameRate = 60;
   l->iSpatialBitrate = kbps * 1000;
-  // Room for setRate's targets. OpenH264 clamps the peak to the level's (level 5.1's 288 Mbps, which is also what an
-  // unset one becomes), so up to --bitrate's 100000 it opens with the same SPS level and keyframes as with no peak set
-  // (checked at 368x640, 822x1782 and 1644x3564, 500 to 100000 kbps); should a version refuse it, nativeOpen tries
-  // again without (the peak then the level's own).
-  if (peak) l->iMaxSpatialBitrate = p.iMaxBitrate = (int)(kbps * 1000 * RATE_MAX * 2);
+  // Room for setRate's targets and live adaptive bitrate up to 16 Mbps (OpenH264's ENCODER_OPTION_MAX_BITRATE does not
+  // raise the spatial layer peak after open). OpenH264 clamps the peak to the level's (level 5.1's 288 Mbps, which is
+  // also what an unset one becomes), so up to --bitrate's 100000 it opens with the same SPS level and keyframes as with
+  // no peak set; should a version refuse it, nativeOpen tries again without (the peak then the level's own).
+  if (peakBps > 0) l->iMaxSpatialBitrate = p.iMaxBitrate = peakBps;
   l->sSliceArgument.uiSliceMode = SM_SINGLE_SLICE;
   l->bVideoSignalTypePresent = true;
   l->uiVideoFormat = VF_UNDEF;
@@ -134,10 +135,20 @@ static ISVCEncoder *openEncoder(int w, int h, int kbps, int peak) {
   return NULL;
 }
 
+static int initialPeakBps(int kbps) {
+  int base = kbps > 16000 ? kbps : 16000;
+  int64_t peak = (int64_t)base * 1000 * (int)(RATE_MAX * 2);
+  return peak > 200000000 ? 200000000 : (int)peak;
+}
+
 JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
   if (!load()) return 0;
-  ISVCEncoder *enc = openEncoder(w, h, kbps, 1);
-  if (!enc) enc = openEncoder(w, h, kbps, 0);
+  int peak = initialPeakBps(kbps);
+  ISVCEncoder *enc = openEncoder(w, h, kbps, peak);
+  if (!enc) {
+    peak = 0;
+    enc = openEncoder(w, h, kbps, 0);
+  }
   if (!enc) return 0;
   int format = videoFormatI420;
   (*enc)->SetOption(enc, ENCODER_OPTION_DATAFORMAT, &format);
@@ -158,6 +169,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
   e->yuv = yuv;
   e->sums = sums;
   e->kbps = kbps;
+  e->maxBps = peak;
   e->gapMs = RATE_FIRST_GAP_MS;
   return (jlong)e;
 }
@@ -165,19 +177,13 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
 JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeSetBitrate(JNIEnv *env, jclass c, jlong h, jint kbps) {
   Encoder *e = (Encoder *)h;
   if (!e || !e->enc || kbps < 100 || kbps > 100000) return JNI_FALSE;
-  int64_t peak = (int64_t)kbps * 1000 * (int)(RATE_MAX * 2);
-  if (peak > 200000000) peak = 200000000;  // keep within int32 and level 5.1's 288 Mbps
-  SBitrateInfo maxInfo = {SPATIAL_LAYER_ALL, (int)peak};
-  int64_t base = (int64_t)kbps * 1000;
-  SBitrateInfo targetInfo = {SPATIAL_LAYER_ALL, (int)base};
-  // OpenH264 requires target <= max: raise max first when stepping up, lower target first when stepping down.
-  if (kbps >= e->kbps) {
-    (*e->enc)->SetOption(e->enc, ENCODER_OPTION_MAX_BITRATE, &maxInfo);
-    if ((*e->enc)->SetOption(e->enc, ENCODER_OPTION_BITRATE, &targetInfo) != cmResultSuccess) return JNI_FALSE;
-  } else {
-    if ((*e->enc)->SetOption(e->enc, ENCODER_OPTION_BITRATE, &targetInfo) != cmResultSuccess) return JNI_FALSE;
-    (*e->enc)->SetOption(e->enc, ENCODER_OPTION_MAX_BITRATE, &maxInfo);
-  }
+  // OpenH264 does not raise the spatial layer peak after InitializeExt: if setRate's scaled target would exceed the
+  // open peak, return false so FrameStream reopens with a higher peak; otherwise never lower the peak.
+  int64_t need = (int64_t)kbps * 1000 * (int)RATE_MAX;
+  if (need > 200000000) need = 200000000;
+  if (e->maxBps > 0 && need > e->maxBps) return JNI_FALSE;
+  SBitrateInfo targetInfo = {SPATIAL_LAYER_ALL, kbps * 1000};
+  if ((*e->enc)->SetOption(e->enc, ENCODER_OPTION_BITRATE, &targetInfo) != cmResultSuccess) return JNI_FALSE;
   e->kbps = kbps;
   e->rate = 0;  // force setRate() on the next frame to apply the scaled target
   return JNI_TRUE;

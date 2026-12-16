@@ -132,12 +132,12 @@ final class FrameStream {
 
   /**
    * `bitrate KBPS` from the serve relay: updates the H.264 target bit rate in place on the next frame (no keyframe).
-   * 0 resets this subscriber's request to the stream's initial bit rate.
+   * 0 resets this subscriber's request to its initial bit rate.
    */
   private static void setBitrate(Subscriber s, String arg) {
     try {
       int v = Integer.parseInt(arg.trim());
-      int clamped = v <= 0 ? 0 : Math.max(100, Math.min(100_000, v));
+      int clamped = v <= 0 ? s.initialKbps : Math.max(100, Math.min(100_000, v));
       synchronized (LOCK) {
         s.bitrateKbps = clamped;
         recomputeBitrate();
@@ -250,13 +250,13 @@ final class FrameStream {
     paceNanos = pace;
   }
 
-  /** Called with LOCK held: the lowest non-zero H.264 bitrate request, or {@link #initialKbps}. */
+  /** Called with LOCK held: the lowest H.264 bitrate across current subscribers. */
   private static void recomputeBitrate() {
     int min = 0;
     for (Subscriber s : SUBSCRIBERS) {
       if (s.h264 && s.bitrateKbps > 0) min = min == 0 ? s.bitrateKbps : Math.min(min, s.bitrateKbps);
     }
-    kbps = min > 0 ? min : initialKbps;
+    if (min > 0) kbps = min;
   }
 
   private static long epochMicros() {
@@ -279,8 +279,9 @@ final class FrameStream {
    */
   static void serve(java.io.InputStream in, OutputStream out, int quality, boolean h264, int kbps, boolean bars,
       boolean still) throws InterruptedException {
+    int initKbps = h264 ? Math.max(100, Math.min(100_000, kbps)) : 0;
     Subscriber s = new Subscriber(new DataOutputStream(new java.io.BufferedOutputStream(out, 1 << 16)), h264, bars,
-        h264 && still);
+        h264 && still, initKbps);
     // The reader sends nothing more but `key` lines (H.264: a keyframe, please): its end of the stream is how a still
     // screen learns it went away.
     Thread eof = new Thread(() -> {
@@ -308,7 +309,6 @@ final class FrameStream {
     startEncoder();
     synchronized (LOCK) {
       FrameStream.quality = Math.max(10, Math.min(100, quality));
-      if (h264) FrameStream.initialKbps = Math.max(100, Math.min(100_000, kbps));
       // A first stream with bars: they are drawn afresh at the next tick (the overlay kept may be an old one's).
       if (bars && !drawsBars()) StreamBars.invalidate();
       SUBSCRIBERS.add(s);
@@ -350,7 +350,6 @@ final class FrameStream {
   private static final long RETRY_MS = 200;
 
   private static int quality = 80;
-  private static int initialKbps = 4000;
   private static int kbps = 4000;
   private static byte[] lastEncoded;  // raw pixels of the last frame encoded, guarded by LOCK
   private static int lastW;
@@ -824,7 +823,9 @@ final class FrameStream {
     private boolean closed;  // guarded by this
     /** This viewer's `pace` request in ns (0: none). Guarded by LOCK. */
     long paceNanos;
-    /** This viewer's `bitrate` request in kbps (0: use stream default). Guarded by LOCK. */
+    /** This viewer's initial H.264 bit rate in kbps (0 for JPEG). */
+    final int initialKbps;
+    /** This viewer's current `bitrate` request in kbps (0 for JPEG). Guarded by LOCK. */
     int bitrateKbps;
     /** No frame offered yet (H.264: no keyframe): the encoder sends it the current screen even if unchanged. */
     volatile boolean needsFrame = true;
@@ -832,11 +833,13 @@ final class FrameStream {
     int viewW;
     int viewH;
 
-    Subscriber(DataOutputStream out, boolean h264, boolean bars, boolean still) {
+    Subscriber(DataOutputStream out, boolean h264, boolean bars, boolean still, int initialKbps) {
       this.out = out;
       this.h264 = h264;
       this.bars = bars;
       this.still = still;
+      this.initialKbps = initialKbps;
+      this.bitrateKbps = initialKbps;
     }
 
     synchronized void close() {

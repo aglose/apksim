@@ -30,6 +30,8 @@ final class BitrateAdaptor {
   private long firstAckNanos;
   private long lastChangeNanos;
   private long lastUpNanos;
+  private long lastDownNanos;
+  private long resumedNanos;
   private int goodAcks;
   private int badAcks;
 
@@ -47,13 +49,16 @@ final class BitrateAdaptor {
   }
 
   /**
-   * An H.264 frame was acknowledged at {@code now}. Returns the new bit rate in kbps to send the instance, or -1 for no
-   * change.
+   * An H.264 frame sent at {@code sentNanos} was acknowledged at {@code now}. Returns the new bit rate in kbps to send
+   * the instance, or -1 for no change.
    */
-  int acked(long now, double ackMs, double pingRttMs, long inFlightBytes, long inFlightBudget, int paceMs) {
+  int acked(long now, long sentNanos, double pingRttMs, long inFlightBytes, long inFlightBudget, int paceMs) {
+    if (sentNanos < resumedNanos) return -1;
+    double ackMs = (now - sentNanos) / 1e6;
     if (ackMs > STALL_MS) {
       goodAcks = 0;
       badAcks = 0;
+      resumedNanos = now;
       return -1;
     }
     if (firstAckNanos == 0) firstAckNanos = now;
@@ -66,11 +71,12 @@ final class BitrateAdaptor {
     if (congested) {
       goodAcks = 0;
       if (++badAcks >= DOWN_ACKS && rung > 0
-          && (lastChangeNanos == 0 || now - lastChangeNanos >= DOWN_COOLDOWN_NANOS)) {
+          && (lastDownNanos == 0 || now - lastDownNanos >= DOWN_COOLDOWN_NANOS)) {
         backoffIfProbing(now);
         rung--;
         badAcks = 0;
         lastChangeNanos = now;
+        lastDownNanos = now;
         return LADDER[rung];
       }
       return -1;
@@ -104,9 +110,10 @@ final class BitrateAdaptor {
     goodAcks = 0;
     badAcks = 0;
     backoffIfProbing(now);
-    if (rung > 0 && (lastChangeNanos == 0 || now - lastChangeNanos >= DOWN_COOLDOWN_NANOS)) {
+    if (rung > 0 && (lastDownNanos == 0 || now - lastDownNanos >= DOWN_COOLDOWN_NANOS)) {
       rung = Math.max(0, rung - 2);
       lastChangeNanos = now;
+      lastDownNanos = now;
       return LADDER[rung];
     }
     return -1;
