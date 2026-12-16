@@ -47,14 +47,27 @@ none for a stream that did not ask; ci-smoke's app part), `serve-check.py`'s `ch
 canvas == `shot`; Mac, not CI). Not done: JPEG streams (no flag byte; a JPEG page could take a PNG by its magic), and
 `viewport`'s k = 2 is kept (a still is at the encoded size: with the canvas shown at half size or less in device
 pixels, the pixels it drops are not on screen anyway).
-Serve relays frames with at most two in flight per tab (the page acknowledges each one decoded and shows it at its
+Serve relays frames with a window in flight per tab sized from the ping round trip and the app's frame interval, up to
+`--in-flight` and 1 MB (`Session.window`, `mayFly`; the page acknowledges each one decoded and shows it at its
 next display refresh, from a queue of at most two, pacing the instance to that display with `vsync`; with H.264 a tab that
 falls behind drops to the next keyframe, which serve asks for; when that repeats, the tab decoding slower than the app
 draws, serve sends the instance `pace MS` and `FrameStream` encodes at most one new frame per MS, the newest, so the
 stream stays a delta chain at the tab's rate instead of freezing on keyframes: `serve.Pacer`, issue 232, checked on a
 simulated clock by `scripts/check-pacer.sh` (CI) and end to end by `serve-check.py`'s slow tab (Mac only: the Linux
 image's CPU shader is too slow to outrun a tab; a tab acking nothing for 2 s is stalled, not slow: its drops set no pace and its first late ack resets it, issue 401); `s` stats `keyDrops`, `paceMs`, `busyMs`, `tabFrameMs`), and passes on only input and device commands
-(`Session.check`): never `shot`, `record`, `pick` or anything else that reads or writes files. Loopback by default;
+(`Session.check`): never `shot`, `record`, `pick` or anything else that reads or writes files.
+Links with delay (PR 854's `tc netem` runs on the Linux image, 0% loss: a 120 Hz drag that carries ~110 fps unshaped
+fell to 39 fps at 80 ms and 27-35 fps at 150 ms, with 2 drops to a keyframe, a pace and the bit rate cut to 1500 kbps)
+needed four changes together, each measured A/B (`--in-flight 24` alone gained nothing; the code without it reached
+94 fps at 80 ms but 44 at 150 ms). `Session.frameIntervalMs` started at 100 ms and moved a tenth of the way per frame,
+so the window stayed at 2-4 frames as a drag began and three frames waiting (`MAX_WAITING`) dropped to a keyframe: it
+now starts at 16.7 ms and moves half way towards a shorter gap (a tenth towards a longer one), and six may wait. The
+`--in-flight` default went from 8 to 24 (120 fps on a 150 ms link needs ceil(150 / 8.3) + 1 = 19). And
+`Pacer.fastEase` took the whole ack round trip for the tab's latency, so a pace under 1.15 round trips was never
+released: it now takes it less the quickest ping (`PacerCheck.fastRecoveryOverALink`). With all four: 80 ms 39 -> 97
+fps, 150 ms 27-35 -> 94 fps, no drops to a keyframe, the bit rate up to 12000 kbps; 80 ms with 1% loss 21-33 -> 70
+fps. Loss on a 150 ms link still stalls on TCP retransmits (300-700 ms), which only a UDP transport would avoid.
+Loopback by default;
 another `--bind` needs `--token`; WebSocket upgrades and POSTs from another Origin are refused, and on loopback a
 non-loopback `Host` header (DNS rebinding). Instances are never given `--adb` or `--control-bind`. A session ends when
 its tab closes, after `--idle` seconds without input, or when the app exits; its data slot is then emptied. Instances

@@ -148,7 +148,11 @@ final class Session {
   private final double[] pingRtts = new double[8];
   private int pingCount;
   private long lastProbe;
-  private double frameIntervalMs = 100;
+  /**
+   * Starts at 60 fps, not slower: a window sized for a slow app when a drag begins fills at once on a link with delay,
+   * and the tab drops to a keyframe (from 100 ms, PR 854 measured drags at 27-39 fps on 80-150 ms links that carry 95+).
+   */
+  private double frameIntervalMs = 16.7;
   private long lastFrameNanos;
   private boolean dropToKey;
   /**
@@ -182,8 +186,12 @@ final class Session {
     String c = videoCodec;
     return c != null ? c : "jpeg";
   }
-  /** H.264 frames that may wait for the tab before it drops to the next keyframe. */
-  private static final int MAX_WAITING = 3;
+  /**
+   * H.264 frames that may wait for the tab before it drops to the next keyframe: ~50 ms at 120 fps. 3 dropped on the
+   * burst at the start of a drag on a link with delay, before the window had grown, and each drop also set a pace and
+   * cut the bit rate.
+   */
+  private static final int MAX_WAITING = 6;
   /** Pacing for a tab slower than the app (issue 232). Guarded by this. */
   private Pacer pacer = new Pacer();
   /** Adaptive H.264 bit rate on serve when `--bitrate` was not pinned. Null on beam or with explicit `--bitrate`. Guarded by this. */
@@ -2403,7 +2411,10 @@ final class Session {
           long n = System.nanoTime();
           // Gaps over 250 ms are a still screen (unchanged images are not sent), not the app's frame rate.
           double gap = (n - lastFrameNanos) / 1e6;
-          if (lastFrameNanos != 0 && gap <= 250) frameIntervalMs += (gap - frameIntervalMs) * 0.1;
+          // Quick to follow frames speeding up (the window must grow as a drag starts, or frames wait and the tab drops
+          // to a keyframe), slow to follow them slowing down (a window a little too large costs only bytes in flight,
+          // which IN_FLIGHT_BYTES bounds).
+          if (lastFrameNanos != 0 && gap <= 250) frameIntervalMs += (gap - frameIntervalMs) * (gap < frameIntervalMs ? 0.5 : 0.1);
           lastFrameNanos = n;
           if (video) paceAsk = pacer.frame(n);
           if (!video) {
@@ -2584,7 +2595,7 @@ final class Session {
 
   /**
    * Frames in flight so the link stays full: clamp(ceil(rtt / frame interval) + 1, 2, cap), where cap is `--in-flight`
-   * (default 8; below 2 the window is that). Before the first ack, 2.
+   * (default 24; below 2 the window is that). Before the first ping round trip, 2.
    */
   private synchronized int window() {
     int cap = serve.inFlightMax, lo = Math.min(MIN_IN_FLIGHT, cap);

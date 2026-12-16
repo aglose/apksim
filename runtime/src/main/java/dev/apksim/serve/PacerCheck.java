@@ -20,6 +20,7 @@ public final class PacerCheck {
     raisedWhenTooLow();
     easingAndBackoff();
     fastRecovery();
+    fastRecoveryOverALink();
     easedToNothing();
     oneFrameWindow();
     ackGapIgnoresIdle();
@@ -130,6 +131,28 @@ public final class PacerCheck {
     r.dropped(t + S + 100 * MS, 80);
     for (int i = 0; i < 12; i++) r.acked(n + i * 90 * MS + (i == 5 ? 90 : 3) * MS, n + i * 90 * MS, -1);
     check(r.paceMs == 92, "a slow ack among the last eight keeps the pace (" + r.paceMs + ")");
+  }
+
+  private static void fastRecoveryOverALink() {
+    // A 150 ms link (PR 854's netem runs): a transient drop sets a ~30 ms pace; then the tab acks every frame 3 ms after
+    // it arrives. Counting the link's round trip in the ack latency (153 ms x 1.15 = 176) never released a pace under
+    // 176 ms, which held a 120 fps drag at ~33 fps; less the link, the acks allow no pace at all.
+    Pacer p = new Pacer();
+    long t = 100 * S;
+    for (int i = 1; i <= 10; i++) p.acked(t + i * 30 * MS + 150 * MS, t + (i - 1) * 30 * MS, 150);
+    p.dropped(t + S, 26);
+    check(p.dropped(t + S + 100 * MS, 26) == 30, "a pace on a 150 ms link (30)");
+    long n = t + 3 * S;
+    int ask = -1;
+    for (int i = 0; i < Pacer.FAST_ACKS; i++) ask = p.acked(n + i * 8 * MS + 153 * MS, n + i * 8 * MS, 150);
+    check(ask == 0 && p.paceMs == 0 && p.eased, "quick acks on a 150 ms link release it (" + ask + ")");
+    // The link's round trip not known yet: the latency is the whole ack round trip, as before.
+    Pacer q = new Pacer();
+    for (int i = 1; i <= 10; i++) q.acked(t + i * 30 * MS + 150 * MS, t + (i - 1) * 30 * MS, -1);
+    q.dropped(t + S, 26);
+    q.dropped(t + S + 100 * MS, 26);
+    for (int i = 0; i < Pacer.FAST_ACKS; i++) ask = q.acked(n + i * 8 * MS + 153 * MS, n + i * 8 * MS, -1);
+    check(ask == -1 && q.paceMs == 30, "without a ping round trip the same acks keep the pace (" + ask + ")");
   }
 
   private static void easedToNothing() {

@@ -774,7 +774,7 @@ def check_h264(url, token, app, a):
     drag = s.frames[n0:]
     s.ws.send("touch up 400 580")
     s.pump(0.5)
-    # (On a slow link, --ack-delay, a window at its cap leaves frames waiting past three: the stream then drops to
+    # (On a slow link, --ack-delay, a window at its cap leaves frames waiting past six: the stream then drops to
     # keyframes, as designed, so only the frames are counted.)
     s.stats = {}
     s.ws.send("stats")
@@ -807,7 +807,7 @@ def check_h264(url, token, app, a):
     s.pump(2.0)
     resumed = s.frames[n1:]
     # The window may have grown on a slow link (simulated or real): its cap, or exactly two where --in-flight is 1 or 2.
-    cap = a.in_flight if a.in_flight and a.in_flight <= 2 else max(2, a.in_flight or 8)
+    cap = a.in_flight if a.in_flight and a.in_flight <= 2 else max(2, a.in_flight or 24)
     check(len(held) <= cap, f"at most {cap} frames in flight to a tab that does not acknowledge ({len(held)})")
     if len(shader) >= 30:  # only where the app animates fast enough to fall behind (not the Linux image's CPU shader)
         check(bool(resumed) and resumed[0][7], "after falling behind, the stream resumes at a keyframe")
@@ -903,7 +903,7 @@ def check_still(url, token, app, a):
     s.ws.send("touch up 515 1690")
     s.pump(6, until=lambda: len(s.stills) > k0)
     moved = [g[9] for g in s.frames[n0:]]
-    # (On a slow link, --ack-delay, a tab switch can leave frames waiting past three and drop to a keyframe, as it does
+    # (On a slow link, --ack-delay, a tab switch can leave frames waiting past six and drop to a keyframe, as it does
     # without stills: the same count of keyframes either way, measured with 200 ms.)
     check(len([x for x in moved if x != 2]) >= 2 and (ACK_DELAY_MS or 1 not in moved),
           f"after a still, motion is H.264 delta frames, no keyframe (flags {moved[:16]})")

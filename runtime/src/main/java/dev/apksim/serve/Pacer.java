@@ -15,8 +15,8 @@ package dev.apksim.serve;
  *       128 s at most, so a tab at its limit is probed ever more rarely instead of freezing every few seconds.
  *   <li>A tab that was slow and is quick again does not wait for those 8 s steps (issue 465: 20+ s to get from 23 fps
  *       back to the app's 30): once {@link #FAST_ACKS} acks since the pace last changed all came back well within it,
- *       the pace goes straight to what their latency allows (the slowest of them, plus 15%; none under 8 ms), as a
- *       trial like the slow easing: a drop puts the pace back.
+ *       the pace goes straight to what their latency allows (the slowest of them less the link's round trip, plus
+ *       15%; none under 8 ms), as a trial like the slow easing: a drop puts the pace back.
  * </ul>
  */
 final class Pacer {
@@ -169,10 +169,15 @@ final class Pacer {
     long arrived = sentNanos + (linkMs > 0 ? (long) (linkMs * 1e6) : 0);
     busy[busyCount++ % SAMPLES] = Math.max(0, now - Math.max(lastAckNanos, arrived)) / 1e6;
     lastAckNanos = now;
-    return fastEase(now, now - sentNanos);
+    // Less the link's round trip, which is not the tab's time per frame (frames overlap on the link): counted, it kept
+    // any pace under 1.15 round trips (173 ms on a 150 ms link), so a ~30 ms pace held such a link at ~33 fps.
+    return fastEase(now, Math.max(0, now - arrived));
   }
 
-  /** Latest ack latencies (sent to acked, ns) since the pace last changed, newest at {@code fastAcks % FAST_ACKS}. */
+  /**
+   * Latest ack latencies (sent to acked, less the link's round trip when known, ns) since the pace last changed, newest
+   * at {@code fastAcks % FAST_ACKS}.
+   */
   private final long[] ackLatency = new long[FAST_ACKS];
   private int fastAcks;
 

@@ -67,8 +67,12 @@ public final class Serve {
   int rejoinGraceSeconds = 15;
   static final int MAX_REJOIN_GRACE = 120;
   int quality = 80;
-  /** `--in-flight N`: the most frames in flight to a tab (the window is sized from the round trip, up to this). */
-  int inFlightMax = 8;
+  /**
+   * `--in-flight N`: the most frames in flight to a tab (the window is sized from the round trip, up to this). 24 covers
+   * 120 fps on a 150 ms link (ceil(150 / 8.3) + 1 = 19): 8 held such a link to ~40 fps. Session's 1 MB byte budget
+   * still bounds the window on a slow link.
+   */
+  int inFlightMax = 24;
   /** H.264 streams' bit rate in kilobits a second (`--bitrate`; the agent's default is {@link #BEAM_KBPS}). */
   int bitrateKbps = 4000;
   boolean bitrateGiven;

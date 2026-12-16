@@ -114,6 +114,7 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 | `--device-size NAME=WxH@D` | — | Register custom device profiles for the page's Device menu |
 | `--skins DIR` | — | Additional folders of device [skins](using-skins.md) to draw in the tab |
 | `--codec auto\|jpeg` | `auto` | `auto` uses H.264 when supported; tune with `--bitrate` / `--quality` |
+| `--in-flight N` | `24` | Most frames in flight to a tab; enough for 120 fps on a 150 ms link |
 | `--warm auto\|on\|off` | `auto` | Pre-warm APK class caches in the background (on by default on Linux) |
 | `--warm-standby 0\|1` | `1` Mac, `0` Linux | Keep one standby JVM pre-booted for ~0.3 s session starts |
 | `--allow-beam` | off | Allow visitors with local apksim to run sessions via [Beam](beam.md) |
