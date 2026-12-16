@@ -81,6 +81,8 @@ python3 "$ROOT/scripts/ui-inspect-check.py" "$PORT" --file /work/ui-tree.json "$
 python3 "$ROOT/scripts/input-merge-check.py" "$PORT"
 # The stream is encoded at the size a tab says it shows it at, and back at full size (issue 499).
 python3 "$ROOT/scripts/viewport-check.py" "$PORT"
+# Still frames (docs/serve.md "Stream"): a settled screen once more as a PNG equal to `shot`, outside the H.264 chain.
+python3 "$ROOT/scripts/still-frame-check.py" "$PORT" --shots /work "$OUT"
 
 trip() { drive nodes | grep -oE 'text="(Italian|Roman) vacation"' | head -1; }
 drive 'tap 350 1690' 'wait 1500' >/dev/null

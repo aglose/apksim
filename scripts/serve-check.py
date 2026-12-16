@@ -128,13 +128,16 @@ def http(url, path, token=None, data=None, headers=None):
 
 
 class Session:
-    def __init__(self, url, token, app, device, codec=None, path=None):
+    def __init__(self, url, token, app, device, codec=None, path=None, still=False):
         hdr = {"Origin": parts(url)[2]}
         if token:
             hdr["Cookie"] = "apksim_token=" + token
-        self.ws = WS(url, path or f"/ws?app={app}" + (f"&device={device}" if device else "") + (f"&codec={codec}" if codec else ""), hdr)
-        # (arrived, present_ms in this machine's time, encode_ms, size, w, h, payload digest, H.264 keyframe, payload)
+        self.ws = WS(url, path or f"/ws?app={app}" + (f"&device={device}" if device else "") + (f"&codec={codec}" if codec else "")
+                     + ("&still=1" if still else ""), hdr)
+        # (arrived, present_ms in this machine's time, encode_ms, size, w, h, payload digest, H.264 keyframe, payload,
+        # H.264 flag: 0 delta, 1 keyframe, 2 still frame (a PNG, only to a tab that asked with still=1); None for JPEG)
         self.frames = []
+        self.stills = []  # the still frames, (index in frames, PNG)
         self.codec = "jpeg"  # what the server answered ("c h264" or "c jpeg"), when asked
         self.acking = True
         self.offset, self.best_rtt = 0.0, float("inf")  # the server's clock minus this one's
@@ -160,8 +163,11 @@ class Session:
             if op == 2:
                 w, h, present_us, encode_us = struct.unpack(">iiqi", p[:20])
                 key = self.codec == "h264" and len(p) > 20 and p[20] == 1
+                flag = p[20] if self.codec == "h264" and len(p) > 20 else None
+                if flag == 2:
+                    self.stills.append((len(self.frames), p[21:]))
                 self.frames.append((time.time() * 1000, present_us / 1000 - self.offset, encode_us / 1000, len(p), w, h,
-                                    hashlib.sha1(p[20:]).hexdigest(), key, p[21:] if self.codec == "h264" else b""))
+                                    hashlib.sha1(p[20:]).hexdigest(), key, p[21:] if self.codec == "h264" else b"", flag))
                 delay = self.frame_ack_delay()
                 if self.acking and delay:
                     self.acks.append((time.time() + delay, "ack", None))
@@ -589,6 +595,7 @@ def main():
         d.ws.s.close()
     if a.h264 != "skip":
         check_h264(url, token, app, a)
+        check_still(url, token, app, a)
         check_h264_pacing(url, token, app, a)
     return finish()
 
@@ -800,12 +807,70 @@ def check_h264(url, token, app, a):
     if len(shader) >= 30:  # only where the app animates fast enough to fall behind (not the Linux image's CPU shader)
         check(bool(resumed) and resumed[0][7], "after falling behind, the stream resumes at a keyframe")
     s.after(["touch down 130 1690", "touch up 130 1690"], 1.0)
-    enc = median([f[2] for f in s.frames])
+    s.pump(1.0)  # past the settled screen's refinements, when a tab that asked would get its still frame
+    check(not s.stills, f"a tab that did not ask (no still=1) gets no still frame ({len(s.stills)})")
+    enc = median([f[2] for f in s.frames if f[9] != 2])
     kb = sum(f[3] for f in s.frames) / len(s.frames) / 1024
     print(f"     H.264: encode {enc:.1f} ms median, {kb:.1f} KB/frame; drag {len(drag) / drag_s:.0f} fps {drag_mb_s:.2f} MB/s; "
           f"shader tab {len(shader) / shader_s:.0f} fps {shader_mb_s:.2f} MB/s")
     print("RESULT-H264 " + json.dumps({"encodeMs": round(enc, 1), "kbPerFrame": round(kb, 1), "dragMBps": round(drag_mb_s, 2),
                                        "shaderFps": round(len(shader) / shader_s), "shaderMBps": round(shader_mb_s, 2)}))
+    s.ws.s.close()
+
+
+def png_size(png):
+    """(w, h) of a PNG, or None if it is not one."""
+    if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", png[16:24])
+
+
+def check_still(url, token, app, a):
+    """Still frames (still=1, as the page asks when it can show them; docs/serve.md "Stream"): once the screen settles,
+    after its last H.264 frame, one frame flagged 2 with the same pixels as a PNG. Outside the H.264 chain: motion goes
+    on with delta frames (no keyframe), and it counts in neither the frame stats nor the pacer. Its pixels against
+    `shot` are scripts/still-frame-check.py's (a tab cannot ask for a shot)."""
+    s = Session(url, token, app, a.device, codec="h264", still=True)
+    if not s.pump(a.first_frame_timeout, until=lambda: len(s.frames) > 0) or s.codec != "h264":
+        s.ws.s.close()
+        return
+    print("  -- still frames (still=1)")
+    got = s.pump(6, until=lambda: bool(s.stills))
+    check(got, f"a still frame once the screen settles ({len(s.frames)} frames, {len(s.stills)} stills)")
+    if not got:
+        s.ws.s.close()
+        return
+    s.pump(0.5)
+    i, png = s.stills[-1]
+    f = s.frames[i]
+    size = png_size(png)
+    check(size == (f[4] & 0xFFFF, f[5] & 0xFFFF), f"the still frame is a PNG of the frame's size ({size}, header {f[4] & 0xFFFF}x{f[5] & 0xFFFF})")
+    check(i == len(s.frames) - 1 and any(g[9] in (0, 1) for g in s.frames[:i]),
+          "it comes after the screen's H.264 frames, and nothing after it on a still screen")
+    print(f"     still: {len(png) / 1024:.0f} KB, encoded in {f[2]:.1f} ms; the H.264 frames before it "
+          f"{sum(g[3] for g in s.frames[:i]) / 1024:.0f} KB")
+    # Motion: delta frames, no keyframe (a still is not part of the chain), then a still again.
+    n0, k0 = len(s.frames), len(s.stills)
+    s.ws.send("touch down 515 1690")
+    s.ws.send("touch up 515 1690")
+    s.pump(6, until=lambda: len(s.stills) > k0)
+    moved = [g[9] for g in s.frames[n0:]]
+    # (On a slow link, --ack-delay, a tab switch can leave frames waiting past three and drop to a keyframe, as it does
+    # without stills: the same count of keyframes either way, measured with 200 ms.)
+    check(len([x for x in moved if x != 2]) >= 2 and (ACK_DELAY_MS or 1 not in moved),
+          f"after a still, motion is H.264 delta frames, no keyframe (flags {moved[:16]})")
+    check(len(s.stills) > k0, "and a still again once it settles")
+    s.stats = {}
+    s.ws.send("stats")
+    s.pump(3, until=lambda: "stillsSent" in s.stats)
+    sent, video = s.stats.get("stillsSent"), s.stats.get("framesSent")
+    # (A frame may go out while the stats are being written: framesSent within one of what came.)
+    check(sent == len(s.stills) and video is not None and abs(video - (len(s.frames) - len(s.stills))) <= 1,
+          f"the stats count stills apart from video frames (stillsSent {sent} of {len(s.stills)}, framesSent {video},"
+          f" key drops {s.stats.get('keyDrops')}, pace {s.stats.get('paceMs')})")
+    s.ws.send("touch down 130 1690")
+    s.ws.send("touch up 130 1690")
+    s.pump(0.5)
     s.ws.s.close()
 
 
@@ -853,7 +918,8 @@ def rejoin_check(url, token, app, device, first_frame_timeout):
     status, body = http(url, "/api/status", token)
     grace = json.loads(body).get("rejoinS", 0) if status == 200 else 0
     check(grace > 0, f"rejoin: /api/status says holds last {grace} s")
-    s = Session(url, token, app, device, codec="h264")
+    # Asking for still frames, as the page does: the rejoining socket below does not, and so must get none.
+    s = Session(url, token, app, device, codec="h264", still=True)
     got = s.pump(first_frame_timeout, until=lambda: len(s.frames) > 0)
     check(got, "rejoin: first frame")
     if not got:
@@ -919,6 +985,8 @@ def rejoin_check(url, token, app, device, first_frame_timeout):
     n = len(r.frames)
     r.after(["drag 400 1200 400 500 300"], wait=2)
     check(len(r.frames) > n, "rejoin: input from the new socket reaches the app (frames after a drag)")
+    r.pump(1.0)  # settled: a tab that asked would have its still frame by now
+    check(not r.stills, f"rejoin: a socket that did not ask (no still=1) gets no still frame (the first socket asked; {len(r.stills)})")
     again = WS(url, f"/ws?rejoin={sid}&hold={hold}", {"Origin": parts(url)[2], **({"Cookie": "apksim_token=" + token} if token else {})})
     check(again.status == 409, f"rejoin: the token works once ({again.status})")
     again.s.close()

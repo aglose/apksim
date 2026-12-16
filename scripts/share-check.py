@@ -47,12 +47,12 @@ check = sc.check
 class Viewer(sc.Session):
     """A viewer driven in this process, with serve-check's message pump."""
 
-    def __init__(self, url, sid, key, origin=None, token=None):
+    def __init__(self, url, sid, key, origin=None, token=None, still=False):
         hdr = {"Origin": origin or sc.parts(url)[2]}
         if token:
             hdr["Cookie"] = "apksim_token=" + token
-        self.ws = sc.WS(url, f"/ws?join={sid}&key={key}", hdr)
-        self.frames, self.codec, self.acking = [], "jpeg", True
+        self.ws = sc.WS(url, f"/ws?join={sid}&key={key}" + ("&still=1" if still else ""), hdr)
+        self.frames, self.codec, self.acking, self.stills = [], "jpeg", True, []
         self.offset, self.best_rtt = 0.0, float("inf")
         self.texts, self.stats, self.ack_delay, self.acks = [], {}, 0, []
 
@@ -362,7 +362,8 @@ def main():
             sys.exit("no app listed on the server (start it with --apps), and no --app")
         app = apps[0]["id"]
 
-    owner = sc.Session(url, token, app, "phone", a.codec)
+    # As the page asks: still frames too (still=1), which reach only the viewers that ask for them as well.
+    owner = sc.Session(url, token, app, "phone", a.codec, still=True)
     if owner.ws.status != 101:
         sys.exit(f"the session's socket was refused: {owner.ws.status}")
     owner.pump(60, lambda: len(owner.frames) > 0)
@@ -425,6 +426,21 @@ def main():
     owner.pump(0.5)
     one.pump(0.5)
     check(viewers_said(owner) == 1 and viewers_said(one) == 1, "the tab and the viewer hear that one watches")
+
+    # Still frames (docs/serve.md "Stream"): a viewer whose page asked (still=1) gets the settled screen's PNG; one that
+    # did not (an older page, this script's viewers) never does. A viewer joining sends a keyframe, then the still.
+    if one.codec == "h264":
+        two = Viewer(url, sid, key, still=True)
+        end = time.time() + 6
+        while time.time() < end and not two.stills:
+            owner.pump(0.05)
+            one.pump(0.05)
+            two.pump(0.05)
+        check(bool(two.stills), f"a viewer that asks (still=1) gets the settled screen's still frame ({len(two.frames)} frames)")
+        check(not one.stills, "a viewer that did not ask gets none")
+        two.ws.s.close()
+        owner.pump(0.5)
+        one.pump(0.5)
 
     # What a viewer sends is refused: a tap on the test app's FAB draws nothing.
     owner.pump(1.0)
