@@ -52,8 +52,9 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -Wall -D_GNU_SOURCE -o /opt/apksim/work/runtime/apksim-client native/apksim-client.c
 # The H.264 encoder, checked with native/linux/h264enc_bench.c (its code compiled in, frames decoded with the FFmpeg
 # above, not shipped): on synthetic frames driven as FrameStream drives it, a keyframe with SPS and PPS whenever one is
-# asked for and none otherwise, every frame decoding at once, refined still frames sharp, and the BGRA->I420 conversion
-# exactly the reference's. The check must be able to fail; the library exports only its JNI functions and links no
+# asked for and none otherwise, every frame decoding at once, refined still frames sharp, the BGRA->I420 conversion
+# exactly the reference's, and a phone-size encoder opening at 20000 and 100000 kbps (beam's default, --bitrate's most)
+# with a keyframe that decodes. The check must be able to fail; the library exports only its JNI functions and links no
 # OpenH264 or FFmpeg (OpenH264 is opened at run time).
 RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libh264enc.so && \
     gcc -O3 -Wall -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include -o /tmp/h264enc_bench \

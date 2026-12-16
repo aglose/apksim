@@ -81,10 +81,10 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeAvailable(JNI
   return load() ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
-  if (!load()) return 0;
+// An encoder initialized for w x h at kbps, or NULL; peak: whether to set the peak rate setRate needs.
+static ISVCEncoder *openEncoder(int w, int h, int kbps, int peak) {
   ISVCEncoder *enc = NULL;
-  if (create(&enc) != 0 || !enc) return 0;
+  if (create(&enc) != 0 || !enc) return NULL;
   SEncParamExt p;
   memset(&p, 0, sizeof p);
   (*enc)->GetDefaultParams(enc, &p);
@@ -111,7 +111,11 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
   l->iVideoHeight = h;
   l->fFrameRate = 60;
   l->iSpatialBitrate = kbps * 1000;
-  l->iMaxSpatialBitrate = p.iMaxBitrate = (int)(kbps * 1000 * RATE_MAX * 2);  // room for setRate's targets
+  // Room for setRate's targets. OpenH264 clamps the peak to the level's (level 5.1's 288 Mbps, which is also what an
+  // unset one becomes), so up to --bitrate's 100000 it opens with the same SPS level and keyframes as with no peak set
+  // (checked at 368x640, 822x1782 and 1644x3564, 500 to 100000 kbps); should a version refuse it, nativeOpen tries
+  // again without (the peak then the level's own).
+  if (peak) l->iMaxSpatialBitrate = p.iMaxBitrate = (int)(kbps * 1000 * RATE_MAX * 2);
   l->sSliceArgument.uiSliceMode = SM_SINGLE_SLICE;
   l->bVideoSignalTypePresent = true;
   l->uiVideoFormat = VF_UNDEF;
@@ -123,10 +127,16 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
 #ifdef H264ENC_BENCH
   benchTune(&p);  // h264enc_bench.c: the settings it compares
 #endif
-  if ((*enc)->InitializeExt(enc, &p) != 0) {
-    destroy(enc);
-    return 0;
-  }
+  if ((*enc)->InitializeExt(enc, &p) == 0) return enc;
+  destroy(enc);
+  return NULL;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
+  if (!load()) return 0;
+  ISVCEncoder *enc = openEncoder(w, h, kbps, 1);
+  if (!enc) enc = openEncoder(w, h, kbps, 0);
+  if (!enc) return 0;
   int format = videoFormatI420;
   (*enc)->SetOption(enc, ENCODER_OPTION_DATAFORMAT, &format);
   Encoder *e = calloc(1, sizeof(Encoder));

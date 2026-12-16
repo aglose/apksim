@@ -9,8 +9,12 @@
 // loss included: about 44 dB on a phone screen). Settings to compare come from the environment (benchTune below), so
 // one build sweeps them. Exits non-zero when the stream is not what FrameStream needs: a KEY frame that is not an IDR
 // with SPS and PPS in front, a keyframe nobody asked for, a frame that does not decode at once (reordering, skips), or
-// with --selftest a conversion that differs from the reference, or luma PSNR under H264ENC_MIN_PSNR (default 38) on a
-// keyframe or a refined still frame.
+// with --selftest a conversion that differs from the reference, luma PSNR under H264ENC_MIN_PSNR (default 38) on a
+// keyframe or a refined still frame, or an encoder that does not open, or gives no decodable keyframe, at the highest
+// rates serve and beam use (20000 kbps, beam's default, and 100000, --bitrate's most) on a phone-size screen.
+// Built as the image's build stage builds it (docker/Dockerfile), or against the distribution's packages:
+//   gcc -O3 -I$JAVA_HOME/include -I$JAVA_HOME/include/linux -o h264enc_bench native/linux/h264enc_bench.c
+//     -lavcodec -lavutil -ldl -lm -lpthread    (one line; libopenh264-dev and libavcodec-dev)
 #define H264ENC_BENCH 1
 #include <wels/codec_api.h>
 static void benchTune(SEncParamExt *p);
@@ -222,6 +226,38 @@ int main(int argc, char **argv) {
       }
     }
     free(src), free(a), free(probe.yuv), free(probe.sums);
+    // the peak nativeOpen sets is 6x the rate: it must still open, with a keyframe that decodes, at the top rates
+    const int pw = 822, ph = 1782, rates[] = {20000, 100000};
+    uint8_t *phone = page(pw, ph);
+    for (int r = 0; r < 2; r++) {
+      Encoder *t = (Encoder *)Java_dev_apksim_video_H264Encoder_nativeOpen(NULL, NULL, pw, ph, rates[r]);
+      if (!t) {
+        fprintf(stderr, "no encoder at %dx%d, %d kbps\n", pw, ph, rates[r]);
+        fails++;
+        continue;
+      }
+      toI420(t, phone, pw * 4, 1);
+      size_t n = encodeFrame(t, 0, 1);
+      const AVCodec *c = avcodec_find_decoder(AV_CODEC_ID_H264);
+      AVCodecContext *d = c ? avcodec_alloc_context3(c) : NULL;
+      AVPacket *k = av_packet_alloc();
+      AVFrame *f = av_frame_alloc();
+      int ok = n > 1 && t->out[0] == 1 && idrWithParams(t->out + 1, n - 1) && d && k && f
+               && avcodec_open2(d, c, NULL) >= 0;
+      if (ok) {
+        k->data = t->out + 1;
+        k->size = (int)(n - 1);
+        ok = avcodec_send_packet(d, k) >= 0 && avcodec_send_packet(d, NULL) >= 0 && avcodec_receive_frame(d, f) >= 0
+             && f->width == pw && f->height == ph;
+      }
+      if (!ok) {
+        fprintf(stderr, "%dx%d at %d kbps: no keyframe that decodes\n", pw, ph, rates[r]);
+        fails++;
+      }
+      av_frame_free(&f), av_packet_free(&k), avcodec_free_context(&d);
+      Java_dev_apksim_video_H264Encoder_nativeClose(NULL, NULL, (jlong)t);
+    }
+    free(phone);
   } else if (!(seq = fopen(argv[1], "r"))) {
     return perror(argv[1]), 2;
   }
@@ -284,7 +320,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "frame %d (%s): asked for a keyframe, got no IDR with SPS and PPS\n", count, tag);
       fails++;
     }
-    if (idr && !key && self) {
+    if (idr && !key) {
       fprintf(stderr, "frame %d (%s): a keyframe nobody asked for\n", count, tag);
       fails++;
     }
