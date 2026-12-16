@@ -13,7 +13,7 @@ This page is the spec, then how it is built, then what was measured.
 
 ```
 apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--apps DIR|FILE]...
-             [--max-upload MB] [--max-push MB] [--allow-rec] [--allow-logcat] [--no-shell] [--issue-url TEMPLATE] [--inspect-network [optional]] [--inspect-max-rules N] [--inspect-forward-allow URL_PREFIX]... [--quality Q] [--bitrate KBPS] [--codec auto|jpeg] [--in-flight N] [--no-network]
+             [--max-upload MB] [--max-push MB] [--allow-rec] [--allow-logcat] [--no-shell] [--issue-url TEMPLATE] [--inspect-network [optional]] [--inspect-max-rules N] [--inspect-forward-allow URL_PREFIX]... [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg] [--in-flight N] [--no-network]
              [--allow-origin ORIGIN]... [--warm auto|on|off] [--warm-standby 0|1] [--core-dumps] [--move-shared-data] [--trust-proxy]
              [--public-origin URL] [--base-path /PATH] [--device-size NAME=WxH@DENSITY]... [--skins DIR]...
              [--allow-beam] [--beam-port N] [--keep-max N] [--keep-days N] [--allow-share] [--max-viewers N]
@@ -164,8 +164,8 @@ the Mac with the test app), instead of a new session.
   upgrade with 409 (no held session, a wrong or used token) or as any `/ws` (401 without serve's token, 404 on the agent
   for another origin or key). Five wrong tokens end the hold, and the session with it. Accepted: the new socket is
   the session's controlling tab. It gets `i {...}` again with `"rejoined": true`, then the session's state (`d
-  {"skin","device"}`, `f KEY` and `k on|off` on the agent, `d {"kept"}`, `d {"viewers"}`, `d {"adb"}`, `c h264|jpeg`:
-  the session's codec, whatever the new socket asked), then frames from a keyframe (H.264) or the last JPEG picture
+  {"skin","device"}`, `f KEY` and `k on|off` on the agent, `d {"kept"}`, `d {"viewers"}`, `d {"adb"}`, `c vp9|h264|jpeg`:
+  the session's codec, whatever the new socket asked), then frames from a keyframe (VP9/H.264) or the last JPEG picture
   again (a still screen sends nothing new). The frame window and the pace start over. The rejoined tab may hold again.
 - **An app that restarts its own process** (a start of its launcher activity, then `System.exit` or `killProcess`:
   docs/restart.md) is launched again for the same session: the tab gets `d {"restart": N}`, then `p first frame after
@@ -247,7 +247,7 @@ nothing to it. `--max-viewers N` (default 100) is the most at once per session; 
 - **What a viewer may send**: `ack` (it acknowledges frames as a tab does), `key` (its decoder lost its place) and `t`
   (clock). Everything else is answered `r refused: this link only watches the session` (the first eight times): no
   touch, key or device command, no `shell`, `rec`, `inspect`, file push or `handoff`. The viewer page sends none.
-- **What it gets**: `i {"id", "viewer": true, "app", "device"}`, `c h264|jpeg`, the frames, `d {"viewers": N}` whenever
+- **What it gets**: `i {"id", "viewer": true, "app", "device"}`, `c vp9|h264|jpeg`, the frames, `d {"viewers": N}` whenever
   the number watching changes (the session's tab hears the same; the page shows "N watching"), and `x REASON` when the
   session ends, it is dropped, or every place is taken. A viewer joining a still screen gets it at once: the last JPEG,
   or a keyframe asked of the instance.
@@ -623,9 +623,9 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
   same screen was 42-50 dB (VideoToolbox, 4 Mbps). Taps right as a still's encode starts were answered as fast with
   stills as without (median 11-12 ms, p90 13-14 ms, a 1-core container), once its thread ran at nice 10: at the
   default priority the slowest of 60 was 50 ms (16 ms without stills).
-- The instance sends them over its control channel: a `stream [QUALITY] [h264 [KBPS] [still]] [bars]` command turns that
+- The instance sends them over its control channel: a `stream [QUALITY] [vp9|h264 [KBPS] [still]] [bars]` command turns that
   connection into a frame stream (loopback only, like every control connection), answered `ok stream` (or `ok stream
-  h264|jpeg` when a codec was named). Serve and beam ask with `bars`: the instance draws the system bars into the frames
+  vp9|h264|jpeg` when a codec was named). Serve and beam ask with `bars`: the instance draws the system bars into the frames
   as the Mac window draws them over the app (the clock, Wi-Fi and battery, the gesture handle, or with `--nav-bar
   buttons` Back, Home and Recents, which then take the touches on their bar: Back goes back, Home sends the app to its
   home screen). A bar the device does not have, or the app has hidden, is not drawn; the frame is sent again when

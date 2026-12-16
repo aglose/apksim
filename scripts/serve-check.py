@@ -290,6 +290,8 @@ def main():
     ap.add_argument("--add-options", default="[]")
     ap.add_argument("--h264", choices=["required", "optional", "skip"], default="optional",
                     help="the H.264 stream's checks: required fails when the server answers JPEG (no encoder there)")
+    ap.add_argument("--vp9", choices=["required", "optional", "skip"], default="optional",
+                    help="the VP9 multi-codec check: required fails when codec=vp9,h264 does not negotiate vp9")
     ap.add_argument("--crash-app", help="id of an app that crashes at start (test app: -- --activity .CrashActivity)")
     ap.add_argument("--crash-rec", action="store_true",
                     help="the crash app records (--rec input in its options) on a server with --allow-rec: the end message must name the crash bundle (issue 516)")
@@ -596,7 +598,8 @@ def main():
         d.ws.s.close()
     if a.h264 != "skip":
         check_h264(url, token, app, a)
-        check_vp9(url, token, app, a)
+        if a.vp9 != "skip":
+            check_vp9(url, token, app, a)
         check_still(url, token, app, a)
         check_h264_pacing(url, token, app, a)
     return finish()
@@ -825,12 +828,16 @@ def check_vp9(url, token, app, a):
     print("  -- multi-codec stream (codec=vp9,h264)")
     s = Session(url, token, app, a.device, codec="vp9,h264")
     got = s.pump(a.first_frame_timeout, until=lambda: len(s.frames) > 0)
-    check(got and s.codec in ("vp9", "h264"),
-          f"codec=vp9,h264 negotiates vp9 or h264 (got {s.codec!r}, {len(s.frames)} frames)")
+    want = ("vp9",) if a.vp9 == "required" else ("vp9", "h264")
+    check(got and s.codec in want,
+          f"codec=vp9,h264 negotiates {'vp9' if a.vp9 == 'required' else 'vp9 or h264'} (got {s.codec!r}, {len(s.frames)} frames)")
     if not got or s.codec not in ("vp9", "h264"):
         s.ws.s.close()
         return
     check(s.frames[0][7], f"{s.codec}: first frame is a keyframe (flag {s.frames[0][9]})")
+    if s.codec == "vp9":
+        check(b"\x49\x83\x42" in s.frames[0][8][:16],
+              f"vp9: first frame carries VP9 keyframe sync code ({s.frames[0][8][:8].hex()})")
     s.pump(2)
     s.ws.send("touch down 400 1300")
     s.pump(0.1)

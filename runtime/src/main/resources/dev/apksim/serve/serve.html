@@ -1117,7 +1117,7 @@ function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
   dropStill();  // older pixels than this frame's
   const key = dv.getUint8(20) === 1, data = new Uint8Array(buf, 21);
   if (key) {
-    const codec = mode === "vp9" ? "vp09.00.41.08" : avcCodec(data);
+    const codec = mode === "vp9" ? (w * h > 2228224 ? "vp09.00.51.08" : "vp09.00.41.08") : avcCodec(data);
     if (!decoder || decoder.state !== "configured" || codec !== decoderCodec || w !== decoderW || h !== decoderH) {
       closeDecoder();
       const d = decoder = new VideoDecoder({

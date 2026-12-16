@@ -93,9 +93,20 @@ final class FrameStream {
     return Vp9Encoder.works();
   }
 
-  /** Picks the first supported video codec from a comma-separated list (e.g. {@code "vp9,h264"}), else {@code "jpeg"}. */
+  /**
+   * Picks the first supported video codec from a comma-separated list (e.g. {@code "vp9,h264"}), else {@code "jpeg"}.
+   * Because FrameStream runs a single video encoder at a time, an already-active video subscriber pins the codec: a
+   * second subscriber that accepts the active codec joins it, otherwise it falls back to {@code "jpeg"}.
+   */
   static String pickCodec(String requested) {
     if (requested == null || requested.isEmpty()) return "jpeg";
+    String active = activeVideoCodec();
+    if (active != null) {
+      for (String part : requested.split(",")) {
+        if (active.equals(part.trim())) return active;
+      }
+      return "jpeg";
+    }
     for (String part : requested.split(",")) {
       String c = part.trim();
       if ("vp9".equals(c) && vp9Available()) return "vp9";
@@ -429,6 +440,7 @@ final class FrameStream {
           if (video != null && !hasCodec(true)) {
             video.close();
             video = null;
+            videoCodec = null;
           }
           try {
             // H.264 only: after a failed encode, the last frame again as a keyframe, a few times at most.

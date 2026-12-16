@@ -99,7 +99,7 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_video_Vp9Encoder_nativeAvailable(JNIE
 }
 
 JNIEXPORT jlong JNICALL Java_dev_apksim_video_Vp9Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
-  if (!vpxLoad() || w < 16 || h < 16 || kbps < 100 || kbps > 100000) return 0;
+  if (!vpxLoad() || w < 16 || h < 16 || (w & 1) || (h & 1) || kbps < 100 || kbps > 100000) return 0;
   Vp9Encoder *e = calloc(1, sizeof *e);
   uint8_t *yuv = malloc((size_t)w * h * 3 / 2);
   uint16_t *sums = malloc((size_t)w * 3 * sizeof *sums);
