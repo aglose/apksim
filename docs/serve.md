@@ -591,7 +591,33 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
     limited range, named in the stream. Each frame is one access unit in Annex B, the SPS and PPS in front of every
     keyframe, so the page configures its decoder from the keyframe itself (codec string from the SPS). Once the screen
     stops changing, the last frame is encoded twice more, 120 ms apart, to sharpen what the bit rate left out of it.
-- The instance sends them over its control channel: a `stream [QUALITY] [h264 [KBPS]] [bars]` command turns that
+- Still frames (H.264 only, asked for with `/ws?...&still=1`: the page does when it decodes H.264 and has
+  `createImageBitmap`; `?still=0` in the page's URL turns them off): once the screen has settled, right after the last
+  of those two refinements, the same pixels go once more as a PNG, exactly the screen (bars included, at the encoded
+  size). H.264 here is 4:2:0 (and on Linux OpenH264's Constrained Baseline at a few Mbps), which blurs and tints
+  colored 1 px text, icons and lines; the still is 4:4:4 and lossless, so a screen at rest looks as sharp as the Mac
+  window. Motion stays H.264: a still is outside the H.264 chain (never a keyframe, never asked for, never waited on),
+  and the next frame after it is an ordinary delta. In the binary message it is flag 2 where the H.264 flag byte is
+  (0 delta, 1 keyframe), followed by the PNG instead of an access unit. The instance encodes it on a thread of its own
+  (on Linux at nice 10, so on a container's one core it gives way to the next motion frame) and sends it only to a
+  stream that asked; serve forwards it only to a tab, or a shared session's viewer, whose page asked, never queued
+  behind video: while frames wait for a tab that is behind, it is put aside and sent once they have gone, and a newer
+  frame that comes first replaces it (the instance drops it outright if an H.264 frame went out meanwhile). It is
+  acknowledged like any frame but counts in neither the pacer nor the frame interval; the `s` stats message has
+  `stillsSent` and `stillsDropped`. The page draws it through the same display-refresh queue, and only if no video
+  frame came while it was decoding and none is still in the decoder (which would draw over it); otherwise it is
+  dropped and acknowledged. An older page, script or instance never sees one: the word goes after the bit rate in
+  `stream`, where an older instance ignores it.
+  Measured on the test app's screens (822x1782, Apple M-series; the Linux image arm64 under Colima, 6 cores): the
+  PNG is 91-128 KB (Home 128, Settings 113, Trips 91) and takes 24-45 ms to encode on the Mac, 31-45 ms in the image,
+  where the change's H.264 frames before it total 26-117 KB; Skia's lossless WebP was 145-163 KB in about the same
+  time (larger than its PNG on every screen), and lossy WebP (56-69 KB at quality 95) is 4:2:0 and 46-53 dB, not
+  lossless. Every still equalled `shot` pixel for pixel (Mac and Linux, `scripts/still-frame-check.py`), and so did
+  the page's canvas once it was drawn (Chrome, `scripts/still-page-check.py`), where the H.264 page's canvas of the
+  same screen was 42-50 dB (VideoToolbox, 4 Mbps). Taps right as a still's encode starts were answered as fast with
+  stills as without (median 11-12 ms, p90 13-14 ms, a 1-core container), once its thread ran at nice 10: at the
+  default priority the slowest of 60 was 50 ms (16 ms without stills).
+- The instance sends them over its control channel: a `stream [QUALITY] [h264 [KBPS] [still]] [bars]` command turns that
   connection into a frame stream (loopback only, like every control connection), answered `ok stream` (or `ok stream
   h264|jpeg` when a codec was named). Serve and beam ask with `bars`: the instance draws the system bars into the frames
   as the Mac window draws them over the app (the clock, Wi-Fi and battery, the gesture handle, or with `--nav-bar
@@ -599,7 +625,7 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
   home screen). A bar the device does not have, or the app has hidden, is not drawn; the frame is sent again when
   that changes. `shot` and `--snapshot` keep the app's own pixels, without bars (issue 738). Serve relays them to the tab over a WebSocket. Each binary message is the frame's width,
   height, present time (epoch µs) and encode time (µs), big-endian, then the JPEG, or for H.264 a byte (1 for a
-  keyframe) and the access unit.
+  keyframe, 0 for a delta, 2 for a still frame) and the access unit (a still frame: the PNG).
 - Flow control: serve keeps a window of frames in flight to a tab, and the tab acknowledges each frame once decoded.
   Two frames in flight cap a stream at about 2 frames per round trip (~20 fps at 100 ms however fast the app renders),
   so the window is sized from what is measured: `clamp(ceil(rtt / frame_interval) + 1, 2, --in-flight)`, where `rtt` is
