@@ -1848,7 +1848,7 @@ public final class Serve {
     // that have shown nothing yet: a session watched by a hundred would otherwise leave no place for a request.
     connections.release();
     permitFreed.set(true);
-    x.viewers.run(new WebSocket(s, in, out), r.param("key"));
+    x.viewers.run(new WebSocket(s, in, out), r.param("key"), "1".equals(r.param("still")));
   }
 
   /**
@@ -1968,7 +1968,8 @@ public final class Serve {
       }
     }
     Map<String, String> options = new LinkedHashMap<>();
-    for (String k : List.of("device", "appearance", "locale", "fontscale", "open", "orientation", "permissions", "codec")) {
+    for (String k : List.of("device", "appearance", "locale", "fontscale", "open", "orientation", "permissions", "codec",
+        "still")) {
       String v = r.param(k);
       if (v != null && !v.isEmpty()) options.put(k, v);
     }
@@ -2139,7 +2140,7 @@ public final class Serve {
     // Decided and answered under the session's lock: a refusal is an HTTP status, and once the session has the socket
     // anything may write to it (a viewer joining, the inspector), so the upgrade must be out by then.
     WebSocket nw = new WebSocket(s, in, out);
-    String why = x.rejoin(nw, r.param("hold"), () -> {
+    String why = x.rejoin(nw, r.param("hold"), "1".equals(r.param("still")), () -> {
       out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
           + WebSocket.acceptKey(key) + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
       out.flush();

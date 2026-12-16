@@ -431,6 +431,7 @@ function sessionQuery() {
   if (sk && sk.kind && (q.get("device") || "") === sk.device) q.set("kind", sk.kind);
   for (const k of ["locale", "fontscale", "open", "orientation"]) if (state[k]) q.set(k, state[k]);
   if (h264Ok) q.set("codec", "h264");
+  if (h264Ok && stillOk) q.set("still", "1");  // a settled screen once more as a lossless PNG (onStill)
   if ($("sound").checked) q.set("audio", "stream");  // issue 532: the app's sound as `u` messages, played by audioChunk
   // A kept session (issue 221): the page's own link names the key (an embedding page's, or a shared link's).
   for (const k of ["keep", "keepBusy", "inspect"]) if (params.get(k)) q.set(k, params.get(k));
@@ -442,7 +443,7 @@ function watch() {
   if (ws) { socketClosed(ws); ws.close(); }
   $("empty").hidden = true; $("bezel").hidden = false;
   overlay("Joining…");
-  openSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + "ws?join=" + encodeURIComponent(viewer.id) + "&key=" + encodeURIComponent(viewer.key), false);
+  openSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + "ws?join=" + encodeURIComponent(viewer.id) + "&key=" + encodeURIComponent(viewer.key) + (stillOk ? "&still=1" : ""), false);
   fit();
 }
 function openSocket(url, onMac, fallback) {
@@ -807,6 +808,7 @@ async function tryRejoin() {
   if (params.get("app") && h.app && params.get("app") !== h.app) return false;  // the address asks for another app
   const q = new URLSearchParams({ rejoin: h.id, hold: h.hold });
   if (h.codec && h264Ok) q.set("codec", h.codec);
+  if (h.codec && h264Ok && stillOk) q.set("still", "1");
   let url;
   if (h.onMac) {
     if (!h.port || !h.key) return false;
@@ -872,10 +874,10 @@ function onFrame(buf, sock) {
 // refresh late, and one is skipped to catch up.
 const ready = [];
 let presenting = false, standing = 0;
-function present(image, w, h, presented, encode, bytes, sock) {
-  paced();
+function present(image, w, h, presented, encode, bytes, sock, still) {
+  if (!still) paced();  // a still frame is not on the instance's vsync grid: it would skew the phase
   send("ack");  // decoded: the server may send the next; the queue below bounds itself
-  ready.push({ image, w, h, presented, encode, bytes, sock });
+  ready.push({ image, w, h, presented, encode, bytes, sock, still });
   while (ready.length > 2) dropFrame(ready.shift());
   if (!presenting) { presenting = true; requestAnimationFrame(presentTick); }
 }
@@ -888,6 +890,11 @@ function presentTick() {
   if (ready.length && standing > 8) { dropFrame(f); f = ready.shift(); standing = 0; }
   draw(f.image, f.w, f.h);
   f.image.close();
+  if (f.still) {  // the same screen, sharper: not a new frame for the stats or apksimPacing
+    stills++; drawsSinceVsync--;
+    if (ready.length) { presenting = true; requestAnimationFrame(presentTick); }
+    return;
+  }
   shown(f.presented, f.encode, f.bytes);
   f.sock.shownFrames = (f.sock.shownFrames || 0) + 1;  // apksimStats' frames: this session's own, from its first
   standing = ready.length ? standing + 1 : 0;
@@ -1009,6 +1016,7 @@ function closeDecoder() {
   for (const m of decoding) if (m.sock === ws) send("ack");
   decoding = [];
   needKey = true; keyAsked = false;
+  dropStill();
 }
 function videoLost(why) {
   log("video: " + why);
@@ -1036,7 +1044,39 @@ let retryTimer = 0;
 // and an older socket closing never touches a newer session's decoder.
 let decoderSock = null;
 function socketClosed(sock) { if (decoderSock === sock) { closeDecoder(); decoderSock = null; } }
+// Still frames (flag 2, asked for with still=1; docs/serve.md "Stream"): once the screen has settled, after its last
+// H.264 frame, the same pixels once more as a lossless PNG (4:4:4, where H.264 here is 4:2:0), drawn over the video
+// frame. Outside the H.264 chain: never given to the decoder, never asked for or waited on as a keyframe. Decoding it
+// takes a moment, so it is drawn only if no video frame came meanwhile and every one before it has come out of the
+// decoder (else that one would draw over it); otherwise dropped. Acknowledged once either way, as every frame is.
+let stillOk = params.get("still") !== "0" && typeof createImageBitmap === "function", videoSeq = 0, pendingStill = null, stills = 0;
+function onStill(buf, sock, w, h, presented, encode) {
+  dropStill();
+  const s = pendingStill = { seq: videoSeq, image: null, sock, w, h, presented, encode, bytes: buf.byteLength };
+  createImageBitmap(new Blob([new Uint8Array(buf, 21)], { type: "image/png" })).then(bmp => {
+    if (pendingStill !== s) { bmp.close(); return; }
+    s.image = bmp;
+    showStill();
+  }).catch(() => { if (pendingStill === s) dropStill(); });
+}
+function showStill() {
+  const s = pendingStill;
+  if (!s || !s.image || decoding.length) return;  // not decoded yet, or a video frame still to come out
+  pendingStill = null;
+  if (s.seq !== videoSeq || s.sock !== ws || ended) { s.image.close(); if (s.sock === ws) send("ack"); return; }
+  present(s.image, s.w, s.h, s.presented, s.encode, s.bytes, s.sock, true);
+}
+function dropStill() {
+  const s = pendingStill;
+  if (!s) return;
+  pendingStill = null;
+  if (s.image) s.image.close();
+  if (s.sock === ws) send("ack");
+}
 function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
+  if (dv.getUint8(20) === 2) return onStill(buf, sock, dw, dh, presented, encode);
+  videoSeq++;
+  dropStill();  // older pixels than this frame's
   const key = dv.getUint8(20) === 1, data = new Uint8Array(buf, 21);
   if (key) {
     const codec = avcCodec(data);
@@ -1045,8 +1085,9 @@ function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
       const d = decoder = new VideoDecoder({
         output: frame => {
           const m = decoding.shift();
-          if (d !== decoder || !m || m.sock !== ws || ended) { frame.close(); if (m && m.sock === ws) send("ack"); return; }
+          if (d !== decoder || !m || m.sock !== ws || ended) { frame.close(); if (m && m.sock === ws) send("ack"); showStill(); return; }
           present(frame, m.w, m.h, m.presented, m.encode, m.bytes, m.sock);
+          showStill();  // one that waited for this frame to come out
         },
         error: e => { if (d === decoder) e.name === "NotSupportedError" ? unsupported(e.message) : videoLost(e.message); },
       });
@@ -1085,7 +1126,8 @@ window.apksimStats = () => ({ fps: drawnAt.filter(x => x > now() - 1000).length,
   // earlier one stopped growing there), and is not emptied when a move or a restart opens another socket.
   encodeMs: median(encodes), kb: sizes.length ? sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024 : NaN,
   frames: (ws && ws.shownFrames) || 0,
-  width: frameW, height: frameH, streamWidth: streamW, streamHeight: streamH, viewport: (ws && ws.viewportSent) || "", codec: mode });
+  width: frameW, height: frameH, streamWidth: streamW, streamHeight: streamH, viewport: (ws && ws.viewportSent) || "", codec: mode,
+  stills });  // still frames drawn (onStill)
 // The size the stream is shown at, in device pixels (issue 499): the instance encodes no larger than that when it is
 // clearly smaller than the display (a small window, a split layout, a display that is not HiDPI). Sent once the first
 // frame has set the canvas's size and again whenever the layout settles on another; per socket, so a new session (or a

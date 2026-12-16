@@ -169,12 +169,17 @@ final class Viewers {
             overflowed = false;
           }
           boolean video = Boolean.TRUE.equals(h264), isKey = !video || f.length > 20 && f[20] == 1;
+          boolean still = video && f.length > 20 && f[20] == 2;
           long now = System.currentTimeMillis(), t0 = System.nanoTime();
           boolean want = false;
           for (Viewer v : members) {
             if (lost && video) v.wantKey();  // frames were dropped before this one: only a keyframe carries on
-            want |= v.offer(f, video, isKey, now);
+            if (still) v.offerStill(f);
+            else want |= v.offer(f, video, isKey, now);
           }
+          // A still frame never asks for a keyframe; frames this shard dropped before it do (on a still screen no
+          // delta follows to ask).
+          if (still && lost) want = true;
           if (want) requestKey();
           fanoutNanos.addAndGet(System.nanoTime() - t0);
         }
@@ -244,8 +249,8 @@ final class Viewers {
    * Runs a viewer on the caller's thread (its connection's) until it leaves, is dropped or the session ends. A session
    * that is full or over says so and closes the connection.
    */
-  void run(WebSocket ws, String givenKey) {
-    Viewer v = new Viewer(ws);
+  void run(WebSocket ws, String givenKey, boolean still) {
+    Viewer v = new Viewer(ws, still);
     synchronized (this) {
       if (ended) {
         ws.sendText("x the session has ended");
@@ -384,6 +389,10 @@ final class Viewers {
     });
   }
 
+  private static boolean isStill(byte[] f) {
+    return f.length > 20 && f[20] == 2;
+  }
+
   private final class Viewer {
     final WebSocket ws;
     // Guarded by this viewer.
@@ -403,13 +412,39 @@ final class Viewers {
     int refusals;  // its reader thread only
     long lastKeyMessage;  // its reader thread only
 
-    Viewer(WebSocket ws) {
+    /** Its page asked for still frames (`still=1`); a viewer that did not never gets one. */
+    final boolean still;
+
+    Viewer(WebSocket ws, boolean still) {
       this.ws = ws;
+      this.still = still;
+    }
+
+    /** A still frame that came while frames waited for this viewer: queued once they have gone (acked). */
+    private byte[] asideStill;
+
+    /**
+     * A still frame (FrameStream.Stills: flag 2, a settled screen's exact pixels after its last H.264 frame): only to a
+     * viewer that asked and has its chain (no keyframe awaited), never queued behind video: with frames waiting it is
+     * put aside until they have gone. It never starts or ends a wait for a keyframe. A video frame offered before it is
+     * sent replaces it (offer).
+     */
+    synchronized void offerStill(byte[] f) {
+      if (gone || !still || needKey) return;
+      if (!frames.isEmpty()) {
+        asideStill = f;
+        return;
+      }
+      frames.add(f);
+      notifyAll();
     }
 
     /** Whether this viewer is left waiting for a keyframe it may ask for now. */
     synchronized boolean offer(byte[] f, boolean video, boolean isKey, long now) {
       if (gone) return false;
+      // A still frame not sent yet shows older pixels than this one: it goes (it only ever waits alone).
+      if (video && !frames.isEmpty() && isStill(frames.peekLast())) frames.pollLast();
+      asideStill = null;
       if (!video) {
         frames.clear();
         frames.add(f);
@@ -447,6 +482,7 @@ final class Viewers {
 
     synchronized void wantKey() {
       frames.clear();
+      asideStill = null;
       needKey = true;
     }
 
@@ -465,6 +501,10 @@ final class Viewers {
       if (len != null) {
         inFlight--;
         inFlightBytes -= len;
+      }
+      if (asideStill != null && frames.isEmpty() && !needKey) {
+        frames.add(asideStill);
+        asideStill = null;
       }
       lastAck = System.currentTimeMillis();
       notifyAll();

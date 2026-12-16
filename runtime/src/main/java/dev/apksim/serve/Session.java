@@ -151,6 +151,26 @@ final class Session {
   private double frameIntervalMs = 100;
   private long lastFrameNanos;
   private boolean dropToKey;
+  /**
+   * The tab's socket asked for still frames (`still=1`: it can show a PNG): an H.264 frame flagged 2, a settled
+   * screen's exact pixels, sent once after the last H.264 frame of it (FrameStream.Stills). The instance's stream asks
+   * for them when the session's tab did as it started; a tab that rejoins without asking gets none (they are dropped
+   * here, {@link #stillTab}).
+   */
+  private volatile boolean tabStill;
+  /** A still frame that came while frames waited for the tab: sent once they have gone, unless a newer frame comes. Guarded by this. */
+  private byte[] asideStill;
+
+  /** A rejoining tab's `still=1` (or its absence), as it takes the session: what it may be sent from then on. */
+  private void stillTab(boolean asked) {
+    tabStill = asked;
+    // The stream of a later launch (a restart) asks as the tab now does.
+    if (asked) options.put("still", "1");
+    else options.remove("still");
+  }
+  /** Still frames sent to the tab, and those dropped here (the tab behind, or a newer frame came first). */
+  volatile long stillsSent;
+  private long stillsDropped;
   /** The stream is H.264 (the tab asked, and the instance has an encoder). */
   private volatile boolean h264;
   /** H.264 frames that may wait for the tab before it drops to the next keyframe. */
@@ -165,6 +185,7 @@ final class Session {
     this.app = app;
     // A copy the session updates as the tab changes its settings (trackSetting): a kept session records what it ended with.
     this.options = new java.util.concurrent.ConcurrentHashMap<>(options);
+    this.tabStill = "1".equals(options.get("still"));
     // The animation scale the app is launched with (the launcher takes the last --anim-scale), so a first toggle starts from it.
     List<String> launchArgs = app.launch();
     int animScaleIndex = launchArgs.lastIndexOf("--anim-scale");
@@ -349,6 +370,7 @@ final class Session {
     closeQuietly(relaywatch);  // no tab answers the app's relayed requests any more: they get their 502 now
     synchronized (this) {
       waiting.clear();
+      asideStill = null;
     }
   }
 
@@ -617,6 +639,8 @@ final class Session {
     Socket frames = stream = connect(p);
     // H.264 when the tab can decode it (it says so with codec=h264) and serve allows it; the instance answers which.
     String ask = serve.allowH264 && "h264".equals(options.get("codec")) ? " h264 " + serve.bitrateKbps : "";
+    // Still frames (flag 2) when the tab can show them: after the bit rate, where an older instance ignores the word.
+    if (!ask.isEmpty() && "1".equals(options.get("still"))) ask += " still";
     // bars: the tab shows the frames and nothing over them, so the instance draws the system bars into them (issue 738).
     stream.getOutputStream().write(("stream " + serve.quality + ask + " bars\n").getBytes(StandardCharsets.US_ASCII));
     controlPort = p;
@@ -1597,6 +1621,7 @@ final class Session {
       synchronized (this) {
         audiowatch = null;  // watchAudio opens one per instance
         waiting.clear();
+        asideStill = null;
         dropToKey = false;
         notifyAll();
       }
@@ -2180,7 +2205,8 @@ final class Session {
    * answer and `info` (the `i` message) written first. Answers null when it did, else why not (nothing written). The
    * caller then greets it ({@link #greetRejoined}), and frames flow after that.
    */
-  String rejoin(WebSocket nw, String token, Upgrade upgrade, java.util.function.Supplier<String> info) throws IOException {
+  String rejoin(WebSocket nw, String token, boolean still, Upgrade upgrade, java.util.function.Supplier<String> info)
+      throws IOException {
     WebSocket old;
     synchronized (this) {
       // The reloaded page may come before its old socket's close has been read (a proxy, a busy server): an armed hold
@@ -2202,6 +2228,9 @@ final class Session {
         }
         return "not this session's hold";
       }
+      // Still frames only for a page that says it shows them (an older page's decoder would take one for video), set
+      // before the socket is the session's: from then on frames flow (under this lock, as readFrames reads it).
+      stillTab(still);
       // The upgrade and the `i` message before the socket is the session's: from then on anything may write to it.
       upgrade.write();  // a failure leaves the token, for the page's next try
       holdToken = null;
@@ -2211,6 +2240,7 @@ final class Session {
       nw.onPong = this::ponged;
       // A new tab: a new frame window, and nothing it cannot decode (an H.264 delta needs its keyframe).
       waiting.clear();
+      asideStill = null;
       flying.clear();
       inFlight = 0;
       inFlightBytes = 0;
@@ -2322,10 +2352,34 @@ final class Session {
           System.err.printf("[serve] session %s: %s first frame after %d ms%n", id, app.name(), firstFrameMillis);
         }
         if (!h264) lastJpeg = frame;
+        if (h264 && isStill(frame)) {
+          // A still frame: outside the H.264 chain and the pacing. It goes only to a tab that asked, never queued behind
+          // video: with frames still waiting for a tab that is behind, it is put aside until they have gone (acked), so
+          // a settled screen still ends sharp; a newer frame that comes first replaces it (below), and it is never a
+          // reason for a keyframe.
+          synchronized (this) {
+            if (held || !tabStill) {
+              stillsDropped++;
+            } else if (!dropToKey && waiting.isEmpty()) {
+              waiting.add(frame);
+              notifyAll();
+            } else {
+              if (asideStill != null) stillsDropped++;
+              asideStill = frame;
+            }
+          }
+          continue;
+        }
         boolean askKey = false;
         int paceAsk = -1;
         synchronized (this) {
           if (held) continue;  // no tab until a rejoin, which starts from a keyframe (or the last JPEG): nothing waits
+          // A still frame not sent yet shows older pixels than this one: it goes.
+          if (h264 && waiting.removeIf(Session::isStill)) stillsDropped++;
+          if (asideStill != null) {
+            asideStill = null;
+            stillsDropped++;
+          }
           long n = System.nanoTime();
           // Gaps over 250 ms are a still screen (unchanged images are not sent), not the app's frame rate.
           double gap = (n - lastFrameNanos) / 1e6;
@@ -2375,6 +2429,11 @@ final class Session {
     if (!ended) stop("the screen stream ended (see the server log)");
   }
 
+  /** An H.264 stream's still frame (flag 2 at offset 20: FrameStream.Stills). */
+  private static boolean isStill(byte[] f) {
+    return f.length > 20 && f[20] == 2;
+  }
+
   private void sendFrames() {
     try {
       while (!ended) {
@@ -2386,7 +2445,9 @@ final class Session {
           f = waiting.poll();
           inFlight++;
           inFlightBytes += f.length;
-          flying.add(new long[] {System.nanoTime(), f.length});
+          // The third value marks a still frame: its ack keeps the window's count but says nothing of the tab's
+          // decoding speed (the pacer) or its round trip (an image decode, not a video frame's).
+          flying.add(new long[] {System.nanoTime(), f.length, h264 && isStill(f) ? 1 : 0});
           to = ws;
         }
         long now = System.nanoTime();
@@ -2405,7 +2466,8 @@ final class Session {
           }
           continue;
         }
-        framesSent++;
+        if (h264 && isStill(f)) stillsSent++;
+        else framesSent++;
         bytesSent += f.length;
       }
     } catch (InterruptedException e) {
@@ -2416,7 +2478,15 @@ final class Session {
   private synchronized void acked() {
     int paceAsk = -1;
     long[] f = flying.poll();
-    if (f != null) {
+    // A still frame put aside while the tab was behind goes once nothing waits before it.
+    if (asideStill != null && waiting.isEmpty() && !dropToKey && !held) {
+      waiting.add(asideStill);
+      asideStill = null;
+    }
+    if (f != null && f[2] == 1) {
+      inFlight--;
+      inFlightBytes -= f[1];
+    } else if (f != null) {
       inFlight--;
       inFlightBytes -= f[1];
       long t = System.nanoTime();
@@ -2428,6 +2498,10 @@ final class Session {
     notifyAll();
     // Under the lock, as the reader thread sends its own: paces must reach the instance in the pacer's order.
     if (paceAsk >= 0) sendStream("pace " + paceAsk + "\n");
+  }
+
+  private synchronized long stillsDropped() {
+    return stillsDropped;
   }
 
   private synchronized int pacerKeyDrops() {
@@ -3353,6 +3427,7 @@ final class Session {
         + ",\"ageS\":" + (System.currentTimeMillis() - started) / 1000 + ",\"idleS\":" + idle
         + ",\"idleLimitS\":" + serve.idleSeconds + ",\"stopping\":" + ended + ",\"held\":" + held() + ",\"framesSent\":" + framesSent + ",\"mbSent\":" + (bytesSent >> 20)
         + ",\"window\":" + window() + ",\"pingRttMs\":" + Math.round(pingRttMs()) + ",\"ackRttMs\":" + Math.round(ackRttMs()) + ",\"frameMs\":" + Math.round(frameIntervalMs) + ",\"keyDrops\":" + pacerKeyDrops() + ",\"paceMs\":" + pacerPaceMs() + ",\"busyMs\":" + Math.round(pacerBusyMs()) + ",\"tabFrameMs\":" + Math.round(tabFrameMs())
+        + ",\"stillsSent\":" + stillsSent + ",\"stillsDropped\":" + stillsDropped()
         + (viewers != null ? ",\"viewers\":" + viewers.json() : "") + "}";
   }
 

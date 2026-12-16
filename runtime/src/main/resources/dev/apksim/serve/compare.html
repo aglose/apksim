@@ -149,6 +149,7 @@ class Side {
     this.decoder = null; this.decoderCodec = ""; this.decoderW = 0; this.decoderH = 0; this.needKey = true; this.keyAsked = false;
     this.decoding = []; this.chain = Promise.resolve(); this.sessionId = ""; this.up = false; this.gen = 0; this.ts = 0;
     this.pending = [];  // commands sent before the socket opened
+    this.videoSeq = 0; this.still = null;  // the still frame decoding or waiting for the decoder (stillFrame)
   }
   say(text, button, action) {
     this.overlay.hidden = !text;
@@ -161,6 +162,7 @@ class Side {
     if (state.device) q.set("device", state.device);
     for (const k of ["locale", "fontscale", "open", "orientation"]) if (state[k]) q.set(k, state[k]);
     if (h264Ok) q.set("codec", "h264");
+    if (h264Ok && typeof createImageBitmap === "function") q.set("still", "1");
     this.reset();
     this.gen = gen;
     this.say("Starting…");
@@ -216,12 +218,38 @@ class Side {
       this.show(bmp, w, h);
     }).catch(() => { if (sock === this.sock) this.send("ack"); });
   }
-  show(image, w, h) {
+  // A still frame (flag 2: a settled screen's exact pixels as a PNG, after its last H.264 frame), as the main page
+  // shows it: never given to the decoder, drawn only if no video frame came meanwhile and none is still in the decoder,
+  // otherwise dropped; acknowledged once either way.
+  stillFrame(buf, w, h) {
+    this.dropStill();
+    const s = this.still = { seq: this.videoSeq, image: null, sock: this.sock, w, h };
+    createImageBitmap(new Blob([new Uint8Array(buf, 21)], { type: "image/png" })).then(bmp => {
+      if (this.still !== s) { bmp.close(); return; }
+      s.image = bmp;
+      this.showStill();
+    }).catch(() => { if (this.still === s) this.dropStill(); });
+  }
+  showStill() {
+    const s = this.still;
+    if (!s || !s.image || this.decoding.length) return;
+    this.still = null;
+    if (s.seq !== this.videoSeq || s.sock !== this.sock || ended) { s.image.close(); if (s.sock === this.sock) this.send("ack"); return; }
+    this.show(s.image, s.w, s.h, true);
+  }
+  dropStill() {
+    const s = this.still;
+    if (!s) return;
+    this.still = null;
+    if (s.image) s.image.close();
+    if (s.sock === this.sock) this.send("ack");
+  }
+  show(image, w, h, still) {
     if (w !== this.w || h !== this.h) { this.w = this.canvas.width = w; this.h = this.canvas.height = h; fit(); }
     this.ctx.drawImage(image, 0, 0, w, h);
     image.close();
     this.send("ack");
-    this.frames++;
+    if (!still) this.frames++;
     busyTries = 0;
     if (!this.overlay.hidden && !this.overlay.querySelector("button")) this.say(null);
     dirty = true;
@@ -231,9 +259,13 @@ class Side {
     // Frames queued in the decoder will never come out: each is acknowledged, or the server counts it in flight for good.
     for (let i = 0; i < this.decoding.length; i++) this.send("ack");
     this.decoder = null; this.decoding = []; this.needKey = true; this.keyAsked = false;
+    this.dropStill();
   }
   lost(why) { log(this.key.toUpperCase() + ": video: " + why); this.closeDecoder(); this.send("key"); this.keyAsked = true; }
   video(dv, buf, w, h) {
+    if (dv.getUint8(20) === 2) return this.stillFrame(buf, w, h);
+    this.videoSeq++;
+    this.dropStill();
     const key = dv.getUint8(20) === 1, data = new Uint8Array(buf, 21);
     if (key) {
       const codec = avcCodec(data);
@@ -242,8 +274,9 @@ class Side {
         const d = this.decoder = new VideoDecoder({
           output: frame => {
             const m = this.decoding.shift();
-            if (d !== this.decoder || !m || ended) { frame.close(); if (m) this.send("ack"); return; }
+            if (d !== this.decoder || !m || ended) { frame.close(); if (m) this.send("ack"); this.showStill(); return; }
             this.show(frame, m.w, m.h);
+            this.showStill();
           },
           error: e => {
             if (d !== this.decoder) return;
