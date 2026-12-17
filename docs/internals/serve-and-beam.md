@@ -130,7 +130,9 @@ drops to the next keyframe when 8 behind (asked of the instance at most once a s
 30 s without an ack. A viewer may send only `ack`, `key` and `t`. The tab's `maxfps` under 30 (a hidden tab's 1) is
 held back while anyone watches. Viewers' sockets give their place among the 128 connections back once joined.
 `scripts/share-check.py URL [--token FILE] [--viewers N] [--server-max N] [--stall] [--off]` checks the rules, one
-viewer and N at once (`scripts/share-swarm.java`, a thread each, or `--swarm python`; CI: 40 in `ci-smoke.sh`); a frame's
+viewer and N at once. The two-second check that refused input leaves the picture still starts clear of the
+server's minute boundary (`t` clock offset). The status-bar clock alone can send four frames, including the two
+refinements and a still, exceeding the check's limit of three. The swarm (`scripts/share-swarm.java`, a thread each, or `--swarm python`; CI: 40 in `ci-smoke.sh`) checks frame delivery. A frame's
 time is not its order (a picture sent again on request carries the time it was sent), so the chain check orders frames
 by the viewer that got the most. Measured on one Mac, viewers included: 300 at 120 fps with serve at 1.7 cores, 1,000 at
 60-113 fps and 4 Gbit/s with serve at 3.9 cores, the check's own Python tab being what fell behind. The switch: `POST /api/share?allow=on|off`

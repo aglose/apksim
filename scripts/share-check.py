@@ -443,7 +443,13 @@ def main():
         one.pump(0.5)
 
     # What a viewer sends is refused: a tap on the test app's FAB draws nothing.
+    # A status-bar minute change sends a new frame, two refinements and a still, even without
+    # input. Keep the two-second refusal check clear of that redraw on the server's clock.
+    owner.ws.send(f"t {time.time() * 1000}")
     owner.pump(1.0)
+    second = (time.time() + owner.offset / 1000) % 60
+    if second >= 57 or second < 1:
+        owner.pump((1 - second) % 60)
     n_owner = len(owner.frames)
     for cmd in ("tap 733 1533", "touch down 733 1533", "touch up 733 1533", "type hello", "back", "rotate left",
                 "shell s1 getprop", "rec save", "stats", "handoff", "maxfps 1", "device tablet"):
