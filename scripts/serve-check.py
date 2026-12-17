@@ -802,11 +802,12 @@ def check_h264(url, token, app, a):
     shader_s = time.time() - t_sh
     shader_mb_s = sum(f[3] for f in shader) / shader_s / 1e6
     check(len(shader) >= 3, f"H.264 frames on the Shader tab ({len(shader)})")
-    # A tab that stops acknowledging gets no more than two frames in flight; once it acknowledges again the stream
-    # starts over at a keyframe, not with frames it could no longer decode.
+    # A tab that stops acknowledging gets no more than its window in flight; once it acknowledges again the stream
+    # starts over at a keyframe, not with frames it could no longer decode. Wait past any delayed acks still queued
+    # plus enough time to overflow Session.MAX_WAITING (6) even on a 10 fps CPU shader (4 in flight + 7 waiting = 11).
     s.acking = False
     n0 = len(s.frames)
-    s.pump(1.0)
+    s.pump(2.0 + s.ack_delay)
     held = s.frames[n0:]
     s.acking = True
     for _ in held:
@@ -818,7 +819,8 @@ def check_h264(url, token, app, a):
     cap = a.in_flight if a.in_flight and a.in_flight <= 2 else max(2, a.in_flight or 24)
     check(len(held) <= cap, f"at most {cap} frames in flight to a tab that does not acknowledge ({len(held)})")
     if len(shader) >= 30:  # only where the app animates fast enough to fall behind (not the Linux image's CPU shader)
-        check(bool(resumed) and resumed[0][7], "after falling behind, the stream resumes at a keyframe")
+        check(bool(resumed) and resumed[0][7],
+              f"after falling behind, the stream resumes at a keyframe (got {len(resumed)}, first key={resumed[0][7] if resumed else None})")
     s.after(["touch down 130 1690", "touch up 130 1690"], 1.0)
     s.pump(1.0)  # past the settled screen's refinements, when a tab that asked would get its still frame
     check(not s.stills, f"a tab that did not ask (no still=1) gets no still frame ({len(s.stills)})")
