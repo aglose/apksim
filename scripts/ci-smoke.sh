@@ -444,9 +444,11 @@ drive 'wait until desc=refresh timeout=3000' | grep -q -- '-> ok [0-9]* {"count"
   || { echo "wait until did not answer beside a spinning ProgressBar" >&2; exit 1; }
 drive 'back' >/dev/null
 # A node shown after a delay and a spinner's label going away (apksim://faults?load=MS), and a timeout saying what is there.
+# `open` returns once startActivity queues the intent, before the new activity draws its first frame, so wait for the
+# loading label to appear before waiting for it to go away (otherwise `absent` can see the previous screen and answer ok 0).
 reply() { sed -n '$s/.*-> //p'; }
 shown="$(drive 'open apksim://faults?load=1500' 'wait until text=Trips loaded present 5000' | reply)"
-gone="$(drive 'open apksim://faults?load=1500' 'wait until textContains=Loading trips absent 5000' | reply)"
+gone="$(drive 'open apksim://faults?load=1500' 'wait until textContains=Loading trips present 5000' 'wait until textContains=Loading trips absent 5000' | reply)"
 late="$(drive 'wait until text=Trips loaded absent 500' | reply)"
 drive 'back' 'back' >/dev/null
 echo "wait until: shown ${shown%% \{*}, gone $gone, ${late%%: still*}"
