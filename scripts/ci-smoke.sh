@@ -513,7 +513,7 @@ echo "Capped at $cap fps: $capped"
 # with H.264 alone; for one built with VIDEO_DECODERS=h264,hevc set VIDEO_CHECK_ARGS=--hevc, which plays the Settings
 # tab's HEVC clip instead). scripts/video-check.py. Without libvtdecoder.so the image lists no video decoders and this fails.
 cp "$ROOT/testapks/media-fixture/clip.h264" "$ROOT/testapks/media-fixture/clip.h265" "$OUT/"
-python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work --grace 2 ${VIDEO_CHECK_ARGS:-} | tee "$OUT/video-check.log"
+python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work ${VIDEO_CHECK_ARGS:-} | tee "$OUT/video-check.log"
 drive 'tap 130 1690' 'wait 500' >/dev/null
 if [[ -n "$UISERVER" ]]; then
   python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER"

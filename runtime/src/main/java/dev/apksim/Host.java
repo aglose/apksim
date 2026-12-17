@@ -1111,6 +1111,8 @@ public class Host {
     long nowMs = SystemClock.uptimeMillis();
     long elapsedMs = (System.nanoTime() - clockSynced) / 1_000_000L;
     long maxSleepMs = controls.busy() ? Math.min(IDLE_SLEEP_MAX_MS, 40L) : IDLE_SLEEP_MAX_MS;
+    // ExoPlayer schedules work on its own looper. A still UI between pictures must not stall its clock.
+    if (dev.apksim.video.VideoSurfaces.videoPlaying()) maxSleepMs = Math.min(maxSleepMs, 8L);
     long sleepMs = maxSleepMs - Math.max(0, elapsedMs);
     Duration next = ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).getNextScheduledTaskTime();
     if (!next.isZero()) sleepMs = Math.min(sleepMs, next.toMillis() - nowMs - elapsedMs);

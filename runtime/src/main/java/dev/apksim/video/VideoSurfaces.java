@@ -41,6 +41,14 @@ public final class VideoSurfaces {
   /** libwebrtc frames dropped for --video blank (here: SimEglRenderer references org.webrtc, which not every app has). */
   static final java.util.concurrent.atomic.AtomicLong webrtcBlank = new java.util.concurrent.atomic.AtomicLong();
 
+  // A paused player can keep its codec and surface indefinitely. Only recent input needs clock ticks.
+  static volatile long lastVideoInputNanos;
+
+  public static boolean videoPlaying() {
+    long last = lastVideoInputNanos;
+    return last != 0 && System.nanoTime() - last < 500_000_000L;
+  }
+
   /** Video codecs configured so far, live or released (the report's `codecs` lists only live ones). */
   private static final java.util.concurrent.atomic.AtomicLong configured = new java.util.concurrent.atomic.AtomicLong();
   /** How long a laid-out view may hold its surface with nothing attached before one stderr line says so. */

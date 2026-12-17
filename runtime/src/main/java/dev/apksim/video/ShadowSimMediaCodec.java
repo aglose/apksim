@@ -322,6 +322,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     ByteBuffer[] inputs = ReflectionHelpers.getField(this, "inputBuffers");
     ByteBuffer in = index >= 0 && index < inputs.length ? inputs[index].duplicate() : null;
     if (in != null) in.limit(offset + size).position(offset);
+    if (size > 0) VideoSurfaces.lastVideoInputNanos = System.nanoTime();
     int heldBefore = decoder.held();
     long[] out = decoder.queue(in, presentationTimeUs, flags);
     if ((flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {

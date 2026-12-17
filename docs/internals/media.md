@@ -34,6 +34,11 @@ already blocked in dequeueOutputBuffer gets the first PCM before the format chan
 zero-filled, when it is created, so they start small and `sizeInputs` sizes them at configure from max-input-size
 (else 8 MB: a bound from the picture size can be too small for I_PCM frames): a fixed 8 MB held 80 MB per video codec
 (playing the test clip, whose player sets max-input-size: +100 → +16-33 MB).
+The playback looper also needs Host to advance the clock between pictures. After #796 raised the idle
+sleep limit to 250 ms, the test app could drop most of the clip even with zero decode errors. On Linux arm64,
+two consecutive 3 s samples after reopening the clip drew 19 and 11 pictures, against 173 and 182 with the
+old 40 ms limit. `ShadowSimMediaCodec` timestamps nonempty video input in `VideoSurfaces` so Host can cap
+idle sleep during playback (host.md). This leaves the same `video-check.py` deadline and frame count in CI.
 In async mode (Media3's default) Robolectric's start hands the app one input buffer and gives each back only when the
 output it became is released, so a player had one picture in flight and ExoPlayer decoded ~40 a second: a 1080p60
 clip showed ~9 pictures a second and dropped the rest as late. `handOutInputs` offers every buffer at start but the
