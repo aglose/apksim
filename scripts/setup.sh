@@ -26,7 +26,20 @@ echo "using $JDK"
 
 GRADLEW="$ROOT/testapks/composeapp/gradlew"
 step "Dependencies (Robolectric, android-all) into work/lib"
-JAVA_HOME="$JDK" "$GRADLEW" -q -p "$ROOT" deps --console=plain
+# Busy hosted runners sometimes hit Maven Central's rate limit. Retry just the download,
+# keeping Gradle's cache. A build error or an exhausted retry budget still fails setup.
+for delay in 20 60 0; do
+  if output=$(JAVA_HOME="$JDK" "$GRADLEW" -q -p "$ROOT" deps --console=plain 2>&1); then
+    [[ -z "$output" ]] || printf '%s\n' "$output"
+    break
+  else
+    status=$?
+    printf '%s\n' "$output" >&2
+    [[ "$delay" != 0 && "$output" == *"Received status code 429 "* ]] || exit "$status"
+    echo "Dependency download rate limited (HTTP 429), retrying in ${delay}s" >&2
+    sleep "$delay"
+  fi
+done
 for a in work/lib/*.aar; do [[ -e "$a" ]] && unzip -p "$a" classes.jar > "${a%.aar}.jar"; done
 
 step "Native runtime"

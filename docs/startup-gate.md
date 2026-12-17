@@ -22,7 +22,7 @@ Both headless and with `--no-network`. The two installs are:
 - **the anchor**: a published release, named in `scripts/startup-gate.json` (`anchor`), downloaded from GitHub
   Releases and checked against its `SHA256SUMS`;
 - **this commit**, built (`scripts/setup.sh --no-train`) and packaged (`scripts/package-release.sh`) as a release
-  would be.
+  would be. If Gradle gets HTTP 429 fetching dependencies, setup retries after 20 and 60 seconds before failing.
 
 Both are trained the same way, on the same APK (`apksim --train --headless APK`, each with its own `APKSIM_HOME`), and
 both launch the anchor's own test app (`apksim-testapp-VERSION.apk` from the same release), so the APK never changes under the
