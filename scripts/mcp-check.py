@@ -126,9 +126,20 @@ check('"FAB clicks: 1" -> "FAB clicks: 2"' in t2, "the reference stays valid: se
 action_bytes = len(t2)
 t = c.ok("nodes", selector="resId=fab")
 check(t.splitlines()[1:] and t.splitlines()[1].split()[0] == fab[0] and "#fab" in t, "nodes by selector: the FAB by its test tag, with its ref: " + t)
-t = c.ok("tap", selector="resId=fab")
+t = c.ok("tap", selector="resId=fab", until="text=FAB clicks: 3 present", read="resId=fab")
+check("waited " in t and "#fab" in t, "conditional tap reads the FAB")
 check('"FAB clicks: 2" -> "FAB clicks: 3"' in t, "tap by selector")
 
+t, res = c.tool("steps", steps=[
+    dict(action="tap", selector="resId=fab", until="text=FAB clicks: 3 absent"),
+    dict(action="tap", selector="resId=fab", until="text=Never here", timeout_ms=150),
+    dict(action="tap", selector="resId=fab")])
+check(res.get("isError") and "1. tap" in t and "2. tap failed" in t and "ran, do not repeat" in t
+      and "timed out" in t and "screen:" in t and "3. tap" not in t, "trace stops at failed wait: " + t)
+check("FAB clicks: 5" in c.ok("nodes"), "neither repeated the failed action nor ran the next")
+t = c.ok("steps", steps=[dict(action="tap", text="Trips", until="text=Italian vacation", read="desc=Rename")])
+check("waited " in t and "#rename-0" in t, "steps returns selected nodes")
+c.ok("tap", text="Home")
 t = c.ok("tap", text="Trips")
 check("Italian vacation" in t and "Tokyo weekend" in t, "tap by text switches tab")
 t = c.ok("tap", text="Italian vacation")
@@ -192,7 +203,7 @@ FAKE = textwrap.dedent("""\
         f = c.makefile("rw")
         for line in f:
             w = line.split()[0]
-            if mode == "silent" or (mode == "hangtap" and w == "tap"):
+            if mode == "silent" or (mode == "hangtap" and w == "tap") or (mode == "hangwait" and w == "wait"):
                 time.sleep(3600)
             if mode == "err" and w not in ("nodes", "activity", "config", "settle", "quit"):
                 f.write("error: nope\\n"); f.flush(); continue
@@ -227,6 +238,13 @@ qc.ok("launch", apk=apk)
 t, res = qc.tool("tap", x=5, y=5)
 check(res.get("isError") and "did not answer" in t and time.time() - t0 < 20, "a tap the app never answers ends in an error")
 check("Hello" in qc.ok("nodes"), "the next call works on a new connection")
+q.stdin.close(); q.wait(30)
+q, qc = stuck("hangwait", 2)
+qc.ok("launch", apk=apk)
+t0 = time.monotonic()
+t, res = qc.tool("steps", steps=[dict(action="back", until="text=Missing", timeout_ms=60000)] * 3)
+check(res.get("isError") and "1. back failed" in t and "ran, do not repeat" in t and "2. back" not in t
+      and time.monotonic() - t0 < 6, "one call deadline bounds even a stalled wait")
 q.stdin.close(); q.wait(30)
 # --- an instance's `error:` answer is the tool's error; a targeted swipe names one node; a fractional density passes
 q, qc = stuck("err", 5)

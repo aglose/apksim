@@ -41,12 +41,34 @@ first request. Only tools are offered.
 | `instances`, `quit` | List, stop. `instance` is optional while only one runs. |
 | `tap` | By `ref` (`e3`), by `text` (exact, else substring; several matches answer with their refs), by `selector` (below; it must name one node), or `x`,`y`. |
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text`/`selector` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
+| `steps` | Run up to 50 actions on one instance in order. Return the trace through the first failure. |
 | `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`. Values are matched against a pattern per setting. |
 | `nodes` | The screen, filtered by `text`; `bounds` adds coordinates. With `selector`: its matches, a line each: ref (or `@l,t,r,b` for a node `nodes` folds away), label, `#tag`, role, actions. |
 | `inspect` | The UI hierarchy for layout questions, views and Compose layout nodes together (docs/ui-inspection.md). `action` `tree` (default): an outline, a line a node (`id`, composable or class, `#resource-id` or test tag, text, bounds, state, `(File.kt:line)` or the layout XML, recompositions), at most `max_lines` (150), narrowed by `under` (an id), `depth`, `text`; `node`: everything about one `id` as JSON; `at`: the node at `x`,`y` and its path; `names` `on`/`off`: composables' names and call sites (on composes the screen again); `recompositions` `on`/`off`/`reset`. |
 | `screenshot` | An image, long side 640 px unless `max_size` says otherwise (0: full size). Only when called. |
 | `logcat`, `activity` | Tail of the app's log (`filter`, `lines`), top activity. |
 | `record` | `start`/`stop`/`status` of the flight recorder; `save` writes a `.apkrec` into `--out` (`docs/flight-recorder.md`; the replay lane plays it). |
+
+### Waiting for a change
+
+On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching node
+even while other parts of the screen animate. Append `absent` to wait for it to disappear or
+`present` to make the default explicit. Use `text=...` in the selector for a specific value.
+`timeout_ms` defaults to 5000 (0–60000). An optional `read` selector adds matching visible nodes
+from the first 50 matches after the wait. It also works with the default idle wait.
+
+For example, call `steps` with these arguments to open Trips and read its rename controls.
+
+```json
+{"steps":[
+  {"action":"tap","text":"Trips","until":"text=Italian vacation"},
+  {"action":"tap","text":"Italian vacation","until":"desc=Rename","read":"desc=Rename"}
+]}
+```
+
+Each step reports its wait time and result. The whole list shares one `--call-timeout`.
+If a wait fails, the action already ran. The error includes the trace so far and a screen
+excerpt when the instance still answers. Check the screen before retrying.
 
 ### What an answer looks like
 
@@ -55,7 +77,7 @@ tap 734,1486 ok | MainActivity
 ~ e1 "FAB clicks: 0" -> "FAB clicks: 1"
 ```
 
-After each action the server waits for `settle`, reads `nodes`, and lists `+` added, `-` removed and `~` changed
+By default the server waits for `settle`, reads `nodes`, and lists `+` added, `-` removed and `~` changed
 nodes against the last answer. A reference (`e1`) is never reused and stays with a node while it is on screen (the same
 text, or the same place with other text). A text-less clickable box holding one text node is folded into it, so a
 nav item or list row is one line; the answer lists changed, then added, then removed nodes, and more than 30 end with a pointer to `nodes` (so on a

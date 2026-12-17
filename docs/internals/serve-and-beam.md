@@ -571,6 +571,9 @@ the container); `audio-page-check.py` by hand in Chrome.
 
 ## MCP server
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
+`Server.finish_action` (#838) sends `wait until` in place of the final settle when asked, then updates refs and
+runs an optional `ui find` for `read`. `t_steps` calls only the five input tools, keeps the same instance and
+deadline and stops on the first error. The check counts taps across a timeout and stalls a fake instance in a wait.
 
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md

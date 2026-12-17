@@ -492,9 +492,42 @@ class Server:
         a = i.cmd("activity").rsplit(".", 1)[-1]
         return a
 
-    def answer(self, i, head, before_act):
+    def finish_action(self, i, head, before_act, a):
+        """The action has already run. Never retry it if its wait or read fails."""
+        started = time.monotonic()
+        try:
+            if "until" in a:
+                remaining = left()
+                ms = a.get("timeout_ms", 5000)
+                if remaining is not None:
+                    ms = min(ms, max(0, int(remaining * 1000) - 250))
+                self.act(i, "wait until %s %d" % (a["until"], ms))
+                note = ""
+            else:
+                note = self.settle(i)
+            elapsed = int((time.monotonic() - started) * 1000)
+            if "until" in a or "_step" in a:
+                note += " (waited %d ms)" % elapsed
+            result = self.answer(i, head, before_act, note)
+            if "read" in a:
+                found, total = self.select(i, a["read"])
+                result += "\nread: %d visible%s" % (len(found), " (first 50 matches)" if total > 50 else "")
+                result += "".join("\n" + found_line(n) for n in found)
+            return result
+        except Fail as e:
+            error = "%s ran, do not repeat (after %d ms): %s" % (head, (time.monotonic() - started) * 1000, e)
+            if "until" in a and (left() is None or left() > 0.1):
+                try:
+                    i.tree.update(self.nodes(i))
+                    error += "\nscreen: " + "; ".join(line(n) for n in i.tree.nodes[:12])
+                except Fail:
+                    pass
+            raise Fail(error)
+
+    def answer(self, i, head, before_act, note=None):
         """Settle, read the tree and answer with what changed since the last answer."""
-        note = self.settle(i)
+        if note is None:
+            note = self.settle(i)
         act = self.activity(i)
         added, removed, changed = i.tree.update(self.nodes(i))
         lines = describe_change(added, removed, changed)
@@ -622,7 +655,9 @@ class Server:
         if a.get("ref"):
             return self.resolve(i, a["ref"])
         if a.get("selector"):
-            ex, _ = self.select(i, a["selector"])
+            ex, total = self.select(i, a["selector"])
+            if total > 50:
+                raise Fail("%d nodes match: narrow the selector" % total)
             if len(ex) != 1:
                 raise Fail("no node matches %s: call nodes" % a["selector"] if not ex else "%d nodes match: narrow the selector or use a ref (%s)" % (
                     len(ex), "; ".join(found_line(n) for n in ex[:6])))
@@ -648,11 +683,40 @@ class Server:
             raise Fail("give ref, text, selector, or x and y")
         return before, x, y
 
+    def action(self, name, a):
+        for key in ("until", "read"):
+            if key in a:
+                v = a[key]
+                if not isinstance(v, str) or not v.strip() or any(ord(c) < 32 for c in v):
+                    raise Fail(key + ": expected a selector without control characters")
+        ms = a.get("timeout_ms", 5000)
+        if type(ms) is not int or not 0 <= ms <= 60000:
+            raise Fail("timeout_ms: expected 0 to 60000")
+        return getattr(self, "t_" + name)(a)
+
+    def t_steps(self, a):
+        steps = a.get("steps")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 50:
+            raise Fail("steps: expected 1 to 50 actions")
+        i = self.get(a)
+        trace = []
+        for index, step in enumerate(steps, 1):
+            name = step.get("action") if isinstance(step, dict) else None
+            prefix = "%d. %s " % (index, name)
+            try:
+                if name not in ACTIONS or "instance" in step:
+                    raise Fail("expected tap, type, key, swipe or back on the same instance")
+                result = self.action(name, dict(step, instance=i.id, _step=True))
+            except (Fail, ValueError, TypeError, KeyError) as e:
+                raise Fail("\n".join(trace + [prefix + "failed: " + str(e)]))
+            trace.append("%d. %s" % (index, result))
+        return "\n".join(trace)
+
     def t_tap(self, a):
         i = self.get(a)
         before, x, y = self.tap_point(i, a)
         r = self.act(i, "tap %d %d" % (x, y))
-        return self.answer(i, "tap %d,%d %s" % (x, y, r if r != "ok" else "ok"), before)
+        return self.finish_action(i, "tap %d,%d %s" % (x, y, r if r != "ok" else "ok"), before, a)
 
     def t_type(self, a):
         i = self.get(a)
@@ -670,7 +734,7 @@ class Server:
                 r = self.act(i, "key SPACE %d" % len(part))
             elif part:
                 r = self.act(i, "type " + part)  # never logged here: only the length is echoed
-        return self.answer(i, "typed %d chars %s" % (len(t), r), before)
+        return self.finish_action(i, "typed %d chars %s" % (len(t), r), before, a)
 
     def t_key(self, a):
         i = self.get(a)
@@ -680,7 +744,7 @@ class Server:
         mods = [m for m in a.get("modifiers", []) if m in ("ctrl", "shift", "alt", "meta")]
         before = self.prepare(i)
         r = self.act(i, "key %s %d %s" % (k, max(1, min(int(a.get("count", 1)), 50)), " ".join(mods)))
-        return self.answer(i, "key " + k + ("" if r == "ok" else " " + r), before)
+        return self.finish_action(i, "key " + k + ("" if r == "ok" else " " + r), before, a)
 
     def t_swipe(self, a):
         i = self.get(a)
@@ -705,12 +769,12 @@ class Server:
                 raise Fail("give direction, or x1 y1 x2 y2")
         # `drag`: no fling, so the scroll is the distance asked for.
         r = self.act(i, "drag %d %d %d %d %d" % (x1, y1, x2, y2, max(50, min(int(a.get("ms", 300)), 3000))))
-        return self.answer(i, "swipe %d,%d>%d,%d %s" % (x1, y1, x2, y2, r), before)
+        return self.finish_action(i, "swipe %d,%d>%d,%d %s" % (x1, y1, x2, y2, r), before, a)
 
     def t_back(self, a):
         i = self.get(a)
         before = self.prepare(i)
-        return self.answer(i, "back " + self.act(i, "back"), before)
+        return self.finish_action(i, "back " + self.act(i, "back"), before, a)
 
     def t_open_url(self, a):
         i = self.get(a)
@@ -951,6 +1015,20 @@ TOOLS = [
     ("record", "Flight recorder: start, stop, status, or save a .apkrec bundle to the output folder (for replay).", S(
         {"action": {"type": "string", "enum": ["start", "stop", "save", "status"]}, "name": STR}, ["action"])),
 ]
+ACTIONS = ("tap", "type", "key", "swipe", "back")
+step_schemas = []
+for name, _, schema in TOOLS:
+    if name in ACTIONS:
+        props = schema["properties"]
+        props.update(until=dict(SEL, description="Wait for a selector, optionally followed by present or absent, instead of idle"),
+                     timeout_ms={"type": "integer", "minimum": 0, "maximum": 60000, "default": 5000},
+                     read=dict(SEL, description="Return matching nodes after the wait"))
+        fields = {k: v for k, v in props.items() if k != "instance"}
+        fields["action"] = {"const": name}
+        step_schemas.append(dict(schema, properties=fields, required=["action"] + schema["required"]))
+TOOLS.append(("steps", "Run actions in order on one instance. Stops on failure and returns the trace.",
+              S({"steps": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"oneOf": step_schemas}}}, ["steps"])))
+
 # Tools that only read: hints for clients that ask before acting.
 READ_ONLY = {"instances", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
 
@@ -1040,7 +1118,7 @@ def main():
                     continue
                 DEADLINE[0] = time.time() + LIMITS["launch" if name == "launch" else "call"]
                 try:
-                    r = fn(a)
+                    r = srv.action(name, a) if name in ACTIONS else fn(a)
                     content = r if isinstance(r, list) else [{"type": "text", "text": r}]
                     send({"jsonrpc": "2.0", "id": rid, "result": {"resultType": "complete", "content": content}})
                 except Fail as e:
