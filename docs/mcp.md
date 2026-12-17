@@ -87,7 +87,8 @@ new screen it is what went that is cut, not what came). A node line is
 ### Selectors
 
 `selector` is the instance's `ui find` (docs/internals/control-commands.md): `KEY=VALUE` words, all of which a node
-must meet. Keys: `text` (the whole text, any case), `textContains`, `desc` (content description), `resId` or
+must meet. MCP automatically adds `visible=true` to match only visible nodes. Omit `visible` from your selectors.
+Keys: `text` (the whole text, any case), `textContains`, `desc` (content description), `resId` or
 `testTag` (a View's resource id, whole or after `:id/`, or a Compose test tag, with testTagsAsResourceId on or off),
 `role` (`Button`, `TextView`, `Tab`...: the role description, else the class name), `clickable`, `enabled`, `field`
 (`true`/`false`). `desc=Rename resId=rename-1` is the second of three icons labelled "Rename". A `tap` or `type`
