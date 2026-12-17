@@ -19,6 +19,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,
   never registered its natives (`UnsatisfiedLinkError: NativeRunnable.run()` on the JS thread). `onloadfixture.c` /
   `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`.
+- On arm64 the loader gives the module a read-only page just after its image (after any moved data). Each
+  `mrs xN, tpidr_el0` becomes an `adrp` of that page, with a process-wide random stack guard at +0x28. The Mac used
+  Darwin's TPIDRRO_EL0, whose slot read zero here and belongs to the host. Like arm64 Linux, the Mac now returns
+  TLSDESC offsets relative to the module page and saves all SIMD registers in the resolver. TLS variables themselves
+  still use a pthread key per module. Other bionic slots and using the raw thread pointer as an identity are unsupported.
+  `NativeLoaderTest.stackGuardIsStableOnEveryThread` also checks for a zero guard. A failed check in an APK still
+  aborts, with the calling library and offset on the Mac. `__memchr_chk` (both hosts, checked by `bionicExtras`)
+  checks the buffer size before calling memchr. Issue 866: a local arm64 harness loading React Native 0.87.1, Hermes
+  and Quick MD5 3.0.9 returned the right digest for `abc` before and after, with the missing import warnings gone
+  after. The reported app's abort was not reproduced.
+- Issue 848: writable LOADs are copied into anonymous pages even when the file offset is unaligned. A synthetic
+  library with the three reported LOADs, RELATIVE relocations and a table at 0x785d8c0 passed 30,000 indexed
+  reads and the .bss check locally. `NativeLoaderTest.relocatedStringsOnNativeThread` covers a smaller table after
+  RELRO and a multi-page .bss. No segment mapping change. For a SIGBUS, compare the instruction and fault addresses
+  in the launcher summary (host.md).
 - `__fwrite_chk` (FORTIFY's fwrite, React Native's glog): `fwrite`, aborting as bionic does when the write would read
   past the caller's buffer. Was a stub returning 0.
 - Exported `Java_*` functions are registered by `ElfLoader.bindJavaSymbols` (JNI's by-name lookup cannot see ELF

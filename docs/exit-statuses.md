@@ -19,6 +19,12 @@ so a script or a CI job can tell a finished run from a crashed one from a hung o
 A status over 128 is also what a shell reports for a process a signal killed (`kill -9`: 137, SIGTERM: 143); apksim
 does not rewrite those.
 
+For a native crash, save the launcher's stderr before launching again. The next launch can remove the JVM's full
+report. The exit line identifies the failing instruction. The `siginfo:` line, when present, gives the signal code
+and fault address (`si_addr`). If that address belongs to a loaded APK library, the launcher adds its library and
+offset. The instruction and the data it accessed can be in different libraries. On macOS a native stack protector
+abort also names the library and offset of the call to `__stack_chk_fail` when available.
+
 ## `--timeout SEC`
 
 Ends the run with status 124 after `SEC` seconds, counted from the start of the launch (a warm launch: from the

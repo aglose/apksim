@@ -172,7 +172,8 @@ one-byte entries, under a `NUL class NUL method` key and the same key with a tra
 `.dex` files. When the translator miscompiles a new shape, add it there and check it fails before the fix.
 The native loader's is `testapks/loader-fixture` (`loaderfixture.c`, built with the NDK by its `build.sh` into the
 test app's `jniLibs` for arm64-v8a and x86_64; the `.so` files are committed so the test app needs no NDK), run by
-`NativeLoaderTest` in the suite, so on the Mac and in both Linux images: the stack guard through the thread pointer,
+`NativeLoaderTest` in the suite, so on the Mac and in both Linux images: the nonzero stack guard through the thread pointer,
+a relocated string table after RELRO read on a native thread, fortified memchr,
 TLS on several threads with registers live across the access (TLSDESC on arm64), barriers (reused, destroyed at once), mutexes and condition
 variables at 4 mod 8 (boxed on both Linux architectures), thread attributes with `pthread_getattr_np` and an app-supplied stack, setjmp/longjmp into bionic's jmp_buf, and
 what Flutter's engine and Dart need first (`pipe2`, `eventfd`, epoll level-triggered, edge-triggered and one-shot, system

@@ -138,8 +138,8 @@ Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s f
 TLS), `native/linux/bionic_linux.c` (bionic→glibc: only what differs, since both use the Linux kernel ABI and
 the same calling convention) and `native/linux/jnibridge_linux.c` (no varargs translation needed). On arm64, Android
 code reads its stack-protector guard at `[TPIDR_EL0 + 0x28]`, which on Linux is glibc's thread pointer: the loader
-rewrites each `mrs xN, tpidr_el0` into an `adrp` of a read-only page placed after the module, holding the guard (as the
-Mac points the read at `TPIDRRO_EL0`), and TLSDESC accesses resolve against that page. glibc's `pthread_mutex_t` and
+rewrites each `mrs xN, tpidr_el0` into an `adrp` of a read-only page placed after the module, holding the guard
+(on both Linux and macOS), and TLSDESC accesses resolve against that page. glibc's `pthread_mutex_t` and
 `pthread_attr_t` are larger than bionic's on arm64 (48 and 64 bytes against 40 and 56), so the shim keeps a glibc
 object beside each, as the Mac shim does. Both Linux shims map `setjmp`/`sigsetjmp` to glibc's `_setjmp`: glibc's
 `setjmp` also saves the signal mask, past the end of bionic's smaller `jmp_buf`.

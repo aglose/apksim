@@ -79,6 +79,30 @@ static int start_threads(pthread_t *t, int n, void *(*fn)(void *), void *arg, si
   return 0;
 }
 
+// A relocated string table in the writable LOAD after RELRO, followed by a multi-page .bss (#848).
+// Keep the actual indexed loads on a native thread, even under optimization.
+static const char *volatile names[] = {"first", "middle", "last"};
+static volatile unsigned char tail[49153];
+
+static void *table_thread(void *unused) {
+  for (size_t i = 0; i < sizeof tail; i += 4096) {
+    if (tail[i]) return "nonzero .bss";
+    tail[i] = 1;
+    tail[i] = 0;
+  }
+  for (int i = 0; i < 3; i++) {
+    if (strcmp(names[i], i == 0 ? "first" : i == 1 ? "middle" : "last")) return "wrong relocated string";
+  }
+  return "ok";
+}
+
+static const char *check_table(void) {
+  pthread_t t;
+  void *result;
+  if (pthread_create(&t, NULL, table_thread, NULL) || pthread_join(t, &result)) FAIL("table thread failed");
+  return result;
+}
+
 // ---------------------------------------------------------------- stack guard
 // The guard the stack protector compares: [thread pointer + 0x28] on both architectures.
 static uintptr_t guard_word(void) {
@@ -121,6 +145,7 @@ static void *guard_thread(void *p) {
 }
 
 static const char *check_stack_guard(void) {
+  if (!guard_word()) FAIL("the stack guard is zero");
   unsigned want = guard_rounds();
   enum { N = 4 };
   pthread_t t[N];
@@ -1241,6 +1266,7 @@ size_t __fread_chk(void *, size_t, size_t, FILE *, size_t);
 ssize_t __pread_chk(int, void *, size_t, off_t, size_t);
 ssize_t __pwrite_chk(int, const void *, size_t, off_t, size_t);
 ssize_t __readlink_chk(const char *, char *, size_t, size_t);
+void *__memchr_chk(const void *, int, size_t, size_t);
 char *__strncpy_chk2(char *, const char *, size_t, size_t, size_t);
 int *__get_h_errno(void);
 #include <android/trace.h>
@@ -1274,6 +1300,8 @@ static const char *check_bionic_extras(const char *dir) {
   memset(dst, 'x', sizeof dst);
   __strncpy_chk2(dst, "abc", sizeof dst, sizeof dst, 4);
   if (strcmp(dst, "abc") || dst[7] != 0) FAIL("__strncpy_chk2 did not copy and pad");
+  if (__memchr_chk(dst, 'b', 2, sizeof dst) != dst + 1 || __memchr_chk(dst, 'b', 1, sizeof dst) ||
+      __memchr_chk(dst, 0, sizeof dst, sizeof dst) != dst + 3) FAIL("__memchr_chk searched the wrong range");
   int *h = __get_h_errno();
   if (!h) FAIL("__get_h_errno returned NULL");
   *h = 3;  // NO_RECOVERY: h_errno is a writable int
@@ -1457,6 +1485,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
   const char *r = !strcmp(name, "stackGuard") ? check_stack_guard()
+                  : !strcmp(name, "table")    ? check_table()
                   : !strcmp(name, "tls")      ? check_tls()
                   : !strcmp(name, "mutex")    ? check_mutex()
                   : !strcmp(name, "cond")     ? check_cond()

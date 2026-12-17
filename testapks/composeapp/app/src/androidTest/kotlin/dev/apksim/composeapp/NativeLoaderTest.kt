@@ -67,6 +67,8 @@ class NativeLoaderTest {
     }
   }
 
+  @Test fun relocatedStringsOnNativeThread() = assertEquals("ok", LoaderFixture.check("table"))
+
   @Test fun stackGuardIsStableOnEveryThread() = assertEquals("ok", LoaderFixture.check("stackGuard"))
 
   @Test fun threadLocalsArePerThreadAndKeepRegisters() = assertEquals("ok", LoaderFixture.check("tls"))

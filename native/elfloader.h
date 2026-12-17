@@ -41,7 +41,7 @@ typedef struct Module {
   size_t tls_memsz;
   pthread_key_t tls_key;
   int tls_key_ready;
-  // arm64 Linux only: the page this module's code sees as its thread pointer (see patch_thread_pointer).
+  // arm64: the page this module's code sees as its thread pointer (see patch_thread_pointer).
   uintptr_t tp;
   // macOS only: writable data moved off a 16 KB page it shared with code (elfloader.c, plan_data_move): what the
   // file puts at [moved_lo, moved_hi) lives moved_by bytes further on.

@@ -1093,7 +1093,11 @@ static int s_api_level(void) { return 36; }
 // native code format (and print) every verbose and debug line.
 static int s_log_is_loggable(int prio, const char *tag, int default_prio) { return prio >= default_prio; }
 static void s_stack_chk_fail(void) {
-  fprintf(stderr, "[apksim] stack corruption detected in native code\n");
+  // Name the call instruction, so even a stripped library can be symbolized against the same build.
+  uintptr_t pc = (uintptr_t)__builtin_return_address(0) - 4;
+  Module *m = elf_module_for((void *)pc);
+  if (m) fprintf(stderr, "[apksim] stack corruption detected in native code in %s+0x%lx\n", m->name, pc - m->base);
+  else fprintf(stderr, "[apksim] stack corruption detected in native code\n");
   abort();
 }
 // assert() in bionic: the message a device logs, then abort.
@@ -1310,6 +1314,10 @@ static ssize_t s_write_chk(int f, const void *b, size_t n, size_t c) { return ev
 static void fortify_fatal(const char *fn, size_t n, size_t c) {
   fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
   abort();
+}
+static void *s_memchr_chk(const void *s, int ch, size_t n, size_t c) {
+  if (n > c) fortify_fatal("memchr", n, c);
+  return memchr(s, ch, n);
 }
 static char *s_strncpy_chk2(char *d, const char *s, size_t n, size_t dst_len, size_t src_len) {
   if (n > dst_len) fortify_fatal("strncpy", n, dst_len);
@@ -1529,6 +1537,7 @@ static const Entry table[] = {
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
     E("__read_chk", s_read_chk), E("__write_chk", s_write_chk), E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("__ctype_get_mb_cur_max", s_ctype_mb_cur_max),
+    E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
     E("__gnu_strerror_r", s_gnu_strerror_r), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),

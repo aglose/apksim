@@ -86,6 +86,14 @@ public final class CrashCheck {
     List<String> m = run(launcher, dir.resolve("hs_err_pid7.log"));
     check("launcher: a mapped library's address (" + (m.isEmpty() ? "no output" : m.get(0)) + ")",
         !m.isEmpty() && m.get(0).equals("[apksim] exit 134: native crash: SIGSEGV in lib/arm64-v8a/libfoo.so+0x46f8"));
+    check("launcher: null fault address", has(m, "[apksim]   siginfo: si_signo: 11 (SIGSEGV), si_addr: 0x0"));
+    Files.writeString(dir.resolve("hs_err_pid7.log"), bare.replace("SIGSEGV (0xb)", "SIGBUS (0xa)")
+        .replace("11 (SIGSEGV), si_addr: 0x0", "10 (SIGBUS), si_code: 2 (BUS_ADRERR), si_addr: 0x0000007000100018"));
+    List<String> bus = run(launcher, dir.resolve("hs_err_pid7.log"));
+    check("launcher: faulting instruction and data address in different libraries",
+        bus.get(0).endsWith("SIGBUS in lib/arm64-v8a/libfoo.so+0x4608")
+            && has(bus, "[apksim]   siginfo: si_signo: 10 (SIGBUS), si_code: 2 (BUS_ADRERR), si_addr: 0x0000007000100018 (lib/arm64-v8a/libbar.so+0x18)"));
+    check("launcher: no register dump or environment", bus.stream().noneMatch(line -> line.contains("secret")));
     check("launcher: the marker for the abort handler", Files.exists(dir.resolve("crash-reported")));
     // A missing report: a line saying so, never a failure.
     List<String> none = run(launcher, dir.resolve("nothing-here.log"));

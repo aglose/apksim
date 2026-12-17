@@ -237,6 +237,16 @@ EOF
       /^# +SIG[A-Z0-9]+ \(0x/ && !sig { sig = $0; sub(/^# +/, "", sig); sub(/ .*/, "", sig) }
       want { f2 = $0; sub(/^# +[A-Za-z] +/, "", f2); frame = f2; want = 0 }
       /^# Problematic frame:/ { want = 1 }
+      # Keep the fault address distinct from the instruction that touched it. The next launch can
+      # sweep the report before the user sees it. Only take the signal line, never registers.
+      /^siginfo:/ && !info {
+        info = $0
+        if (match(info, /si_addr: *0x[[:xdigit:]]+/)) {
+          addr = substr(info, RSTART, RLENGTH); sub(/^si_addr: */, "", addr)
+          target = mapped(addr)
+        }
+        sec = ""
+      }
       /^(Native|Java) frames:/ { sec = ($1 == "Native") ? "n" : "j"; left = 16 }
       /^$/ { sec = "" }
       sec != "" && left > 0 {
@@ -255,6 +265,7 @@ EOF
         sub(/ @ .*/, "", fn); gsub(/[ \t]+/, " ", fn); sub(/^ /, "", fn); sub(/ $/, "", fn)
         where = lib != "" ? lib (fn != "" ? " (" fn ")" : "") : fn
         printf "[apksim] exit %s: native crash: %s%s\n", status, (sig != "" ? sig : "fatal error"), (where != "" ? " in " where : "")
+        if (info != "") printf "[apksim]   %s%s\n", info, (target != "" ? " (" target ")" : "")
         printf "%s%s", body["n"], body["j"]
         printf "[apksim] the full report: %s\n", file
       }' "$2" >&2 2>/dev/null

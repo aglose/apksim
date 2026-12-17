@@ -279,6 +279,10 @@ static void fortify_fatal(const char *fn, size_t n, size_t c) {
   fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
   abort();
 }
+static void *s_memchr_chk(const void *s, int ch, size_t n, size_t c) {
+  if (n > c) fortify_fatal("memchr", n, c);
+  return memchr(s, ch, n);
+}
 static char *s_strncpy_chk2(char *d, const char *s, size_t n, size_t dst_len, size_t src_len) {
   if (n > dst_len) fortify_fatal("strncpy", n, dst_len);
   if (n > src_len && strnlen(s, src_len) == src_len) fortify_fatal("strncpy (read)", n, src_len);
@@ -576,6 +580,7 @@ static const Entry table[] = {
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),
     E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
     E("__memcpy_chk", s_memcpy_chk),
+    E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("ATrace_beginSection", s_noop), E("ATrace_endSection", s_noop), E("ATrace_isEnabled", s_zero),

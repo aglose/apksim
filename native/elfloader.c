@@ -331,8 +331,6 @@ static void apply_relr(Module *m, const uint64_t *r, size_t bytes) {
 }
 
 #ifdef __APPLE__
-// Android code reads its thread pointer from TPIDR_EL0 (stack protector, TLS). macOS keeps that in
-// TPIDRRO_EL0, so patch the instruction. Stack-guard reads then see a stable per-thread value.
 // On macOS Apple Silicon, EL0 cannot execute `mrs xN, CTR_EL0` inside NDK compiler-rt's __aarch64_sync_cache_range /
 // __clear_cache (used by libffi/JNA after emitting closure trampolines), causing SIGILL. Redirect both to
 // sys_icache_invalidate before the code segment becomes RX.
@@ -359,28 +357,26 @@ static void patch_clear_cache(Module *m) {
   }
 }
 
-static void patch_thread_pointer(uint8_t *start, size_t size) {
-  uint32_t *code = (uint32_t *)start;
-  size_t n = size / 4;
-  for (size_t i = 0; i < n; i++) {
-    if ((code[i] & 0xffffffe0) == 0xd53bd040) code[i] = 0xd53bd060 | (code[i] & 0x1f);
-  }
-}
-#elif defined(__aarch64__)
-// Android code reads its thread pointer from TPIDR_EL0: the stack protector's guard is at [tp + 0x28] (bionic's
-// TLS_SLOT_STACK_GUARD), and TLSDESC accesses add tlsdesc_resolver's result to it. On Linux that register is glibc's,
-// and [tp + 0x28] lies in its static TLS, which can change under a running function ("stack smashing detected").
-// TPIDRRO_EL0, which macOS leaves free, reads as zero for 64-bit Linux processes. So each `mrs xN, tpidr_el0` becomes
-// `adrp xN, <the module's tp page>`: the page after the module (always within ADRP's +-4 GB), read-only, holding a
-// random guard at +0x28. TLSDESC results are offsets from that page (tlsdesc_resolve_c). The page is the same for
-// every thread, which the guard allows; code that writes bionic TLS slots through it faults instead of racing.
+#endif
+
+#ifdef __aarch64__
+// Bionic reads its stack guard at [TPIDR_EL0 + 0x28]. Neither glibc TLS nor Darwin's TPIDRRO_EL0
+// slots belong to Android (the Darwin slot can even be zero). Replace mrs with adrp of a read-only
+// page just past this module, within ADRP range. TLSDESC offsets use the same base. The guard is
+// process-wide, while each thread's actual TLS block still lives under a pthread key.
 static uint64_t stack_guard;
 
-static void map_tp_page(Module *m, size_t page) {
-  if (!stack_guard && getrandom(&stack_guard, sizeof stack_guard, 0) != sizeof stack_guard) stack_guard = 0x5a17c0de;
-  mprotect((void *)m->tp, page, PROT_READ | PROT_WRITE);
+static int map_tp_page(Module *m, size_t page) {
+  if (!stack_guard) {
+#ifdef __APPLE__
+    arc4random_buf(&stack_guard, sizeof stack_guard);
+#else
+    if (getrandom(&stack_guard, sizeof stack_guard, 0) != sizeof stack_guard) return -1;
+#endif
+  }
+  if (mprotect((void *)m->tp, page, PROT_READ | PROT_WRITE)) return -1;
   ((uint64_t *)m->tp)[5] = stack_guard;
-  mprotect((void *)m->tp, page, PROT_READ);
+  return mprotect((void *)m->tp, page, PROT_READ);
 }
 
 static void patch_thread_pointer(Module *m, uint8_t *start, size_t size) {
@@ -552,7 +548,7 @@ static long patch_moved_refs(const Module *m, const uint8_t *file, size_t file_s
 // inaccessible reservation again, and the arena's next address put back when nothing was placed after it, so a
 // library whose System.loadLibrary keeps failing does not use up the arena.
 static void release_range(uintptr_t base, size_t total, size_t page) {
-  // The page after the range too: arm64 Linux keeps the module's thread-pointer page there (map_tp_page).
+  // The page after the range too: arm64 keeps the module's thread-pointer page there (map_tp_page).
   size_t len = base + total + page <= elf_arena_hi ? total + page : total;
   mmap((void *)base, len, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
   if (arena_next == base + total + page) arena_next = base;
@@ -963,14 +959,16 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   if (plan) total = (move_hi + move_by + page - 1) & ~(page - 1);
 #endif
   uintptr_t base = arena_next;
-  if (base + total > elf_arena_hi) {
+  if (elf_arena_hi - base < page || total > elf_arena_hi - base - page) {
     close(fd);
+    munmap(file, st.st_size);
     snprintf(err, errlen, APK_ENTRY ": no address space left for native libraries", base_name);
     goto done;
   }
   arena_next = base + total + page;
   if (mprotect((void *)base, total, PROT_READ | PROT_WRITE)) {
     close(fd);
+    munmap(file, st.st_size);
     release_range(base, total, page);
     snprintf(err, errlen, APK_ENTRY ": mprotect failed", base_name);
     goto done;
@@ -1024,9 +1022,15 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
             " %ld instructions repointed\n", base_name, (unsigned long long)move_lo, (unsigned long long)move_hi, patched);
   }
 #endif
-#if !defined(__APPLE__) && defined(__aarch64__)
-  m->tp = base + span;  // the guard page arena_next leaves after every module; before relocations (TLSDESC)
-  map_tp_page(m, page);
+#ifdef __aarch64__
+  m->tp = base + total;  // after any moved data, before relocations (TLSDESC)
+  if (map_tp_page(m, page)) {
+    munmap(file, st.st_size);
+    free(m);
+    release_range(base, total, page);
+    snprintf(err, errlen, APK_ENTRY ": cannot set up the stack guard", base_name);
+    goto done;
+  }
 #endif
   m->phdr = (const void *)(base + *(uint64_t *)(file + 32) - ph[0].offset + ph[0].vaddr);
   m->phnum = phnum;
@@ -1152,15 +1156,16 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
     uintptr_t to = (base + ph[i].vaddr + ph[i].memsz + page - 1) & ~(page - 1);
     if (ph[i].flags & 1) {
       int prot = PROT_READ | PROT_EXEC;
+#ifdef __aarch64__
+      patch_thread_pointer(m, (uint8_t *)(base + ph[i].vaddr), ph[i].filesz);
+#endif
 #ifdef __APPLE__
-      patch_thread_pointer((uint8_t *)(base + ph[i].vaddr), ph[i].filesz);
       sys_icache_invalidate((void *)from, to - from);
       // Read+execute for every 16 KB page with code in it. In a 4 KB-aligned library that takes in the neighbouring
       // segments' bytes on the same pages: read-only data before, RELRO after (relocated by now, and read-only on a
       // device too). Other writable data that shared such a page was moved (plan_data_move).
 #else
 #ifdef __aarch64__
-      patch_thread_pointer(m, (uint8_t *)(base + ph[i].vaddr), ph[i].filesz);
       // The code was copied in as data: the instruction cache must not keep stale lines for these addresses.
       __builtin___clear_cache((char *)from, (char *)to);
 #endif
@@ -1237,48 +1242,36 @@ void tlsdesc_resolver(void) {
   fprintf(stderr, "[apksim] TLSDESC relocations are not supported on x86_64\n");
   abort();
 }
-#elif !defined(__APPLE__)
-// arm64 Linux: the thread pointer the module's code reads is its tp page (patch_thread_pointer).
+#else
+// arm64: the thread pointer the module's code reads is its tp page (patch_thread_pointer).
 __attribute__((visibility("hidden"))) int64_t tlsdesc_resolve_c(TlsDesc *d) {
   return (int64_t)(tls_block(d->module) + d->offset) - (int64_t)d->module->tp;
 }
 
 // TLSDESC ABI: x0 points at the descriptor {resolver, arg}; the result is in x0 and every other register must survive.
-// glibc's memcpy and malloc (a thread's first access allocates its block) use any SIMD register, so all 32 are saved.
+// The host's memcpy and malloc (a thread's first access allocates its block) use any SIMD register, so all 32 are saved.
 #define TLSDESC_Q(op) \
   "  " op " q0, q1, [sp, #0]\n  " op " q2, q3, [sp, #32]\n  " op " q4, q5, [sp, #64]\n  " op " q6, q7, [sp, #96]\n" \
   "  " op " q8, q9, [sp, #128]\n  " op " q10, q11, [sp, #160]\n  " op " q12, q13, [sp, #192]\n  " op " q14, q15, [sp, #224]\n" \
   "  " op " q16, q17, [sp, #256]\n  " op " q18, q19, [sp, #288]\n  " op " q20, q21, [sp, #320]\n  " op " q22, q23, [sp, #352]\n" \
   "  " op " q24, q25, [sp, #384]\n  " op " q26, q27, [sp, #416]\n  " op " q28, q29, [sp, #448]\n  " op " q30, q31, [sp, #480]\n"
-__asm__(
-    ".text\n.globl tlsdesc_resolver\n.type tlsdesc_resolver, %function\n.p2align 2\ntlsdesc_resolver:\n"
+#ifdef __APPLE__
+#define TLSDESC_START ".text\n.globl _tlsdesc_resolver\n.p2align 2\n_tlsdesc_resolver:\n"
+#define TLSDESC_CALL "  bl _tlsdesc_resolve_c\n"
+#define TLSDESC_END ""
+#else
+#define TLSDESC_START ".text\n.globl tlsdesc_resolver\n.type tlsdesc_resolver, %function\n.p2align 2\ntlsdesc_resolver:\n"
+#define TLSDESC_CALL "  bl tlsdesc_resolve_c\n"
+#define TLSDESC_END ".size tlsdesc_resolver, .-tlsdesc_resolver\n"
+#endif
+__asm__(TLSDESC_START
     "  stp x29, x30, [sp, #-16]!\n  mov x29, sp\n"
     "  stp x1, x2, [sp, #-16]!\n  stp x3, x4, [sp, #-16]!\n  stp x5, x6, [sp, #-16]!\n  stp x7, x8, [sp, #-16]!\n"
     "  stp x9, x10, [sp, #-16]!\n  stp x11, x12, [sp, #-16]!\n  stp x13, x14, [sp, #-16]!\n  stp x15, x16, [sp, #-16]!\n"
     "  stp x17, x18, [sp, #-16]!\n  sub sp, sp, #512\n" TLSDESC_Q("stp")
-    "  ldr x0, [x0, #8]\n  bl tlsdesc_resolve_c\n"
+    "  ldr x0, [x0, #8]\n" TLSDESC_CALL
     TLSDESC_Q("ldp") "  add sp, sp, #512\n"
     "  ldp x17, x18, [sp], #16\n  ldp x15, x16, [sp], #16\n  ldp x13, x14, [sp], #16\n  ldp x11, x12, [sp], #16\n  ldp x9, x10, [sp], #16\n"
     "  ldp x7, x8, [sp], #16\n  ldp x5, x6, [sp], #16\n  ldp x3, x4, [sp], #16\n  ldp x1, x2, [sp], #16\n  ldp x29, x30, [sp], #16\n  ret\n"
-    ".size tlsdesc_resolver, .-tlsdesc_resolver\n");
-#else
-// Called by tlsdesc_resolver: returns the variable's address minus the thread pointer.
-int64_t tlsdesc_resolve_c(TlsDesc *d) {
-  uint64_t tp;
-  __asm__("mrs %0, tpidrro_el0" : "=r"(tp));
-  return (int64_t)(tls_block(d->module) + d->offset) - (int64_t)tp;
-}
-
-// TLSDESC ABI: x0 points at the descriptor {resolver, arg}; the result is in x0 and every other
-// register must survive.
-__asm__(
-    ".text\n.globl _tlsdesc_resolver\n.p2align 2\n_tlsdesc_resolver:\n"
-    "  stp x29, x30, [sp, #-16]!\n  mov x29, sp\n"
-    "  stp x1, x2, [sp, #-16]!\n  stp x3, x4, [sp, #-16]!\n  stp x5, x6, [sp, #-16]!\n  stp x7, x8, [sp, #-16]!\n"
-    "  stp x9, x10, [sp, #-16]!\n  stp x11, x12, [sp, #-16]!\n  stp x13, x14, [sp, #-16]!\n  stp x15, x16, [sp, #-16]!\n"
-    "  stp x17, x18, [sp, #-16]!\n  stp q0, q1, [sp, #-32]!\n  stp q2, q3, [sp, #-32]!\n  stp q4, q5, [sp, #-32]!\n  stp q6, q7, [sp, #-32]!\n"
-    "  ldr x0, [x0, #8]\n  bl _tlsdesc_resolve_c\n"
-    "  ldp q6, q7, [sp], #32\n  ldp q4, q5, [sp], #32\n  ldp q2, q3, [sp], #32\n  ldp q0, q1, [sp], #32\n"
-    "  ldp x17, x18, [sp], #16\n  ldp x15, x16, [sp], #16\n  ldp x13, x14, [sp], #16\n  ldp x11, x12, [sp], #16\n  ldp x9, x10, [sp], #16\n"
-    "  ldp x7, x8, [sp], #16\n  ldp x5, x6, [sp], #16\n  ldp x3, x4, [sp], #16\n  ldp x1, x2, [sp], #16\n  ldp x29, x30, [sp], #16\n  ret\n");
+    TLSDESC_END);
 #endif
