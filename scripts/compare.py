@@ -20,8 +20,8 @@ leg then fails or is skipped. The pid it reports in its `DROIDSIM-RUN bound` lin
 its log lines (the engine's), and `DROIDSIM-GPU first frame` follows the window's first relayout, after the app has
 drawn. apksim runs with --no-network and a control port, as bench.py does; the other tool gets neither. When `android` is missing, is not
 the build that has the `apksim` command, or wants input (a download to accept), that leg is skipped and apksim
-alone is measured. Not run in CI. Do not put the Android CLI's numbers in the README or site pages (the open licence
-question: docs/internals/scripts-docs-ci.md)."""
+alone is measured. Not run in CI. The README's comparison table comes from this script: rerun it on a quiet machine
+(load well under the core count) before changing those numbers."""
 import os, re, shutil, socket, statistics, subprocess, sys, threading, time
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 launcher = os.path.join(root, "apksim")

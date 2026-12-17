@@ -10,6 +10,18 @@ Your app is on screen ~0.2–0.5 s after you press Enter, renders at up to 120 f
 
 **Full documentation, features, guides and reference: [apksim.web.app](https://apksim.web.app)**
 
+## apksim vs. Google's droidsim
+
+Google's [Android CLI](https://developer.android.com/tools/agents/android-cli) ships a preview Mac simulator, droidsim (`ANDROID_CLI_APKSIM=1 android apksim`). Same APK, same Mac, both headless, launches interleaved:
+
+| | apksim 0.92.1 | droidsim 0.1.0 (Android CLI 1.1.17205650) |
+|---|---|---|
+| **APK to first frame, warm** | **0.29 s** (3.4x faster) | 1.00 s |
+| **APK to first frame, cold** | **0.69 s** (1.4x faster) | 0.98 s |
+| **Memory 10 s after first frame** | **72–88 MB** (~130 MB with the warm-launch standby) | 283–290 MB |
+
+That's about a third of droidsim's memory, or under half when apksim's standby is counted. Medians of 8 warm and 6 cold runs of the test app on an M4 Pro at load ~2, measured with [`scripts/compare.py`](scripts/compare.py) on 2026-12-16: wall time from running the command to each tool's own first-frame log line, and macOS physical footprint. droidsim has no warm-launch path, so its warm row is a repeat launch. The standby figure is from the 0.92.0 release measurements.
+
 ## Quick start
 
 ```bash
