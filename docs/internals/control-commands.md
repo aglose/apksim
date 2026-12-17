@@ -284,7 +284,7 @@ that list the keys they know, as `mcp.py` did, add these two).
 `KEY=VALUE` word, as `{"count":N,"nodes":[...]}`, the first N (20) in `nodes` order, each with its `ui tree` id (as
 `nodes tree ids`), `bounds`, `text`/`desc`/`hint`/`resId`/`testTag` when set, `role`, `actions`, `clickable`, `enabled`,
 `field` and `offscreen` when scrolled away. Keys: `text` (whole, any case), `textContains`, `desc`, `resId` = `testTag`
-(the resource id whole or after `:id/`, or the test tag), `role` (any case), `clickable`/`enabled`/`field` `true|false`.
+(the resource id whole or after `:id/`, or the test tag), `role` (any case), `clickable`/`enabled`/`field`/`visible` `true|false`.
 A word without `KEY=` continues the value before it (`text=Add trip`), since the line is split at spaces; an unknown key,
 a key twice or an empty value is an `error:`. A Compose test tag reaches accessibility as a resource id only with
 testTagsAsResourceId; otherwise Compose lists it as extra data (`androidx.compose.ui.semantics.testTag`) and fills it only
@@ -303,7 +303,8 @@ is told from a slow app. A value is a selector key, so `text=VALUE` is `present`
 (`text=Page 2 present 5000`). Append `present` to match a label ending in a literal `absent` or `present`.
 A word like `x=value` starts another key and cannot continue a label. `visible=true` filters before the result limit.
 Between frames the host sleeps until the next check or timeout and may still trim idle memory. A node
-scrolled away counts as there (`ui find` lists it, `offscreen`). A second `wait until` replaces the first (`error:
+scrolled away counts as there by default (`ui find` lists it, `offscreen`). MCP adds `visible=true` to both
+`ui find` and `wait until` so a clipped node neither satisfies a presence check nor appears in a read. A second `wait until` replaces the first (`error:
 replaced`). Not in `--instrument` runs (no Host loop). `drive.py`/`ctl.py` sleep for `wait MS` only. `ci-smoke.sh`:
 beside a spinning ProgressBar, a node after 1.5 s and a label going away (`apksim://faults?load=MS`), a timeout.
 `ctl.py apps|container PKG|erase PKG` lists, locates and deletes app data (erase refuses while an instance holds it),

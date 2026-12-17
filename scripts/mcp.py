@@ -360,7 +360,9 @@ class Instance:
         if self.sock is None:
             self.reconnect()
         try:
-            self.sock.settimeout(60 if rem is None else max(0.2, min(60, rem)))
+            # Give a 60 s condition wait room to reply when the overall call budget allows.
+            limit = 65 if text.startswith("wait until ") else 60
+            self.sock.settimeout(limit if rem is None else max(0.2, min(limit, rem)))
             self.sock.sendall((text + "\n").encode())
             r = self.rf.readline()
         except OSError as e:
@@ -520,7 +522,7 @@ class Server:
                 try:
                     i.tree.update(self.nodes(i))
                     error += "\nscreen: " + "; ".join(line(n) for n in i.tree.nodes[:12])
-                except Fail:
+                except (Fail, ValueError, KeyError, TypeError, IndexError):
                     pass
             raise Fail(error)
 
