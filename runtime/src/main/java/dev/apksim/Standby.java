@@ -17,7 +17,9 @@ import org.junit.runner.notification.Failure;
  * hands it the APK and its own stdin, stdout and stderr (native/apksim-client.c), and this process becomes that
  * instance, minus the half of a cold start that does not depend on the APK. No app code runs before the launch.
  *
- * <p>Each instance starts the next standby once its first frame is up ({@link #spawnNext}). With a pool
+ * <p>Each instance starts the next standby once its first frame is up ({@link #spawnNext}), unless its launcher
+ * refills standbys itself ({@code -Dapksim.standbyRefill=false}: apksim serve, from {@code APKSIM_STANDBY_REFILL=0},
+ * which starts none while its sessions are at {@code --max}). With a pool
  * ({@code APKSIM_STANDBYS}, {@code -Dapksim.standbys}), each standby that is ready starts the next empty slot's.
  * A standby quits when apksim.jar changes (it would run the old build), after {@code -Dapksim.standbyIdle} seconds
  * unused, after 10 minutes unused while memory is tight ({@link #tightRule}), and at once under memory pressure.
@@ -67,6 +69,12 @@ final class Standby {
     // The standby's own log counts from its process start.
     Timing.restart(ProcessHandle.current().info().startInstant().map(java.time.Instant::toEpochMilli).orElse(System.currentTimeMillis()));
     Timing.mark("standby-boot");
+    // Not into memory already short, before the warm-up allocates (a container could go over its limit and have a
+    // running instance killed): whoever started it (an instance, a pool, apksim serve) checks too, this is the last word.
+    if (Footprint.memoryShort()) {
+      System.err.println("[apksim] standby: the system is short of memory, not booting");
+      quit(pidFile, null);
+    }
     Result r = new JUnitCore().run(Request.aClass(StandbyWarmup.class));
     for (Failure f : r.getFailures()) f.getException().printStackTrace();
     if (!r.wasSuccessful() || r.getRunCount() == 0) {
@@ -93,6 +101,12 @@ final class Standby {
     System.runFinalization();
     Thread.sleep(20);
     HeapTrim.trim(true);
+    // Another standby claimed the slot while this one booted (two spawns at once: the launcher's clean-up of a dead
+    // one's files can remove a live claim): that one's socket is the slot's, and binding here would take it over.
+    if (!ownsPidFile(pidFile)) {
+      System.err.println("[apksim] standby: another standby took this slot while this one booted, quitting");
+      quit(pidFile, sock);
+    }
     int listen = nativeListen(sock);
     if (listen < 0) {
       System.err.println("[apksim] standby: cannot listen on " + sock + " (errno " + -listen + ")");
@@ -316,7 +330,7 @@ final class Standby {
    * compete with this launch or the app's first animations. An instance that exits sooner starts it on the way out.
    */
   static void spawnNextSoon() {
-    if (System.getProperty("apksim.spawnStandby") == null) return;
+    if (System.getProperty("apksim.spawnStandby") == null || !refills()) return;
     long delay = Long.getLong("apksim.standbySpawnDelayMs", 1000L);
     Thread t = new Thread(() -> {
       try {
@@ -337,9 +351,7 @@ final class Standby {
   static synchronized void spawnNext() {
     String flags = System.getProperty("apksim.spawnStandby");
     if (spawned || flags == null) return;
-    // An instance whose launcher refills the standby itself (apksim serve, which knows whether a session could still
-    // take one: -Dapksim.standbyRefill=false). Not a waiting standby filling a pool (Standby.await).
-    if (!requested() && "false".equals(System.getProperty("apksim.standbyRefill"))) return;
+    if (!refills()) return;
     spawned = true;
     // Not into memory already short: it would quit once booted, and its boot (-Xms512m) could push a container over its
     // limit and get the running instance killed.
@@ -356,10 +368,22 @@ final class Standby {
     }
   }
 
+  /** Ends the standby. The slot's socket and pid file go only when they are this one's: the slot may be another's now. */
+  /**
+   * Whether this process starts the next standby: not an instance whose launcher refills the standby itself (apksim
+   * serve, which knows whether a session could still take one: -Dapksim.standbyRefill=false). A waiting standby
+   * filling a pool (await) always does.
+   */
+  private static boolean refills() {
+    return requested() || !"false".equals(System.getProperty("apksim.standbyRefill"));
+  }
+
   private static void quit(Path pidFile, String sock) {
     try {
-      if (sock != null) Files.deleteIfExists(Path.of(sock));
-      if (ownsPidFile(pidFile)) Files.deleteIfExists(pidFile);
+      if (ownsPidFile(pidFile)) {
+        if (sock != null) Files.deleteIfExists(Path.of(sock));
+        Files.deleteIfExists(pidFile);
+      }
     } catch (Exception e) {
       // Leftovers are cleaned by the next spawn.
     }

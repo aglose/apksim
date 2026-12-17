@@ -112,6 +112,22 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   none while its sessions are at `--max`, where no start could take it (the PR 854 measurement found a fifth JVM
   left idle in a full container). A waiting standby filling a pool (`Standby.await`) is not affected. A booting
   standby a session launched cold beside is not stopped when the sessions reach `--max`: it quits by the usual rules.
+  serve's spawns run one at a time (`standbyLock`), and none while memory is short (`Footprint.memoryShort`, as
+  `spawnNext` declines; serve's JVM gets `-Dapksim.runtime` for the Mac's reading). Every standby also checks it before
+  its warm-up allocates (`Standby.await`), so no spawner can boot one into a container about to hit its limit. A clean
+  stop of serve (not the beam agent, whose next start wants it) stops the standby it started, if that one still waits:
+  serve notes the pid that appeared in the slot's `.pid` after its spawn and kills it only while the `.pid` still names
+  it (a standby that took a launch has removed it), so another serve's standby in the same folder is never touched. A
+  crashed or killed serve leaves its standby, which quits after an hour unused (`--stop-standbys` sooner).
+- **Two spawns at once** (fixed 2026-12-16; reproduced in the arm64 image, `scripts/standby-race-check.sh`, 11 spawns
+  1 ms apart): `--spawn-standby` removed the slot's socket and `.pid` whenever it found no live claim, so a spawner
+  that checked just before another spawn's child wrote its `.pid` (4-9 ms after its spawner started) removed that
+  fresh claim; its own child then claimed the slot too and two JVMs booted. The one whose claim was overwritten saw
+  itself stale within 2 s of listening and `Standby.quit` deleted the socket, by then the other's: a live pid and no
+  socket, so every later spawn saw a live standby and did nothing, and every launch went cold for up to an hour. Now
+  the launcher removes a slot's files only when it read a dead pid there (an empty `.pid` only once a minute old: one
+  being written is a live claim), and only if the `.pid` still holds that pid; a standby checks it still owns the slot
+  before it binds, and `quit` deletes the socket and `.pid` only when they are its own.
 - **A launch that throws** (`Main.main`): any exception out of the launch is printed as the JVM prints it and ends
   the process with status 1 through `Standby.haltNow`, so the client gets its exit code. Before, `main` simply threw:
   a cold JVM then exited 1, but a standby's warm-up leaves Robolectric's non-daemon `SDK 36 Main Thread`, so a warm
@@ -119,7 +135,9 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   `cache/apk-cache.lock`; in the Linux image with `work/cache:ro` the measurement's warm launch ran into its 120 s timeout).
   `ApkCache.take` now turns a cache folder it cannot write (permission denied, read-only file system) into one line
   saying to mount only `cache/classes` read-only, and exit 2: the folder also holds the launches' lock, each APK's
-  entry and `cache/data` (Storage). Making a read-only cache root work (lock and data elsewhere) was not done.
+  entry and `cache/data` (Storage). The launcher skips the background per-APK AOT build when it cannot make
+  `cache/cds` (an empty read-only cache once died there, `set -e`, exit 1, before Java could say why); CI's serve leg
+  checks the exit 2 and the message. Making a read-only cache root work (lock and data elsewhere) was not done.
   A JVM a standby became is not the launching process's child: the container's PID 1 must reap it, or it stays a
   zombie (`docker run --init`; `apksim serve` re-runs itself under the image's tini when it is PID 1).
 - The client's answer from the instance is `X` + the exit code, or `R` + a length + state when the app restarted its

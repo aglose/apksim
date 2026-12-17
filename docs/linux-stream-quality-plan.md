@@ -14,7 +14,7 @@ Status (2026-12-16): Phase 1 (1A #843, 1B #844) and Phase 2 (2B #846, 2A #849 + 
 6. **Transport, audio, startup, and CPU rendering gaps:**
    - WebSocket over TCP has head-of-line blocking on real internet links, triggering `Session.java` `dropToKey` and `Pacer` throttling.
    - Streamed audio is uncompressed Base64 16-bit PCM (~2 Mbps, `docs/serve.md`), competing with video.
-   - `--warm-standby` defaults to `0` on Linux (`Serve.java`), so cold onboarding sessions pay 1.1–10 s to first frame instead of ~0.35 s.
+   - `--warm-standby` defaulted to `0` on Linux (`Serve.java`), so cold onboarding sessions paid 1.1–10 s to first frame instead of ~0.35 s. Now on by default (Track 3C, PR 856: 516 → 222 ms arm64, 1689 → 697 ms amd64, test app, warm cache).
    - AGSL shaders, Compose `graphicsLayer` effects, and `GpuBitmaps` run on CPU Skia on Linux, limiting heavy screens to 1–10 fps before encoding even starts.
    - `viewport W H` (`FrameStream.target`) falls back to `k = 2` (2×2 box-average half resolution) whenever an embedded onboarding canvas renders below ~50% of device pixels.
 
@@ -27,7 +27,7 @@ Measure before/after with interleaved runs on the Linux Docker image (`linux/arm
 | Settled text / UI screen PSNR vs. `shot` | ~34–38 dB (4:2:0 Baseline) | **Lossless (∞ dB)** or ≥ 48 dB (4:4:4 still) | Lossless / 4:4:4 |
 | Scrolling / drag encode time (phone 822×1782) | ~17 ms median | **≤ 8 ms** | **≤ 4–6 ms** (x264/VP9/HW) |
 | Drag stream rate (phone) | ~51 fps | **≥ 60–75 fps** | **≥ 80–120 fps** |
-| First frame in onboarding container | 1.1–10 s (cold) | **≤ 0.4 s** (`--warm-standby 1` + warm cache) | ≤ 0.4 s |
+| First frame in onboarding container | 1.1–10 s (cold) | **≤ 0.4 s** (the standby, on by default, + warm cache) | ≤ 0.4 s |
 | Image size & license compliance (public image) | 565 MB, Apache 2.0 / BSD / LGPL | Keep public image GPL-free; ≤ +20 MB | GPL encoders opt-in / SaaS-only |
 
 ---
@@ -51,7 +51,7 @@ Split into two small, independent PRs so each can be built and verified in a sin
    - Benchmark `p.iMultipleThreadIdc = 2` and `4` (with `SM_FIXEDSLCNUM_SLICE` or `SM_AUTO_SLICE` as required by OpenH264) against `1` for encode latency vs. compression efficiency on 2–4 CPU containers.
    - Keep `iMultipleThreadIdc` bounded (e.g., `min(4, cores/2)`) so multi-session containers don't thrash threads.
 4. **Bitrate headroom:**
-   - Keep `--bitrate` configurable; evaluate raising the default for `serve` (e.g., 6000–8000 kbps) or documenting recommended onboarding flags (`--bitrate 10000 --warm-standby 1`).
+   - Keep `--bitrate` configurable; evaluate raising the default for `serve` (e.g., 6000–8000 kbps) or documenting recommended onboarding flags (`--bitrate 10000`; the standby is on by default).
 
 **Verification:**
 - Build Linux image (`scripts/docker-build.sh`), run `scripts/serve-check.py --h264 required` and compare encode ms, fps, frame KB, and settled-frame PSNR vs. `shot` PNG before/after.
@@ -136,7 +136,7 @@ Larger architectural tracks—only pursue as needed once Phase 1 & 2 are measure
 - Add an optional **WebRTC** (or **WebTransport**) transport for the video/audio stream (e.g., via a lightweight Go/Pion or C++ `libdatachannel` sidecar, or native bridge) with GCC congestion control and NACK/PLI recovery, while keeping WebSocket for control/input and local `beam`.
 
 ### 3C. Linux GPU rendering & ARM64 deployment
-- Deploy hosted onboarding pods on **native `linux/arm64`** (Graviton/Ampere) rather than x86_64 emulation, with `--warm-standby 1` and a shared read-only pre-warmed APK cache volume (`/opt/apksim/work/cache`).
+- Deploy hosted onboarding pods on **native `linux/arm64`** (Graviton/Ampere) rather than x86_64 emulation, with the default warm standby and a shared read-only pre-warmed class cache (`/opt/apksim/work/cache/classes:ro`; the rest of `work/cache` must stay writable).
 - For shader/bitmap-heavy showcase apps, investigate Linux GPU acceleration for `AgslTranslator`, `GpuRenderNode`, and `GpuBitmaps` (or align with `docs/gaps-plan.md` Track B if HWUI moves to a GPU pipeline).
 
 ### 3D. Seamless onboarding-to-`beam` handoff UX

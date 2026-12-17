@@ -74,7 +74,7 @@ RUN mkdir -p /opt/apksim/work/runtime/icu && \
     # apksim serve's sound as Opus for tabs that ask: libopus (BSD-3-Clause), opened at run time (libopus0 below).
     gcc -O2 -Wall -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libaudioenc.so native/linux/opusenc_linux.c -ldl && \
-    # Warm launches (Standby.java; opt-in on Linux, APKSIM_STANDBY=1 or serve --warm-standby): the standby's socket
+    # Warm launches (Standby.java; on Linux for apksim serve by default, else opt-in, APKSIM_STANDBY=1): the standby's socket
     # hand-off and the launcher's client, the same sources as the Mac's.
     gcc -O2 -Wall -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libstandby.so native/standby.c && \

@@ -2415,7 +2415,7 @@ final class Session {
           ws.sendText("p first frame after " + firstFrameMillis + " ms");
           // Serve's instances start no standby themselves (APKSIM_STANDBY_REFILL=0; a beamed one's would inherit its
           // sandbox): serve does, unless its sessions are at --max (Serve.warmStandby).
-          if (serve.beam || serve.standbys()) Thread.ofVirtual().name("serve-standby").start(() -> {
+          if (serve.standbys()) Thread.ofVirtual().name("serve-standby").start(() -> {
             try {
               Thread.sleep(1000);  // as an instance does: not while the app is starting
             } catch (InterruptedException e) {

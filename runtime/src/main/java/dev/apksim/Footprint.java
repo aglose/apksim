@@ -9,7 +9,7 @@ import java.nio.file.Path;
  * read via JNI {@code proc_pid_rusage} in {@code libheaptrim}; on Linux the resident set (VmRSS). Uses JNI rather than
  * {@code java.lang.foreign.Linker} so standbys and apps without OpenGL ES never load ~320 FFM/classfile classes.
  */
-final class Footprint {
+public final class Footprint {
   private Footprint() {}
 
   /** Bytes, or -1 if it cannot be read. */
@@ -68,7 +68,7 @@ final class Footprint {
    * Whether the machine (or its container) is short of memory, for a standby to give way: macOS's memory pressure
    * above normal; on Linux, memory still to be had below a tenth of the limit, and below 256 MB.
    */
-  static boolean memoryShort() {
+  public static boolean memoryShort() {
     if (HostOs.MAC) return pressure() > 1;
     long[] m = linuxMemory();
     if (m == null) return false;

@@ -340,27 +340,38 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
 fi
 # Warm launches: a standby is a JVM that has already booted the framework and waits for an APK (Standby.java). It
 # is per apksim folder and sandbox flags. Instances start one in the background after their first
-# frame (--spawn-standby); a launch hands its APK and terminal to it (apksim-client), or launches cold if there is
-# none. APKSIM_STANDBY=0 turns this off.
+# frame (--spawn-standby; apksim serve's instead, APKSIM_STANDBY_REFILL=0, as serve starts them itself); a launch
+# hands its APK and terminal to it (apksim-client), or launches cold if there is none. APKSIM_STANDBY=0 turns this off.
 if [[ "${1:-}" == --spawn-standby ]]; then
   FLAGS="${2:-}"
   # A pool of N standbys (APKSIM_STANDBYS, passed on by the instance or standby that runs this): the first empty slot
   # gets one. A standby that is ready starts the next one itself (Standby.await), so a pool fills one standby at a time.
   POOL="${3:-1}"; [[ "$POOL" =~ ^[1-8]$ ]] || POOL=1
-  SOCK=""
+  SOCK="" STALE="" DEAD=""
   while read -r S; do
     # Alive (booting, or ready on its socket), or there and out of reach: a beamed instance (this runs in its sandbox)
     # may signal only itself, so kill -0 on its booting standby answers "not permitted", which is not a dead one.
+    STALE=""
     if [[ -f "$S.pid" ]]; then
-      ALIVE="$(kill -0 "$(cat "$S.pid" 2>/dev/null)" 2>&1)" && continue
-      [[ "$ALIVE" == *"not permitted"* ]] && continue
+      DEAD="$(cat "$S.pid" 2>/dev/null)"
+      if [[ -n "$DEAD" ]]; then
+        ALIVE="$(kill -0 "$DEAD" 2>&1)" && continue
+        [[ "$ALIVE" == *"not permitted"* ]] && continue
+      # Empty: a standby writing its claim this moment, or one that died doing it (then the file is a minute old).
+      elif [[ -z "$(find "$S.pid" -mmin +1 2>/dev/null)" ]]; then
+        continue
+      fi
+      STALE=1
     fi
     SOCK="$S"; break
   done < <("$CLIENT" sock "$KEY" "$FLAGS" "$POOL")
   [[ -n "$SOCK" ]] || exit 0
   # Dead (killed, OOM-killed, or a container restarted with its /tmp): its socket, if left, would keep every later
-  # spawn from starting one and every launch cold.
-  rm -f "$SOCK" "$SOCK.pid"
+  # spawn from starting one and every launch cold. Only that one's files, and only when there was one: with no .pid
+  # seen, another spawn's child may have just claimed the slot, and removing its claim booted two standbys (the one
+  # displaced then took the other's socket with it: scripts/standby-race-check.sh). A new standby binds over a socket
+  # left without a .pid.
+  if [[ -n "$STALE" && -f "$SOCK.pid" && "$(cat "$SOCK.pid" 2>/dev/null)" == "$DEAD" ]]; then rm -f "$SOCK" "$SOCK.pid"; fi
   export APKSIM_STANDBYS="$POOL"
   ARGS=(--standby "$SOCK")
   [[ "$FLAGS" == *n* ]] && ARGS+=(--no-network)
@@ -877,9 +888,10 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then
 fi
 # A standby takes only properties read after it takes the launch: the options above and a few switches. JVM options,
 # a debugger, test runs, other -D switches (read while the standby boots) and training (APKSIM_NOCACHE) launch cold.
-# On the Mac by default (APKSIM_STANDBY=0 turns them off). On Linux only when asked, APKSIM_STANDBY=1 (serve's
-# --warm-standby sets it for its instances): a container running one app or one suite has no next launch to keep a
-# ~200-300 MB JVM booted for. (cold: the client handed this launch back; it still starts the next standby.)
+# On the Mac by default (APKSIM_STANDBY=0 turns them off). On Linux only when asked, APKSIM_STANDBY=1, which apksim
+# serve sets for its instances by default (--warm-standby 0 off): a container running one app or one suite has no
+# next launch to keep a standby (~56 MB of an arm64 container's memory, ~105 MB on amd64) booted for. (cold: the
+# client handed this launch back; it still starts the next standby.)
 STANDBY_ON=""
 if [[ "$OS" == Darwin ]]; then [[ "${APKSIM_STANDBY:-1}" != 0 ]] && STANDBY_ON=1
 elif [[ "$OS" == Linux && ( "${APKSIM_STANDBY:-}" == 1 || "${APKSIM_STANDBY:-}" == cold ) ]]; then STANDBY_ON=1; fi
@@ -970,7 +982,8 @@ if [[ -n "${SERVE:-}" ]]; then
   fi
   # Full tiered compilation, unlike the other tools here: only C2 has SHA-256 intrinsics, and the agent hashes every
   # uploaded build and verifies its signers (a 180 MB APK: ~0.83 s a pass at C1, ~0.09 s with C2; ~4 MB more idle).
-  exec "$JAVA" -XX:+UseSerialGC -Xmx256m -Dapksim.root="$ROOT" -Dapksim.state="$STATE" \
+  # (apksim.runtime: Footprint's memory reading, before serve starts a standby, needs its library on the Mac.)
+  exec "$JAVA" -XX:+UseSerialGC -Xmx256m -Dapksim.root="$ROOT" -Dapksim.state="$STATE" -Dapksim.runtime="$ROOT/work/runtime" \
     -cp "$ROOT/work/apksim.jar" dev.apksim.serve.Serve "$@"
 fi
 # From here on this is an instance (rec secrets, replay's plan and serve are above): an app must not learn where the
@@ -1276,9 +1289,11 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         CDS_BPID=""; { read -r CDS_BPID < "$CDS_DIR/build.pid"; } 2>/dev/null || true
         if [[ -z "$CDS_BPID" ]] || ! kill -0 "$CDS_BPID" 2>/dev/null; then
           [[ -L "$CDS_DIR" ]] && rm -f "$CDS_DIR"
-          mkdir -p "$CDS_DIR"
-          [[ -L "$CDS_DIR/build.log" ]] && rm -f "$CDS_DIR/build.log"
-          APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background --wait-pid $$ "$APK" 2>/dev/null || true
+          # A read-only cache folder: no build, and the launch goes on to say what is wrong (ApkCache: exit 2).
+          if mkdir -p "$CDS_DIR" 2>/dev/null; then
+            [[ -L "$CDS_DIR/build.log" ]] && rm -f "$CDS_DIR/build.log"
+            APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background --wait-pid $$ "$APK" 2>/dev/null || true
+          fi
         fi
       fi
     fi

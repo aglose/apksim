@@ -17,9 +17,12 @@ cp "$APK" "$OUT/app.apk"
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
 # over the control channel, the adb device, --activity, the camera, crashes and exits), device (network, data slot, APK
-# cache, standby pool, memory pressure), replay (replay, bisect, journeys, coverage, screenshot tests), crawl and serve.
+# cache, standby pool and spawn race, memory pressure), replay (replay, bisect, journeys, coverage, screenshot tests), crawl
+# and serve (with its standby at --max and a read-only cache folder).
 part() { [[ " ${SMOKE_PARTS:-all} " == *" all "* || " ${SMOKE_PARTS:-all} " == *" $1 "* ]]; }
 
+# limit SECONDS CMD...: CMD, stopped after SECONDS where coreutils' timeout exists (not on a Mac).
+limit() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 if part app; then
 # scripts/conformance.py reads `am instrument` output and tables two runs (docs/conformance.md); no device needed.
 python3 "$ROOT/scripts/conformance-check.py"
@@ -44,7 +47,6 @@ APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $I
 # not wait for it (issue 83, the screen stayed black). The test app adds one with this feature. Without the fix the run
 # never ends, hence the timeout (where there is one: macOS has no timeout).
 OVERLAY_NAME=apksim-overlay-smoke-$$
-limit() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 if ! limit 300 docker run --rm --name "$OVERLAY_NAME" --platform "$PLATFORM" -e APKSIM_LOGCAT=1 -v "$OUT:/work" "$IMAGE" \
     --exit-after-first-frame --feature dev.apksim.testapp.launch_overlay app.apk > "$OUT/overlay.log" 2>&1; then
   docker rm -f "$OVERLAY_NAME" >/dev/null 2>&1 || true
@@ -738,6 +740,9 @@ APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cach
 # --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.
 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/standby-pool-check.sh /opt/apksim/work app.apk apksim 3
+# Standby spawns at once (apksim serve's refills can overlap) leave exactly one standby, reachable.
+docker run --rm --init --platform "$PLATFORM" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
+  /checks/standby-race-check.sh /opt/apksim/work apksim
 # Memory pressure: none answered during a launch or for a level that was there before it, a rise afterwards answered.
 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/check-memory-pressure.sh app.apk apksim
@@ -927,5 +932,23 @@ python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SERVE3_PORT" --token "
   --viewers 40 --seconds 6 --server-max 44 | tee "$OUT/share-check.log"
 python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --off | tee -a "$OUT/share-check.log"
 python3 "$ROOT/scripts/trace-viewer-check.py" --csp-only
+# The warm-launch standby (on by default) against --max: none while the only session allowed runs, one once it ends.
+SERVE4_NAME=apksim-serve-max1-$$ SERVE4_PORT=7405
+docker run -d --name "$SERVE4_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE4_PORT:8080" -v "$OUT:/work" "$IMAGE" \
+  serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max 1 --warm off >/dev/null
+for _ in $(seq 1 60); do curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.token")" "http://127.0.0.1:$SERVE4_PORT/api/health" >/dev/null && break; sleep 1; done
+python3 "$ROOT/scripts/serve-standby-check.py" "http://127.0.0.1:$SERVE4_PORT" --token "$OUT/serve.token" \
+  --exec "docker exec $SERVE4_NAME" | tee "$OUT/serve-standby-check.log" \
+  || { docker logs "$SERVE4_NAME" > "$OUT/serve-max1.log" 2>&1; docker rm -f "$SERVE4_NAME" >/dev/null 2>&1; exit 1; }
+docker rm -f "$SERVE4_NAME" >/dev/null 2>&1
+# A read-only cache folder: one line naming the mount to use instead, exit 2, at once (a warm launch once hung on it).
+mkdir -p "$OUT/rocache"
+set +e
+ro_out="$(limit 120 docker run --rm --platform "$PLATFORM" -v "$OUT:/work" -v "$OUT/rocache:/opt/apksim/work/cache:ro" "$IMAGE" \
+  --headless --exit-after-first-frame app.apk 2>&1)"
+ro_code=$?
+set -e
+[[ "$ro_code" == 2 && "$ro_out" == *"is not writable"*"classes:ro"* ]] \
+  || { echo "serve: a read-only work/cache: exit $ro_code, wanted 2 and the message; output:" >&2; echo "$ro_out" | tail -20 >&2; exit 1; }
 fi  # serve
 echo "smoke test passed (parts: ${SMOKE_PARTS:-all})"

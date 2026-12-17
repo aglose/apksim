@@ -154,7 +154,9 @@ public final class ApkCache {
     } catch (java.nio.file.AccessDeniedException | java.nio.file.ReadOnlyFileSystemException e) {
       throw notWritable(root, e);
     } catch (java.nio.file.FileSystemException e) {
-      if (e.getReason() == null || !e.getReason().toLowerCase(java.util.Locale.ROOT).contains("read-only")) throw e;
+      // EROFS's text is the C library's, in its locale: the folder's own state says it too.
+      boolean readOnly = e.getReason() != null && e.getReason().toLowerCase(java.util.Locale.ROOT).contains("read-only");
+      if (!readOnly && !(Files.exists(root) && !Files.isWritable(root))) throw e;
       throw notWritable(root, e);
     }
     // A beamed instance's entry is in its own scratch, and every other is out of its reach (BeamSandbox).

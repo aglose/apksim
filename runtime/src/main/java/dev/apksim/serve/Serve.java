@@ -158,9 +158,10 @@ public final class Serve {
    * `--warm-standby 0|1` (issue 561): keep a warm-launch standby booted for the next session start. -1 (not given):
    * on, on the Mac and on Linux (`APKSIM_STANDBY=0` in serve's environment turns it off there too): a session's first
    * frame in half the time or less (516 to 222 ms in the arm64 image, 1689 to 697 ms on amd64), for ~56 MB of the
-   * container's memory on arm64 (~105 MB on amd64) and 0.2-0.4% of a core while it waits. A standby quits when the
-   * machine or its container runs short of memory (Footprint.memoryShort), and none is started or refilled while the
-   * sessions are at `--max` (warmStandby).
+   * container's memory on arm64 (~105 MB on amd64) and 0.2-0.4% of a core while it waits. None is started while the
+   * machine or its container runs short of memory (Footprint.memoryShort, checked here before each spawn and by the
+   * standby before its warm-up), and a waiting one quits then; none is started or refilled while the sessions are at
+   * `--max` (warmStandby). A clean stop of serve stops the standby it started, if it is still waiting.
    */
   int warmStandby = -1;
   Warmer warmer;
@@ -754,6 +755,7 @@ public final class Serve {
     }
     Runtime.getRuntime().addShutdownHook(new Thread(() -> {
       shuttingDown = true;  // the sessions ending below boot no standby
+      if (!beam) stopOwnStandby();
       List<Thread> stopping = new ArrayList<>();
       stopping.add(Thread.ofVirtual().start(warmer::shutdown));  // ends a running warm-up and erases its data slot
       for (Session x : new ArrayList<>(sessions.values())) stopping.add(Thread.ofVirtual().start(() -> x.stop("server stopping")));
@@ -827,6 +829,19 @@ public final class Serve {
    * session ends. None while the sessions are at `--max` (the launcher starts none if one is there).
    */
   void warmStandby() {
+    // One at a time: refills overlap (two tabs closing together, a burst's first frames), and two spawns at once could
+    // boot two standbys for one slot (the launcher and Standby also guard against that now).
+    synchronized (standbyLock) {
+      spawnStandby();
+    }
+  }
+
+  private final Object standbyLock = new Object();
+  /** The slot's socket for serve's standby name (non-beam), and the pid of the standby this serve started there. */
+  private String standbySock;
+  private volatile long ownStandby = -1;
+
+  private void spawnStandby() {
     if (!standbys() || shuttingDown) return;
     if (releaseReplaced()) return;  // no launcher to start it from; the agent exits once idle
     synchronized (sessions) {
@@ -835,6 +850,9 @@ public final class Serve {
       // all. A session's end refills it (ended).
       if (sessions.size() >= max) return;
     }
+    // Not into memory already short: the standby would quit once booted, and its boot could push a container over its
+    // limit and get a running session's instance killed (as Standby.spawnNext declines for an instance's refill).
+    if (dev.apksim.Footprint.memoryShort()) return;
     try {
       // The standby is the JVM sessions' instances become: it gets the no-core policy too (APKSIM_NO_CORE reaches its flags).
       // The agent's instances run in the beam sandbox (b, the launcher's APKSIM_BEAM_SANDBOX), so their standbys too.
@@ -844,11 +862,63 @@ public final class Serve {
       ProcessBuilder pb = new ProcessBuilder(launcher.toString(), "--spawn-standby", name)
           .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
       instanceEnvironment(pb, env);
+      String before = beam ? null : standbyPid(name);
       pb.start().waitFor(10, TimeUnit.SECONDS);
       if (beam) System.err.println("[beam] standby asked for (name \"" + name + "\"; the launcher starts none if one is there)");
+      else noteOwnStandby(name, before);
     } catch (IOException | InterruptedException e) {
       System.err.println("[serve] no standby: " + e);
     }
+  }
+
+  /** The pid in the slot's .pid file for this standby name, or null (none, or the slot cannot be named). */
+  private String standbyPid(String name) {
+    try {
+      if (standbySock == null) {
+        // The slot as the launcher names it: apksim-client sock KEY FLAGS, KEY the install folder (and the state
+        // folder when it is not the install's own work/), as the launcher computes them.
+        String root = System.getProperty("apksim.root"), st = System.getProperty("apksim.state");
+        if (root == null || st == null) return null;
+        String key = st.equals(root + "/work") ? root : root + ":" + st;
+        Process p = new ProcessBuilder(root + "/work/runtime/apksim-client", "sock", key, name).redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
+        if (!p.waitFor(5, TimeUnit.SECONDS) || p.exitValue() != 0 || out.isEmpty() || out.contains("\n")) return null;
+        standbySock = out;
+      }
+      return Files.readString(Path.of(standbySock + ".pid")).strip();
+    } catch (IOException | InterruptedException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** After a spawn: the standby this serve just started (a new pid in the slot, its claim written within 2 s). */
+  private void noteOwnStandby(String name, String before) throws InterruptedException {
+    for (int i = 0; i < 20; i++) {
+      String now = standbyPid(name);
+      if (now != null && !now.isEmpty()) {
+        if (!now.equals(before)) ownStandby = Long.parseLong(now);
+        return;
+      }
+      Thread.sleep(100);
+    }
+  }
+
+  /**
+   * At a clean stop: the standby this serve started, if it still waits for a launch (its claim still in the slot; a
+   * standby that took a launch has removed it). Not another serve's in the same folder, nor the agent's (beam: its
+   * next start, from launchd, wants it).
+   */
+  private void stopOwnStandby() {
+    long pid = ownStandby;  // not under standbyLock: a spawn in progress must not hold up the stop
+    if (pid <= 0 || standbySock == null) return;
+    try {
+      if (!Files.readString(Path.of(standbySock + ".pid")).strip().equals(Long.toString(pid))) return;
+    } catch (IOException e) {
+      return;
+    }
+    ProcessHandle.of(pid).ifPresent(h -> {
+      if (h.destroy()) System.err.println("[serve] stopped its standby (pid " + pid + ")");
+    });
   }
 
   private volatile long helloWarmAt;

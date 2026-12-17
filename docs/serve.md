@@ -118,7 +118,9 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
   in the amd64 one, and 0.2-0.4% of a core while it waits; four sessions and the standby fit in 1.5 GiB on arm64. It
   quits when the container's memory runs short (under a tenth of its cgroup limit and under 256 MB left), and the next
   session start is cold. In the image serve then runs under tini when it is PID 1 (the entrypoint), which reaps the
-  instances standbys become: they are not serve's children.
+  instances standbys become: they are not serve's children. None is started while memory is already short. Stopping
+  serve cleanly stops the standby it started if that one still waits (never another serve's in the same folder); one
+  left by a serve that crashed or was killed quits after an hour unused, or with `apksim --stop-standbys`.
 - `--core-dumps`: let a crashed instance write a core file. Off by default (instances run with
   `-XX:-CreateCoredumpOnCrash`, set through `APKSIM_NO_CORE=1`, which the launcher reads): a large app's core is
   gigabytes and a few crashes fill a volume. The JVM's crash report is kept in any case, as below.
