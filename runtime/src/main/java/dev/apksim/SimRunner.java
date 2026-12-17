@@ -624,6 +624,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.graphics.RecordingCanvas", "dev.apksim.gpu.ShadowGpuRecordingCanvas$Recording", "1"},
       {"android.view.accessibility.AccessibilityManager", "dev.apksim.ShadowSimUiAutomation$ShadowSimAccessibilityManager", "0"},
       {"android.net.ConnectivityManager", "dev.apksim.ShadowSimConnectivityManager", "0"},
+      {"android.net.TrafficStats", "dev.apksim.ShadowSimTrafficStats", "0"},
       {"android.content.BroadcastReceiver", "dev.apksim.ShadowSimBroadcastReceiver", "0"},
       {"android.media.AudioManager", "dev.apksim.SystemBroadcasts$ShadowSimAudioManager", "0"},
       {"android.media.session.MediaSessionManager", "dev.apksim.VolumeKeys$ShadowSimMediaSessionManager", "0"},

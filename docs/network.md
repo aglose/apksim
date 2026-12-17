@@ -163,6 +163,12 @@ The Features > Network menu has Wi-Fi and Mobile Data items (checked while on), 
 enable|disable`, `svc data enable|disable`, `cmd wifi set-wifi-enabled enabled|disabled`, `cmd wifi status` and `cmd
 phone data enable|disable`.
 
+## Network usage
+
+Apps can obtain `NetworkStatsManager` by name or class. Device totals are zero and summary and history queries
+return no buckets. apksim does not account for bytes by app or fire usage callbacks. `TrafficStats` thread tags
+can be set, swapped and restored around socket calls.
+
 ## Wi-Fi and mobile data
 
 `network offline` is the whole network (airplane mode). The radios (`Radios.java`, `NetConnectivity.publish`) are what

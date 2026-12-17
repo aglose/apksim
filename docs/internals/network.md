@@ -3,6 +3,13 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Network usage
+
+`LazyBinderServices.onMiss("netstats")` supplies `NetworkStatsService` on first lookup (issue 847). The framework's
+`NetworkStatsManager` opens a local AIDL session with empty summaries and histories. There is no traffic accounting
+or threshold notification. `ShadowSimTrafficStats` makes `getAndSetThreadStatsTag` share Robolectric's thread-local
+with get/set/clear. `SystemSourcesTest.networkStatsService` checks both lookups, tag swapping and usage queries.
+
 ## Network (record, replay, conditions)
 docs/network.md is the spec. `--network record FILE` captures every HTTP(S) exchange into a HAR (bodies, headers,
 timings, each host's certificate chain; Authorization, Proxy-Authorization, Cookie and Set-Cookie redacted, more with

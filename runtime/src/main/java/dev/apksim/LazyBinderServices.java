@@ -63,6 +63,7 @@ public final class LazyBinderServices {
 
   /** Called by patched {@code ShadowServiceManager.getBinderForService} when a service name is not yet registered. */
   public static IBinder onMiss(String name) {
+    if ("netstats".equals(name)) return NetworkStatsService.BINDER;
     if (!"healthconnect".equals(name)) return null;
     if (Boolean.TRUE.equals(IN_MISS.get())) return null;
     IN_MISS.set(Boolean.TRUE);

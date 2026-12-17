@@ -1,10 +1,13 @@
 package dev.apksim.composeapp
 
+import android.app.usage.NetworkStatsManager
+import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
@@ -41,6 +44,31 @@ class SystemSourcesTest {
 
   /** A case for apksim only: its test hooks, `apksim` shell commands, its exact values. */
   private fun apksimOnly(what: String) = assumeTrue("$what: apksim only", onApksim)
+
+  @Test
+  @Suppress("DEPRECATION")
+  fun networkStatsService() {
+    val stats = context.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+    assertNotNull(context.getSystemService(NetworkStatsManager::class.java))
+    val old = TrafficStats.getThreadStatsTag()
+    try {
+      TrafficStats.setThreadStatsTag(42)
+      assertEquals(42, TrafficStats.getAndSetThreadStatsTag(1234))
+      assertEquals(1234, TrafficStats.getThreadStatsTag())
+    } finally {
+      TrafficStats.setThreadStatsTag(old)
+    }
+    if (onApksim) {
+      val wifi = ConnectivityManager.TYPE_WIFI
+      val summary = stats.querySummaryForDevice(wifi, null, 0L, 60_000L)
+      assertEquals(0L, summary.rxBytes)
+      assertEquals(0L, summary.txBytes)
+      stats.querySummary(wifi, null, 0L, 60_000L).use { assertFalse(it.hasNextBucket()) }
+      stats.queryDetailsForUid(wifi, null, 0L, 60_000L, android.os.Process.myUid()).use {
+        assertFalse(it.hasNextBucket())
+      }
+    }
+  }
 
   @Test
   fun everySourceAnswers() {
