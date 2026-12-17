@@ -280,7 +280,26 @@ done:
   return r;
 }
 
+// glGetString must see this thread's Java EGL context, never a macOS desktop GL entry point (#811).
+// The real GLES library owns its strings. With the EGL stand-in only GL_VERSION is known.
+static __thread const unsigned char *(*get_string)(unsigned);
+static __thread int stub_version;
+
+JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jint version) {
+  get_string = (void *)(uintptr_t)fn;
+  stub_version = version;
+}
+
+static const unsigned char *gl_get_string(unsigned name) {
+  if (get_string) return get_string(name);
+  if (name != 0x1f02 /* GL_VERSION */) return NULL;
+  if (stub_version == 2) return (const unsigned char *)"OpenGL ES 2.0 (apksim stub)";
+  if (stub_version == 3) return (const unsigned char *)"OpenGL ES 3.0 (apksim stub)";
+  return NULL;
+}
+
 void *jnigraphics_lookup(const char *name) {
+  if (!strcmp(name, "glGetString")) return (void *)gl_get_string;
   if (strncmp(name, "AndroidBitmap_", 14)) return NULL;
   static const struct { const char *name; void *fn; } table[] = {
       {"getInfo", (void *)bm_get_info}, {"lockPixels", (void *)bm_lock_pixels}, {"unlockPixels", (void *)bm_unlock_pixels},

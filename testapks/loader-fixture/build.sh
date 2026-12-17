@@ -24,7 +24,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   mkdir -p "$OUT/$abi"
   # 16 KB pages: macOS refuses 4 KB-aligned libraries (no W+X pages). No debug info, so no build paths inside.
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -fstack-protector-all -Wall -Werror \
-    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" -lz -landroid
+    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" -lz -landroid -lGLESv2
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libloaderfixture.so"
   # A library first loaded as another's dependency, then by the app (onloadfixture.c): its JNI_OnLoad must still run.
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DCHILD -Wl,-z,max-page-size=16384 \

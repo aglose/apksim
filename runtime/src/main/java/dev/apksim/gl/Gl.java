@@ -95,6 +95,21 @@ public final class Gl {
     return false;
   }
 
+  // The APK can query a Java-bound context from JNI, even if the library was loaded before eglMakeCurrent.
+  // Keep the address alive with the same global arena as the Java bindings.
+  private static class Native {
+    static {
+      System.load(dev.apksim.HostOs.runtimeLib("libelfloader").toString());
+    }
+    static native void bind(long getString, int stubVersion);
+  }
+
+  static void current(long context) {
+    if (context == 0) Native.bind(0, 0);
+    else if (on()) Native.bind(gles.find("glGetString").orElseThrow().address(), 0);
+    else Native.bind(0, (int) context); // ShadowEGL14 uses the requested client version as the handle.
+  }
+
   // ---------------------------------------------------------------- calls
 
   /**

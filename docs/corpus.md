@@ -103,7 +103,7 @@ runner are for comparing one week with the next, not with a Mac's.
 | gramophone | Media3 | ok, 2.8 s | (crashed on the runtime's Guava before relocation, D1) |
 | mpv | libmpv, FFmpeg | ok, 1.8 s | |
 | fossify-gallery | Views, image codecs | ok, 2.2 s | |
-| localsend | Flutter | fail | SIGSEGV in `libflutter.so`: Impeller calls `eglCreatePbufferSurface` with a NULL config, as `eglGetDisplay`/`eglInitialize` are stubs (C2; after `pipe2`, eventfd and epoll, C1, and libandroid's asset calls, which read `flutter_assets`, landed) |
+| localsend | Flutter | fail | At the time of this run (before the native EGL diagnostic in issue 845), SIGSEGV in `libflutter.so`: Impeller calls `eglCreatePbufferSurface` with a NULL config, as `eglGetDisplay`/`eglInitialize` are stubs (C2; after `pipe2`, eventfd and epoll, C1, and libandroid's asset calls, which read `flutter_assets`, landed) |
 | trudido | Flutter | fail | the same crash |
 | tu-expense | Flutter | fail | the same crash |
 | sossoldi | Flutter | fail | the same crash |

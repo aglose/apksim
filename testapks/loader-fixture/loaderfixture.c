@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <GLES2/gl2.h>
 #include <poll.h>
 #include <sched.h>
 #include <pthread.h>
@@ -32,6 +33,12 @@
 #include <time.h>
 #include <unistd.h>
 #include <zlib.h>
+
+// Query a context made current by Java (#811).
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_glVersion(JNIEnv *env, jobject self) {
+  const char *version = (const char *)glGetString(GL_VERSION);
+  return version ? (*env)->NewStringUTF(env, version) : NULL;
+}
 
 static char err[256];
 #define FAIL(...) do { snprintf(err, sizeof err, __VA_ARGS__); return err; } while (0)

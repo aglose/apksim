@@ -26,7 +26,7 @@ title: Limitations
 | **Sensors** | Simulated (`sensor` command): accelerometer follows rotation; light, proximity, steps, hinge angle, and shake can be scripted. |
 | **Health Connect & BLE** | Scripted via `--health` and `--ble` presets/files rather than real hardware. |
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
-| **Flutter, React Native and other toolkits** | Flutter apps do not run yet: the engine gets past start-up (`pipe2`, `eventfd`, `epoll` and the asset calls work) and then crashes because EGL and native GLES are stubs. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (including Settings, Search and streaming); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
+| **Flutter, React Native and other toolkits** | Flutter apps do not run yet. When the Flutter engine depends on native EGL, the loader reports that requirement at startup. `--gles on` cannot provide Flutter window rendering. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (including Settings, Search and streaming); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
 
 ## Key technical constraints
@@ -52,7 +52,7 @@ On macOS, native code calling the app loader's `loadClass` through `CallObjectMe
 
 **Partial bionic &amp; native stubs**
 
-`libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps), and so do libandroid's asset calls (`AAssetManager_*`, `AAsset_*`), which read the APK's assets. Native GLES, OpenSL ES, and AAudio are stubbed — Java `AudioTrack` plays audio, and offscreen GLES works in test runs, but native GLES does not present to the window. Unsupported libc symbols log their name when called.
+`libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps), and so do libandroid's asset calls (`AAssetManager_*`, `AAsset_*`), which read the APK's assets. Native `glGetString` can query a context made current through Java EGL. Test runs and `--gles on` use real offscreen GLES when available. The stand-in reports only a labelled ES version. Native EGL window rendering, general native GLES, OpenSL ES and AAudio remain unsupported. Java `AudioTrack` plays audio. Unsupported libc symbols log their name when called.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Rendering &amp; test threading</div>

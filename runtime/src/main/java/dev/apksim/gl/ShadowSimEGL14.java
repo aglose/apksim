@@ -231,8 +231,10 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
 
   @Implementation
   protected static boolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
-    if (!on()) return ShadowEGL14.eglMakeCurrent(dpy, draw, read, ctx);
-    return ok(Gl.call("eglMakeCurrent", "IPPPP", ptr(dpy), ptr(draw), ptr(read), ptr(ctx)));
+    boolean bound = on() ? ok(Gl.call("eglMakeCurrent", "IPPPP", ptr(dpy), ptr(draw), ptr(read), ptr(ctx)))
+        : ShadowEGL14.eglMakeCurrent(dpy, draw, read, ctx);
+    if (bound) Gl.current(ctx == null ? 0 : ctx.getNativeHandle());
+    return bound;
   }
 
   @Implementation
@@ -279,8 +281,9 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
 
   @Implementation
   protected static boolean eglReleaseThread() {
-    if (!on()) return true;
-    return ok(Gl.call("eglReleaseThread", "I"));
+    boolean released = !on() || ok(Gl.call("eglReleaseThread", "I"));
+    if (released) Gl.current(0);
+    return released;
   }
 
   @Implementation

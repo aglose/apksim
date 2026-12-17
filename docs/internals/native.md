@@ -111,9 +111,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   open where a device streams it; `AAssetManager_fromJava`'s small structs are never freed. `loaderfixture.c` `assets` (the test app's `loader-fixture/`
   assets, on the test's thread and a native one) / `NativeLoaderTest.assetsReadThroughLibandroid`.
 - **Flutter, what is left** (`scripts/so-imports.py` on the four corpus apps, December 2026, less what the loader
-  binds): EGL, GLES and `ANativeWindow_*` (C2): with the asset calls in, **every Flutter app crashes there next**,
-  SIGSEGV in `libflutter.so` in Impeller's `eglCreatePbufferSurface` call with a NULL config, after `eglGetDisplay` and
-  `eglInitialize` (stubs) fail and Flutter logs `Could not create context with invalid EGL display`;
+  binds): EGL, GLES and `ANativeWindow_*` (C2). `elf_load` refuses `libflutter.so` with a DT_NEEDED on `libEGL.so`
+  before its constructors run (issue 845). Log why as well as returning a load error: ReLinker catches it and can
+  report a missing ABI instead. Checked on the Mac with the corpus's trudido, default and `--gles on`: the native
+  EGL diagnostic and exit 10. Before, Impeller used a NULL config after the EGL stubs failed (SIGSEGV).
+  Other missing imports include
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
   `accept4`, `sendfile64`, `ftruncate64`; in some apps also `__poll_chk`, `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.

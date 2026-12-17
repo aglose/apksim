@@ -66,6 +66,11 @@ offset, GLsizeiptr widened to 64 bits); `ShadowSimEGL14` is by hand, and a windo
 for window ones or named no surface type (EGL's default is windows), and drops `EGL_RECORDABLE_ANDROID`: Mesa's
 surfaceless platform has no window configs, and WebRTC's `EglBase.create()` threw "Unable to find any matching EGL
 config" in every journey that showed a live camera. Without a library the shadows fall back to Robolectric's stand-ins.
+Native `glGetString` (issue 811): `ShadowSimEGL14` sets the thread's function pointer in `jnigraphics.c` on a
+successful make-current and clears it on unbind or release. ANGLE or Mesa owns the returned strings. With the
+stand-in, only GL_VERSION is known (the requested ES version, labelled as a stub). macOS's desktop GL entry
+points assume a CGL context and crashed on this call: `bionic_lookup` keeps other unimplemented gl* calls out
+of desktop GL too. `GlesTest` compares the Java and native version strings on a pbuffer and checks unbinding.
 The legacy `javax.microedition.khronos.egl.EGL10` (`EGLContext.getEGL()`) works too (issue 574): apksim.jar carries its
 own `com.google.android.gles_jni.EGLImpl` and `EGLContextImpl` ahead of the framework's (that jar's EGLImpl is not
 instrumented, so its natives cannot be shadowed, and its class initializer, like GLImpl's, called one nothing

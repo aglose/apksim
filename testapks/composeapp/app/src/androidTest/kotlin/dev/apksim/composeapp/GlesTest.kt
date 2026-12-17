@@ -44,9 +44,13 @@ class GlesTest {
       assertTrue(EGL14.eglMakeCurrent(dpy, surface, surface, ctx))
       try {
         android.util.Log.i("GlesTest", "EGL ${version[0]}.${version[1]}, ${GLES20.glGetString(GLES20.GL_RENDERER)}")
+        val nativeVersion = LoaderFixture.glVersion()
+        assertTrue("native GL version: $nativeVersion", nativeVersion?.startsWith("OpenGL ES") == true)
+        assertEquals(GLES20.glGetString(GLES20.GL_VERSION), nativeVersion)
         drawAndCheck()
       } finally {
         EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        assertEquals(null, LoaderFixture.glVersion())
         EGL14.eglDestroySurface(dpy, surface)
         EGL14.eglDestroyContext(dpy, ctx)
       }

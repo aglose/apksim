@@ -1091,16 +1091,25 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     if (e[0] != DT_NEEDED) continue;
     const char *dep = m->strtab + e[1];
-    if (is_system_lib(dep) || elf_loaded(dep)) continue;
-    char dep_path[1200];
-    snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
-    if (!elf_load(dep_path, err, errlen)) {  // err says why; same outcome as on a device.
-      munmap(file, st.st_size);
-      free(m->phdr_copy);
-      free(m);
-      release_range(base, total, page);
-      goto done;
+    // Impeller proceeds with an invalid config after the EGL stubs fail, then crashes in libflutter (#845).
+    // Refuse only the engine that needs native EGL. Merely packaging Flutter or using Java EGL is harmless.
+    if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so")) {
+      snprintf(err, errlen, APK_ENTRY " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, "
+               "which apksim does not support. --gles on provides Java offscreen rendering only", base_name);
+      // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
+      fprintf(stderr, "[apksim] %s\n", err);
+    } else {
+      if (is_system_lib(dep) || elf_loaded(dep)) continue;
+      char dep_path[1200];
+      snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
+      if (elf_load(dep_path, err, errlen)) continue;
     }
+    // A required dependency failed. Leave err intact for the caller.
+    munmap(file, st.st_size);
+    free(m->phdr_copy);
+    free(m);
+    release_range(base, total, page);
+    goto done;
   }
   m->next = modules;
   modules = m;

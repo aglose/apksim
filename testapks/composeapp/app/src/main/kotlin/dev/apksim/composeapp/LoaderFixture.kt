@@ -11,6 +11,8 @@ object LoaderFixture {
     System.loadLibrary("loaderfixture")
   }
 
+  external fun glVersion(): String?
+
   /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, assignable, looperThread, looperJava*. */
   external fun check(name: String): String
 

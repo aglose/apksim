@@ -1557,6 +1557,8 @@ void *bionic_lookup(const char *name) {
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
+  // Desktop GL assumes a CGL context. A Java EGL context (ANGLE or a stand-in) never supplies one.
+  if (name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z') return NULL;
   return dlsym(RTLD_DEFAULT, name);
 }
 
