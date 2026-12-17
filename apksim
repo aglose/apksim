@@ -9,6 +9,12 @@ set -euo pipefail
 # container is its sandbox.
 # Builtins only up to the warm-launch hand-off below: every fork costs a few ms there.
 case "${OSTYPE:-}" in darwin*) OS=Darwin ;; linux*) OS=Linux ;; *) OS="$(uname -s)" ;; esac
+# Only the JVM gets the runtime's preloads (DYLD_INSERT_LIBRARIES, from ENVP below), never this script: an instance's
+# JVM has them, and the launchers it runs (the next standby, --crash-summary) inherit them wherever macOS passes DYLD_*
+# variables on (System Integrity Protection off, as on GitHub's Mac runners). There dyld refuses the arm64 libraries to
+# every arm64e system command this script runs (rm, cat, shasum) and aborts it, and set -e ends the script: a spawned
+# standby's launcher died at the class path's hash with its claim on the slot left behind (startup-gate, 2026-12-17).
+if [[ "$OS" == Darwin ]]; then unset DYLD_INSERT_LIBRARIES; fi
 SRC="${BASH_SOURCE[0]}"
 # A link to the launcher (an installer's bin/apksim) leads to the folder it is in.
 while [[ -L "$SRC" ]]; do
@@ -347,13 +353,16 @@ if [[ "${1:-}" == --spawn-standby ]]; then
   # A pool of N standbys (APKSIM_STANDBYS, passed on by the instance or standby that runs this): the first empty slot
   # gets one. A standby that is ready starts the next one itself (Standby.await), so a pool fills one standby at a time.
   POOL="${3:-1}"; [[ "$POOL" =~ ^[1-8]$ ]] || POOL=1
-  SOCK="" STALE="" DEAD=""
+  SOCK="" STALE="" DEAD="" NOW=""
   while read -r S; do
     # Alive (booting, or ready on its socket), or there and out of reach: a beamed instance (this runs in its sandbox)
     # may signal only itself, so kill -0 on its booting standby answers "not permitted", which is not a dead one.
-    STALE=""
+    STALE="" DEAD=""
     if [[ -f "$S.pid" ]]; then
-      DEAD="$(cat "$S.pid" 2>/dev/null)"
+      # read, not $(cat): the file can go between the test and the read (a standby taking a launch or quitting,
+      # another spawn's clean-up), and a failed substitution ended this script (set -e) with nothing started and the
+      # pool's later slots left unfilled. Gone by then: the slot is free.
+      if ! { read -r DEAD < "$S.pid"; } 2>/dev/null && [[ ! -f "$S.pid" ]]; then SOCK="$S"; break; fi
       if [[ -n "$DEAD" ]]; then
         ALIVE="$(kill -0 "$DEAD" 2>&1)" && continue
         [[ "$ALIVE" == *"not permitted"* ]] && continue
@@ -371,7 +380,10 @@ if [[ "${1:-}" == --spawn-standby ]]; then
   # seen, another spawn's child may have just claimed the slot, and removing its claim booted two standbys (the one
   # displaced then took the other's socket with it: scripts/standby-race-check.sh). A new standby binds over a socket
   # left without a .pid.
-  if [[ -n "$STALE" && -f "$SOCK.pid" && "$(cat "$SOCK.pid" 2>/dev/null)" == "$DEAD" ]]; then rm -f "$SOCK" "$SOCK.pid"; fi
+  if [[ -n "$STALE" ]]; then
+    NOW=""; { read -r NOW < "$SOCK.pid"; } 2>/dev/null || true
+    if [[ "$NOW" == "$DEAD" ]]; then rm -f "$SOCK" "$SOCK.pid"; fi
+  fi
   export APKSIM_STANDBYS="$POOL"
   ARGS=(--standby "$SOCK")
   [[ "$FLAGS" == *n* ]] && ARGS+=(--no-network)

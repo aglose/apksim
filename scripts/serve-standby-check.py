@@ -6,8 +6,8 @@
 URL is a server started with `--max 1` and the standby on (its default). With nothing running a standby waits; a
 session takes it, and none is started again while that session runs (no session could take one), past the first frame
 and the second after it when an instance used to start the next; once the session ends, one waits again. The
-standbys are read from their claims (`apksim-standby-*.pid` in the instances' temporary folder) through --exec (the
-container serve runs in), or on this machine without it. Exits 1 on any failure.
+standbys are read from their claims (`apksim-standby-*.pid` in the instances' temporary folder; ready ones have their
+socket beside it) through --exec (the container serve runs in), or on this machine without it. Exits 1 on any failure.
 """
 import argparse
 import importlib.util
@@ -33,10 +33,11 @@ def main():
     a = ap.parse_args()
     token = open(a.token).read().strip() if a.token else None
 
-    def waiting():
-        """Standbys whose claim names a live process."""
+    def waiting(ready=False):
+        """Standbys whose claim names a live process (booting or ready); with ready, only those whose socket is up."""
         code = ("import glob, os\nn = 0\nfor f in glob.glob(%r):\n    try:\n        os.kill(int(open(f).read().strip()), 0)\n"
-                "        n += 1\n    except Exception:\n        pass\nprint(n)\n") % os.path.join(a.tmp, "apksim-standby-*.pid")
+                "        if %r and not os.path.exists(f[:-4]):\n            continue\n"
+                "        n += 1\n    except Exception:\n        pass\nprint(n)\n") % (os.path.join(a.tmp, "apksim-standby-*.pid"), ready)
         out = subprocess.run(shlex.split(a.exec) + ["python3", "-c", code], capture_output=True, text=True)
         return int(out.stdout.strip() or "0")
 
@@ -56,8 +57,10 @@ def main():
     st, body = sc.http(a.url, "/api/apps", token)
     sc.check(st == 200, f"/api/apps answers ({st})")
     app = json.loads(body)[0]["id"]
-    # Booting can take a while on a slow runner (and the cache warm-up runs beside it).
-    if wait_for("a standby waits before any session (120 s)", lambda: waiting() >= 1, 120):
+    # Booting can take a while on a slow runner (and the cache warm-up runs beside it). Ready, not only claimed: a
+    # launch passes over a standby still booting (apksim-client waits only for one booting a second or more), goes cold,
+    # and that standby then finishes beside the only session allowed, which is not what this checks.
+    if wait_for("a standby waits before any session (120 s)", lambda: waiting(ready=True) >= 1, 120):
         sc.check(True, "a standby waits before any session")
     s = sc.Session(a.url, token, app, "phone", still=False)
     got = s.pump(240, until=lambda: len(s.frames) > 0)
@@ -75,7 +78,7 @@ def main():
     except OSError:
         pass
     wait_for("the session ends (30 s)", lambda: sessions() == 0, 30)
-    if wait_for("a standby waits again after the session ended (120 s)", lambda: waiting() >= 1, 120):
+    if wait_for("a standby waits again after the session ended (120 s)", lambda: waiting(ready=True) >= 1, 120):
         sc.check(True, "a standby waits again once the session ended")
     sc.finish()
 

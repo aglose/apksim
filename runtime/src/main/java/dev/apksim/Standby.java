@@ -71,7 +71,10 @@ final class Standby {
     Timing.mark("standby-boot");
     // Not into memory already short, before the warm-up allocates (a container could go over its limit and have a
     // running instance killed): whoever started it (an instance, a pool, apksim serve) checks too, this is the last word.
-    if (Footprint.memoryShort()) {
+    // Linux only: a Mac's pressure is the whole machine's, and there a standby boots and quits at its first check while
+    // waiting (2 s), as before; one declining at boot gave a Mac at the warning level, often a busy one, no warm launch
+    // at all (startup-gate.py on such a Mac never got a standby).
+    if (!HostOs.MAC && Footprint.memoryShort()) {
       System.err.println("[apksim] standby: the system is short of memory, not booting");
       quit(pidFile, null);
     }
@@ -368,7 +371,6 @@ final class Standby {
     }
   }
 
-  /** Ends the standby. The slot's socket and pid file go only when they are this one's: the slot may be another's now. */
   /**
    * Whether this process starts the next standby: not an instance whose launcher refills the standby itself (apksim
    * serve, which knows whether a session could still take one: -Dapksim.standbyRefill=false). A waiting standby
@@ -378,6 +380,7 @@ final class Standby {
     return requested() || !"false".equals(System.getProperty("apksim.standbyRefill"));
   }
 
+  /** Ends the standby. The slot's socket and pid file go only when they are this one's: the slot may be another's now. */
   private static void quit(Path pidFile, String sock) {
     try {
       if (ownsPidFile(pidFile)) {

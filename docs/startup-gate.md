@@ -54,6 +54,8 @@ see the same machine, so the gate judges only how they compare:
 - A gated metric no launch printed (a mark that needs `-Dapksim.timing=verbose`, a typo) ends the run with exit 2
   rather than passing unchecked.
 - A standby that dies while booting is started again and reported; it is a crash to look into, not a startup time.
+  Dead means its slot's `.pid` names no live process; an empty `.pid` is a claim being written (the launcher's own
+  rule) until it is a minute old.
 
 Why a fixed anchor and not the pull request's merge base: comparing with the merge base catches a single large
 regression but lets startup creep up by a few percent per pull request for ever. Against a fixed anchor the budget is

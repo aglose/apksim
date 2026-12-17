@@ -156,7 +156,7 @@ public final class ApkCache {
     } catch (java.nio.file.FileSystemException e) {
       // EROFS's text is the C library's, in its locale: the folder's own state says it too.
       boolean readOnly = e.getReason() != null && e.getReason().toLowerCase(java.util.Locale.ROOT).contains("read-only");
-      if (!readOnly && !(Files.exists(root) && !Files.isWritable(root))) throw e;
+      if (!readOnly && !unwritable(root)) throw e;
       throw notWritable(root, e);
     }
     // A beamed instance's entry is in its own scratch, and every other is out of its reach (BeamSandbox).
@@ -192,6 +192,16 @@ public final class ApkCache {
    * where the launch would otherwise stop on a stack trace. It holds the launches' lock, each APK's entry and, beside
    * them, the apps' data, so only its `classes` folder (the translated classes, ClassCache) may be read-only.
    */
+  /**
+   * The cache folder, or the nearest folder above it that exists when it is not there yet (a read-only parent), cannot
+   * be written: by the file's mode, not the error's wording, which the machine's language changes.
+   */
+  private static boolean unwritable(Path root) {
+    Path p = root;
+    while (p != null && !Files.exists(p)) p = p.getParent();
+    return p != null && !Files.isWritable(p);
+  }
+
   private static AppInfo.LaunchError notWritable(Path root, Exception e) {
     String why = e instanceof java.nio.file.FileSystemException f && f.getReason() != null ? f.getReason()
         : e instanceof java.nio.file.AccessDeniedException ? "permission denied" : "read-only file system";

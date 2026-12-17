@@ -77,7 +77,11 @@ class Install:
 
     def standby_alive(self):
         try:
-            os.kill(int(open(self.sock + ".pid").read().strip()), 0)
+            pid = open(self.sock + ".pid").read().strip()
+            # Empty: a launcher writing its claim this moment (the launcher's own rule: a claim, unless a minute old).
+            if not pid:
+                return time.time() - os.path.getmtime(self.sock + ".pid") < 60
+            os.kill(int(pid), 0)
             return True
         except (OSError, ValueError):
             return False

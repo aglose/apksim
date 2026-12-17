@@ -66,10 +66,12 @@ public final class Footprint {
 
   /**
    * Whether the machine (or its container) is short of memory, for a standby to give way: macOS's memory pressure
-   * above normal; on Linux, memory still to be had below a tenth of the limit, and below 256 MB.
+   * above normal; on Linux, memory still to be had below a tenth of the limit, and below 256 MB. A test level
+   * ({@code -Dapksim.test.pressureFile}) above 1 answers yes on either.
    */
   public static boolean memoryShort() {
-    if (HostOs.MAC) return pressure() > 1;
+    // The test level (pressure) counts on Linux too: scripts/standby-memory-check.sh sets it for serve and standbys.
+    if (HostOs.MAC || System.getProperty("apksim.test.pressureFile") != null) return pressure() > 1;
     long[] m = linuxMemory();
     if (m == null) return false;
     long free = m[0], total = m[1];

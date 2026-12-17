@@ -906,19 +906,41 @@ public final class Serve {
   /**
    * At a clean stop: the standby this serve started, if it still waits for a launch (its claim still in the slot; a
    * standby that took a launch has removed it). Not another serve's in the same folder, nor the agent's (beam: its
-   * next start, from launchd, wants it).
+   * next start, from launchd, wants it), nor a process that reused the pid (its command line must name the slot:
+   * {@code -Dapksim.standby=SOCK}). A waiting standby has no shutdown hook, so its socket and claim are removed here,
+   * while the claim still names it.
    */
   private void stopOwnStandby() {
     long pid = ownStandby;  // not under standbyLock: a spawn in progress must not hold up the stop
-    if (pid <= 0 || standbySock == null) return;
+    String sock = standbySock;
+    if (pid <= 0 || sock == null || !claims(sock, pid)) return;
+    ProcessHandle h = ProcessHandle.of(pid).orElse(null);
+    if (h == null || !h.info().commandLine().map(c -> c.contains("-Dapksim.standby=" + sock)).orElse(false)) return;
+    if (!h.destroy()) return;
     try {
-      if (!Files.readString(Path.of(standbySock + ".pid")).strip().equals(Long.toString(pid))) return;
-    } catch (IOException e) {
+      h.onExit().get(2, TimeUnit.SECONDS);
+    } catch (Exception e) {
+      // Still going: its files stay, and the next spawn finds its pid alive or dead.
       return;
     }
-    ProcessHandle.of(pid).ifPresent(h -> {
-      if (h.destroy()) System.err.println("[serve] stopped its standby (pid " + pid + ")");
-    });
+    if (claims(sock, pid)) {
+      try {
+        Files.deleteIfExists(Path.of(sock));
+        Files.deleteIfExists(Path.of(sock + ".pid"));
+      } catch (IOException e) {
+        // The next spawn removes a dead standby's files.
+      }
+    }
+    System.err.println("[serve] stopped its standby (pid " + pid + ")");
+  }
+
+  /** Whether the slot's claim (SOCK.pid) names this pid. */
+  private static boolean claims(String sock, long pid) {
+    try {
+      return Files.readString(Path.of(sock + ".pid")).strip().equals(Long.toString(pid));
+    } catch (IOException e) {
+      return false;
+    }
   }
 
   private volatile long helloWarmAt;

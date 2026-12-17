@@ -113,8 +113,11 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   left idle in a full container). A waiting standby filling a pool (`Standby.await`) is not affected. A booting
   standby a session launched cold beside is not stopped when the sessions reach `--max`: it quits by the usual rules.
   serve's spawns run one at a time (`standbyLock`), and none while memory is short (`Footprint.memoryShort`, as
-  `spawnNext` declines; serve's JVM gets `-Dapksim.runtime` for the Mac's reading). Every standby also checks it before
-  its warm-up allocates (`Standby.await`), so no spawner can boot one into a container about to hit its limit. A clean
+  `spawnNext` declines; serve's JVM gets `-Dapksim.runtime` for the Mac's reading). On Linux every standby also checks
+  it before its warm-up allocates (`Standby.await`), so no spawner can boot one into a container about to hit its limit;
+  not on the Mac, where a standby boots and quits at its first waiting check (2 s) as before: declining at boot gave a
+  Mac at the warning level no warm launch at all, and `startup-gate.py` there never got a standby
+  (`scripts/standby-memory-check.sh`: both, through a test level that `Footprint.memoryShort` honours on Linux too). A clean
   stop of serve (not the beam agent, whose next start wants it) stops the standby it started, if that one still waits:
   serve notes the pid that appeared in the slot's `.pid` after its spawn and kills it only while the `.pid` still names
   it (a standby that took a launch has removed it), so another serve's standby in the same folder is never touched. A
@@ -128,6 +131,21 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   the launcher removes a slot's files only when it read a dead pid there (an empty `.pid` only once a minute old: one
   being written is a live claim), and only if the `.pid` still holds that pid; a standby checks it still owns the slot
   before it binds, and `quit` deletes the socket and `.pid` only when they are its own.
+- **The runtime's preloads stay out of the launcher** (2026-12-17, found by CI's startup-gate on the race fix): an
+  instance's JVM has `DYLD_INSERT_LIBRARIES` (libdevicepaths, and libloopback under `--no-network`, from `ENVP`), and
+  the launchers it runs (`--spawn-standby` from `spawnNext`, `--crash-summary`) inherit it wherever macOS passes
+  `DYLD_*` variables on: not on a Mac with System Integrity Protection, where `/bin/bash` drops them, but on GitHub's
+  Mac runners. There dyld refuses the arm64 libraries to every arm64e system command the script runs and aborts it
+  (`rm`, `cat`, the class path's `shasum`/`sha1sum`), and `set -e` ends the script. Before the race fix the spawner
+  died at its first such command, the clean-up `rm` (traced with `bash -x`), before starting anything, so on the
+  runner no instance ever started its next standby and the gate spawned every one itself; after it the spawner got
+  past, its child claimed the slot and died at line 124's hash, leaving a dead `.pid` after every warm launch (the
+  gate's "standby died while booting", four times, then a failure). Reproduced on a SIP Mac with abort-on-marker
+  shims for the system commands (the marker set only in the JVM's environment, as the variable is on the runner):
+  the race fix's launcher failed the gate as CI did, main's passed, and with the launcher dropping the variable at
+  its start (`unset`, Darwin; the JVM still gets it from `ENVP`) the gate passed twice with no deaths and an
+  instance's spawn boots a standby. Linux keeps its rule (an inherited `LD_PRELOAD` is kept, without a second
+  libdevicepaths): a preloaded `.so` loads into any binary there.
 - **A launch that throws** (`Main.main`): any exception out of the launch is printed as the JVM prints it and ends
   the process with status 1 through `Standby.haltNow`, so the client gets its exit code. Before, `main` simply threw:
   a cold JVM then exited 1, but a standby's warm-up leaves Robolectric's non-daemon `SDK 36 Main Thread`, so a warm

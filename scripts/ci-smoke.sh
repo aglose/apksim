@@ -743,6 +743,10 @@ docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:
 # Standby spawns at once (apksim serve's refills can overlap) leave exactly one standby, reachable.
 docker run --rm --init --platform "$PLATFORM" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/standby-race-check.sh /opt/apksim/work apksim
+# No standby into memory already short: serve's spawn and a standby's own boot both look first, and both boot one
+# again once memory is back (a test level, not a filled container).
+docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
+  /checks/standby-memory-check.sh /opt/apksim/work app.apk apksim
 # Memory pressure: none answered during a launch or for a level that was there before it, a rise afterwards answered.
 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
   /checks/check-memory-pressure.sh app.apk apksim
@@ -950,5 +954,16 @@ ro_code=$?
 set -e
 [[ "$ro_code" == 2 && "$ro_out" == *"is not writable"*"classes:ro"* ]] \
   || { echo "serve: a read-only work/cache: exit $ro_code, wanted 2 and the message; output:" >&2; echo "$ro_out" | tail -20 >&2; exit 1; }
+# The same launch taken by a standby (the hang was a warm one: the standby's warm-up leaves a non-daemon thread, so a
+# launch that threw stayed up with its client waiting). --init: the JVM a standby became is not bash's child.
+set +e
+ro_out="$(limit 180 docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$OUT/rocache:/opt/apksim/work/cache:ro" \
+  -e APKSIM_STANDBY=1 --entrypoint bash "$IMAGE" -c 'apksim --spawn-standby "" 1
+    for _ in $(seq 1 240); do ls /tmp/apksim-standby-*.sock >/dev/null 2>&1 && break; sleep 0.5; done
+    exec apksim --headless --exit-after-first-frame app.apk' 2>&1)"
+ro_code=$?
+set -e
+[[ "$ro_code" == 2 && "$ro_out" == *"handoff"*"is not writable"*"classes:ro"* ]] \
+  || { echo "serve: a read-only work/cache, warm: exit $ro_code, wanted 2 after a hand-off and the message; output:" >&2; echo "$ro_out" | tail -20 >&2; exit 1; }
 fi  # serve
 echo "smoke test passed (parts: ${SMOKE_PARTS:-all})"

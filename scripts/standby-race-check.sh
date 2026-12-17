@@ -87,3 +87,20 @@ PY
   echo "round $r: one standby, reachable ($most booted at once; $(state))"
 done
 echo "standby-race-check: $ROUNDS rounds of 11 spawns at once each left exactly one reachable standby"
+
+# A .pid that goes while a spawner reads it (a standby taking a launch or quitting, another spawn's clean-up): the
+# spawner must go on (exit 0), not end at its read with nothing started. A toggler creates and removes the slot's .pid
+# (a live process's pid) as fast as it can while spawns run one after another; the standbys they start run
+# /bin/true for a JVM (APKSIM_JAVA), so nothing boots. Before the read was a builtin about a quarter of spawns failed.
+"$LAUNCHER" --stop-standbys >/dev/null
+sleep 600 & LIVE=$!
+( end=$((SECONDS + 60)); while ((SECONDS < end)); do echo "$LIVE" > "$SOCK.pid"; rm -f "$SOCK.pid"; done ) & TOGGLER=$!
+failed=0
+for _ in $(seq 1 300); do
+  APKSIM_JAVA=/bin/true "$LAUNCHER" --spawn-standby "" 1 >/dev/null 2>&1 || failed=$((failed + 1))
+done
+kill "$TOGGLER" "$LIVE" 2>/dev/null || true
+wait "$TOGGLER" "$LIVE" 2>/dev/null || true
+rm -f "$SOCK" "$SOCK.pid"
+((failed == 0)) || { echo "standby-race-check: $failed of 300 spawns failed while the slot's .pid came and went" >&2; exit 1; }
+echo "standby-race-check: 300 spawns while the slot's .pid came and went all went on (exit 0)"
