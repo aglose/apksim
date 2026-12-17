@@ -1,6 +1,6 @@
 # Plan: Linux Docker stream quality for zero-install web onboarding (draft, 2026-12-13)
 
-Status (2026-12-16): Phase 1 (1A #843, 1B #844) and Phase 2 (2B #846, 2A #849 + VP9 multi-codec) are done; Phase 3 is not started.
+Status (2026-12-16): Phase 1 (1A #843, 1B #844) and Phase 2 (2B #846, 2A #849 + VP9 multi-codec) are done; the Phase 3 work selected after measurement has landed. Hosted deployment and validation on real user links remain to be confirmed.
 
 **Goal:** make `apksim serve` running in the Linux Docker image look and feel close to a local `apksim beam` session on a Mac, so first-time users trying an app in a browser get crisp text, smooth motion, and instant startup without having to install the CLI first—and can then graduate to `apksim beam` (via `handoff` + `SlotPack`) when they want local 120 fps / adb.
 
@@ -128,18 +128,26 @@ Refactor `native/linux/h264enc_linux.c` behind a tiny internal vtable (`open / e
 Larger architectural tracks—only pursue as needed once Phase 1 & 2 are measured in production onboarding.
 
 ### 3A. Opus audio streaming (`libopus`, BSD-3-Clause)
+**Status.** Shipped in #852. Browsers that can decode Opus request it. Other browsers keep PCM.
+
 - Replace Base64 16-bit PCM (`u PRESENTED_US ...`, ~2 Mbps) with Opus (~48–96 kbps) decoded in the browser via WebCodecs `AudioDecoder` (falling back to PCM if unsupported).
 - Prevents enabling sound from saturating user links and starving video frames.
 
 ### 3B. WebRTC / WebTransport media path for internet users
+**Status.** Measured in #854. #855 tuned the WebSocket window and pacer. WebRTC/WebTransport is deferred pending evidence from production links. At 150 ms RTT with 1–2% loss, TCP can still stall for hundreds of milliseconds (docs/internals/serve-and-beam.md, “Internet links and warm standbys on Linux”).
+
 - Over lossy public internet connections, WebSocket (TCP) head-of-line blocking stalls frames and triggers `dropToKey`.
 - Add an optional **WebRTC** (or **WebTransport**) transport for the video/audio stream (e.g., via a lightweight Go/Pion or C++ `libdatachannel` sidecar, or native bridge) with GCC congestion control and NACK/PLI recovery, while keeping WebSocket for control/input and local `beam`.
 
 ### 3C. Linux GPU rendering & ARM64 deployment
+**Status.** Measured in #854. #856 enables a warm standby by default for Linux `serve` when memory permits. The arm64 test app reached first frame in 222 ms with a warm cache. This does not establish hosted cold-start times. Native ARM64 deployment and GPU acceleration are separate work.
+
 - Deploy hosted onboarding pods on **native `linux/arm64`** (Graviton/Ampere) rather than x86_64 emulation, with the default warm standby and a shared read-only pre-warmed class cache (`/opt/apksim/work/cache/classes:ro`; the rest of `work/cache` must stay writable).
 - For shader/bitmap-heavy showcase apps, investigate Linux GPU acceleration for `AgslTranslator`, `GpuRenderNode`, and `GpuBitmaps` (or align with `docs/gaps-plan.md` Track B if HWUI moves to a GPU pipeline).
 
 ### 3D. Seamless onboarding-to-`beam` handoff UX
+**Status.** Shipped in #853. Enable `--allow-beam --offer-install` to show eligible Mac visitors the install commands and offer to move their session with its data. Installation still requires the visitor to run the commands.
+
 - Keep the existing `handoff` + `SlotPack` transfer prominent in the web onboarding UI: once a user experiences an instant, crisp cloud session and wants local 120 fps / adb / offline use, offer a one-click "Continue on your Mac with `apksim beam`" flow that preserves their app state.
 
 ---
