@@ -208,6 +208,12 @@ FAKE = textwrap.dedent("""\
             w = line.split()[0]
             if mode == "silent" or (mode == "hangtap" and w == "tap") or (mode == "hangwait" and w == "wait"):
                 time.sleep(3600)
+            if mode == "visible" and w in ("wait", "ui"):
+                if "visible=true" not in line.split():
+                    f.write("error: offscreen match\\n")
+                else:
+                    f.write(('{"count":0,"nodes":[]}' if w == "ui" else "ok 1") + "\\n")
+                f.flush(); continue
             if mode == "err" and w not in ("nodes", "activity", "config", "settle", "quit"):
                 f.write("error: nope\\n"); f.flush(); continue
             if w == "quit":
@@ -241,6 +247,11 @@ qc.ok("launch", apk=apk)
 t, res = qc.tool("tap", x=5, y=5)
 check(res.get("isError") and "did not answer" in t and time.time() - t0 < 20, "a tap the app never answers ends in an error")
 check("Hello" in qc.ok("nodes"), "the next call works on a new connection")
+q.stdin.close(); q.wait(30)
+q, qc = stuck("visible", 5)
+qc.ok("launch", apk=apk)
+check("0 visible" in qc.ok("back", until="text=Clipped absent", read="text=Clipped"),
+      "until and read both filter out clipped nodes")
 q.stdin.close(); q.wait(30)
 q, qc = stuck("hangwait", 2)
 qc.ok("launch", apk=apk)

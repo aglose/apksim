@@ -117,6 +117,8 @@ def main(argv):
         if cmd.startswith("wait ") and cmd.split()[1].isdigit():  # not `wait until`, an instance command
             time.sleep(int(cmd.split()[1]) / 1000)
             continue
+        # Allow the full 60 s condition wait plus time for the reply.
+        s.settimeout(65 if cmd.split()[:2] == ["wait", "until"] else 60)
         f.write(cmd + "\n")
         f.flush()
         reply = f.readline().strip()

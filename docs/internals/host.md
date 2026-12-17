@@ -125,7 +125,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `Watchdog` (`--timeout SEC`: 124; `--anr-timeout N`, default 5, 0 off: 11 with every thread's stack, docs/exit-statuses.md):
   `Host`'s loop calls `Watchdog.turn()` at a turn's start and after `pace`, and `idle()` before `pace` parks, so a thread
   waiting for a message is never late; `hold()`/`release()` bracket the host-owned commands (`Watchdog.hostOwned`: shot,
-  wshot, record, rec, memory, selftest, diff, debug). A `settle`/`wait-tree` is answered between turns, so no hold. Off
+  wshot, record, rec, memory, selftest, diff, debug). A `settle`/`wait-tree`/`wait until` is answered between turns, so no hold. Off
   with `--debug` (`-Dapksim.debugInfo`) and a `jdwp` `--jvm` (the launcher adds `-Dapksim.anrTimeout=0`); at least 30 s
   before the first frame (cold translation runs on the main thread). Ends with `Standby.haltNow` (no lock the stuck
   thread may hold). Both are read after the hand-off, so warm launches take them. Checked by

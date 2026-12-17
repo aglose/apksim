@@ -51,7 +51,7 @@ first request. Only tools are offered.
 
 ### Waiting for a change
 
-On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching node
+On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching visible node
 even while other parts of the screen animate. Append `absent` to wait for it to disappear or
 `present` to make the default explicit. Use `text=...` in the selector for a specific value.
 With `until`, `timeout_ms` defaults to 5000 (0–60000). An optional `read` selector adds matching visible nodes

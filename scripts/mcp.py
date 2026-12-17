@@ -501,7 +501,7 @@ class Server:
                 ms = a.get("timeout_ms", 5000)
                 if remaining is not None:
                     ms = min(ms, max(0, int(remaining * 1000) - min(1000, int(remaining * 200))))
-                self.act(i, "wait until %s timeout=%d" % (a["until"], ms))
+                self.act(i, "wait until visible=true %s timeout=%d" % (a["until"], ms))
                 note = ""
             else:
                 note = self.settle(i)
@@ -514,7 +514,7 @@ class Server:
                 result += "\nread: %d visible%s" % (len(found), " (first 50 matches)" if total > 50 else "")
                 result += "".join("\n" + found_line(n) for n in found)
             return result
-        except Fail as e:
+        except (Fail, ValueError, KeyError, TypeError, IndexError) as e:
             error = "%s ran, do not repeat (after %d ms): %s" % (head, (time.monotonic() - started) * 1000, e)
             if "until" in a and (left() is None or left() > 0.1):
                 try:

@@ -38,7 +38,7 @@ finished a turn of Host's loop for `N` seconds ends the run with status 11. The 
 state and stack, the main thread first.
 
 - A quiet app never trips it: a thread waiting for the next message, frame or input is answering. Nor does what Host
-  does on the main thread itself (`settle` and `wait-tree` run between turns; `shot`, `wshot`, `record`, `rec`,
+  does on the main thread itself (`settle`, `wait-tree` and `wait until` run between turns; `shot`, `wshot`, `record`, `rec`,
   `memory`, `selftest`, `diff` and `debug` are not counted against the app).
 - Before the first frame the limit is at least 30 s: a cold launch of a large app translates its classes on that
   thread.
