@@ -23,6 +23,7 @@ and the report says so when a shard is missing (a COVDIR without cov files, or f
 the suite was partial (--partial TEXT, for example the classes that were run).
 """
 import argparse, glob, json, os, re, shutil, subprocess, sys, tempfile, html
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coverage
@@ -78,7 +79,7 @@ def merge(dirs, expect):
             problems.append(f"shard {i + 1} ({d}) has no coverage files: missing shard")
             continue
         if not cov:
-            problems.append(f"shard {i + 1} ({d}) has no cov-*.cov files: its tests wrote nothing (a crashed run?)")
+            problems.append(f"shard {i + 1} ({d}) has no cov-*.cov files: missing shard (a crashed run?)")
         for f in cov + uni:
             b = os.path.basename(f)
             shutil.copy(f, os.path.join(tmp, b.replace("-", f"-s{i}-", 1)))  # keeps the cov-/universe- prefix
@@ -142,7 +143,7 @@ def analyse(diff, files, universe, prefix):
         r["covered"] = sum(1 for n in exe if hits[n] > 0)
         r["lines"] = {n: hits.get(n) for n in sorted(r["added"])}
         r["uncovered"] = [n for n in exe if hits[n] == 0]
-        r["status"] = "no code" if not exe else "ok"
+        r["status"] = "ok" if exe else ("no code" if universe else "unknown")
     return rows
 
 
@@ -151,6 +152,7 @@ def analyse(diff, files, universe, prefix):
 def link(base, path, a, b):
     if not base:
         return f"{a}-{b}" if a != b else str(a)
+    path = quote(path, safe="/")
     frag = f"#L{a}" if a == b else f"#L{a}-L{b}"
     return f"[{a}-{b}]({base}/{path}{frag})" if a != b else f"[{a}]({base}/{path}{frag})"
 
@@ -198,12 +200,15 @@ def markdown(rows, s, warns, nodata, link_base, title):
             un = ", ".join(link(link_base, r["path"], a, b) for a, b in ranges(r["uncovered"])) or "-"
             out.append(f"| `{r['path']}` | {r['covered']} | {r['executable']} | {un} |")
         out.append("")
-    other = [r for r in rows if r["status"] in ("unmapped", "no code")]
+    other = [r for r in rows if r["status"] in ("unmapped", "no code", "unknown")]
     if other:
         out += ["| File | Status |", "|---|---|"]
         for r in other:
-            what = ("unmapped (not in the report" + (": " + r["note"] if r.get("note") else "") + ")"
-                    if r["status"] == "unmapped" else "no executable changed lines")
+            what = "no executable changed lines"
+            if r["status"] == "unmapped":
+                what = "unmapped (" + r.get("note", "not in the report") + ")"
+            elif r["status"] == "unknown":
+                what = "no counts for these lines (missing universe)"
             out.append(f"| `{r['path']}` | {what} |")
         out.append("")
     out.append("The complete reports (`index.html`, `jacoco.xml`, `lcov.info`) and `changed.html` are in the job's "
@@ -273,7 +278,7 @@ def main(argv):
     else:
         r = subprocess.run(["git", "-C", a.repo, "diff", "-U0", "--no-color", "--no-ext-diff",
                             "--src-prefix=a/", "--dst-prefix=b/", f"{a.base}...HEAD"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, errors="replace")
         if r.returncode:  # a shallow checkout has no merge base
             return no_diff(r.stderr.strip())
         text = r.stdout

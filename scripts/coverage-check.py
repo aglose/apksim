@@ -158,6 +158,29 @@ def main():
     again, _ = run(a, a, "one", [])
     check(covered(load(again)) == c1, "running into the same folder again starts from zero (old counts are removed)")
 
+    # A sample PR against real shard counters. None of these service/hardware tests opens the home screen.
+    print("changed lines")
+    diff = os.path.join(a.here, "example.diff")
+    prefix = "testapks/composeapp/app/src/main/kotlin/"
+    home = "dev/apksim/composeapp/MainActivity.kt"
+    # Use a line from the XML so adding imports or rearranging the home screen cannot break the check.
+    xml = ET.parse(os.path.join(d2, "jacoco.xml"))
+    missed = next(int(line.get("nr")) for line in xml.findall(
+        ".//package[@name='dev/apksim/composeapp']/sourcefile[@name='MainActivity.kt']/line[@ci='0']")
+                  if int(line.get("nr")) > 1)
+    with open(diff, "w") as f:
+        for path, line in [(src, 20), (home, missed)]:
+            f.write(f"--- a/{prefix}{path}\n+++ b/{prefix}{path}\n@@ -{line - 1},0 +{line} @@\n+example\n")
+    report = os.path.join(a.here, "changed")
+    subprocess.run([sys.executable, os.path.join(ROOT, "scripts/coverage-diff.py"), d2, "--diff", diff,
+                    "--source-prefix", prefix, "--out", report, "--partial", "three test classes"], check=True)
+    with open(os.path.join(report, "changed.json")) as f:
+        changed = json.load(f)
+    check(changed["summary"]["covered"] == 1 and changed["summary"]["executable"] == 2
+          and {r["path"]: r.get("uncovered") for r in changed["files"]} ==
+          {prefix + src: [], prefix + home: [missed]},
+          "real shards cover the binding change and miss the home screen change")
+
     print("R8 mapping")
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     import coverage

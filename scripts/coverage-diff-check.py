@@ -126,6 +126,18 @@ out4 = os.path.join(tmp, "out4")
 rc, md, _ = run([D, "--diff", diff, "--out", out4, "--source-prefix", "app/src/main/java/"])
 check("no universe file" in md, "a run without a universe file is flagged")
 
+# A shard can leave only its universe, and without any universe an absent line is not known to be non-executable.
+empty = os.path.join(tmp, "empty")
+os.makedirs(empty)
+cov(os.path.join(empty, "universe-x.cov"), uni)
+rc, md, _ = run([empty, "--diff", diff, "--out", out3])
+check("missing shard" in md and "No coverage data" in md, "universe alone is a missing shard")
+missing = os.path.join(tmp, "missing.diff")
+with open(missing, "w") as f:
+    f.write("--- a/Foo.kt\n+++ b/com/example/Foo.kt\n@@ -13,0 +14 @@\n+bar()\n")
+rc, md, _ = run([D, "--diff", missing, "--out", out4])
+check("missing universe" in md, "unknown lines are distinguished from non-executable lines")
+
 print("a real git diff")
 repo = os.path.join(tmp, "repo")
 os.makedirs(os.path.join(repo, "app/src/main/java/com/example"))

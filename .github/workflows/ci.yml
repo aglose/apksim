@@ -589,6 +589,61 @@ jobs:
             tests/bundle-check
             tests/observer-gate/*.xml
 
+  # Informational only. Keep the required smoke runs independent of coverage probes and report generation.
+  changed-lines:
+    if: github.event_name == 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit built above and its base parent
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Collect debug app coverage in three shards
+        id: suite
+        shell: bash
+        run: |
+          zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
+          mkdir -p tests
+          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk tests/app.apk
+          cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk tests/test.apk
+          pids=()
+          for i in 0 1 2; do
+            python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
+              --shards 3 --shard "$i" -e timezone America/New_York -- --timezone America/New_York \
+              --coverage "/work/cov-$i" --test-outputs "/work/outputs-$i" &
+            pids+=("$!")
+          done
+          status=0
+          for pid in "${pids[@]}"; do wait "$pid" || status=1; done
+          exit "$status"
+      - name: Report changed lines, including incomplete runs
+        if: "!cancelled()"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          OUTCOME: ${{ steps.suite.outcome }}
+        run: |
+          partial=()
+          if [[ "$OUTCOME" != success ]]; then partial=(--partial "the debug suite did not finish successfully"); fi
+          python3 scripts/coverage-diff.py tests/cov-{0,1,2} --expect-shards 3 "${partial[@]}" \
+            --base "$BASE" --source-prefix testapks/composeapp/app/src/main/kotlin/ \
+            --link-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA" \
+            --title "Test app coverage of changed lines" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: coverage-diff
+          path: coverage-diff/
+
   # The required check (the ruleset names it): passes when `changes` (with the privacy check) passed and, for a code
   # change, the build and every leg did. A docs-only change needs only the privacy check.
   linux-smoke:

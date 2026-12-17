@@ -248,6 +248,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   split by `SMOKE_PARTS`, the androidTest runs, affected-check, the observer gate on a subset of UI-heavy classes), and `linux-smoke`, the check every pull request must
   pass (see "Git and pull requests"), which passes when they all did; ~15 min where one runner took ~38. Add a new
   image check to the leg whose time it fits (each is ~5-8 min; the crawler's alone is ~7).
+  `changed-lines` (issue 821, PRs with a build, informational and independent of `linux-smoke`) runs the debug suite in
+  three containers, each with its own coverage and test-output folders. Keep retries with their shard so a retry cannot
+  hide another shard's absence. `coverage-diff.py` merges even after a failed run, marks it partial and writes the job
+  summary and `coverage-diff` artifact. A depth-two checkout includes the base parent of the merge commit the APK came
+  from. Checked on a three-shard Mac run and the diff of PR 831 against JaCoCo XML (docs/coverage.md).
   `linux-smoke-arm64` (the arm64 image on an arm64 runner, with the test APKs `build` makes; on pull requests only
   when natives, the image, the Gradle build or the smoke script change, always on `main`; not required), and
   `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; the Mac's job-started hook, `scripts/runner-job-started.sh`, refuses every other job and forks' pull requests: docs/startup-gate.md; the same job then runs the footprint gate against `scripts/footprint-gate.json`'s release). A `changes` job runs the personal-information check and skips the build, test and Mac jobs for a pull request that

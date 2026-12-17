@@ -96,12 +96,38 @@ Not everything that is not covered is zero: *no data* (no cov file in any folder
 declarations only) are reported apart from covered lines; a run with no `universe-*.cov` gets a warning (an unreached line is absent
 rather than 0, so the percentage covers only lines that ran). A file whose Kotlin package differs from its directory,
 or a default-package file, can be unmapped. A COVDIR without cov files, fewer folders than `--expect-shards N`, and `--partial TEXT` put a
-warning at the top. Not done: wiring it into a pull request workflow (the androidTest suite runs in the `tests` leg
-without `--coverage`); `scripts/coverage-diff-check.py` (CI quick check) runs the example below on made-up files.
+warning at the top. `scripts/coverage-diff-check.py` runs the example below on made-up files.
 
 Example (the check's): two shards and a retry cover lines 10-13 of `Foo.kt`; a diff adds lines 10-14 there, comments
 only in `Bar.kt`, a new `Baz.kt` and a README line. Result: 4 of 5 executable changed lines covered (line 14 uncovered),
 `Bar.kt` no executable lines, `Baz.kt` unmapped, the README not source.
+
+### Reading a report in GitHub Actions
+
+On pull requests that build the test APKs, the informational `changed-lines` job runs the debug androidTest suite in
+three shards. Open the workflow summary for the counts and links, or download the `coverage-diff` artifact for
+the HTML, JaCoCo XML, LCOV and JSON reports. This measures the **test app**. Simulator Java sources outside the APK
+normally appear as unmapped. The job uses the merge commit for both the diff against the PR base and the links, so
+line numbers match the APK even when the base branch has advanced. For a minified APK, pass the corresponding
+`--mapping mapping.txt` to the merge command. The debug APK needs no mapping.
+
+For example, replaying [PR #831](https://github.com/aglose/apksim/pull/831) against a three-shard Mac run at
+`d775563e` (both Kotlin files unchanged since the PR) gave **2 of 20** executable changed lines covered.
+The JaCoCo XML confirms the two hits on lines 111 and 112 and zero hits on the other 18 lines.
+
+| File | Covered | Executable | Uncovered lines |
+|---|---:|---:|---|
+| `ExitActivity.kt` | 2 | 15 | 59–68, 71–72, 74 |
+| `SettingsIntentActivity.kt` | 0 | 5 | 25, 30–33 |
+
+To replay that diff with the coverage folders from a run of the same sources, use
+
+```bash
+git diff -U0 49869020^ 49869020 > example.diff
+python3 scripts/coverage-diff.py cov-0 cov-1 cov-2 --expect-shards 3 --diff example.diff \
+  --source-prefix testapks/composeapp/app/src/main/kotlin/ \
+  --link-base https://github.com/aglose/apksim/blob/49869020
+```
 
 ## Check and cost
 
