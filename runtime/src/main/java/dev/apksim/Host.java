@@ -437,7 +437,7 @@ public class Host {
             waitTree = null;
           }
           if (waitUntil != null && waitUntil.check(List.of(), frames)) waitUntil = null;
-          boolean nothing = waitUntil == null && drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
+          boolean nothing = drag == null && pendingScript.isEmpty() && Control.QUEUE.isEmpty() && !Inspect.wanted()
               && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
           memory.tick(nothing, false, hw);
           pace(last, idleSleep && nothing);
@@ -492,7 +492,7 @@ public class Host {
             looper.isIdle() && !anyNeedsLayout(roots))) waitTree = null;
         if (waitUntil != null && waitUntil.check(roots, frames)) waitUntil = null;
         // Nothing to do until a message is due or something arrives: sleep (idleWait) rather than poll every 2 ms.
-        boolean still = !firstFrame && settle == null && waitTree == null && waitUntil == null && drag == null && pendingScript.isEmpty()
+        boolean still = !firstFrame && settle == null && waitTree == null && drag == null && pendingScript.isEmpty()
             && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && !Inspect.wanted()
             && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
@@ -1136,6 +1136,7 @@ public class Host {
     if (!next.isZero()) sleepMs = Math.min(sleepMs, next.toMillis() - nowMs - elapsedMs);
     // A sensor listener on another looper runs when the clock reaches its tick, which only this loop moves.
     sleepMs = Math.min(sleepMs, Sensors.nextOtherLooperMs());
+    if (waitUntil != null) sleepMs = Math.min(sleepMs, waitUntil.nextCheckMs());
     if (sleepMs < 3) return false;
     parked.set(true);
     // A wake that came after the loop's checks but before parked was set posted nothing: do not sleep through it.

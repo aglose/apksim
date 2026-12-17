@@ -32,7 +32,7 @@ Every answer is one line. An answer that starts with `error:` is a message, anyt
 | `ui at X Y` | The node at a screen point, its path from the window, and the other nodes under the point |
 | `ui node ID` | Everything about one node: a view (`v12`) or a Compose layout node (`c345`) |
 | `ui find SELECTOR [limit=N]` | The accessibility nodes that meet every `KEY=VALUE` (`text`, `textContains`, `desc`, `resId`/`testTag`, `role`, `clickable`, `enabled`, `field`): `{"count","nodes"}`, each with the id `nodes tree ids` gives it, bounds, role and actions (docs/internals/control-commands.md) |
-| `wait until SELECTOR [present\|absent] [MAX_MS]` | Waits in the instance until a node that meets the selector is there (or gone, with `absent`), checked after each frame, at most MAX_MS (5000): `ok MS` and the nodes, or `error: timed out after MS:` and the closest node, or what is still there (docs/internals/control-commands.md) |
+| `wait until SELECTOR [present\|absent] [timeout=MS]` | Waits in the instance until a node that meets the selector is there (or gone, with `absent`), checked after each frame, up to 60000 ms (default 5000): `ok MS` and the nodes, or `error: timed out after MS:` and the closest node, or what is still there (docs/internals/control-commands.md) |
 | `ui names on\|off` | Composables' names and call sites. Reaches what is composed after the switch: `recreate` for the current screen |
 | `ui recompositions on\|off\|reset` | Count compositions and skips per composable. Turns names on (a count belongs to a named call) |
 | `ui attributes on\|off` | Record the attributes the layout XML set on each view inflated from now on (`ui node` shows them) |

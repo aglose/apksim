@@ -14,7 +14,7 @@ import java.util.Map;
  * at spaces: `text=Add trip` is one value (a run of spaces arrives as one). Text comparisons ignore case.
  */
 final class Selector {
-  private static final List<String> KEYS = List.of("text", "textContains", "desc", "resId", "testTag", "role", "clickable", "enabled", "field");
+  private static final List<String> KEYS = List.of("text", "textContains", "desc", "resId", "testTag", "role", "clickable", "enabled", "field", "visible");
   static final String USAGE = "error: usage: ui find KEY=VALUE... [limit=N] (keys: " + String.join(" ", KEYS) + ")";
 
   private final Map<String, String> want = new LinkedHashMap<>();
@@ -50,7 +50,7 @@ final class Selector {
       }
     }
     if (s.want.isEmpty()) throw new IllegalArgumentException(USAGE);
-    for (String flag : List.of("clickable", "enabled", "field")) {
+    for (String flag : List.of("clickable", "enabled", "field", "visible")) {
       String v = s.want.get(flag);
       if (v != null && !v.equals("true") && !v.equals("false")) throw new IllegalArgumentException("error: " + flag + "=true or false");
     }
@@ -58,11 +58,11 @@ final class Selector {
   }
 
   boolean matches(Nodes.Node n) {
-    return met(n) == want.size();
+    return met(n, true) == want.size();
   }
 
   /** How many of the selector's keys [n] meets (`wait until`'s closest node on a timeout). */
-  int met(Nodes.Node n) {
+  int met(Nodes.Node n, boolean shortCircuit) {
     int met = 0;
     for (Map.Entry<String, String> e : want.entrySet()) {
       String v = e.getValue();
@@ -76,10 +76,12 @@ final class Selector {
         }
         case "role" -> n.role().equalsIgnoreCase(v);
         case "clickable" -> n.info.isClickable() == v.equals("true");
+        case "visible" -> n.info.isVisibleToUser() == v.equals("true");
         case "enabled" -> n.info.isEnabled() == v.equals("true");
         default -> n.info.isEditable() == v.equals("true");  // field
       };
       if (ok) met++;
+      else if (shortCircuit) return met;
     }
     return met;
   }

@@ -436,13 +436,16 @@ drive 'back' >/dev/null  # leave the screen: the checks below expect the one und
 # answer, and must name it. Its render-thread animator stopped after ~250 ms, and settle said settled.
 drive 'open apksim://idle-zoo?on=progress' 'wait 1500' 'settle 1500 300' | tail -1 | grep -q 'not settled.*spinning ProgressBar' \
   || { echo "a screen with a spinning ProgressBar settled, or settle did not name it" >&2; exit 1; }
+# A disconnected caller cannot leave a wait running for hours.
+drive 'wait until desc=refresh present timeout=60001' | grep -q -- '-> error: usage' \
+  || { echo "wait until accepted an excessive timeout" >&2; exit 1; }
 # `wait until` (issue 837) answers once a frame shows the node, with that spinner still turning.
-drive 'wait until desc=refresh 3000' | grep -q -- '-> ok [0-9]* {"count":1,' \
+drive 'wait until desc=refresh timeout=3000' | grep -q -- '-> ok [0-9]* {"count":1,' \
   || { echo "wait until did not answer beside a spinning ProgressBar" >&2; exit 1; }
 drive 'back' >/dev/null
 # A node shown after a delay and a spinner's label going away (apksim://faults?load=MS), and a timeout saying what is there.
 reply() { sed -n '$s/.*-> //p'; }
-shown="$(drive 'open apksim://faults?load=1500' 'wait until text=Trips loaded 5000' | reply)"
+shown="$(drive 'open apksim://faults?load=1500' 'wait until text=Trips loaded present 5000' | reply)"
 gone="$(drive 'open apksim://faults?load=1500' 'wait until textContains=Loading trips absent 5000' | reply)"
 late="$(drive 'wait until text=Trips loaded absent 500' | reply)"
 drive 'back' 'back' >/dev/null
