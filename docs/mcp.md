@@ -54,8 +54,8 @@ first request. Only tools are offered.
 On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching node
 even while other parts of the screen animate. Append `absent` to wait for it to disappear or
 `present` to make the default explicit. Use `text=...` in the selector for a specific value.
-`timeout_ms` defaults to 5000 (0–60000). An optional `read` selector adds matching visible nodes
-from the first 50 matches after the wait. It also works with the default idle wait.
+With `until`, `timeout_ms` defaults to 5000 (0–60000). An optional `read` selector adds matching visible nodes
+from the first 50 visible matches after the wait. It also works with the default idle wait.
 
 For example, call `steps` with these arguments to open Trips and read its rename controls.
 

@@ -500,8 +500,8 @@ class Server:
                 remaining = left()
                 ms = a.get("timeout_ms", 5000)
                 if remaining is not None:
-                    ms = min(ms, max(0, int(remaining * 1000) - 250))
-                self.act(i, "wait until %s %d" % (a["until"], ms))
+                    ms = min(ms, max(0, int(remaining * 1000) - min(1000, int(remaining * 200))))
+                self.act(i, "wait until %s timeout=%d" % (a["until"], ms))
                 note = ""
             else:
                 note = self.settle(i)
@@ -638,7 +638,7 @@ class Server:
         """The on-screen nodes a selector names (the instance's `ui find`), each with its ref where the last answer has one."""
         if not isinstance(sel, str) or not sel.strip() or any(ord(c) < 32 for c in sel):
             raise Fail("selector: KEY=VALUE words, such as resId=fab or desc=Rename role=Button")
-        r = json.loads(self.act(i, "ui find %s limit=50" % sel))
+        r = json.loads(self.act(i, "ui find visible=true %s limit=50" % sel))
         found = [n for n in r["nodes"] if not n.get("offscreen")]
         known = {}
         for n in i.tree.nodes:
@@ -689,6 +689,22 @@ class Server:
                 v = a[key]
                 if not isinstance(v, str) or not v.strip() or any(ord(c) < 32 for c in v):
                     raise Fail(key + ": expected a selector without control characters")
+                # Reject invalid selectors before dispatching an irreversible input.
+                seen = set()
+                for word in v.split():
+                    k, sep, value = word.partition("=")
+                    if not sep or not re.fullmatch("[A-Za-z]+", k):
+                        if not seen:
+                            raise Fail(key + ": expected KEY=VALUE")
+                        continue
+                    k = "resId" if k == "testTag" else k
+                    if k not in ("text", "textContains", "resId", "desc", "role", "clickable", "enabled", "field"):
+                        raise Fail(key + ": unknown selector key " + k)
+                    if k in seen or not value or (k in ("clickable", "enabled", "field") and value not in ("true", "false")):
+                        raise Fail(key + ": invalid or repeated selector key " + k)
+                    seen.add(k)
+        if "timeout_ms" in a and "until" not in a:
+            raise Fail("timeout_ms requires until")
         ms = a.get("timeout_ms", 5000)
         if type(ms) is not int or not 0 <= ms <= 60000:
             raise Fail("timeout_ms: expected 0 to 60000")
@@ -1138,6 +1154,7 @@ def main():
 INSTRUCTIONS = ("Drives Android apps on this Mac. launch an APK, then tap/type/key/swipe: each action answers with the "
                 "nodes that changed (+ added, - removed, ~ changed; e3 refs stay the same while a node is on screen), so "
                 "call nodes or screenshot only when you need the whole screen. record save keeps a .apkrec for replay. "
+                "Use until to wait for a selector, read for matching nodes, and steps for a sequence of inputs. "
                 "Sign-ins are the owner's: never ask for or type passwords.")
 
 if __name__ == "__main__":

@@ -126,7 +126,10 @@ check('"FAB clicks: 1" -> "FAB clicks: 2"' in t2, "the reference stays valid: se
 action_bytes = len(t2)
 t = c.ok("nodes", selector="resId=fab")
 check(t.splitlines()[1:] and t.splitlines()[1].split()[0] == fab[0] and "#fab" in t, "nodes by selector: the FAB by its test tag, with its ref: " + t)
-t = c.ok("tap", selector="resId=fab", until="text=FAB clicks: 3 present", read="resId=fab")
+t, res = c.tool("tap", selector="resId=fab", read="colour=red")
+check(res.get("isError") and "unknown selector key" in t and "FAB clicks: 2" in c.ok("nodes"),
+      "invalid read selector refused before tapping")
+t = c.ok("tap", selector="resId=fab", until="text=FAB clicks: 3", read="resId=fab")
 check("waited " in t and "#fab" in t, "conditional tap reads the FAB")
 check('"FAB clicks: 2" -> "FAB clicks: 3"' in t, "tap by selector")
 
