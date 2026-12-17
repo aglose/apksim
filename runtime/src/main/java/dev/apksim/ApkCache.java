@@ -188,11 +188,6 @@ public final class ApkCache {
   }
 
   /**
-   * The cache folder cannot be written (a volume mounted read-only, say): one line that says what to mount instead,
-   * where the launch would otherwise stop on a stack trace. It holds the launches' lock, each APK's entry and, beside
-   * them, the apps' data, so only its `classes` folder (the translated classes, ClassCache) may be read-only.
-   */
-  /**
    * The cache folder, or the nearest folder above it that exists when it is not there yet (a read-only parent), cannot
    * be written: by the file's mode, not the error's wording, which the machine's language changes.
    */
@@ -202,6 +197,11 @@ public final class ApkCache {
     return p != null && !Files.isWritable(p);
   }
 
+  /**
+   * The cache folder cannot be written (a volume mounted read-only, say): one line that says what to mount instead,
+   * where the launch would otherwise stop on a stack trace. It holds the launches' lock, each APK's entry and, beside
+   * them, the apps' data, so only its `classes` folder (the translated classes, ClassCache) may be read-only.
+   */
   private static AppInfo.LaunchError notWritable(Path root, Exception e) {
     String why = e instanceof java.nio.file.FileSystemException f && f.getReason() != null ? f.getReason()
         : e instanceof java.nio.file.AccessDeniedException ? "permission denied" : "read-only file system";
