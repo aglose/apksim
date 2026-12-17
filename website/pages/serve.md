@@ -10,7 +10,7 @@ title: apksim serve
 
 <div class="sim-pills">
 <span class="sim-pill">~0.3 s first frame</span>
-<span class="sim-pill">H.264 / JPEG + Audio</span>
+<span class="sim-pill">VP9 / H.264 / JPEG + Audio</span>
 <span class="sim-pill">Up to 1,500 view-only viewers</span>
 <span class="sim-pill">Beam-ready for Mac visitors</span>
 </div>
@@ -28,9 +28,9 @@ Point `apksim serve` at a folder or catalog of APKs (local paths or `https://` U
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Smooth streaming</div>
-**H.264 video &amp; live audio**
+**Browser video &amp; live audio**
 
-Streams H.264 (via WebCodecs) or JPEG with ~30 ms tap-to-frame latency on a Mac, plus live app audio on both macOS and Linux: Opus (about 100-140 kbit/s) where the browser decodes it, 16-bit PCM otherwise.
+On Linux, the browser gets VP9 when supported, with H.264 and JPEG as fallbacks. On a Mac, it gets H.264 or JPEG. H.264 streams adapt to the connection and send a lossless PNG when the screen settles, so small text stays sharp. Both hosts send Opus audio (about 100–140 kbit/s) where the browser decodes it, 16-bit PCM otherwise.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Collaboration</div>
@@ -118,7 +118,8 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 | `--max N`, `--idle SEC` | `4`, `600` | Concurrent session limit and inactivity timeout |
 | `--device-size NAME=WxH@D` | — | Register custom device profiles for the page's Device menu |
 | `--skins DIR` | — | Additional folders of device [skins](using-skins.md) to draw in the tab |
-| `--codec auto\|jpeg` | `auto` | `auto` uses H.264 when supported; tune with `--bitrate` / `--quality` |
+| `--codec auto\|vp9\|h264\|jpeg` | `auto` | Prefer VP9 on Linux or H.264 on a Mac when the browser supports it |
+| `--bitrate KBPS` | `4000` | H.264 starts here and adapts between 1000 and 16000 kbps. Set this option to pin the rate. |
 | `--in-flight N` | `24` | Most frames in flight to a tab; enough for 120 fps on a 150 ms link |
 | `--warm auto\|on\|off` | `auto` | Pre-warm APK class caches in the background (on by default on Linux) |
 | `--warm-standby 0\|1` | `1` | Keep one standby JVM pre-booted for ~0.2-0.3 s session starts (none while `--max` sessions run) |
