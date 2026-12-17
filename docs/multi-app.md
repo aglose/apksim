@@ -325,11 +325,13 @@ Memory (`footprint`, phys_footprint, at least 10 s after each first frame, so af
 | a pool of 3 waiting | 154, 155, 155 MB | 464 MB |
 
 So an idle app costs ~205 MB and five cost about a gigabyte; a pool of three holds ~310 MB more than the default while
-nothing runs.
+nothing runs. These were measured before 0.90.0 and 0.92.0 cut idle memory: now a warm idle test app is ~69 MB and a
+waiting standby ~44 MB (`bench.py --mem`, 0.92.0), so a pool of three holds ~90 MB more than the default.
 
 ## What a pool costs
 
-Each waiting standby is a booted JVM, ~155 MB on the Mac while it waits (measured above), so the default stays one. A standby gives
+Each waiting standby is a booted JVM, ~44 MB on the Mac while it waits since 0.92.0 (~155 MB when measured above), so
+the default stays one. A standby gives
 way when memory runs short (`Footprint.memoryShort`) and quits after an hour unused, as a lone one does. A pool fills one
 standby at a time (each starts the next once it is ready), so its first fill never boots two together. A refill after
 several launches taken together can: each instance starts one a second after its first frame.

@@ -74,7 +74,7 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   on fails in microseconds), and one that loses a race for a standby (two launches connected to slot 0; the standby
   takes one and closes its socket, so the other is never answered) goes on to the next slot instead of launching
   cold. `-Dapksim.standbys` is on the warm list and always passed, since a standby keeps the value it booted with.
-  Not with a crawl worker's own slot (`wN`) or beamed instances. Each standby is ~155 MB while it waits (docs/multi-app.md), so the
+  Not with a crawl worker's own slot (`wN`) or beamed instances. Each standby is ~44 MB while it waits since 0.92.0 (PR 830; ~155 MB when docs/multi-app.md measured pools), so the
   default stays 1. `scripts/standby-pool-check.sh` (CI, device leg) starts 3 launches together after a pool of 3
   filled and fails if any went cold.
 - A beamed launch that goes cold prints `[apksim] cold launch: WHY (standby name "..")` (any launch with `APKSIM_COLD_WHY_LOG=1`;
@@ -89,9 +89,9 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   left, the inactive file cache counted free), and the next launch is cold. Before that, one unused for 10 minutes
   quits while less than 25% of memory is left (`Footprint.availablePercent`: macOS's `kern.memorystatus_level`, on
   Linux the same rule's free share; `Standby.tightRule`, `APKSIM_STANDBY_TIGHT=PERCENT,SECONDS` for checks, `0,0`
-  off): one app and its standby are ~350 MB (the test app, 2026-12-12), and a standby nobody used for that long is
-  rarely worth its ~146 MB to a Mac running short. The 25% is a choice, not measured against when macOS's pressure
-  warning comes. Trimming an idle standby harder was measured and not kept: a ready standby settles at ~153 MB within
+  off): one app and its standby are ~113 MB since 0.92.0 (the test app; ~350 MB on 2026-12-12, before PRs 793 and 830), and
+  a standby nobody used for that long is rarely worth its ~44 MB to a Mac running short. The 25% is a choice, not measured against when macOS's pressure
+  warning comes. Trimming an idle standby harder was measured and not kept (2026-12-12, before PRs 793 and 830): a ready standby settles at ~153 MB within
   30 s and creeps to ~162 MB over 20 minutes (2026-12-12), but a full collection then gives back 3 MB: the growth is
   outside the Java heap (`VM_ALLOCATE` 76 → 82 MB: JIT code and metaspace as the compiler finishes). What it holds
   (`footprint`, `jcmd`): the heap's live old generation ~50 MB (20 MB of `byte[]`), the AOT cache's written pages
