@@ -48,13 +48,13 @@ recyclerview and espresso-contrib.
 
 ## Batch 1: activity, fragment, lifecycle, navigation
 
-56 tests. With the four fixes below, everything that runs on both sides passes on both; some of
+57 tests. With the four fixes below, everything that runs on both sides passes on both; some of
 AppCallbacksConformanceTest's tests run only here (they need a second Application, which a device's process never has)
 or only with an `-e` switch.
 
 | Class | Tests | Passes on both | Fails here only, before | Fixed by |
 |---|---|---|---|---|
-| ActivityConformanceTest (back dispatch, result registration, ViewModel and saved state across recreate, FullyDrawnReporter, lifecycle order, insets, save order) | 9 | 9 | 0 | |
+| ActivityConformanceTest (back dispatch, result registration, ViewModel and saved state across recreate, FullyDrawnReporter, lifecycle order, insets, save order, an AppComponentFactory-made activity across recreate) | 10 | 9 (the factory test, added for issue 867, not yet run on the emulator) | 1 | `ActivityController` (issue 867) |
 | LifecycleConformanceTest (ProcessLifecycleOwner, repeatOnLifecycle, withStarted, currentStateFlow, lifecycleScope) | 6 | 6 | 1 | AppCallbacks; the pause fix in the full suite |
 | FragmentConformanceTest (view lifecycle, recreate, back stack, results, DialogFragment, child fragments, back callbacks) | 9 | 9 | 0 | |
 | NavigationConformanceTest (NavHostFragment: navigate and back, popUpTo, deep links, recreate, results, navigateUp) | 6 | 6 | 0 | |

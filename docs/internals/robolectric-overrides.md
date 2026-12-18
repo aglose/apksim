@@ -63,7 +63,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   method's answer is not judged.
 - `Gaps`, `gaps-baseline.txt`: the gap tripwire, framework natives no shadow covers that were called (described under `InvokeDynamicSupport` below; `gaps` command, exit line).
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.17's, ahead of it on the
-  class path): a configuration change that recreates an activity no longer calls `System.gc()` in a running
+  class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()` in a running
   instance. Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
   stop-the-world collection inside every rotation, appearance, locale or font-scale change, for each activity of the

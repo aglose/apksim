@@ -226,7 +226,7 @@ drive 'size 500x900' 'wait 1500' >/dev/null
 i1="$(injected)"
 drive 'recreate' 'wait 1500' >/dev/null
 i2="$(injected)"
-drive 'device phone' 'wait 800' >/dev/null
+drive 'device phone' 'wait 800' back 'wait 800' >/dev/null  # back: the stack as it was for the backs below
 echo "Injected: $i0 -> $i1 -> $i2"
 [[ "$i0" == 'text="injected: from-factory (instances 1, intent=apksim://injected)"' \
    && "$i1" == 'text="injected: from-factory (instances 2, intent=apksim://injected)"' \
