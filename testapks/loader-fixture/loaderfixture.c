@@ -665,8 +665,11 @@ static const char *check_barrier(void) {
 // ---------------------------------------------------------------- unnamed semaphores, 4 mod 8
 // Issue 848: macOS's sem_init fails (ENOSYS), and a library that takes it as infallible saw sem_wait return at once.
 // Here a thread hands another a pointer to a request on its stack and blocks in sem_wait until the other has filled
-// it in and posted, 200 times; the reply must be there when the wait returns. Bionic's sem_t is 16 bytes and needs
-// only int alignment, so the semaphores sit at 4 mod 8 (glibc's sem_t starts with a 64-bit atomic).
+// it in and posted, 200 times; the reply must be there when the wait returns. Each request has a semaphore of its own
+// on the caller's stack, destroyed as soon as the wait returns while the poster may still be leaving sem_post (as the
+// app in the issue did). Bionic's sem_t is 16 bytes and needs only int alignment, so the semaphores sit at 4 mod 8
+// (glibc's sem_t starts with a 64-bit atomic). The caller's waits have a deadline, so a regression fails the test
+// rather than hanging the suite.
 typedef struct { sem_t *done; int id, reply; } SemRequest;
 static SemRequest *_Atomic sem_pending;
 static sem_t *sem_ready;
@@ -704,17 +707,31 @@ static const char *check_sem(void) {
   if (sem_getvalue(ready, &v) || v != 0) FAIL("sem_getvalue of a new semaphore: %d, want 0", v);
   errno = 0;
   if (sem_trywait(ready) != -1 || errno != EAGAIN) FAIL("sem_trywait on 0 did not fail with EAGAIN (errno %d)", errno);
+  errno = 0;
+  if (sem_init(lock, 0, 0x40000000u) != -1 || errno != EINVAL) FAIL("sem_init past SEM_VALUE_MAX did not fail with EINVAL");
 
   sem_ready = ready;
   pthread_t t;
   if (pthread_create(&t, NULL, sem_server, NULL)) FAIL("pthread_create failed");
   const char *bad = NULL;
   for (int i = 0; i < 200 && !bad; i++) {
-    SemRequest r = {done, i, -1};
+    _Alignas(8) unsigned char own[4 + sizeof(sem_t)];
+    sem_t *mine = (sem_t *)(own + 4);
+    if (sem_init(mine, 0, 0)) { bad = "sem_init of a request's semaphore failed"; break; }
+    SemRequest r = {mine, i, -1};
     atomic_store(&sem_pending, &r);
     sem_post(ready);
-    if (sem_wait(done)) bad = "sem_wait failed";
+    struct timespec deadline;
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    add_ms(&deadline, 10000);
+    if (sem_timedwait(mine, &deadline)) bad = errno == ETIMEDOUT ? "the reply never came" : "sem_wait failed";
     else if (r.reply != i * 3 + 1) bad = "sem_wait returned before the other thread posted";
+    if (!bad && sem_destroy(mine)) bad = "sem_destroy right after the wait failed";
+  }
+  if (bad) {
+    // Let a server still waiting for requests leave: with none pending it returns at its next wake.
+    atomic_store(&sem_pending, NULL);
+    sem_post(ready);
   }
   void *served;
   pthread_join(t, &served);

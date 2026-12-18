@@ -493,6 +493,10 @@ static sem_t *host_sem(void *s) {
   return atomic_load(&sh->host);
 }
 static int s_sem_init(void *s, int pshared, unsigned value) {
+  if (value > 0x3fffffffu) {  // bionic's SEM_VALUE_MAX (glibc's is INT_MAX)
+    errno = EINVAL;
+    return -1;
+  }
   sem_t *n = malloc(sizeof *n);
   if (sem_init(n, 0, value)) {
     free(n);
