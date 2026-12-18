@@ -270,10 +270,10 @@ EOF
         sub(/ @ .*/, "", fn); gsub(/[ \t]+/, " ", fn); sub(/^ /, "", fn); sub(/ $/, "", fn)
         where = lib != "" ? lib (fn != "" ? " (" fn ")" : "") : fn
         # A stack overflow (issue 876): the fault is in the guard pages at the low end of the stack (the zones HotSpot
-        # keeps above it, the guard page of the thread below) and within 64 KB of the stack pointer, never in the null page. Crash.hsErrReason
-        # applies the same rule.
+        # keeps above it, the guard page of the thread below) and within 64 KB of the stack pointer, never in the null page; SIGSEGV or SIGBUS only.
+        # A heuristic (the bounds take in some writable stack); Crash.hsErrReason applies the same rule.
         what = (sig != "" ? sig : "fatal error")
-        if (stk != "" && fault != "" && fault >= 65536 && fault >= lo - 65536 && fault < lo + 131072 && fault - sp < 65536 && sp - fault < 65536) what = "stack overflow (" what ")"
+        if ((sig == "SIGSEGV" || sig == "SIGBUS") && stk != "" && fault != "" && fault >= 65536 && fault >= lo - 65536 && fault < lo + 131072 && fault - sp < 65536 && sp - fault < 65536) what = "stack overflow (" what ")"
         printf "[apksim] exit %s: native crash: %s%s\n", status, what, (where != "" ? " in " where : "")
         if (info != "") printf "[apksim]   %s%s\n", info, (target != "" ? " (" target ")" : "")
         printf "%s%s", body["n"], body["j"]

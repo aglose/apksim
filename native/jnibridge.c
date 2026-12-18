@@ -251,6 +251,7 @@ void *jt_fill(long slot, const char *apple, uint64_t *dst) {
 __thread int jt_alt_ready;     // this thread has been through jt_alt_install
 static pthread_key_t alt_key;
 static pthread_once_t alt_once = PTHREAD_ONCE_INIT;
+static int alt_key_ok;  // pthread_key_create succeeded: without the key a stack could not be freed with its thread
 
 static void alt_free(void *p) {
   stack_t off = {.ss_flags = SS_DISABLE};
@@ -259,7 +260,8 @@ static void alt_free(void *p) {
 }
 
 static void alt_init(void) {
-  pthread_key_create(&alt_key, alt_free);
+  alt_key_ok = pthread_key_create(&alt_key, alt_free) == 0;
+  if (!alt_key_ok) return;
   int sigs[] = {SIGSEGV, SIGBUS};
   for (int i = 0; i < 2; i++) {
     struct sigaction sa;
@@ -273,6 +275,7 @@ static void alt_init(void) {
 void jt_alt_install(void) {
   jt_alt_ready = 1;
   pthread_once(&alt_once, alt_init);
+  if (!alt_key_ok) return;
   stack_t cur;
   if (sigaltstack(NULL, &cur) || !(cur.ss_flags & SS_DISABLE)) return;
   char *p = mmap(NULL, ALT_GUARD + ALT_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);

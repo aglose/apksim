@@ -261,8 +261,9 @@ final class Crash {
     String what = signal == null ? "fatal error" : signal;
     // A stack overflow (issue 876), as the launcher's awk decides it: the fault is in the guard pages at the stack's low
     // end (HotSpot's zones above it, the thread's own guard page below) and within 64 KB of the stack pointer, never in
-    // the null page.
-    if (low > 0 && fault >= 65536 && fault >= low - 65536 && fault < low + 131072 && Math.abs(fault - sp) < 65536) {
+    // the null page; a SIGSEGV or SIGBUS only. A heuristic: the bounds take in some of the writable stack.
+    boolean memoryFault = "SIGSEGV".equals(signal) || "SIGBUS".equals(signal);
+    if (memoryFault && low > 0 && fault >= 65536 && fault >= low - 65536 && fault < low + 131072 && Math.abs(fault - sp) < 65536) {
       what = "stack overflow (" + what + ")";
     }
     return "native crash: " + what + (where == null ? "" : " in " + where);

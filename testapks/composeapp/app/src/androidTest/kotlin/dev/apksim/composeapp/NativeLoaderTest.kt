@@ -64,6 +64,9 @@ class NativeLoaderTest {
   @Test fun nativeStackOverflowIsReported() {
     val where = InstrumentationRegistry.getArguments().getString("nativeStackOverflow")
     assumeTrue(where == "java" || where == "native")
+    // Load the library here, so the worker's alternate stack can only come from the native-entry trampoline
+    // (jt_common), not from System.loadLibrary on the worker.
+    LoaderFixture.toString()
     val worker = Thread { LoaderFixture.overflowStack(where == "native") }
     worker.start()
     worker.join()
