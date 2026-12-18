@@ -42,7 +42,7 @@ as `emulator-N` with no `adb connect`. The console asks for the token in `~/.emu
 emulator's does (adb sends it), or for none when that file is missing or empty. It answers `kill`, `ping`, `avd name`
 (`apksim_phone`), `avd status`, `help` and apksim's own `status`; the emulator's other console commands (`geo`, `sms`,
 `power`, `network`, `sensor`...) answer `KO: unknown command`: use `adb shell apksim CMD` (location, network, sensor,
-battery). `scripts/adb-emu-check.py` checks it.
+battery). The ports are on loopback only, whatever `--control-bind` says. `scripts/adb-emu-check.py` checks it.
 
 Tools that run an on-device server, such as the Android CLI's `android layout`, `input` and `screen capture`, work too.
 `scripts/adb-check.py` checks all of this.

@@ -5,7 +5,7 @@
 a raw socket (when ~/.emulator_console_auth_token has one), and `kill`, which must end the instance with
 `[apksim] exit 0: adb emu kill` and drop it from `adb devices`.
 
-  scripts/adb-emu-check.py APK        (Mac or the Linux image; adb from PATH, or $ADB)
+  scripts/adb-emu-check.py APK        (Mac, by hand; adb from PATH, or $ADB)
 
 It starts its own headless instance and the adb server if none runs. Exits non-zero with the reason on the first
 failure. Ports 5554-5585 are adb's emulator range: a running emulator keeps its pair, the instance takes the next.
@@ -92,6 +92,19 @@ def main():
             if "KO: authentication token does not match" not in text or "I am alive" in text:
                 fail("a wrong token: " + text)
             print("ok: a wrong token is refused")
+        with socket.create_connection(("127.0.0.1", console), timeout=5) as s:
+            s.sendall(b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\nkill\n")
+            s.settimeout(5)
+            got = b""
+            while True:
+                d = s.recv(4096)
+                if not d:
+                    break
+                got += d
+        time.sleep(0.5)
+        if proc.poll() is not None or b"killing" in got:
+            fail("an HTTP request with kill in its body ended the instance: " + got.decode(errors="replace"))
+        print("ok: an HTTP request is dropped, its body never read")
         rc, out = adb("-s", serial, "emu", "kill")
         if "OK: killing emulator, bye bye" not in out:
             fail("emu kill: " + out)

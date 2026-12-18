@@ -79,7 +79,11 @@ final class EmulatorConsole {
             + Path.of(System.getProperty("user.home"), TOKEN_FILE) + "'\r\nOK\r\n");
       }
       String line;
+      int refused = 0;
       while ((line = in.readLine()) != null) {
+        // A page in the user's browser can send a request here (a cross-site POST whose body is `kill`): an HTTP
+        // request line ends the session before its headers or body are read, as the control channel refuses one.
+        if (Control.looksLikeHttp(line)) return;
         String cmd = line.strip();
         if (cmd.isEmpty()) continue;
         String[] w = cmd.split("\\s+");
@@ -96,6 +100,7 @@ final class EmulatorConsole {
         }
         if (!authed && !verb.equals("help") && !verb.equals("h") && !verb.equals("?")) {
           send(out, "KO: unknown command, try 'help'\r\n");
+          if (++refused >= 5) return;  // not a console client
           continue;
         }
         if (verb.equals("kill")) {
@@ -173,6 +178,11 @@ final class EmulatorConsole {
       return;
     }
     send(out, "OK: killing emulator, bye bye\r\n");
+    if (!AdbServer.frameworkStarted()) {
+      // Still starting: Host's loop, which runs `quit`, is not there yet to take it.
+      Exits.log(0, "adb emu kill");
+      Standby.halt(0);
+    }
     try {
       AdbShell.control("quit", "adb", "emu", "kill");
     } catch (InterruptedException e) {
@@ -190,14 +200,15 @@ final class EmulatorConsole {
   }
 
   /**
-   * Tells the local adb server (localhost:5037, or $ANDROID_ADB_SERVER_PORT) that an emulator's adb port is up, as the
+   * Tells the local adb server (localhost:5037, or the launcher's $ANDROID_ADB_SERVER_PORT) that an emulator's adb port is up, as the
    * emulator does at its start: the server connects to it and lists it as `emulator-(adbPort - 1)`. Without a server
    * nothing happens; one started later finds it by itself when the ports are in its range (5555-5585).
    */
   static boolean announce(int adbPort) {
     int serverPort = 5037;
     try {
-      String env = System.getenv("ANDROID_ADB_SERVER_PORT");
+      // The launcher passes its ANDROID_ADB_SERVER_PORT: a warm launch has the standby's environment.
+      String env = System.getProperty("apksim.adbServerPort", System.getenv("ANDROID_ADB_SERVER_PORT"));
       if (env != null && !env.isBlank()) serverPort = Integer.parseInt(env.trim());
     } catch (NumberFormatException e) {
       // adb's default

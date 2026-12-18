@@ -83,6 +83,9 @@ final class AdbServer {
    */
   static void startEmulator() throws IOException {
     InetAddress lo = InetAddress.getLoopbackAddress();
+    if (System.getProperty("apksim.controlBind") != null) {
+      System.err.println("[apksim] --adb emulator listens on loopback only (adb's emulator ports): --control-bind does not apply to it");
+    }
     ServerSocket console = null;
     ServerSocket server = null;
     for (int n = 5554; n <= 5584 && server == null; n += 2) {

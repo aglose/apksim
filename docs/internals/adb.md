@@ -81,6 +81,7 @@ Not supported: other apps beside the running one, installing a new build or new 
 
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").
+
 `--adb emulator` (issue 879; `EmulatorConsole`): adb's client sends `adb emu CMD` to an emulator's console, not to the
 device: `adb_send_emulator_command` takes the console port from an `emulator-N` serial (N; any other serial fails
 before connecting) or from the only `emulator-*` line of `adb devices`, connects to localhost:N, writes `auth TOKEN\n`
@@ -95,7 +96,7 @@ apksim does not write in the home folder), `KO: unknown command, try 'help'` bef
 `kill` (`OK: killing emulator, bye bye`, then the control command `quit adb emu kill`, whose words become the exit
 line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|status`, `help`,
 and `status` (apksim's: state, package, top activity, seconds since launch, adb port; the emulator has no such
-command, the issue asked for one). Not done: the emulator's other commands (geo, sms, power, network, sensor,
+command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher passes its `ANDROID_ADB_SERVER_PORT` as `-Dapksim.adbServerPort` (a warm launch has the standby's environment). Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (geo, sms, power, network, sensor,
 rotate, screenrecord...; their control commands are `adb shell apksim CMD`), `--adb emulator` with serve or beam
 (they choose ports themselves), and a check in CI (`scripts/adb-emu-check.py`, Mac, by hand: listed, shell, ping, avd,
 status, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`).
