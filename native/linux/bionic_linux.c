@@ -513,12 +513,29 @@ static int s_sem_destroy(void *s) {
   }
   return 0;
 }
-static int s_sem_post(void *s) { return sem_post(host_sem(s)); }
+// bionic's limit is 0x3fffffff, glibc's INT_MAX: a post at bionic's limit fails with EOVERFLOW, as on Android. (Two
+// posts racing at the limit can both pass the check; no app counts that high.)
+static int s_sem_post(void *s) {
+  sem_t *h = host_sem(s);
+  int v;
+  if (!sem_getvalue(h, &v) && v >= 0x3fffffff) {
+    errno = EOVERFLOW;
+    return -1;
+  }
+  return sem_post(h);
+}
 static int s_sem_wait(void *s) { return sem_wait(host_sem(s)); }
 static int s_sem_trywait(void *s) { return sem_trywait(host_sem(s)); }
-static int s_sem_timedwait(void *s, const struct timespec *t) { return sem_timedwait(host_sem(s), t); }
-static int s_sem_clockwait(void *s, clockid_t k, const struct timespec *t) { return sem_clockwait(host_sem(s), k, t); }
-static int s_sem_timedwait_monotonic(void *s, const struct timespec *t) { return sem_clockwait(host_sem(s), CLOCK_MONOTONIC, t); }
+// As bionic, an available count is taken even when the deadline is invalid or past (glibc checks it first: EINVAL).
+static int s_sem_timedwait(void *s, const struct timespec *t) {
+  sem_t *h = host_sem(s);
+  return sem_trywait(h) == 0 ? 0 : sem_timedwait(h, t);
+}
+static int s_sem_clockwait(void *s, clockid_t k, const struct timespec *t) {
+  sem_t *h = host_sem(s);
+  return sem_trywait(h) == 0 ? 0 : sem_clockwait(h, k, t);
+}
+static int s_sem_timedwait_monotonic(void *s, const struct timespec *t) { return s_sem_clockwait(s, CLOCK_MONOTONIC, t); }
 static int s_sem_getvalue(void *s, int *v) { return sem_getvalue(host_sem(s), v); }
 // bionic has no named semaphores; glibc's would hand back a sem_t the calls above cannot take.
 static void *s_sem_open(const char *name, int flags, ...) { errno = ENOSYS; return NULL; }

@@ -714,18 +714,20 @@ static const char *check_sem(void) {
   pthread_t t;
   if (pthread_create(&t, NULL, sem_server, NULL)) FAIL("pthread_create failed");
   const char *bad = NULL;
+  // Outside the loop: after a failed wait the server may still hold the request until it is joined below.
+  _Alignas(8) unsigned char own[4 + sizeof(sem_t)];
+  sem_t *mine = (sem_t *)(own + 4);
+  SemRequest req;
   for (int i = 0; i < 200 && !bad; i++) {
-    _Alignas(8) unsigned char own[4 + sizeof(sem_t)];
-    sem_t *mine = (sem_t *)(own + 4);
     if (sem_init(mine, 0, 0)) { bad = "sem_init of a request's semaphore failed"; break; }
-    SemRequest r = {mine, i, -1};
-    atomic_store(&sem_pending, &r);
+    req = (SemRequest){mine, i, -1};
+    atomic_store(&sem_pending, &req);
     sem_post(ready);
     struct timespec deadline;
     clock_gettime(CLOCK_REALTIME, &deadline);
     add_ms(&deadline, 10000);
     if (sem_timedwait(mine, &deadline)) bad = errno == ETIMEDOUT ? "the reply never came" : "sem_wait failed";
-    else if (r.reply != i * 3 + 1) bad = "sem_wait returned before the other thread posted";
+    else if (req.reply != i * 3 + 1) bad = "sem_wait returned before the other thread posted";
     if (!bad && sem_destroy(mine)) bad = "sem_destroy right after the wait failed";
   }
   if (bad) {
@@ -757,6 +759,17 @@ static const char *check_sem(void) {
   if (waited < 0.08 || waited > 5) FAIL("sem_timedwait took %.3f s for 0.1 s", waited);
   sem_post(done);
   if (sem_timedwait(done, &deadline)) FAIL("sem_timedwait past its deadline did not take an available count");
+  struct timespec invalid = {0, 1000000000L};
+  sem_post(done);
+  if (sem_timedwait(done, &invalid)) FAIL("sem_timedwait with an invalid deadline did not take an available count");
+  errno = 0;
+  if (sem_timedwait(done, &invalid) != -1 || errno != EINVAL) FAIL("sem_timedwait with an invalid deadline blocked or did not fail with EINVAL");
+  // SEM_VALUE_MAX is bionic's 0x3fffffff: one more post is EOVERFLOW (glibc would allow up to INT_MAX).
+  sem_t *full = lock;
+  if (sem_init(full, 0, 0x3fffffff)) FAIL("sem_init at SEM_VALUE_MAX failed: errno %d", errno);
+  errno = 0;
+  if (sem_post(full) != -1 || errno != EOVERFLOW) FAIL("sem_post past SEM_VALUE_MAX did not fail with EOVERFLOW");
+  sem_destroy(full);
   clock_gettime(CLOCK_MONOTONIC, &t0);
   deadline = t0;
   add_ms(&deadline, 100);

@@ -85,17 +85,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `sem_timedwait` (a CLOCK_REALTIME deadline), `sem_timedwait_monotonic_np`, `sem_clockwait` (realtime or monotonic)
   and `sem_getvalue`. Bionic's `sem_t` is 16 bytes and only int-aligned, so it holds a pointer (`shell_of`, as for
   mutexes) to state made by `sem_init`, or with a count of 0 at first use for one left all zeros, and freed by
-  `sem_destroy`. On the Mac that state is a mutex, a condition variable and a count: macOS's `sem_init` answers -1
+  `sem_destroy`. On the Mac that state is an atomic count (minus the waiters when below zero) and a Mach semaphore
+  that a post wakes a waiter through, with no lock, so `sem_post` stays async-signal-safe as POSIX requires (a
+  mutex would deadlock a handler that posts while its thread holds it); a timed-out waiter gives back its advance
+  count unless a post already claimed it. macOS's `sem_init` answers -1
   ENOSYS, and `bionic_lookup` fell through to it, so a library that takes `sem_init` as infallible (as it is on
   Android) had every `sem_wait` return at once. The reported app handed a pointer to a request on its stack to an
   event-loop thread and waited on a semaphore; the other thread read the request after the caller had returned and
   used a garbage id as an index (SIGSEGV). Timed waits are relative waits measured on the deadline's clock, an
   available count is taken even past the deadline, an invalid deadline is EINVAL only when the call would block, a
   post past bionic's SEM_VALUE_MAX (0x3fffffff) is EOVERFLOW, as bionic. No wait returns EINTR: bionic does when a
-  signal handler interrupts one (apps targeting API 24 and up), so callers already retry, and a condition variable
-  wait is not interrupted.
+  signal handler interrupts one (apps targeting API 24 and up), so callers already retry; the shim retries a Mach
+  wait a signal aborted.
   On Linux the state is a glibc `sem_t` (whose 64-bit atomic would fault at 4 mod 8 on arm64, as condition variables
-  did). Named semaphores fail as bionic's: `sem_open` NULL with ENOSYS, `sem_close` EINVAL, `sem_unlink` ENOENT
+  did); the shim checks bionic's SEM_VALUE_MAX before `sem_post` (glibc allows INT_MAX) and tries the count before a
+  timed wait (glibc checks the deadline first). Named semaphores fail as bionic's: `sem_open` NULL with ENOSYS, `sem_close` EINVAL, `sem_unlink` ENOENT
   (macOS's and glibc's would hand back a `sem_t` the calls above cannot take). Not done: process-shared semaphores
   across processes (`pshared` is ignored; there is one process). `loaderfixture.c` `sem` /
   `NativeLoaderTest.semaphoresBlockUntilPostedAtFourModEight`, which fails before the fix with `sem_init failed: errno 38`.

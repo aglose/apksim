@@ -543,21 +543,23 @@ static int s_barrier_wait(void *b) {
 // Unnamed semaphores: macOS's sem_init fails with ENOSYS, so a library that takes it as infallible (as it is on
 // Android) found every sem_wait returning at once (issue 848: a thread handed a pointer to its stack to another and
 // returned before that one read it). Android's sem_t is 16 bytes, int-aligned; it holds a pointer to this, made by
-// sem_init or, for one left all zeros, on first use (a count of 0, as bionic reads it). Waits are relative waits
-// measured on the deadline's clock, as cond_wait_until's; none returns EINTR (a condition variable wait is not
-// interrupted by a signal; bionic's may be, for apps targeting API 24 and up, so callers already retry).
-typedef struct { pthread_mutex_t m; pthread_cond_t c; unsigned count; } Sem;
-#define A_SEM_VALUE_MAX 0x3fffffffu  // bionic's SEM_VALUE_MAX
-static Sem *sem_new(unsigned value) {
+// sem_init or, for one left all zeros, on first use (a count of 0, as bionic reads it).
+// No lock, so sem_post stays async-signal-safe as POSIX requires (a handler that posts while its thread is inside
+// another call on the same semaphore). [count] is the available count, or minus the number of waiters; a post that
+// finds waiters wakes one through a Mach semaphore (semaphore_signal is safe in a handler). A post touches nothing
+// after its signal, and a waiter returns only after it, so destroying the semaphore right after a wait is safe.
+// Waits are relative waits measured on the deadline's clock; none returns EINTR (bionic's may, for apps targeting
+// API 24 and up, so callers already retry).
+typedef struct { _Atomic int count; semaphore_t wake; } Sem;
+#define A_SEM_VALUE_MAX 0x3fffffff  // bionic's SEM_VALUE_MAX
+static Sem *sem_new(int value) {
   Sem *n = malloc(sizeof *n);
-  pthread_mutex_init(&n->m, NULL);
-  pthread_cond_init(&n->c, NULL);
-  n->count = value;
+  atomic_init(&n->count, value);
+  semaphore_create(mach_task_self(), &n->wake, SYNC_POLICY_FIFO, 0);
   return n;
 }
 static void sem_free(Sem *h) {
-  pthread_cond_destroy(&h->c);
-  pthread_mutex_destroy(&h->m);
+  semaphore_destroy(mach_task_self(), h->wake);
   free(h);
 }
 static Sem *host_sem(void *s) {
@@ -571,7 +573,7 @@ static Sem *host_sem(void *s) {
 }
 static int s_sem_init(void *s, int pshared, unsigned value) {
   if (value > A_SEM_VALUE_MAX) { set_errno(EINVAL); return -1; }
-  atomic_store(&shell_of(s)->host, sem_new(value));
+  atomic_store(&shell_of(s)->host, sem_new((int)value));
   return 0;
 }
 static int s_sem_destroy(void *s) {
@@ -581,54 +583,53 @@ static int s_sem_destroy(void *s) {
 }
 static int s_sem_post(void *s) {
   Sem *h = host_sem(s);
-  pthread_mutex_lock(&h->m);
-  if (h->count >= A_SEM_VALUE_MAX) {
-    pthread_mutex_unlock(&h->m);
-    set_errno(EOVERFLOW);
-    return -1;
-  }
-  h->count++;
-  pthread_cond_signal(&h->c);
-  pthread_mutex_unlock(&h->m);
+  int c = atomic_load(&h->count);
+  do {
+    if (c >= A_SEM_VALUE_MAX) { set_errno(EOVERFLOW); return -1; }
+  } while (!atomic_compare_exchange_weak(&h->count, &c, c + 1));
+  if (c < 0) semaphore_signal(h->wake);  // a waiter had taken this count in advance: wake one
   return 0;
 }
 static int s_sem_trywait(void *s) {
   Sem *h = host_sem(s);
-  pthread_mutex_lock(&h->m);
-  int ok = h->count > 0;
-  if (ok) h->count--;
-  pthread_mutex_unlock(&h->m);
-  if (!ok) { set_errno(EAGAIN); return -1; }
+  int c = atomic_load(&h->count);
+  do {
+    if (c <= 0) { set_errno(EAGAIN); return -1; }
+  } while (!atomic_compare_exchange_weak(&h->count, &c, c - 1));
   return 0;
 }
 static int s_sem_wait(void *s) {
   Sem *h = host_sem(s);
-  pthread_mutex_lock(&h->m);
-  while (h->count == 0) pthread_cond_wait(&h->c, &h->m);
-  h->count--;
-  pthread_mutex_unlock(&h->m);
+  if (atomic_fetch_sub(&h->count, 1) > 0) return 0;
+  while (semaphore_wait(h->wake) != KERN_SUCCESS) {}  // KERN_ABORTED: a signal; wait again
   return 0;
 }
 // Until an absolute deadline [t] on Android's clock [clk] (0 realtime, 1 monotonic). As bionic, an available count
 // is taken even when the deadline is invalid or past; an invalid one is EINVAL only when the call would block.
 static int sem_wait_until(void *s, int clk, const struct timespec *t) {
+  if (s_sem_trywait(s) == 0) return 0;
+  if (!t || t->tv_nsec < 0 || t->tv_nsec >= 1000000000L) { set_errno(EINVAL); return -1; }
   Sem *h = host_sem(s);
-  pthread_mutex_lock(&h->m);
-  int r = 0;
-  while (h->count == 0) {
-    if (!t || t->tv_nsec < 0 || t->tv_nsec >= 1000000000L) { r = EINVAL; break; }
-    struct timespec now, rel;
+  if (atomic_fetch_sub(&h->count, 1) > 0) return 0;  // a post came in between
+  for (;;) {
+    struct timespec now;
     s_clock_gettime(clk, &now);
-    rel.tv_sec = t->tv_sec - now.tv_sec;
-    rel.tv_nsec = t->tv_nsec - now.tv_nsec;
-    if (rel.tv_nsec < 0) { rel.tv_nsec += 1000000000L; rel.tv_sec--; }
-    if (rel.tv_sec < 0 || (rel.tv_sec == 0 && rel.tv_nsec == 0)) { r = ETIMEDOUT; break; }
-    pthread_cond_timedwait_relative_np(&h->c, &h->m, &rel);
+    long long ns = (long long)(t->tv_sec - now.tv_sec) * 1000000000LL + (t->tv_nsec - now.tv_nsec);
+    if (ns > 0) {
+      mach_timespec_t rel = {(unsigned)(ns / 1000000000LL), (clock_res_t)(ns % 1000000000LL)};
+      kern_return_t k = semaphore_timedwait(h->wake, rel);
+      if (k == KERN_SUCCESS) return 0;
+      if (k != KERN_OPERATION_TIMED_OUT) continue;  // KERN_ABORTED: a signal; wait out the rest
+    }
+    // Past the deadline: give the count taken in advance back, unless a post has already claimed it for this
+    // waiter (count no longer negative), whose signal is then on its way.
+    int c = atomic_load(&h->count);
+    while (c < 0) {
+      if (atomic_compare_exchange_weak(&h->count, &c, c + 1)) { set_errno(ETIMEDOUT); return -1; }
+    }
+    while (semaphore_wait(h->wake) != KERN_SUCCESS) {}
+    return 0;
   }
-  if (!r) h->count--;
-  pthread_mutex_unlock(&h->m);
-  if (r) { set_errno(r); return -1; }
-  return 0;
 }
 static int s_sem_timedwait(void *s, const struct timespec *t) { return sem_wait_until(s, 0, t); }
 static int s_sem_timedwait_monotonic(void *s, const struct timespec *t) { return sem_wait_until(s, 1, t); }
@@ -637,10 +638,8 @@ static int s_sem_clockwait(void *s, int clk, const struct timespec *t) {
   return sem_wait_until(s, clk, t);
 }
 static int s_sem_getvalue(void *s, int *v) {
-  Sem *h = host_sem(s);
-  pthread_mutex_lock(&h->m);
-  *v = (int)h->count;
-  pthread_mutex_unlock(&h->m);
+  int c = atomic_load(&host_sem(s)->count);
+  *v = c < 0 ? 0 : c;  // bionic gives 0, not minus the waiters
   return 0;
 }
 // Named semaphores: bionic has none (sem_open fails with ENOSYS). macOS's would hand back its own sem_t, which the
