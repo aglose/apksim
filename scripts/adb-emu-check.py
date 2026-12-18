@@ -3,7 +3,9 @@
 `adb connect`, `adb -s emulator-N shell` works, and `adb emu` reaches its console on port N: `ping`, `avd name`,
 `avd status`, apksim's `status` (package and top activity), an unknown command (KO), a wrong `auth` token refused on
 a raw socket (when ~/.emulator_console_auth_token has one), and `kill`, which must end the instance with
-`[apksim] exit 0: adb emu kill` and drop it from `adb devices`.
+`[apksim] exit 0: adb emu kill` and drop it from `adb devices`. Then a second instance under an isolated $HOME:
+with no token file `adb emu ping` still prints its reply (adb's client skips two OKs even when it sends no auth),
+an unreadable token file makes the console refuse every command (fails closed), and an empty one opens it again.
 
   scripts/adb-emu-check.py APK        (Mac, by hand; adb from PATH, or $ADB)
 
@@ -32,34 +34,103 @@ def adb(*args):
     return r.returncode, (r.stdout + r.stderr).replace("\r\n", "\n").strip()
 
 
+def raw(console, data):
+    """What the console at localhost:CONSOLE sends back for DATA, until it closes."""
+    with socket.create_connection(("127.0.0.1", console), timeout=5) as s:
+        s.sendall(data)
+        got = b""
+        while True:
+            d = s.recv(4096)
+            if not d:
+                break
+            got += d
+    return got.decode(errors="replace")
+
+
+def start(env=None):
+    """A headless `--adb emulator` instance, booted: (process, log file, serial, console port)."""
+    log = tempfile.NamedTemporaryFile(prefix="adb-emu-check-", suffix=".log", delete=False)
+    proc = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--adb", "emulator", sys.argv[1]],
+                            stdout=log, stderr=subprocess.STDOUT, env=env)
+    serial = None
+    deadline = time.time() + 120
+    while time.time() < deadline and serial is None:
+        m = re.search(r"\(emulator-(\d+):", open(log.name).read())
+        if m:
+            serial = "emulator-" + m.group(1)
+        elif proc.poll() is not None:
+            fail("the instance ended: " + open(log.name).read()[-2000:])
+        else:
+            time.sleep(0.2)
+    if serial is None:
+        proc.kill()
+        fail("no `adb device on` line")
+    while time.time() < deadline:
+        if adb("-s", serial, "shell", "getprop", "sys.boot_completed")[1] == "1":
+            break
+        time.sleep(0.5)
+    else:
+        proc.kill()
+        fail(serial + " never answered `shell getprop sys.boot_completed` with 1; adb devices: " + adb("devices")[1])
+    return proc, log, serial, int(serial.split("-")[1])
+
+
+def kill(proc, log, serial, env=None):
+    r = subprocess.run([ADB, "-s", serial, "emu", "kill"], capture_output=True, text=True, timeout=60, env=env)
+    if "OK: killing emulator, bye bye" not in r.stdout + r.stderr:
+        fail("emu kill: " + r.stdout + r.stderr)
+    try:
+        status = proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        fail("still running 30 s after emu kill")
+    text = open(log.name).read()
+    if status != 0 or "[apksim] exit 0: adb emu kill" not in text:
+        fail("emu kill: status %d, log tail %s" % (status, text[-1000:]))
+    time.sleep(1)
+    if serial in adb("devices")[1]:
+        fail(serial + " is still listed after kill")
+
+
+def isolated_home():
+    """No token file, an unreadable one, an empty one: under a $HOME of the check's own (adb's client reads $HOME)."""
+    home = tempfile.mkdtemp(prefix="adb-emu-home-")
+    env = dict(os.environ, HOME=home)
+    proc, log, serial, console = start(env)
+    token = os.path.join(home, ".emulator_console_auth_token")
+    try:
+        r = subprocess.run([ADB, "-s", serial, "emu", "ping"], capture_output=True, text=True, timeout=60, env=env)
+        out = (r.stdout + r.stderr).replace("\r\n", "\n").strip()
+        if out != "I am alive!\nOK":
+            fail("emu ping with no token file: %r" % out)
+        print("ok: no token file: emu ping answers")
+        with open(token, "w") as f:
+            f.write("a-token\n")
+        os.chmod(token, 0)
+        text = raw(console, b"auth a-token\r\nping\r\nkill\r\nquit\r\n")
+        if "KO: cannot read" not in text or "I am alive" in text or "killing" in text or proc.poll() is not None:
+            fail("an unreadable token file: %r" % text)
+        print("ok: an unreadable token file refuses every command")
+        os.chmod(token, 0o600)
+        open(token, "w").close()
+        kill(proc, log, serial, env)
+        print("ok: an empty token file: emu kill")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.unlink(log.name)
+        if os.path.exists(token):
+            os.chmod(token, 0o600)
+            os.unlink(token)
+        os.rmdir(home)
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
         sys.exit(2)
     adb("start-server")
-    log = tempfile.NamedTemporaryFile(prefix="adb-emu-check-", suffix=".log", delete=False)
-    proc = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--adb", "emulator", sys.argv[1]],
-                            stdout=log, stderr=subprocess.STDOUT)
+    proc, log, serial, console = start()
     try:
-        serial = None
-        deadline = time.time() + 120
-        while time.time() < deadline and serial is None:
-            m = re.search(r"\(emulator-(\d+):", open(log.name).read())
-            if m:
-                serial = "emulator-" + m.group(1)
-            elif proc.poll() is not None:
-                fail("the instance ended: " + open(log.name).read()[-2000:])
-            else:
-                time.sleep(0.2)
-        if serial is None:
-            fail("no `adb device on` line")
-        console = int(serial.split("-")[1])
-        while time.time() < deadline:
-            if adb("-s", serial, "shell", "getprop", "sys.boot_completed")[1] == "1":
-                break
-            time.sleep(0.5)
-        else:
-            fail(serial + " never answered `shell getprop sys.boot_completed` with 1; adb devices: " + adb("devices")[1])
         listed = adb("devices")[1]
         if not re.search(r"^" + serial + r"\s+device$", listed, re.M):
             fail(serial + " is not listed: " + listed)
@@ -80,15 +151,7 @@ def main():
         print("ok: an unknown command is KO")
         token_file = os.path.expanduser("~/.emulator_console_auth_token")
         if os.path.isfile(token_file) and open(token_file).read().strip():
-            with socket.create_connection(("127.0.0.1", console), timeout=5) as s:
-                s.sendall(b"auth not-the-token\r\nping\r\nquit\r\n")
-                got = b""
-                while True:
-                    d = s.recv(4096)
-                    if not d:
-                        break
-                    got += d
-            text = got.decode()
+            text = raw(console, b"auth not-the-token\r\nping\r\nquit\r\n")
             if "KO: authentication token does not match" not in text or "I am alive" in text:
                 fail("a wrong token: " + text)
             print("ok: a wrong token is refused")
@@ -105,24 +168,13 @@ def main():
         if proc.poll() is not None or b"killing" in got:
             fail("an HTTP request with kill in its body ended the instance: " + got.decode(errors="replace"))
         print("ok: an HTTP request is dropped, its body never read")
-        rc, out = adb("-s", serial, "emu", "kill")
-        if "OK: killing emulator, bye bye" not in out:
-            fail("emu kill: " + out)
-        try:
-            status = proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            fail("still running 30 s after emu kill")
-        text = open(log.name).read()
-        if status != 0 or "[apksim] exit 0: adb emu kill" not in text:
-            fail("emu kill: status %d, log tail %s" % (status, text[-1000:]))
-        time.sleep(1)
-        if serial in adb("devices")[1]:
-            fail(serial + " is still listed after kill")
+        kill(proc, log, serial)
         print("ok: emu kill (exit 0: adb emu kill, no longer listed)")
     finally:
         if proc.poll() is None:
             proc.kill()
         os.unlink(log.name)
+    isolated_home()
     print("adb emu checks passed")
 
 

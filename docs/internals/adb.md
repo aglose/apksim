@@ -92,11 +92,20 @@ adb's emulator range (console N even, 5554-5584, adb N + 1, loopback only, never
 server (5037 or `$ANDROID_ADB_SERVER_PORT`) `host:emulator:N+1`, as the emulator does at its start: the server connects
 to N + 1 and lists `emulator-N`; a server started later scans 5555-5585 itself. The console speaks the emulator's
 words: the authentication banner (or none when the token file is missing or empty: the emulator creates the file,
-apksim does not write in the home folder), `KO: unknown command, try 'help'` before auth and for anything it lacks,
+apksim does not write in the home folder). The file is `$HOME`'s, read at each connection (the launcher passes it as
+`-Dapksim.consoleTokenFile`: Java's `user.home` is the passwd entry's, and a warm launch has its standby's
+environment). Without a token adb's client sends no `auth` but still skips two OKs, so with the emulator's one-OK
+banner `adb emu ping` printed nothing (adb 37.0.1 against the emulator 37.1 banner, read from its `console.cpp`
+disassembly: one `OK` when authentication is not required): the no-auth banner is a `no authentication required` line
+and OK, then the usual one and OK. Any other failure to read the file (unreadable, a directory, a token on several
+lines) refuses every client with a `KO: cannot read ...` line and a log line, as the emulator's console rejects clients
+when it cannot read or create the file: it fails closed. The token is compared as bytes (Latin-1 both sides) and as
+the whole rest of the `auth` line. `KO: unknown command, try 'help'` before auth and for anything it lacks,
 `kill` (`OK: killing emulator, bye bye`, then the control command `quit adb emu kill`, whose words become the exit
 line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|status`, `help`,
 and `status` (apksim's: state, package, top activity, seconds since launch, adb port; the emulator has no such
-command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher passes its `ANDROID_ADB_SERVER_PORT` as `-Dapksim.adbServerPort` (a warm launch has the standby's environment). Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (geo, sms, power, network, sensor,
+command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher always passes its adb server port as `-Dapksim.adbServerPort` (`$ANDROID_ADB_SERVER_PORT`, else 5037): a warm launch has the environment its standby booted with, which may name another port. Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (geo, sms, power, network, sensor,
 rotate, screenrecord...; their control commands are `adb shell apksim CMD`), `--adb emulator` with serve or beam
 (they choose ports themselves), and a check in CI (`scripts/adb-emu-check.py`, Mac, by hand: listed, shell, ping, avd,
-status, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`).
+status, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`; then under
+an isolated `$HOME`: `emu ping` with no token file, an unreadable one refusing `kill`, an empty one).

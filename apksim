@@ -510,8 +510,12 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --control-token-file)
       CONTROL_TOKEN_FILE="$2"; [[ "$2" == /* ]] || CONTROL_TOKEN_FILE="$PWD/$2"
       EXTRA+=("-Dapksim.controlTokenFile=$CONTROL_TOKEN_FILE"); shift 2 ;;
-    # emulator: the adb server to tell is the launcher's, which a warm launch's standby environment would not name.
-    --adb) EXTRA+=("-Dapksim.adb=$2"); [[ "$2" == emulator && -n "${ANDROID_ADB_SERVER_PORT:-}" ]] && EXTRA+=("-Dapksim.adbServerPort=$ANDROID_ADB_SERVER_PORT"); shift 2 ;;
+    # emulator: the adb server to tell (default 5037, always passed: a warm launch has the environment its standby
+    # booted with) and the console's token file, $HOME's as adb's client reads it (Java's user.home is the passwd one).
+    --adb) EXTRA+=("-Dapksim.adb=$2")
+      [[ "$2" == emulator ]] && EXTRA+=("-Dapksim.adbServerPort=${ANDROID_ADB_SERVER_PORT:-5037}")
+      [[ "$2" == emulator && -n "${HOME:-}" ]] && EXTRA+=("-Dapksim.consoleTokenFile=$HOME/.emulator_console_auth_token")
+      shift 2 ;;
     --jvm) EXTRA+=("$2"); USER_JVM=1; shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache).
@@ -928,7 +932,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
   [[ "${APKSIM_DEVICE_PATHS:-1}" == 0 ]] && { WARM_OK=""; COLD_OPT="APKSIM_DEVICE_PATHS=0"; }
   for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$e" in
-      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*) ;;
+      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.

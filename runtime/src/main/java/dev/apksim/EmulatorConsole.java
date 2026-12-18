@@ -9,13 +9,14 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 
 /**
  * The emulator console of `--adb emulator` (issue 879): what `adb emu CMD` talks to. adb's client sends `emu` to no
  * device at all: it takes the console port from an `emulator-N` serial (N, the console; N + 1 is the device's adb port)
  * or from the one emulator `adb devices` lists, connects to localhost:N, sends `auth TOKEN` (from
- * ~/.emulator_console_auth_token, when that file has one), the command and `quit`, and prints what follows the second
+ * $HOME/.emulator_console_auth_token, when that file has one), the command and `quit`, and prints what follows the second
  * `OK` line. So an instance reached as `localhost:PORT` (`adb connect`) cannot have one: AdbServer listens on N + 1 and
  * announces itself to the adb server (`host:emulator:N+1`, as an emulator does) to be listed as `emulator-N`, and this
  * console listens on N. Commands, worded as the emulator's: `kill` (quits through the usual exit line), `ping`, `avd
@@ -49,34 +50,67 @@ final class EmulatorConsole {
   }
 
   /**
-   * The token a client must send, as the emulator reads it: the file's contents, trimmed. Null when there is no file or
-   * it is empty (the emulator then asks for no authentication). The emulator creates the file when it is missing;
-   * apksim does not write in the home folder (its sandbox would refuse), so without one the console is as open as
-   * the adb port itself.
+   * The token file: $HOME's, as adb's client and the emulator read it (the launcher passes it, since Java's user.home
+   * comes from the passwd entry and a warm launch has its standby's environment).
    */
-  static String token() {
+  static Path tokenFile() {
+    String f = System.getProperty("apksim.consoleTokenFile");
+    return f != null && !f.isBlank() ? Path.of(f) : Path.of(System.getProperty("user.home"), TOKEN_FILE);
+  }
+
+  /**
+   * What the token file asks for, read at each connection as adb's client reads it at each command: {@code token} null
+   * when the file is missing or empty (the emulator asks for no authentication when it is empty, and creates it with a
+   * random token when it is missing; apksim does not write in the home folder, so without one the console is as open as
+   * the adb port itself). Any other failure (unreadable, a directory, a token over several lines) is {@code error}, and
+   * the console refuses every client, as the emulator's does when it cannot read the file: it fails closed.
+   */
+  record Auth(String token, String error) {}
+
+  static Auth auth() {
+    Path p = tokenFile();
+    byte[] b;
     try {
-      String t = Files.readString(Path.of(System.getProperty("user.home"), TOKEN_FILE), StandardCharsets.UTF_8).trim();
-      return t.isEmpty() ? null : t;
+      b = Files.readAllBytes(p);
+    } catch (NoSuchFileException e) {
+      return new Auth(null, null);
     } catch (IOException | RuntimeException e) {
-      return null;
+      return new Auth(null, "cannot read " + p + " (" + e + ")");
     }
+    // Bytes as they are (Latin-1 maps each to one char), compared with the line the client sends, read the same way.
+    String t = new String(b, StandardCharsets.ISO_8859_1).trim();
+    if (t.indexOf('\n') >= 0 || t.indexOf('\r') >= 0) return new Auth(null, p + " has more than one line");
+    return new Auth(t.isEmpty() ? null : t, null);
   }
 
   private static void session(Socket s) {
     try (s) {
       s.setTcpNoDelay(true);
       OutputStream out = s.getOutputStream();
-      BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
-      String token = token();
+      BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.ISO_8859_1));
+      Auth auth = auth();
+      if (auth.error() != null) {
+        System.err.println("[apksim] adb emu: refused a console client: " + auth.error());
+        send(out, "KO: " + auth.error() + ": the console refuses commands until it can be read\r\n");
+        // Closing with the client's commands unread would reset the connection and could lose the KO: read them first.
+        s.shutdownOutput();
+        s.setSoTimeout(2000);
+        byte[] sink = new byte[4096];
+        for (int n = 0; n < 16 && s.getInputStream().read(sink) >= 0; n++) {}
+        return;
+      }
+      String token = auth.token();
       boolean authed = token == null;
       if (authed) {
-        send(out, "Android Console: type 'help' for a list of commands\r\nOK\r\n");
+        // The emulator sends one OK here, but adb's client (`adb emu`) skips two (the banner's and its auth's) even when
+        // it sent no auth, having found no token file: the second OK stands for that auth so the command's reply shows.
+        send(out, "Android Console: no authentication required\r\nOK\r\n"
+            + "Android Console: type 'help' for a list of commands\r\nOK\r\n");
       } else {
         send(out, "Android Console: Authentication required\r\n"
             + "Android Console: type 'auth <auth_token>' to authenticate\r\n"
             + "Android Console: you can find your <auth_token> in \r\n'"
-            + Path.of(System.getProperty("user.home"), TOKEN_FILE) + "'\r\nOK\r\n");
+            + tokenFile() + "'\r\nOK\r\n");
       }
       String line;
       int refused = 0;
@@ -84,13 +118,14 @@ final class EmulatorConsole {
         // A page in the user's browser can send a request here (a cross-site POST whose body is `kill`): an HTTP
         // request line ends the session before its headers or body are read, as the control channel refuses one.
         if (Control.looksLikeHttp(line)) return;
-        String cmd = line.strip();
+        String cmd = line.trim();
         if (cmd.isEmpty()) continue;
         String[] w = cmd.split("\\s+");
         String verb = w[0].toLowerCase(java.util.Locale.ROOT);
         if (verb.equals("quit") || verb.equals("exit")) return;
         if (verb.equals("auth")) {
-          if (token == null || (w.length > 1 && constantTimeEquals(w[1], token))) {
+          String given = cmd.substring(w[0].length()).trim();
+          if (token == null || constantTimeEquals(given, token)) {
             authed = true;
             send(out, "Android Console: type 'help' for a list of commands\r\nOK\r\n");
           } else {
@@ -191,7 +226,7 @@ final class EmulatorConsole {
   }
 
   private static boolean constantTimeEquals(String a, String b) {
-    return java.security.MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+    return java.security.MessageDigest.isEqual(a.getBytes(StandardCharsets.ISO_8859_1), b.getBytes(StandardCharsets.ISO_8859_1));
   }
 
   private static void send(OutputStream out, String s) throws IOException {
@@ -207,7 +242,8 @@ final class EmulatorConsole {
   static boolean announce(int adbPort) {
     int serverPort = 5037;
     try {
-      // The launcher passes its ANDROID_ADB_SERVER_PORT: a warm launch has the standby's environment.
+      // The launcher always passes its port (5037 when ANDROID_ADB_SERVER_PORT is unset): a warm launch has the
+      // environment its standby booted with, which may name another. The environment only for a JVM started otherwise.
       String env = System.getProperty("apksim.adbServerPort", System.getenv("ANDROID_ADB_SERVER_PORT"));
       if (env != null && !env.isBlank()) serverPort = Integer.parseInt(env.trim());
     } catch (NumberFormatException e) {

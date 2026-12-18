@@ -39,7 +39,8 @@ the serial `emulator-N` (or for the only emulator `adb devices` lists), so it ca
 `adb connect localhost:PORT`. With `--adb emulator` the instance takes the first free pair in adb's emulator range
 (console on N, from 5554 to 5584; adb on N + 1), tells the adb server about itself as an emulator does, and is listed
 as `emulator-N` with no `adb connect`. The console asks for the token in `~/.emulator_console_auth_token` as the
-emulator's does (adb sends it), or for none when that file is missing or empty. It answers `kill`, `ping`, `avd name`
+emulator's does (adb sends it), or for none when that file is missing or empty; when the file is there but cannot be
+read, the console refuses every command. It answers `kill`, `ping`, `avd name`
 (`apksim_phone`), `avd status`, `help` and apksim's own `status`; the emulator's other console commands (`geo`, `sms`,
 `power`, `network`, `sensor`...) answer `KO: unknown command`: use `adb shell apksim CMD` (location, network, sensor,
 battery). The ports are on loopback only, whatever `--control-bind` says. `scripts/adb-emu-check.py` checks it.
