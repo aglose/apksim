@@ -93,6 +93,21 @@ public final class CrashCheck {
     check("launcher: faulting instruction and data address in different libraries",
         bus.get(0).endsWith("SIGBUS in lib/arm64-v8a/libfoo.so+0x4608")
             && has(bus, "[apksim]   siginfo: si_signo: 10 (SIGBUS), si_code: 2 (BUS_ADRERR), si_addr: 0x0000007000100018 (lib/arm64-v8a/libbar.so+0x18)"));
+    // A stack overflow (issue 876): the fault next to sp, in the guard pages at the bottom of the thread's stack. Worded
+    // the same by both; a fault elsewhere on a real stack, or far from sp, is not one.
+    String overflow = bare.replace("SIGSEGV (0xb)", "SIGBUS (0xa)")
+        .replace("Stack: [0x1,0x2],  sp=0x3", "Stack: [0x0000000171fc8000,0x00000001721cb000],  sp=0x0000000171fcb950,  free space=14k")
+        .replace("11 (SIGSEGV), si_addr: 0x0", "10 (SIGBUS), si_code: 1 (BUS_ADRALN), si_addr: 0x0000000171fcb958");
+    String deepFault = overflow.replace("sp=0x0000000171fcb950,  free space=14k", "sp=0x00000001721ca000,  free space=2048k");
+    String[][] stacks = {{"stack overflow", overflow, "native crash: stack overflow (SIGBUS) in lib/arm64-v8a/libfoo.so+0x46f8"},
+        {"fault far from sp", deepFault, "native crash: SIGBUS in lib/arm64-v8a/libfoo.so+0x46f8"}};
+    for (String[] c : stacks) {
+      Files.writeString(dir.resolve("hs_err_pid7.log"), c[1].replace("0x0000007000004608", "0x00000070000046f8"));
+      List<String> o = run(launcher, dir.resolve("hs_err_pid7.log"));
+      String reason = Crash.hsErrReason(Crash.hsErrLines(c[1]));
+      check("launcher: " + c[0] + " (" + (o.isEmpty() ? "no output" : o.get(0)) + ")", !o.isEmpty() && o.get(0).equals("[apksim] exit 134: " + c[2]));
+      check("reason: " + c[0] + " (" + reason + ")", reason != null && reason.startsWith(c[2].replaceFirst(" in .*", "")));
+    }
     check("launcher: no register dump or environment", bus.stream().noneMatch(line -> line.contains("secret")));
     check("launcher: the marker for the abort handler", Files.exists(dir.resolve("crash-reported")));
     // A missing report: a line saying so, never a failure.

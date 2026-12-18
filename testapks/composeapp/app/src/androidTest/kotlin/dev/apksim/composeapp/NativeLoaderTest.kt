@@ -58,6 +58,17 @@ class NativeLoaderTest {
     }
   }
 
+  // Only with `-e nativeStackOverflow java` or `native` (scripts/native-overflow-check.sh): native code that overflows
+  // its stack, on a Java thread or on one the library started, ends the process, as on a device, and apksim must say so
+  // ("native crash: stack overflow") rather than vanish with SIGILL (issue 876). Skipped otherwise: it ends the run.
+  @Test fun nativeStackOverflowIsReported() {
+    val where = InstrumentationRegistry.getArguments().getString("nativeStackOverflow")
+    assumeTrue(where == "java" || where == "native")
+    val worker = Thread { LoaderFixture.overflowStack(where == "native") }
+    worker.start()
+    worker.join()
+  }
+
   @Test fun nativeEntryRebuildsStackArguments() {
     assertEquals(-41, LoaderFixture.stackArgs(1, 2, 3, 4, 5, 6, -7, 8))
   }

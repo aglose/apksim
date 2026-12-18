@@ -1622,6 +1622,32 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_overloaded__I
   return (*env)->NewStringUTF(env, b);
 }
 
+// Recurses until the thread's stack runs out (NativeLoaderTest.nativeStackOverflowIsReported, issue 876): 4 KB of
+// locals a frame, kept by the volatile writes and the call that is not in tail position. The bound is never reached.
+static volatile int overflow_limit = 1 << 30;
+static int __attribute__((noinline)) overflow(volatile char *prev, int n) {
+  volatile char buf[4096];
+  buf[0] = (char)n;
+  buf[4095] = prev ? prev[0] : 0;
+  if (n >= overflow_limit) return buf[0];
+  return overflow(buf, n + 1) + buf[100];
+}
+static void *overflow_thread(void *unused) {
+  (void)unused;
+  return (void *)(intptr_t)overflow(NULL, 0);
+}
+// On the calling Java thread, or on a thread of the library's own (pthread_create, not attached to the VM).
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_overflowStack(JNIEnv *env, jobject self, jboolean own) {
+  (void)env;
+  (void)self;
+  if (!own) return overflow(NULL, 0);
+  pthread_t t;
+  void *r = NULL;
+  if (pthread_create(&t, NULL, overflow_thread, NULL)) return -1;
+  pthread_join(t, &r);
+  return (jint)(intptr_t)r;
+}
+
 // Six integer registers after env and self, then two packed ints on the Mac and two 8-byte slots on Android.
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_stackArgs(
     JNIEnv *env, jobject self, jint a, jint b, jint c, jint d, jint e, jint f, jint g, jint h) {

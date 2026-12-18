@@ -235,6 +235,11 @@ EOF
         while ((getline l < (dir "elf-modules")) > 0) { split(l, f, " "); nmod++; mbase[nmod] = hex(f[1]); msize[nmod] = hex(f[2]); ment[nmod] = f[3] }
       }
       /^# +SIG[A-Z0-9]+ \(0x/ && !sig { sig = $0; sub(/^# +/, "", sig); sub(/ .*/, "", sig) }
+      # The crashing thread: its stack bounds and stack pointer, which with the fault address tell a stack overflow.
+      /^Stack: \[0x[[:xdigit:]]+,0x[[:xdigit:]]+\], +sp=0x[[:xdigit:]]+/ && !stk {
+        stk = $0; t = stk; sub(/^Stack: \[/, "", t); split(t, b, /[],]/); lo = hex(b[1])
+        t = stk; sub(/.*sp=/, "", t); sub(/[^0-9a-fA-Fx].*/, "", t); sp = hex(t)
+      }
       want { f2 = $0; sub(/^# +[A-Za-z] +/, "", f2); frame = f2; want = 0 }
       /^# Problematic frame:/ { want = 1 }
       # Keep the fault address distinct from the instruction that touched it. The next launch can
@@ -243,7 +248,7 @@ EOF
         info = $0
         if (match(info, /si_addr: *0x[[:xdigit:]]+/)) {
           addr = substr(info, RSTART, RLENGTH); sub(/^si_addr: */, "", addr)
-          target = mapped(addr)
+          target = mapped(addr); fault = hex(addr)
         }
         sec = ""
       }
@@ -264,7 +269,12 @@ EOF
         }
         sub(/ @ .*/, "", fn); gsub(/[ \t]+/, " ", fn); sub(/^ /, "", fn); sub(/ $/, "", fn)
         where = lib != "" ? lib (fn != "" ? " (" fn ")" : "") : fn
-        printf "[apksim] exit %s: native crash: %s%s\n", status, (sig != "" ? sig : "fatal error"), (where != "" ? " in " where : "")
+        # A stack overflow (issue 876): the fault is in the guard pages at the low end of the stack (the zones HotSpot
+        # keeps above it, the guard page of the thread below) and within 64 KB of the stack pointer, never in the null page. Crash.hsErrReason
+        # applies the same rule.
+        what = (sig != "" ? sig : "fatal error")
+        if (stk != "" && fault != "" && fault >= 65536 && fault >= lo - 65536 && fault < lo + 131072 && fault - sp < 65536 && sp - fault < 65536) what = "stack overflow (" what ")"
+        printf "[apksim] exit %s: native crash: %s%s\n", status, what, (where != "" ? " in " where : "")
         if (info != "") printf "[apksim]   %s%s\n", info, (target != "" ? " (" target ")" : "")
         printf "%s%s", body["n"], body["j"]
         printf "[apksim] the full report: %s\n", file

@@ -75,6 +75,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   slash-separated names and array descriptors without initializing the class. Custom loaders keep their own lookup.
   Linux and the A form use the JDK's naming rules. `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
   fixture ends in `br x4`) and `nativeEntryRebuildsStackArguments` cover both entry paths.
+- Stack overflows in ELF code (issue 876; Mac only). ELF code called from Java runs on the calling thread's own stack,
+  not one apksim maps: a Java thread's (2 MB, the launcher's `-Xss2m`, unless the app's `Thread` asked for another
+  size; HotSpot keeps its lowest 48 KB unreadable as its red, yellow and reserved zones), or for a thread the library
+  starts itself with `pthread_create`, the size it asks for (1 MB by default, as bionic's). Code that ran past the guard
+  faulted with its stack pointer inside it, the kernel had no room for the signal frame of HotSpot's handler, and the
+  process ended with SIGILL (132), no report and no `[apksim] exit` line (macOS's crash report: "Could not determine
+  thread index for stack guard region"). Now `jt_common` gives a thread an alternate signal stack (256 KB with an
+  unreadable page below, freed by a TSD destructor at the thread's exit) on its first call into ELF code (a check of a
+  thread-local flag through Darwin's TLV getter, which keeps every register but x0, x16 and x17; no change measured in
+  `bench.py --warm`), `nativeLoad` does so for the thread running initializers and `JNI_OnLoad`, and `bionic.c`'s
+  `thread_start` for threads ELF code starts; HotSpot's SIGSEGV and SIGBUS handlers get `SA_ONSTACK` (a thread without
+  an alternate stack still takes them on its own). HotSpot then does what it does for a JNI library anywhere: the
+  yellow zone lets native code go on, the red zone is a fatal error (stdout: "An irrecoverable stack overflow has
+  occurred") with its report, and `--crash-summary` (and `Crash.hsErrReason`) word it `native crash: stack overflow
+  (SIGBUS) in lib/arm64-v8a/NAME.so+0xOFFSET` when the fault is within 64 KB of the report's `sp` and in the guard
+  pages at the low end of its `Stack: [LOW,HIGH]` (below LOW + 128 KB, above LOW - 64 KB). `scripts/native-overflow-check.sh`
+  runs `NativeLoaderTest.nativeStackOverflowIsReported` (`-e nativeStackOverflow java|native`, skipped otherwise:
+  `loaderfixture.c` `overflowStack` recurses with 4 KB frames) on a Java thread and on a library thread; both ended 132
+  before. Not covered: a thread apksim's own native code starts and runs ELF callbacks on (they take no alternate
+  stack), and Linux (no trampolines there; not changed or checked).
 - `ioctl` (Mac only; Linux has glibc's) translates Linux request numbers: FIONBIO, FIONREAD, FIOASYNC, and FIOCLEX/
   FIONCLEX as `fcntl(F_SETFD)` without reading the third argument, which those two do not take (libuv's `uv__cloexec`
   leaves a stale value there: issue 829, a SIGSEGV in `net_ioctl`, which copied an interface name from it before even

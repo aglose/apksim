@@ -19,6 +19,12 @@ object LoaderFixture {
   /** Bionic-only fortified stdio/unistd calls, h_errno and ATrace, on a file in [dir] (a writable folder). */
   external fun bionicExtras(dir: String): String
 
+  /**
+   * Recurses in native code until the stack runs out, on the calling thread or ([ownThread]) on one the library
+   * starts with pthread_create: ends the process (issue 876).
+   */
+  external fun overflowStack(ownThread: Boolean): Int
+
   external fun stackArgs(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int): Int
 
   external fun load(loader: ClassLoader, name: String): Class<*>

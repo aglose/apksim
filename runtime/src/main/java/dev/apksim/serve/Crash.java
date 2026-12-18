@@ -22,6 +22,9 @@ final class Crash {
   private static final Pattern EXIT = Pattern.compile("\\[apksim\\] exit (-?\\d+): (.*)");
   private static final Pattern HS_ERR = Pattern.compile("hs_err_pid(\\d+)\\.log");
   private static final Pattern SIGNAL = Pattern.compile("(SIG[A-Z0-9]+) \\(0x[0-9a-f]+\\)");
+  // The crashing thread's `Stack: [LOW,HIGH],  sp=SP` and the fault address in its `siginfo:` line (issue 876).
+  private static final Pattern STACK = Pattern.compile("Stack: \\[0x([0-9a-fA-F]+),0x[0-9a-fA-F]+\\],\\s+sp=0x([0-9a-fA-F]+)");
+  private static final Pattern FAULT = Pattern.compile("si_addr: *0x([0-9a-fA-F]+)");
   /** Longest line the tab or the log endpoint gets. */
   static final int MAX_LINE = 400;
   /** What `GET /api/sessions/ID/log` returns at most, and what a tab gets when a session ends badly. */
@@ -225,10 +228,20 @@ final class Crash {
   static String hsErrReason(List<String> lines) {
     String signal = null;
     String frame = null;
+    long low = -1;
+    long sp = -1;
+    long fault = -1;
     for (int i = 0; i < lines.size(); i++) {
       String l = lines.get(i).replaceFirst("^\\[hs_err\\] #\\s*", "");
       Matcher m = SIGNAL.matcher(l);
       if (signal == null && m.find()) signal = m.group(1);
+      Matcher st = STACK.matcher(l);
+      if (low < 0 && st.find()) {
+        low = Long.parseUnsignedLong(st.group(1), 16);
+        sp = Long.parseUnsignedLong(st.group(2), 16);
+      }
+      Matcher fa = FAULT.matcher(l);
+      if (fault < 0 && l.contains("siginfo:") && fa.find()) fault = Long.parseUnsignedLong(fa.group(1), 16);
       if (l.startsWith("Problematic frame") && i + 1 < lines.size()) {
         frame = lines.get(i + 1).replaceFirst("^\\[hs_err\\] #\\s*", "").replaceFirst("^[A-Za-z] +", "");
       }
@@ -245,7 +258,14 @@ final class Crash {
         where = fn.replaceAll(" @ .*", "").replaceAll("\\s+", " ").strip();
       }
     }
-    return "native crash: " + (signal == null ? "fatal error" : signal) + (where == null ? "" : " in " + where);
+    String what = signal == null ? "fatal error" : signal;
+    // A stack overflow (issue 876), as the launcher's awk decides it: the fault is in the guard pages at the stack's low
+    // end (HotSpot's zones above it, the thread's own guard page below) and within 64 KB of the stack pointer, never in
+    // the null page.
+    if (low > 0 && fault >= 65536 && fault >= low - 65536 && fault < low + 131072 && Math.abs(fault - sp) < 65536) {
+      what = "stack overflow (" + what + ")";
+    }
+    return "native crash: " + what + (where == null ? "" : " in " + where);
   }
 
   /** Crash files left by earlier runs (core dumps, crash reports) older than a day, and logs older than `logDays`. */

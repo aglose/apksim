@@ -766,9 +766,11 @@ static void thread_exiting(void *unused) { set_detached(pthread_self(), 0); }
 static void make_exit_key(void) { pthread_key_create(&exit_key, thread_exiting); }
 
 typedef struct { void *(*fn)(void *); void *arg; } ThreadStart;
+void jt_alt_install(void);  // jnibridge.c: an alternate signal stack, so a stack overflow is reported (issue 876)
 static void *thread_start(void *p) {
   ThreadStart s = *(ThreadStart *)p;
   free(p);
+  jt_alt_install();
   pthread_setspecific(exit_key, (void *)1);  // so thread_exiting runs
   return s.fn(s.arg);
 }

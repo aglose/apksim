@@ -113,7 +113,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   --crash-summary FILE 134` (awk only, inside the JVM's crash handler, after the report is written): stderr gets
   `[apksim] exit 134: native crash: SIGSEGV in LIBRARY (FUNCTION)`, the first 15 lines of the report's `Native frames:`
   and `Java frames:`, and the report's path. It also prints the first `siginfo:` line with `si_addr` mapped through
-  `elf-modules` when possible (issue 848). `CrashCheck` covers a fault in a different library from the instruction.
+  `elf-modules` when possible (issue 848). `CrashCheck` covers a fault in a different library from the instruction. A fault within 64 KB of the report's `sp`, in the guard pages at the low end of its `Stack:` range, is worded `native crash: stack overflow (SIGBUS) in ...` by both (issue 876; native.md "Stack overflows in ELF code").
   134 is the abort() the JVM ends with (a launch with core dumps disabled
   would end 1; serve's, which sets `APKSIM_NO_CORE`, reads the report itself in `Session.explainExit`, as beam does
   from its scratch, and words its end message and log the same way: `Crash.hsErrReason`). A warm launch's client
