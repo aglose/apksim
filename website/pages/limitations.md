@@ -27,19 +27,19 @@ title: Limitations
 | **Health Connect & BLE** | Scripted via `--health` and `--ble` presets/files rather than real hardware. |
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
 | **Flutter, React Native and other toolkits** | Flutter apps do not run yet. When the Flutter engine depends on native EGL, the loader reports that requirement at startup. `--gles on` cannot provide Flutter window rendering. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (including Settings, Search and streaming); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
-| **Processes (`android:process`)** | One process per app: components declared in another process run in the app's one process. See [One process per app](#one-process-per-app). |
+| **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. See [One process per app](#one-process-per-app). |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
 
 ## One process per app
 
 An app runs in one process in apksim, whatever its manifest declares. Activities, services and receivers declared with `android:process` (for example `android:process=":remote"`) run in that process too, on the same main thread:
 
-- The `Application` is created, and its `onCreate` runs, once. On a device it runs again in each process the app starts.
+- In an ordinary launch the `Application` is created, and its `onCreate` runs, once. On a device it runs again in each process the app starts. (A test run creates a fresh `Application` for each test, as it does for any app, but statics persist across tests.)
 - Statics, Kotlin `object`s and other singletons exist once, shared by all of the app's components.
 - Each native library is loaded once, so its static state (C++ singletons, globals, `JNI_OnLoad` work) is shared too. A library that each process initialises separately can fail on its second initialisation, for example with "already initialized".
 - `Process.myPid()`, `getpid()` and other process-wide ids are the same for every component. Code that compares them, or keys state by them, sees one process.
 - A service in another process is bound without IPC: `bindService` hands back the service's own binder object, not a proxy, so arguments are not copied through a `Parcel`.
-- A content provider declared with another `android:process` is not created at all, neither at startup nor when the app queries its authority. A call to its authority finds no provider: `query`, `getType` and `call` return `null`, and `acquireContentProviderClient` returns `null`.
+- A content provider declared with another `android:process` is not created at all, neither at startup nor when the app queries its authority. A call to its authority finds no provider: `query`, `getType`, `call(Uri, ...)` and `acquireContentProviderClient` return `null`, and `call(String authority, ...)` throws `IllegalArgumentException` ("Unknown authority").
 
 The supported answer today is one process per app. An app whose processes keep separate state (a library initialised once per process, a singleton with a different implementation in each) needs a guard for the case where both start in one process. Separate apps do get separate processes ([Several Apps at Once](multi-app.md)), but the components of one app do not. A second process for `android:process` is open work ([#877](https://github.com/aglose/apksim/issues/877)).
 
