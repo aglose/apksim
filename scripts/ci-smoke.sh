@@ -218,6 +218,20 @@ echo "Recreate: $r0 -> $r1 -> $r2"
 [[ "$r0" == 'text="recreate: instances 1, live 1"' && "$r1" == 'text="recreate: instances 2, live 1"' \
    && "$r2" == 'text="recreate: instances 4, live 1"' ]] \
   || { echo "repeated recreate() calls were not one relaunch at a time" >&2; exit 1; }
+# Constructor-injected Activity via AppComponentFactory survives window resize / configuration change (issue 867).
+injected() { drive nodes | grep -oE 'text="injected: [^"]*"'; }
+drive 'open apksim://injected' 'wait 1500' >/dev/null
+i0="$(injected)"
+drive 'size 500x900' 'wait 1500' >/dev/null
+i1="$(injected)"
+drive 'recreate' 'wait 1500' >/dev/null
+i2="$(injected)"
+drive 'device phone' 'wait 800' >/dev/null
+echo "Injected: $i0 -> $i1 -> $i2"
+[[ "$i0" == 'text="injected: from-factory (instances 1, intent=apksim://injected)"' \
+   && "$i1" == 'text="injected: from-factory (instances 2, intent=apksim://injected)"' \
+   && "$i2" == 'text="injected: from-factory (instances 3, intent=apksim://injected)"' ]] \
+  || { echo "constructor-injected activity did not survive resize/recreate via AppComponentFactory" >&2; exit 1; }
 # Views hosted in Compose through AndroidView are in `nodes` and `tap-text` reaches them (issue 478).
 drive 'open apksim://interop' 'wait 2000' >/dev/null
 drive nodes | grep -q 'text="Row 3"' || { echo "nodes lacks a View hosted in Compose (AndroidView)" >&2; exit 1; }

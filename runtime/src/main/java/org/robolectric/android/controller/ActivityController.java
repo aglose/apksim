@@ -1,10 +1,15 @@
 package org.robolectric.android.controller;
 
-// apksim's copy of Robolectric 4.17's ActivityController, ahead of it on the class path. One change, in
-// configurationChange: the System.gc() after the old activity is destroyed runs only in test runs. In a running
-// instance it was a full stop-the-world collection inside every rotation, appearance, locale or font-scale change that
-// recreates an activity (any in the stack, shown or not): ~60 ms on the test app's heap, 180-250 ms with 500 MB live,
-// with every thread stopped, where a device collects nothing. -Dapksim.recreateGc=true|false overrides either way.
+// apksim's copy of Robolectric 4.17's ActivityController, ahead of it on the class path. Two changes:
+// 1. In configurationChange: the System.gc() after the old activity is destroyed runs only in test runs. In a running
+//    instance it was a full stop-the-world collection inside every rotation, appearance, locale or font-scale change
+//    that recreates an activity (any in the stack, shown or not): ~60 ms on the test app's heap, 180-250 ms with
+//    500 MB live, with every thread stopped, where a device collects nothing. -Dapksim.recreateGc=true|false
+//    overrides either way.
+// 2. In configurationChange and recreate: instantiate the new activity through LoadedApk's AppComponentFactory on
+//    API 28+ (as Robolectric.buildActivity does) before falling back to ReflectionHelpers.callConstructor, so
+//    constructor-injected activities (no default no-arg constructor) survive window resize, configuration changes and
+//    ActivityScenario.recreate() (issue 867).
 
 import static android.os.Build.VERSION_CODES.M;
 import static android.os.Build.VERSION_CODES.N_MR1;
@@ -17,8 +22,11 @@ import static org.robolectric.shadow.api.Shadow.extract;
 import static org.robolectric.util.reflector.Reflector.reflector;
 
 import android.app.Activity;
+import android.app.ActivityThread;
+import android.app.AppComponentFactory;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.LoadedApk;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -325,6 +333,47 @@ public class ActivityController<T extends Activity>
     return asked != null ? Boolean.parseBoolean(asked) : System.getProperty("apksim.instrument") != null;
   }
 
+  /**
+   * apksim: instantiates a recreated activity through LoadedApk's AppComponentFactory on API 28+ (as
+   * Robolectric.buildActivity does) before falling back to the no-arg constructor, so constructor-injected
+   * activities survive configuration changes and recreate() (issue 867).
+   */
+  @SuppressWarnings("unchecked")
+  private static <T extends Activity> T instantiateActivity(
+      Class<T> activityClass, @Nullable Intent intent) {
+    if (RuntimeEnvironment.getApiLevel() >= P) {
+      ActivityThread activityThread = (ActivityThread) RuntimeEnvironment.getActivityThread();
+      Application app = activityThread == null ? null : activityThread.getApplication();
+      LoadedApk loadedApk =
+          app == null
+              ? null
+              : activityThread.getPackageInfo(
+                  app.getApplicationInfo(), null, Context.CONTEXT_INCLUDE_CODE);
+      if (loadedApk != null
+          && loadedApk.getApplicationInfo() != null
+          && loadedApk.getApplicationInfo().appComponentFactory != null) {
+        AppComponentFactory factory = loadedApk.getAppFactory();
+        if (factory != null) {
+          try {
+            ClassLoader cl = loadedApk.getClassLoader();
+            if (cl == null) {
+              cl = activityClass.getClassLoader();
+            }
+            Activity activity =
+                factory.instantiateActivity(cl, activityClass.getName(), intent);
+            if (activity != null && activityClass.isAssignableFrom(activity.getClass())) {
+              return (T) activity;
+            }
+          } catch (ReflectiveOperationException e) {
+            org.robolectric.util.Logger.debug(
+                "Failed to instantiate Activity using AppComponentFactory", e);
+          }
+        }
+      }
+    }
+    return ReflectionHelpers.callConstructor(activityClass);
+  }
+
   private void makeActivityEligibleForGc() {
     // Clear WindowManager state for this activity. On real Android this is done by
     // ActivityThread.handleDestroyActivity, which is initiated by the window manager
@@ -487,7 +536,10 @@ public class ActivityController<T extends Activity>
       return this;
     } else {
       @SuppressWarnings("unchecked")
-      final T recreatedActivity = (T) ReflectionHelpers.callConstructor(component.getClass());
+      final T recreatedActivity =
+          instantiateActivity(
+              (Class<T>) component.getClass(),
+              component.getIntent() != null ? component.getIntent() : getIntent());
       final org.robolectric.shadows.ActivityReflector activityReflector =
           reflector(org.robolectric.shadows.ActivityReflector.class, recreatedActivity);
 
@@ -659,9 +711,10 @@ public class ActivityController<T extends Activity>
     saveInstanceState(outState);
     Object lastNonConfigurationInstances = activityReflector.retainNonConfigurationInstances();
     Configuration overrideConfig = component.getResources().getConfiguration();
+    Intent recreateIntent = component.getIntent() != null ? component.getIntent() : getIntent();
     destroy();
 
-    component = (T) ReflectionHelpers.callConstructor(component.getClass());
+    component = instantiateActivity((Class<T>) component.getClass(), recreateIntent);
     activityReflector = reflector(org.robolectric.shadows.ActivityReflector.class, component);
     attached = false;
     attach(/* activityOptions= */ null, lastNonConfigurationInstances, overrideConfig);

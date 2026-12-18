@@ -42,6 +42,8 @@
 
     <application
         android:name=".ComposeApp"
+        android:appComponentFactory=".ComposeAppComponentFactory"
+        tools:replace="android:appComponentFactory"
         android:allowBackup="true"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config"
@@ -409,6 +411,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="recreate" />
+            </intent-filter>
+        </activity>
+        <!-- apksim://injected: constructor-injected Activity created via AppComponentFactory (issue 867). -->
+        <activity android:name=".InjectedActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="injected" />
             </intent-filter>
         </activity>
         <!-- apksim://install: install-time state the app's onCreate saw, and a bind to a service nothing provides. -->

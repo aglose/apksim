@@ -192,4 +192,21 @@ class ActivityConformanceTest {
       assertEquals(listOf("ON_PAUSE", "ON_STOP", "save", "ON_DESTROY"), events)
     }
   }
+
+  /** Constructor-injected activities (AppComponentFactory, no no-arg constructor) survive recreate() (issue 867). */
+  @Test
+  fun recreateUsesAppComponentFactoryForConstructorInjectedActivity() {
+    ActivityScenario.launch(dev.apksim.composeapp.InjectedActivity::class.java).use { scenario ->
+      lateinit var before: dev.apksim.composeapp.InjectedActivity
+      scenario.onActivity { a ->
+        before = a
+        assertEquals(dev.apksim.composeapp.ComposeAppComponentFactory.INJECTED_TAG, a.injectedTag)
+      }
+      scenario.recreate()
+      scenario.onActivity { a ->
+        assertNotSame(before, a)
+        assertEquals(dev.apksim.composeapp.ComposeAppComponentFactory.INJECTED_TAG, a.injectedTag)
+      }
+    }
+  }
 }
