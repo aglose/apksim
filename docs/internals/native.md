@@ -63,11 +63,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   anything else without touching the argument. `syscall(SYS_ioctl)` goes the same way. `loaderfixture.c` `ioctl` /
   `NativeLoaderTest.ioctlCloexecIgnoresItsThirdArgument`.
 - Bionic-only names a large libuv-based library imports (issue 829; Mac and Linux): `__fgets_chk`, `__fread_chk`,
-  `__memchr_chk`, `__pread_chk`, `__pwrite_chk`, `__readlink_chk` and `__strncpy_chk2`, which abort as bionic does when the call would
-  go past the compiler's buffer size and otherwise make the call (glibc's own `__fgets_chk` and `__fread_chk` take
-  their arguments in another order, so Linux must not find them by name); `__assert2` (assert: logs bionic's
-  `F/libc: file:line: function: assertion "x" failed`, then aborts); `__get_h_errno` (the host's h_errno: macOS's
-  global, glibc's per-thread one); libandroid's `ATrace_beginSection`, `endSection`, `isEnabled` (false),
+  `__memchr_chk`, `__pread_chk`, `__pwrite_chk`, `__readlink_chk` and `__strncpy_chk2`, which abort as bionic does
+  when the call would go past the compiler's buffer size and otherwise make the call (glibc's own `__fgets_chk` and
+  `__fread_chk` take their arguments in another order, so Linux must not find them by name); `__assert2` (assert: logs
+  bionic's `F/libc: file:line: function: assertion "x" failed`, then aborts); `__get_h_errno` (the host's h_errno:
+  macOS's global, glibc's per-thread one); libandroid's `ATrace_beginSection`, `endSection`, `isEnabled` (false),
   `begin`/`endAsyncSection` and `setCounter` as no-ops. `loaderfixture.c` `bionicExtras` /
   `NativeLoaderTest.bionicFortifyHErrnoAndATraceWork`.
 - `simwindow.m`: Cocoa window and IOSurface present, input queue, Cmd+V paste, `wshot` self-capture.
