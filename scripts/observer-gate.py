@@ -2,11 +2,12 @@
 """Observer gate: turning every observer of a test run on must not change what the run reports.
 
 Usage: observer-gate.py APP.apk TEST.apk [OUT] [--apksim CMD] [--local PATH] [--time-factor F] [--min-tests N] [--no-rec] [--no-coverage]
-                        [--record-format avi|mp4] [-- instrument.py options]
+                        [--record-format avi|mp4] [--window MODE] [-- instrument.py options]
 
 Runs the suite twice through instrument.py, once plain and once with every observer a test run has: failure bundles
 for every test (--bundles --bundles-on all), a movie of every test (--record all), the flight recorder's net and db
-channels (--rec net,db: Main starts them in a test run too) and --coverage counters. Then compares the two JUnit XMLs
+channels (--rec net,db: Main starts them in a test run too) and --coverage counters, and with --window MODE (Mac)
+the window that shows a test run's screen (issue 881). Then compares the two JUnit XMLs
 test by test: the same tests, the same outcome (passed, failed, skipped) for each, and the observed run's wall time at
 most F times the plain run's (default 3: CI is noisy; --time-factor 0 prints it only). Tests whose own times differ
 most are listed and never fail the gate. Exit 0 when the runs agree, 1 with the differences, 2 when a run did not
@@ -97,6 +98,8 @@ def main():
     p.add_argument("--no-coverage", action="store_true", help="leave --coverage out")
     p.add_argument("--record-format", choices=["avi", "mp4"], default="avi",
                    help="the movies' format (mp4 needs an H.264 encoder: the Mac's, or libopenh264)")
+    p.add_argument("--window", metavar="MODE",
+                   help="also show the observed run in a window (apksim --window MODE with --instrument; Mac)")
     p.add_argument("--compare", nargs=4, metavar=("PLAIN.xml", "OBSERVED.xml", "PLAIN_S", "OBSERVED_S"),
                    help="only compare two JUnit XMLs and the wall times of their runs (the comparison's own check)")
     a = p.parse_args(argv)
@@ -132,10 +135,11 @@ def main():
         obs += ["--coverage", d("coverage")]
         if a.apksim:
             obs += ["--coverage-local", l("coverage")]
-    jvm = ["--bundles-on", "all"] + ([] if a.no_rec else ["--rec", "net,db"])
+    jvm = ["--bundles-on", "all"] + ([] if a.no_rec else ["--rec", "net,db"]) + (["--window", a.window] if a.window else [])
     observed_cmd = inst + own + obs + ["--"] + passthrough + jvm
     print("observer-gate: observers on: bundles (all tests), movies (" + a.record_format + ")"
-          + ("" if a.no_rec else ", flight recorder net+db") + ("" if a.no_coverage else ", coverage"), flush=True)
+          + ("" if a.no_rec else ", flight recorder net+db") + ("" if a.no_coverage else ", coverage")
+          + (", a window (" + a.window + ")" if a.window else ""), flush=True)
     rc_plain, t_plain = run(plain_cmd, "plain")
     rc_seen, t_seen = run(observed_cmd, "observed")
     for name in ("plain.xml", "observed.xml"):

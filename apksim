@@ -194,7 +194,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
   --adb PORT|auto|emulator      adb device (adb connect localhost:PORT); emulator: listed as emulator-N, adb emu works
-  --headless, --window front|nofocus|background|minimized|hidden
+  --headless, --window front|nofocus|background|minimized|hidden   (with --instrument: watch the tests in a window)
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
   --ui-inspect names,recompositions,attributes   the `ui` inspection's switches on from the first screen (docs/ui-inspection.md)
@@ -868,6 +868,9 @@ if [[ -n "${BUNDLES:-}" ]]; then
 fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-front}}")
+# A test run is headless; an explicit --window (not APKSIM_WINDOW, which every launch reads) shows its screen in a
+# window that only watches (TestRecorder's frames; issue 881, docs/instrumentation-tests.md).
+[[ -n "${TEST_RUN:-}" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")
 [[ "${FLOAT_ON_TOP:-${APKSIM_FLOAT_ON_TOP:-0}}" == 1 ]] && EXTRA+=("-Dapksim.floatOnTop=true") || EXTRA+=("-Dapksim.floatOnTop=false")
 # Whether an instance starts the next standby itself (Standby.spawnNext): not when APKSIM_STANDBY_REFILL=0, which
 # apksim serve sets for its sessions, as it refills the standby itself while a session could still take one.

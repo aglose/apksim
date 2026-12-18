@@ -145,6 +145,14 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 </div>
 </div>
 
+## Watching a run
+
+Test runs are headless. On a Mac, add `--window MODE` (`front`, `nofocus`, `background`, `minimized`) to `apksim --instrument` to watch the tests in a window titled with the running test. The window only watches: the tests see the same headless device either way, and input to the window is ignored, so results do not change.
+
+```bash
+./apksim --window nofocus --instrument app-debug-androidTest.apk app-debug.apk
+```
+
 ## Failure bundles
 
 Pass `--bundles out/bundles` to automatically capture a self-contained diagnostic folder (`out/bundles/<class>/<method>-<hash>/`) for every failing test — at zero cost to passing tests:

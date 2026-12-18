@@ -33,8 +33,18 @@ final class TestRecorder {
 
   private static final String MODE = System.getProperty("apksim.record");
   private static final String DIR = System.getProperty("apksim.record.dir");
-  static final boolean ON = ("failed".equals(MODE) || "all".equals(MODE)) && DIR != null && TestActivities.testRun()
+  static final boolean RECORD = ("failed".equals(MODE) || "all".equals(MODE)) && DIR != null && TestActivities.testRun()
       && !Boolean.parseBoolean(System.getProperty("apksim.instrument.log"));
+  /**
+   * `--window MODE` with `--instrument` (issue 881): the same frames go to a window that only watches
+   * ({@link SimWindow#openViewer}), for every test, with or without a movie.
+   */
+  static final boolean LIVE = System.getProperty("apksim.testWindow") != null && TestActivities.testRun() && HostOs.MAC
+      && !Boolean.parseBoolean(System.getProperty("apksim.instrument.log"));
+  /** For scripts/test-window-check.py: the window's own pixels after each test, DIR/N.png (`wshot`'s capture). */
+  private static final String WINDOW_SHOTS = System.getProperty("apksim.testWindow.shots");
+  private static int windowShots;
+  static final boolean ON = RECORD || LIVE;
   private static final boolean ALL = "all".equals(MODE);
   /** `--record-format mp4` (H.264, {@link Mp4Recorder}) or avi (Motion-JPEG, the default). */
   private static final boolean MP4 = "mp4".equals(System.getProperty("apksim.record.format", "avi"));
@@ -89,8 +99,11 @@ final class TestRecorder {
     finish(false);
     resetScheduling();
     current = d;
-    base = Paths.get(DIR, d.getClassName(), Bundles.folder(d.getClassName(), d.getMethodName()));
-    file = Paths.get(base + (MP4 ? ".mp4" : ".avi"));
+    if (LIVE) SimWindow.viewerTitle(d.getClassName().replaceAll(".*\\.", "") + "#" + d.getMethodName());
+    if (RECORD) {
+      base = Paths.get(DIR, d.getClassName(), Bundles.folder(d.getClassName(), d.getMethodName()));
+      file = Paths.get(base + (MP4 ? ".mp4" : ".avi"));
+    }
     started = false;
     lastNanos = 0;
     lastTookNanos = 0;
@@ -212,6 +225,11 @@ final class TestRecorder {
     try {
       screen = Bundles.screenBitmap(true);
       if (TEST_DELAY_MS > 0) Thread.sleep(TEST_DELAY_MS);
+      if (LIVE) SimWindow.viewerFrame(screen);
+      if (!RECORD) {
+        started = true;  // the interval between frames counts from here, as for a movie
+        return;
+      }
       if (!started) {
         double k = Math.min(1.0, Math.min(MAX[0] / (double) screen.getWidth(), MAX[1] / (double) screen.getHeight()));
         w = Math.max(16, (int) (screen.getWidth() * k) & ~1);
@@ -286,7 +304,7 @@ final class TestRecorder {
   private static void cutOff(long took) {
     failed = true;
     pending = false;
-    if (started) {
+    if (started && RECORD) {
       try {
         cutOffMs = usingMp4 ? Mp4Recorder.stop() : MjpegRecorder.stop();
       } catch (VirtualMachineError e) {
@@ -296,7 +314,7 @@ final class TestRecorder {
       }
       cutOff = true;
     }
-    System.err.println("[apksim] recording " + (current == null ? "" : current.getClassName() + "#"
+    System.err.println("[apksim] " + (RECORD ? "recording " : "the test window, ") + (current == null ? "" : current.getClassName() + "#"
         + current.getMethodName() + " ") + "stopped: a frame took " + took + " ms (the test goes on without it)");
   }
 
@@ -314,6 +332,7 @@ final class TestRecorder {
           + " ms");
     }
     finish(failed || ALL);
+    if (LIVE && WINDOW_SHOTS != null) SimWindow.viewerSnapshot(Paths.get(WINDOW_SHOTS, ++windowShots + ".png").toString());
   }
 
   /**
@@ -337,6 +356,7 @@ final class TestRecorder {
     keptFor = null;
     if (!started) return;
     started = false;
+    if (!RECORD) return;  // only the window: no movie to finish
     long ms;
     try {
       ms = cutOff ? cutOffMs : usingMp4 ? Mp4Recorder.stop() : MjpegRecorder.stop();

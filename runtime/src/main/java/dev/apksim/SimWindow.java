@@ -88,6 +88,69 @@ final class SimWindow {
   private static boolean windowOpen;
   private static boolean closeHidesWanted;
 
+  // ---------------------------------------------------------------- a test run's viewer (issue 881)
+
+  /** The viewer's frame at the window's size, and its pixels for nativePresent (a direct buffer). */
+  private static android.graphics.Bitmap viewerBitmap;
+  private static ByteBuffer viewerPixels;
+  private static android.graphics.Paint viewerPaint;
+  private static int viewerW, viewerH;
+  private static boolean viewerOpen;
+
+  /**
+   * A window that only shows a test run's screen (`--instrument` with an explicit `--window MODE`). The run stays
+   * headless: {@link #headless} stays true, so nothing a test can observe (display, insets, bars, the keyboard, input)
+   * changes, and nothing reads the window's input (its queue fills and drops; closing it only closes it). Frames come
+   * from {@link TestRecorder}, as a test movie's do. False when there is no Mac window to open.
+   */
+  static synchronized boolean openViewer(int w, int h, float scale, String title, String modeName) {
+    if (!HostOs.MAC || viewerOpen) return viewerOpen;
+    int m = mode(modeName);
+    if (m < 0) {
+      System.err.println("apksim: unknown --window " + modeName + " (" + String.join("|", MODES) + "), using front");
+      m = 0;
+    }
+    System.load(HostOs.runtimeLib("libsimwindow").toString());
+    nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), m);
+    viewerW = w;
+    viewerH = h;
+    viewerOpen = true;
+    return true;
+  }
+
+  static synchronized boolean viewerOpen() {
+    return viewerOpen;
+  }
+
+  /** The viewer window's own pixels as the screen shows them (`wshot`'s capture), for its check. */
+  static void viewerSnapshot(String path) {
+    if (viewerOpen()) nativeWindowSnapshot(path);
+  }
+
+  static synchronized void viewerTitle(String title) {
+    if (viewerOpen) nativeSetTitle(title);
+  }
+
+  /** Shows a test's screen, fitted into the window (a rotation keeps the window's size). On the main thread. */
+  static synchronized void viewerFrame(android.graphics.Bitmap screen) {
+    if (!viewerOpen) return;
+    if (viewerBitmap == null) {
+      viewerBitmap = android.graphics.Bitmap.createBitmap(viewerW, viewerH, android.graphics.Bitmap.Config.ARGB_8888);
+      viewerPixels = ByteBuffer.allocateDirect(viewerW * viewerH * 4);
+      viewerPaint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+    }
+    android.graphics.Canvas c = new android.graphics.Canvas(viewerBitmap);
+    c.drawColor(0xff000000);
+    double k = Math.min(viewerW / (double) screen.getWidth(), viewerH / (double) screen.getHeight());
+    int dw = (int) (screen.getWidth() * k), dh = (int) (screen.getHeight() * k);
+    int x = (viewerW - dw) / 2, y = (viewerH - dh) / 2;
+    c.drawBitmap(screen, null, new android.graphics.Rect(x, y, x + dw, y + dh), viewerPaint);
+    viewerPixels.clear();
+    viewerBitmap.copyPixelsToBuffer(viewerPixels);
+    viewerPixels.flip();
+    nativePresent(viewerPixels);
+  }
+
   static void present(ByteBuffer rgba) {
     if (!headless) nativePresent(rgba);
     if (MjpegRecorder.recording()) MjpegRecorder.frame(rgba);
