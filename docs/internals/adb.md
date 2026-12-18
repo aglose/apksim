@@ -77,7 +77,25 @@ not launched with, or another app's splits, with the reason (`Packages.installSp
 Not supported: other apps beside the running one, installing a new build or new splits into a running instance
 (relaunch with them), an instrumentation with splits, `am force-stop`
 (it is this process; `adb shell apksim quit`), `jdwp`, shell_v2 (so no exit codes or separate stderr) and
-`logcat -B`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555.
+`logcat -B`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").
+`--adb emulator` (issue 879; `EmulatorConsole`): adb's client sends `adb emu CMD` to an emulator's console, not to the
+device: `adb_send_emulator_command` takes the console port from an `emulator-N` serial (N; any other serial fails
+before connecting) or from the only `emulator-*` line of `adb devices`, connects to localhost:N, writes `auth TOKEN\n`
+(from `~/.emulator_console_auth_token`, when it has one), the command and `quit\n`, and prints what follows the
+second `OK\r\n` (the banner's and the auth reply's), all checked against a stand-in console with adb 35.0.1. So
+`emu` cannot reach an instance added with `adb connect`. `AdbServer.startEmulator` binds the first free pair in
+adb's emulator range (console N even, 5554-5584, adb N + 1, loopback only, never `--control-bind`), and sends the adb
+server (5037 or `$ANDROID_ADB_SERVER_PORT`) `host:emulator:N+1`, as the emulator does at its start: the server connects
+to N + 1 and lists `emulator-N`; a server started later scans 5555-5585 itself. The console speaks the emulator's
+words: the authentication banner (or none when the token file is missing or empty: the emulator creates the file,
+apksim does not write in the home folder), `KO: unknown command, try 'help'` before auth and for anything it lacks,
+`kill` (`OK: killing emulator, bye bye`, then the control command `quit adb emu kill`, whose words become the exit
+line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|status`, `help`,
+and `status` (apksim's: state, package, top activity, seconds since launch, adb port; the emulator has no such
+command, the issue asked for one). Not done: the emulator's other commands (geo, sms, power, network, sensor,
+rotate, screenrecord...; their control commands are `adb shell apksim CMD`), `--adb emulator` with serve or beam
+(they choose ports themselves), and a check in CI (`scripts/adb-emu-check.py`, Mac, by hand: listed, shell, ping, avd,
+status, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`).

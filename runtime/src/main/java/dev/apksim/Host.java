@@ -2928,7 +2928,8 @@ public class Host {
           Storage.deleteScratch();
           Standby.halt(0);
         }
-        exit(0, "quit command");
+        // quit [WHY...]: the exit line's reason (the emulator console's `kill` says "adb emu kill").
+        exit(0, a.length > 1 ? String.join(" ", java.util.Arrays.copyOfRange(a, 1, a.length)) : "quit command");
       }
       case "ping" -> {
         return "pong";

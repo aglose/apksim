@@ -1,0 +1,221 @@
+package dev.apksim;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/**
+ * The emulator console of `--adb emulator` (issue 879): what `adb emu CMD` talks to. adb's client sends `emu` to no
+ * device at all: it takes the console port from an `emulator-N` serial (N, the console; N + 1 is the device's adb port)
+ * or from the one emulator `adb devices` lists, connects to localhost:N, sends `auth TOKEN` (from
+ * ~/.emulator_console_auth_token, when that file has one), the command and `quit`, and prints what follows the second
+ * `OK` line. So an instance reached as `localhost:PORT` (`adb connect`) cannot have one: AdbServer listens on N + 1 and
+ * announces itself to the adb server (`host:emulator:N+1`, as an emulator does) to be listed as `emulator-N`, and this
+ * console listens on N. Commands, worded as the emulator's: `kill` (quits through the usual exit line), `ping`, `avd
+ * name|status`, `help`, `quit`/`exit`, and apksim's own `status` (package, top activity, uptime). The emulator's other
+ * commands (geo, sms, power, network, sensor, rotate...) answer `KO: unknown command`: use `adb shell apksim CMD`.
+ */
+final class EmulatorConsole {
+  private static final String TOKEN_FILE = ".emulator_console_auth_token";
+  /** When the console started, at launch (set here, not at class initialization, which a standby may have done). */
+  private static volatile long started;
+
+  private EmulatorConsole() {}
+
+  /** Serves the console on {@code server}: one thread per client. */
+  static void serve(ServerSocket server) {
+    started = System.nanoTime();
+    Thread t = new Thread(() -> {
+      while (true) {
+        try {
+          Socket s = server.accept();
+          Thread c = new Thread(() -> session(s), "apksim-adb-console-client");
+          c.setDaemon(true);
+          c.start();
+        } catch (IOException e) {
+          // Keep accepting.
+        }
+      }
+    }, "apksim-adb-console");
+    t.setDaemon(true);
+    t.start();
+  }
+
+  /**
+   * The token a client must send, as the emulator reads it: the file's contents, trimmed. Null when there is no file or
+   * it is empty (the emulator then asks for no authentication). The emulator creates the file when it is missing;
+   * apksim does not write in the home folder (its sandbox would refuse), so without one the console is as open as
+   * the adb port itself.
+   */
+  static String token() {
+    try {
+      String t = Files.readString(Path.of(System.getProperty("user.home"), TOKEN_FILE), StandardCharsets.UTF_8).trim();
+      return t.isEmpty() ? null : t;
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static void session(Socket s) {
+    try (s) {
+      s.setTcpNoDelay(true);
+      OutputStream out = s.getOutputStream();
+      BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+      String token = token();
+      boolean authed = token == null;
+      if (authed) {
+        send(out, "Android Console: type 'help' for a list of commands\r\nOK\r\n");
+      } else {
+        send(out, "Android Console: Authentication required\r\n"
+            + "Android Console: type 'auth <auth_token>' to authenticate\r\n"
+            + "Android Console: you can find your <auth_token> in \r\n'"
+            + Path.of(System.getProperty("user.home"), TOKEN_FILE) + "'\r\nOK\r\n");
+      }
+      String line;
+      while ((line = in.readLine()) != null) {
+        String cmd = line.strip();
+        if (cmd.isEmpty()) continue;
+        String[] w = cmd.split("\\s+");
+        String verb = w[0].toLowerCase(java.util.Locale.ROOT);
+        if (verb.equals("quit") || verb.equals("exit")) return;
+        if (verb.equals("auth")) {
+          if (token == null || (w.length > 1 && constantTimeEquals(w[1], token))) {
+            authed = true;
+            send(out, "Android Console: type 'help' for a list of commands\r\nOK\r\n");
+          } else {
+            send(out, "KO: authentication token does not match ~/" + TOKEN_FILE + "\r\n");
+          }
+          continue;
+        }
+        if (!authed && !verb.equals("help") && !verb.equals("h") && !verb.equals("?")) {
+          send(out, "KO: unknown command, try 'help'\r\n");
+          continue;
+        }
+        if (verb.equals("kill")) {
+          kill(out);
+          return;
+        }
+        send(out, answer(verb, w));
+      }
+    } catch (IOException e) {
+      // The client went away.
+    }
+  }
+
+  /** The reply to one command other than auth, kill and quit, ending in OK or a KO line. */
+  static String answer(String verb, String[] w) {
+    switch (verb) {
+      case "help", "h", "?" -> {
+        return "Android console commands:\r\n\r\n"
+            + "    help|h|?         print a list of commands\r\n"
+            + "    auth             authenticate (with the token in ~/" + TOKEN_FILE + ")\r\n"
+            + "    kill             quit this apksim instance\r\n"
+            + "    ping             check if the console is alive\r\n"
+            + "    avd              name and status of the virtual device\r\n"
+            + "    status           apksim: the package, its top activity and the uptime\r\n"
+            + "    quit|exit        close this console session\r\n"
+            + "\r\nother emulator commands: adb shell apksim CMD (docs/adb.md)\r\nOK\r\n";
+      }
+      case "ping" -> {
+        return "I am alive!\r\nOK\r\n";
+      }
+      case "avd" -> {
+        String sub = w.length > 1 ? w[1].toLowerCase(java.util.Locale.ROOT) : "";
+        return switch (sub) {
+          case "name" -> "apksim_phone\r\nOK\r\n";
+          case "status" -> "virtual device is running\r\nOK\r\n";
+          default -> "KO: avd " + (sub.isEmpty() ? "needs a subcommand: name, status" : "has no '" + sub + "' here: name, status") + "\r\n";
+        };
+      }
+      case "status" -> {
+        return status();
+      }
+      default -> {
+        return "KO: unknown command, try 'help'\r\n";
+      }
+    }
+  }
+
+  /** apksim's own `status`: the app's package, its top activity (`none` before the first), and seconds since launch. */
+  private static String status() {
+    StringBuilder b = new StringBuilder();
+    String pkg = "starting";
+    String activity = "none";
+    if (AdbServer.frameworkStarted()) {
+      try {
+        pkg = AdbShell.app().getPackageName();
+        activity = TestActivities.testRun() ? "(test run)" : AdbShell.control("activity");
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } catch (RuntimeException e) {
+        activity = "unknown (" + e + ")";
+      }
+    }
+    b.append("state: ").append(AdbServer.frameworkStarted() ? "running" : "starting").append("\r\n");
+    b.append("package: ").append(pkg).append("\r\n");
+    b.append("activity: ").append(activity).append("\r\n");
+    b.append("uptime: ").append((System.nanoTime() - started) / 1_000_000_000L).append(" s\r\n");
+    b.append("adb: localhost:").append(AdbServer.port).append("\r\nOK\r\n");
+    return b.toString();
+  }
+
+  /** `kill`: the emulator's reply, then the instance quits as `quit` does (its `[apksim] exit 0: adb emu kill` line). */
+  private static void kill(OutputStream out) throws IOException {
+    if (TestActivities.testRun()) {
+      send(out, "KO: a test run ends when its tests do (apksim --instrument)\r\n");
+      return;
+    }
+    send(out, "OK: killing emulator, bye bye\r\n");
+    try {
+      AdbShell.control("quit", "adb", "emu", "kill");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private static boolean constantTimeEquals(String a, String b) {
+    return java.security.MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static void send(OutputStream out, String s) throws IOException {
+    out.write(s.getBytes(StandardCharsets.UTF_8));
+    out.flush();
+  }
+
+  /**
+   * Tells the local adb server (localhost:5037, or $ANDROID_ADB_SERVER_PORT) that an emulator's adb port is up, as the
+   * emulator does at its start: the server connects to it and lists it as `emulator-(adbPort - 1)`. Without a server
+   * nothing happens; one started later finds it by itself when the ports are in its range (5555-5585).
+   */
+  static boolean announce(int adbPort) {
+    int serverPort = 5037;
+    try {
+      String env = System.getenv("ANDROID_ADB_SERVER_PORT");
+      if (env != null && !env.isBlank()) serverPort = Integer.parseInt(env.trim());
+    } catch (NumberFormatException e) {
+      // adb's default
+    }
+    String req = "host:emulator:" + adbPort;
+    try (Socket s = new Socket(InetAddress.getLoopbackAddress(), serverPort)) {
+      s.setSoTimeout(2000);
+      s.getOutputStream().write((String.format("%04x", req.length()) + req).getBytes(StandardCharsets.US_ASCII));
+      s.getOutputStream().flush();
+      // The server answers nothing to this request; it closes the connection once it has read it.
+      try {
+        s.getInputStream().read();
+      } catch (IOException e) {
+        // a timeout is fine
+      }
+      return true;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+}

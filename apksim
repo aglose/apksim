@@ -193,7 +193,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --control PORT|auto           command channel (scripts/drive.py, scripts/ctl.py)
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
-  --adb PORT|auto               adb device (adb connect localhost:PORT)
+  --adb PORT|auto|emulator      adb device (adb connect localhost:PORT); emulator: listed as emulator-N, adb emu works
   --headless, --window front|nofocus|background|minimized|hidden
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy

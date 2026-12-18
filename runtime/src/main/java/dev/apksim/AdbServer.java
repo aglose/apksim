@@ -41,6 +41,11 @@ final class AdbServer {
     FRAMEWORK_READY.countDown();
   }
 
+  /** Whether the framework is ready (the emulator console's `status`). */
+  static boolean frameworkStarted() {
+    return FRAMEWORK_READY.getCount() == 0;
+  }
+
   /** Holds a shell/exec request until the framework is ready (Host.run, or SimRunner for test runs). */
   static boolean awaitFramework() {
     try {
@@ -68,6 +73,40 @@ final class AdbServer {
     port = server.getLocalPort();
     Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "adb.port"), String.valueOf(port));
     System.err.println("[apksim] adb device on localhost:" + port + " (adb connect localhost:" + port + ")");
+    serve(server);
+  }
+
+  /**
+   * `--adb emulator` (issue 879): the device as an emulator is, so `adb emu` reaches it (EmulatorConsole). The first
+   * free pair in adb's emulator range, console port N (even, 5554-5584) and adb port N + 1, on loopback; then the adb
+   * server is told of it and lists it as `emulator-N`, with no `adb connect`.
+   */
+  static void startEmulator() throws IOException {
+    InetAddress lo = InetAddress.getLoopbackAddress();
+    ServerSocket console = null;
+    ServerSocket server = null;
+    for (int n = 5554; n <= 5584 && server == null; n += 2) {
+      try {
+        console = new ServerSocket(n, 8, lo);
+        server = new ServerSocket(n + 1, 8, lo);
+      } catch (IOException e) {
+        if (console != null) console.close();
+        console = null;
+      }
+    }
+    if (server == null) throw new IOException("--adb emulator: no free port pair in 5554-5585 (each emulator and instance takes two)");
+    port = server.getLocalPort();
+    int n = console.getLocalPort();
+    Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "adb.port"), String.valueOf(port));
+    EmulatorConsole.serve(console);
+    serve(server);
+    boolean told = EmulatorConsole.announce(port);
+    System.err.println("[apksim] adb device on localhost:" + port + " (emulator-" + n + ": adb -s emulator-" + n
+        + " shell|emu ...; console on localhost:" + n
+        + (told ? "" : "; no adb server running: one started later lists it by itself") + ")");
+  }
+
+  private static void serve(ServerSocket server) {
     AdbLog.install();
     Thread t = new Thread(() -> {
       while (true) {

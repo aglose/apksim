@@ -24,6 +24,26 @@ tools work against it.
 - **Logs and forwarding:** `logcat` (with filters), `adb forward` to a `LocalServerSocket`.
 - **Anything else:** `adb shell apksim CMD` runs any [control command](automation.md).
 
+## As an emulator: `adb emu`
+
+```bash
+apksim --adb emulator app.apk &
+adb devices                     # emulator-5554   device
+adb -s emulator-5554 shell getprop sys.boot_completed
+adb emu status                  # the package, its top activity, the uptime
+adb emu kill                    # quits the instance: [apksim] exit 0: adb emu kill
+```
+
+`adb emu` does not go through the adb device at all: adb's client sends it to an emulator's console, on port N for
+the serial `emulator-N` (or for the only emulator `adb devices` lists), so it cannot reach an instance added with
+`adb connect localhost:PORT`. With `--adb emulator` the instance takes the first free pair in adb's emulator range
+(console on N, from 5554 to 5584; adb on N + 1), tells the adb server about itself as an emulator does, and is listed
+as `emulator-N` with no `adb connect`. The console asks for the token in `~/.emulator_console_auth_token` as the
+emulator's does (adb sends it), or for none when that file is missing or empty. It answers `kill`, `ping`, `avd name`
+(`apksim_phone`), `avd status`, `help` and apksim's own `status`; the emulator's other console commands (`geo`, `sms`,
+`power`, `network`, `sensor`...) answer `KO: unknown command`: use `adb shell apksim CMD` (location, network, sensor,
+battery). `scripts/adb-emu-check.py` checks it.
+
 Tools that run an on-device server, such as the Android CLI's `android layout`, `input` and `screen capture`, work too.
 `scripts/adb-check.py` checks all of this.
 
