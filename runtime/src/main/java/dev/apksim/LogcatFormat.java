@@ -44,6 +44,20 @@ final class LogcatFormat {
     this.year = mods.contains("year");
   }
 
+  /** The words of one `-v`/`--format` value (`long,epoch` or `long epoch`), or null when one is unknown (the first). */
+  static java.util.List<String> words(String value, String[] unknown) {
+    java.util.List<String> out = new java.util.ArrayList<>();
+    for (String w : value.split("[ ,]+")) {
+      if (w.isEmpty()) continue;
+      if (!known(w)) {
+        unknown[0] = w;
+        return null;
+      }
+      out.add(w);
+    }
+    return out;
+  }
+
   /** Whether `logcat -v WORD` knows WORD (a format or a modifier). */
   static boolean known(String word) {
     return FORMATS.contains(word) || MODIFIERS.contains(word);
@@ -78,6 +92,9 @@ final class LogcatFormat {
     };
   }
 
+  private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss");
+  private static final DateTimeFormatter YEAR_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
   /** The time column: `MM-dd HH:mm:ss.mmm` in the device's zone (`yyyy-` first with `year`), or epoch seconds. */
   private String time(AdbLog.Line l) {
     long secs = Math.floorDiv(l.epochNanos(), 1_000_000_000L);
@@ -86,8 +103,9 @@ final class LogcatFormat {
     if (epoch) {
       base = String.format("%19d", secs);
     } else {
-      DateTimeFormatter f = DateTimeFormatter.ofPattern(year ? "yyyy-MM-dd HH:mm:ss" : "MM-dd HH:mm:ss");
-      base = f.format(Instant.ofEpochSecond(secs).atZone(ZoneId.of(java.util.TimeZone.getDefault().getID())));
+      // toZoneId: a legacy ID such as PST, which ZoneId.of refuses, is mapped (the device's zone, --timezone).
+      ZoneId zone = java.util.TimeZone.getDefault().toZoneId();
+      base = (year ? YEAR_DATE : DATE).format(Instant.ofEpochSecond(secs).atZone(zone));
     }
     if (nsec) return base + String.format(".%09d", ns);
     if (usec) return base + String.format(".%06d", ns / 1000);
@@ -98,7 +116,8 @@ final class LogcatFormat {
   static byte[] binary(AdbLog.Line l, long pid, int appUid) {
     byte[] tag = l.tag().getBytes(StandardCharsets.UTF_8);
     byte[] msg = l.msg().getBytes(StandardCharsets.UTF_8);
-    if (1 + tag.length + 1 > MAX_PAYLOAD) tag = java.util.Arrays.copyOf(tag, MAX_PAYLOAD - 3);
+    // Room for the priority, the tag's NUL and the message's NUL is kept: a tag that would leave none is cut first.
+    if (tag.length > MAX_PAYLOAD - 3) tag = java.util.Arrays.copyOf(tag, utf8Cut(tag, MAX_PAYLOAD - 3));
     int room = MAX_PAYLOAD - 1 - tag.length - 1 - 1;
     if (msg.length > room) msg = java.util.Arrays.copyOf(msg, utf8Cut(msg, room));
     int len = 1 + tag.length + 1 + msg.length + 1;

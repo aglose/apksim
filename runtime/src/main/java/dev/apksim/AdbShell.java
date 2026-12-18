@@ -1611,21 +1611,25 @@ final class AdbShell {
         case "-s" -> fallback = 'S';
         case "-t", "-T" -> {
           String v = a.get(++i);
-          if (v.matches("[0-9]+")) tail = Integer.parseInt(v);
-          else sinceNanos = logcatTime(v);  // 'MM-DD hh:mm:ss.mmm', 'YYYY-MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm'
+          if (v.matches("[0-9]+")) {
+            tail = Integer.parseInt(v);
+          } else {
+            sinceNanos = logcatTime(v);  // 'MM-DD hh:mm:ss.mmm', 'YYYY-MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm'
+            if (sinceNanos == Long.MIN_VALUE) {
+              print("logcat: Invalid time \"" + v + "\" to " + o + " (a count, 'MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm')\n");
+              return 1;
+            }
+          }
           if (o.equals("-t")) dump = true;
         }
         case "-e", "--regex" -> regex = Pattern.compile(a.get(++i));
         case "-B", "--binary" -> binary = true;
         case "-v", "--format" -> {
-          for (String w : a.get(++i).split("[ ,]+")) {
-            if (w.isEmpty()) continue;
-            if (!LogcatFormat.known(w)) {
-              print("logcat: Invalid parameter \"" + w + "\" to -v\n");
-              return 1;
-            }
-            formats.add(w);
+          if (i + 1 >= a.size()) {
+            print("logcat: option requires an argument -- '" + o + "'\n");
+            return 1;
           }
+          if (!addFormats(formats, a.get(++i))) return 1;
         }
         case "--proto" -> {
           // Android Studio asks API 36 devices for it (behind a flag); this device reports a lower level.
@@ -1639,8 +1643,11 @@ final class AdbShell {
         }
         default -> {
           if (o.startsWith("--regex=")) regex = Pattern.compile(o.substring(8));
-          else if (o.startsWith("--format=")) formats.add(o.substring(9));
-          else if (o.startsWith("-v") && o.length() > 2 && LogcatFormat.known(o.substring(2))) formats.add(o.substring(2));
+          else if (o.startsWith("--format=")) {
+            if (!addFormats(formats, o.substring(9))) return 1;
+          } else if (o.startsWith("-v") && o.length() > 2 && !o.startsWith("--")) {
+            if (!addFormats(formats, o.substring(2))) return 1;
+          }
           else if (o.startsWith("-")) continue;  // -D, --pid=...: printed the same here
           else {
             int colon = o.lastIndexOf(':');
@@ -1676,6 +1683,18 @@ final class AdbShell {
     }
   }
 
+  /** A -v/--format value's words into [formats]; false (with logcat's message) when one is unknown or there is none. */
+  private boolean addFormats(List<String> formats, String value) throws IOException {
+    String[] unknown = new String[1];
+    List<String> w = LogcatFormat.words(value, unknown);
+    if (w == null || w.isEmpty()) {
+      print("logcat: Invalid parameter \"" + (w == null ? unknown[0] : value) + "\" to -v\n");
+      return false;
+    }
+    formats.addAll(w);
+    return true;
+  }
+
   /** The app's uid, as logcat's `uid` and binary records show it (10000, the first app uid, when unknown). */
   private static int appUid() {
     try {
@@ -1687,7 +1706,7 @@ final class AdbShell {
 
   /**
    * A logcat -t/-T time in epoch nanoseconds: `SECONDS[.FRACTION]` (with `-v epoch`), or `[YYYY-]MM-DD
-   * hh:mm:ss[.mmm]` in the device's zone (this year when none is given). Long.MIN_VALUE (everything) if unreadable.
+   * hh:mm:ss[.mmm]` in the device's zone (this year when none is given). Long.MIN_VALUE if unreadable.
    */
   static long logcatTime(String v) {
     v = v.strip().replaceAll("^'|'$", "");
@@ -1698,7 +1717,7 @@ final class AdbShell {
       }
       java.util.regex.Matcher m = Pattern.compile("(?:([0-9]{4})-)?([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\\.([0-9]{1,9}))?").matcher(v);
       if (!m.matches()) return Long.MIN_VALUE;
-      java.time.ZoneId zone = java.time.ZoneId.of(java.util.TimeZone.getDefault().getID());
+      java.time.ZoneId zone = java.util.TimeZone.getDefault().toZoneId();
       int year = m.group(1) != null ? Integer.parseInt(m.group(1)) : java.time.Year.now(zone).getValue();
       String frac = m.group(7) == null ? "0" : (m.group(7) + "000000000").substring(0, 9);
       java.time.ZonedDateTime t = java.time.ZonedDateTime.of(year, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)),

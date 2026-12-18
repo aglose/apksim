@@ -59,7 +59,8 @@ Narwhal's Logcat window does not ask for `-B`: its `LogcatServiceImpl` reads `lo
 when the API level has it; `logcat --proto` only for API 36 and up, behind a Studio flag). apksim printed threadtime whatever `-v` asked, which Studio's `LogcatHeaderParser` matches
 nowhere: the empty window of the report. Checked by running Studio's own `LogcatHeaderParser` (EPOCH_FORMAT and
 STANDARD_FORMAT) over the output (every header parsed) and a parser of AOSP's `struct logger_entry` over `-B`, live
-and with `-d`; `adb-check.py` checks both (Studio's header regex, the record layout). Not done: `--proto` (answered
+and with `-d`; `adb-check.py` checks both (Studio's header regex, the record layout). Each line of a multi-line message (a stack trace) is an entry of its own, so `-v long` gives it a header and `-B` a
+record per line, where a device has one per `Log` call (Studio still reads it). Not done: `--proto` (answered
 with an error), the other buffers (`-b`), `-v monotonic|color|printable` (accepted, no effect), and a device's
 ground truth (no emulator image was at hand).
 `adb push/pull` (and `ls`) see `/data/data/PKG` = `/data/user/0/PKG` (the app's persistent data folder),

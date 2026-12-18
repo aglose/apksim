@@ -221,7 +221,9 @@ def covered_windows(serial, port):
 def logcat_formats(serial):
     """`logcat -v long -v epoch` as Android Studio's Logcat window reads it (its header regex, from its
     LogcatHeaderParser), and `logcat -B`: logger_entry v4 records as AOSP liblog reads them (issue 880)."""
-    text = adb(serial, "shell", "logcat", "-d", "-v", "long", "-v", "epoch")
+    # stdout alone: an adb notice on stderr (a daemon starting) is not a log entry
+    text = subprocess.run([ADB, "-s", serial, "shell", "logcat", "-d", "-v", "long", "-v", "epoch"], capture_output=True,
+                          text=True, timeout=60).stdout
     header = re.compile(r"^\[ +\d+\.\d\d\d +\d+: *\w+ +[VDIWEAF]/.*? +]$")
     entries = text.split("\n\n")
     heads = [e.lstrip("\n").split("\n", 1)[0] for e in entries if e.strip()]
