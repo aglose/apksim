@@ -15,6 +15,7 @@ first failure. adb comes from PATH, or $ADB.
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -217,6 +218,34 @@ def covered_windows(serial, port):
     close()
 
 
+def logcat_formats(serial):
+    """`logcat -v long -v epoch` as Android Studio's Logcat window reads it (its header regex, from its
+    LogcatHeaderParser), and `logcat -B`: logger_entry v4 records as AOSP liblog reads them (issue 880)."""
+    text = adb(serial, "shell", "logcat", "-d", "-v", "long", "-v", "epoch")
+    header = re.compile(r"^\[ +\d+\.\d\d\d +\d+: *\w+ +[VDIWEAF]/.*? +]$")
+    entries = text.split("\n\n")
+    heads = [e.lstrip("\n").split("\n", 1)[0] for e in entries if e.strip()]
+    if not heads or any(not header.match(h) for h in heads):
+        fail("logcat -v long -v epoch: a header Android Studio would not read: "
+             + next((h for h in heads if not header.match(h)), "(none)"))
+    data = subprocess.run([ADB, "-s", serial, "exec-out", "logcat", "-d", "-B"], capture_output=True, timeout=60).stdout
+    off = n = 0
+    while off < len(data):
+        if off + 28 > len(data):
+            fail(f"logcat -B: {len(data) - off} bytes left after {n} records, less than a header")
+        ln, hs = struct.unpack_from("<HH", data, off)
+        pid, tid, sec, nsec, lid, uid = struct.unpack_from("<iIIIII", data, off + 4)
+        payload = data[off + hs:off + hs + ln]
+        if hs != 28 or ln > 4068 or len(payload) != ln or payload[-1:] != b"\0" or not 2 <= payload[0] <= 7 \
+                or b"\0" not in payload[1:-1] or nsec >= 10**9 or lid != 0 or abs(sec - time.time()) > 86400:
+            fail(f"logcat -B: record {n} at byte {off} is not a logger_entry v4: {data[off:off + 48]!r}")
+        off += hs + ln
+        n += 1
+    if n < len(heads):  # more when the app logged between the two reads
+        fail(f"logcat -B gave {n} records, logcat -v long {len(heads)} entries before it")
+    print(f"ok: logcat -v long -v epoch ({len(heads)} headers Android Studio reads) and -B ({n} records)")
+
+
 def dumpsys(serial):
     """`dumpsys activity activities|top`, `window windows`, `package`, `alarm`, `jobscheduler` and `notification`, in the
     formats tools grep: ActivityRecord and Window lines, Package [..] with versionName, Alarm and JOB and
@@ -345,6 +374,7 @@ def main():
     adb(serial, "wait-for-device")
     uiautomator_dump(serial)
     screenrecord(serial)
+    logcat_formats(serial)
 
     out = adb(serial, "install", "-t", "-g", apk)
     if "Success" not in out:

@@ -18,8 +18,16 @@ import org.robolectric.shadows.ShadowLog;
  * watcher puts the tee back in front of whatever it set.
  */
 final class AdbLog {
-  /** One log line: level V D I W E F, its tag, the line in logcat's threadtime format, and when (epoch ms). */
-  record Line(char level, String tag, String text, long wallMs) {}
+  /**
+   * One log line: level V D I W E F, its tag, the line in logcat's threadtime format, when (epoch ms), and for the
+   * other formats (`logcat -v`, `-B`) its message alone, the thread and when to the nanosecond (epoch).
+   */
+  record Line(char level, String tag, String text, long wallMs, String msg, long tid, long epochNanos) {}
+
+  /** The process id logcat shows (this JVM's). */
+  static long pid() {
+    return PID;
+  }
 
   private static final int CAPACITY = 20_000;
   private static final ArrayDeque<Line> ring = new ArrayDeque<>();
@@ -178,13 +186,15 @@ final class AdbLog {
         msg = s;
       }
       String stamp;
-      long wall = System.currentTimeMillis();
+      java.time.Instant now = java.time.Instant.now();
+      long wall = now.toEpochMilli();
       synchronized (time) {
         time.setTimeZone(java.util.TimeZone.getDefault());  // the device's zone, as a device's logcat (--timezone)
         stamp = time.format(new Date(wall));
       }
       long tid = Thread.currentThread().getId();
-      Line l = new Line(level, tag, String.format("%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall);
+      Line l = new Line(level, tag, String.format("%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall, msg, tid,
+          now.getEpochSecond() * 1_000_000_000L + now.getNano());
       last.set(l);
       add(l);
     }

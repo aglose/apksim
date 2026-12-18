@@ -1590,11 +1590,15 @@ final class AdbShell {
     }
   }
 
-  // logcat [-c] [-d] [-t N] [-T N] [-s] [-e REGEX] [TAG:LEVEL...]: the app's android.util.Log lines (AdbLog).
+  // logcat [-c] [-d] [-t N|TIME] [-T N|TIME] [-s] [-e REGEX] [-v FORMAT]... [-B] [TAG:LEVEL...]: the app's
+  // android.util.Log lines (AdbLog), in logcat's text formats or its binary records (LogcatFormat, issue 880).
   private int logcat(List<String> a) throws Exception {
     AdbLog.install();
     boolean dump = false;
     boolean clear = false;
+    boolean binary = false;
+    List<String> formats = new ArrayList<>();
+    long sinceNanos = Long.MIN_VALUE;
     int tail = -1;
     char fallback = 'V';
     Map<String, Character> levels = new HashMap<>();
@@ -1608,17 +1612,36 @@ final class AdbShell {
         case "-t", "-T" -> {
           String v = a.get(++i);
           if (v.matches("[0-9]+")) tail = Integer.parseInt(v);
+          else sinceNanos = logcatTime(v);  // 'MM-DD hh:mm:ss.mmm', 'YYYY-MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm'
           if (o.equals("-t")) dump = true;
         }
         case "-e", "--regex" -> regex = Pattern.compile(a.get(++i));
-        case "-v", "-b", "-m", "--max-count", "-f", "-r", "-n", "-G", "--pid", "--format", "--buffer" -> i++;
+        case "-B", "--binary" -> binary = true;
+        case "-v", "--format" -> {
+          for (String w : a.get(++i).split("[ ,]+")) {
+            if (w.isEmpty()) continue;
+            if (!LogcatFormat.known(w)) {
+              print("logcat: Invalid parameter \"" + w + "\" to -v\n");
+              return 1;
+            }
+            formats.add(w);
+          }
+        }
+        case "--proto" -> {
+          // Android Studio asks API 36 devices for it (behind a flag); this device reports a lower level.
+          print("logcat: --proto is not supported here; use -v long -v epoch or -B\n");
+          return 1;
+        }
+        case "-b", "-m", "--max-count", "-f", "-r", "-n", "-G", "--pid", "--buffer" -> i++;
         case "-g" -> {
           print("main: ring buffer is " + 20_000 + " lines, " + AdbLog.since(0, 0).lines().size() + " used\n");
           return 0;
         }
         default -> {
           if (o.startsWith("--regex=")) regex = Pattern.compile(o.substring(8));
-          else if (o.startsWith("-")) continue;  // -B, -D, --pid=..., formats: printed the same here
+          else if (o.startsWith("--format=")) formats.add(o.substring(9));
+          else if (o.startsWith("-v") && o.length() > 2 && LogcatFormat.known(o.substring(2))) formats.add(o.substring(2));
+          else if (o.startsWith("-")) continue;  // -D, --pid=...: printed the same here
           else {
             int colon = o.lastIndexOf(':');
             String tag = colon < 0 ? o : o.substring(0, colon);
@@ -1634,17 +1657,55 @@ final class AdbShell {
       return 0;
     }
     if (inProcess) dump = true;
+    LogcatFormat format = formats.isEmpty() ? null : LogcatFormat.of(formats);
+    long pid = AdbLog.pid();
+    int uid = appUid();
     long from = tail >= 0 ? Math.max(0, AdbLog.next() - tail) : 0;
     while (true) {
       AdbLog.Batch b = AdbLog.since(from, dump ? 0 : 500);
       for (AdbLog.Line l : b.lines()) {
         if (rank(l.level()) < rank(levels.getOrDefault(l.tag(), fallback))) continue;
         if (regex != null && !regex.matcher(l.text()).find()) continue;
-        print(l.text() + "\n");
+        if (l.epochNanos() < sinceNanos) continue;
+        if (binary) out.write(LogcatFormat.binary(l, pid, uid));
+        else print(format == null ? l.text() + "\n" : format.text(l, pid, uid));
       }
       from = b.next();
       out.flush();  // also how a closed stream is noticed while nothing is logged
       if (dump) return 0;
+    }
+  }
+
+  /** The app's uid, as logcat's `uid` and binary records show it (10000, the first app uid, when unknown). */
+  private static int appUid() {
+    try {
+      return app().getApplicationInfo().uid;
+    } catch (RuntimeException e) {
+      return 10000;
+    }
+  }
+
+  /**
+   * A logcat -t/-T time in epoch nanoseconds: `SECONDS[.FRACTION]` (with `-v epoch`), or `[YYYY-]MM-DD
+   * hh:mm:ss[.mmm]` in the device's zone (this year when none is given). Long.MIN_VALUE (everything) if unreadable.
+   */
+  static long logcatTime(String v) {
+    v = v.strip().replaceAll("^'|'$", "");
+    try {
+      if (v.matches("[0-9]+(\\.[0-9]+)?")) {
+        java.math.BigDecimal d = new java.math.BigDecimal(v);
+        return d.movePointRight(9).longValue();
+      }
+      java.util.regex.Matcher m = Pattern.compile("(?:([0-9]{4})-)?([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\\.([0-9]{1,9}))?").matcher(v);
+      if (!m.matches()) return Long.MIN_VALUE;
+      java.time.ZoneId zone = java.time.ZoneId.of(java.util.TimeZone.getDefault().getID());
+      int year = m.group(1) != null ? Integer.parseInt(m.group(1)) : java.time.Year.now(zone).getValue();
+      String frac = m.group(7) == null ? "0" : (m.group(7) + "000000000").substring(0, 9);
+      java.time.ZonedDateTime t = java.time.ZonedDateTime.of(year, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)),
+          Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)), Integer.parseInt(m.group(6)), Integer.parseInt(frac), zone);
+      return t.toEpochSecond() * 1_000_000_000L + t.getNano();
+    } catch (RuntimeException e) {
+      return Long.MIN_VALUE;
     }
   }
 

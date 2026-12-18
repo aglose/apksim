@@ -49,7 +49,19 @@ Not done: the dumps' device-wide sections, `dumpsys meminfo|battery|display|...`
 than `activities` and `top`. `scripts/adb-check.py` checks the activity, window, package and notification formats, and the alarm and job entries after the Settings tab's Background button.
 `adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
-tee back when the stream is reassigned); supports `-d -c -t N -T N -s -e`, `TAG:LEVEL` and `*:S`.
+tee back when the stream is reassigned); supports `-d -c -t N|TIME -T N|TIME -s -e`, `TAG:LEVEL` and `*:S`.
+Formats (issue 880, `LogcatFormat`): `-v brief|process|tag|thread|raw|time|threadtime|long` with `epoch`, `usec`, `nsec`,
+`uid` and `year`, worded as AOSP's logprint.cpp (`epoch` right-aligned in 19 columns, `%19lld`), and `-B`/`--binary`:
+one `logger_entry` per line, header v4 (28 bytes, little-endian: len, hdr_size, pid, tid, sec, nsec, lid 0, uid), then
+the priority byte (2-7), tag and message each NUL-terminated, the payload cut at 4068 bytes on a UTF-8 boundary;
+streaming like the text form, through `shell:` as through `exec-out` (no line-ending translation). Android Studio
+Narwhal's Logcat window does not ask for `-B`: its `LogcatServiceImpl` reads `logcat -v long -v epoch -T N` (`-v epoch`
+when the API level has it; `logcat --proto` only for API 36 and up, behind a Studio flag). apksim printed threadtime whatever `-v` asked, which Studio's `LogcatHeaderParser` matches
+nowhere: the empty window of the report. Checked by running Studio's own `LogcatHeaderParser` (EPOCH_FORMAT and
+STANDARD_FORMAT) over the output (every header parsed) and a parser of AOSP's `struct logger_entry` over `-B`, live
+and with `-d`; `adb-check.py` checks both (Studio's header regex, the record layout). Not done: `--proto` (answered
+with an error), the other buffers (`-b`), `-v monotonic|color|printable` (accepted, no effect), and a device's
+ground truth (no emulator image was at hand).
 `adb push/pull` (and `ls`) see `/data/data/PKG` = `/data/user/0/PKG` (the app's persistent data folder),
 `/sdcard` = `/storage/emulated/0` (the data slot's external storage, kept across launches: `SlotDevice`; per test in
 test runs) and `/data/local/tmp` (this
@@ -77,7 +89,7 @@ not launched with, or another app's splits, with the reason (`Packages.installSp
 Not supported: other apps beside the running one, installing a new build or new splits into a running instance
 (relaunch with them), an instrumentation with splits, `am force-stop`
 (it is this process; `adb shell apksim quit`), `jdwp`, shell_v2 (so no exit codes or separate stderr) and
-`logcat -B`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
+logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").
