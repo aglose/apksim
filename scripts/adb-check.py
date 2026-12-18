@@ -381,8 +381,8 @@ def logcat_known_lines(serial):
 def activity_flags(serial):
     """Starts whose flags finish activities, as a device's activity manager does; they stayed stopped in the stack, their
     windows up. NEW_TASK | CLEAR_TASK (issue 892: an app restarting itself) finishes the whole task; CLEAR_TOP on a
-    standard activity finishes it and those above it, and makes it again; a no-history activity finishes once another
-    covers it. Each step starts from MainActivity alone."""
+    standard activity finishes it and those above it, and makes it again; a no-history activity finishes once an opaque
+    one covers it. Each step starts from MainActivity alone."""
     pkg = "dev.apksim.composeapp"
 
     def start(cls, *flags):
@@ -403,6 +403,10 @@ def activity_flags(serial):
     start("SecondActivity", "--activity-no-history")
     start("MainActivity")  # (not SecondActivity again: am start of the top activity only brings it to the front)
     expect(["MainActivity=resumed", "MainActivity=stopped"], "a no-history activity stayed once another covered it")
+    start("SecondActivity", "--activity-no-history")
+    start("FloatingActivity")  # see-through: the one below stays, paused
+    expect(["FloatingActivity=resumed", "SecondActivity=paused", "MainActivity=stopped", "MainActivity=stopped"],
+           "a no-history activity finished under a see-through one")
 
 
 def dumpsys(serial):

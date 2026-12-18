@@ -1729,9 +1729,10 @@ public class Host {
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
       start(c.getClassName(), next);
-      // The task's earlier activities finish (issue 892), and a no-history one once another covers it (a splash, a
-      // sign-in screen): the loops below stop and destroy them.
-      boolean covered = requester != null && !stack.peek().get().isFinishing() && noHistory(requester);
+      // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
+      // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
+      Activity top = stack.peek().get();
+      boolean covered = requester != null && !top.isFinishing() && !seeThrough(top) && noHistory(requester);
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> old : cleared) if (!old.get().isFinishing()) old.get().finish();
         if (covered && !requester.isFinishing()) requester.finish();
