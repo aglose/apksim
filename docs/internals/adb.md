@@ -51,7 +51,14 @@ than `activities` and `top`. `scripts/adb-check.py` checks the activity, window,
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
 tee back when the stream is reassigned); supports `-d -c -t N|TIME -T N|TIME -s -e`, `TAG:LEVEL` and `*:S`.
 Formats (issue 880, `LogcatFormat`): `-v brief|process|tag|thread|raw|time|threadtime|long` with `epoch`, `usec`, `nsec`,
-`uid` and `year`, worded as AOSP's logprint.cpp (`epoch` right-aligned in 19 columns, `%19lld`), and `-B`/`--binary`:
+`uid`, `year`, `zone` and a zone's name, worded as AOSP's logprint.cpp (`epoch` right-aligned in 19 columns, `%19lld`;
+`uid` as getpwuid names it, `u0_a1`, when that fits 5 columns, else the number, then `:` before the pid, a space in
+threadtime; `zone` appends strftime's ` %z` and each one toggles it; any other word that names a zone, `UTC` or
+`Europe/Paris`, sets the zone the times are in and toggles the offset, as logprint's TzSetter, and is the zone a
+`-T 'MM-DD ...'` time is read in). Numbers are ASCII whatever the device's locale (Locale.ROOT: under ar-EG
+String.format gave Arabic-Indic digits, which Studio's header regex refuses); `process` keeps logprint's two spaces
+before `(TAG)`. `log [-p PRIORITY] [-t TAG] MESSAGE` writes a line as the app's `Log` would (a device's
+/system/bin/log), so checks can read back a known line. `-B`/`--binary`:
 one `logger_entry` per line, header v4 (28 bytes, little-endian: len, hdr_size, pid, tid, sec, nsec, lid 0, uid), then
 the priority byte (2-7), tag and message each NUL-terminated, the payload cut at 4068 bytes on a UTF-8 boundary;
 streaming like the text form, through `shell:` as through `exec-out` (no line-ending translation). Android Studio
@@ -59,7 +66,10 @@ Narwhal's Logcat window does not ask for `-B`: its `LogcatServiceImpl` reads `lo
 when the API level has it; `logcat --proto` only for API 36 and up, behind a Studio flag). apksim printed threadtime whatever `-v` asked, which Studio's `LogcatHeaderParser` matches
 nowhere: the empty window of the report. Checked by running Studio's own `LogcatHeaderParser` (EPOCH_FORMAT and
 STANDARD_FORMAT) over the output (every header parsed) and a parser of AOSP's `struct logger_entry` over `-B`, live
-and with `-d`; `adb-check.py` checks both (Studio's header regex, the record layout). Each line of a multi-line message (a stack trace) is an entry of its own, so `-v long` gives it a header and `-B` a
+and with `-d`; `adb-check.py` checks both (Studio's header regex, ASCII digits only, the record layout), and with lines
+of its own (`log -t`): streaming through `shell:` in text and `-B`, a 4201-byte message cut to 4057 bytes (not inside
+a character), `-T` at a line's own time in both forms, `threadtime,uid` and `time,uid`, `time,year,UTC` against the
+epoch, `zone` and `zone,zone`, and four formats under `locale ar-EG`. Each line of a multi-line message (a stack trace) is an entry of its own, so `-v long` gives it a header and `-B` a
 record per line, where a device has one per `Log` call (Studio still reads it). Not done: `--proto` (answered
 with an error), the other buffers (`-b`), `-v monotonic|color|printable` (accepted, no effect), and a device's
 ground truth (no emulator image was at hand).

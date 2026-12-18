@@ -448,6 +448,9 @@ final class AdbShell {
       case "logcat" -> {
         return logcat(args);
       }
+      case "log" -> {
+        return log(args);
+      }
       case "screencap" -> {
         return screencap(args);
       }
@@ -1599,6 +1602,8 @@ final class AdbShell {
     boolean binary = false;
     List<String> formats = new ArrayList<>();
     long sinceNanos = Long.MIN_VALUE;
+    String since = null;
+    String sinceOption = null;
     int tail = -1;
     char fallback = 'V';
     Map<String, Character> levels = new HashMap<>();
@@ -1614,11 +1619,8 @@ final class AdbShell {
           if (v.matches("[0-9]+")) {
             tail = Integer.parseInt(v);
           } else {
-            sinceNanos = logcatTime(v);  // 'MM-DD hh:mm:ss.mmm', 'YYYY-MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm'
-            if (sinceNanos == Long.MIN_VALUE) {
-              print("logcat: Invalid time \"" + v + "\" to " + o + " (a count, 'MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm')\n");
-              return 1;
-            }
+            since = v;  // read once every -v is known: a zone one names (-v UTC) is the time's zone too
+            sinceOption = o;
           }
           if (o.equals("-t")) dump = true;
         }
@@ -1665,6 +1667,14 @@ final class AdbShell {
     }
     if (inProcess) dump = true;
     LogcatFormat format = formats.isEmpty() ? null : LogcatFormat.of(formats);
+    if (since != null) {
+      // 'MM-DD hh:mm:ss.mmm', 'YYYY-MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm'
+      sinceNanos = logcatTime(since, format != null ? format.zone() : java.util.TimeZone.getDefault().toZoneId());
+      if (sinceNanos == Long.MIN_VALUE) {
+        print("logcat: Invalid time \"" + since + "\" to " + sinceOption + " (a count, 'MM-DD hh:mm:ss.mmm' or 'SECONDS.mmm')\n");
+        return 1;
+      }
+    }
     long pid = AdbLog.pid();
     int uid = appUid();
     long from = tail >= 0 ? Math.max(0, AdbLog.next() - tail) : 0;
@@ -1681,6 +1691,33 @@ final class AdbShell {
       out.flush();  // also how a closed stream is noticed while nothing is logged
       if (dump) return 0;
     }
+  }
+
+  // log [-p v|d|i|w|e|f] [-t TAG] MESSAGE...: writes MESSAGE to the log as the app's android.util.Log would (tag "log",
+  // priority i by default), as a device's /system/bin/log; what scripts use to put a known line in logcat.
+  private int log(List<String> a) throws IOException {
+    int priority = android.util.Log.INFO;
+    String tag = "log";
+    int i = 0;
+    for (; i < a.size(); i++) {
+      String o = a.get(i);
+      if (o.equals("-p") && i + 1 < a.size()) {
+        int p = "vdiwef".indexOf(Character.toLowerCase(a.get(++i).charAt(0)));
+        if (p < 0) return usage("log [-p v|d|i|w|e|f] [-t TAG] MESSAGE");
+        priority = p + android.util.Log.VERBOSE;
+      } else if (o.equals("-t") && i + 1 < a.size()) {
+        tag = a.get(++i);
+      } else if (o.equals("--")) {
+        i++;
+        break;
+      } else {
+        break;
+      }
+    }
+    if (i >= a.size()) return usage("log [-p v|d|i|w|e|f] [-t TAG] MESSAGE");
+    AdbLog.install();
+    android.util.Log.println(priority, tag, String.join(" ", a.subList(i, a.size())));
+    return 0;
   }
 
   /** A -v/--format value's words into [formats]; false (with logcat's message) when one is unknown or there is none. */
@@ -1706,9 +1743,10 @@ final class AdbShell {
 
   /**
    * A logcat -t/-T time in epoch nanoseconds: `SECONDS[.FRACTION]` (with `-v epoch`), or `[YYYY-]MM-DD
-   * hh:mm:ss[.mmm]` in the device's zone (this year when none is given). Long.MIN_VALUE if unreadable.
+   * hh:mm:ss[.mmm]` in [zone] (the device's, or one `-v ZONE` named; this year when none is given). Long.MIN_VALUE if
+   * unreadable.
    */
-  static long logcatTime(String v) {
+  static long logcatTime(String v, java.time.ZoneId zone) {
     v = v.strip().replaceAll("^'|'$", "");
     try {
       if (v.matches("[0-9]+(\\.[0-9]+)?")) {
@@ -1717,7 +1755,6 @@ final class AdbShell {
       }
       java.util.regex.Matcher m = Pattern.compile("(?:([0-9]{4})-)?([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\\.([0-9]{1,9}))?").matcher(v);
       if (!m.matches()) return Long.MIN_VALUE;
-      java.time.ZoneId zone = java.util.TimeZone.getDefault().toZoneId();
       int year = m.group(1) != null ? Integer.parseInt(m.group(1)) : java.time.Year.now(zone).getValue();
       String frac = m.group(7) == null ? "0" : (m.group(7) + "000000000").substring(0, 9);
       java.time.ZonedDateTime t = java.time.ZonedDateTime.of(year, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)),

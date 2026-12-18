@@ -140,7 +140,7 @@ final class AdbLog {
   private static final class TeeOut extends OutputStream {
     private final ThreadLocal<ByteArrayOutputStream> pending = ThreadLocal.withInitial(ByteArrayOutputStream::new);
     private final ThreadLocal<Line> last = new ThreadLocal<>();
-    private final SimpleDateFormat time = new SimpleDateFormat("MM-dd HH:mm:ss.SSS");
+    private final SimpleDateFormat time = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.ROOT);
 
     @Override
     public void write(int b) {
@@ -193,7 +193,7 @@ final class AdbLog {
         stamp = time.format(new Date(wall));
       }
       long tid = Thread.currentThread().getId();
-      Line l = new Line(level, tag, String.format("%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall, msg, tid,
+      Line l = new Line(level, tag, String.format(java.util.Locale.ROOT, "%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall, msg, tid,
           now.getEpochSecond() * 1_000_000_000L + now.getNano());
       last.set(l);
       add(l);
