@@ -378,16 +378,31 @@ def logcat_known_lines(serial):
           "zone and UTC, ASCII digits under ar-EG")
 
 
-def clear_task(serial):
-    """Issue 892: `am start --activity-new-task --activity-clear-task`, as an app restarting itself starts its launcher
-    activity, finishes every activity in the task. They stayed stopped, one more per restart, their windows up."""
+def activity_flags(serial):
+    """Starts whose flags finish activities, as a device's activity manager does; they stayed stopped in the stack, their
+    windows up. NEW_TASK | CLEAR_TASK (issue 892: an app restarting itself) finishes the whole task; CLEAR_TOP on a
+    standard activity finishes it and those above it, and makes it again; a no-history activity finishes once another
+    covers it. Each step starts from MainActivity alone."""
     pkg = "dev.apksim.composeapp"
-    adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.SecondActivity")
+
+    def start(cls, *flags):
+        adb(serial, "shell", "am", "start", "-W", "-n", f"{pkg}/.{cls}", *flags)
+
+    def expect(want, why):
+        stack = adb(serial, "shell", "apksim", "stack").strip()
+        if stack != "; ".join(f"{pkg}.{a}" for a in want):
+            fail(f"{why}: {stack[:300]!r}")
+
+    start("SecondActivity")
     for _ in range(2):
-        adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity", "--activity-new-task", "--activity-clear-task")
-    stack = adb(serial, "shell", "apksim", "stack").strip()
-    if stack != pkg + ".MainActivity=resumed":
-        fail(f"a clear-task start left the task's earlier activities: {stack[:300]!r}")
+        start("MainActivity", "--activity-new-task", "--activity-clear-task")
+    expect(["MainActivity=resumed"], "a clear-task start left the task's earlier activities")
+    start("SecondActivity")
+    start("MainActivity", "--activity-clear-top")
+    expect(["MainActivity=resumed"], "a clear-top start of a standard activity left the ones above it")
+    start("SecondActivity", "--activity-no-history")
+    start("MainActivity")  # (not SecondActivity again: am start of the top activity only brings it to the front)
+    expect(["MainActivity=resumed", "MainActivity=stopped"], "a no-history activity stayed once another covered it")
 
 
 def dumpsys(serial):
@@ -519,7 +534,7 @@ def main():
     uiautomator_dump(serial)
     screenrecord(serial)
     logcat_formats(serial)
-    clear_task(serial)
+    activity_flags(serial)
 
     out = adb(serial, "install", "-t", "-g", apk)
     if "Success" not in out:
@@ -600,7 +615,7 @@ def main():
     if "Success" not in adb(serial, "uninstall", PKG, check=False):
         fail("adb uninstall failed")
     print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
-          " UiAutomation read and tap, input swipe hold, clear-task start, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
+          " UiAutomation read and tap, input swipe hold, clear-task, no-history and clear-top starts, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":

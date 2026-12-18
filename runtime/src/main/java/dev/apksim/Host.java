@@ -1595,11 +1595,11 @@ public class Host {
    * above it are finished and it gets onNewIntent, paused around it as ActivityThread does, then comes to the top.
    * An OAuth redirect activity reaches the activity waiting for the sign-in this way (Auth0, AppAuth: CLEAR_TOP |
    * SINGLE_TOP to a singleTask activity); stacked as a second copy, that one finished at once and the first saw a
-   * cancel. Activities that are finishing do not count as being above it (the redirect activity itself). Still stacked,
-   * as every start was: a standard activity under CLEAR_TOP alone (finished and made again on a device), and a start
-   * for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task (updateActivityStack). Approximate:
-   * there is one stack, so a singleInstance activity's return finishes what is above it, where a device keeps those in
-   * another task.
+   * cancel. Activities that are finishing do not count as being above it (the redirect activity itself). A standard
+   * activity under CLEAR_TOP alone is finished with those above it, and the caller makes it again, as a device does.
+   * Still stacked: a start for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task
+   * (updateActivityStack). Approximate: there is one stack, so a singleInstance activity's return finishes what is
+   * above it, where a device keeps those in another task.
    */
   private boolean deliverToRunning(String name, Intent intent) throws Exception {
     android.content.pm.ActivityInfo info;
@@ -1627,6 +1627,17 @@ public class Host {
     boolean clearTop = (intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
         && (singleTop || info.launchMode != android.content.pm.ActivityInfo.LAUNCH_MULTIPLE);
     if (clearsTask(intent)) return false;
+    if ((intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0 && !clearTop) {
+      ActivityController<? extends Activity> last = target;
+      Crashes.app(() -> {
+        for (ActivityController<? extends Activity> c : stack) {  // top first, down to the target
+          if (!c.get().isFinishing()) c.get().finish();
+          if (c == last) break;
+        }
+        return null;
+      });
+      return false;
+    }
     if (!task && !clearTop && !(singleTop && onTop)) return false;
     Intent delivered = intent.getComponent() == null
         ? new Intent(intent).setComponent(new ComponentName(app.getPackageName(), name)) : intent;
@@ -1655,6 +1666,17 @@ public class Host {
   static boolean clearsTask(Intent intent) {
     int clearTask = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK;
     return (intent.getFlags() & clearTask) == clearTask;
+  }
+
+  /** FLAG_ACTIVITY_NO_HISTORY on the intent that started it, or android:noHistory in the manifest. */
+  private static boolean noHistory(Activity a) {
+    if ((a.getIntent().getFlags() & Intent.FLAG_ACTIVITY_NO_HISTORY) != 0) return true;
+    try {
+      return (a.getPackageManager().getActivityInfo(a.getComponentName(), 0).flags
+          & android.content.pm.ActivityInfo.FLAG_NO_HISTORY) != 0;
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return false;
+    }
   }
 
   private void updateActivityStack() throws Exception {
@@ -1707,9 +1729,12 @@ public class Host {
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
       start(c.getClassName(), next);
-      // The task's earlier activities finish; the loops below stop and destroy them (issue 892).
+      // The task's earlier activities finish (issue 892), and a no-history one once another covers it (a splash, a
+      // sign-in screen): the loops below stop and destroy them.
+      boolean covered = requester != null && !stack.peek().get().isFinishing() && noHistory(requester);
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> old : cleared) if (!old.get().isFinishing()) old.get().finish();
+        if (covered && !requester.isFinishing()) requester.finish();
         return null;
       });
       if (forResult) results.started(stack.peek(), requester, next);
