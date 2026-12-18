@@ -175,7 +175,7 @@ and `-list-avds` itself, and prints `FATAL | reason` on stdout (Studio shows tho
 or APK. It writes its pid, with no newline, to `NAME.avd/hardware-qemu.ini.lock` (sdklib's `AvdManager.getPid` reads it
 with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. One instance per AVD: a
 start that finds that pid alive and this AVD's prints `FATAL | NAME is already running`, and the look and the write are
-one step (a `mkdir` mutex, `apksim-starting/`), else the second of two starts would take the first one's place in the
+one step (under a `flock` on `apksim-start.lock`, which the kernel drops with its process; `uninstall` takes it too), else the second of two starts would take the first one's place in the
 lock file and `uninstall` could remove a running AVD. **Wipe Data:** Studio
 does not pass `-wipe-data`; it deletes the folder's other entries, `apksim-app-data` among them (`install` writes it
 for a new AVD, a repair leaves it missing). A start that finds it gone writes a new id into it, and every start passes the id on as `--avd-wipe ID`.
@@ -206,7 +206,7 @@ the sandboxed JVM cannot remove it): Studio's `reloadAvd` and the next start tre
 emulator's own lock after a crash. `avd status`, `list` and `uninstall` call the AVD running only when the pid is
 alive and its command line names this AVD, so a pid the system has handed to another process (another apksim
 instance included) blocks neither `uninstall` nor a start. `install` and `uninstall` refuse a folder that another
-`NAME.ini` names too, and `uninstall` a `NAME.ini` with no `path=`.
+`NAME.ini` names too (by `path=` or `path.rel=`), and `uninstall` a `NAME.ini` with no `path=`.
 
 **Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
 with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 36 and the shim as

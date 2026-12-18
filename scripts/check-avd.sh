@@ -73,7 +73,7 @@ for d in "phone foldable" "" 1x1 159x800 400x800@2..5 400x800@240 400x800@ 1080x
 done
 for n in .x -x . ..; do AVD install --name "$n" "$APK" 2>/dev/null && fail "the name $n"; done
 [[ ! -e "$AVD_HOME/x.ini" && ! -e "$AVD_HOME/x.avd" ]] || fail "a refused install left files"
-for d in tablet galaxy-z-fold7 400x800 400x800@2.5 1080x2400px@420dpi; do
+for d in tablet galaxy-z-fold7 400x800 0800x0900 0800x0900px@0160dpi 400x800@2.5 1080x2400px@420dpi; do
   AVD install --name "dev_${d//[^a-z0-9]/_}" --device "$d" "$APK" >/dev/null 2>&1 || fail "--device $d refused"
   AVD uninstall "dev_${d//[^a-z0-9]/_}" >/dev/null || fail "uninstall dev $d"
 done
@@ -178,6 +178,10 @@ for n in alias apksim_test; do
 done
 AVD install --name alias "$APK" 2>/dev/null && fail "install over another name's folder"
 [[ -d "$DIR" && -f "$AVD_HOME/apksim_test.ini" && -f "$AVD_HOME/alias.ini" ]] || fail "a refused uninstall removed something"
+# The same by path.rel alone.
+echo "path.rel=avd/apksim_test.avd" > "$AVD_HOME/alias.ini"
+AVD uninstall apksim_test 2>/dev/null && fail "uninstall of a folder that another AVD names by path.rel"
+[[ -d "$DIR" && -f "$AVD_HOME/apksim_test.ini" ]] || fail "a refused uninstall removed something (path.rel)"
 rm "$AVD_HOME/alias.ini"
 # A NAME.ini with no path=, beside a folder of that name with apksim's marker: not known to be its folder.
 mkdir -p "$AVD_HOME/rel.avd/environments"; echo "apksim.avd=1" > "$AVD_HOME/rel.avd/environments/apksim-avd.conf"
@@ -204,7 +208,7 @@ AVD status apksim_test | grep -q "running (pid $!)" || fail "status: $(AVD statu
 AVD uninstall apksim_test 2> "$T/err" && fail "uninstall while running"
 grep -q "is running" "$T/err" || fail "uninstall while running: $(cat "$T/err")"
 fatal "apksim_test is already running (pid $!)" -avd apksim_test
-[[ "$(cat "$DIR/hardware-qemu.ini.lock")" == "$!" && ! -e "$DIR/apksim-starting" ]] || fail "a refused start changed the lock"
+[[ "$(cat "$DIR/hardware-qemu.ini.lock")" == "$!" ]] || fail "a refused start changed the lock"
 kill "$!"; wait "$!" 2>/dev/null || true
 # Two at once, again and again: one starts. (The stand-in stays for a while, under the name ps shows for the launcher.)
 cat > "$T/bin/stay" <<'EOF'
@@ -217,8 +221,15 @@ for i in 1 2 3; do
   wait $(jobs -p | while read -r p; do [[ " ${PIDS[*]} " == *" $p "* ]] || echo "$p"; done) 2>/dev/null || true
   [[ "$(cat "$T"/race.? | grep -c PID=)" == 1 && "$(cat "$T"/race.? | grep -c "already running")" == 3 ]] || fail "four starts at once: $(cat "$T"/race.?)"
 done
-# A mutex left by a start killed inside it is taken over.
-mkdir "$DIR/apksim-starting"; start -avd apksim_test >/dev/null
+# A slow look at the pid (ps) does not let another start in: one that has the lock keeps it, however long it takes.
+mkdir "$T/slow"; printf '#!/bin/bash\nsleep 3\nexec %s "$@"\n' "$(command -v ps)" > "$T/slow/ps"; chmod 755 "$T/slow/ps"
+sleep 60 & PIDS+=($!)
+printf '%s' "$!" > "$DIR/hardware-qemu.ini.lock"  # alive, so ps is asked
+PATH="$T/slow:$PATH" bash scripts/avd.sh "$T/apksim/apksim" emulator -avd apksim_test > "$T/race.a" 2>&1 & a=$!
+sleep 0.5
+bash scripts/avd.sh "$T/apksim/apksim" emulator -avd apksim_test > "$T/race.b" 2>&1 & b=$!
+wait "$a" || true; wait "$b" || true
+[[ "$(cat "$T/race.a")" == PID=* && "$(cat "$T/race.b")" == *"already running"* ]] || fail "a start beside a slow one: $(cat "$T/race.a" "$T/race.b")"
 AVD uninstall apksim_test >/dev/null || fail "uninstall"
 [[ "$(ls "$AVD_HOME" | tr '\n' ' ')" == "other.avd other.ini " ]] || fail "left: $(ls "$AVD_HOME")"
 [[ "$(cat "$AVD_HOME/other.ini" "$OTHER/config.ini" | cksum)" == "$OTHER_SUM" && "$(ls "$OTHER")" == config.ini ]] ||

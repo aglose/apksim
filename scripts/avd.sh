@@ -30,14 +30,15 @@ KEPT=apksim-app-data
 # The devices --device takes by name (Device.java's PRESETS and Fold.java's SPECS; scripts/check-avd.sh compares).
 DEVICES=" phone foldable tablet desktop tv watch wear watch-small watch-large auto galaxy-s25 galaxy-s25-plus galaxy-s25-ultra galaxy-a56 pixel-10-pro-fold galaxy-z-fold7 galaxy-z-flip7 galaxy-z-trifold "
 
-# Reads NAME.ini's path= into AVD_PATH ("" when there is no NAME.ini or no path=).
+# Reads NAME.ini's path= into AVD_PATH and its path.rel= into AVD_REL ("" when there is no NAME.ini or no such line).
 read_ini_path() {
-  AVD_PATH=""
+  AVD_PATH="" AVD_REL=""
   local l
   [[ -f "$AVD_HOME/$1.ini" ]] || return 0
   while IFS= read -r l || [[ -n "$l" ]]; do
     l="${l%$'\r'}"
     [[ "$l" == path=* ]] && AVD_PATH="${l#path=}"
+    [[ "$l" == path.rel=* ]] && AVD_REL="${l#path.rel=}"
   done < "$AVD_HOME/$1.ini"
   return 0
 }
@@ -85,11 +86,21 @@ other_registration() {
     n="${f##*/}"; n="${n%.ini}"
     [[ "$n" != "$1" ]] || continue
     read_ini_path "$n"
+    # sdklib's rule: path= when it is a folder, else path.rel= from the user's Android folder.
+    [[ -n "$AVD_REL" && ! -d "$AVD_PATH" && "${AVD_PATH%/}" != "$2" ]] && AVD_PATH="$USER_HOME/$AVD_REL"
     [[ -n "$AVD_PATH" ]] && [[ "${AVD_PATH%/}" == "$2" || "$AVD_PATH" -ef "$2" ]] && OTHER_INI="$n"
   done
   AVD_PATH="$keep"
   return 0
 }
+
+# Locks DIR against another start or uninstall, until unlock_avd or this process ends, however it does: the kernel's lock
+# on the file fd 9 has open, which perl (macOS has no flock command) takes on this shell's behalf. 1 after 10 s.
+lock_avd() {
+  { exec 9>> "$1/apksim-start.lock"; } 2>/dev/null || return 1
+  perl -e 'use Fcntl ":flock"; open(F, ">>&=9") or exit 1; alarm 10; exit(flock(F, LOCK_EX) ? 0 : 1)' 2>/dev/null
+}
+unlock_avd() { exec 9>&-; }
 
 # A device the runtime takes (Device.named): one of DEVICES, or a size of at least 160x160 dp at density 0.75-4.
 device_ok() {
@@ -171,8 +182,8 @@ lcd_for() {
     galaxy-s25|galaxy-s25-plus|galaxy-s25-ultra) LCD="1080 2340 450" ;;
     galaxy-a56) LCD="1080 2340 420" ;;
     *)
-      if [[ "$d" =~ ^([0-9]+)x([0-9]+)px@([0-9]+)dpi$ ]]; then LCD="${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
-      elif [[ "$d" =~ ^([0-9]+)x([0-9]+)$ ]]; then LCD="$((BASH_REMATCH[1] * 2)) $((BASH_REMATCH[2] * 2)) 320"
+      if [[ "$d" =~ ^([0-9]+)x([0-9]+)px@([0-9]+)dpi$ ]]; then LCD="$((10#${BASH_REMATCH[1]})) $((10#${BASH_REMATCH[2]})) $((10#${BASH_REMATCH[3]}))"
+      elif [[ "$d" =~ ^([0-9]+)x([0-9]+)$ ]]; then LCD="$((10#${BASH_REMATCH[1]} * 2)) $((10#${BASH_REMATCH[2]} * 2)) 320"
       fi ;;
   esac
   return 0
@@ -322,6 +333,7 @@ uninstall() {
   [[ "$dir" == /*.avd && "${dir##*/}" != .avd ]] || die "$name's folder $dir is not an AVD folder: remove it by hand"
   other_registration "$name" "$dir"
   [[ -z "$OTHER_INI" ]] || die "$dir is the folder of the AVD $OTHER_INI too: remove $AVD_HOME/$name.ini or $OTHER_INI.ini by hand"
+  lock_avd "$dir" || die "cannot lock $dir (is $name starting?)"  # until this process ends
   running_pid "$dir" "$name"
   [[ -z "$RUNNING_PID" ]] || die "$name is running (pid $RUNNING_PID): stop it first (Stop in the Device Manager, or adb emu kill)"
   rm -f "$AVD_HOME/$name.ini"
@@ -434,20 +446,13 @@ emulator() {
   [[ -e "$C_APK" ]] || fatal "the APK of $name is gone: $C_APK (apksim avd install --name $name APP.apk)"
   # The pid Studio reads to tell the AVD runs, and to stop it when its console does not answer: this process's, which
   # the launcher, then the JVM or the warm launch's client, keep (each execs). The sandboxed JVM cannot write here.
-  # One instance per AVD: the look and the write are one step for two starts at once (mkdir is the mutex; one left by a
-  # start killed inside it, which takes milliseconds, is taken over after 2 s).
-  local dir="${path%/}" guard="${path%/}/apksim-starting" n=0
-  [[ -w "$dir" ]] || fatal "cannot write in $dir"
-  until mkdir "$guard" 2>/dev/null; do
-    n=$((n + 1))
-    (( n < 80 )) || fatal "cannot lock $name: remove $guard"
-    (( n != 40 )) || rmdir "$guard" 2>/dev/null || true
-    sleep 0.05
-  done
+  # One instance per AVD: the look and the write are one step for two starts at once.
+  local dir="${path%/}"
+  lock_avd "$dir" || fatal "cannot lock $name (cannot write in $dir, or another start of it hangs)"
   running_pid "$dir" "$name"
-  if [[ -n "$RUNNING_PID" ]]; then rmdir "$guard"; fatal "$name is already running (pid $RUNNING_PID)"; fi
-  printf '%s' "$$" > "$dir/hardware-qemu.ini.lock" || { rmdir "$guard"; fatal "cannot write $dir/hardware-qemu.ini.lock"; }
-  rmdir "$guard"
+  [[ -z "$RUNNING_PID" ]] || fatal "$name is already running (pid $RUNNING_PID)"
+  printf '%s' "$$" > "$dir/hardware-qemu.ini.lock" || fatal "cannot write $dir/hardware-qemu.ini.lock"
+  unlock_avd  # before the launch, whose processes would keep it
   # Gone: Studio's Wipe Data deleted it. A new id, for which the runtime erases the app's data, as the emulator's first
   # boot after a wipe does; it keeps the id once that is done, so a start that fails before leaves the wipe to the next.
   if [[ -f "$dir/$KEPT" ]]; then { read -r wipe < "$dir/$KEPT"; } 2>/dev/null || true
