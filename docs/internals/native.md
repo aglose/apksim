@@ -23,14 +23,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (issue 875): `s_dlsym` takes the caller from its return address and `elf_find_next` searches the libraries loaded
   after it (ahead of it in the newest-first `modules` list; the nearest wins), then its local group past it (its
   DT_NEEDED libraries and theirs, breadth first, from `Module.dynamic`), then the shim and the host. Bionic does the
-  same: the RTLD_GLOBAL libraries after the caller, then the caller's local group after it. Before, RTLD_NEXT was
+  same: the RTLD_GLOBAL libraries after the caller, then the caller's local group after it. A library that needs the
+  caller (directly or not) is skipped in the first part: bionic creates a library ahead of its dependencies, so it is
+  never "after" them, and a chain of interposers (A needs B needs C, each forwarding) would otherwise go from B back to
+  A forever. The search holds `load_lock` (a module is published before it is relocated, and one that fails to load is
+  freed), and a local group is cut at 256 libraries (a symbol only its tail defines goes to the shim). Before, RTLD_NEXT was
   RTLD_DEFAULT, so an interposer (a library defining `__cxa_throw` or `malloc` that forwards to the real one) got its
   own function back and recursed until the stack overflowed. What is not done: apksim has no RTLD_LOCAL, so a library
   loaded after the caller is searched even when it was not opened RTLD_GLOBAL (a device skips it); the local group
   starts at the caller, not at the library that was opened (a device also searches the caller's siblings after it);
   a library loaded before the caller that it does not need is skipped (as on a device, where it is RTLD_LOCAL).
   `onloadfixture.c` (the parent forwards to the child's definition, to the grandchild's, and to the first of two
-  libraries it opens RTLD_GLOBAL afterwards, ahead of the child's) and `loaderfixture.c`'s `getpagesize` (forwards to
+  libraries it opens RTLD_GLOBAL afterwards, ahead of the child's; and a parent-child-grandchild chain of interposers,
+  123, which looped before the parent was skipped) and `loaderfixture.c`'s `getpagesize` (forwards to
   the C library's) / `NativeLoaderTest.rtldNextSkipsTheCallersOwnDefinition`: the first answered -1 (its own
   definition) before, 107 after.
 - On arm64 the loader gives the module a read-only page just after its image (after any moved data). Each

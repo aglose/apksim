@@ -38,6 +38,7 @@ class NativeLoaderTest {
     OnLoadFixture.loadParentThenChild()
     assertEquals(107, OnLoadFixture.rtldNext())
     assertEquals(213, OnLoadFixture.rtldNextDeep())
+    assertEquals(123, OnLoadFixture.rtldNextChain())
     assertEquals(301, OnLoadFixture.rtldNextLater())
     assertEquals("ok", LoaderFixture.check("rtldNext"))
   }

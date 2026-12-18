@@ -6,20 +6,36 @@
 // - onload_interposed: the parent's forwards to the child's, its dependency (107);
 // - onload_deep: to the grandchild's, a dependency of the child only (213);
 // - onload_later: to libonloadlater1.so's, which the parent opens RTLD_GLOBAL after it loaded, then libonloadlater2.so
-//   (also defining it): the first loaded after the caller wins, ahead of the child's own definition (301).
+//   (also defining it): the first loaded after the caller wins, ahead of the child's own definition (301);
+// - onload_chain: a chain of interposers, parent to child to grandchild, each forwarding with RTLD_NEXT (123). The
+//   child's must reach the grandchild's, never the parent's, which needs the child (that would loop forever).
 // Built five times (build.sh): libonloadgrand.so (-DGRAND), libonloadchild.so (-DCHILD), which needs it,
 // libonloadlater1.so and libonloadlater2.so (-DLATER=1, 2), and libonloadparent.so, which needs the child.
 #include <dlfcn.h>
 #include <jni.h>
 
+// Each forwarding definition counts how deep it is, so a lookup that loops fails the test instead of the stack.
+static __thread int chain_depth __attribute__((unused));
+
 #if defined(GRAND)
 int onload_deep(void) { return 13; }
+int onload_chain(void) { return 3; }
 #elif defined(LATER)
 int onload_later(void) { return LATER; }
 #elif defined(CHILD)
 int onload_child_value(void) { return 42; }
 int onload_interposed(void) { return 7; }
 int onload_later(void) { return 9; }
+
+int onload_chain(void) {
+  int (*next)(void) = (int (*)(void))dlsym(RTLD_NEXT, "onload_chain");
+  if (!next) return -2;
+  if (next == onload_chain) return -1;
+  if (++chain_depth > 8) return -4;  // the next definition called back into this one: a loop
+  int r = next();
+  chain_depth--;
+  return r < 0 ? r : r + 20;
+}
 
 static jint child_value(JNIEnv *env, jclass c) { return onload_child_value(); }
 
@@ -60,7 +76,23 @@ int onload_later(void) {
   return next() + 300;
 }
 
+int onload_chain(void) {
+  int (*next)(void) = (int (*)(void))dlsym(RTLD_NEXT, "onload_chain");
+  if (!next) return -2;
+  if (next == onload_chain) return -1;
+  if (++chain_depth > 8) return -4;
+  int r = next();
+  chain_depth--;
+  return r < 0 ? r : r + 100;
+}
+
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_rtldNext(JNIEnv *env, jclass c) { return onload_interposed(); }
+
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_rtldNextChain(JNIEnv *env, jclass c) {
+  int r = onload_chain();
+  chain_depth = 0;
+  return r;
+}
 
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_rtldNextDeep(JNIEnv *env, jclass c) { return onload_deep(); }
 

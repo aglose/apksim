@@ -183,40 +183,58 @@ void *elf_find_global(const char *name) {
   return NULL;
 }
 
-// dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
-// own, so an interposer (a library defining __cxa_throw that forwards to the real one) does not call itself forever.
-// Bionic searches the libraries loaded after the caller, then the caller's local group past it (its dependencies,
-// breadth first). The list here is newest first and a library's dependencies load before it, so: the libraries ahead
-// of the caller in the list (the nearest, first loaded after it, wins), then the caller's DT_NEEDED libraries and
-// theirs, breadth first. NULL when neither has it: the caller's bionic shim and host libraries come next.
-void *elf_find_next(const void *caller, const char *name) {
-  Module *self = elf_module_for(caller);
-  if (!self) return NULL;
-  void *p = NULL;
-  for (Module *m = modules; m && m != self; m = m->next) {
-    void *q = lookup_in(m, name);
-    if (q) p = q;
-  }
-  if (p) return p;
-  // The caller's local group, breadth first from it. Each library once; a group past the queue's size is cut short.
-  enum { GROUP_MAX = 256 };
-  Module *group[GROUP_MAX];
+// The local group of `root`: it and its DT_NEEDED libraries, theirs and so on, breadth first, each once. Libraries
+// with no Module (system ones) are left out: the shim has their symbols. At most GROUP_MAX: a group past that (no
+// app comes near it) is cut short, and a symbol only its tail defines falls through to the shim and host libraries.
+enum { GROUP_MAX = 256 };
+static int local_group(Module *root, Module **group) {
   int n = 0;
-  group[n++] = self;
+  group[n++] = root;
   for (int i = 0; i < n; i++) {
     Module *g = group[i];
-    if (g != self && (p = lookup_in(g, name))) return p;
     if (!g->dynamic) continue;
     for (const uint64_t *e = g->dynamic; e[0] != DT_NULL; e += 2) {
       if (e[0] != DT_NEEDED) continue;
       Module *dep = elf_loaded(g->strtab + e[1]);
-      if (!dep) continue;  // a system library: the shim has its symbols
+      if (!dep) continue;
       int seen = 0;
       for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
       if (!seen && n < GROUP_MAX) group[n++] = dep;
     }
   }
-  return NULL;
+  return n;
+}
+
+// dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
+// own, so an interposer (a library defining __cxa_throw that forwards to the real one) does not call itself forever.
+// Bionic searches the libraries loaded after the caller, then the caller's local group past it (its dependencies,
+// breadth first). The list here is newest first and a library's dependencies load before it, so: the libraries ahead
+// of the caller in the list (the nearest, first loaded after it, wins), then the caller's DT_NEEDED libraries and
+// theirs, breadth first. A library that needs the caller (directly or not) is skipped in the first part: bionic
+// creates a library ahead of its dependencies, so it never comes after them, and finding it would send a chain of
+// interposers (A needs B needs C, each forwarding) from B back to A, forever. NULL when neither part has it: the
+// caller's bionic shim and host libraries come next. Under load_lock: elf_load publishes a module before it is
+// relocated and can unlink and free one that fails.
+void *elf_find_next(const void *caller, const char *name) {
+  pthread_mutex_lock(&load_lock);
+  void *p = NULL;
+  Module *self = elf_module_for(caller);
+  if (self) {
+    Module *group[GROUP_MAX];
+    for (Module *m = modules; m && m != self; m = m->next) {
+      void *q = lookup_in(m, name);
+      if (!q) continue;
+      int n = local_group(m, group), needs_caller = 0;
+      for (int j = 1; j < n && !needs_caller; j++) needs_caller = group[j] == self;
+      if (!needs_caller) p = q;
+    }
+    if (!p) {
+      int n = local_group(self, group);
+      for (int i = 1; i < n && !p; i++) p = lookup_in(group[i], name);
+    }
+  }
+  pthread_mutex_unlock(&load_lock);
+  return p;
 }
 
 Module *elf_module_for(const void *addr) {
