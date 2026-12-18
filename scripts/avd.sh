@@ -253,6 +253,8 @@ uninstall() {
   [[ -n "$dir" ]] || die "no AVD named $name in $AVD_HOME"
   read_conf "$dir"
   [[ -n "$C_MARK" ]] || die "$name is not an apksim AVD: remove it in Android Studio's Device Manager"
+  # Only ever a folder named like an AVD's, whatever NAME.ini's path= says.
+  [[ "$dir" == /*.avd && "${dir##*/}" != .avd ]] || die "$name's folder $dir is not an AVD folder: remove it by hand"
   running_pid "$dir"
   [[ -z "$RUNNING_PID" ]] || die "$name is running (pid $RUNNING_PID): stop it first (Stop in the Device Manager, or adb emu kill)"
   rm -f "$AVD_HOME/$name.ini"
