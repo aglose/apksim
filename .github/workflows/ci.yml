@@ -221,6 +221,8 @@ jobs:
         run: python3 scripts/subsystem-audit-check.py
       - name: Launch options (every launcher option decided for serve, beam and mcp)
         run: python3 scripts/check-launch-options.py
+      - name: apksim avd (install, Studio's Start flags, Wipe Data, uninstall; a stand-in launcher, no Studio or SDK)
+        run: scripts/check-avd.sh
       - name: Bundle index (index.json per shard, the merge, partial evidence for a dead process; no apksim)
         run: python3 scripts/bundle-index-check.py
       - name: Coverage of changed lines (coverage-diff.py on made-up coverage files and diffs; no apksim)

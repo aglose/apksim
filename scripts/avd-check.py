@@ -19,10 +19,12 @@ and the check fails if anything in the SDK or ~/.android/avd changed.
    started and AvdManager.getPid reads it, no FATAL line. Stopped in turn by `adb emu kill` (exit 0 and its exit
    line) and by ProcessHandle.destroy (Studio's fallback): the process ends, emulator-N goes, the ports close.
 4. A second AVD answers its own name; an APK gone and a launcher gone give FATAL lines; `kill -9` leaves a stale
-   lock that the next start overwrites; `avd status` names what is broken and `install` repairs it.
+   lock that the next start overwrites; `avd status` names what is broken and `install` repairs it; Wipe Data as
+   Studio's AvdManagerConnection.wipeUserData does it (sdklib's isFoundationalAvdFile) keeps environments/ and the
+   AVD OK, and the next start writes apksim-app-data back.
 5. `avd uninstall`: refused while running and for the other AVD; afterwards only the other AVD is left, unchanged.
 
-Without Studio, steps 2 and 3 use the command lines Studio's code builds (as of Android Studio 2026.2), written out
+Without Studio, steps 2 and 3 use the command lines Studio's code builds (as of Android Studio 2026.2.2), written out
 here. Exits non-zero with the reason on the first failure.
 """
 import glob
@@ -178,7 +180,8 @@ code, out, err = avd("install", "--name", "apksim_test", "--device", "phone", AP
 if code != 0:
     fail("avd install: " + out + err)
 DIR = os.path.join(AVD_HOME, "apksim_test.avd")
-SHIM = os.path.join(DIR, "apksim-emulator")
+SUBDIR = os.path.join(DIR, "environments")
+SHIM = os.path.join(SUBDIR, "apksim-emulator")
 want = {
     os.path.join(AVD_HOME, "apksim_test.ini"):
         "avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/apksim_test.avd\ntarget=android-36\n" % DIR,
@@ -186,7 +189,7 @@ want = {
         "# Written by apksim avd install. Android Studio starts apksim for this AVD (user-settings.ini).\n"
         "avd.ini.encoding=UTF-8\nAvdId=apksim_test\navd.ini.displayname=apksim phone\n"
         "image.sysdir.1=%s/apksim-image/\nabi.type=arm64-v8a\nhw.cpu.arch=arm64\nhw.lcd.width=822\nhw.lcd.height=1782\n"
-        "hw.lcd.density=320\ntag.id=default\ntarget=android-36\nPlayStore.enabled=false\n" % DIR,
+        "hw.lcd.density=320\ntag.id=default\ntarget=android-36\nPlayStore.enabled=false\n" % SUBDIR,
     os.path.join(DIR, "user-settings.ini"): "emulatorBinary=%s\n" % SHIM,
     SHIM:
         "#!/bin/bash\n# Written by `apksim avd install`: Android Studio runs this in place of the emulator for this AVD.\n"
@@ -196,9 +199,10 @@ want = {
 for path, text in want.items():
     if not os.path.exists(path) or read(path) != text:
         fail("%s is not as expected:\n%s\nwanted:\n%s" % (path, read(path) if os.path.exists(path) else "(missing)", text))
-if not os.access(SHIM, os.X_OK) or not os.path.isdir(os.path.join(DIR, "apksim-image")):
-    fail("the shim is not executable, or apksim-image/ is missing")
-conf = read(os.path.join(DIR, "apksim-avd.conf"))
+if not os.access(SHIM, os.X_OK) or not os.path.isdir(os.path.join(SUBDIR, "apksim-image")) \
+        or not os.path.isfile(os.path.join(DIR, "apksim-app-data")):
+    fail("the shim is not executable, or apksim-image/ or apksim-app-data is missing")
+conf = read(os.path.join(SUBDIR, "apksim-avd.conf"))
 for line in ("apksim.avd=1", "apk=" + APK, "device=phone", "launcher=" + LAUNCHER):
     if line not in conf.splitlines():
         fail("apksim-avd.conf lacks %r: %s" % (line, conf))
@@ -343,7 +347,7 @@ for i, (mode, c) in enumerate(cmds.items()):
 code, out, err = avd("install", "--name", "apksim_two", "--device", "tablet", APK)
 if code != 0:
     fail("install apksim_two: " + out + err)
-two = dict(cmds["quickboot"], exe=os.path.join(AVD_HOME, "apksim_two.avd/apksim-emulator"), args=["-avd", "apksim_two"])
+two = dict(cmds["quickboot"], exe=os.path.join(AVD_HOME, "apksim_two.avd/environments/apksim-emulator"), args=["-avd", "apksim_two"])
 p, log, serial, console = start(two, "apksim_two")
 kind = check_running(p, log, serial, console, "apksim_two")
 code, out, err = avd("uninstall", "apksim_two")
@@ -397,6 +401,34 @@ check_running(p, log, serial, console)  # the lock holds the new pid
 adb("-s", serial, "emu", "kill")
 check_stopped(p, serial, console, "adb emu kill", 0)
 ok("after kill -9 the stale lock is overwritten by the next start")
+
+# Wipe Data, as Studio's AvdManagerConnection.wipeUserData does it (Studio stops the AVD first): everything in the
+# folder but sdklib's foundational names goes, apksim's environments/ stays, and the next start erases the app's data.
+KEEP = {"config.ini", "sdcard.img", "user-settings.ini", "boot.prop", "environments", "environment.ini", "userdata.img"}
+if STUDIO:
+    gone = probe("wipe", AVD_HOME, SDK, "apksim_test")["deleted"]
+else:
+    gone = sorted(e for e in os.listdir(DIR) if e not in KEEP)
+    for e in gone:
+        p_ = os.path.join(DIR, e)
+        shutil.rmtree(p_) if os.path.isdir(p_) and not os.path.islink(p_) else os.remove(p_)
+if "apksim-app-data" not in gone or sorted(os.listdir(DIR)) != ["config.ini", "environments", "user-settings.ini"]:
+    fail("Wipe Data deleted %s and left %s" % (gone, sorted(os.listdir(DIR))))
+code, out, err = avd("status", "apksim_test")
+if code != 0:
+    fail("avd status after Wipe Data: " + out + err)
+if STUDIO:
+    a = {a["name"]: a for a in probe("list", AVD_HOME, SDK)["avds"]}["apksim_test"]
+    if a["status"] != "OK" or a["emulatorBinary"] != SHIM:
+        fail("Studio's AvdManager after Wipe Data: " + json.dumps(a))
+p, log, serial, console = start(cmds["quickboot"])
+check_running(p, log, serial, console)
+if not os.path.isfile(os.path.join(DIR, "apksim-app-data")):
+    fail("the start after Wipe Data did not write apksim-app-data back")
+adb("-s", serial, "emu", "kill")
+check_stopped(p, serial, console, "adb emu kill", 0)
+ok("Wipe Data (%s) deletes %s, keeps environments/; the AVD stays OK and starts (with --fresh)" %
+   ("Studio's wipeUserData" if STUDIO else "its list of kept names", ", ".join(gone)))
 
 # --- 5. uninstall --------------------------------------------------------------------------------------------------
 code, out, err = avd("uninstall", "other")

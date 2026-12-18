@@ -19,6 +19,14 @@ if [[ -n "${ANDROID_USER_HOME:-}" ]]; then USER_HOME="$ANDROID_USER_HOME"; else 
 if [[ -n "${ANDROID_AVD_HOME:-}" ]]; then AVD_HOME="$ANDROID_AVD_HOME"; else AVD_HOME="$USER_HOME/avd"; fi
 AVD_HOME="${AVD_HOME%/}"
 NAME_RE='^[a-zA-Z0-9._-]+$'
+# apksim's own files (the marker, the shim, the empty system image folder) live in NAME.avd/environments/: Studio's
+# Wipe Data deletes everything in an AVD's folder but a few names (sdklib's AvdManager.isFoundationalAvdFile: config.ini,
+# user-settings.ini, sdcard.img, userdata.img, boot.prop, environment.ini, environments), and that is the one folder.
+SUB=environments
+# Written at install and by each start, deleted by Wipe Data: a start that finds it gone erases the app's data (--fresh).
+KEPT=apksim-app-data
+# The devices --device takes by name (Device.java's PRESETS and Fold.java's SPECS; scripts/check-avd.sh compares).
+DEVICES=" phone foldable tablet desktop tv watch wear watch-small watch-large auto galaxy-s25 galaxy-s25-plus galaxy-s25-ultra galaxy-a56 pixel-10-pro-fold galaxy-z-fold7 galaxy-z-flip7 galaxy-z-trifold "
 
 # Reads NAME.ini's path= into AVD_PATH ("" when there is no NAME.ini or no path=).
 read_ini_path() {
@@ -32,11 +40,11 @@ read_ini_path() {
   return 0
 }
 
-# Reads DIR/apksim-avd.conf into C_* (C_MARK=1 when it is apksim's marker).
+# Reads DIR/environments/apksim-avd.conf into C_* (C_MARK=1 when it is apksim's marker).
 read_conf() {
   C_MARK="" C_APK="" C_DEVICE="" C_CONFIG="" C_LAUNCHER="" C_VERSION=""
   local l
-  [[ -n "$1" && -f "$1/apksim-avd.conf" ]] || return 0
+  [[ -n "$1" && -f "$1/$SUB/apksim-avd.conf" ]] || return 0
   while IFS= read -r l || [[ -n "$l" ]]; do
     case "$l" in
       apksim.avd=1) C_MARK=1 ;;
@@ -46,17 +54,19 @@ read_conf() {
       launcher=*) C_LAUNCHER="${l#launcher=}" ;;
       version=*) C_VERSION="${l#version=}" ;;
     esac
-  done < "$1/apksim-avd.conf"
+  done < "$1/$SUB/apksim-avd.conf"
   return 0
 }
 
-# Whether the pid in the AVD's lock file (written at each start) is alive: RUNNING_PID, or "".
+# Whether the pid in the AVD's lock file (written at each start, left behind at exit) is alive and still apksim's (a
+# pid the system has given to something else since is not): RUNNING_PID, or "". Not for launches (ps forks).
 running_pid() {
   RUNNING_PID=""
   local pid=""
   [[ -f "$1/hardware-qemu.ini.lock" ]] || return 0
   { read -r pid < "$1/hardware-qemu.ini.lock"; } 2>/dev/null || true
-  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && RUNNING_PID="$pid"
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 0
+  [[ "$(ps -o command= -p "$pid" 2>/dev/null)" == *apksim* ]] && RUNNING_PID="$pid"
   return 0
 }
 
@@ -132,6 +142,11 @@ lcd_for() {
   return 0
 }
 
+write_kept() {
+  echo "Android Studio's Wipe Data deletes this file: the next Start then erases the app's data (apksim --fresh)." > "$1/$KEPT.tmp" &&
+    mv -f "$1/$KEPT.tmp" "$1/$KEPT"
+}
+
 release_version() {
   VERSION="source"
   [[ -f "$ROOT/work/release" ]] && { read -r VERSION < "$ROOT/work/release"; } 2>/dev/null || true
@@ -155,7 +170,8 @@ install() {
   [[ "$apk" == /* ]] || apk="$PWD/${apk#./}"
   # The physical path: the launch is started by Studio, from another folder.
   if [[ -d "$apk" ]]; then apk="$(cd -P "$apk" && pwd)"; else apk="$(cd -P "${apk%/*}" && pwd)/${apk##*/}"; fi
-  [[ "$device" =~ ^[a-zA-Z0-9.@x-]+$ ]] || die "--device: $device is no device name or size"
+  [[ "$DEVICES" == *" $device "* || "$device" =~ ^[0-9]+x[0-9]+(@[0-9.]+)?$ || "$device" =~ ^[0-9]+x[0-9]+px@[0-9.]+dpi$ ]] ||
+    die "--device: $device is no device:$DEVICES, WxH[@density] in dp or WxHpx@Ndpi"
   [[ -z "$config" || "$config" =~ $NAME_RE ]] || die "--config takes a saved configuration's name (apksim config list)"
   [[ -n "$name" ]] || name="apksim_${device//[^a-zA-Z0-9._-]/_}"
   [[ "$name" =~ $NAME_RE ]] || die "an AVD name is letters, digits, '.', '_' and '-': $name"
@@ -183,20 +199,41 @@ install() {
       warn "$apk is in a folder apksim's sandbox does not read (~/Documents, ~/Desktop, ~/.config): the AVD will not start; move it elsewhere" ;;
   esac
 
-  mkdir -p "$dir/apksim-image"
+  # NAME.ini last, each file through a .tmp (and `|| die`: bash 3.2's set -e misses a failed redirection): an interrupted install leaves no AVD that Studio lists and apksim disowns.
+  local new=""
+  [[ -f "$dir/$SUB/apksim-avd.conf" ]] || new=1
+  mkdir -p "$dir/$SUB/apksim-image"
   {
-    echo "avd.ini.encoding=UTF-8"
-    echo "path=$dir"
-    [[ -n "$rel" ]] && echo "path.rel=$rel"
-    echo "target=android-36"
-  } > "$AVD_HOME/$name.ini"
+    echo "apksim.avd=1"
+    echo "apk=$apk"
+    echo "device=$device"
+    [[ -n "$config" ]] && echo "config=$config"
+    echo "launcher=$LAUNCHER"
+    echo "version=$VERSION"
+  } > "$dir/$SUB/apksim-avd.conf.tmp" || die "cannot write in $dir"
+  mv -f "$dir/$SUB/apksim-avd.conf.tmp" "$dir/$SUB/apksim-avd.conf"
+  local q="'$LAUNCHER'"
+  [[ "$LAUNCHER" == *"'"* ]] && printf -v q '%q' "$LAUNCHER"
+  cat > "$dir/$SUB/apksim-emulator.tmp" <<EOF || die "cannot write in $dir"
+#!/bin/bash
+# Written by \`apksim avd install\`: Android Studio runs this in place of the emulator for this AVD.
+L=$q
+[[ -x "\$L" ]] || { echo "FATAL | apksim is not at \$L: run apksim avd install again"; exit 1; }
+exec "\$L" emulator "\$@"
+EOF
+  chmod 755 "$dir/$SUB/apksim-emulator.tmp"; mv -f "$dir/$SUB/apksim-emulator.tmp" "$dir/$SUB/apksim-emulator"
+  cat > "$dir/$SUB/apksim-image/README" <<EOF || die "cannot write in $dir"
+apksim runs this AVD (apksim avd install): there is no system image. Android Studio needs this folder to exist.
+EOF
+  # A new AVD starts with the app's data as it is; a repair leaves a pending Wipe Data (no $KEPT) pending.
+  [[ -z "$new" ]] || write_kept "$dir" || die "cannot write in $dir"
   lcd_for "$device"
   {
     echo "# Written by apksim avd install. Android Studio starts apksim for this AVD (user-settings.ini)."
     echo "avd.ini.encoding=UTF-8"
     echo "AvdId=$name"
     echo "avd.ini.displayname=apksim $device"
-    echo "image.sysdir.1=$dir/apksim-image/"
+    echo "image.sysdir.1=$dir/$SUB/apksim-image/"
     echo "abi.type=arm64-v8a"
     echo "hw.cpu.arch=arm64"
     if [[ -n "$LCD" ]]; then
@@ -206,29 +243,17 @@ install() {
     echo "tag.id=default"
     echo "target=android-36"
     echo "PlayStore.enabled=false"
-  } > "$dir/config.ini"
-  echo "emulatorBinary=$dir/apksim-emulator" > "$dir/user-settings.ini"
-  local q="'$LAUNCHER'"
-  [[ "$LAUNCHER" == *"'"* ]] && printf -v q '%q' "$LAUNCHER"
-  cat > "$dir/apksim-emulator.tmp" <<EOF
-#!/bin/bash
-# Written by \`apksim avd install\`: Android Studio runs this in place of the emulator for this AVD.
-L=$q
-[[ -x "\$L" ]] || { echo "FATAL | apksim is not at \$L: run apksim avd install again"; exit 1; }
-exec "\$L" emulator "\$@"
-EOF
-  chmod 755 "$dir/apksim-emulator.tmp"; mv -f "$dir/apksim-emulator.tmp" "$dir/apksim-emulator"
-  cat > "$dir/apksim-image/README" <<EOF
-apksim runs this AVD (apksim avd install): there is no system image. Android Studio needs this folder to exist.
-EOF
+  } > "$dir/config.ini.tmp" || die "cannot write in $dir"
+  mv -f "$dir/config.ini.tmp" "$dir/config.ini"
+  echo "emulatorBinary=$dir/$SUB/apksim-emulator" > "$dir/user-settings.ini.tmp" || die "cannot write in $dir"
+  mv -f "$dir/user-settings.ini.tmp" "$dir/user-settings.ini"
   {
-    echo "apksim.avd=1"
-    echo "apk=$apk"
-    echo "device=$device"
-    [[ -n "$config" ]] && echo "config=$config"
-    echo "launcher=$LAUNCHER"
-    echo "version=$VERSION"
-  } > "$dir/apksim-avd.conf"
+    echo "avd.ini.encoding=UTF-8"
+    echo "path=$dir"
+    [[ -n "$rel" ]] && echo "path.rel=$rel"
+    echo "target=android-36"
+  } > "$AVD_HOME/$name.ini.tmp" || die "cannot write in $AVD_HOME"
+  mv -f "$AVD_HOME/$name.ini.tmp" "$AVD_HOME/$name.ini"
 
   echo "installed the AVD $name in $AVD_HOME: Android Studio's Device Manager starts and stops apksim with $apk"
   emulator_problem
@@ -238,7 +263,7 @@ EOF
 - Start opens apksim's own window, not Studio's Running Devices (turn off Settings > Tools > Emulator > "Launch in the
   Running Devices tool window" if it shows an empty tab). Stop ends the instance.
 - Studio's Run installs only this APK: for a new build, run apksim avd install again with it and restart the AVD.
-- Wipe Data, Cold Boot and snapshots do nothing here: apksim --fresh starts with no app data.
+- Wipe Data erases the app's data at the next Start (as apksim --fresh). Cold Boot and snapshots do nothing here.
 - apksim avd uninstall $name removes it.
 EOF
 }
@@ -288,14 +313,14 @@ check() {
   read_ini_path "$name"
   dir="${AVD_PATH%/}"
   read_conf "$dir"
-  if [[ -z "$C_MARK" ]]; then PROBLEMS+=("not an apksim AVD (no $dir/apksim-avd.conf)"); return 0; fi
+  if [[ -z "$C_MARK" ]]; then PROBLEMS+=("not an apksim AVD (no $dir/$SUB/apksim-avd.conf)"); return 0; fi
   local bin=""
   if [[ -f "$dir/user-settings.ini" ]]; then
     while IFS= read -r l || [[ -n "$l" ]]; do [[ "$l" == emulatorBinary=* ]] && bin="${l#emulatorBinary=}"; done < "$dir/user-settings.ini"
   fi
-  [[ "$bin" == "$dir/apksim-emulator" ]] || PROBLEMS+=("user-settings.ini does not name the shim (emulatorBinary): Studio would start Google's emulator")
-  [[ -x "$dir/apksim-emulator" ]] || PROBLEMS+=("the shim $dir/apksim-emulator is missing")
-  [[ -d "$dir/apksim-image" ]] || PROBLEMS+=("$dir/apksim-image is missing: Studio calls the AVD broken")
+  [[ "$bin" == "$dir/$SUB/apksim-emulator" ]] || PROBLEMS+=("user-settings.ini does not name the shim (emulatorBinary): Studio would start Google's emulator")
+  [[ -x "$dir/$SUB/apksim-emulator" ]] || PROBLEMS+=("the shim $dir/$SUB/apksim-emulator is missing")
+  [[ -d "$dir/$SUB/apksim-image" ]] || PROBLEMS+=("$dir/$SUB/apksim-image is missing: Studio calls the AVD broken")
   [[ -n "$C_LAUNCHER" && -x "$C_LAUNCHER" ]] || PROBLEMS+=("the launcher it names is gone: $C_LAUNCHER")
   [[ -e "$C_APK" ]] || PROBLEMS+=("the APK is gone: $C_APK")
   emulator_problem
@@ -363,11 +388,13 @@ emulator() {
   [[ -n "$AVD_PATH" ]] || fatal "no AVD named $name in $AVD_HOME"
   local path="$AVD_PATH"
   read_conf "${path%/}"
-  [[ -n "$C_MARK" ]] || fatal "$name is not an apksim AVD (no apksim-avd.conf in $path)"
+  [[ -n "$C_MARK" ]] || fatal "$name is not an apksim AVD (no $SUB/apksim-avd.conf in $path)"
   [[ -e "$C_APK" ]] || fatal "the APK of $name is gone: $C_APK (apksim avd install --name $name APP.apk)"
   # The pid Studio reads to tell the AVD runs, and to stop it when its console does not answer: this process's, which
   # the launcher, then the JVM or the warm launch's client, keep (each execs). The sandboxed JVM cannot write here.
   printf '%s' "$$" > "${path%/}/hardware-qemu.ini.lock" || fatal "cannot write ${path%/}/hardware-qemu.ini.lock"
+  # Studio's Wipe Data deleted it: this start erases the app's data, as the emulator's first boot after a wipe does.
+  if [[ ! -f "${path%/}/$KEPT" ]]; then fresh=1; write_kept "${path%/}" || fatal "cannot write ${path%/}/$KEPT"; fi
   local args=(--avd "$name" --avd-path "$path" --device "${C_DEVICE:-phone}")
   [[ -n "$C_CONFIG" ]] && args+=(--config "$C_CONFIG")
   [[ -n "$headless" ]] && args+=(--headless)

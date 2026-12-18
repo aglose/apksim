@@ -6,6 +6,9 @@
 //   console PORT AVD_HOME SDK NAME    adblib's EmulatorConsole as the Device Manager's claim uses it: auth, avd name,
 //                                     avd path, and whether that path equals the AVD's data folder (Path.equals)
 //   destroy PID                       Studio's fallback Stop: ProcessHandle.of(pid).destroy()
+//   wipe AVD_HOME SDK NAME            Wipe Data as AvdManagerConnection.wipeUserData does it (the AVD stopped first):
+//                                     deletes each entry of the data folder that isFoundationalAvdFile rejects, then
+//                                     updateUserSettings drops the pairing keys; prints what is left
 // Run with -Duser.home and ANDROID_USER_HOME set to a scratch folder: sdklib reads (and may write) the user's
 // Android folder.
 import com.android.adblib.AdbSession;
@@ -43,6 +46,7 @@ class AvdStudioProbe {
       case "list" -> list(Path.of(a[1]), Path.of(a[2]));
       case "cmd" -> cmd(Path.of(a[1]), Path.of(a[2]), a[3]);
       case "console" -> console(Integer.parseInt(a[1]), Path.of(a[2]), Path.of(a[3]), a[4]);
+      case "wipe" -> wipe(Path.of(a[1]), Path.of(a[2]), a[3]);
       case "destroy" -> System.out.println("{\"destroyed\": " + ProcessHandle.of(Long.parseLong(a[1])).map(ProcessHandle::destroy).orElse(false) + "}");
       default -> throw new IllegalArgumentException(a[0]);
     }
@@ -95,6 +99,26 @@ class AvdStudioProbe {
           + "], \"env\": {" + String.join(", ", env) + "}}");
     }
     System.out.println("{" + String.join(", ", out) + "}");
+  }
+
+  static void wipe(Path avdHome, Path sdk, String name) throws Exception {
+    AvdManager m = manager(avdHome, sdk);
+    AvdInfo avd = find(m, name);
+    List<String> deleted = new ArrayList<>();
+    try (var entries = Files.list(avd.getDataFolderPath())) {
+      for (Path p : entries.sorted().toList()) {
+        if (!m.isFoundationalAvdFile(p, avd)) {
+          com.android.utils.PathUtils.deleteRecursivelyIfExists(p);
+          deleted.add(q(p.getFileName().toString()));
+        }
+      }
+    }
+    Map<String, String> drop = new java.util.HashMap<>();
+    drop.put("paired.phone.avd.id.1", null);
+    drop.put("paired.glasses.avd", null);
+    com.android.sdklib.internal.avd.AvdBuilder.Companion.updateUserSettings(avd.getDataFolderPath(), drop,
+        new StdLogger(StdLogger.Level.WARNING));
+    System.out.println("{\"deleted\": [" + String.join(", ", deleted) + "]}");
   }
 
   static void console(int port, Path avdHome, Path sdk, String name) throws Exception {

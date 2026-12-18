@@ -80,13 +80,13 @@ What does not work, or works differently:
 - **Run with another build:** Studio's Run installs only the APK the AVD was set up with. For a new build, run
   `apksim avd install --name NAME new.apk` and restart the AVD. Debug (jdwp) and Apply Changes are not supported
   (see above; use `--debug`).
-- **Wipe Data, Cold Boot, snapshots:** they do nothing to the app's data. Start with fresh data from a terminal:
-  `apksim --fresh app.apk`.
+- **Wipe Data** erases the app's data at the next Start, as `apksim --fresh app.apk` does. **Cold Boot and
+  snapshots** do nothing: every Start is a fresh boot of the app with its data kept.
 - **The API level** is always 36, whatever Studio shows; network speed and latency settings are ignored, and so is a
   console port: the first free pair is taken.
 - **Other tools** see the AVD too (`emulator -list-avds`, Flutter): the emulator itself cannot start it.
 - **Edit in the Device Manager** may drop the setting that runs apksim. `apksim avd status` says so, and `apksim avd
   install` again repairs it. `install` again also takes a moved APK or launcher.
 
-Checked with Android Studio 2026.2 (Narwhal Feature Drop 2025.1.2) by running Studio's own classes against the AVD;
+Checked with Android Studio 2026.2.2 by running Studio's own classes against the AVD;
 `scripts/avd-check.py` does it.

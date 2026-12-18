@@ -141,7 +141,7 @@ launcher again, which applies the pin).
 **The hook.** Studio's `EmulatorCommandBuilder` (its constructor) reads the AVD's `user-settings.ini` key
 `emulatorBinary` and runs `sdkEmulator.resolveSibling(value).normalize()` in place of the SDK's emulator; an absolute
 value is used as written (decompiled from Android Studio 2026.2.2's `plugins/android/lib/android.jar`). `avd install`
-writes that key, naming a shim script in the AVD's own folder (`apksim-emulator`, which `exec`s `LAUNCHER emulator
+writes that key, naming a shim script in the AVD's own folder (`environments/apksim-emulator`, which `exec`s `LAUNCHER emulator
 "$@"`; LAUNCHER is the path the launcher was run as, Homebrew's `bin/apksim`, as `beam install` does). So nothing in
 the SDK, Studio or its settings is written, every other AVD still runs the emulator, SDK updates replace nothing of
 apksim's, and deleting the AVD removes everything. Rejected: replacing `sdk/emulator/emulator` (breaks its code
@@ -152,12 +152,20 @@ real `emulator-check`); `install` and `status` read `$SDK/emulator/package.xml` 
 
 **The files**, in `$ANDROID_AVD_HOME`, else `$ANDROID_USER_HOME/avd`, else `~/.android/avd` (sdklib's order):
 `NAME.ini` (`path=` the physical folder, written once with no trailing slash; `path.rel` only under the user's Android
-folder; `target=android-36`) and `NAME.avd/` with `config.ini` (`image.sysdir.1` an existing folder outside the SDK,
-`apksim-image/` with a README, so sdklib's status is OK with no system image; arm64; `hw.lcd.*` from the device's
-pixels; no `hw.device.name`, which would make sdklib look the device up, call it missing and rewrite `config.ini` at
-each listing), `user-settings.ini`, the shim, and `apksim-avd.conf`, apksim's marker (`apksim.avd=1`, `apk`,
-`device`, `config`, `launcher`, `version`), a file Studio's Edit wizard does not write. An AVD is apksim's only when
-`NAME.ini`'s folder holds that marker: `install` refuses another AVD's name, `uninstall` refuses another AVD.
+folder, and sdklib reads it only when `path=` is no folder, so a symlinked home does not matter; `target=android-36`)
+and `NAME.avd/` with `config.ini` (`image.sysdir.1` an existing folder outside the SDK, `environments/apksim-image/`
+with a README, so sdklib's status is OK with no system image; arm64; `hw.lcd.*` from the device's pixels; no
+`hw.device.name`, which would make sdklib look the device up, call it missing and rewrite `config.ini` at each
+listing), `user-settings.ini`, `apksim-app-data` (below), and in `environments/` the shim, the image folder and
+`apksim-avd.conf`, apksim's marker (`apksim.avd=1`, `apk`, `device`, `config`, `launcher`, `version`), a file Studio's
+Edit wizard does not write. `environments/` because Studio's Wipe Data (`AvdManagerConnection.wipeUserData`) deletes
+every entry of the folder but sdklib's `isFoundationalAvdFile` names (`config.ini`, `user-settings.ini`, `sdcard.img`,
+`userdata.img`, `boot.prop`, `environment.ini`, `environments`): anywhere else it took the shim and the marker, and
+the AVD could neither start nor be uninstalled. An AVD is apksim's only when `NAME.ini`'s folder holds that marker:
+`install` refuses another AVD's name, `uninstall` refuses another AVD. `install` writes each file through a `.tmp`
+and `NAME.ini` last, so an interrupted one leaves no AVD that Studio lists and apksim disowns; `--device` must be a
+name `Device.java` or `Fold.java` knows (`scripts/check-avd.sh` compares the lists) or a size, since the launcher's
+own error would not reach Studio as a `FATAL` line.
 
 **Start.** Studio runs `shim [-netdelay X -netspeed Y] [boot flags] -avd NAME [-qt-hide-window -grpc-use-token
 -idle-grpc-timeout 300]` with `ANDROID_AVD_HOME` and `ANDROID_HOME` set. `apksim emulator` (bash builtins) takes
@@ -165,7 +173,10 @@ each listing), `user-settings.ini`, the shim, and `apksim-avd.conf`, apksim's ma
 unknown ones), maps `-no-window` to `--headless` and `-wipe-data` to `--fresh`, answers `-version`, `-accel-check`
 and `-list-avds` itself, and prints `FATAL | reason` on stdout (Studio shows those in a balloon) for a missing marker
 or APK. It writes its pid, with no newline, to `NAME.avd/hardware-qemu.ini.lock` (sdklib's `AvdManager.getPid` reads it
-with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. Then `exec LAUNCHER --avd
+with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. **Wipe Data:** Studio
+does not pass `-wipe-data`; it deletes the folder's other entries, `apksim-app-data` among them (`install` writes it
+for a new AVD, a repair leaves it missing). A start that finds it gone adds `--fresh` and writes it back, so the
+first Start after Wipe Data erases the app's data, as the emulator's first boot after a wipe does. Then `exec LAUNCHER --avd
 NAME --avd-path PATH --device D [--config C] APK`: the launcher, then the JVM or a warm launch's `apksim-client`, each
 `exec`, so the pid Studio started stays the instance's. `--avd` sets `-Dapksim.avdName`/`avdPath` (both on the
 warm-launch allow-list) and implies `--adb emulator`.
@@ -181,17 +192,24 @@ port, and one with a port would bring gRPC calls.
 
 **Stop.** Studio sends `kill` on the console it claimed (`OK: killing emulator, bye bye`, the `[apksim] exit 0: adb
 emu kill` line); when that fails it ends the pid in the lock file (SIGTERM: a cold JVM runs its shutdown hooks; a
-warm launch's client takes it and the instance ends with exit 130). The lock file stays (the shim has `exec`ed):
-Studio's `reloadAvd` and the next start treat a dead pid as stale.
+warm launch's client takes it and the instance ends with exit 130). The lock file stays (the shim has `exec`ed, and
+the sandboxed JVM cannot remove it): Studio's `reloadAvd` and the next start treat a dead pid as stale, as for the
+emulator's own lock after a crash. `avd status`, `list` and `uninstall` call the AVD running only when the pid is
+alive and its command line is apksim's, so a pid the system has handed to another process does not block
+`uninstall`.
 
 **Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
 with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 36 and the shim as
 `emulatorBinary`, and leaves `config.ini` alone; `EmulatorCommandBuilder.build()` runs the shim for the tool window,
 quick boot, cold boot and a snapshot; each of those command lines boots `emulator-N` (cold and warm), adblib's
 `EmulatorConsole` authenticates and gets back an `avd path` equal to the AVD's data folder, `getPid` reads the
-started pid, and `adb emu kill` and `ProcessHandle.destroy` each end it. Not done: a click on Start and Stop in a
+started pid, and `adb emu kill` and `ProcessHandle.destroy` each end it; Wipe Data done as `wipeUserData` does it
+(the probe's `wipe`, with sdklib's own `isFoundationalAvdFile` and `updateUserSettings`) leaves the AVD OK and the next
+start boots. `scripts/check-avd.sh` (CI quick check, no Studio, SDK or JVM: a stand-in launcher) covers `avd.sh`
+itself: the files, the refusals, the failed write, Studio's flag sets to launcher arguments, the FATAL lines, Wipe
+Data and uninstall's pid check. Not done: a click on Start and Stop in a
 running Studio (the check never starts Studio; the owner's manual check), the Running Devices window (needs the
 emulator's gRPC `EmulatorController`; the instance shows in apksim's window), Run of another build than the
-registered APK (refused as for any instance; relaunch-on-install is a follow-up), Wipe Data, cold boot and snapshots
-(no effect on app data), `-netspeed`/`-netdelay`/`-port`, `apksim os` or several APKs per AVD, and whether Studio's
+registered APK (refused as for any instance; relaunch-on-install is a follow-up), a Wipe Data click (its code is run,
+not its button), cold boot and snapshots (no effect on app data), `-netspeed`/`-netdelay`/`-port`, `apksim os` or several APKs per AVD, and whether Studio's
 Edit wizard keeps `emulatorBinary` (`avd status` says when it is gone; `install` again repairs).
