@@ -10,6 +10,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   cheaper box than `localBoundingBoxOf` from the root (offsets handed down the tree where no layer transforms);
   subtree requests; reading minified Compose by shape; counts from a host's very first composition (a new host is
   found within 16 frames); the first snapshot of a run, which is uncompiled code (15 to 45 ms once).
+- **`android:process` (issue 877):** an app runs as one JVM process, so components declared in another process
+  share the main process's Application (created once), statics, main looper and one copy of each native library;
+  `Process.myPid()` and `getpid()` are the same for all of them. A library that each process initialises with its own
+  implementation of a singleton fails its second initialisation. Today's handling: a service in another process is
+  bound in-process with its own binder (`BoundServices`), and a provider in another process is never created
+  (`InstallState.installProviders`, issue 799). Not done: a second process. The likely route is the multi-app
+  machinery (docs/multi-app.md): a standby JVM per declared process, with binders, broadcasts and providers crossing
+  as they already do between apps, the same data folder shared, and the Application created in each. Documented as a
+  limit in website/pages/limitations.md "One process per app".
 - **The owner's app's tests in CI:** docs/plan.md phase 0 (measure on a Linux runner, the four failures that are the
   app's).
 - **Launches on a busy Mac (2026-12-12, launch.md "Launches on a busy machine"):** the main, drawing and VM threads
