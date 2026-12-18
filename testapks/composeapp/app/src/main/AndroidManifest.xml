@@ -413,8 +413,9 @@
                 <data android:scheme="apksim" android:host="recreate" />
             </intent-filter>
         </activity>
-        <!-- apksim://injected: constructor-injected Activity created via AppComponentFactory (issue 867). -->
-        <activity android:name=".InjectedActivity" android:exported="true">
+        <!-- apksim://injected: constructor-injected Activity created via AppComponentFactory (issue 867). It has no
+             no-argument constructor on purpose, so lint's Instantiatable check (which does not see the factory) is off. -->
+        <activity android:name=".InjectedActivity" android:exported="true" tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
