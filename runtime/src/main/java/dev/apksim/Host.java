@@ -1708,7 +1708,8 @@ public class Host {
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
       ActivityController<? extends Activity> done = stack.pop();
       lastFinished = done.get();
-      destroyActivity(done.pause().stop());
+      moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
+      destroyActivity(done);
       results.finished(done.get());  // its setResult, delivered before the requester resumes
       ActivityController<? extends Activity> below = stack.peek();
       if (below != null) arrange(new ArrayList<>(stack), false);
