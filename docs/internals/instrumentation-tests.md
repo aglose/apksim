@@ -334,7 +334,13 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   (a RuntimeException only; an explicit `-Dapksim.providerFailures=fail` fails it; issue 353; the test app's
   `OnceOnlyProvider`, `OnceOnlyProviderTest`). Providers declared with another `android:process` are registered as
   `null` in `ShadowContentResolver` so they are never lazily created in the app's main process on first use
-  (issue 799; `OtherProcessProvider`, `ContentProviderStartupTest`). `--network-profile offline` still holds through it (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks.
+  (issue 799; `OtherProcessProvider`, `ContentProviderStartupTest`). `--network-profile offline` still holds through it (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks. A WebView provider is installed, as on a
+  Google APIs emulator image (`InstallState.standInWebView`, issue 874): `com.google.android.webview` (130.0.6723.102,
+  a system app) in the package manager and as `WebView.getCurrentWebViewPackage()` (Robolectric's `ShadowWebView`
+  answers null until told), since apps read its version at startup for diagnostics and one that did not catch the
+  NameNotFoundException stopped there. Google's provider rather than the AOSP images' `com.android.webview`: the
+  comparison AVDs are Google APIs images and the stand-in browser is Chrome; `com.android.webview` is not there, as on
+  those images. Only the package: no WebView code runs (`WebViewProviderTest`, which holds on an emulator too).
 - Room's "Cannot access database on the main thread" check counts the test body as the instrumentation thread it is
   on a device: the translator sends `RoomDatabase`'s `Looper.getThread()` (Room 2.6+) or `ArchTaskExecutor.isMainThread()`
   (older) to `TestActivities.roomMainThread`/`roomIsMainThread`, which answer "not main" only for the test's own code

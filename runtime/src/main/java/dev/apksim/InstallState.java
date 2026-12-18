@@ -30,6 +30,7 @@ final class InstallState {
     if (TestActivities.testRun() || dev.apksim.net.Net.offline() || Radios.custom()) hostNetworks(app);
     else HostNetworks.arm(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
+    standInWebView(app);  // and for the WebView's version (crash reporters, device info)
     installProviders(app);
   }
 
@@ -140,6 +141,43 @@ final class InstallState {
       }
     } catch (Exception | Error e) {
       System.err.println("[apksim] stand-in browser: " + e);
+    }
+  }
+
+  /** The stand-in WebView provider's package. */
+  static final String WEBVIEW = "com.google.android.webview";
+
+  /**
+   * The WebView provider's package, as a Google APIs emulator image has one (com.google.android.webview; the AOSP-only
+   * images have com.android.webview instead). The comparison AVDs are Google APIs images and the stand-in browser is
+   * Chrome, so the provider is Google's. Apps read its version at startup for diagnostics and crash reports, from
+   * WebView.getCurrentWebViewPackage() (Robolectric's ShadowWebView answers null until told) and then from
+   * getPackageInfo; both had nothing, and an app whose startup did not catch the NameNotFoundException stopped there
+   * (issue 874). Only the package: no WebView code runs, and apksim's WebView remains Robolectric's.
+   */
+  private static void standInWebView(Application app) {
+    try {
+      android.content.pm.PackageManager pm = app.getPackageManager();
+      android.content.pm.PackageInfo pi;
+      try {
+        pi = pm.getPackageInfo(WEBVIEW, 0);
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        pi = new android.content.pm.PackageInfo();
+        pi.packageName = WEBVIEW;
+        pi.versionName = "130.0.6723.102";
+        pi.setLongVersionCode(672310233L);
+        pi.applicationInfo = new android.content.pm.ApplicationInfo();
+        pi.applicationInfo.packageName = WEBVIEW;
+        pi.applicationInfo.name = "Android System WebView";
+        pi.applicationInfo.enabled = true;
+        pi.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+            | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+        org.robolectric.Shadows.shadowOf(pm).addPackage(pi);
+        pi = pm.getPackageInfo(WEBVIEW, 0);
+      }
+      org.robolectric.shadows.ShadowWebView.setCurrentWebViewPackage(pi);
+    } catch (Exception | Error e) {
+      System.err.println("[apksim] stand-in WebView: " + e);
     }
   }
 
