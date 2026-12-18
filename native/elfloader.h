@@ -33,6 +33,7 @@ typedef struct Module {
   const uint32_t *gnu_hash;
   const uint32_t *sysv_hash;
   const void *phdr;
+  const uint64_t *dynamic;  // the DYNAMIC segment (DT_NEEDED for dlsym(RTLD_NEXT))
   void *phdr_copy;
   int phnum;
   int pending_irelative;
@@ -71,6 +72,7 @@ Module *elf_loaded(const char *basename);
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
 void *elf_find_global(const char *name);
+void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) from code at caller
 
 void tlsdesc_resolver(void);
 void *tls_descriptor(Module *m, uint64_t offset);

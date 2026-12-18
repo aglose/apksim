@@ -183,6 +183,29 @@ void *elf_find_global(const char *name) {
   return NULL;
 }
 
+// dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
+// own, so an interposer (a library defining __cxa_throw that forwards to the real one) does not call itself forever.
+// Bionic searches the libraries loaded after the caller, then the caller's local group past it (its dependencies).
+// The list here is newest first and a library's dependencies load before it, so: the libraries ahead of the caller in
+// the list (the nearest, first loaded after it, wins), then the caller's DT_NEEDED libraries. NULL when neither has
+// it: the caller's bionic shim and host libraries come next.
+void *elf_find_next(const void *caller, const char *name) {
+  Module *self = elf_module_for(caller);
+  if (!self) return NULL;
+  void *p = NULL;
+  for (Module *m = modules; m && m != self; m = m->next) {
+    void *q = lookup_in(m, name);
+    if (q) p = q;
+  }
+  if (p || !self->dynamic) return p;
+  for (const uint64_t *e = self->dynamic; e[0] != DT_NULL; e += 2) {
+    if (e[0] != DT_NEEDED) continue;
+    Module *dep = elf_loaded(self->strtab + e[1]);
+    if (dep && dep != self && (p = lookup_in(dep, name))) return p;
+  }
+  return NULL;
+}
+
 Module *elf_module_for(const void *addr) {
   uintptr_t a = (uintptr_t)addr;
   for (Module *m = modules; m; m = m->next) {
@@ -1064,6 +1087,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
 #endif
 
   const uint64_t *d = (const uint64_t *)at(m, base + dyn->vaddr);
+  m->dynamic = d;
   uint64_t rela = 0, relasz = 0, jmprel = 0, pltsz = 0, relr = 0, relrsz = 0, arela = 0, arelasz = 0, init = 0, inita = 0, initasz = 0;
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     switch (e[0]) {

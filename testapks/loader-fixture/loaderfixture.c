@@ -1363,6 +1363,28 @@ static const char *check_libc_names(void) {
   return "ok";
 }
 
+// An interposer (issue 875): this library defines getpagesize and forwards to the next definition, as a library that
+// wraps __cxa_throw or malloc does. dlsym(RTLD_NEXT) must skip the caller's own: apksim's searched every library, so
+// it handed back this function, which called itself until the stack overflowed. A depth guard reports that instead.
+#include <dlfcn.h>
+static __thread int pagesize_depth;
+int getpagesize(void) {
+  if (pagesize_depth) return -1;
+  int (*next)(void) = (int (*)(void))dlsym(RTLD_NEXT, "getpagesize");
+  if (!next || next == getpagesize) return -2;
+  pagesize_depth = 1;
+  int r = next();
+  pagesize_depth = 0;
+  return r;
+}
+static const char *check_rtld_next(void) {
+  int r = getpagesize();
+  if (r == -1) FAIL("dlsym(RTLD_NEXT, getpagesize) gave a function that called the interposer again");
+  if (r == -2) FAIL("dlsym(RTLD_NEXT, getpagesize) gave nothing, or the caller's own definition");
+  if (r < 4096 || (r & (r - 1))) FAIL("the next getpagesize returned %d", r);
+  return "ok";
+}
+
 // ioctl's argument-free Linux requests (libuv's uv__cloexec): FIOCLEX and FIONCLEX take no third argument, so the
 // register holds whatever was there; the shim once read through it as an interface name (issue 829: SIGSEGV). Read
 // back with fcntl(F_GETFD). FIONBIO and FIONREAD keep working beside them.
@@ -1632,6 +1654,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "properties") ? check_properties()
                   : !strcmp(name, "libcNames") ? check_libc_names()
                   : !strcmp(name, "ioctl")    ? check_ioctl()
+                  : !strcmp(name, "rtldNext") ? check_rtld_next()
                   : !strcmp(name, "assignable") ? check_assignable(env)
                   : !strcmp(name, "looperThread") ? check_looper_thread()
                   : !strcmp(name, "looperJavaAdd") ? looper_java_add()

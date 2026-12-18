@@ -16,4 +16,10 @@ object OnLoadFixture {
 
   /** Exported by libonloadparent.so, through the child: 43. */
   @JvmStatic external fun parentValue(): Int
+
+  /**
+   * libonloadparent.so's onload_interposed, which forwards to the child's through dlsym(RTLD_NEXT): 107. -1 when
+   * RTLD_NEXT gave the parent's own definition back, -2 when it gave nothing.
+   */
+  @JvmStatic external fun rtldNext(): Int
 }

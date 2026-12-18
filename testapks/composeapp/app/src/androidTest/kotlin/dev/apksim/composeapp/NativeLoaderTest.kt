@@ -30,6 +30,15 @@ class NativeLoaderTest {
     assertEquals(43, OnLoadFixture.parentValue())
   }
 
+  // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):
+  // the next definition, never the caller's own (issue 875: apksim's returned it, and the call recursed until the
+  // stack overflowed). In a dependency of the caller, then in the C library.
+  @Test fun rtldNextSkipsTheCallersOwnDefinition() {
+    OnLoadFixture.loadParentThenChild()
+    assertEquals(107, OnLoadFixture.rtldNext())
+    assertEquals("ok", LoaderFixture.check("rtldNext"))
+  }
+
   // SoLoader (React Native) makes a File of ApplicationInfo.nativeLibraryDir (apksim left it null: a
   // NullPointerException in Application.onCreate) and names libraries with System.mapLibraryName (the host's
   // libNAME.dylib here before). A library found there loads by path, as SoLoader loads it.

@@ -564,12 +564,17 @@ static void *s_dlopen(const char *name, int flags) {
   // A system library: its symbols resolve through the shim, so hand back a harmless handle.
   return RTLD_DEFAULT;
 }
+// Android's handles (LP64 bionic): RTLD_DEFAULT is 0 and RTLD_NEXT is -1, whatever the host's are.
+#define A_RTLD_NEXT ((void *)-1L)
 static void *s_dlsym(void *h, const char *name) {
-  if (h && h != RTLD_DEFAULT && h != RTLD_NEXT) {
-    void *p = elf_find(h, name);
-    if (p) return p;
+  void *p = NULL;
+  if (h == A_RTLD_NEXT) {
+    // Only what comes after the caller's library (elf_find_next), never its own definition (issue 875).
+    p = elf_find_next(__builtin_return_address(0), name);
+  } else {
+    if (h && h != RTLD_DEFAULT) p = elf_find(h, name);
+    if (!p) p = elf_find_global(name);
   }
-  void *p = elf_find_global(name);
   if (!p) p = bionic_lookup(name);
   if (!p) t_dlerror = "symbol not found";
   return p;

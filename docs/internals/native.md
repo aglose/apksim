@@ -19,6 +19,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,
   never registered its natives (`UnsatisfiedLinkError: NativeRunnable.run()` on the JS thread). `onloadfixture.c` /
   `NativeLoaderTest.jniOnLoadRunsForALibraryFirstLoadedAsADependency`.
+- `dlsym(RTLD_NEXT, name)` (bionic's handle -1) finds the next definition after the calling library, never its own
+  (issue 875): `s_dlsym` takes the caller from its return address and `elf_find_next` searches the libraries loaded
+  after it (ahead of it in the newest-first `modules` list; the nearest wins), then its DT_NEEDED libraries
+  (`Module.dynamic`), then the shim and the host. Bionic does the same: the global group after the caller, then the
+  caller's local group after it. Before, RTLD_NEXT was RTLD_DEFAULT, so an interposer (a library defining
+  `__cxa_throw` or `malloc` that forwards to the real one) got its own function back and recursed until the stack
+  overflowed. What is not done: only the caller's direct dependencies, not its whole local group, and a library loaded
+  before the caller that it does not need is skipped (on a device an app's libraries are RTLD_LOCAL, so it is not
+  seen either). `onloadfixture.c` (the parent forwards to the child's definition) and `loaderfixture.c`'s
+  `getpagesize` (forwards to the C library's) / `NativeLoaderTest.rtldNextSkipsTheCallersOwnDefinition`: the first
+  answered -1 (its own definition) before, 107 after.
 - On arm64 the loader gives the module a read-only page just after its image (after any moved data). Each
   `mrs xN, tpidr_el0` becomes an `adrp` of that page, with a process-wide random stack guard at +0x28. The Mac used
   Darwin's TPIDRRO_EL0, whose slot read zero here and belongs to the host. Like arm64 Linux, the Mac now returns
