@@ -1402,8 +1402,7 @@ public final class TestActivities {
       ActivityInfo info = ri == null ? null : ri.activityInfo;
       if (info == null || !info.packageName.equals(app.getPackageName())) return;
       List<Activity> running = withWindows();
-      int clearTask = Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK;
-      if (Boolean.getBoolean("apksim.startActivities") && (intent.getFlags() & clearTask) == clearTask) {
+      if (Boolean.getBoolean("apksim.startActivities") && Host.clearsTask(intent)) {
         clearTaskAndLaunch(intent, info, running);
         return;
       }

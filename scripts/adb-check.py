@@ -378,6 +378,18 @@ def logcat_known_lines(serial):
           "zone and UTC, ASCII digits under ar-EG")
 
 
+def clear_task(serial):
+    """Issue 892: `am start --activity-new-task --activity-clear-task`, as an app restarting itself starts its launcher
+    activity, finishes every activity in the task. They stayed stopped, one more per restart, their windows up."""
+    pkg = "dev.apksim.composeapp"
+    adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.SecondActivity")
+    for _ in range(2):
+        adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity", "--activity-new-task", "--activity-clear-task")
+    stack = adb(serial, "shell", "apksim", "stack").strip()
+    if stack != pkg + ".MainActivity=resumed":
+        fail(f"a clear-task start left the task's earlier activities: {stack[:300]!r}")
+
+
 def dumpsys(serial):
     """`dumpsys activity activities|top`, `window windows`, `package`, `alarm`, `jobscheduler` and `notification`, in the
     formats tools grep: ActivityRecord and Window lines, Package [..] with versionName, Alarm and JOB and
@@ -507,6 +519,7 @@ def main():
     uiautomator_dump(serial)
     screenrecord(serial)
     logcat_formats(serial)
+    clear_task(serial)
 
     out = adb(serial, "install", "-t", "-g", apk)
     if "Success" not in out:
@@ -587,7 +600,7 @@ def main():
     if "Success" not in adb(serial, "uninstall", PKG, check=False):
         fail("adb uninstall failed")
     print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
-          " UiAutomation read and tap, input swipe hold, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
+          " UiAutomation read and tap, input swipe hold, clear-task start, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 
 
 if __name__ == "__main__":
