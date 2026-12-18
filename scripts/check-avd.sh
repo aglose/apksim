@@ -10,7 +10,8 @@ cd "$(dirname "$0")/.."
 REPO="$PWD"
 T="$(mktemp -d)"; T="$(cd -P "$T" && pwd)"
 PIDS=()
-trap 'for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null; done; chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
+# `|| true`: under set -e a pid that is already gone would end the trap, and the check, with exit 1.
+trap 'for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done; rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export HOME="$T/h" ANDROID_USER_HOME="$T/h/.android" ANDROID_HOME="$T/sdk"
 unset ANDROID_AVD_HOME ANDROID_SDK_ROOT APKSIM_LAUNCHER_PATH
