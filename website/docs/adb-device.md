@@ -41,7 +41,7 @@ the serial `emulator-N` (or for the only emulator `adb devices` lists), so it ca
 as `emulator-N` with no `adb connect`. The console asks for the token in `~/.emulator_console_auth_token` as the
 emulator's does (adb sends it), or for none when that file is missing or empty; when the file is there but cannot be
 read, the console refuses every command. It answers `kill`, `ping`, `avd name`
-(`apksim_phone`), `avd status`, `help` and apksim's own `status`; the emulator's other console commands (`geo`, `sms`,
+(`apksim_phone`, or the AVD's name below), `avd path`, `avd status`, `help` and apksim's own `status`; the emulator's other console commands (`geo`, `sms`,
 `power`, `network`, `sensor`...) answer `KO: unknown command`: use `adb shell apksim CMD` (location, network, sensor,
 battery). The ports are on loopback only, whatever `--control-bind` says. `scripts/adb-emu-check.py` checks it.
 
@@ -50,3 +50,43 @@ Tools that run an on-device server, such as the Android CLI's `android layout`, 
 
 **Not supported:** other apps alongside the running one, installing a new build or new splits into a running instance (relaunch with them), `am force-stop`, `jdwp` (use `--debug`), and
 shell_v2 exit codes.
+
+## In Android Studio's Device Manager
+
+```bash
+apksim avd install app.apk        # the AVD apksim_phone; --name, --device, --config SAVED to choose
+apksim avd list                   # apksim's AVDs, their apps, whether they run
+apksim avd status                 # what would stop one from starting
+apksim avd uninstall apksim_phone
+```
+
+`apksim avd install` adds an AVD that Android Studio's Device Manager lists beside the emulator's (refresh the list,
+or restart Studio, if it does not show). Its **Start** runs apksim with that APK, as `--adb emulator` (above): the
+app opens in apksim's own window, Studio sees `emulator-N` boot and marks the device running, and Logcat, Run of
+that APK and the rest of the adb device work as usual. **Stop** ends the instance (through the console's `kill`, or
+by ending its process). One AVD runs one app: install another, with `--name`, for another app or device.
+
+The AVD is two entries in `~/.android/avd` (or `$ANDROID_AVD_HOME`): `NAME.ini` and the folder `NAME.avd`, whose
+`user-settings.ini` tells Studio to start a small script in that folder in place of the emulator. Nothing in the
+Android SDK, in Studio or in Studio's settings changes, and the other AVDs still run the emulator. `apksim avd
+uninstall NAME` (or Delete in the Device Manager) removes both entries. Studio still needs the SDK's Android
+Emulator package (35.6.11 or later) to start any AVD; `install` warns when it is missing or older.
+
+What does not work, or works differently:
+
+- **Running Devices:** the device is not shown in Studio's Running Devices window, which needs the emulator's own
+  gRPC service. If Studio opens an empty tab there, turn off Settings > Tools > Emulator > "Launch in the Running
+  Devices tool window".
+- **Run with another build:** Studio's Run installs only the APK the AVD was set up with. For a new build, run
+  `apksim avd install --name NAME new.apk` and restart the AVD. Debug (jdwp) and Apply Changes are not supported
+  (see above; use `--debug`).
+- **Wipe Data, Cold Boot, snapshots:** they do nothing to the app's data. Start with fresh data from a terminal:
+  `apksim --fresh app.apk`.
+- **The API level** is always 36, whatever Studio shows; network speed and latency settings are ignored, and so is a
+  console port: the first free pair is taken.
+- **Other tools** see the AVD too (`emulator -list-avds`, Flutter): the emulator itself cannot start it.
+- **Edit in the Device Manager** may drop the setting that runs apksim. `apksim avd status` says so, and `apksim avd
+  install` again repairs it. `install` again also takes a moved APK or launcher.
+
+Checked with Android Studio 2026.2 (Narwhal Feature Drop 2025.1.2) by running Studio's own classes against the AVD;
+`scripts/avd-check.py` does it.

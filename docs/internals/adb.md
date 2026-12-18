@@ -125,10 +125,73 @@ lines) refuses every client with a `KO: cannot read ...` line and a log line, as
 when it cannot read or create the file: it fails closed. The token is compared as bytes (Latin-1 both sides) and as
 the whole rest of the `auth` line. `KO: unknown command, try 'help'` before auth and for anything it lacks,
 `kill` (`OK: killing emulator, bye bye`, then the control command `quit adb emu kill`, whose words become the exit
-line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|status`, `help`,
+line, `[apksim] exit 0: adb emu kill`; refused in a test run), `ping` (`I am alive!`), `avd name|id|path|status` (see "Android Studio's Device Manager"), `help`,
 and `status` (apksim's: state, package, top activity, seconds since launch, adb port; the emulator has no such
 command, the issue asked for one). A line that looks like an HTTP request ends the session (`Control.looksLikeHttp`: a page's cross-site POST with `kill` as its body, the attack the emulator's token is for, would otherwise work when there is no token file), as do five refused commands before auth; `kill` before the framework is ready logs the exit line and halts at once (Host's loop, which runs `quit`, is not there yet). The launcher always passes its adb server port as `-Dapksim.adbServerPort` (`$ANDROID_ADB_SERVER_PORT`, else 5037): a warm launch has the environment its standby booted with, which may name another port. Loopback only: `--control-bind` does not apply (a note says so). Not done: the emulator's other commands (geo, sms, power, network, sensor,
 rotate, screenrecord...; their control commands are `adb shell apksim CMD`), `--adb emulator` with serve or beam
 (they choose ports themselves), and a check in CI (`scripts/adb-emu-check.py`, Mac, by hand: listed, shell, ping, avd,
 status, an unknown command, a wrong token on a raw socket, kill and the exit line, gone from `adb devices`; then under
 an isolated `$HOME`: `emu ping` with no token file, an unreadable one refusing `kill`, an empty one).
+
+## Android Studio's Device Manager (`apksim avd`)
+Issue 878: an AVD that Studio's Device Manager lists, whose Start runs apksim and whose Stop ends it. `scripts/avd.sh`
+(the launcher's `avd` and `emulator` words, both before the pin's hand-off; the final launch goes through the
+launcher again, which applies the pin).
+
+**The hook.** Studio's `EmulatorCommandBuilder` (its constructor) reads the AVD's `user-settings.ini` key
+`emulatorBinary` and runs `sdkEmulator.resolveSibling(value).normalize()` in place of the SDK's emulator; an absolute
+value is used as written (decompiled from Android Studio 2026.2.2's `plugins/android/lib/android.jar`). `avd install`
+writes that key, naming a shim script in the AVD's own folder (`apksim-emulator`, which `exec`s `LAUNCHER emulator
+"$@"`; LAUNCHER is the path the launcher was run as, Homebrew's `bin/apksim`, as `beam install` does). So nothing in
+the SDK, Studio or its settings is written, every other AVD still runs the emulator, SDK updates replace nothing of
+apksim's, and deleting the AVD removes everything. Rejected: replacing `sdk/emulator/emulator` (breaks its code
+signature seal, overwritten by updates, every AVD then depends on apksim), a second SDK (one per IDE: it would take
+over builds), `studio.emu.params` (adds arguments only, to every AVD) and `config.ini`'s `commandLineOptions` (behind a
+Studio flag, cannot change the binary). Studio still needs an SDK emulator package of 35.6.11 or later (it runs the
+real `emulator-check`); `install` and `status` read `$SDK/emulator/package.xml` and warn.
+
+**The files**, in `$ANDROID_AVD_HOME`, else `$ANDROID_USER_HOME/avd`, else `~/.android/avd` (sdklib's order):
+`NAME.ini` (`path=` the physical folder, written once with no trailing slash; `path.rel` only under the user's Android
+folder; `target=android-36`) and `NAME.avd/` with `config.ini` (`image.sysdir.1` an existing folder outside the SDK,
+`apksim-image/` with a README, so sdklib's status is OK with no system image; arm64; `hw.lcd.*` from the device's
+pixels; no `hw.device.name`, which would make sdklib look the device up, call it missing and rewrite `config.ini` at
+each listing), `user-settings.ini`, the shim, and `apksim-avd.conf`, apksim's marker (`apksim.avd=1`, `apk`,
+`device`, `config`, `launcher`, `version`), a file Studio's Edit wizard does not write. An AVD is apksim's only when
+`NAME.ini`'s folder holds that marker: `install` refuses another AVD's name, `uninstall` refuses another AVD.
+
+**Start.** Studio runs `shim [-netdelay X -netspeed Y] [boot flags] -avd NAME [-qt-hide-window -grpc-use-token
+-idle-grpc-timeout 300]` with `ANDROID_AVD_HOME` and `ANDROID_HOME` set. `apksim emulator` (bash builtins) takes
+`-avd NAME`/`@NAME`, drops the emulator's options it has no use for (a `WARNING | apksim ignores -x` line for
+unknown ones), maps `-no-window` to `--headless` and `-wipe-data` to `--fresh`, answers `-version`, `-accel-check`
+and `-list-avds` itself, and prints `FATAL | reason` on stdout (Studio shows those in a balloon) for a missing marker
+or APK. It writes its pid, with no newline, to `NAME.avd/hardware-qemu.ini.lock` (sdklib's `AvdManager.getPid` reads it
+with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. Then `exec LAUNCHER --avd
+NAME --avd-path PATH --device D [--config C] APK`: the launcher, then the JVM or a warm launch's `apksim-client`, each
+`exec`, so the pid Studio started stays the instance's. `--avd` sets `-Dapksim.avdName`/`avdPath` (both on the
+warm-launch allow-list) and implies `--adb emulator`.
+
+**Running.** Studio's start waits for ddmlib to see `emulator-N` online with that AVD name (console `avd name`) and
+`dev.bootcomplete`. The Device Manager (`LocalEmulatorProvisionerPlugin.claim`) connects to console N, authenticates
+with the token file, asks `avd path` and looks the AVD up by `Path.equals` with its data folder, so `EmulatorConsole`
+answers `avd path` with `--avd-path` exactly as `NAME.ini` has it (`KO` for an instance that is no AVD), and `avd
+id` with the name. `AdbShell`'s `getprop` adds `ro.boot.qemu.avd_name` and `ro.kernel.qemu.avd_name` (not
+`ro.kernel.qemu=1`: apps that look for an emulator would change behaviour), and `am start` ignores
+`--splashscreen-show-icon`, which Studio's Run sends. No `pid_N.ini` discovery file: Studio rejects one without a gRPC
+port, and one with a port would bring gRPC calls.
+
+**Stop.** Studio sends `kill` on the console it claimed (`OK: killing emulator, bye bye`, the `[apksim] exit 0: adb
+emu kill` line); when that fails it ends the pid in the lock file (SIGTERM: a cold JVM runs its shutdown hooks; a
+warm launch's client takes it and the instance ends with exit 130). The lock file stays (the shim has `exec`ed):
+Studio's `reloadAvd` and the next start treat a dead pid as stale.
+
+**Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
+with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 36 and the shim as
+`emulatorBinary`, and leaves `config.ini` alone; `EmulatorCommandBuilder.build()` runs the shim for the tool window,
+quick boot, cold boot and a snapshot; each of those command lines boots `emulator-N` (cold and warm), adblib's
+`EmulatorConsole` authenticates and gets back an `avd path` equal to the AVD's data folder, `getPid` reads the
+started pid, and `adb emu kill` and `ProcessHandle.destroy` each end it. Not done: a click on Start and Stop in a
+running Studio (the check never starts Studio; the owner's manual check), the Running Devices window (needs the
+emulator's gRPC `EmulatorController`; the instance shows in apksim's window), Run of another build than the
+registered APK (refused as for any instance; relaunch-on-install is a follow-up), Wipe Data, cold boot and snapshots
+(no effect on app data), `-netspeed`/`-netdelay`/`-port`, `apksim os` or several APKs per AVD, and whether Studio's
+Edit wizard keeps `emulatorBinary` (`avd status` says when it is gone; `install` again repairs).

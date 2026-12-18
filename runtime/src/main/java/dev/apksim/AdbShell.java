@@ -611,6 +611,13 @@ final class AdbShell {
     p.put("ro.build.display.id", "apksim");
     p.put("ro.build.fingerprint", "apksim/apksim/apksim_" + d.name() + ":REL/apksim/1:userdebug/test-keys");
     p.put("apksim.package", String.valueOf(System.getProperty("apksim.package")));
+    // An instance started as an AVD (`apksim avd`): its name where an emulator reports it, for tools that read the
+    // property rather than the console. Not ro.kernel.qemu=1: apps that look for an emulator would change behaviour.
+    String avd = System.getProperty("apksim.avdName");
+    if (avd != null && !avd.isBlank()) {
+      p.put("ro.boot.qemu.avd_name", avd);
+      p.put("ro.kernel.qemu.avd_name", avd);
+    }
     p.putAll(SET_PROPS);
     return p;
   }
@@ -1054,7 +1061,8 @@ final class AdbShell {
           case "--activity-reorder-to-front" -> in.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
           case "-W" -> p.wait = true;
           case "--brief" -> p.brief = true;
-          case "-S", "-D", "-N", "--receiver-foreground", "--receiver-registered-only", "--track-allocation", "--streaming" -> {
+          // --splashscreen-show-icon: Android Studio's Run sends it.
+          case "-S", "-D", "-N", "--splashscreen-show-icon", "--receiver-foreground", "--receiver-registered-only", "--track-allocation", "--streaming" -> {
             // Restart, debugger and profiler options: nothing to do here.
           }
           case "--user", "-R", "-P", "--start-profiler", "--sampling", "--attach-agent", "--display", "--windowingMode",

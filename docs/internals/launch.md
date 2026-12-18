@@ -6,7 +6,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## The launcher
 - `apksim use [X.Y.Z|latest|default]` (`scripts/use.sh`) pins an installed release to another one; `apksim inspect
   [optional|on|off]` sets the beam inspector and restarts the agent. Both are handled before the pin's hand-off
-  (docs/beam.md "Versions"). The pin and its releases are in `~/.apksim-versions`, never under the state folder: apps
+  (docs/beam.md "Versions"). `apksim avd ...` and `apksim emulator ...` (`scripts/avd.sh`, issue 878, adb.md
+  "Android Studio's Device Manager") are handled there too: an AVD's shim names the launcher, and `emulator` ends by
+  running the launcher again with `--avd`, which the pin then applies to. The pin and its releases are in `~/.apksim-versions`, never under the state folder: apps
   may write that, and the launcher runs the pin unsandboxed. `scripts/check-use.sh` (CI) checks both.
   The beam agent changes the pin too, for a page (`VersionSwitch`, docs/beam.md "Versions", issue 768): the launcher
   gives `apksim beam` the install's folder in `APKSIM_INSTALL`, kept across the hand-off, since a pinned release

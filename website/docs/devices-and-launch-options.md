@@ -287,6 +287,7 @@ rate. It is the biggest saving for many headless instances: the test app's Shade
 | `--control-bind ADDR` | The address the control channel and adb listen on (containers) |
 | `--control-token-file FILE` | The control channel answers only connections that first send `auth` and the token in FILE (16+ characters): for a port other programs can reach |
 | `--adb PORT\|auto` | Make the instance an [adb device](adb-device.md) |
+| `--avd NAME --avd-path DIR` | The AVD the instance is, for [Android Studio's Device Manager](adb-device.md#in-android-studios-device-manager) (`apksim avd install` sets it up; implies `--adb emulator`) |
 | `--shot FILE` | Save a screenshot of the first frame |
 | `--exit-after-first-frame` | Quit once the first frame is shown (benchmarks, smoke tests) |
 

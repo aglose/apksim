@@ -20,7 +20,7 @@ import java.nio.file.Path;
  * `OK` line. So an instance reached as `localhost:PORT` (`adb connect`) cannot have one: AdbServer listens on N + 1 and
  * announces itself to the adb server (`host:emulator:N+1`, as an emulator does) to be listed as `emulator-N`, and this
  * console listens on N. Commands, worded as the emulator's: `kill` (quits through the usual exit line), `ping`, `avd
- * name|status`, `help`, `quit`/`exit`, and apksim's own `status` (package, top activity, uptime). The emulator's other
+ * name|id|path|status` (the AVD of `--avd`, which `apksim avd` sets up for Android Studio's Device Manager), `help`, `quit`/`exit`, and apksim's own `status` (package, top activity, uptime). The emulator's other
  * commands (geo, sms, power, network, sensor, rotate...) answer `KO: unknown command`: use `adb shell apksim CMD`.
  */
 final class EmulatorConsole {
@@ -158,7 +158,7 @@ final class EmulatorConsole {
             + "    auth             authenticate (with the token in ~/" + TOKEN_FILE + ")\r\n"
             + "    kill             quit this apksim instance\r\n"
             + "    ping             check if the console is alive\r\n"
-            + "    avd              name and status of the virtual device\r\n"
+            + "    avd              name, id, path and status of the virtual device\r\n"
             + "    status           apksim: the package, its top activity and the uptime\r\n"
             + "    quit|exit        close this console session\r\n"
             + "\r\nother emulator commands: adb shell apksim CMD (docs/adb.md)\r\nOK\r\n";
@@ -168,10 +168,14 @@ final class EmulatorConsole {
       }
       case "avd" -> {
         String sub = w.length > 1 ? w[1].toLowerCase(java.util.Locale.ROOT) : "";
+        String path = avdPath();
         return switch (sub) {
-          case "name" -> "apksim_phone\r\nOK\r\n";
+          case "name", "id" -> avdName() + "\r\nOK\r\n";
+          // Android Studio's Device Manager claims a running emulator by this path, compared with its AVD's data folder
+          // as a Path: it is given back exactly as `apksim avd` wrote it into NAME.ini.
+          case "path" -> path != null ? path + "\r\nOK\r\n" : "KO: this instance is no AVD (apksim avd install)\r\n";
           case "status" -> "virtual device is running\r\nOK\r\n";
-          default -> "KO: avd " + (sub.isEmpty() ? "needs a subcommand: name, status" : "has no '" + sub + "' here: name, status") + "\r\n";
+          default -> "KO: avd " + (sub.isEmpty() ? "needs a subcommand: name, id, path, status" : "has no '" + sub + "' here: name, id, path, status") + "\r\n";
         };
       }
       case "status" -> {
@@ -181,6 +185,18 @@ final class EmulatorConsole {
         return "KO: unknown command, try 'help'\r\n";
       }
     }
+  }
+
+  /** The AVD's name: `--avd NAME` (`apksim avd`), else apksim_phone. */
+  static String avdName() {
+    String n = System.getProperty("apksim.avdName");
+    return n != null && !n.isBlank() ? n : "apksim_phone";
+  }
+
+  /** The AVD's folder as its NAME.ini names it (`--avd-path`), or null for an instance that is no AVD. */
+  static String avdPath() {
+    String p = System.getProperty("apksim.avdPath");
+    return p != null && !p.isBlank() ? p : null;
   }
 
   /** apksim's own `status`: the app's package, its top activity (`none` before the first), and seconds since launch. */

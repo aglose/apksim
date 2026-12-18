@@ -5,6 +5,8 @@ option	value	cli	serve	beam	mcp	note
 --anr-timeout	value	yes	no: sessions run with the default 5	no: sessions run with the default 5	no: sessions run with the default 5	
 --appearance	value	yes	yes	yes	yes	as a session option on serve and beam
 --audio	value	yes	yes	yes	yes	
+--avd	value	yes	no: writes outside the state folder (an AVD's shim does)	no: opens a port	no: opens a port	the AVD of apksim avd (implies --adb emulator)
+--avd-path	value	yes	no: writes outside the state folder (an AVD's shim does)	no: opens a port	no: opens a port	the AVD's folder, as its NAME.ini names it
 --biometrics	value	yes	yes	yes	yes	
 --ble	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
 --bluetooth	value	yes	yes	yes	yes	

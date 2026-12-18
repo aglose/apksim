@@ -39,6 +39,12 @@ case "${1:-}" in
   # Saved launch options (docs/saved-options.md) and the Finder opener; both are run by scripts, not the launcher.
   config) shift; exec "$ROOT/scripts/launch-config.sh" "${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}" "$@" ;;
   finder) shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
+  # An AVD that Android Studio's Device Manager lists and starts (docs/internals/adb.md "Android Studio's Device
+  # Manager"): `avd install|uninstall|list|status`, and `emulator`, what the AVD's shim runs for Studio's Start. Both
+  # here, ahead of the pin, as `beam install` is: the shim names this launcher, and `emulator` ends by launching it
+  # again with --avd, which the pin then applies to.
+  avd) shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" "$@" ;;
+  emulator) shift; exec "$ROOT/scripts/avd.sh" "${BASH_SOURCE[0]}" emulator "$@" ;;
   inspect)
     case "${2:-optional}" in on|optional|off) ;; *) echo "apksim inspect [optional|on|off]" >&2; exit 2 ;; esac
     "${BASH_SOURCE[0]}" beam config inspect-network "${2:-optional}"
@@ -178,6 +184,8 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim --version | --train | --stop-standbys
        apksim config set|add|show|list|rm|path [NAME] [OPTION...]   saved launch options; apksim --config NAME, --no-defaults
        apksim finder install [--default]|remove|status   open .apk files from Finder (docs/saved-options.md)
+       apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
+                                           an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
@@ -194,6 +202,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
   --adb PORT|auto|emulator      adb device (adb connect localhost:PORT); emulator: listed as emulator-N, adb emu works
+  --avd NAME --avd-path DIR     the AVD this instance is, for Android Studio (`apksim avd install` sets it up)
   --headless, --window front|nofocus|background|minimized|hidden   (with --instrument: watch the tests in a window)
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
@@ -532,6 +541,12 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       [[ "$2" == emulator ]] && EXTRA+=("-Dapksim.adbServerPort=${ANDROID_ADB_SERVER_PORT:-5037}")
       [[ "$2" == emulator && -n "${HOME:-}" ]] && EXTRA+=("-Dapksim.consoleTokenFile=$HOME/.emulator_console_auth_token")
       shift 2 ;;
+    # The AVD this instance is (`apksim avd`, which the AVD's shim passes): the console's `avd name|path` answer them,
+    # and Android Studio's Device Manager claims the instance by that path. Implies --adb emulator.
+    --avd)
+      [[ "$2" =~ ^[a-zA-Z0-9._-]+$ ]] || { echo "--avd: an AVD name is letters, digits, '.', '_' and '-'" >&2; exit 2; }
+      EXTRA+=("-Dapksim.avdName=$2"); AVD_NAME="$2"; shift 2 ;;
+    --avd-path) [[ "$2" == /* ]] || { echo "--avd-path takes an absolute folder" >&2; exit 2; }; EXTRA+=("-Dapksim.avdPath=$2"); shift 2 ;;
     --jvm) EXTRA+=("$2"); USER_JVM=1; shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache).
@@ -840,6 +855,16 @@ if [[ -z "${STANDBY_SOCK:-}" ]]; then
   if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then EXTRA+=("-Dapksim.restart=$APKSIM_RESTART"); fi
 fi
 [[ -n "${RECORD_MODE:-}" && -z "${RECORD_DIR:-}" ]] && { echo "--record needs --record-dir DIR" >&2; exit 2; }
+if [[ -n "${AVD_NAME:-}" ]]; then
+  ADB_OPT=""
+  for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == -Dapksim.adb=* ]] && ADB_OPT="${e#*=}"; done
+  if [[ -z "$ADB_OPT" ]]; then
+    EXTRA+=("-Dapksim.adb=emulator" "-Dapksim.adbServerPort=${ANDROID_ADB_SERVER_PORT:-5037}")
+    [[ -n "${HOME:-}" ]] && EXTRA+=("-Dapksim.consoleTokenFile=$HOME/.emulator_console_auth_token")
+  elif [[ "$ADB_OPT" != emulator ]]; then
+    echo "--avd needs --adb emulator (it implies it), not --adb $ADB_OPT" >&2; exit 2
+  fi
+fi
 # A debugger attached with --jvm (not only --debug) stops the main thread at a breakpoint: that is not an ANR.
 for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == *jdwp* ]] && { EXTRA+=("-Dapksim.anrTimeout=0"); break; }; done
 [[ -n "${NET_HOSTS:-}" ]] && EXTRA+=("-Dapksim.networkHost=$NET_HOSTS")
@@ -951,7 +976,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
   [[ "${APKSIM_DEVICE_PATHS:-1}" == 0 ]] && { WARM_OK=""; COLD_OPT="APKSIM_DEVICE_PATHS=0"; }
   for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$e" in
-      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*) ;;
+      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
