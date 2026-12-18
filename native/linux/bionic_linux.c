@@ -12,6 +12,7 @@
 #include <locale.h>
 #include <netdb.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -477,6 +478,49 @@ static int s_cond_timedwait_monotonic(void *c, void *m, const struct timespec *t
   return pthread_cond_clockwait(host_cond(c), host_mutex(m), CLOCK_MONOTONIC, t);
 }
 
+// Unnamed semaphores (issue 848): glibc's work, but bionic's sem_t is 16 bytes and only int-aligned, while glibc's
+// keeps a 64-bit atomic at its start (a fault on arm64 at an address that is 4 mod 8, as for condition variables). So
+// each holds a pointer to a glibc sem_t, made by sem_init or, for one left all zeros, on first use with a count of 0.
+static sem_t *host_sem(void *s) {
+  Shell *sh = shell_of(s);
+  void *h = atomic_load(&sh->host);
+  if (h) return h;
+  sem_t *n = malloc(sizeof *n);
+  sem_init(n, 0, 0);
+  if (atomic_compare_exchange_strong(&sh->host, &h, n)) return n;
+  sem_destroy(n);
+  free(n);
+  return atomic_load(&sh->host);
+}
+static int s_sem_init(void *s, int pshared, unsigned value) {
+  sem_t *n = malloc(sizeof *n);
+  if (sem_init(n, 0, value)) {
+    free(n);
+    return -1;
+  }
+  atomic_store(&shell_of(s)->host, n);
+  return 0;
+}
+static int s_sem_destroy(void *s) {
+  sem_t *h = atomic_exchange(&shell_of(s)->host, NULL);
+  if (h) {
+    sem_destroy(h);
+    free(h);
+  }
+  return 0;
+}
+static int s_sem_post(void *s) { return sem_post(host_sem(s)); }
+static int s_sem_wait(void *s) { return sem_wait(host_sem(s)); }
+static int s_sem_trywait(void *s) { return sem_trywait(host_sem(s)); }
+static int s_sem_timedwait(void *s, const struct timespec *t) { return sem_timedwait(host_sem(s), t); }
+static int s_sem_clockwait(void *s, clockid_t k, const struct timespec *t) { return sem_clockwait(host_sem(s), k, t); }
+static int s_sem_timedwait_monotonic(void *s, const struct timespec *t) { return sem_clockwait(host_sem(s), CLOCK_MONOTONIC, t); }
+static int s_sem_getvalue(void *s, int *v) { return sem_getvalue(host_sem(s), v); }
+// bionic has no named semaphores; glibc's would hand back a sem_t the calls above cannot take.
+static void *s_sem_open(const char *name, int flags, ...) { errno = ENOSYS; return NULL; }
+static int s_sem_close(void *s) { errno = EINVAL; return -1; }
+static int s_sem_unlink(const char *name) { errno = ENOENT; return -1; }
+
 
 // Destructors registered by loaded code would run after the JVM has torn things down; skip them.
 static int s_cxa_atexit(void (*f)(void *), void *a, void *d) { return 0; }
@@ -543,6 +587,10 @@ static const Entry table[] = {
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
+    E("sem_init", s_sem_init), E("sem_destroy", s_sem_destroy), E("sem_post", s_sem_post), E("sem_wait", s_sem_wait),
+    E("sem_trywait", s_sem_trywait), E("sem_timedwait", s_sem_timedwait), E("sem_timedwait_monotonic_np", s_sem_timedwait_monotonic),
+    E("sem_clockwait", s_sem_clockwait), E("sem_getvalue", s_sem_getvalue), E("sem_open", s_sem_open), E("sem_close", s_sem_close),
+    E("sem_unlink", s_sem_unlink),
 #ifdef __x86_64__
     E("__tls_get_addr", elf_tls_get_addr),
 #else

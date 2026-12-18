@@ -175,7 +175,8 @@ test app's `jniLibs` for arm64-v8a and x86_64; the `.so` files are committed so 
 `NativeLoaderTest` in the suite, so on the Mac and in both Linux images: the nonzero stack guard through the thread pointer,
 a relocated string table after RELRO read on a native thread, fortified memchr,
 TLS on several threads with registers live across the access (TLSDESC on arm64), barriers (reused, destroyed at once), mutexes and condition
-variables at 4 mod 8 (boxed on both Linux architectures), thread attributes with `pthread_getattr_np` and an app-supplied stack, setjmp/longjmp into bionic's jmp_buf, and
+variables at 4 mod 8 (boxed on both Linux architectures), unnamed semaphores at 4 mod 8 (`sem`: a wait that blocks until
+another thread posts, timed waits), thread attributes with `pthread_getattr_np` and an app-supplied stack, setjmp/longjmp into bionic's jmp_buf, and
 what Flutter's engine and Dart need first (`pipe2`, `eventfd`, epoll level-triggered, edge-triggered and one-shot, system
 properties, CPU affinity; libandroid's asset calls, `assets`; native.md), ioctl's FIOCLEX with a stale third
 argument, bionic-only fortify calls, h_errno and ATrace (`ioctl`, `bionicExtras`), overloads bound by their long JNI

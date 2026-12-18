@@ -540,6 +540,115 @@ static int s_barrier_wait(void *b) {
   pthread_mutex_unlock(&h->m);
   return 0;
 }
+// Unnamed semaphores: macOS's sem_init fails with ENOSYS, so a library that takes it as infallible (as it is on
+// Android) found every sem_wait returning at once (issue 848: a thread handed a pointer to its stack to another and
+// returned before that one read it). Android's sem_t is 16 bytes, int-aligned; it holds a pointer to this, made by
+// sem_init or, for one left all zeros, on first use (a count of 0, as bionic reads it). Waits are relative waits
+// measured on the deadline's clock, as cond_wait_until's; none returns EINTR (a condition variable wait is not
+// interrupted by a signal; bionic's may be, for apps targeting API 24 and up, so callers already retry).
+typedef struct { pthread_mutex_t m; pthread_cond_t c; unsigned count; } Sem;
+#define A_SEM_VALUE_MAX 0x3fffffffu  // bionic's SEM_VALUE_MAX
+static Sem *sem_new(unsigned value) {
+  Sem *n = malloc(sizeof *n);
+  pthread_mutex_init(&n->m, NULL);
+  pthread_cond_init(&n->c, NULL);
+  n->count = value;
+  return n;
+}
+static void sem_free(Sem *h) {
+  pthread_cond_destroy(&h->c);
+  pthread_mutex_destroy(&h->m);
+  free(h);
+}
+static Sem *host_sem(void *s) {
+  Shell *sh = shell_of(s);
+  void *h = atomic_load(&sh->host);
+  if (h) return h;
+  Sem *n = sem_new(0);
+  if (atomic_compare_exchange_strong(&sh->host, &h, n)) return n;
+  sem_free(n);
+  return atomic_load(&sh->host);
+}
+static int s_sem_init(void *s, int pshared, unsigned value) {
+  if (value > A_SEM_VALUE_MAX) { set_errno(EINVAL); return -1; }
+  atomic_store(&shell_of(s)->host, sem_new(value));
+  return 0;
+}
+static int s_sem_destroy(void *s) {
+  Sem *h = atomic_exchange(&shell_of(s)->host, NULL);
+  if (h) sem_free(h);
+  return 0;
+}
+static int s_sem_post(void *s) {
+  Sem *h = host_sem(s);
+  pthread_mutex_lock(&h->m);
+  if (h->count >= A_SEM_VALUE_MAX) {
+    pthread_mutex_unlock(&h->m);
+    set_errno(EOVERFLOW);
+    return -1;
+  }
+  h->count++;
+  pthread_cond_signal(&h->c);
+  pthread_mutex_unlock(&h->m);
+  return 0;
+}
+static int s_sem_trywait(void *s) {
+  Sem *h = host_sem(s);
+  pthread_mutex_lock(&h->m);
+  int ok = h->count > 0;
+  if (ok) h->count--;
+  pthread_mutex_unlock(&h->m);
+  if (!ok) { set_errno(EAGAIN); return -1; }
+  return 0;
+}
+static int s_sem_wait(void *s) {
+  Sem *h = host_sem(s);
+  pthread_mutex_lock(&h->m);
+  while (h->count == 0) pthread_cond_wait(&h->c, &h->m);
+  h->count--;
+  pthread_mutex_unlock(&h->m);
+  return 0;
+}
+// Until an absolute deadline [t] on Android's clock [clk] (0 realtime, 1 monotonic). As bionic, an available count
+// is taken even when the deadline is invalid or past; an invalid one is EINVAL only when the call would block.
+static int sem_wait_until(void *s, int clk, const struct timespec *t) {
+  Sem *h = host_sem(s);
+  pthread_mutex_lock(&h->m);
+  int r = 0;
+  while (h->count == 0) {
+    if (!t || t->tv_nsec < 0 || t->tv_nsec >= 1000000000L) { r = EINVAL; break; }
+    struct timespec now, rel;
+    s_clock_gettime(clk, &now);
+    rel.tv_sec = t->tv_sec - now.tv_sec;
+    rel.tv_nsec = t->tv_nsec - now.tv_nsec;
+    if (rel.tv_nsec < 0) { rel.tv_nsec += 1000000000L; rel.tv_sec--; }
+    if (rel.tv_sec < 0 || (rel.tv_sec == 0 && rel.tv_nsec == 0)) { r = ETIMEDOUT; break; }
+    pthread_cond_timedwait_relative_np(&h->c, &h->m, &rel);
+  }
+  if (!r) h->count--;
+  pthread_mutex_unlock(&h->m);
+  if (r) { set_errno(r); return -1; }
+  return 0;
+}
+static int s_sem_timedwait(void *s, const struct timespec *t) { return sem_wait_until(s, 0, t); }
+static int s_sem_timedwait_monotonic(void *s, const struct timespec *t) { return sem_wait_until(s, 1, t); }
+static int s_sem_clockwait(void *s, int clk, const struct timespec *t) {
+  if (clk != 0 && clk != 1) { set_errno(EINVAL); return -1; }
+  return sem_wait_until(s, clk, t);
+}
+static int s_sem_getvalue(void *s, int *v) {
+  Sem *h = host_sem(s);
+  pthread_mutex_lock(&h->m);
+  *v = (int)h->count;
+  pthread_mutex_unlock(&h->m);
+  return 0;
+}
+// Named semaphores: bionic has none (sem_open fails with ENOSYS). macOS's would hand back its own sem_t, which the
+// calls above cannot take, so they fail here as on Android.
+static void *s_sem_open(const char *name, int flags, ...) { set_errno(ENOSYS); return NULL; }
+static int s_sem_close(void *s) { set_errno(EINVAL); return -1; }
+static int s_sem_unlink(const char *name) { set_errno(ENOENT); return -1; }
+
 static int s_barrierattr_init(int *a) { *a = 0; return 0; }
 static int s_barrierattr_destroy(int *a) { return 0; }
 static int s_barrierattr_setpshared(int *a, int v) { *a = v; return 0; }
@@ -1522,6 +1631,10 @@ static const Entry table[] = {
     E("pthread_barrier_wait", s_barrier_wait), E("pthread_barrierattr_init", s_barrierattr_init),
     E("pthread_barrierattr_destroy", s_barrierattr_destroy), E("pthread_barrierattr_setpshared", s_barrierattr_setpshared),
     E("pthread_barrierattr_getpshared", s_barrierattr_getpshared),
+    E("sem_init", s_sem_init), E("sem_destroy", s_sem_destroy), E("sem_post", s_sem_post), E("sem_wait", s_sem_wait),
+    E("sem_trywait", s_sem_trywait), E("sem_timedwait", s_sem_timedwait), E("sem_timedwait_monotonic_np", s_sem_timedwait_monotonic),
+    E("sem_clockwait", s_sem_clockwait), E("sem_getvalue", s_sem_getvalue), E("sem_open", s_sem_open), E("sem_close", s_sem_close),
+    E("sem_unlink", s_sem_unlink),
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),

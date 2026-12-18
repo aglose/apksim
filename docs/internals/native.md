@@ -81,6 +81,24 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   that logs `[apksim] exit 134: native abort: MESSAGE` (the message from `android_set_abort_message`, a C++ uncaught
   exception's text): before, a native abort ended the process with nothing after the library's own line (issue 477).
   Mac only (Linux has no such line yet). It replaces the JVM's own SIGABRT disposition, so a JVM-internal abort prints it too.
+- Unnamed POSIX semaphores (issue 848): `sem_init`, `sem_destroy`, `sem_post`, `sem_wait`, `sem_trywait`,
+  `sem_timedwait` (a CLOCK_REALTIME deadline), `sem_timedwait_monotonic_np`, `sem_clockwait` (realtime or monotonic)
+  and `sem_getvalue`. Bionic's `sem_t` is 16 bytes and only int-aligned, so it holds a pointer (`shell_of`, as for
+  mutexes) to state made by `sem_init`, or with a count of 0 at first use for one left all zeros, and freed by
+  `sem_destroy`. On the Mac that state is a mutex, a condition variable and a count: macOS's `sem_init` answers -1
+  ENOSYS, and `bionic_lookup` fell through to it, so a library that takes `sem_init` as infallible (as it is on
+  Android) had every `sem_wait` return at once. The reported app handed a pointer to a request on its stack to an
+  event-loop thread and waited on a semaphore; the other thread read the request after the caller had returned and
+  used a garbage id as an index (SIGSEGV). Timed waits are relative waits measured on the deadline's clock, an
+  available count is taken even past the deadline, an invalid deadline is EINVAL only when the call would block, a
+  post past bionic's SEM_VALUE_MAX (0x3fffffff) is EOVERFLOW, as bionic. No wait returns EINTR: bionic does when a
+  signal handler interrupts one (apps targeting API 24 and up), so callers already retry, and a condition variable
+  wait is not interrupted.
+  On Linux the state is a glibc `sem_t` (whose 64-bit atomic would fault at 4 mod 8 on arm64, as condition variables
+  did). Named semaphores fail as bionic's: `sem_open` NULL with ENOSYS, `sem_close` EINVAL, `sem_unlink` ENOENT
+  (macOS's and glibc's would hand back a `sem_t` the calls above cannot take). Not done: process-shared semaphores
+  across processes (`pshared` is ignored; there is one process). `loaderfixture.c` `sem` /
+  `NativeLoaderTest.semaphoresBlockUntilPostedAtFourModEight`, which fails before the fix with `sem_init failed: errno 38`.
 - `setpriority` (Mac only) answers 0 and changes nothing: macOS refuses a Linux tid with ESRCH, and Flutter's engine logs a
   failure for each thread it sets a priority on. `loaderfixture.c` `priority` / `NativeLoaderTest.setpriorityOnOwnThreadsSucceeds`.
 - `bionic_events.c` (Mac only; Linux has glibc's), what Dart's event handler (every Flutter app aborted at `pipe2`,
