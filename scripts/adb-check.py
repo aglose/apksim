@@ -296,19 +296,20 @@ def logcat_known_lines(serial):
             if not recs or recs[-1][6] != "LcStream" or recs[-1][7] != b"streamed" or recs[-1][5] != 4:
                 fail(f"logcat -B through shell: {recs[-1:]!r}")
 
-    # a message longer than a payload: cut at 4068 bytes, not inside a character
-    long_msg = "x" + "\u00e9" * 2100
-    adb(serial, "shell", "log", "-t", "LcTrunc", long_msg)
-    recs = [r for r in records(run("exec-out", "logcat", "-d", "-B", "-s", "LcTrunc")) if r[6] == "LcTrunc"]
+    # a message longer than a payload: cut at 4068 bytes, not inside a character. adb takes no command over 4 KB, so
+    # a one-letter tag (4064 bytes of room) and 4071 bytes, whose byte 4064 is inside an e-acute (cut to 4063)
+    long_msg = "x" + "\u00e9" * 2035
+    adb(serial, "shell", "log", "-t", "T", long_msg)
+    recs = [r for r in records(run("exec-out", "logcat", "-d", "-B", "-s", "T")) if r[6] == "T"]
     if not recs:
         fail("logcat -B: the long line is missing")
     msg = recs[-1][7]
-    payload = 1 + len(b"LcTrunc") + 1 + len(msg) + 1
     try:
         text = msg.decode("utf-8")
     except UnicodeDecodeError:
         fail(f"logcat -B: the long message was cut inside a character: ...{msg[-4:]!r}")
-    if payload != 4067 or not long_msg.startswith(text):  # 4068 would cut an e-acute in two
+    payload = 1 + 1 + 1 + len(msg) + 1
+    if payload != 4067 or not long_msg.startswith(text):
         fail(f"logcat -B: the long message's payload is {payload} bytes, {len(text)} characters")
 
     # -T TIME at a line's own time: that line and later ones, none before (epoch and date forms, inclusive)

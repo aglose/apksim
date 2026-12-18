@@ -67,7 +67,7 @@ when the API level has it; `logcat --proto` only for API 36 and up, behind a Stu
 nowhere: the empty window of the report. Checked by running Studio's own `LogcatHeaderParser` (EPOCH_FORMAT and
 STANDARD_FORMAT) over the output (every header parsed) and a parser of AOSP's `struct logger_entry` over `-B`, live
 and with `-d`; `adb-check.py` checks both (Studio's header regex, ASCII digits only, the record layout), and with lines
-of its own (`log -t`): streaming through `shell:` in text and `-B`, a 4201-byte message cut to 4057 bytes (not inside
+of its own (`log -t`): streaming through `shell:` in text and `-B`, a 4071-byte message cut to 4063 bytes (not inside
 a character), `-T` at a line's own time in both forms, `threadtime,uid` and `time,uid`, `time,year,UTC` against the
 epoch, `zone` and `zone,zone`, and four formats under `locale ar-EG`. Each line of a multi-line message (a stack trace) is an entry of its own, so `-v long` gives it a header and `-B` a
 record per line, where a device has one per `Log` call (Studio still reads it). Not done: `--proto` (answered
