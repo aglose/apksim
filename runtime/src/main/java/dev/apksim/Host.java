@@ -1587,8 +1587,9 @@ public class Host {
    * SINGLE_TOP to a singleTask activity); stacked as a second copy, that one finished at once and the first saw a
    * cancel. Activities that are finishing do not count as being above it (the redirect activity itself). Still stacked,
    * as every start was: a standard activity under CLEAR_TOP alone (finished and made again on a device), and a start
-   * for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task (updateActivityStack). Approximate: there is one stack, so a singleInstance activity's return
-   * finishes what is above it, where a device keeps those in another task.
+   * for a result. NEW_TASK | CLEAR_TASK is a fresh instance over an emptied task (updateActivityStack). Approximate:
+   * there is one stack, so a singleInstance activity's return finishes what is above it, where a device keeps those in
+   * another task.
    */
   private boolean deliverToRunning(String name, Intent intent) throws Exception {
     android.content.pm.ActivityInfo info;
