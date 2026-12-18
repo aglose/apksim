@@ -1,15 +1,25 @@
 // A library loaded first as another's DT_NEEDED, then by the app itself (System.loadLibrary or System.load): ART runs
 // its JNI_OnLoad at that second load, as the linker never does. fbjni under React Native's SoLoader is loaded that way
 // (libreactnative.so needs libfbjni.so, then HybridData loads fbjni), and registers its natives in JNI_OnLoad.
-// Both define onload_interposed: the parent's forwards to the child's with dlsym(RTLD_NEXT) (issue 875), which
-// bionic finds in the caller's dependencies and apksim once answered with the parent's own definition.
-// Built twice (build.sh): libonloadchild.so (-DCHILD), and libonloadparent.so, which needs it.
+// dlsym(RTLD_NEXT) from the parent (issue 875; apksim once answered with the caller's own definition). Bionic searches
+// the RTLD_GLOBAL libraries loaded after the caller, then the caller's local group (its dependencies, breadth first):
+// - onload_interposed: the parent's forwards to the child's, its dependency (107);
+// - onload_deep: to the grandchild's, a dependency of the child only (213);
+// - onload_later: to libonloadlater1.so's, which the parent opens RTLD_GLOBAL after it loaded, then libonloadlater2.so
+//   (also defining it): the first loaded after the caller wins, ahead of the child's own definition (301).
+// Built five times (build.sh): libonloadgrand.so (-DGRAND), libonloadchild.so (-DCHILD), which needs it,
+// libonloadlater1.so and libonloadlater2.so (-DLATER=1, 2), and libonloadparent.so, which needs the child.
 #include <dlfcn.h>
 #include <jni.h>
 
-#ifdef CHILD
+#if defined(GRAND)
+int onload_deep(void) { return 13; }
+#elif defined(LATER)
+int onload_later(void) { return LATER; }
+#elif defined(CHILD)
 int onload_child_value(void) { return 42; }
 int onload_interposed(void) { return 7; }
+int onload_later(void) { return 9; }
 
 static jint child_value(JNIEnv *env, jclass c) { return onload_child_value(); }
 
@@ -36,5 +46,26 @@ int onload_interposed(void) {
   return next() + 100;
 }
 
+int onload_deep(void) {
+  int (*next)(void) = (int (*)(void))dlsym(RTLD_NEXT, "onload_deep");
+  if (!next) return -2;
+  if (next == onload_deep) return -1;
+  return next() + 200;
+}
+
+int onload_later(void) {
+  int (*next)(void) = (int (*)(void))dlsym(RTLD_NEXT, "onload_later");
+  if (!next) return -2;
+  if (next == onload_later) return -1;
+  return next() + 300;
+}
+
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_rtldNext(JNIEnv *env, jclass c) { return onload_interposed(); }
+
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_rtldNextDeep(JNIEnv *env, jclass c) { return onload_deep(); }
+
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_rtldNextLater(JNIEnv *env, jclass c) {
+  if (!dlopen("libonloadlater1.so", RTLD_NOW | RTLD_GLOBAL) || !dlopen("libonloadlater2.so", RTLD_NOW | RTLD_GLOBAL)) return -3;
+  return onload_later();
+}
 #endif

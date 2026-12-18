@@ -1366,6 +1366,8 @@ static const char *check_libc_names(void) {
 // An interposer (issue 875): this library defines getpagesize and forwards to the next definition, as a library that
 // wraps __cxa_throw or malloc does. dlsym(RTLD_NEXT) must skip the caller's own: apksim's searched every library, so
 // it handed back this function, which called itself until the stack overflowed. A depth guard reports that instead.
+// It is exported for the whole process: apksim binds later libraries' getpagesize imports to it (every library is global
+// there), which is harmless, as it forwards to the C library's and its guard is per thread.
 #include <dlfcn.h>
 static __thread int pagesize_depth;
 int getpagesize(void) {

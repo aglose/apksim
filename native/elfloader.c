@@ -185,10 +185,10 @@ void *elf_find_global(const char *name) {
 
 // dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
 // own, so an interposer (a library defining __cxa_throw that forwards to the real one) does not call itself forever.
-// Bionic searches the libraries loaded after the caller, then the caller's local group past it (its dependencies).
-// The list here is newest first and a library's dependencies load before it, so: the libraries ahead of the caller in
-// the list (the nearest, first loaded after it, wins), then the caller's DT_NEEDED libraries. NULL when neither has
-// it: the caller's bionic shim and host libraries come next.
+// Bionic searches the libraries loaded after the caller, then the caller's local group past it (its dependencies,
+// breadth first). The list here is newest first and a library's dependencies load before it, so: the libraries ahead
+// of the caller in the list (the nearest, first loaded after it, wins), then the caller's DT_NEEDED libraries and
+// theirs, breadth first. NULL when neither has it: the caller's bionic shim and host libraries come next.
 void *elf_find_next(const void *caller, const char *name) {
   Module *self = elf_module_for(caller);
   if (!self) return NULL;
@@ -197,11 +197,24 @@ void *elf_find_next(const void *caller, const char *name) {
     void *q = lookup_in(m, name);
     if (q) p = q;
   }
-  if (p || !self->dynamic) return p;
-  for (const uint64_t *e = self->dynamic; e[0] != DT_NULL; e += 2) {
-    if (e[0] != DT_NEEDED) continue;
-    Module *dep = elf_loaded(self->strtab + e[1]);
-    if (dep && dep != self && (p = lookup_in(dep, name))) return p;
+  if (p) return p;
+  // The caller's local group, breadth first from it. Each library once; a group past the queue's size is cut short.
+  enum { GROUP_MAX = 256 };
+  Module *group[GROUP_MAX];
+  int n = 0;
+  group[n++] = self;
+  for (int i = 0; i < n; i++) {
+    Module *g = group[i];
+    if (g != self && (p = lookup_in(g, name))) return p;
+    if (!g->dynamic) continue;
+    for (const uint64_t *e = g->dynamic; e[0] != DT_NULL; e += 2) {
+      if (e[0] != DT_NEEDED) continue;
+      Module *dep = elf_loaded(g->strtab + e[1]);
+      if (!dep) continue;  // a system library: the shim has its symbols
+      int seen = 0;
+      for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
+      if (!seen && n < GROUP_MAX) group[n++] = dep;
+    }
   }
   return NULL;
 }

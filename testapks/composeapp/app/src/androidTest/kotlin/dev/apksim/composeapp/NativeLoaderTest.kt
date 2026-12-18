@@ -32,10 +32,13 @@ class NativeLoaderTest {
 
   // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):
   // the next definition, never the caller's own (issue 875: apksim's returned it, and the call recursed until the
-  // stack overflowed). In a dependency of the caller, then in the C library.
+  // stack overflowed). In a dependency of the caller, in a dependency of that, in a library opened RTLD_GLOBAL after
+  // the caller (the first of two, ahead of the dependency's), then in the C library.
   @Test fun rtldNextSkipsTheCallersOwnDefinition() {
     OnLoadFixture.loadParentThenChild()
     assertEquals(107, OnLoadFixture.rtldNext())
+    assertEquals(213, OnLoadFixture.rtldNextDeep())
+    assertEquals(301, OnLoadFixture.rtldNextLater())
     assertEquals("ok", LoaderFixture.check("rtldNext"))
   }
 
