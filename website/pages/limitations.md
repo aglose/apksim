@@ -39,7 +39,7 @@ An app runs in one process in apksim, whatever its manifest declares. Activities
 - Each native library is loaded once, so its static state (C++ singletons, globals, `JNI_OnLoad` work) is shared too. A library that each process initialises separately can fail on its second initialisation, for example with "already initialized".
 - `Process.myPid()`, `getpid()` and other process-wide ids are the same for every component. Code that compares them, or keys state by them, sees one process.
 - A service in another process is bound without IPC: `bindService` hands back the service's own binder object, not a proxy, so arguments are not copied through a `Parcel`.
-- A content provider declared with another `android:process` is not created at all, neither at startup nor when the app queries its authority.
+- A content provider declared with another `android:process` is not created at all, neither at startup nor when the app queries its authority. A call to its authority finds no provider: `query`, `getType` and `call` return `null`, and `acquireContentProviderClient` returns `null`.
 
 The supported answer today is one process per app. An app whose processes keep separate state (a library initialised once per process, a singleton with a different implementation in each) needs a guard for the case where both start in one process. Separate apps do get separate processes ([Several Apps at Once](multi-app.md)), but the components of one app do not. A second process for `android:process` is open work ([#877](https://github.com/aglose/apksim/issues/877)).
 
