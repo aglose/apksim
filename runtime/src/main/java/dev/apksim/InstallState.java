@@ -73,6 +73,7 @@ final class InstallState {
       eligible(pm, app.getPackageName(), p, false);
     }
     org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.INTERNET");
+    standInWebView(app);  // loads ShadowWebView and the addPackage path before the hand-off; reset before the launch
   }
 
   /** The stand-in browser's package: what resolves a web link, as a device with Chrome does. */
