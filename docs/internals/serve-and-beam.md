@@ -572,6 +572,9 @@ padded end are checked without a codec, then the thread with stand-ins and `Opus
 the container); `audio-page-check.py` by hand in Chrome.
 
 ## MCP server
+`events`, `cursor` and `claim` use the instance's control connection (control-commands.md "Shared control and agent feedback").
+The server keeps the lease id for reconnects. A fatal app exception closes the socket, so `events` with an explicit
+instance id reports exit 10 from the child process after it ends.
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
 `Server.finish_action` (#838) sends `wait until` in place of the final settle when asked, then updates refs and
 runs an optional `ui find` for `read`. `t_steps` calls only the five input tools, keeps the same instance and

@@ -82,9 +82,25 @@ public final class NetFailures {
     return line.length() > 200 ? line.substring(0, 200) + "..." : line;
   }
 
+  private static Runnable observer;
+
+  public static void onFailure(Runnable listener) {
+    synchronized (LAST) {
+      observer = listener;
+    }
+  }
+
+  /** A passive reader must not commit a failed address while another can still succeed. */
+  public static void settleElapsed() {
+    synchronized (LAST) {
+      settle();
+    }
+  }
+
   /** One more failure, kept among the last few by when it happened: a held one is added after later ones. */
   private static void add(long at, String line) {  // holding LAST
     count++;
+    if (observer != null) observer.run();
     int i = LAST.size();
     while (i > 0 && LAST.get(i - 1).at - at > 0) i--;
     LAST.add(i, new Line(at, line));

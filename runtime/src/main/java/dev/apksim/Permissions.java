@@ -81,12 +81,15 @@ final class Permissions {
       answer(true);
     } else if (policy.equals("deny")) {
       answer(false);
-    } else if (!SimWindow.isHeadless()) {
-      ticket = SimWindow.ask("Allow " + label() + " to " + describe(needed) + "?", String.join(", ", shortNames(needed)),
-          new String[] {"Allow", "Don't allow"});
     } else {
-      System.err.println("[apksim] permission request waiting: " + String.join(", ", shortNames(needed))
-          + " (answer with the control command `permission allow` or `permission deny`)");
+      AgentEvents.note("permission", String.join(", ", needed));
+      if (!SimWindow.isHeadless()) {
+        ticket = SimWindow.ask("Allow " + label() + " to " + describe(needed) + "?", String.join(", ", shortNames(needed)),
+            new String[] {"Allow", "Don't allow"});
+      } else {
+        System.err.println("[apksim] permission request waiting: " + String.join(", ", shortNames(needed))
+            + " (answer with the control command `permission allow` or `permission deny`)");
+      }
     }
   }
 

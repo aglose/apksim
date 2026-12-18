@@ -76,6 +76,7 @@ drive 'wait 3000' >/dev/null
 python3 "$ROOT/scripts/swipe-check.py" "$PORT"
 # A drag (screenshot specs, the crawler) scrolls a framework list by the same distance every time.
 python3 "$ROOT/scripts/drag-check.py" "$PORT"
+python3 "$ROOT/scripts/agent-controls-check.py" "$PORT"
 # The `ui` inspection (docs/ui-inspection.md): the tree of views and Compose layout nodes, XML provenance, ids, `since`,
 # the hit test, node details, composables' names and call sites, recomposition counts, on apksim://inspect.
 python3 "$ROOT/scripts/ui-inspect-check.py" "$PORT" --file /work/ui-tree.json "$OUT/ui-tree.json"

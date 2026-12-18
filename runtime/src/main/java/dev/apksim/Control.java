@@ -45,6 +45,8 @@ final class Control {
     Host.wake();
   }
 
+  private static final WriteLease leases = new WriteLease();
+
   private Control() {}
 
   private static void serve(Socket socket) {
@@ -54,6 +56,7 @@ final class Control {
       s.setTcpNoDelay(true);  // replies are small and a tool may wait on each one
       String line;
       boolean first = true;
+      WriteLease.Client client = new WriteLease.Client();
       while ((line = in.readLine()) != null) {
         if (first) {
           first = false;
@@ -69,6 +72,11 @@ final class Control {
           }
         }
         String[] args = line.trim().split("\\s+");
+        String decision = leases.admit(client, args);
+        if (decision != null) {
+          out.println(decision);
+          continue;
+        }
         if (args[0].equals("stream")) {
           // stream [QUALITY] [CODEC [KBPS] [still]] [bars]: this connection becomes a stream of frames (FrameStream)
           // until it closes: JPEG, or the first supported video codec from CODEC (e.g. `h264`, `vp9`, `vp9,h264`);

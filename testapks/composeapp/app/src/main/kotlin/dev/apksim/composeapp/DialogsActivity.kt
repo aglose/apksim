@@ -79,6 +79,9 @@ class DialogsActivity : Activity() {
     super.onResume()
     if (opened) return
     opened = true
+    if (intent.data?.getQueryParameter("toast") == "1") {
+      android.widget.Toast.makeText(this, "Opening dialogs", android.widget.Toast.LENGTH_SHORT).show()
+    }
     val which = intent.getStringExtra("open") ?: intent.data?.getQueryParameter("open") ?: return
     window.decorView.post { open(which) }
   }

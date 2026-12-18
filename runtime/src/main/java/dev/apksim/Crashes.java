@@ -233,6 +233,11 @@ final class Crashes {
     if (logged == e) return;
     logged = e;
     try {
+      AgentEvents.note("exception", e.getClass().getName());
+    } catch (Throwable ignored) {
+      // Reporting a crash must work even when the heap is exhausted.
+    }
+    try {
       StackTraces.clean(e);  // as a device's trace reads (InvokeDynamicSupport no longer cleans each call site's)
     } catch (Throwable ignored) {
       // Logged as it is.

@@ -647,6 +647,45 @@ static void onMain(dispatch_block_t block) {
   CFRunLoopWakeUp(main);
 }
 
+// A scripted finger lives above the screen, never in the IOSurface. Fade on release even if the app draws no more.
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCursor(JNIEnv *env, jclass c, jfloat x, jfloat y,
+                                                              jboolean pressed, jboolean hide) {
+  onMain(^{
+    static CALayer *dot;
+    if (!frameLayer || (!dot && hide)) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!dot) {
+      dot = [CALayer layer];
+      dot.borderColor = NSColor.whiteColor.CGColor;
+      dot.borderWidth = 2;
+      dot.backgroundColor = [NSColor colorWithRed:0.14 green:0.42 blue:0.96 alpha:0.75].CGColor;
+      dot.shadowOpacity = 0.6;
+      dot.shadowRadius = 2;
+      dot.shadowOffset = CGSizeZero;
+      dot.zPosition = 30;
+      [frameLayer addSublayer:dot];
+    }
+    [dot removeAllAnimations];
+    dot.hidden = hide;
+    if (!hide) {
+      CGFloat radius = pressed ? 10 : 14;
+      dot.bounds = CGRectMake(0, 0, radius * 2, radius * 2);
+      dot.cornerRadius = radius;
+      dot.position = CGPointMake(x / deviceScale, y / deviceScale);
+      dot.opacity = pressed ? 1 : 0;
+      if (!pressed) {
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @1;
+        fade.toValue = @0;
+        fade.duration = 0.5;
+        [dot addAnimation:fade forKey:@"release"];
+      }
+    }
+    [CATransaction commit];
+  });
+}
+
 // Where the window's content opens (screen points, from the bottom left), when a launch says: a restarted app's.
 static BOOL haveOpenOrigin;
 static NSPoint openOrigin;

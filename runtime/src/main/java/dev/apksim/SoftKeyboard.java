@@ -44,10 +44,12 @@ final class SoftKeyboard {
       apply(c, true, w, h);
       SimWindow.showKeyboard(height);
       shown = true;
+      AgentEvents.note("ime", "shown");
     } else if (!wanted && shown) {
       apply(c, false, w, h);
       SimWindow.hideKeyboard();
       shown = false;
+      AgentEvents.note("ime", "hidden");
     }
   }
 

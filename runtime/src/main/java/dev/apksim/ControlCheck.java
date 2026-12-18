@@ -51,6 +51,15 @@ final class ControlCheck {
     expect("token: a command without it is refused", Control.admit("quit", token) == Control.REFUSED);
     expect("token: HTTP is refused", Control.admit("POST / HTTP/1.1", token) == Control.REFUSED);
 
+    WriteLease lease = new WriteLease();
+    WriteLease.Client writer = new WriteLease.Client(), reader = new WriteLease.Client();
+    String[] claim = {"claim"};
+    lease.admit(writer, claim, 0);
+    expect("the writer renews the lease", lease.admit(writer, new String[] {"tap"}, WriteLease.IDLE - 1) == null);
+    expect("other readers do not renew it", lease.admit(reader, new String[] {"activity"}, WriteLease.IDLE) == null
+        && lease.admit(reader, claim, WriteLease.IDLE + 1).startsWith("error:")
+        && lease.admit(reader, claim, WriteLease.IDLE * 2 - 1).startsWith("ok "));
+
     Path dir = Files.createTempDirectory("control-check");
     System.setProperty("java.io.tmpdir", dir.toString());
     Path file = dir.resolve("token");

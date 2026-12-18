@@ -566,6 +566,16 @@ final class SimWindow {
     return true;
   }
 
+  /** Only the window sees this layer. Screenshots, recorded pixels and the app's view tree stay untouched. */
+  static void cursor(Event e) {
+    if (headless) return;
+    if (e == null || e.type == CANCEL) nativeCursor(0, 0, false, true);
+    else if ((e.type == DOWN || e.type == MOVE || e.type == UP) && Float.isFinite(e.x) && Float.isFinite(e.y))
+      nativeCursor(e.x, e.y, e.type != UP, false);
+  }
+
+  private static native void nativeCursor(float x, float y, boolean pressed, boolean hide);
+
   private static native void nativeClick(float x, float y);
 
   /** Draws the software keyboard over the bottom of the screen, heightPx tall; clicks on it type into the app. */

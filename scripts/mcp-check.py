@@ -107,6 +107,14 @@ check("MainActivity" in t and "FAB clicks: 0" in t, "launch answers with the scr
 # The FAB's box folds into its icon's label ("Add"); a test app built before the icon had one has it unlabelled. (The
 # list's rows are clickable boxes too, each holding several texts, so they stay unlabelled entries.) The launch answer
 # lists the screen's first nodes only, and the FAB comes after the list: `nodes` has them all.
+history = json.loads(c.ok("events"))
+check(any(e["kind"] == "activity" and e["detail"].endswith("MainActivity") for e in history["events"])
+      and not json.loads(c.ok("events", since=history["next"]))["events"], "events since the last answer")
+check(c.tool("events", since=-1)[1].get("isError"), "invalid event sequence refused")
+check(c.ok("claim") == c.ok("claim", action="status") == "owned", "acquire a write lease")
+check(c.ok("cursor", value="on") == c.ok("cursor") == "cursor on", "cursor enabled")
+check(c.ok("cursor", value="off") == "cursor off", "cursor disabled")
+check(c.ok("claim", action="release") == "ok" and c.ok("claim", action="status") == "free", "release the lease")
 screen = c.ok("nodes")
 fab = [l.split()[0] for l in screen.splitlines() if l.endswith(" click") and l.split(" ", 1)[1] == '"Add" click']
 if not fab:
@@ -214,7 +222,7 @@ FAKE = textwrap.dedent("""\
                 else:
                     f.write(('{"count":0,"nodes":[]}' if w == "ui" else "ok 1") + "\\n")
                 f.flush(); continue
-            if mode == "err" and w not in ("nodes", "activity", "config", "settle", "quit"):
+            if mode == "err" and w not in ("nodes", "activity", "config", "settle", "quit", "events"):
                 f.write("error: nope\\n"); f.flush(); continue
             if w == "quit":
                 f.write("ok\\n"); f.flush(); os._exit(0)

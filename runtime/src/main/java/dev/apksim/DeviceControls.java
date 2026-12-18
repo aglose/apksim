@@ -992,6 +992,7 @@ final class DeviceControls {
       if (why.equals("home")) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
     hiddenBy = why;
+    AgentEvents.note("screen", why);
     ByteBuffer screen = placeholder(why);
     // A tab that has the bars' Home button sees where it went (a touch there brings the app back, as in the window).
     if (FrameStream.drawsBars()) FrameStream.frame(screen, w, h);
@@ -1003,6 +1004,7 @@ final class DeviceControls {
   String show() {
     if (hiddenBy == null) return "not hidden";
     hiddenBy = null;
+    AgentEvents.note("screen", "resume");
     ActivityController<? extends Activity> top = stack.peek();
     if (top != null) {
       Host.arrange(new java.util.ArrayList<>(stack), false);

@@ -290,6 +290,7 @@ class Instance:
         self.cv = threading.Condition()
         self.size = (822, 1782)
         self.rec_files = []
+        self.lease = None
         self.started = time.time()
         self.drainer = threading.Thread(target=self._drain, daemon=True)
         self.drainer.start()
@@ -331,6 +332,10 @@ class Instance:
                     raise Fail("instance %s: cannot reach its control port: %s" % (self.id, e))
                 time.sleep(0.2)
         self.rf = self.sock.makefile("r")
+        if self.lease:
+            if self.cmd("claim use " + self.lease) != "ok":
+                self.lease = None
+                raise Fail("write lease lost: claim again before driving this instance")
 
     def drop(self):
         """Forget the connection: a late answer on it would be read as the next command's."""
@@ -372,13 +377,18 @@ class Instance:
         if not r:
             self.drop()  # the next command connects again: the app may have restarted its process
             raise Fail("instance %s closed its control channel (if the app restarted its process, it is being launched again: call nodes)" % self.id)
+        if r.startswith("error: write lease") and not text.startswith("settle "):
+            raise Fail(r.strip())
         return r.rstrip("\n")
 
-    def close(self):
+    def close(self, explicit=False):
         saved, DEADLINE[0] = DEADLINE[0], time.time() + 5
         try:
             if self.alive():
                 self.cmd("quit")
+        except Fail as e:
+            if explicit and "write lease" in str(e):
+                raise
         except Exception:
             pass
         finally:
@@ -592,6 +602,9 @@ class Server:
         self.inst[i.id] = i
         try:
             i.connect()
+            self.act(i, "events on")
+            if a.get("window") and self.window:
+                self.act(i, "mode cursor on")
             r = i.cmd("settle 20000 300")
             m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
             if m:
@@ -614,7 +627,7 @@ class Server:
 
     def t_quit(self, a):
         i = self.get(a)
-        i.close()
+        i.close(explicit=True)
         return "quit " + i.id
 
     def act(self, i, text):
@@ -933,6 +946,38 @@ class Server:
         n = max(1, min(int(a.get("lines", 30)), 300))
         return "\n".join(lines[-n:])[-12000:] or "(no app log lines)"
 
+    def t_events(self, a):
+        i = self.get(a)
+        since = a.get("since", 0)
+        if type(since) is not int or not 0 <= since < 2**63:
+            raise Fail("since must be a non-negative sequence number")
+        if i.proc.poll() == 10:
+            # Fatal exceptions close the channel and the in-memory ring with it.
+            return json.dumps({"exit": 10, "events": [{"kind": "exception", "detail": "uncaught exception"}]})
+        return self.act(i, "events %d" % since)
+
+    def t_cursor(self, a):
+        value = a.get("value")
+        if value not in ("on", "off", None):
+            raise Fail("value must be on or off")
+        return self.act(self.get(a), "mode cursor" + (" " + value if value else ""))
+
+    def t_claim(self, a):
+        i = self.get(a)
+        action = a.get("action", "acquire")
+        if action not in ("acquire", "release", "force", "status"):
+            raise Fail("action must be acquire, release, force or status")
+        if action in ("acquire", "force"):
+            answer = self.act(i, "claim --force" if action == "force" else "claim")
+            if not answer.startswith("ok "):
+                raise Fail(answer)
+            i.lease = answer[3:]
+            return "owned"
+        answer = self.act(i, "claim " + action)
+        if action == "release":
+            i.lease = None
+        return answer
+
     def t_activity(self, a):
         i = self.get(a)
         return i.cmd("activity")
@@ -1002,6 +1047,11 @@ TOOLS = [
             "window": {"type": "boolean"}, "fresh": {"type": "boolean", "description": "empty app data first (default true)"},
             "record": {"type": "boolean", "description": "flight recorder on from the start"}}}),
     ("instances", "List instances.", S()),
+    ("events", "Recent activity, dialog, toast, IME, permission, network failure and exception events. Pass next as since.",
+     S({"since": {"type": "integer", "minimum": 0}})),
+    ("cursor", "Show scripted touches in the Mac window. Omit value for status.", S({"value": {"enum": ["on", "off"]}})),
+    ("claim", "Reserve control writes for this connection for 10 idle minutes. Force takes over another writer.",
+     S({"action": {"enum": ["acquire", "release", "force", "status"]}})),
     ("quit", "Stop an instance.", S()),
     ("tap", "Tap a node by ref (e3), by text, by selector, or x,y. Answers with what changed on screen.", S(
         {"ref": STR, "text": STR, "selector": SEL, "x": INT, "y": INT})),
@@ -1048,7 +1098,7 @@ TOOLS.append(("steps", "Run actions in order on one instance. Stops on failure a
               S({"steps": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"oneOf": step_schemas}}}, ["steps"])))
 
 # Tools that only read: hints for clients that ask before acting.
-READ_ONLY = {"instances", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
+READ_ONLY = {"events", "instances", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
 
 
 def tool_list():

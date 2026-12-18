@@ -69,7 +69,7 @@ final class FlightRecorder {
   static final String FORMAT = "apksim-flight-recording/1";
 
   // Channels. Static: the raster thread reads screen, translated app code reads Rec.db.
-  private static volatile boolean input;
+  static volatile boolean input;
   private static volatile boolean logcat;
   private static volatile boolean net;
   static volatile boolean screen;

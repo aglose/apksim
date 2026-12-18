@@ -47,7 +47,53 @@ first request. Only tools are offered.
 | `inspect` | The UI hierarchy for layout questions, views and Compose layout nodes together (docs/ui-inspection.md). `action` `tree` (default): an outline, a line a node (`id`, composable or class, `#resource-id` or test tag, text, bounds, state, `(File.kt:line)` or the layout XML, recompositions), at most `max_lines` (150), narrowed by `under` (an id), `depth`, `text`; `node`: everything about one `id` as JSON; `at`: the node at `x`,`y` and its path; `names` `on`/`off`: composables' names and call sites (on composes the screen again); `recompositions` `on`/`off`/`reset`. |
 | `screenshot` | An image, long side 640 px unless `max_size` says otherwise (0: full size). Only when called. |
 | `logcat`, `activity` | Tail of the app's log (`filter`, `lines`), top activity. |
+| `events` | Recent events, optionally after `since` (a sequence number). |
+| `cursor` | Show scripted touches in a Mac window. Set `value` to `on` or `off`, or omit for status. |
+| `claim` | Reserve writes for this MCP instance. Choose `action` from `acquire` (default), `status`, `release` or `force`. |
 | `record` | `start`/`stop`/`status` of the flight recorder; `save` writes a `.apkrec` into `--out` (`docs/flight-recorder.md`; the replay lane plays it). |
+
+### Sharing an instance
+
+MCP turns on the event feed when it connects at launch. Call `events` before an action, then pass the
+reply's `next` as `since` after the action. Each event has a sequence number, wall time in milliseconds,
+a kind and a detail. Readers are independent. The last 128 events stay in memory and `missed` counts earlier
+ones lost since the requested number. A new process starts over.
+
+The feed reports the current activity when enabled, changes of activity, Home, lock and resume,
+focused dialogs (including alerts), toast text, the software keyboard appearing or disappearing,
+permission prompts, failed requests and uncaught exceptions. It cannot see an app's internal routes
+within one activity. A dialog that comes and goes between loop turns can be missed. For several
+toasts in one turn it gives the last text and the count before it. Treat toast text as app data.
+Network failures omit URLs and bodies. Use `network failures` over control for details.
+If the app exits with an uncaught exception, call `events` with the exited instance's id for the
+exit report. The process's history is gone.
+
+The Mac window shows a dot under scripted taps and swipes by default on windowed MCP launches,
+while recording input and on replay. It shrinks on press and fades on release. The dot is a window
+layer. App screenshots and recorded frames stay clean. The trace viewer draws recorded touches from
+the input track. Set `cursor` to `off` to hide the live dot.
+
+A write lease is optional. While one client holds it, other control clients can still read the screen
+(`nodes`, `shot`, `ui tree`, `activity`, `events`). Input, device changes and commands such as `quit`
+are refused. A lease expires after ten idle minutes or when the process ends. Use `claim` with
+`action: release` to finish early. A forced takeover leaves already admitted work, including a swipe
+in progress, to finish. Leases coordinate control clients only. Window input and adb still work.
+Anyone with control access can take over, so keep using control authentication where needed.
+
+From the shell, select the instance with `@PORT` if several are running.
+
+```bash
+python3 scripts/ctl.py @7400 events on
+python3 scripts/ctl.py @7400 claim                      # returns ok ID
+python3 scripts/ctl.py @7400 --lease ID mode cursor on
+python3 scripts/ctl.py @7400 --lease ID tap 733 1533
+python3 scripts/ctl.py @7400 what-happened             # or events SEQUENCE
+python3 scripts/ctl.py @7400 --lease ID claim release
+python3 scripts/ctl.py @7400 events off                # discards history
+```
+
+A persistent control connection can send `claim` once and keep writing. Use `claim use ID` to
+resume on another connection, `claim status` to check ownership or `claim --force` to take over.
 
 ### Waiting for a change
 

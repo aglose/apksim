@@ -324,6 +324,26 @@ is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKS
 `mcp.py` and serve do not send a token yet (they start instances without one). `scripts/check-control-auth.sh` (CI,
 `ControlCheck`). The adb port has no such option.
 
+## Shared control and agent feedback
+
+- `claim [status|release|--force|use ID]` (`WriteLease`) runs at socket admission after authentication, before
+  special commands or Host's queue. Only listed reads pass for another client. Even `settle` and `wait` would
+  replace the writer's pending wait. Existing streams and admitted work continue. A UUID lets a later
+  `ctl.py --lease ID` resume the lease. The ten-minute idle clock uses nanoTime, including across disconnects.
+  `ControlCheck` advances a test clock. No lease on adb, the Mac window or internal Control.submit calls.
+- `events on|off`, `events [SEQUENCE]` (alias `what-happened`) (`AgentEvents`, docs/mcp.md).
+  Host samples its existing roots for a focused application window over the activity, the top activity and
+  ShadowToast's count. Weak references keep no previous screen alive. DeviceControls, Permissions, SoftKeyboard
+  and Crashes report transitions directly. NetFailures reports only counted failures. A read settles only
+  expired address fallbacks, leaving a later successful connect free to cancel a recent failure. The ring
+  stores 128 events with up to 200 characters of detail, discarded on off. MCP starts it at launch.
+- `mode cursor [on|off]` overrides the input recording default. MCP enables it for windowed launches and
+  Host for replay. SimWindow sends only scripted one-finger events to a layer on the Mac window, separate
+  from app pixels. The trace viewer already draws the input track. No overlay on a headless stream.
+- `scripts/agent-controls-check.py PORT` (ci-smoke app) drives two clients on the test app, including
+  `apksim://dialogs?toast=1&open=modal`, a permission request and a failed load. `scripts/mcp-check.py`
+  checks the three tools. On Mac, compare `wshot` with a scripted finger down before and after `mode cursor off`.
+
 ## UI inspection (`ui`)
 The contract (commands, every key, examples) is docs/ui-inspection.md: this is how it is made and why.
 `Inspect` (commands, the revision, the snapshot queue), `InspectTree` (the model `N`, views, JSON, hit test, `ui node`

@@ -90,6 +90,8 @@ public class Host {
   private HwRenderer hw;
   private DeviceControls controls;
   private FlightRecorder recorder;
+  private AgentEvents events;
+  private Boolean cursor;  // null follows the flight recorder's input channel
   private long downTime;
   private long frames;
   /**
@@ -187,6 +189,7 @@ public class Host {
     boolean background = AppInfo.noActivity();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
     Replay replay = Replay.load();
+    if (replay != null) cursor = true;
     Replay.HostSide replaySide = replay == null ? null : replaySide();
     try {
       if (replay == null) {
@@ -251,9 +254,11 @@ public class Host {
         // A replayed event goes out at its recorded time, ahead of the spacing below (the recording kept its own).
         SimWindow.Event replayed = replay != null ? replay.next(!firstFrame, replaySide) : null;
         if (replayed != null || start - lastInput >= (OFF_VSYNC_FRAMES ? 8_000_000L : drag != null ? 4_000_000L : 7_000_000L)) {
+          boolean scripted = replayed != null || drag != null || !pendingScript.isEmpty();
           SimWindow.Event e = replayed != null ? replayed : nextInput(start);
           if (e != null) {
             lastInput = start;
+            if (scripted && cursorOn()) SimWindow.cursor(e);
             if (e.type() == SimWindow.COMMAND) {
               menuCommand((int) e.x());
             } else if (e.type() == SimWindow.RESIZE) {
@@ -414,6 +419,7 @@ public class Host {
         looperNanos += System.nanoTime() - looperStart;
         updateActivityStack();
         if (stack.isEmpty()) {
+          if (events != null) events.sample(null, List.of());
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
           // next activity from a posted message or a coroutine: the app runs on for a moment before apksim ends.
@@ -483,6 +489,7 @@ public class Host {
           Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && ShadowChoreographer.getNextVsyncTimeNanos() != 0,
               System.nanoTime() - looperStart, w, h, stack.peek().get().getClass().getName());
         }
+        if (events != null) events.sample(stack.peek().get(), roots);
         if (settle != null) settle.roots = roots;
         if (settle != null && settle.check(firstFrame ? "no first frame yet" : busy(looper, roots),
             !firstFrame && pendingScript.isEmpty() && drag == null,
@@ -2780,9 +2787,27 @@ public class Host {
     return h == null ? null : h.runCommand(a);
   }
 
+  private boolean cursorOn() {
+    return cursor != null ? cursor : FlightRecorder.input;
+  }
+
   private String runCommand(String[] a) throws Exception {
     FlightRecorder.commandRan(a);
     switch (a[0]) {
+      case "events", "what-happened" -> {
+        String result = AgentEvents.command(a, stack.isEmpty() ? null : stack.peek().get());
+        events = AgentEvents.current();
+        return result;
+      }
+      case "mode" -> {
+        if (a.length < 2 || !a[1].equals("cursor") || a.length > 3
+            || a.length == 3 && !a[2].equals("on") && !a[2].equals("off")) return "error: usage: mode cursor [on|off]";
+        if (a.length == 3) {
+          cursor = a[2].equals("on");
+          if (!cursor) SimWindow.cursor(null);
+        }
+        return cursorOn() ? "cursor on" : "cursor off";
+      }
       case "rec" -> {
         return recorder.command(a);
       }

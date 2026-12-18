@@ -4,6 +4,8 @@
   ctl.py list                      running instances with a control port: PID, port, APK, device
   ctl.py CMD [ARG...]              one command to the only running instance (e.g. ctl.py appearance dark)
   ctl.py @SEL CMD [ARG...]         to the instance whose PID, port or APK name contains SEL
+  ctl.py @SEL claim                get a write lease (claim --force to take over)
+  ctl.py @SEL --lease ID CMD       use that lease (claim release to give it up)
   ctl.py @SEL CMD ARG ';' CMD ...  several commands, separated by ';' ('wait MS' sleeps between them)
 
 App data, like simctl's listapps / get_app_container / erase (no instance needed):
@@ -109,10 +111,23 @@ def main(argv):
         print(f"{len(match)} instances match; use ctl.py list and @PID", file=sys.stderr)
         return 2
     port = match[0][1]
+    lease = argv[:1] == ["--lease"]
+    if lease:
+        if len(argv) < 3 or len(argv[1].split()) != 1 or not argv[1].isascii() or not argv[1].isprintable():
+            print("usage: ctl.py [@SEL] --lease ID CMD", file=sys.stderr)
+            return 2
+        lease_id, argv = argv[1], argv[2:]
     cmds = [c.strip() for c in " ".join(argv).split(";") if c.strip()]
     s = socket.create_connection(("127.0.0.1", port), timeout=5)
     s.settimeout(60)
     f = s.makefile("rw")
+    if lease:
+        f.write("claim use " + lease_id + "\n")
+        f.flush()
+        reply = f.readline().strip()
+        if reply != "ok":
+            print(reply or "control connection closed", file=sys.stderr)
+            return 1
     for cmd in cmds:
         if cmd.startswith("wait ") and cmd.split()[1].isdigit():  # not `wait until`, an instance command
             time.sleep(int(cmd.split()[1]) / 1000)
@@ -123,6 +138,8 @@ def main(argv):
         f.flush()
         reply = f.readline().strip()
         print(reply if len(cmds) == 1 else f"{cmd} -> {reply}")
+        if reply.startswith("error:") and ("write lease" in reply or cmd.startswith("claim")):
+            return 1
     return 0
 
 
