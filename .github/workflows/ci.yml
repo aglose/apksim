@@ -629,13 +629,12 @@ jobs:
       - name: Report changed lines, including incomplete runs
         if: "!cancelled()"
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           OUTCOME: ${{ steps.suite.outcome }}
         run: |
           partial=()
           if [[ "$OUTCOME" != success ]]; then partial=(--partial "the debug suite did not finish successfully"); fi
           python3 scripts/coverage-diff.py tests/cov-{0,1,2} --expect-shards 3 "${partial[@]}" \
-            --base "$BASE" --source-prefix testapks/composeapp/app/src/main/kotlin/ \
+            --base HEAD^1 --source-prefix testapks/composeapp/app/src/main/kotlin/ \
             --link-base "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA" \
             --title "Test app coverage of changed lines" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

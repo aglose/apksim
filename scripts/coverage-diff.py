@@ -163,6 +163,7 @@ def summarize(rows):
     cv = sum(r["covered"] for r in ok)
     return {"executable": ex, "covered": cv, "uncovered": ex - cv, "files": len(ok),
             "unmapped": sum(1 for r in rows if r["status"] == "unmapped"),
+            "unknown": sum(1 for r in rows if r["status"] == "unknown"),
             "no_code": sum(1 for r in rows if r["status"] == "no code"),
             "not_code": sum(1 for r in rows if r["status"] in ("not code", "test code"))}
 
@@ -191,7 +192,7 @@ def markdown(rows, s, warns, nodata, link_base, title):
     pct = f"{100.0 * s['covered'] / s['executable']:.1f}%" if s["executable"] else "-"
     out.append(f"**{s['covered']} of {s['executable']} executable changed lines covered ({pct})** in {s['files']} "
                f"file(s); {s['unmapped']} source file(s) unmapped, {s['no_code']} with no executable changed line, "
-               f"{s['not_code']} not source or test code. Informational: this check never fails.")
+               f"{s['unknown']} with unknown coverage, {s['not_code']} non-source or test files. Informational only.")
     out.append("")
     ok = [r for r in rows if r["status"] == "ok"]
     if ok:

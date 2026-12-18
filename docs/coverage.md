@@ -94,7 +94,8 @@ with `--link-base https://github.com/OWNER/REPO/blob/SHA`. It is informational: 
 Not everything that is not covered is zero: *no data* (no cov file in any folder: nothing is claimed), *unmapped* (a
 `.kt`/`.java` file the report has no source file for, or a path that matches two) and *no executable lines* (comments and
 declarations only) are reported apart from covered lines; a run with no `universe-*.cov` gets a warning (an unreached line is absent
-rather than 0, so the percentage covers only lines that ran). A file whose Kotlin package differs from its directory,
+rather than 0, so the percentage covers only lines that ran). A mapped file with no counts for the changed lines
+then appears as *unknown coverage* in the summary. A file whose Kotlin package differs from its directory,
 or a default-package file, can be unmapped. A COVDIR without cov files, fewer folders than `--expect-shards N`, and `--partial TEXT` put a
 warning at the top. `scripts/coverage-diff-check.py` runs the example below on made-up files.
 

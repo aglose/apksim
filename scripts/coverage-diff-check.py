@@ -136,7 +136,9 @@ missing = os.path.join(tmp, "missing.diff")
 with open(missing, "w") as f:
     f.write("--- a/Foo.kt\n+++ b/com/example/Foo.kt\n@@ -13,0 +14 @@\n+bar()\n")
 rc, md, _ = run([D, "--diff", missing, "--out", out4])
-check("missing universe" in md, "unknown lines are distinguished from non-executable lines")
+j = json.load(open(os.path.join(out4, "changed.json")))
+check("missing universe" in md and "1 with unknown coverage" in md and j["summary"].get("unknown") == 1
+      and j["summary"]["no_code"] == 0, "unknown coverage is counted separately in both summaries")
 
 print("a real git diff")
 repo = os.path.join(tmp, "repo")
@@ -153,6 +155,16 @@ out5 = os.path.join(tmp, "out5")
 rc, md, _ = run([A, B, "--base", "main", "--repo", repo, "--out", out5, "--source-prefix", "app/src/main/java/"])
 j = json.load(open(os.path.join(out5, "changed.json")))
 check(j["summary"]["covered"] == 4 and j["summary"]["executable"] == 5, "--base reads the same totals from git")
+
+# As in the Actions depth-two checkout, use the merge commit's first parent even when main advanced.
+g("checkout", "-q", "main")
+open(os.path.join(repo, "Other.kt"), "w").write("class Other\n")
+g("add", "."); g("commit", "-qm", "unrelated base change")
+g("merge", "-q", "--no-ff", "-m", "merge for test", "pr")
+shallow = os.path.join(tmp, "shallow")
+g("clone", "-q", "--no-local", "--depth", "2", repo, shallow)
+rc, md, err = run([A, B, "--base", "HEAD^1", "--repo", shallow, "--out", os.path.join(tmp, "merge")])
+check(rc == 0 and "4 of 5" in md and "Other.kt" not in md, "depth-two diff excludes changes on the base branch")
 
 print("an added line that looks like a header")
 sys.path.insert(0, HERE)
