@@ -56,7 +56,7 @@ component and its targetActivity is made (the test app's `.SecondAlias`). `resta
 and `process-death` rebuilds it; one the manifest lacks stops the launch with exit 2 and the list; not in test runs.
 With no LAUNCHER activity the first MAIN/HOME one starts), `--appearance dark`, `--locale de-DE`, `--timezone America/New_York`, `--clock 2026-01-01T09:41:00Z`, `--font-scale 1.3`, `--permissions ask|grant|deny` (grant = `adb install -g`),
 `--biometrics enrolled`, `--bluetooth on|off`, `--sensor NAME=VALUE`, `--status-bar on|off`, `--nav-bar gesture|buttons|off` (`buttons`: three-button navigation, a 48 dp bar with Back, Home and Recents drawn in the window, which take its touches: Back and Home act, Recents does nothing in a single app; `SystemBars.buttonTouch`), `--snapshot` (screenshot tests: cold launch), `--window front|nofocus|background|minimized|hidden` (default for every launch:
-`APKSIM_WINDOW`), `--float-on-top` (every launch: `APKSIM_FLOAT_ON_TOP=1`; `floatOnTop`/`applyFloat` in `simwindow.m`,
+`APKSIM_WINDOW`; typed with `--instrument`, a viewer of the test run: instrumentation-tests.md "Watching a test run"), `--float-on-top` (every launch: `APKSIM_FLOAT_ON_TOP=1`; `floatOnTop`/`applyFloat` in `simwindow.m`,
 issue 701: the window at NSFloatingWindowLevel, on every Space, with FullScreenAuxiliary and CanJoinAllApplications, in
 every `--window` mode, so `background` then only puts it behind other floating windows and `hidden` stays hidden; toggled
 by the menu and `window float on|off|toggle`, kept when an app restarts its process, not across launches; sheets move

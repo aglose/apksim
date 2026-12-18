@@ -148,7 +148,7 @@ project and point `APKSIM_DEVICE_PROFILE` at it, and a team's runs and CI all se
 |---|---|
 | `--headless` | No window; the app still runs and renders. Its windows have focus as on a device, and a focused field's caret is drawn but does not blink (`--jvm -Dapksim.caretBlink=true` makes it blink) |
 | `--window-x N` | The window's horizontal position on screen |
-| `--window front\|nofocus\|background\|minimized\|hidden` | How the window shows itself; `front` is the default |
+| `--window front\|nofocus\|background\|minimized\|hidden` | How the window shows itself; `front` is the default. Typed with `--instrument`, a window that only watches the tests (a saved `--window` does not open one) |
 | `--float-on-top` | Keeps the Mac window above other apps' windows (Window > Float on Top) |
 
 **`--window`** modes: `front` takes focus like any app, and the others never take focus from the app you are in.

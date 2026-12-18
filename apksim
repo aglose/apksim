@@ -440,6 +440,9 @@ if [[ "${1:-}" == --standby ]]; then
   # Claim the slot: exec below keeps this PID for the JVM.
   if ! (set -C; echo $$ > "$STANDBY_SOCK.pid") 2>/dev/null; then exit 0; fi
 fi
+# Whether --window was typed (not from saved options): only that one shows a test run in a window (issue 881).
+TYPED_WINDOW=""
+for A in "$@"; do [[ "$A" == --window ]] && TYPED_WINDOW=1; done
 # Saved launch options (docs/saved-options.md): ~/.config/apksim/defaults.conf, then the file --config NAME (or a path)
 # names, one `--option value` per line. They go in front of the command line, so every option typed wins over them (a
 # repeatable option adds to theirs). --no-defaults (or APKSIM_NO_DEFAULTS, set for serve and beam instances) skips
@@ -868,9 +871,9 @@ if [[ -n "${BUNDLES:-}" ]]; then
 fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-front}}")
-# A test run is headless; an explicit --window (not APKSIM_WINDOW, which every launch reads) shows its screen in a
+# A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
 # window that only watches (TestRecorder's frames; issue 881, docs/instrumentation-tests.md).
-[[ -n "${TEST_RUN:-}" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")
+[[ -n "${TEST_RUN:-}" && -n "$TYPED_WINDOW" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")
 [[ "${FLOAT_ON_TOP:-${APKSIM_FLOAT_ON_TOP:-0}}" == 1 ]] && EXTRA+=("-Dapksim.floatOnTop=true") || EXTRA+=("-Dapksim.floatOnTop=false")
 # Whether an instance starts the next standby itself (Standby.spawnNext): not when APKSIM_STANDBY_REFILL=0, which
 # apksim serve sets for its sessions, as it refills the standby itself while a session could still take one.

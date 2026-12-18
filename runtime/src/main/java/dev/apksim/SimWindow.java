@@ -3,8 +3,8 @@ package dev.apksim;
 import java.nio.ByteBuffer;
 
 /**
- * The host window (native/simwindow.m). Knows nothing about Android: it shows RGBA frames and queues
- * raw input. It opens at process start, so it never waits for the framework.
+ * The host window (native/simwindow.m). Knows nothing about Android (but for a test run's viewer, which fits a
+ * Bitmap into it): it shows RGBA frames and queues raw input. It opens at process start, so it never waits for the framework.
  */
 final class SimWindow {
   static final int DOWN = 0;
@@ -100,7 +100,7 @@ final class SimWindow {
   /**
    * A window that only shows a test run's screen (`--instrument` with an explicit `--window MODE`). The run stays
    * headless: {@link #headless} stays true, so nothing a test can observe (display, insets, bars, the keyboard, input)
-   * changes, and nothing reads the window's input (its queue fills and drops; closing it only closes it). Frames come
+   * changes, and the window's input is dropped (viewerFrame drains it; closing the window or Cmd+Q ends nothing). Frames come
    * from {@link TestRecorder}, as a test movie's do. False when there is no Mac window to open.
    */
   static synchronized boolean openViewer(int w, int h, float scale, String title, String modeName) {
@@ -148,6 +148,11 @@ final class SimWindow {
     viewerPixels.clear();
     viewerBitmap.copyPixelsToBuffer(viewerPixels);
     viewerPixels.flip();
+    // Nothing else reads the window's events in a test run: drain them, and put a window dragged to another size back
+    // to the screen's (the frame layer stays pinned at its old size until a frame of the new size, which never comes).
+    boolean resized = false;
+    while (nativePoll(SLOT) != 0) resized |= (int) SLOT[0] == RESIZE;
+    if (resized) nativeResize(viewerW, viewerH, true);
     nativePresent(viewerPixels);
   }
 

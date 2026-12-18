@@ -41,9 +41,10 @@ final class TestRecorder {
    */
   static final boolean LIVE = System.getProperty("apksim.testWindow") != null && TestActivities.testRun() && HostOs.MAC
       && !Boolean.parseBoolean(System.getProperty("apksim.instrument.log"));
-  /** For scripts/test-window-check.py: the window's own pixels after each test, DIR/N.png (`wshot`'s capture). */
+  /** For scripts/test-window-check.py: the window's own pixels after each test, DIR/N.ppm (`wshot`'s capture). */
   private static final String WINDOW_SHOTS = System.getProperty("apksim.testWindow.shots");
   private static int windowShots;
+  private static boolean viewerFailed;
   static final boolean ON = RECORD || LIVE;
   private static final boolean ALL = "all".equals(MODE);
   /** `--record-format mp4` (H.264, {@link Mp4Recorder}) or avi (Motion-JPEG, the default). */
@@ -225,7 +226,14 @@ final class TestRecorder {
     try {
       screen = Bundles.screenBitmap(true);
       if (TEST_DELAY_MS > 0) Thread.sleep(TEST_DELAY_MS);
-      if (LIVE) SimWindow.viewerFrame(screen);
+      if (LIVE) {
+        try {
+          SimWindow.viewerFrame(screen);
+        } catch (RuntimeException | LinkageError e) {  // the window's trouble must not cost the movie its frame
+          if (!viewerFailed) System.err.println("[apksim] the test window: " + e);
+          viewerFailed = true;
+        }
+      }
       if (!RECORD) {
         started = true;  // the interval between frames counts from here, as for a movie
         return;
@@ -332,7 +340,7 @@ final class TestRecorder {
           + " ms");
     }
     finish(failed || ALL);
-    if (LIVE && WINDOW_SHOTS != null) SimWindow.viewerSnapshot(Paths.get(WINDOW_SHOTS, ++windowShots + ".png").toString());
+    if (LIVE && WINDOW_SHOTS != null) SimWindow.viewerSnapshot(Paths.get(WINDOW_SHOTS, ++windowShots + ".ppm").toString());
   }
 
   /**

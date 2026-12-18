@@ -130,7 +130,7 @@ public final class Main {
     if (adb != null && adb.equals("emulator")) AdbServer.startEmulator();
     else if (adb != null) AdbServer.start(adb.equals("auto") ? 0 : Integer.parseInt(adb));
     String testApk = System.getProperty("apksim.instrument");
-    // A test run draws nothing (tests run on a simulated clock, see Instrument), so it needs no window.
+    // A test run is headless (tests run on a simulated clock, see Instrument); `--window` only adds a viewer (below).
     if (testApk != null) System.setProperty("apksim.headless", "true");
     System.setProperty("apksim.qualifiers", device.qualifiers());
     String displayName = isUrl ? ApkDownloader.fileNameFromUrl(targetArg) : Path.of(targetArg).getFileName().toString();

@@ -146,19 +146,20 @@ duration (stts has runs). In the image the encoder budgets by the time between f
 frame, `duration_ms`, `fps`, `width`, `height`, `format`), and the JUnit XML a property `apksim.recording.startEpochMs`
 (`scripts/record-check.py` checks both formats). Not done: `adb shell screenrecord` in test runs; a process that dies mid-test leaves an
 unfinished (index-less) AVI.
-**Watching a test run** (`--window MODE` with `--instrument`, issue 881; Mac): a test run is headless, and an explicit
-`--window` (not `APKSIM_WINDOW`, which every launch reads) was ignored there. Now the launcher passes it as
+**Watching a test run** (`--window MODE` with `--instrument`, issue 881; Mac): a test run is headless, and `--window`
+was ignored there. Now a `--window` typed on the command line (`TYPED_WINDOW`; not `APKSIM_WINDOW`, which every launch
+reads, nor a saved option, which would open a window in every shard of `instrument.py`) goes as
 `-Dapksim.testWindow`, and `Main` opens a window (`SimWindow.openViewer`, titled per test as `Class#method` by
 `TestRecorder.testStarted`) that only watches: `SimWindow.headless` stays true, so the display, insets, bars, the
-keyboard and input a test sees are those of a headless run, and nothing reads the window's input (its bounded queue
-drops what it cannot hold; closing the window ends nothing). Its frames are the test movie's (`TestRecorder.LIVE`:
+keyboard and input a test sees are those of a headless run, and the window's input is dropped (`viewerFrame` drains it;
+closing the window or Cmd+Q ends nothing; a window dragged to another size goes back to the screen's). Its frames are the test movie's (`TestRecorder.LIVE`:
 `Bundles.screenBitmap` at most `--record-fps` times a second with the same back-off, fitted into the window, letterboxed
 after a rotation), with or without `--record`; a slow frame stops the window's frames for that test with a line on
-stderr, as for a movie. Not with `-Dapksim.instrument.log` (listing runs), nor off a Mac (a line on stderr says the run
+stderr, as for a movie; the window's own failure costs the movie nothing (its own try). Not with `-Dapksim.instrument.log` (listing runs), nor off a Mac (a line on stderr says the run
 stays headless). Checked: `scripts/observer-gate.py --window background` on the whole test app's suite gave the same
 460 tests and outcomes; a window-only run of the suite matched; `scripts/record-check.py` still passes; and
 `scripts/test-window-check.py` saves the window's own pixels after each test (`-Dapksim.testWindow.shots=DIR`, the
-`wshot` capture) and checks that each shows a screen. Not done: a window in `instrument.py`'s shards (each shard would
+`wshot` capture, a binary PPM) and checks that each has at least 16 colours on a sample grid. Not done: a window in `instrument.py`'s shards (each shard would
 open one).
 `instrument.py` also writes `DIR/index.json` (`write_index_json`: keyed by test, shard label and attempt, file links, `partial`/`missing` for a process that died, messages redacted; `scripts/bundle-index.py` merges shards', docs/ci-bundles.md, `scripts/bundle-index-check.py`) and removes an earlier run's bundles from DIR first, adds `process.txt` for a test whose process died, links bundles from the XML (a property, and
 `[[ATTACHMENT|...]]` in `system-out`) and writes `DIR/index.html`; with `--apksim` it reads them from
