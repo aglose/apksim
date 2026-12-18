@@ -131,13 +131,23 @@ starts). A bundle follows the test's outcome: a different exception ending the t
 links them from the JUnit XML like bundles; `TestRecorder`, `scripts/record-check.py`, issue 132): Motion-JPEG
 `DIR/<class>/<method>-<hash>.avi` (`MjpegRecorder`, so headless and in the Linux image too), kept for a failed test (all
 with `all`) and deleted otherwise. A test run has no display loop, so `ShadowSimViewRootImpl` offers a frame after each
-window traversal and `TestRecorder` draws the screen (`Bundles.screenBitmap`) at most N (default 15) times a second of
+window draw and `TestRecorder` rasterizes the windows' own recordings of that draw (`Bundles.screenBitmapDrawn`, below) at most N (default 15) times a second of
 real time (each frame due an interval after the last capture ended and at least 4x its cost later, so a slow draw never starves the main looper: issue 360; `scripts/record-check.py` checks it with `-Dapksim.record.captureDelayMs`), fitted into WxH (default 1280x720, never up); the writer repeats the last frame, so a movie runs in real time
 (the simulated clock's idle jumps do not show), and a test that never shows a window has none. A recording must never
 fail a test (issue 144: a capture taken inside `ViewRootImpl.performDraw` through HWUI's `HardwareRenderingScreenshot`
 never returned from `nSyncAndDrawFrame`), so a frame is taken from a main-thread message posted after the window's draw
-(never inside one: `ShadowSimViewRootImpl.drawing`), drawn on a CPU canvas (no render thread; elevation shadows are not
-drawn, unlike a bundle's screen.png), and a frame slower than 2 s ends that test's movie with a line on stderr.
+(never inside one: `ShadowSimViewRootImpl.drawing`), and a frame slower than 2 s ends that test's movie with a line on stderr.
+Nor may it change what the test sees (issue 881): until then a frame drew every window again on a CPU canvas
+(`Bundles.screenBitmap(true)`), so each view's onDraw and computeScroll ran once more per frame, and a view that counts
+or moves there saw more draws when watched (`WindowDrawTest.viewsDrawOnlyInWindowDraws`: 20 draws for 10 invalidates
+with `--window`, 10 without). Now, while a movie or the viewer is on, `ShadowSimViewRootImpl.record` keeps the display
+list each window draw records (it is otherwise discarded), and a frame rasterizes those lists through HWUI
+(`Bundles.raster`: a HardwareRenderer on an ImageReader, as a bundle's screen.png is taken, from the posted message,
+outside any draw); no view is drawn by the recorder, and elevation shadows now show. A frame still owed when an activity
+pauses (before its stop and destroy drop its views' display lists; `ShadowSimInstrumentation.callActivityOnPause`) or a
+window is removed (`ShadowSimViewRootImpl.die`) is taken then (`TestRecorder.windowGoing`), or a test rule closing its
+activity lost the test's last drawn screen. A frame shows what the windows last drew: a change a test makes and
+checks without the window drawing it before the test ends (a Compose assertion needs layout, not a draw) is not in it.
 `--record-format mp4` (issue 454, `Mp4Recorder`) writes `<method>-<hash>.mp4` instead: the frames and real-time pacing of the
 AVI, encoded by `H264Encoder` (VideoToolbox, OpenH264 in the image), as avc1 with `moov` before `mdat`, in `.part` while it
 runs and put together at the end, so a dead process leaves no .mp4. A frame the encoder drops extends the previous one's
@@ -147,19 +157,24 @@ frame, `duration_ms`, `fps`, `width`, `height`, `format`), and the JUnit XML a p
 (`scripts/record-check.py` checks both formats). Not done: `adb shell screenrecord` in test runs; a process that dies mid-test leaves an
 unfinished (index-less) AVI.
 **Watching a test run** (`--window MODE` with `--instrument`, issue 881; Mac): a test run is headless, and `--window`
-was ignored there. Now a `--window` typed on the command line (`TYPED_WINDOW`; not `APKSIM_WINDOW`, which every launch
-reads, nor a saved option, which would open a window in every shard of `instrument.py`) goes as
+was ignored there. Now a `--window` typed on the command line (`TYPED_WINDOW`, set by the option parser when fewer
+arguments are left than were typed, `TYPED_ARGS`: saved options go in front; not `APKSIM_WINDOW`, which every launch
+reads, nor a saved option, which would open a window in every shard of `instrument.py`, nor `--window` as an argument's
+value, `-e NAME --window`) goes as
 `-Dapksim.testWindow`, and `Main` opens a window (`SimWindow.openViewer`, titled per test as `Class#method` by
 `TestRecorder.testStarted`) that only watches: `SimWindow.headless` stays true, so the display, insets, bars, the
 keyboard and input a test sees are those of a headless run, and the window's input is dropped (`viewerFrame` drains it;
-closing the window or Cmd+Q ends nothing; a window dragged to another size goes back to the screen's). Its frames are the test movie's (`TestRecorder.LIVE`:
-`Bundles.screenBitmap` at most `--record-fps` times a second with the same back-off, fitted into the window, letterboxed
-after a rotation), with or without `--record`; a slow frame stops the window's frames for that test with a line on
+closing the window or Cmd+Q ends nothing). The window cannot be resized by its edges (`nativeOpenFixed`: a resize had
+`viewerFrame` call `nativeResize` on the test's thread, which reallocates the IOSurfaces and waits on Cocoa); the menu's
+zoom stays Cocoa's. Its frames are the test movie's (`TestRecorder.LIVE`: the windows' own draws rasterized, at most
+`--record-fps` times a second with the same back-off, fitted into the window, letterboxed after a rotation), with or without `--record`; a slow frame stops the window's frames for that test with a line on
 stderr, as for a movie; the window's own failure costs the movie nothing (its own try). Not with `-Dapksim.instrument.log` (listing runs), nor off a Mac (a line on stderr says the run
 stays headless). Checked: `scripts/observer-gate.py --window background` on the whole test app's suite gave the same
 460 tests and outcomes; a window-only run of the suite matched; `scripts/record-check.py` still passes; and
-`scripts/test-window-check.py` saves the window's own pixels after each test (`-Dapksim.testWindow.shots=DIR`, the
-`wshot` capture, a binary PPM) and checks that each has at least 16 colours on a sample grid. Not done: a window in `instrument.py`'s shards (each shard would
+`scripts/test-window-check.py` saves the window's own pixels after each test (`-Dapksim.testWindow.shots=DIR`,
+`Class#method.ppm`, the `wshot` capture, a binary PPM) and checks that each has at least 16 colours on a sample grid, that
+two tests ending on different screens (Home, Trips) left different pictures and that most pictures differ (a frozen
+window fails), and that neither a saved `--window` nor one typed as an argument's value opens the window. Not done: a window in `instrument.py`'s shards (each shard would
 open one).
 `instrument.py` also writes `DIR/index.json` (`write_index_json`: keyed by test, shard label and attempt, file links, `partial`/`missing` for a process that died, messages redacted; `scripts/bundle-index.py` merges shards', docs/ci-bundles.md, `scripts/bundle-index-check.py`) and removes an earlier run's bundles from DIR first, adds `process.txt` for a test whose process died, links bundles from the XML (a property, and
 `[[ATTACHMENT|...]]` in `system-out`) and writes `DIR/index.html`; with `--apksim` it reads them from
@@ -384,7 +399,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   latch, an interrupt and the deadline between them, not `ShadowLooper.idle()`: an endless frame loop (a Compose
   Popup, an animation that never ends) never lets that return with Robolectric's unpaused Choreographer, nor a
   Runnable that posts itself again in either clock mode, and a wait or sleep under one never ended.
-- Views draw after each traversal (`ShadowSimViewRootImpl`: recorded into a display list that is dropped, so
+- Views draw after each traversal (`ShadowSimViewRootImpl`: recorded into a display list that is dropped, or kept for a test movie's frames, so
   View.computeScroll runs and Scroller-driven moves finish), a focusable window on top (a dialog) takes the window
   focus (`ShadowSimWindowManagerImpl`: Espresso looks in the focused window), and Espresso's
   loopMainThreadUntilIdle also waits for the Compose rule's idling resource, as it is registered on a device.

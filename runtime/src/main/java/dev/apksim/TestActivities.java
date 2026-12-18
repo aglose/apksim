@@ -1082,6 +1082,9 @@ public final class TestActivities {
     @Implementation
     protected void callActivityOnPause(Activity activity) {
       if (PAUSE_ONLY_RESUMED && !(Boolean) ReflectionHelpers.getField(activity, "mResumed")) return;
+      // A test movie or the --window viewer takes the frame the window's last draw still owes it before the activity
+      // goes on to stop and be destroyed, which drop its views' display lists (TestRecorder.windowGoing).
+      if (testRun()) TestRecorder.windowGoing();
       org.robolectric.util.reflector.Reflector.reflector(InstrumentationReflector.class, self).callActivityOnPause(activity);
     }
 

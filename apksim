@@ -440,9 +440,11 @@ if [[ "${1:-}" == --standby ]]; then
   # Claim the slot: exec below keeps this PID for the JVM.
   if ! (set -C; echo $$ > "$STANDBY_SOCK.pid") 2>/dev/null; then exit 0; fi
 fi
-# Whether --window was typed (not from saved options): only that one shows a test run in a window (issue 881).
+# How many of the arguments were typed: saved options and a device profile go in front of them, so the parser below
+# knows a typed option by the arguments left when it reaches it (TYPED_WINDOW: only a typed --window shows a test run
+# in a window, issue 881; a value such as `-e expected --window` is not an option).
+TYPED_ARGS=$#
 TYPED_WINDOW=""
-for A in "$@"; do [[ "$A" == --window ]] && TYPED_WINDOW=1; done
 # Saved launch options (docs/saved-options.md): ~/.config/apksim/defaults.conf, then the file --config NAME (or a path)
 # names, one `--option value` per line. They go in front of the command line, so every option typed wins over them (a
 # repeatable option adds to theirs). --no-defaults (or APKSIM_NO_DEFAULTS, set for serve and beam instances) skips
@@ -475,6 +477,7 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
       esac
     done < "$CF"
   done
+  TYPED_ARGS=${#REST[@]}
   set -- ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
 fi
 # A team's default device: the profile in $APKSIM_DEVICE_PROFILE (set and empty: none), else
@@ -707,7 +710,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --headless) EXTRA+=("-Dapksim.headless=true"); shift ;;
     # How the Mac window shows itself: front (default), nofocus, background, minimized, hidden. APKSIM_WINDOW sets a
     # default for every launch.
-    --window) WINDOW_MODE="$2"; shift 2 ;;
+    --window) WINDOW_MODE="$2"; (($# <= TYPED_ARGS)) && TYPED_WINDOW=1 || TYPED_WINDOW=""; shift 2 ;;
     # Window > Float on Top from the start: the Mac window stays above other apps'. APKSIM_FLOAT_ON_TOP=1 makes it every
     # launch's default.
     --float-on-top) FLOAT_ON_TOP=1; shift ;;

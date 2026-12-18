@@ -147,7 +147,7 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 
 ## Watching a run
 
-Test runs are headless. On a Mac, add `--window MODE` (`front`, `nofocus`, `background`, `minimized`) to `apksim --instrument` to watch the tests in a window titled with the running test. The window only watches: the tests see the same headless device either way, and input to the window is ignored, so results do not change.
+Test runs are headless. On a Mac, add `--window MODE` (`front`, `nofocus`, `background`, `minimized`) to `apksim --instrument` to watch the tests in a window titled with the running test. The window only watches: the tests see the same headless device either way, input to the window is ignored, and its frames are what the app's windows drew themselves (no view is drawn again for it), so results do not change. The window keeps the device's size.
 
 ```bash
 ./apksim --window nofocus --instrument app-debug-androidTest.apk app-debug.apk

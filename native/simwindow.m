@@ -187,6 +187,8 @@ static void applyWindowMode(int mode) {
 // window's. A window on every Space cannot be a full-screen one itself, so one that is full-screen floats once it leaves
 // (windowDidExitFullScreen). Setting a level shows no hidden window.
 static BOOL floatOnTop;
+// A test run's viewer (nativeOpenFixed): its edges do not drag, so no resize ever reaches the thread that presents.
+static BOOL openFixed;
 static NSMenuItem *floatItem;
 static void applyFloat(void) {
   floatItem.state = floatOnTop ? NSControlStateValueOn : NSControlStateValueOff;
@@ -677,7 +679,7 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   if (haveOpenOrigin) frame.origin = openOrigin;
   NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
                                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
-                                                           NSWindowStyleMaskResizable
+                                                           (openFixed ? 0 : NSWindowStyleMaskResizable)
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
   window.title = title;
@@ -717,6 +719,10 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
 
 // Before nativeOpen: the window opens floating (--float-on-top).
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenFloating(JNIEnv *env, jclass c) { floatOnTop = YES; }
+
+// Before nativeOpen: a window whose edges do not resize it (a test run's viewer, issue 881: a resize there would have
+// the test's thread reallocate surfaces and wait on this one).
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenFixed(JNIEnv *env, jclass c) { openFixed = YES; }
 
 // Whether Float on Top is on, for the launch a restarting app comes back in.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_SimWindow_nativeFloating(JNIEnv *env, jclass c) { return floatOnTop; }

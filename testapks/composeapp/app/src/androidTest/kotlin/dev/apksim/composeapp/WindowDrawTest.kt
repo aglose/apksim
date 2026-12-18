@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.content.Context
+import android.graphics.Canvas
 import android.view.View
 import android.widget.OverScroller
 import androidx.test.core.app.ActivityScenario
@@ -30,6 +31,44 @@ class WindowDrawTest {
         scrollTo(scroller.currX, scroller.currY)
         postInvalidateOnAnimation()
       }
+    }
+  }
+
+  /** Counts its own draws. */
+  private class Counter(context: Context) : View(context) {
+    var draws = 0
+
+    override fun onDraw(canvas: Canvas) {
+      draws++
+    }
+  }
+
+  /**
+   * An invalidated view is drawn once, by its window's draw, and nothing else draws it: an observer of the run (a test movie,
+   * the `--window` viewer, issue 881) takes its frames from the window's own draw, so a view that changes state in
+   * onDraw sees the same draws with or without one. The test sleeps between frames in real time, so a movie or the
+   * viewer would be due a frame after each.
+   */
+  @Test
+  fun viewsDrawOnlyInWindowDraws() {
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      lateinit var counter: Counter
+      scenario.onActivity {
+        counter = Counter(it)
+        it.setContentView(counter)
+      }
+      val instrumentation = InstrumentationRegistry.getInstrumentation()
+      instrumentation.waitForIdleSync()
+      Thread.sleep(150)
+      instrumentation.waitForIdleSync()
+      val draws0 = counter.draws
+      repeat(10) {
+        scenario.onActivity { counter.invalidate() }
+        instrumentation.waitForIdleSync()
+        Thread.sleep(150)
+        instrumentation.waitForIdleSync()
+      }
+      assertEquals("draws for 10 invalidates", 10, counter.draws - draws0)
     }
   }
 

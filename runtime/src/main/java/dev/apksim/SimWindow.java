@@ -111,6 +111,7 @@ final class SimWindow {
       m = 0;
     }
     System.load(HostOs.runtimeLib("libsimwindow").toString());
+    nativeOpenFixed();  // not resizable: a resize would reallocate surfaces and wait on Cocoa from the test's thread
     nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), m);
     viewerW = w;
     viewerH = h;
@@ -148,11 +149,9 @@ final class SimWindow {
     viewerPixels.clear();
     viewerBitmap.copyPixelsToBuffer(viewerPixels);
     viewerPixels.flip();
-    // Nothing else reads the window's events in a test run: drain them, and put a window dragged to another size back
-    // to the screen's (the frame layer stays pinned at its old size until a frame of the new size, which never comes).
-    boolean resized = false;
-    while (nativePoll(SLOT) != 0) resized |= (int) SLOT[0] == RESIZE;
-    if (resized) nativeResize(viewerW, viewerH, true);
+    // Nothing else reads the window's events in a test run: drain them. The window cannot be resized by its edges
+    // (nativeOpenFixed), and its menu's zoom is Cocoa's alone, so nothing here waits on Cocoa.
+    while (nativePoll(SLOT) != 0) {}
     nativePresent(viewerPixels);
   }
 
@@ -380,6 +379,8 @@ final class SimWindow {
   }
 
   private static native void nativeOpenFloating();
+
+  private static native void nativeOpenFixed();
 
   private static native void nativeSetFloat(int on);
 

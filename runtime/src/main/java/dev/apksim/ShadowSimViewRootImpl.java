@@ -66,16 +66,51 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
     winFrame.offsetTo(at[0], at[1]);
   }
 
+  /**
+   * A window going away, or stopping (which discards its views' display lists): a test movie or the viewer takes the
+   * frame it still owes from the window's last draw first.
+   */
+  @Implementation
+  protected void setWindowStopped(boolean stopped) {
+    if (stopped && TestActivities.testRun()) TestRecorder.windowGoing();
+    org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "setWindowStopped",
+        ClassParameter.from(boolean.class, stopped));
+  }
+
+  @Implementation
+  protected boolean die(boolean immediate) {
+    if (TestActivities.testRun()) TestRecorder.windowGoing();
+    return org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "die",
+        ClassParameter.from(boolean.class, immediate));
+  }
+
   private void record() {
     View view = realObject.getView();
     if (view == null || view.getWidth() == 0 || view.getHeight() == 0) return;
     if (node == null) node = RenderNode.create("apksim-window", null);
     RecordingCanvas c = node.beginRecording(view.getWidth(), view.getHeight());
+    boolean keep = TestRecorder.ON;
     try {
       view.draw(c);
     } finally {
       node.endRecording();
-      node.discardDisplayList();
+      // A test movie or the --window viewer (issue 881) rasterizes this recording for its frames ({@link #drawn}),
+      // so that it never draws the views itself: a view that changes state in onDraw or computeScroll must see the
+      // same draws whether the run is watched or not (WindowDrawTest.viewsDrawOnlyInWindowDraws).
+      if (keep) node.setPosition(0, 0, view.getWidth(), view.getHeight());
+      else node.discardDisplayList();
     }
+  }
+
+  /**
+   * The display list of [root]'s window as its last window draw recorded it (kept only when {@link TestRecorder} is
+   * on), or null when there is none or the window has been resized since. Main thread.
+   */
+  static RenderNode drawn(View root) {
+    ViewRootImpl vri = root.getViewRootImpl();
+    if (vri == null) return null;
+    Object shadow = org.robolectric.shadow.api.Shadow.extract(vri);
+    if (!(shadow instanceof ShadowSimViewRootImpl s) || s.node == null || !s.node.hasDisplayList()) return null;
+    return s.node.getWidth() == root.getWidth() && s.node.getHeight() == root.getHeight() ? s.node : null;
   }
 }

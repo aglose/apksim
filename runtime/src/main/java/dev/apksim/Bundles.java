@@ -693,7 +693,7 @@ public final class Bundles {
    * root through HWUI where Robolectric can (its HardwareRenderingScreenshot), else drawn in software.
    */
   private static void screen(Path file) throws Exception {
-    Bitmap out = screenBitmap(false);
+    Bitmap out = screenBitmap();
     try (FileOutputStream f = new FileOutputStream(file.toFile())) {
       out.compress(Bitmap.CompressFormat.PNG, 100, f);
     } finally {
@@ -701,12 +701,8 @@ public final class Bundles {
     }
   }
 
-  /**
-   * The screen as {@link #screen} draws it: a new bitmap the caller recycles. Main thread; throws when no window shows.
-   * `software`: every root drawn on a CPU canvas, never through HWUI's render thread ({@link TestRecorder}: a movie
-   * frame must not be able to wait on it, issue 144); elevation shadows are then not drawn.
-   */
-  static Bitmap screenBitmap(boolean software) throws Exception {
+  /** The screen as {@link #screen} draws it: a new bitmap the caller recycles. Main thread; throws when no window shows. */
+  static Bitmap screenBitmap() throws Exception {
     List<Win> wins = visibleWindows();
     if (wins.isEmpty()) throw new IllegalStateException("no visible windows");
     Point size = displaySize();
@@ -720,8 +716,7 @@ public final class Bundles {
       for (Win w : wins) {
         Bitmap one = Bitmap.createBitmap(w.view.getWidth(), w.view.getHeight(), Bitmap.Config.ARGB_8888);
         try {
-          if (software) w.view.draw(new Canvas(one));
-          else drawRoot(w.view, one);
+          drawRoot(w.view, one);
           w.view.getLocationOnScreen(at);
           canvas.drawBitmap(one, at[0], at[1], null);
         } finally {
@@ -732,6 +727,81 @@ public final class Bundles {
     } catch (Throwable t) {
       out.recycle();
       throw t;
+    }
+  }
+
+  /**
+   * The screen as the windows last drew it, for a test movie and the `--window` viewer ({@link TestRecorder}): each
+   * window's display list from its own last draw ({@link ShadowSimViewRootImpl#drawn}) rasterized through HWUI, so no
+   * view is drawn again (issue 881: a second, software draw ran onDraw and computeScroll once more per frame, which a
+   * view that changes state there could see). A window with no such recording yet is left out. Called from a
+   * main-thread message, never inside a window draw (issue 144). A new bitmap the caller recycles; throws when no
+   * window shows.
+   */
+  static Bitmap screenBitmapDrawn() throws Exception {
+    List<Win> wins = visibleWindows();
+    if (wins.isEmpty()) throw new IllegalStateException("no visible windows");
+    Point size = displaySize();
+    Bitmap out = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888);
+    try {
+      Canvas canvas = new Canvas(out);
+      canvas.drawColor(0xff000000);
+      int[] at = new int[2];
+      boolean any = false;
+      for (Win w : wins) {
+        android.graphics.RenderNode node = ShadowSimViewRootImpl.drawn(w.view);
+        if (node == null) continue;
+        Bitmap one = Bitmap.createBitmap(node.getWidth(), node.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+          raster(node, one);
+          w.view.getLocationOnScreen(at);
+          canvas.drawBitmap(one, at[0], at[1], null);
+          any = true;
+        } finally {
+          one.recycle();
+        }
+      }
+      if (!any) throw new IllegalStateException("no window has drawn yet");
+      return out;
+    } catch (Throwable t) {
+      out.recycle();
+      throw t;
+    }
+  }
+
+  private static android.graphics.HardwareRenderer rasterizer;
+
+  /** [node]'s display list drawn into [into] (its size) by HWUI, as Robolectric's HardwareRenderingScreenshot does. */
+  private static void raster(android.graphics.RenderNode node, Bitmap into) {
+    int w = into.getWidth(), h = into.getHeight();
+    if (rasterizer == null) rasterizer = new android.graphics.HardwareRenderer();
+    try (android.media.ImageReader reader =
+        android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 1)) {
+      android.view.Surface surface = reader.getSurface();
+      try {
+        rasterizer.setSurface(surface);
+        rasterizer.setContentRoot(node);
+        rasterizer.createRenderRequest().syncAndDraw();
+        try (android.media.Image image = reader.acquireNextImage()) {
+          android.media.Image.Plane plane = image.getPlanes()[0];
+          java.nio.ByteBuffer pixels = plane.getBuffer();
+          if (plane.getRowStride() == w * 4) {
+            into.copyPixelsFromBuffer(pixels);
+          } else {
+            java.nio.ByteBuffer packed = java.nio.ByteBuffer.allocate(w * h * 4);
+            for (int y = 0; y < h; y++) {
+              pixels.limit(y * plane.getRowStride() + w * 4).position(y * plane.getRowStride());
+              packed.put(pixels);
+            }
+            packed.flip();
+            into.copyPixelsFromBuffer(packed);
+          }
+        }
+      } finally {
+        rasterizer.setContentRoot(null);
+        rasterizer.setSurface(null);
+        surface.release();
+      }
     }
   }
 
