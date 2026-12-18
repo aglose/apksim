@@ -95,10 +95,12 @@ other_registration() {
 }
 
 # Locks DIR against another start or uninstall, until unlock_avd or this process ends, however it does: the kernel's lock
-# on the file fd 9 has open, which perl (macOS has no flock command) takes on this shell's behalf. 1 after 10 s.
+# on the file fd 9 has open, which perl (macOS has no flock command) takes on this shell's behalf. 1 after 10 s,
+# or when the file is no longer DIR's (the AVD was removed, and perhaps installed again, while this waited).
 lock_avd() {
   { exec 9>> "$1/apksim-start.lock"; } 2>/dev/null || return 1
-  perl -e 'use Fcntl ":flock"; open(F, ">>&=9") or exit 1; alarm 10; exit(flock(F, LOCK_EX) ? 0 : 1)' 2>/dev/null
+  perl -e 'use Fcntl ":flock"; open(F, ">>&=9") or exit 1; alarm 10; flock(F, LOCK_EX) or exit 1;
+    my @a = stat(F); my @b = stat($ARGV[0]); exit(@b && $a[0] == $b[0] && $a[1] == $b[1] ? 0 : 1)' "$1/apksim-start.lock" 2>/dev/null
 }
 unlock_avd() { exec 9>&-; }
 
@@ -448,7 +450,7 @@ emulator() {
   # the launcher, then the JVM or the warm launch's client, keep (each execs). The sandboxed JVM cannot write here.
   # One instance per AVD: the look and the write are one step for two starts at once.
   local dir="${path%/}"
-  lock_avd "$dir" || fatal "cannot lock $name (cannot write in $dir, or another start of it hangs)"
+  lock_avd "$dir" || fatal "cannot lock $name (cannot write in $dir, it was just removed, or another start of it hangs)"
   running_pid "$dir" "$name"
   [[ -z "$RUNNING_PID" ]] || fatal "$name is already running (pid $RUNNING_PID)"
   printf '%s' "$$" > "$dir/hardware-qemu.ini.lock" || fatal "cannot write $dir/hardware-qemu.ini.lock"

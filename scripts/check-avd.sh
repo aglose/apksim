@@ -231,6 +231,19 @@ bash scripts/avd.sh "$T/apksim/apksim" emulator -avd apksim_test > "$T/race.b" 2
 wait "$a" || true; wait "$b" || true
 [[ "$(cat "$T/race.a")" == PID=* && "$(cat "$T/race.b")" == *"already running"* ]] || fail "a start beside a slow one: $(cat "$T/race.a" "$T/race.b")"
 AVD uninstall apksim_test >/dev/null || fail "uninstall"
+# A start that waited for the lock while the AVD was removed and installed again with another APK does not run the old one.
+AVD install --name again "$APK" >/dev/null 2>&1 || fail "install again"
+A="$AVD_HOME/again.avd"
+exec 8>> "$A/apksim-start.lock"
+perl -e 'use Fcntl ":flock"; open(F, ">>&=8") or exit 1; exit(flock(F, LOCK_EX) ? 0 : 1)' || fail "lock again"
+AVD emulator -avd again > "$T/race.a" 2>&1 8>&- & a=$!
+sleep 0.7
+rm -rf "$A" "$AVD_HOME/again.ini"; : > "$T/new.apk"
+AVD install --name again "$T/new.apk" >/dev/null 2>&1 8>&- || fail "install again with another APK"
+exec 8>&-
+wait "$a" && fail "a start across a reinstall ran: $(cat "$T/race.a")"
+grep -q "FATAL | cannot lock again" "$T/race.a" && [[ ! -e "$A/hardware-qemu.ini.lock" ]] || fail "a start across a reinstall: $(cat "$T/race.a")"
+AVD uninstall again >/dev/null || fail "uninstall again"
 [[ "$(ls "$AVD_HOME" | tr '\n' ' ')" == "other.avd other.ini " ]] || fail "left: $(ls "$AVD_HOME")"
 [[ "$(cat "$AVD_HOME/other.ini" "$OTHER/config.ini" | cksum)" == "$OTHER_SUM" && "$(ls "$OTHER")" == config.ini ]] ||
   fail "the other AVD changed"
