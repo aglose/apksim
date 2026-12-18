@@ -325,7 +325,21 @@ def main():
                                 fail(f"{dst.name}'s `system bind` for a provider: {r}")
                         elif ev[0] in ("bound", "unbound") and int(ev[1]) in owner:
                             who, rid = owner[int(ev[1])]
-                            who.ctl(f"system bound {rid} {ev[2]} {ev[3]}" if ev[0] == "bound" else f"system unbound {rid}")
+                            # The reply to an outstanding provider request must get through even if a writer
+                            # claimed the instance in the meantime. The system uses a separate connection.
+                            with socket.create_connection(("127.0.0.1", who.port), timeout=10) as writer:
+                                with writer.makefile("rw") as f:
+                                    f.write("claim\n")
+                                    f.flush()
+                                    assert f.readline().startswith("ok ")
+                                    try:
+                                        reply = who.ctl(f"system bound {rid} {ev[2]} {ev[3]}" if ev[0] == "bound" else f"system unbound {rid}")
+                                        if reply.startswith("error:"):
+                                            fail("provider reply while claimed: " + reply)
+                                    finally:
+                                        f.write("claim release\n")
+                                        f.flush()
+                                        assert f.readline().strip() == "ok"
                         elif ev[0] == "broadcast" and len(ev) >= 3:
                             r = dst.ctl(f"system broadcast {ev[1]}")
                             if not r.startswith("ok"):

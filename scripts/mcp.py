@@ -291,6 +291,7 @@ class Instance:
         self.size = (822, 1782)
         self.rec_files = []
         self.lease = None
+        self.cursor = None
         self.started = time.time()
         self.drainer = threading.Thread(target=self._drain, daemon=True)
         self.drainer.start()
@@ -332,10 +333,19 @@ class Instance:
                     raise Fail("instance %s: cannot reach its control port: %s" % (self.id, e))
                 time.sleep(0.2)
         self.rf = self.sock.makefile("r")
-        if self.lease:
-            if self.cmd("claim use " + self.lease) != "ok":
-                self.lease = None
-                raise Fail("write lease lost: claim again before driving this instance")
+        lost = self.lease and self.cmd("claim use " + self.lease) != "ok"
+        if lost:
+            self.lease = None
+        # A new JVM has neither the history nor the cursor preference. Restore both before reporting a
+        # lost lease, without taking over from another writer or replaying the command that disconnected.
+        if self.cmd("claim status") != "busy":
+            reply = self.cmd("events on")
+            if reply.startswith("error:"):
+                raise Fail(reply)
+            if self.cursor:
+                self.cmd("mode cursor " + self.cursor)
+        if lost:
+            raise Fail("write lease lost: claim again before driving this instance")
 
     def drop(self):
         """Forget the connection: a late answer on it would be read as the next command's."""
@@ -378,7 +388,7 @@ class Instance:
             self.drop()  # the next command connects again: the app may have restarted its process
             raise Fail("instance %s closed its control channel (if the app restarted its process, it is being launched again: call nodes)" % self.id)
         if r.startswith("error: write lease") and not text.startswith("settle "):
-            raise Fail(r.strip())
+            raise Fail(r.strip().replace("claim --force", "claim with action force"))
         return r.rstrip("\n")
 
     def close(self, explicit=False):
@@ -601,10 +611,9 @@ class Server:
         i = Instance("a%d" % self.n, p, os.path.basename(apk))
         self.inst[i.id] = i
         try:
-            i.connect()
-            self.act(i, "events on")
             if a.get("window") and self.window:
-                self.act(i, "mode cursor on")
+                i.cursor = "on"
+            i.connect()
             r = i.cmd("settle 20000 300")
             m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
             if m:
@@ -953,14 +962,19 @@ class Server:
             raise Fail("since must be a non-negative sequence number")
         if i.proc.poll() == 10:
             # Fatal exceptions close the channel and the in-memory ring with it.
-            return json.dumps({"exit": 10, "events": [{"kind": "exception", "detail": "uncaught exception"}]})
+            return json.dumps({"exit": 10, "next": since, "missed": 0,
+                               "events": [{"kind": "exception", "detail": "uncaught exception"}]})
         return self.act(i, "events %d" % since)
 
     def t_cursor(self, a):
         value = a.get("value")
         if value not in ("on", "off", None):
             raise Fail("value must be on or off")
-        return self.act(self.get(a), "mode cursor" + (" " + value if value else ""))
+        i = self.get(a)
+        result = self.act(i, "mode cursor" + (" " + value if value else ""))
+        if value:
+            i.cursor = value
+        return result
 
     def t_claim(self, a):
         i = self.get(a)

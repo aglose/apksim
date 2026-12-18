@@ -326,8 +326,12 @@ is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKS
 
 ## Shared control and agent feedback
 
-- `claim [status|release|--force|use ID]` (`WriteLease`) runs at socket admission after authentication, before
-  special commands or Host's queue. Only listed reads pass for another client. Even `settle` and `wait` would
+- `claim [status|release|--force|use ID]` (`WriteLease`) runs after authentication, before
+  tabshell, network rules, UI inspection or Host's queue. Streams (including relaywatch and fwdwatch)
+  and the immediate reply to an outstanding provider request pass first. Otherwise a lease can block the
+  thread waiting in RemoteServices.acquire (`crossapp-check.py` takes a lease while routing that reply).
+  Other system commands and input from the shell or a tab count as writes. Use leases on standalone instances.
+  Only listed reads pass for another client. Even `settle` and `wait` would
   replace the writer's pending wait. Existing streams and admitted work continue. A UUID lets a later
   `ctl.py --lease ID` resume the lease. The ten-minute idle clock uses nanoTime, including across disconnects.
   `ControlCheck` advances a test clock. No lease on adb, the Mac window or internal Control.submit calls.

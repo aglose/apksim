@@ -59,6 +59,9 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 | `inspect` | Read the [UI hierarchy](ui-inspection.md) for layout questions: an outline of views and Compose layout nodes (`tree`, narrowed by `under`, `depth`, `text`), one node's details (`node`), the node at a point (`at`), composables' names and file:line (`names`), recomposition counts (`recompositions`) |
 | `screenshot` | Capture a PNG (default 640 px long side; `0` for full resolution) on demand |
 | `logcat`, `activity` | Read recent app logs (with optional `filter`/`lines`) or the foreground activity |
+| `events` | Read recent activity, screen, dialog, toast, keyboard, permission, network failure and exception events. Pass `next` as `since` on the next read |
+| `cursor` | Show scripted touches in the Mac window (`value` of `on` or `off`, omit for status). On by default for windowed MCP launches |
+| `claim` | Reserve writes for ten idle minutes while others keep reading. Use `action` of `acquire` (default), `status`, `release` or `force` to take over |
 | `record` | Control the [flight recorder](flight-recorder.md) (`start`, `stop`, `status`, `save` to `--out`) |
 
 ### Compact diff responses

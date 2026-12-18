@@ -72,11 +72,6 @@ final class Control {
           }
         }
         String[] args = line.trim().split("\\s+");
-        String decision = leases.admit(client, args);
-        if (decision != null) {
-          out.println(decision);
-          continue;
-        }
         if (args[0].equals("stream")) {
           // stream [QUALITY] [CODEC [KBPS] [still]] [bars]: this connection becomes a stream of frames (FrameStream)
           // until it closes: JPEG, or the first supported video codec from CODEC (e.g. `h264`, `vp9`, `vp9,h264`);
@@ -126,6 +121,27 @@ final class Control {
           HostLinks.serve(in, out);
           return;
         }
+        if (args[0].equals("system") && args.length == 5 && args[1].equals("bound") && waited(args[2])
+            || args[0].equals("system") && args.length == 3 && args[1].equals("unbound") && waited(args[2])) {
+          // Another app's content provider, which a thread here waits for (RemoteServices.acquire): answered here, not
+          // through Host's loop, since the thread waiting may be the main thread.
+          String reply;
+          try {
+            reply = args[1].equals("bound") ? RemoteServices.bound(Integer.parseInt(args[2]), args[3], Integer.parseInt(args[4]))
+                : RemoteServices.ended(Integer.parseInt(args[2]));
+          } catch (Exception e) {
+            reply = "error: " + e;
+          }
+          out.println(oneLine(reply));
+          continue;
+        }
+        // The streams above and replies to provider requests already in flight are instance plumbing.
+        // Keep those links up even if a control client claims writes. Gate everything else, including tabshell.
+        String decision = leases.admit(client, args);
+        if (decision != null) {
+          out.println(decision);
+          continue;
+        }
         if (args[0].equals("tabshell")) {
           // tabshell: an adb shell line from a browser tab (TabShell), run here: its commands wait for Host's loop.
           out.println(oneLine(TabShell.run(args)));
@@ -141,20 +157,6 @@ final class Control {
             reply = dev.apksim.net.Net.command(args);
           } catch (RuntimeException e) {
             reply = "error: " + e;  // as Host's loop answers a command that throws; the connection stays
-          }
-          out.println(oneLine(reply));
-          continue;
-        }
-        if (args[0].equals("system") && args.length == 5 && args[1].equals("bound") && waited(args[2])
-            || args[0].equals("system") && args.length == 3 && args[1].equals("unbound") && waited(args[2])) {
-          // Another app's content provider, which a thread here waits for (RemoteServices.acquire): answered here, not
-          // through Host's loop, since the thread waiting may be the main thread.
-          String reply;
-          try {
-            reply = args[1].equals("bound") ? RemoteServices.bound(Integer.parseInt(args[2]), args[3], Integer.parseInt(args[4]))
-                : RemoteServices.ended(Integer.parseInt(args[2]));
-          } catch (Exception e) {
-            reply = "error: " + e;
           }
           out.println(oneLine(reply));
           continue;

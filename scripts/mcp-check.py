@@ -198,6 +198,21 @@ check(c.ok("activity").endswith("MainActivity"), "activity")
 check("[apksim]" not in c.ok("logcat", lines=5), "logcat tail has app lines only")
 check("not on screen" in c.tool("tap", ref="e999")[0], "stale ref reports itself")
 check(c.tool("open_url", url="file:///etc/hosts")[1].get("isError"), "file: links refused")
+# A new JVM keeps the port but starts with no lease, feed or cursor. Never repeat the restart action.
+c.ok("record", action="stop")
+c.ok("cursor", value="on")
+c.ok("claim")
+c.tool("open_url", url="apksim://exit?kind=restart")
+end = time.monotonic() + 20
+while time.monotonic() < end:
+    t, res = c.tool("claim", action="status")
+    if not res.get("isError") and t == "free":
+        break
+    time.sleep(0.1)
+else:
+    raise SystemExit("MCP did not recover after restart: " + t)
+check(any(e["detail"].endswith("MainActivity") for e in json.loads(c.ok("events"))["events"] if e["kind"] == "activity")
+      and c.ok("cursor") == "cursor on", "reconnect restores events and cursor without reclaiming writes")
 c.ok("quit")
 p.stdin.close()
 p.wait(30)

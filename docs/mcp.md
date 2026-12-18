@@ -57,7 +57,10 @@ first request. Only tools are offered.
 MCP turns on the event feed when it connects at launch. Call `events` before an action, then pass the
 reply's `next` as `since` after the action. Each event has a sequence number, wall time in milliseconds,
 a kind and a detail. Readers are independent. The last 128 events stay in memory and `missed` counts earlier
-ones lost since the requested number. A new process starts over.
+ones lost since the requested number. Turning the feed off discards history. Events while off
+get no number and do not count as missed. A new process starts over. After an app restart,
+MCP restores the feed and cursor preference on reconnect if no other writer holds the lease.
+Read without `since` to start again. Claim a new lease if needed.
 
 The feed reports the current activity when enabled, changes of activity, Home, lock and resume,
 focused dialogs (including alerts), toast text, the software keyboard appearing or disappearing,
@@ -79,6 +82,8 @@ are refused. A lease expires after ten idle minutes or when the process ends. Us
 `action: release` to finish early. A forced takeover leaves already admitted work, including a swipe
 in progress, to finish. Leases coordinate control clients only. Window input and adb still work.
 Anyone with control access can take over, so keep using control authentication where needed.
+Use leases on standalone instances. Claiming an instance managed by `apksim os`, `serve` or `beam`
+also blocks input from the shell or browser tab and can interrupt cross-app commands.
 
 From the shell, select the instance with `@PORT` if several are running.
 
