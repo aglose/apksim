@@ -236,8 +236,8 @@ void *jt_fill(long slot, const char *apple, uint64_t *dst) {
 }
 
 // ---------------------------------------------------------------- stack overflows in ELF code (issue 876)
-// ELF code called from Java runs on the calling thread's own stack: HotSpot's Java thread stack (ThreadStackSize: 1 MB
-// on macOS arm64 unless the app's Thread asked for another size), whose lowest pages HotSpot keeps unreadable as its
+// ELF code called from Java runs on the calling thread's own stack: HotSpot's Java thread stack (2 MB, the launcher's
+// -Xss2m, unless the app's Thread asked for another size), whose lowest pages HotSpot keeps unreadable as its
 // guard zones. Native code that runs past them faults with its stack pointer inside the guard, and the kernel then has
 // nowhere to put the signal frame for HotSpot's handler: it ends the process with SIGILL (132), no crash report and no
 // "[apksim] exit" line. A thread that runs ELF code gets an alternate signal stack, and HotSpot's SIGSEGV and SIGBUS

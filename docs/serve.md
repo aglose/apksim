@@ -325,7 +325,7 @@ HTTP).
 
 - The tab gets `x the app exited (status N)` followed, when it can be found, by why: the first exception line of a
   `FATAL EXCEPTION` the instance logged (`uncaught exception java.lang.IllegalStateException: ...`), the signal and
-  problematic frame of a JVM crash (`native crash: SIGILL in libz.so (deflateInit2_+0x10)`, from the
+  problematic frame of a JVM crash (`native crash: SIGILL in libz.so (deflateInit2_+0x10)`, or `native crash: stack overflow (SIGBUS) in ...` when native code ran out of stack, from the
   `hs_err_pid<N>.log` header; the words of a plain launch's `exit 134: native crash: ...` line), or the instance's own `exit N: REASON` /
   last `[apksim]` message (an `--activity` the manifest lacks). An instance that dies while starting is explained the same way.
 - A structured form comes first (issue 418): `e {"reason":"crash|exit|idle|busy|no-app|error|other","text":"...",
