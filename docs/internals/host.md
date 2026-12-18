@@ -80,7 +80,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`runRecreate`: one asked for while another runs, the new activity's own from onCreate included, waits in a queue
   and is posted once that one is done; an activity destroyed since it asked is skipped). The test app's
   `apksim://recreate` (`RecreateActivity`: "Recreate twice", "Recreate from onCreate", "recreate: instances N, live
-  1") is checked in `ci-smoke.sh`.
+  1") is checked in `ci-smoke.sh`. The relaunched activity is made through the app's `AppComponentFactory` on API 28+,
+  as at launch, so a constructor-injected one survives it (issue 867: apksim's `ActivityController`; the test app's
+  `apksim://injected`, checked across `size` and `recreate` in `ci-smoke.sh`).
 - `TimeTick`: ACTION_TIME_TICK (registered receivers only) from Host's loop at each minute of `SimClock`'s clock; not under `--snapshot` (issue 109).
 - `Crashes`: uncaught exceptions in running instances, as RuntimeInit's KillApplicationHandler (issue 104). The JVM
   had no default handler, so ThreadGroup printed "Exception in thread" and the app ran on: kotlinx.coroutines hands a
