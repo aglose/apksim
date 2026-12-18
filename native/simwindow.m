@@ -161,6 +161,9 @@ static void applyWindowMode(int mode) {
   switch (mode) {
     case WIN_FRONT:
       [w makeKeyAndOrderFront:nil];
+      // Activation is a request that macOS 14+ may refuse while another app is active (Android Studio's Start of an AVD):
+      // the window then comes up in front at least, not behind that app's.
+      [w orderFrontRegardless];
       [NSApp activateIgnoringOtherApps:YES];
       break;
     case WIN_NOFOCUS: [w orderFrontRegardless]; break;

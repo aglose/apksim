@@ -173,10 +173,16 @@ own error would not reach Studio as a `FATAL` line.
 unknown ones), maps `-no-window` to `--headless` and `-wipe-data` to `--fresh`, answers `-version`, `-accel-check`
 and `-list-avds` itself, and prints `FATAL | reason` on stdout (Studio shows those in a balloon) for a missing marker
 or APK. It writes its pid, with no newline, to `NAME.avd/hardware-qemu.ini.lock` (sdklib's `AvdManager.getPid` reads it
-with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. **Wipe Data:** Studio
+with a `\0` delimiter, so a newline would make it 0); the sandboxed JVM cannot write there. One instance per AVD: a
+start that finds that pid alive and this AVD's prints `FATAL | NAME is already running`, and the look and the write are
+one step (a `mkdir` mutex, `apksim-starting/`), else the second of two starts would take the first one's place in the
+lock file and `uninstall` could remove a running AVD. **Wipe Data:** Studio
 does not pass `-wipe-data`; it deletes the folder's other entries, `apksim-app-data` among them (`install` writes it
-for a new AVD, a repair leaves it missing). A start that finds it gone adds `--fresh` and writes it back, so the
-first Start after Wipe Data erases the app's data, as the emulator's first boot after a wipe does. Then `exec LAUNCHER --avd
+for a new AVD, a repair leaves it missing). A start that finds it gone writes a new id into it, and every start passes the id on as `--avd-wipe ID`.
+`Host.usePersistentDataDir` erases the data slot when the id is not the one recorded for it
+(`work/cache/avd-wipes/PKG/NAME@SLOT`), and records it once that is done: so the data goes once per wipe, and a start
+that fails earlier (no APK, a bad `--config`) leaves the wipe to the next one. `install` writes `kept` for an id: a
+new AVD has the app's data as it is, and two AVDs of one app share its data slot. Then `exec LAUNCHER --avd
 NAME --avd-path PATH --device D [--config C] APK`: the launcher, then the JVM or a warm launch's `apksim-client`, each
 `exec`, so the pid Studio started stays the instance's. `--avd` sets `-Dapksim.avdName`/`avdPath` (both on the
 warm-launch allow-list) and implies `--adb emulator`.
@@ -185,8 +191,11 @@ warm-launch allow-list) and implies `--adb emulator`.
 `dev.bootcomplete`. The Device Manager (`LocalEmulatorProvisionerPlugin.claim`) connects to console N, authenticates
 with the token file, asks `avd path` and looks the AVD up by `Path.equals` with its data folder, so `EmulatorConsole`
 answers `avd path` with `--avd-path` exactly as `NAME.ini` has it (`KO` for an instance that is no AVD), and `avd
-id` with the name. `AdbShell`'s `getprop` adds `ro.boot.qemu.avd_name` and `ro.kernel.qemu.avd_name` (not
-`ro.kernel.qemu=1`: apps that look for an emulator would change behaviour), and `am start` ignores
+id` with the name. `AdbShell`'s `getprop` adds `ro.boot.qemu.avd_name` and `ro.kernel.qemu.avd_name`, `ro.kernel.qemu=1`
+(sdklib's `DeviceProperties.isVirtual`; without it the Device Manager says "Physical" while it runs) and
+`ro.hardware=ranchu` (its `EmulatorType.GOLDFISH`: `StreamingToolWindowManager` mirrors every other device, and opened
+a Running Devices tab with "Failed to initialize the device agent"; a local emulator with no gRPC entry it leaves
+alone). Only adb shell shows these, not the app's own `Build` or property reads, and `am start` ignores
 `--splashscreen-show-icon`, which Studio's Run sends. No `pid_N.ini` discovery file: Studio rejects one without a gRPC
 port, and one with a port would bring gRPC calls.
 
@@ -195,8 +204,9 @@ emu kill` line); when that fails it ends the pid in the lock file (SIGTERM: a co
 warm launch's client takes it and the instance ends with exit 130). The lock file stays (the shim has `exec`ed, and
 the sandboxed JVM cannot remove it): Studio's `reloadAvd` and the next start treat a dead pid as stale, as for the
 emulator's own lock after a crash. `avd status`, `list` and `uninstall` call the AVD running only when the pid is
-alive and its command line is apksim's, so a pid the system has handed to another process does not block
-`uninstall`.
+alive and its command line names this AVD, so a pid the system has handed to another process (another apksim
+instance included) blocks neither `uninstall` nor a start. `install` and `uninstall` refuse a folder that another
+`NAME.ini` names too, and `uninstall` a `NAME.ini` with no `path=`.
 
 **Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
 with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 36 and the shim as
@@ -207,8 +217,10 @@ started pid, and `adb emu kill` and `ProcessHandle.destroy` each end it; Wipe Da
 (the probe's `wipe`, with sdklib's own `isFoundationalAvdFile` and `updateUserSettings`) leaves the AVD OK and the next
 start boots. `scripts/check-avd.sh` (CI quick check, no Studio, SDK or JVM: a stand-in launcher) covers `avd.sh`
 itself: the files, the refusals, the failed write, Studio's flag sets to launcher arguments, the FATAL lines, Wipe
-Data and uninstall's pid check. Not done: a click on Start and Stop in a
-running Studio (the check never starts Studio; the owner's manual check), the Running Devices window (needs the
+Data and uninstall's pid check. By hand, in a running Studio 2026.2.2: the Device Manager lists the AVD, a click on Start opens the app's window in
+front of Studio (`applyWindowMode` also calls `orderFrontRegardless`: macOS may refuse the activation, and the window
+then came up behind Studio's) and the row shows Virtual, running, with Stop; a click on Stop ends the instance (`exit 0:
+adb emu kill`). Not done: the Running Devices window (needs the
 emulator's gRPC `EmulatorController`; the instance shows in apksim's window), Run of another build than the
 registered APK (refused as for any instance; relaunch-on-install is a follow-up), a Wipe Data click (its code is run,
 not its button), cold boot and snapshots (no effect on app data), `-netspeed`/`-netdelay`/`-port`, `apksim os` or several APKs per AVD, and whether Studio's

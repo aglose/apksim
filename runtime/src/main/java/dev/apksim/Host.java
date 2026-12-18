@@ -1350,9 +1350,19 @@ public class Host {
     // --fresh: start as a just-installed app (as `ctl.py erase` would, but for the slot this instance holds).
     // Not when the app restarted its process (Restarts): it comes back to the data it just wrote.
     boolean fresh = Boolean.getBoolean("apksim.fresh") && !Restarts.restarted();
+    // --avd-wipe ID: Android Studio's Wipe Data of the AVD this instance is (scripts/avd.sh). Every start passes the last
+    // id; a slot whose record is another id still has the data from before the wipe.
+    String wipe = System.getProperty("apksim.avdWipe");
+    Path wiped = wipe == null ? null : Path.of(System.getProperty("apksim.cacheRoot"), "avd-wipes", pkg,
+        System.getProperty("apksim.avdName", "avd") + "@" + data.getFileName());
+    if (wiped != null && (!Files.exists(wiped) || !Files.readString(wiped).equals(wipe))) fresh = true;
     if (fresh) Storage.clearDataDir(data);
     // The slot's /sdcard and Settings values (SlotDevice), before onCreate reads them, as a device has them at app start.
     SlotDevice.take(data, fresh, app);
+    if (fresh && wiped != null) {  // only now: a launch that fails before this leaves the wipe to the next one
+      Files.createDirectories(wiped.getParent());
+      Files.writeString(wiped, wipe);
+    }
     SysFiles.seed();
     dataDir = data;
     // apksim serve learns the slot from here (not from `stats`, which waits for the activity to start): it empties the

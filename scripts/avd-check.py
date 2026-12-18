@@ -113,7 +113,9 @@ with open(os.path.join(HOME, ".emulator_console_auth_token"), "w") as f:
 APK = os.path.join(T, "app.apk")
 shutil.copyfile(sys.argv[1], APK)
 ENV = dict(os.environ, HOME=HOME, ANDROID_USER_HOME=USER_HOME, ANDROID_AVD_HOME=AVD_HOME, ANDROID_HOME=SDK,
-           ANDROID_ADB_SERVER_PORT=ADB_PORT)
+           ANDROID_ADB_SERVER_PORT=ADB_PORT,
+           # State of its own: Wipe Data below erases the app's data, which must not be the developer's (nor their standbys).
+           APKSIM_HOME=os.path.join(T, "state"))
 ENV.pop("ANDROID_SDK_ROOT", None)
 ENV.pop("APKSIM_LAUNCHER_PATH", None)
 RUNNING = []
@@ -421,13 +423,38 @@ if STUDIO:
     a = {a["name"]: a for a in probe("list", AVD_HOME, SDK)["avds"]}["apksim_test"]
     if a["status"] != "OK" or a["emulatorBinary"] != SHIM:
         fail("Studio's AvdManager after Wipe Data: " + json.dumps(a))
+# The app's data itself: a start that fails (no APK) before the runtime erases leaves the wipe to the next, which erases
+# it, and the one after that does not again.
+slots = glob.glob(os.path.join(ENV["APKSIM_HOME"], "cache/data/*/default"))
+if len(slots) != 1:
+    fail("the app's data slot: %s" % slots)
+OLD, NEW = os.path.join(slots[0], "avd-check-old"), os.path.join(slots[0], "avd-check-new")
+open(OLD, "w").close()
+os.rename(APK, APK + ".gone")
+code, out, err = run(*[SHIM, "-avd", "apksim_test"])
+os.rename(APK + ".gone", APK)
+if code == 0 or not os.path.exists(OLD):
+    fail("a start with no APK after Wipe Data: exit %s, %s" % (code, out + err))
+for conf in (True, False):  # a start the launcher refuses, after avd.sh took the wipe: then a good one
+    avd("install", "--name", "apksim_test", *(["--config", "nosuch"] if conf else []), APK)
+    if conf and run(SHIM, "-avd", "apksim_test")[0] == 0:
+        fail("a start with a saved configuration that does not exist succeeded")
 p, log, serial, console = start(cmds["quickboot"])
 check_running(p, log, serial, console)
+if os.path.exists(OLD):
+    fail("the app's data from before Wipe Data is still there")
+open(NEW, "w").close()
+adb("-s", serial, "emu", "kill")
+check_stopped(p, serial, console, "adb emu kill", 0)
+p, log, serial, console = start(cmds["quickboot"])
+check_running(p, log, serial, console)
+if not os.path.exists(NEW):
+    fail("the second start after Wipe Data erased the app's data again")
 if not os.path.isfile(os.path.join(DIR, "apksim-app-data")):
     fail("the start after Wipe Data did not write apksim-app-data back")
 adb("-s", serial, "emu", "kill")
 check_stopped(p, serial, console, "adb emu kill", 0)
-ok("Wipe Data (%s) deletes %s, keeps environments/; the AVD stays OK and starts (with --fresh)" %
+ok("Wipe Data (%s) deletes %s, keeps environments/; the AVD stays OK and starts; the app's data is erased once, also after a failed start" %
    ("Studio's wipeUserData" if STUDIO else "its list of kept names", ", ".join(gone)))
 
 # --- 5. uninstall --------------------------------------------------------------------------------------------------

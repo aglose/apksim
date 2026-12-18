@@ -64,6 +64,7 @@ final class AdbServer {
   static volatile int port;
   /** -Dapksim.adbTrace=true: log every service a client opens, to see what a tool asks the device for. */
   static final boolean TRACE = Boolean.getBoolean("apksim.adbTrace");
+  private static volatile boolean saidJdwp;
 
   private AdbServer() {}
 
@@ -245,7 +246,10 @@ final class AdbServer {
         return;
       }
       if (!known) {
-        System.err.println("[apksim] adb: unsupported service " + service);
+        // Once for track-jdwp: Android Studio asks again every 2 s, as long as the device is connected.
+        boolean jdwp = service.equals("track-jdwp");
+        if (!jdwp || !saidJdwp) System.err.println("[apksim] adb: unsupported service " + service);
+        saidJdwp |= jdwp;
         send(A_CLSE, 0, remote);
         return;
       }

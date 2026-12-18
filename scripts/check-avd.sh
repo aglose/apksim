@@ -68,6 +68,10 @@ grep -q "one APK" "$T/err" || fail "two APKs: $(cat "$T/err")"
 AVD install --name 'a b' "$APK" 2>/dev/null && fail "a name with a space"
 AVD install --name x --device nexus-one "$APK" 2> "$T/err" && fail "an unknown device"
 grep -q "is no device" "$T/err" || fail "an unknown device: $(cat "$T/err")"
+for d in "phone foldable" "" 1x1 159x800 400x800@2..5 400x800@240 400x800@ 1080x2400px@2000dpi 1080x2400px@.dpi 400x800x; do
+  AVD install --name x --device "$d" "$APK" 2>/dev/null && fail "--device '$d' accepted, which the runtime refuses"
+done
+for n in .x -x . ..; do AVD install --name "$n" "$APK" 2>/dev/null && fail "the name $n"; done
 [[ ! -e "$AVD_HOME/x.ini" && ! -e "$AVD_HOME/x.avd" ]] || fail "a refused install left files"
 for d in tablet galaxy-z-fold7 400x800 400x800@2.5 1080x2400px@420dpi; do
   AVD install --name "dev_${d//[^a-z0-9]/_}" --device "$d" "$APK" >/dev/null 2>&1 || fail "--device $d refused"
@@ -133,17 +137,23 @@ for e in "$DIR"/* "$DIR"/.[!.]*; do
 done
 [[ ! -e "$DIR/apksim-app-data" ]] || fail "the wipe kept apksim-app-data"
 AVD status apksim_test >/dev/null || fail "status after Wipe Data: $(AVD status apksim_test)"
-[[ "$(start -avd apksim_test)" == *"ARGV=$base--fresh|$APK|" ]] || fail "the first start after Wipe Data is not --fresh"
+# Every start after it passes the wipe's id, the same one, until the next wipe: the runtime erases once per id, so one
+# that fails before it got that far does not lose the wipe.
+one="$(start -avd apksim_test)"
+[[ "$one" =~ ARGV=.*\|--avd-wipe\|([0-9]+-[0-9]+)\| ]] || fail "the first start after Wipe Data has no --avd-wipe: $one"
+id="${BASH_REMATCH[1]}"
+[[ "$one" == *"ARGV=$base--avd-wipe|$id|$APK|" ]] || fail "the first start after Wipe Data: $one"
 [[ -f "$DIR/apksim-app-data" ]] || fail "the start did not write apksim-app-data"
-[[ "$(start -avd apksim_test)" == *"ARGV=$base$APK|" ]] || fail "the second start after Wipe Data is --fresh"
+[[ "$(start -avd apksim_test)" == *"ARGV=$base--avd-wipe|$id|$APK|" ]] || fail "the second start after Wipe Data does not pass its id"
 # A repair keeps a pending wipe.
 rm "$DIR/apksim-app-data"
 AVD install --name apksim_test "$APK" >/dev/null 2>&1 || fail "repair"
 [[ ! -e "$DIR/apksim-app-data" ]] || fail "a repair dropped a pending Wipe Data"
-[[ "$(start -avd apksim_test)" == *"--fresh|"* ]] || fail "the start after a repair is not --fresh"
+one="$(start -avd apksim_test)"
+[[ "$one" == *"|--avd-wipe|"* && "$one" != *"|$id|"* ]] || fail "the start after a second wipe and a repair has no new id: $one"
 # --config reaches the launcher.
 AVD install --name apksim_test --config ci "$APK" >/dev/null 2>&1 || fail "install --config"
-[[ "$(start -avd apksim_test)" == *"ARGV=$base--config|ci|$APK|" ]] || fail "--config"
+[[ "$(start -avd apksim_test)" == *"ARGV=$base--config|ci|--avd-wipe|"*"|$APK|" ]] || fail "--config"
 
 # --- repair -------------------------------------------------------------------------------------------------------
 rm "$DIR/user-settings.ini"
@@ -160,18 +170,55 @@ printf 'path=%s\n' "$T/notavd" > "$AVD_HOME/odd.ini"
 AVD uninstall odd 2> "$T/err" && fail "uninstall of a folder not named like an AVD's"
 grep -q "not an AVD folder" "$T/err" && [[ -d "$T/notavd" ]] || fail "uninstall odd: $(cat "$T/err")"
 rm "$AVD_HOME/odd.ini"
+# A second NAME.ini naming apksim_test's folder: neither goes, and install does not write over it.
+printf 'path=%s\n' "$DIR" > "$AVD_HOME/alias.ini"
+for n in alias apksim_test; do
+  AVD uninstall "$n" 2> "$T/err" && fail "uninstall $n, whose folder is another AVD's too"
+  grep -q "too" "$T/err" || fail "uninstall $n: $(cat "$T/err")"
+done
+AVD install --name alias "$APK" 2>/dev/null && fail "install over another name's folder"
+[[ -d "$DIR" && -f "$AVD_HOME/apksim_test.ini" && -f "$AVD_HOME/alias.ini" ]] || fail "a refused uninstall removed something"
+rm "$AVD_HOME/alias.ini"
+# A NAME.ini with no path=, beside a folder of that name with apksim's marker: not known to be its folder.
+mkdir -p "$AVD_HOME/rel.avd/environments"; echo "apksim.avd=1" > "$AVD_HOME/rel.avd/environments/apksim-avd.conf"
+echo "path.rel=avd/rel.avd" > "$AVD_HOME/rel.ini"
+AVD uninstall rel 2>/dev/null && fail "uninstall of a NAME.ini with no path="
+[[ -f "$AVD_HOME/rel.ini" && -d "$AVD_HOME/rel.avd" ]] || fail "a refused uninstall removed rel"
+# With no NAME.ini the folder is an interrupted install's: removed.
+rm "$AVD_HOME/rel.ini"; AVD uninstall rel >/dev/null || fail "uninstall of an interrupted install"
+[[ ! -e "$AVD_HOME/rel.avd" ]] || fail "uninstall left rel.avd"
 # A live pid that is not apksim's (the lock outlives the instance; the system reuses pids): not running.
 sleep 60 & PIDS+=($!)
 printf '%s' "$!" > "$DIR/hardware-qemu.ini.lock"
 AVD status apksim_test | grep -q running && fail "status calls a reused pid running"
-# A live apksim process: running, uninstall refused.
-bash -c 'exec -a apksim-standin sleep 60' & PIDS+=($!)
+# Another apksim instance's pid, likewise.
+bash -c 'exec -a "apksim --avd apksim_test2 --avd-path x" sleep 60' & PIDS+=($!)
+sleep 0.2
+printf '%s' "$!" > "$DIR/hardware-qemu.ini.lock"
+AVD status apksim_test | grep -q running && fail "status calls another AVD's pid running"
+# This AVD's live process: running, uninstall refused, and so is a second Start, which leaves the lock alone.
+bash -c 'exec -a "apksim --avd apksim_test --avd-path x" sleep 60' & PIDS+=($!)
 sleep 0.2
 printf '%s' "$!" > "$DIR/hardware-qemu.ini.lock"
 AVD status apksim_test | grep -q "running (pid $!)" || fail "status: $(AVD status apksim_test)"
 AVD uninstall apksim_test 2> "$T/err" && fail "uninstall while running"
 grep -q "is running" "$T/err" || fail "uninstall while running: $(cat "$T/err")"
+fatal "apksim_test is already running (pid $!)" -avd apksim_test
+[[ "$(cat "$DIR/hardware-qemu.ini.lock")" == "$!" && ! -e "$DIR/apksim-starting" ]] || fail "a refused start changed the lock"
 kill "$!"; wait "$!" 2>/dev/null || true
+# Two at once, again and again: one starts. (The stand-in stays for a while, under the name ps shows for the launcher.)
+cat > "$T/bin/stay" <<'EOF'
+#!/bin/bash
+echo "PID=$$"; sleep 1.5
+EOF
+chmod 755 "$T/bin/stay"; mkdir -p "$T/apksim"; cp "$T/bin/stay" "$T/apksim/apksim"
+for i in 1 2 3; do
+  for j in a b c d; do bash scripts/avd.sh "$T/apksim/apksim" emulator -avd apksim_test > "$T/race.$j" 2>&1 & done
+  wait $(jobs -p | while read -r p; do [[ " ${PIDS[*]} " == *" $p "* ]] || echo "$p"; done) 2>/dev/null || true
+  [[ "$(cat "$T"/race.? | grep -c PID=)" == 1 && "$(cat "$T"/race.? | grep -c "already running")" == 3 ]] || fail "four starts at once: $(cat "$T"/race.?)"
+done
+# A mutex left by a start killed inside it is taken over.
+mkdir "$DIR/apksim-starting"; start -avd apksim_test >/dev/null
 AVD uninstall apksim_test >/dev/null || fail "uninstall"
 [[ "$(ls "$AVD_HOME" | tr '\n' ' ')" == "other.avd other.ini " ]] || fail "left: $(ls "$AVD_HOME")"
 [[ "$(cat "$AVD_HOME/other.ini" "$OTHER/config.ini" | cksum)" == "$OTHER_SUM" && "$(ls "$OTHER")" == config.ini ]] ||

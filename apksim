@@ -203,6 +203,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
   --adb PORT|auto|emulator      adb device (adb connect localhost:PORT); emulator: listed as emulator-N, adb emu works
   --avd NAME --avd-path DIR     the AVD this instance is, for Android Studio (`apksim avd install` sets it up)
+  --avd-wipe ID                 its last Wipe Data: the app's data is erased once per ID
   --headless, --window front|nofocus|background|minimized|hidden   (with --instrument: watch the tests in a window)
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
@@ -547,6 +548,8 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       [[ "$2" =~ ^[a-zA-Z0-9._-]+$ ]] || { echo "--avd: an AVD name is letters, digits, '.', '_' and '-'" >&2; exit 2; }
       EXTRA+=("-Dapksim.avdName=$2"); AVD_NAME="$2"; shift 2 ;;
     --avd-path) [[ "$2" == /* ]] || { echo "--avd-path takes an absolute folder" >&2; exit 2; }; EXTRA+=("-Dapksim.avdPath=$2"); shift 2 ;;
+    # The AVD's last Wipe Data: the runtime erases the app's data once per id (Host.usePersistentDataDir).
+    --avd-wipe) [[ "$2" =~ ^[0-9-]+$ ]] || { echo "--avd-wipe takes the id of a Wipe Data (digits and '-')" >&2; exit 2; }; EXTRA+=("-Dapksim.avdWipe=$2"); shift 2 ;;
     --jvm) EXTRA+=("$2"); USER_JVM=1; shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache).
@@ -976,7 +979,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
   [[ "${APKSIM_DEVICE_PATHS:-1}" == 0 ]] && { WARM_OK=""; COLD_OPT="APKSIM_DEVICE_PATHS=0"; }
   for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$e" in
-      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*) ;;
+      -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
       -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.

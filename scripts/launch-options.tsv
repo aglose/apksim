@@ -7,6 +7,7 @@ option	value	cli	serve	beam	mcp	note
 --audio	value	yes	yes	yes	yes	
 --avd	value	yes	no: writes outside the state folder (an AVD's shim does)	no: opens a port	no: opens a port	the AVD of apksim avd (implies --adb emulator)
 --avd-path	value	yes	no: writes outside the state folder (an AVD's shim does)	no: opens a port	no: opens a port	the AVD's folder, as its NAME.ini names it
+--avd-wipe	value	yes	no: writes outside the state folder (an AVD's shim does)	no: opens a port	no: opens a port	the AVD's last Wipe Data: erases the app's data once per id
 --biometrics	value	yes	yes	yes	yes	
 --ble	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
 --bluetooth	value	yes	yes	yes	yes	
