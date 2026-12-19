@@ -35,6 +35,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-XX:TieredStopAtLevel=4` | Re-enable C2 compilation on cold launches (cold launches default to C1 after B2 flattening; warm standbys keep C2) |
 | `-XX:ReservedCodeCacheSize=N` | Code cache reservation for C1-only launches (default 64m: C1's own 48 MB default forced a full collection every ~7 MB of new code) |
 | `-Dapksim.cpuLayerEffects=true` | Run layer shader effects on the CPU, as HWUI does (for comparisons) |
+| `-Dapksim.prewarmShaders=record\|true` | On a Mac, `record` saves the shaders a session ran on Metal when it exits normally, and `true` compiles them before the first activity (off by default; [Debugging](debugging.md#prewarm-shaders-on-a-mac)) |
 | `-Dapksim.gpuBitmaps=false` | Resample scaled bitmaps on the CPU |
 | `-Dapksim.gpuBitmapsSnap=false` | Leave big scaled bitmap draws that land off whole pixels to the CPU, not snapped |
 | `-Dapksim.videoAtViewSize=false` | Keep decoded video at the picture's size when the view is bigger, instead of scaling it on VideoToolbox |
@@ -46,7 +47,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 
 A launch is warm when it's handed to a pre-booted standby. `--debug`, test runs and most JVM options launch cold,
 because the standby read them when it booted. Of the switches above, only `timing`, `vsync`, `classCache`, `baselineProfile`,
-`crashes` and `providerFailures` still launch warm.
+`freshDownload`, `prewarmShaders`, `crashes` and `providerFailures` still launch warm.
 
 ## Files and folders
 

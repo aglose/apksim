@@ -285,13 +285,14 @@ An `--jvm -Xmx` of 32 GB or more still turns the cache off (31 GB keeps it).
 
 ## CI (GitHub Actions)
 
-`.github/workflows/ci.yml` runs on every push to `main` and on pull requests, on `ubuntu-latest`: it fetches the
-libraries (`gradle deps`), compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds
-the test app and the image (`scripts/docker-build.sh`) in its `build` job, then hands the image to five `linux` legs
-that run `scripts/ci-smoke.sh` (split with `SMOKE_PARTS`: `app`, `device`, `replay`, `crawl`, `serve`) and the test
-suite side by side. The smoke test checks the first frame, then over the control channel switches to Trips, renames a
-trip (a SQLite write) and checks the list shows the new name, and goes on from there. Screenshots and logs are uploaded
-as each leg's `smoke-LEG` artifact. `linux-smoke-arm64` runs every part with the arm64 image on `ubuntu-24.04-arm`,
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests, on `ubuntu-latest` (a change to docs alone
+skips the build and the tests, and a newer push cancels the older run): it fetches the libraries (`gradle deps`),
+compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds the test app and the image
+(`scripts/docker-build.sh`) in its `build` job, then hands the image to five `linux` legs that run
+`scripts/ci-smoke.sh` (split with `SMOKE_PARTS`: `app`, `device`, `replay`, `crawl`, `serve`) and the test suite side
+by side. The smoke test checks the first frame, then over the control channel switches to Trips, renames a trip (a
+SQLite write) and checks the list shows the new name, and goes on from there. Screenshots and logs are uploaded as
+each leg's `smoke-LEG` artifact. `linux-smoke-arm64` runs every part with the arm64 image on `ubuntu-24.04-arm`,
 without the adb device check (adb is x86_64-only on Linux), plus the test app's suite; its APKs come from `build`,
 since Google's Android build tools are x86_64-only on Linux too. Run the same test locally (all parts unless
 `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`):
@@ -302,5 +303,6 @@ scripts/ci-smoke.sh apksim:ci testapks/composeapp/app/build/outputs/apk/debug/ap
 scripts/docker-build.sh apksim:ci-arm64 --platform linux/arm64   # the arm64 image; ci-smoke.sh runs its platform
 ```
 
-Keep the output folder under your home folder: Colima shares only that with its VM. The workflow covers the Linux
-path only; the Mac window, Metal, VideoToolbox and launch timings are not checked in CI.
+Keep the output folder under your home folder: Colima shares only that with its VM. The jobs above cover the Linux
+path only. The same workflow's `startup-gate` job times launches on a Mac ([startup gate](startup-gate.md)); the Mac
+window, Metal and VideoToolbox are not checked in CI.

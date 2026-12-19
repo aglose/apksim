@@ -38,10 +38,11 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    the app's own copy of that library never runs. Not checked: fields, class accessibility, invokedynamic, signature-polymorphic
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
-   weak ones are left out, as the loader leaves them null), no table of the shim answers (`native/bionic.c`,
-   `bionic_net.c`, `bionic_events.c`, `jnigraphics.c`, `assets.c`, `alooper.c` on the Mac; `native/linux/bionic_linux.c` on Linux) and no host library
-   has (dlsym through ctypes). The loader binds such an import to a stub that logs when it is called
-   (`elfloader.c` `missing_stub`), so a symbol here is a crash or a silent no-op at run time only if the app reaches it.
+   weak ones are left out, as the loader leaves them null), no table of the shim answers (`native/bionic_common.c`,
+   `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both, with `bionic.c`, `bionic_sys.c`, `bionic_net.c`
+   and `bionic_events.c` on the Mac and `native/linux/bionic_linux.c` on Linux) and no host library has (dlsym through
+   ctypes). The loader binds such an import to a stub that logs when it is called and fails as that function does
+   (`bionic_common.c` `missing_stub`), so a symbol here matters at run time only if the app reaches it.
    The host half is the Python process's view (`dlsym` through ctypes: libc, libm, libz, libc++ where there is one) plus
    the shim tables read as text, **not the JVM's**: inside the JVM `dlsym(RTLD_DEFAULT)` also sees libjvm, Conscrypt and
    apksim's own natives, so a symbol only they define shows as missing here, and the real loader may bind it. The

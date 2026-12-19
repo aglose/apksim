@@ -15,7 +15,7 @@ For each APK of the list (fetched into CACHE/NAME/SHA256.apk, checked against th
      299, 522);
   3. the arm64 libraries' imports that no library of the APK, no table of the shim (native/*.c) and no host library
      provides (`scripts/so-imports.py`'s reader): `missing imports`, which the loader binds to a stub that logs when
-     called (elfloader.c `missing_stub`).
+     called (bionic_common.c `missing_stub`).
 Output: a table, and with --json a file. Exit 0 whatever was found (findings are the product), 1 on a tool error (no
 build, a fetch or hash failure, the Java tool failing), 3 when --fail-on-new BASELINE.json finds a finding the
 baseline lacks. --selftest runs the link check on testapks/translator-fixture, which must pass as built and fail with

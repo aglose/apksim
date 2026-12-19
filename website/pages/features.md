@@ -47,6 +47,7 @@ The <a href="#vs-emulator">comparison table</a> has the two side by side, and [L
 [![The sample APK in a phone skin and on an unfolded Pixel](site-assets/showcase/devices.webp){ width=660 height=412 }](simulator-window.md)
 
 - [Launch an APK](quickstart.md) directly. A warm launch opens the window in about 10 ms and draws the first frame in 0.2–0.5 s on an M4 Pro.
+- [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch) with `apksim compat app.apk`: missing CPU libraries, 16 KB page conflicts, incomplete splits and the services it needs, without starting the app.
 - [Resize the window](simulator-window.md), rotate, fold, change the locale or text size, simulate location and biometrics, or open a deep link.
 - Try [device profiles](devices-and-launch-options.md) for phones, tablets, foldables, desktop, TV and Wear OS. Choose a [skin](using-skins.md) or supply your own.
 - [Debug Kotlin and Java](debugging.md) with JDWP breakpoints, logcat, layout bounds and frame timings.
@@ -62,6 +63,7 @@ The <a href="#vs-emulator">comparison table</a> has the two side by side, and [L
 
 - [Script a fleet](automation.md) over the control port. Tap by text or coordinates, inspect accessibility nodes and take screenshots.
 - [Connect adb](adb-device.md) for input, file sync, `uiautomator dump` and logcat. Use the [MCP server](mcp.md) to let an agent interact with elements by reference and read screen changes.
+- [Start and stop apksim from Android Studio’s Device Manager](adb-device.md#in-android-studios-device-manager): `apksim avd install app.apk` adds an AVD that runs your APK.
 - [Stream an APK](serve.md) with live audio and a fresh session per tab. Share a view-only link so others can watch.
 - [Run locally with Beam](beam.md) on a visitor’s Apple Silicon Mac at up to 120 Hz while keeping the browser controls.
 - [Preview a pull request](pr-preview.md), send the same input to two builds and highlight pixel differences as you go.
