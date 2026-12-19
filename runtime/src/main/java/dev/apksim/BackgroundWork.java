@@ -99,6 +99,7 @@ final class BackgroundWork {
     services.entrySet().removeIf(e -> {
       if (!shadowOf(e.getValue().get()).isStoppedBySelf()) return false;
       e.getValue().destroy();
+      SystemLimits.destroyed(e.getValue().get());
       System.err.println("[apksim] service stopped: " + e.getKey());
       return true;
     });
@@ -148,6 +149,7 @@ final class BackgroundWork {
 
   private void finished(JobScheduler js, int id, ServiceController<? extends Service> c) {
     c.destroy();
+    SystemLimits.destroyed(c.get());
     JobInfo j = js.getPendingJob(id);
     if (j != null && !j.isPeriodic()) {
       js.cancel(id);  // a one-off job is done once it finishes

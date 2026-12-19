@@ -223,6 +223,19 @@ final class AppCallbacks {
     return list;
   }
 
+  /** The application's activity lifecycle and component callbacks. */
+  static List<Object> registered(Application app) {
+    List<Object> out = new ArrayList<>();
+    for (Object o : new Object[] {app, ReflectionHelpers.getField(app, "mCallbacksController")}) {
+      List<?> list = ReflectionHelpers.getField(o, o == app ? "mActivityLifecycleCallbacks" : "mComponentCallbacks");
+      if (list == null) continue;
+      synchronized (o == app ? list : lock(o)) {
+        out.addAll(list);
+      }
+    }
+    return out;
+  }
+
   /** A class translated from the app's or the test APK's DEX: served from AppClasses' {@code apksim:} URL or per-APK CDS JAR. */
   static boolean fromApk(Class<?> c) {
     CodeSource source = c.getProtectionDomain().getCodeSource();

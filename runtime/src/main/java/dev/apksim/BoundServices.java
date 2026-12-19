@@ -236,6 +236,7 @@ final class BoundServices {
       if (b.bound) s.onUnbind(b.intent);
     }
     r.controller.destroy();
+    SystemLimits.destroyed(r.controller.get());
     r.controller = null;
     for (Binding b : r.bindings.values()) {
       for (Conn c : b.conns) {

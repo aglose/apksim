@@ -4,12 +4,13 @@
 result data, `adb forward` to the server's local socket, requests that read the screen and tap through UiAutomation,
 then finish and uninstall. The server is the test app project's `uiserver` module.
 
-  scripts/adb-check.py SERIAL UISERVER_APK      (SERIAL: localhost:PORT, an instance started with --adb PORT)
+  scripts/adb-check.py SERIAL UISERVER_APK [APP_APK]      (SERIAL: localhost:PORT, an instance started with --adb PORT)
 
 Runs against the test app (phone device): it opens the Home tab, reads it with `uiautomator dump` (to /sdcard and to
 /dev/tty, full and --compressed), taps the FAB, then presses and holds it with `input swipe`; then `pm list features`
 and `svc bluetooth disable|enable` on the app's apksim://bluetooth screen; then opens dialogs from `apksim://dialogs` and
-checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report. Exits non-zero with the reason on the
+checks which windows UiAutomation, `uiautomator dump --windows` and `nodes` report. With APP_APK (the APK the instance
+runs), `adb install -g` of it grants its runtime permissions, pushed or in an install session, and a plain install does not. Exits non-zero with the reason on the
 first failure. adb comes from PATH, or $ADB.
 """
 import os
@@ -25,6 +26,8 @@ import xml.etree.ElementTree as ET
 
 PKG = "dev.apksim.uiserver"
 SOCKET = "dev.apksim.uiserver"
+APP = "dev.apksim.composeapp"
+CAMERA = "android.permission.CAMERA"
 
 
 ADB = os.environ.get("ADB", "adb")
@@ -531,8 +534,50 @@ def bluetooth(serial, port):
     time.sleep(1)
 
 
+def granting_install(serial, apk):
+    """`adb install -g` of the running app: every runtime permission it asks for is granted, whichever way it is sent."""
+    def granted():
+        out = adb(serial, "shell", "dumpsys", "package", APP)
+        return {m[0] for m in re.findall(r"(\S+): granted=(true|false)", out) if m[1] == "true"}
+
+    want = {CAMERA, "android.permission.ACCESS_FINE_LOCATION", "android.permission.POST_NOTIFICATIONS"}
+    size, remote = os.path.getsize(apk), "/data/local/tmp/app.apk"
+    held = granted() & want  # an earlier check's on this instance (ble-check.py): taken back here, granted again below
+    for p in held:
+        adb(serial, "shell", "pm", "revoke", APP, p)
+    before = granted()
+    adb(serial, "push", apk, remote)
+    sent = {
+        "install -r": lambda: adb(serial, "install", "-r", apk),
+        "install -r -g": lambda: adb(serial, "install", "-r", "-g", apk),
+        "pm install -g": lambda: adb(serial, "shell", "pm", "install", "-r", "-g", remote),
+    }
+    for how, run in sent.items():
+        if "Success" not in run():
+            fail(f"{how} of the running app")
+        got = granted() - before
+        if not (want <= got if "-g" in how else not got) or "android.permission.WRITE_SECURE_SETTINGS" in got:
+            fail(f"{how} granted {sorted(got)}")
+        for p in got:
+            adb(serial, "shell", "pm", "revoke", APP, p)
+    created = adb(serial, "shell", "pm", "install-create", "-r", "-g")
+    sid = re.search(r"\[(\d+)\]", created)
+    if not sid:
+        fail(f"pm install-create: {created.strip()}")
+    adb(serial, "shell", "pm", "install-write", "-S", str(size), sid[1], "base", remote)
+    out = adb(serial, "shell", "pm", "install-commit", sid[1])
+    got = granted() - before
+    if "Success" not in out or not want <= got:
+        fail(f"an install session made with -g: {out.strip()}, granted {sorted(got)}")
+    for p in got:
+        adb(serial, "shell", "pm", "revoke", APP, p)
+    for p in held:
+        adb(serial, "shell", "pm", "grant", APP, p)
+    adb(serial, "shell", "rm", remote, check=False)
+
+
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
     serial, apk = sys.argv[1], sys.argv[2]
@@ -621,6 +666,8 @@ def main():
     time.sleep(1)
     if "Success" not in adb(serial, "uninstall", PKG, check=False):
         fail("adb uninstall failed")
+    if len(sys.argv) == 4:
+        granting_install(serial, sys.argv[3])
     print("adb check passed: uiautomator dump, install, am instrument, am broadcast, forward to a local socket,"
           " UiAutomation read and tap, input swipe hold, clear-task, no-history and clear-top starts, pm list features, svc bluetooth, dumpsys, windows covered by dialogs")
 

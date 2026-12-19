@@ -15,19 +15,18 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowApplicationPackageManager;
 
 /**
- * The app's own PackageInfo says which of its health permissions are granted (REQUESTED_PERMISSION_GRANTED), as the
+ * The app's own PackageInfo says which of its permissions are granted (REQUESTED_PERMISSION_GRANTED), as the
  * granted set the app's checkSelfPermission reads. Robolectric keeps the two apart: grants (ShadowApplication's, which
  * the permission prompt, {@code permission grant}, {@code pm grant} and {@code --permissions grant} change) never
  * reached the PackageInfo flags, and AndroidX's HealthConnectClient reads exactly those for
  * {@code getGrantedPermissions()} on API 34+, so an app that had been granted everything still saw nothing granted.
- * Only {@code android.permission.health.*}: other permissions' flags stay as Robolectric has them. It also stamps the
- * app's install times ({@link #stampInstallTime}) and populates the app's own signing certificates lazily from its APK
- * for {@code GET_SIGNATURES}, {@code GET_SIGNING_CERTIFICATES} and {@code hasSigningCertificate} (issue 800).
+ * {@code PackageManager.checkPermission} of the app's own package answers from that set too (Robolectric: granted,
+ * whatever the manifest asks for). It also stamps the app's install
+ * times ({@link #stampInstallTime}) and populates the app's own signing certificates lazily from its APK for
+ * {@code GET_SIGNATURES}, {@code GET_SIGNING_CERTIFICATES} and {@code hasSigningCertificate} (issue 800).
  */
 @Implements(value = ApplicationPackageManager.class, isInAndroidSdk = false)
 public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
-  private static final String HEALTH = "android.permission.health.";
-
   private record CachedSigners(String apkPath, SigningDetails details) {}
   private static volatile CachedSigners cachedSigners;
 
@@ -38,6 +37,14 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PackageInfo pi = super.getPackageInfo(packageName, flags);
     applySignatures(packageName, Integer.toUnsignedLong(flags), pi);
     return pi;
+  }
+
+  @Implementation
+  @Override
+  protected int checkPermission(String permission, String packageName) {
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app != null && app.getPackageName().equals(packageName)) return app.checkPermission(permission, Process.myPid(), Process.myUid());
+    return super.checkPermission(permission, packageName);
   }
 
   @Implementation(minSdk = 33)
@@ -195,7 +202,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     }
     for (int i = 0; i < info.requestedPermissions.length; i++) {
       String p = info.requestedPermissions[i];
-      if (p == null || !p.startsWith(HEALTH)) continue;
+      if (p == null) continue;
       boolean granted = app.checkPermission(p, Process.myPid(), Process.myUid()) == PackageManager.PERMISSION_GRANTED;
       info.requestedPermissionsFlags[i] = granted
           ? info.requestedPermissionsFlags[i] | PackageInfo.REQUESTED_PERMISSION_GRANTED

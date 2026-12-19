@@ -111,5 +111,151 @@ final class TimeZones {
       }
       change(RuntimeEnvironment.getApplication(), timeZone);
     }
+
+    private static final int MAX_ALARMS_PER_UID = 500;
+
+    /**
+     * AlarmManagerService's cap: an app with 500 alarms may set no more, not even one that would replace an alarm it
+     * has (the service counts before it looks for it). Every call that sets one asks first.
+     */
+    private void checkLimit() {
+      if (!SystemLimits.ON || getScheduledAlarms().size() < MAX_ALARMS_PER_UID) return;
+      throw new IllegalStateException("Maximum limit of concurrent alarms " + MAX_ALARMS_PER_UID + " reached for uid: "
+          + android.os.UserHandle.formatUid(android.os.Process.myUid()) + ", callingPackage: "
+          + RuntimeEnvironment.getApplication().getPackageName());
+    }
+
+    @Implementation
+    @Override
+    protected void set(int type, long triggerAtMs, android.app.PendingIntent operation) {
+      checkLimit();
+      super.set(type, triggerAtMs, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void set(int type, long triggerAtMs, String tag, android.app.AlarmManager.OnAlarmListener listener, android.os.Handler handler) {
+      checkLimit();
+      super.set(type, triggerAtMs, tag, listener, handler);
+    }
+
+    @Implementation
+    @Override
+    protected void setRepeating(int type, long triggerAtMs, long intervalMs, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setRepeating(type, triggerAtMs, intervalMs, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void setWindow(int type, long windowStartMs, long windowLengthMs, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setWindow(type, windowStartMs, windowLengthMs, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void setWindow(int type, long windowStartMs, long windowLengthMs, String tag, android.app.AlarmManager.OnAlarmListener listener, android.os.Handler handler) {
+      checkLimit();
+      super.setWindow(type, windowStartMs, windowLengthMs, tag, listener, handler);
+    }
+
+    @Implementation(minSdk = 34)
+    @Override
+    protected void setWindow(int type, long windowStartMs, long windowLengthMs, String tag, java.util.concurrent.Executor executor, android.app.AlarmManager.OnAlarmListener listener) {
+      checkLimit();
+      super.setWindow(type, windowStartMs, windowLengthMs, tag, executor, listener);
+    }
+
+    @Implementation(minSdk = 34)
+    @Override
+    protected void setWindow(int type, long windowStartMs, long windowLengthMs, String tag, java.util.concurrent.Executor executor, android.os.WorkSource workSource, android.app.AlarmManager.OnAlarmListener listener) {
+      checkLimit();
+      super.setWindow(type, windowStartMs, windowLengthMs, tag, executor, workSource, listener);
+    }
+
+    @Implementation(minSdk = 31)
+    @Override
+    protected void setPrioritized(int type, long windowStartMs, long windowLengthMs, String tag, java.util.concurrent.Executor executor, android.app.AlarmManager.OnAlarmListener listener) {
+      checkLimit();
+      super.setPrioritized(type, windowStartMs, windowLengthMs, tag, executor, listener);
+    }
+
+    @Implementation
+    @Override
+    protected void setExact(int type, long triggerAtMs, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setExact(type, triggerAtMs, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void setExact(int type, long triggerAtTime, String tag, android.app.AlarmManager.OnAlarmListener listener, android.os.Handler targetHandler) {
+      checkLimit();
+      super.setExact(type, triggerAtTime, tag, listener, targetHandler);
+    }
+
+    @Implementation
+    @Override
+    protected void setAlarmClock(android.app.AlarmManager.AlarmClockInfo info, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setAlarmClock(info, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void set(int type, long triggerAtMs, long windowLengthMs, long intervalMs, android.app.PendingIntent operation, android.os.WorkSource workSource) {
+      checkLimit();
+      super.set(type, triggerAtMs, windowLengthMs, intervalMs, operation, workSource);
+    }
+
+    @Implementation
+    @Override
+    protected void set(int type, long triggerAtMs, long windowLengthMs, long intervalMs, String tag, android.app.AlarmManager.OnAlarmListener listener, android.os.Handler targetHandler, android.os.WorkSource workSource) {
+      checkLimit();
+      super.set(type, triggerAtMs, windowLengthMs, intervalMs, tag, listener, targetHandler, workSource);
+    }
+
+    @Implementation
+    @Override
+    protected void set(int type, long triggerAtMs, long windowLengthMs, long intervalMs, android.app.AlarmManager.OnAlarmListener listener, android.os.Handler targetHandler, android.os.WorkSource workSource) {
+      checkLimit();
+      super.set(type, triggerAtMs, windowLengthMs, intervalMs, listener, targetHandler, workSource);
+    }
+
+    @Implementation(minSdk = 31)
+    @Override
+    protected void setExact(int type, long triggerAtMs, String tag, java.util.concurrent.Executor executor, android.os.WorkSource workSource, android.app.AlarmManager.OnAlarmListener listener) {
+      checkLimit();
+      super.setExact(type, triggerAtMs, tag, executor, workSource, listener);
+    }
+
+    @Implementation
+    @Override
+    protected void setInexactRepeating(int type, long triggerAtMs, long intervalMillis, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setInexactRepeating(type, triggerAtMs, intervalMillis, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void setAndAllowWhileIdle(int type, long triggerAtMs, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setAndAllowWhileIdle(type, triggerAtMs, operation);
+    }
+
+    @Implementation
+    @Override
+    protected void setExactAndAllowWhileIdle(int type, long triggerAtMs, android.app.PendingIntent operation) {
+      checkLimit();
+      super.setExactAndAllowWhileIdle(type, triggerAtMs, operation);
+    }
+
+    @Implementation(minSdk = 34)
+    @Override
+    protected void setExactAndAllowWhileIdle(int type, long triggerAtMs, String tag, java.util.concurrent.Executor executor, android.os.WorkSource workSource, android.app.AlarmManager.OnAlarmListener listener) {
+      checkLimit();
+      super.setExactAndAllowWhileIdle(type, triggerAtMs, tag, executor, workSource, listener);
+    }
   }
 }

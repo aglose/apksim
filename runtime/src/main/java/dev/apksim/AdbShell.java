@@ -762,6 +762,32 @@ final class AdbShell {
   private static final Map<Integer, Path> SESSIONS = new ConcurrentHashMap<>();
   private static final AtomicInteger SESSION_IDS = new AtomicInteger(1000);
 
+  /** The sessions made with -g (`adb install -g`). */
+  private static final java.util.Set<Integer> GRANTING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** -g, alone or as adb passes it on: `pm install -r -t -g`. */
+  private static boolean grantsAll(List<String> args) {
+    return args.contains("-g") || args.contains("--grant-runtime-permissions");
+  }
+
+  /**
+   * `adb install -g` of the running app's own APK: every runtime permission its manifest asks for is granted, now and
+   * for its next activity. Any other package it can install here is an instrumentation, which runs in the app's process.
+   */
+  private void grantRuntime(Path apk) throws Exception {
+    String pkg = System.getProperty("apksim.package");
+    if (!Splits.packageAndSplit(apk)[0].equals(pkg)) return;
+    List<String> names = onMain(() -> {
+      List<String> all = InstallState.granted(app(), true);
+      all.removeAll(InstallState.granted(app(), false));
+      return all;
+    });
+    if (names.isEmpty()) return;
+    List<String> c = new ArrayList<>(List.of("permission", "grant"));
+    c.addAll(names);
+    control(c.toArray(new String[0]));
+  }
+
   /** Copies SIZE bytes of standard input (all of it when SIZE is -1) into FILE: an APK streamed by `adb install`. */
   private void receive(Path file, long size) throws IOException {
     try (OutputStream o = Files.newOutputStream(file)) {
@@ -1172,6 +1198,7 @@ final class AdbShell {
       case "install" -> {
         // pm install [-r -t -g -d ...] PATH, or pm install -S SIZE (the APK on standard input).
         long size = -1;
+        boolean grant = grantsAll(a);
         String path = null;
         for (int i = 1; i < a.size(); i++) {
           String o = a.get(i);
@@ -1194,6 +1221,7 @@ final class AdbShell {
         }
         try {
           String r = Packages.install(file);
+          if (grant && r.equals("Success")) grantRuntime(file);
           print(r + "\n");
           return r.equals("Success") ? 0 : 1;
         } finally {
@@ -1204,6 +1232,7 @@ final class AdbShell {
         int id = SESSION_IDS.incrementAndGet();
         Path dir = Files.createTempDirectory("adb-session");
         SESSIONS.put(id, dir);
+        if (grantsAll(a)) GRANTING.add(id);
         print("Success: created install session [" + id + "]\n");
         return 0;
       }
@@ -1245,6 +1274,7 @@ final class AdbShell {
         try (Stream<Path> files = Files.list(dir)) {
           List<Path> apks = files.sorted().toList();
           String r = apks.size() == 1 ? Packages.install(apks.get(0)) : Packages.installSplits(apks);
+          if (GRANTING.remove(Integer.valueOf(a.get(1))) && r.equals("Success")) grantRuntime(apks.get(0));
           print(r + "\n");
           return r.equals("Success") ? 0 : 1;
         } finally {
@@ -1253,7 +1283,10 @@ final class AdbShell {
       }
       case "install-abandon", "install-destroy" -> {
         Path dir = a.size() > 1 ? SESSIONS.remove(Integer.parseInt(a.get(1))) : null;
-        if (dir != null) Storage.deleteTree(dir);
+        if (dir != null) {
+          Storage.deleteTree(dir);
+          GRANTING.remove(Integer.valueOf(a.get(1)));
+        }
         print("Success\n");
         return 0;
       }
@@ -1343,6 +1376,7 @@ final class AdbShell {
         }
         if (apks.isEmpty()) return usage("pm install-multiple APK...");
         String r = apks.size() == 1 ? Packages.install(apks.get(0)) : Packages.installSplits(apks);
+        if (grantsAll(a) && r.equals("Success")) grantRuntime(apks.get(0));
         print(r + "\n");
         return r.equals("Success") ? 0 : 1;
       }

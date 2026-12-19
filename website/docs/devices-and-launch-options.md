@@ -209,7 +209,7 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 
 | Option | Effect |
 |---|---|
-| `--permissions ask\|grant\|deny` | Runtime permission prompts; `grant` is like `adb install -g` |
+| `--permissions ask\|grant\|deny` | Runtime permission prompts; `grant` is like `adb install -g`, in test runs too (`instrument.py --grant-permissions`) |
 | `--biometrics enrolled\|auto` | Start with a fingerprint enrolled (`auto` also answers every `BiometricPrompt` with a match, for headless walks and tests) |
 | `--soft-keyboard` | Draw a soft keyboard for text fields, with real IME insets |
 | `--status-bar on\|off`, `--nav-bar gesture\|buttons\|off` | Whether the device has a status bar and a navigation bar, gestures (a 24 dp bar with a handle) or three buttons (a 48 dp bar with Back, Home and Recents, which take the touches on it) (default: phone, foldable and tablet have both, with gestures; desktop and TV neither). A bar that is off is not drawn and gives the app no inset |

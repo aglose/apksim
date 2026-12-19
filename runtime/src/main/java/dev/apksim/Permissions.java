@@ -32,16 +32,10 @@ final class Permissions {
   Permissions(Application app) {
     this.app = app;
     if (policy.equals("grant")) {
-      // Like `adb install -g`: everything the manifest asks for, granted up front.
-      try {
-        String[] all = app.getPackageManager().getPackageInfo(app.getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
-        if (all != null) {
-          shadowOf(app).grantPermissions(all);
-          granted.addAll(Arrays.asList(all));
-        }
-      } catch (PackageManager.NameNotFoundException e) {
-        // No package info: requests are still granted as they come.
-      }
+      // Like `adb install -g`: InstallState granted what installing grants before Application.onCreate; these are the ones
+      // `permission` lists and `permission reset` takes back.
+      granted.addAll(InstallState.granted(app, true));
+      granted.removeAll(InstallState.granted(app, false));
     }
   }
 
@@ -113,7 +107,7 @@ final class Permissions {
     int code = pending.requestCode;
     pending = null;
     pendingActivity = null;
-    a.onRequestPermissionsResult(code, perms, results);
+    TestActivities.permissionsResult(a, code, perms, results, 0);  // Context.DEVICE_ID_DEFAULT
   }
 
   /** permission [allow|deny | grant NAME... | revoke NAME... | reset]: answers or changes permissions. */

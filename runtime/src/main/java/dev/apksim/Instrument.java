@@ -153,6 +153,7 @@ final class Instrument {
     System.setProperty("apksim.runner", instr[0]);
     core.addListener(TestRunnerSetup.LISTENERS);
     Result r = core.run(request);
+    SystemLimits.runEnded();
     if (dev.apksim.dex.Coverage.ON && System.getProperty("apksim.coverage.dir") != null) {
       CoverageDump.write(Path.of(System.getProperty("apksim.coverage.dir")), app, tests);
     }

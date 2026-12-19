@@ -109,7 +109,7 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   nothing replaces it: a switch to another network is just onAvailable, as Android reassigns (a listen hears every
   loss; `NetConnectivity.switchDefaultToEthernetForTest` is SystemSourcesTest's hook for it). Only connected networks
   are offered. requestNetwork with a timeout that nothing satisfies by then hears onUnavailable on its handler (the
-  uptime clock) and is released; satisfied or unregistered first, the timeout is cancelled. The host's networks are
+  uptime clock) and is released; the 100th outstanding request is refused (`SystemLimits`, instrumentation-tests.md); satisfied or unregistered first, the timeout is cancelled. The host's networks are
   installed before Application.onCreate in running instances too (InstallState), so a monitor registered there hears
   connected first (apksim://system-sources' "startup heard": it heard Wi-Fi down and its default network lost before
   that when Host installed them after onCreate). HostNetworks' networks carry a device Wi-Fi's capabilities (NOT_RESTRICTED, TRUSTED,

@@ -24,6 +24,9 @@ import android.widget.FrameLayout
  * (AnimScaleOptionTest), and the data slot's Settings value and /sdcard file (SlotStateActivity).
  */
 open class ComposeApp : Application() {
+  /** Singletons of the app's, made when first asked for and kept as long as the process (ApplicationCallbacksTest). */
+  val held = HashMap<String, Any>()
+
   /**
    * With `--jvm -Ddev.apksim.testapp.crash_in_attach=true` (apksim only: a device has no such property), throws here,
    * before onCreate: apksim must crash as a device does, FATAL EXCEPTION and the process ended (issue 104).

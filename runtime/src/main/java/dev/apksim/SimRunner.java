@@ -323,6 +323,7 @@ public class SimRunner extends RobolectricTestRunner {
         untracedDevice();
         realViewAnimations();
       }
+      if (TestActivities.testRun()) SystemLimits.testStarting(testName);
       try {
         super.setUpApplicationState(testName, withRunnerApplication(config), manifest);
       } catch (Throwable crash) {
@@ -344,6 +345,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (Uia.on()) Uia.startTest();  // --uia engine: accessibility is off again until this test uses UiAutomation
       Timing.detail("setup-app-state-done");
       if (System.getProperty("apksim.instrument") == null) return;
+      SystemLimits.applicationStarted();
       AppCallbacks.carryOver(RuntimeEnvironment.getApplication());  // its startup is over: what it replaced goes
       RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
@@ -488,7 +490,10 @@ public class SimRunner extends RobolectricTestRunner {
         mediaCodecInstalled = false;
         dev.apksim.video.ShadowSimMediaCodec.resetInstalled();
       }
-      if (System.getProperty("apksim.instrument") != null) TestActivities.beforeReset();
+      if (System.getProperty("apksim.instrument") != null) {
+        SystemLimits.testEnded(RuntimeEnvironment.application);
+        TestActivities.beforeReset();
+      }
       Locale.setDefault(ReflectionHelpers.getField(this, "initialLocale"));
       FakeMediaProvider media = ReflectionHelpers.getField(this, "fakeMediaProvider");
       if (media != null) {
@@ -517,7 +522,10 @@ public class SimRunner extends RobolectricTestRunner {
   @Override
   protected void afterTest(FrameworkMethod method, java.lang.reflect.Method bootstrappedMethod) {
     try {
-      if (TestActivities.testRun()) TestActivities.finishLeftOpen();
+      if (TestActivities.testRun()) {
+        SystemLimits.testClass(getTestClass().getJavaClass());
+        TestActivities.finishLeftOpen();
+      }
     } finally {
       super.afterTest(method, bootstrappedMethod);
     }
@@ -651,6 +659,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.media.AudioManager", "dev.apksim.SystemBroadcasts$ShadowSimAudioManager", "0"},
       {"android.media.session.MediaSessionManager", "dev.apksim.VolumeKeys$ShadowSimMediaSessionManager", "0"},
       {"android.net.wifi.WifiManager", "dev.apksim.SimWifi$ShadowSimWifiManager", "0"},
+      {"android.app.JobSchedulerImpl", "dev.apksim.ShadowSimJobScheduler", "0"},
       {"android.app.AlarmManager", "dev.apksim.TimeZones$ShadowSimAlarmManager", "0"},
       {"android.os.PowerManager", "dev.apksim.Thermal$ShadowSimPowerManager", "0"},
       {"android.compat.Compatibility", "dev.apksim.CompatShadows$ShadowSimCompatibility", "0"},

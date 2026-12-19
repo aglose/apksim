@@ -339,6 +339,64 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   endless animation for that long, so an Espresso click right after `openDrawer` acted mid-slide and missed
   (`DrawerSettleTest` on `apksim://drawer`, `-e drawerRepro true -e realtimeClock true`: fails at 250, passes at 500
   and 1000 with `RealTimeSwipeTest` still passing; the default is unchanged, and spotting a running Scroller is not done).
+- **System limits** (`SystemLimits`, `ShadowSimJobScheduler`, `TimeZones.ShadowSimAlarmManager`): what the system server
+  lets one app have registered, with AOSP's numbers and exceptions (read in android16-release). Robolectric's services
+  keep whatever they get, so a suite that left one default-network callback a test passed here and had its process
+  killed on an emulator near its 100th test.
+  - Network requests: 99 outstanding per uid, the 100th throws `ConnectivityManager.TooManyRequestsException` in the
+    caller (`MAX_NETWORK_REQUESTS_PER_UID` is 100, and the service passes its counter 100 - 1). registerNetworkCallback
+    (a callback or a PendingIntent), registerDefaultNetworkCallback, registerBestMatchingNetworkCallback and
+    requestNetwork count together, a callback registered twice counts twice, and unregistering it or its timeout
+    (onUnavailable) releases it.
+  - Receivers: 1000 a process, the next throws IllegalStateException "Too many receivers" (`BroadcastController`). Several
+    filters of one receiver are one. One registered through an activity or a service goes when that is destroyed (`LoadedApk.removeContextRegistrations`),
+    whatever it captures. They all share the Application's base context here, so apksim's copy of `ShadowContextWrapper`
+    remembers which one a registerReceiver came through; a call straight on that base (`activity.baseContext`) is not
+    counted, since nothing says whose it is.
+  - Alarms: 500 a uid, then IllegalStateException for every set, a replacement too. Jobs: 151 (`MAX_JOBS_PER_APP` is 150,
+    compared with `>` before the new one is added), then IllegalStateException for every schedule; `enqueue` to a job
+    whose JobInfo is unchanged is none.
+  Network requests and receivers count **across the tests of one process** where apksim can be sure a device would have
+  them all. The hard part is that each test gets a fresh Application, where a device has one: what an app-wide object
+  registers once a process it registers here once a test, and the heap looks the same when the app's code leaks one a
+  test. So `testEnded` (SimRunner.resetState, before Robolectric forgets them) sorts what the test left registered:
+  - Counted on: a call the test class made itself (its own code, a class nested in it or a base class of it is the
+    innermost APK frame, `ContextCompat` aside), unless the next line applies, an activity is still alive, or a looper
+    has a task due that may yet unregister.
+  - Goes with the Application: made during its startup (attachBaseContext, providers, onCreate), or still held by it.
+    Held: the callback, something it captures, or an object of a class whose code was on the stack is reachable from the
+    Application's fields, its class's statics, its lifecycle and component callbacks or what its startup registered,
+    through the APK's own objects and the JDK's containers. Fields are read, no app code runs; past 200,000 objects nothing
+    is counted. System managers, handlers, contexts, Kotlin objects and coroutine dispatchers a callback captures say nothing.
+  - Not counted, but reported: everything else, so every leak of the app's or a library's own code, a test rule's, or a
+    helper's outside the test class. It may as well be a singleton that only a static, a thread or the system holds
+    (a DI container's, one `ProcessLifecycleOwner` observes). `--jvm -Dapksim.systemLimits=strict` counts these too, and
+    then such a singleton can be refused wrongly.
+  - Neither: framework-class receivers (Robolectric remakes the framework's singletons for each test), receivers
+    registered through an activity or a service, and a PendingIntent's request.
+  At the limit stderr says where the registrations came from and in which test first; a run whose tests left half a limit
+  or more, counted or not, says so as it ends (`instrument.py` passes both on, passing runs included), and
+  `=report` says it whatever the number. `=test` counts each test alone, `=false` turns all four limits off. Checked:
+  `SystemLimitsTest`, `LeakedCallbacksTest` (three tests leaking 40 each, the third is refused), `ApplicationCallbacksTest`
+  and `ApplicationCallbacksInATestTest` (three tests sharing an Application-held singleton's 40, none is, in strict mode
+  either) and `LeakedAppCallbacksTest` (`-e limits strict`: the app's own leak, refused; `-e limits leave`: reported),
+  written as a device behaves but not run on one.
+  Missed: a test's own callback that captures something the Application holds. Not done: alarms and jobs across tests
+  (a device would have fired or run some meanwhile), the 128 sensor listeners (a SensorManager's own, and a device
+  gives each activity one where apksim's activities share the application's, so an app whose recreated activity leaks
+  a listener would be refused here alone), 50 telephony callbacks a process, 3000 service connections, the 50
+  notifications a package (the rest are dropped, not refused), PendingIntents for requestNetwork,
+  ConnectivityDiagnostics callbacks. ContentService only logs at 1000 observers of one URI; LocationManager has no
+  cap.
+- **Permission requests nobody has to answer** are answered in a test run, as the framework or the system's dialog does
+  without showing anything (`ShadowSimActivity.requestPermissions`, `InstallState.answerWithoutDialog`): the app has every
+  permission asked for, the manifest lacks the others (denied), or `--permissions deny`. Robolectric only recorded
+  requests, so under `--permissions grant` an app that asks anyway waited for ever. One a device would show a dialog for
+  still waits. The app's own `PackageInfo.requestedPermissionsFlags` and `PackageManager.checkPermission` answer from the
+  set `checkSelfPermission` reads (`ShadowSimPackageManager`; Robolectric said granted for anything in the manifest).
+  Not matched: without the permission, LocationManager still answers and `areNotificationsEnabled()` is true
+  (docs/conformance.md), where a device throws or says false. `InstallPermissionsTest`, also with `--grant-permissions
+  -e permissions grant`.
 - `robolectric.windowManager.useRequestedSize`: a window gets the size it asks for, so a Compose Dialog
   (WRAP_CONTENT) is not measured at its width and then at the display's on every traversal (it never got idle).
   Running instances set it too (`SimRunner`'s static block, issue 506): a dialog-themed activity's WRAP_CONTENT window
@@ -358,7 +416,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - Before Application.onCreate, as installing and ActivityThread do (`InstallState`, in running instances too: see
   "Simulator features"): `Settings.Secure.ANDROID_ID` is set
   (Robolectric leaves it null), every requested permission of protection level normal is granted (runtime ones too
-  with `--permissions grant`; signature, privileged and internal ones stay denied unless the app defines them, with
+  with `--permissions grant`, `instrument.py --grant-permissions`; signature, privileged and internal ones stay denied unless the app defines them, with
   the framework's levels read from its own manifest, which Robolectric's package manager lacks), and the app's content
   providers are created, highest initOrder first (AndroidX Startup's initializers run; not for the runner probe's
   plain Application; a provider that fails fails the test's setup, as it crashes a device's app start, unless

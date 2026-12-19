@@ -7,6 +7,7 @@ Usage: instrument.py APP.apk TEST.apk [--isolate [--run-ignored] [--prewarm on|o
                      [-e KEY VALUE]... [--apksim CMD] [--bundles DIR [--bundles-local PATH] [--shard-label NAME]] [--test-timeout SEC]
                      [--record failed|all --record-dir DIR [--record-local PATH] [--record-size WxH] [--record-fps N]
                      [--record-format avi|mp4]]
+                     [--grant-permissions]
                      [--coverage DIR [--coverage-local PATH] [--mapping FILE] [--source-prefix P]]
                      [-- APKSIM_OPTION...]
 
@@ -60,6 +61,8 @@ With --shards N the suite is split over N processes running at once, each given 
 `-e numShards N -e shardIndex I` (a test's shard comes from its name's hash) and each recovering from a crash as one
 process does; their results make one report. A shard's tests share its process (statics carry over within it), so a
 suite that passes in one process passes sharded unless its tests depend on running after one another.
+--grant-permissions: every test starts with the runtime permissions the app's manifest asks for granted, as after the
+`adb install -g` Android Gradle's connected tests do (apksim's --permissions grant); without it they start denied.
 --test-timeout SEC (default 900, 0 for none): a process that goes SEC seconds without a test starting or ending (a
 test hung past its own JUnit timeout: in teardown, or ignoring interrupts where apksim's watchdog cannot see it) is
 killed and handled as one that died: the running test fails "timed out after SEC s" with the stacks of the threads
@@ -522,6 +525,9 @@ def apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
     if deps:
         RECORDED.append(deps)
     r = subprocess.CompletedProcess(p.args, returncode, "".join(lines), "".join(err))
+    # Which registrations the suite leaked, near or at what Android allows (SystemLimits): the tests may all have passed.
+    for said in re.findall(r"^\[apksim\] system limits: the app has .*\n(?:\[apksim\]   .*\n)*", r.stderr, re.M)[-2:]:
+        warn(said.rstrip("\n"))
     r.exit_marks = " | ".join(re.findall(r"^\[apksim\] (?:exit|halt) marks: (.*)$", r.stderr, re.M))
     r.seconds = seconds
     # Where a process's time went: spawn to the test's start block (JVM, framework, app state), and the test's end
@@ -1420,6 +1426,9 @@ def main():
     p.add_argument("--ignore", action="append", default=[], metavar="GLOB")
     p.add_argument("--timings", action="append", default=[], metavar="XML")
     p.add_argument("--shard", type=int, metavar="I")
+    p.add_argument("--grant-permissions", action="store_true",
+                   help="start every test with the app's runtime permissions granted, as adb install -g (apksim's "
+                        "--permissions grant)")
     p.add_argument("--exit-marks", action="store_true",
                    help="--isolate: show, per test, where its process's exit time went (apksim's profile, class cache, "
                         "scratch removal, cache sweep, and the threads still alive)")
@@ -1442,6 +1451,10 @@ def main():
                    help="--group-size: a test that failed in a shared process runs again in one of its own, up to N "
                         "times; the last attempt wins and the JUnit XML marks it")
     a = p.parse_args(argv)
+    if a.grant_permissions:
+        if "--permissions" in passthrough:
+            p.error("--grant-permissions is --permissions grant: give one of them")
+        passthrough = ["--permissions", "grant"] + passthrough
     if a.group_size < 1:
         p.error("--group-size N: at least 1 (a process per test)")
     if not a.isolate and (a.group_size > 1 or a.group_seconds or a.isolate_classes or a.retry_isolated):

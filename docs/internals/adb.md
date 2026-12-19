@@ -81,7 +81,8 @@ instance's scratch); anything else is refused. `pm clear PKG` fails with a point
 Tools with an on-device server work (checked with the Android CLI: `android layout`, `input tap|text|scroll|key`,
 `screen capture`): `adb install` (push + `pm install`, or `pm install-create/-write/-commit` as adblib streams it)
 takes an APK that only brings an instrumentation (`Packages`; the running app's own APK again is a no-op, any other
-app is refused with the reason), `am instrument [-w] [-r] [-e K V] PKG/CLASS [&]` runs an instrumentation that
+app is refused with the reason; with `-g`, on `pm install`, `install-multiple` or the session, the running app's runtime
+permissions are granted, as `pm grant` would), `am instrument [-w] [-r] [-e K V] PKG/CLASS [&]` runs an instrumentation that
 targets its own package live in this process (`LiveInstrumentation`: its classes in a loader of their own, since such
 servers bring their own Kotlin and AndroidX Test; its own package name and assets; sendStatus/finish print as `am
 instrument` does; it outlives the adb stream that started it, and its receivers go when it finishes), `am broadcast`

@@ -619,7 +619,7 @@ cp "$ROOT/testapks/media-fixture/clip.h264" "$ROOT/testapks/media-fixture/clip.h
 python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work ${VIDEO_CHECK_ARGS:-} | tee "$OUT/video-check.log"
 drive 'tap 130 1690' 'wait 500' >/dev/null
 if [[ -n "$UISERVER" ]]; then
-  python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER"
+  python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER" "$APK"
   adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 fi
 # Wait for the short sibling app lanes (aux and crashes) before running timing-sensitive input, stream and drag checks

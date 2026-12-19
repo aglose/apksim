@@ -149,6 +149,15 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 </div>
 </div>
 
+### What the tests of one process share
+
+A run without `--isolate` is one process, as `am instrument` is on a device: test classes run in name order and a class's tests in JUnit's order, app statics carry over, and so do the system's limits on an app. Each test gets a fresh `Application`.
+
+- **Leaked registrations add up:** Android refuses an app its 100th outstanding network callback (`TooManyRequestsException`) and its 1001st broadcast receiver, whichever test asks for it. What a test class's own code leaves registered counts in the next tests here too. What the app's code leaves is not counted, because a leak cannot be told from a singleton that each test's fresh `Application` registers again. Within a test, all of it counts, and the 501st alarm and the 152nd job are refused as well.
+- **Finding the app's leaks:** a run whose tests left half a limit or more ends with a line on stderr that says where they were registered. `--jvm -Dapksim.systemLimits=report` prints it for any number. `=strict` counts them across tests as a device would, but may also refuse a singleton that the `Application` does not hold.
+- **Shards hide leaks:** each process starts at zero, so `--shards` and `--isolate` need more tests to reach a limit.
+- **Turning it off:** `=test` counts each test alone, `=false` removes the limits.
+
 ### Crash &amp; hang resilience
 
 - **Crash recovery:** if a shared process dies mid-suite (native crash or stuck test), `instrument.py` marks the running test failed and continues the remaining tests in a fresh process.
@@ -170,6 +179,7 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 <div class="beam-sec-col" markdown>
 <div class="sim-card-label">Good to know</div>
 
+- **Runtime permissions** start denied, as after a plain `adb install`. Android Gradle's connected tests may install with `-g`, which grants them all: `instrument.py --grant-permissions` (`apksim --permissions grant`) does the same, so the suite takes the path it took there.
 - **Match CI emulators:** pass `--timezone` and `--device tablet` after `--` to mirror your existing emulator config.
 - **Mockito:** `--mock-maker auto` (default) swaps ART mock makers (`dexmaker`/`mockito-android`) for Mockito's JVM subclass maker automatically.
 - **Not supported:** multi-process tests waiting on another process, and `adb shell am instrument` of external test APKs.

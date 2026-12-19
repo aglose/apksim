@@ -522,6 +522,7 @@
         <service android:name=".NullBindingService" android:exported="false" />
         <service android:name=".BinderService" android:exported="false" />
         <service android:name=".SingletonBinderService" android:exported="false" />
+        <service android:name=".ReceivingService" android:exported="false" />
         <service android:name=".StaticHandlerService" android:exported="false" />
         <receiver android:name=".ReminderReceiver" android:exported="false" />
         <!-- apksim://slot: a Settings value and a /sdcard file that the next launch of the data slot must see (issues 82, 84). -->

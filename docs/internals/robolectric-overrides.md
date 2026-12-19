@@ -100,6 +100,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a call a stand-in answers with a default by design is not told apart from one it answers by lack of work; a void
   method's answer is not judged.
 - `Gaps`, `gaps-baseline.txt`: the gap tripwire, framework natives no shadow covers that were called (described under `InvokeDynamicSupport` below; `gaps` command, exit line).
+- `org.robolectric.shadows.ShadowContextWrapper` (apksim's copy of Robolectric 4.17's): `registerReceiver` remembers the
+  Activity, Service or Application it was called on while the shared base context registers (`registering()`), for
+  `SystemLimits`. A copy, because every wrapper's shadow extends this class.
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.17's, ahead of it on the
   class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()` in a running
   instance. Robolectric collects there after destroying the old activity (its activities share one base context, and

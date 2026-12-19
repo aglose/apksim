@@ -409,6 +409,12 @@ public final class TestActivities {
     return ReflectionHelpers.getField(Shadow.extract(a), "controller");
   }
 
+  /** Delivers a permission request's answer as Activity.dispatchRequestPermissionsResult does: the next one may be made. */
+  static void permissionsResult(Activity a, int requestCode, String[] permissions, int[] results, int deviceId) {
+    ReflectionHelpers.setField(Activity.class, a, "mHasCurrentPermissionsRequest", false);
+    a.onRequestPermissionsResult(requestCode, permissions, results, deviceId);
+  }
+
   private static void post(Runnable r) {
     new Handler(Looper.getMainLooper()).post(r);
   }
@@ -556,6 +562,25 @@ public final class TestActivities {
     protected void finishAndRemoveTask() {
       Exits.finishing(realActivity, "finishAndRemoveTask");
       super.finishAndRemoveTask();
+    }
+
+    /**
+     * A permission request that needs nobody to answer it is answered, as the framework does (Activity.requestPermissions'
+     * "No requestable permission"): the permissions it has already (all of them under --permissions grant, an install
+     * with -g) as granted, ones its manifest does not ask for as denied, and under --permissions deny the rest as denied
+     * too. In a test run only: there a request was recorded and never answered; a running instance's are Permissions'.
+     * One that would show the system's dialog still waits, as on a device with nobody to tap it.
+     */
+    @Implementation(minSdk = 35)
+    @Override
+    protected void requestPermissions(String[] permissions, int requestCode, int deviceId) {
+      boolean busy = ReflectionHelpers.getField(realActivity, "mHasCurrentPermissionsRequest");
+      super.requestPermissions(permissions, requestCode, deviceId);
+      if (!testRun() || busy) return;  // busy: the framework has cancelled this one
+      int[] results = InstallState.answerWithoutDialog(realActivity, permissions);
+      if (results == null) return;
+      Activity a = realActivity;
+      post(() -> permissionsResult(a, requestCode, permissions, results, deviceId));
     }
 
     @org.robolectric.util.reflector.ForType(Activity.class)
@@ -796,7 +821,7 @@ public final class TestActivities {
    * The activities not yet destroyed, as the device's runner finds them: those with a window, and those androidx.test's
    * lifecycle monitor (in the test APK, when it has androidx.test.runner) has in any stage but DESTROYED.
    */
-  private static java.util.Collection<Activity> alive() {
+  static java.util.Collection<Activity> alive() {
     java.util.Set<Activity> out = new java.util.LinkedHashSet<>(withWindows());
     try {
       ClassLoader l = ClassLoader.getSystemClassLoader();
@@ -879,14 +904,19 @@ public final class TestActivities {
     // back to the current instrumentation rather than a context over the previous test's Application.
     testApkContext = null;
     try {
-      Object si = Shadow.extract(ShadowInstrumentation.getInstrumentation());
-      List<?> wrappers = ReflectionHelpers.callInstanceMethod(si, "getRegisteredReceivers");
-      for (Object w : wrappers) {
-        REGISTERED_BEFORE_RESET.add(((org.robolectric.shadows.ShadowApplication.Wrapper) w).broadcastReceiver);
-      }
+      REGISTERED_BEFORE_RESET.addAll(registeredReceivers());
     } catch (RuntimeException e) {
       // nothing registered, or no instrumentation yet
     }
+  }
+
+  /** The receivers registered now. */
+  private static List<android.content.BroadcastReceiver> registeredReceivers() {
+    Object si = Shadow.extract(ShadowInstrumentation.getInstrumentation());
+    List<?> wrappers = ReflectionHelpers.callInstanceMethod(si, "getRegisteredReceivers");
+    List<android.content.BroadcastReceiver> out = new ArrayList<>();
+    for (Object w : wrappers) out.add(((org.robolectric.shadows.ShadowApplication.Wrapper) w).broadcastReceiver);
+    return out;
   }
 
   /**
@@ -967,9 +997,60 @@ public final class TestActivities {
       RemoteProviders.revoke(self, targetPackage, uri, modeFlags);
     }
 
+    // At most 1000 receivers a process (SystemLimits): the next registration throws, as the activity manager does.
+    @Implementation
+    @Override
+    protected Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f) {
+      return counted(r, () -> super.registerReceiver(r, f));
+    }
+
+    @Implementation
+    @Override
+    protected Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, int flags) {
+      return counted(r, () -> super.registerReceiver(r, f, flags));
+    }
+
+    @Implementation
+    @Override
+    protected Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, String permission,
+        android.os.Handler scheduler) {
+      return counted(r, () -> super.registerReceiver(r, f, permission, scheduler));
+    }
+
+    @Implementation
+    @Override
+    protected Intent registerReceiver(android.content.BroadcastReceiver r, android.content.IntentFilter f, String permission,
+        android.os.Handler scheduler, int flags) {
+      return counted(r, () -> super.registerReceiver(r, f, permission, scheduler, flags));
+    }
+
+    @Implementation
+    @Override
+    protected Intent registerReceiverAsUser(android.content.BroadcastReceiver r, android.os.UserHandle user,
+        android.content.IntentFilter f, String permission, android.os.Handler scheduler) {
+      return counted(r, () -> super.registerReceiverAsUser(r, user, f, permission, scheduler));
+    }
+
+    private Intent counted(android.content.BroadcastReceiver receiver, java.util.function.Supplier<Intent> register) {
+      Context owner = org.robolectric.shadows.ShadowContextWrapper.registering();
+      if (owner == null) {
+        // Called on a ContextImpl: the base every activity and service shares tells nothing of whose it is.
+        android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+        if (app == null || self == app.getBaseContext()) return register.get();
+        owner = self;
+      }
+      SystemLimits.check(SystemLimits.Kind.RECEIVERS, receiver, TestActivities::registeredReceivers, count -> new IllegalStateException(
+          "Too many receivers, total of " + count + ", registered for pid: " + android.os.Process.myPid()
+              + ", callerPackage: " + self.getPackageName()));
+      Intent sticky = register.get();
+      SystemLimits.add(SystemLimits.Kind.RECEIVERS, receiver, owner);
+      return sticky;
+    }
+
     @Implementation
     @Override
     protected void unregisterReceiver(android.content.BroadcastReceiver receiver) {
+      SystemLimits.remove(SystemLimits.Kind.RECEIVERS, receiver);
       try {
         super.unregisterReceiver(receiver);
       } catch (IllegalArgumentException e) {

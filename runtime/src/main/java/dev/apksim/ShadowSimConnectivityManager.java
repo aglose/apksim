@@ -1,5 +1,6 @@
 package dev.apksim;
 
+import android.app.PendingIntent;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -36,6 +37,8 @@ import org.robolectric.shadows.ShadowConnectivityManager;
  * still pending then arrives first: registered, then offline and online before the main thread ran, a callback hears
  * available, lost, available, as on a device. A callback registered before the host's networks exist (in
  * Application.onCreate, before Host installs them) is told of them once they do.
+ * An app has at most 99 requests outstanding, of all kinds together (SystemLimits): the next one throws
+ * TooManyRequestsException. One whose timeout passed, or that was unregistered, no longer counts.
  */
 @Implements(ConnectivityManager.class)
 public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
@@ -163,6 +166,7 @@ public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
   protected void unregisterNetworkCallback(ConnectivityManager.NetworkCallback cb) {
     synchronized (TRACKED) {
       super.unregisterNetworkCallback(cb);
+      SystemLimits.remove(SystemLimits.Kind.NETWORK_REQUESTS, cb);
       Tracked t = TRACKED.remove(cb);
       if (t != null) {
         t.queue.clear();
@@ -170,6 +174,49 @@ public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
         t.timeout = null;
       }
     }
+  }
+
+  /** A PendingIntent's request counts towards the limit; one equal to an outstanding one replaces it. */
+  @Implementation
+  @Override
+  protected void registerNetworkCallback(NetworkRequest request, PendingIntent operation) {
+    synchronized (TRACKED) {
+      checkLimit(operation);
+      PendingIntent same = outstanding(operation);
+      super.registerNetworkCallback(request, operation);
+      if (same == null) SystemLimits.add(SystemLimits.Kind.NETWORK_REQUESTS, operation, null);
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void unregisterNetworkCallback(PendingIntent operation) {
+    synchronized (TRACKED) {
+      PendingIntent same = outstanding(operation);
+      super.unregisterNetworkCallback(operation);
+      SystemLimits.remove(SystemLimits.Kind.NETWORK_REQUESTS, same);
+    }
+  }
+
+  /** The framework's unregisterNetworkCallback(PendingIntent) is this call. */
+  @Implementation
+  protected void releaseNetworkRequest(PendingIntent operation) {
+    unregisterNetworkCallback(java.util.Objects.requireNonNull(operation, "PendingIntent cannot be null."));
+  }
+
+  private PendingIntent outstanding(PendingIntent operation) {
+    for (PendingIntent p : getNetworkCallbackPendingIntents()) if (p.equals(operation)) return p;
+    return null;
+  }
+
+  /** ConnectivityService's count of an app's requests (SystemLimits), refused as ConnectivityManager reports it. */
+  private static void checkLimit(Object callback) {
+    SystemLimits.check(SystemLimits.Kind.NETWORK_REQUESTS, callback, () -> {
+      ShadowConnectivityManager s = new ShadowConnectivityManager();  // its record is static
+      List<Object> live = new ArrayList<>(s.getNetworkCallbacks());
+      live.addAll(s.getNetworkCallbackPendingIntents());
+      return live;
+    }, count -> new ConnectivityManager.TooManyRequestsException());
   }
 
   /** Robolectric's record of the callback (register) and ours, together under TRACKED: expire() and unregister see both or neither. */
@@ -183,7 +230,9 @@ public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
    */
   private void track(Runnable register, Tracked t, int timeoutMs) {
     synchronized (TRACKED) {
+      checkLimit(t.cb);
       register.run();
+      SystemLimits.add(SystemLimits.Kind.NETWORK_REQUESTS, t.cb, null);
       TRACKED.put(t.cb, t);
       decide(t);
       // Armed on this registration, in the same lock: no delivery can replace it in between.
