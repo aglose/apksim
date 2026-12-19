@@ -278,11 +278,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Fonts serves it, with the two SIL Open Font Licences beside them), so a page asks no other host for anything.
   The built pages use no character of the two families outside that part but a λ in code, which is drawn in the
   system's font, as the arrows and ⌘ always were. A font file never changes under its name: a new cut is a new
-  file name in site.css and in `FONT_PRELOAD` (each page's `<head>` asks for the text font before site.css is read).
+  file name in site.css and in `FONT_PRELOAD` (each page's `<head>` asks for the text font itself, so the browser
+  fetches it beside site.css and not after reading it); `check_tree` fails a tree whose site.css does not name
+  that file, or that lacks it.
   The home page's heading and lead move into place when the page opens but are opaque from the first frame: a
   fade from nothing put off what a browser reports as the largest paint (the lead paragraph) by a few frames
-  (headless Chrome on a local copy: about 75 ms without the fade, 105 to 160 ms with it). The README, home page and Features share the 2× WebP images in
-  `website/assets/showcase/`. The banner is 2304×896, the transparent phone pair 1200×1148, and the six feature
+  (headless Chrome on a local copy: about 75 ms without the fade, 105 to 160 ms with it). The README, home page
+  and Features share the 2× WebP images in `website/assets/showcase/`. The banner is 2304×896, the transparent phone pair 1200×1148, and the six feature
   images 1320×824. They use the sample APK, never a personal build. Capture Home and Trips with `shot --skin`
   (Galaxy S25, dark and light) and the expanded layout on Pixel 10 Pro Fold. The bounds comparison uses
   `app-light.png` (Home in dark mode despite the filename) and `win-layout-bounds.png`. The other panels show a
@@ -424,8 +426,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Pictures (`svg`, `png`, `webp`, `jpg`, `gif`) are kept for 30 days, and `site-assets/site.css` and the fonts
   for a year. That is safe because `finish_copy` (`stamp`) ends each address of site.css or a picture in a page
   with `?v=` and the first ten digits of the file's SHA-256: a changed file has a new address, which the page
-  (five minutes) names. An address without it (a link preview's picture, a picture's address pasted elsewhere)
-  can be up to 30 days old. `check_tree` fails a tree whose `/latest/` pages name site.css without the hash,
+  names once the browser's copy of the page is renewed (within the hour for a folder address, five minutes for
+  one that ends in `.html`; until then the old page asks by the old address and is given the new file, as it
+  was before). Only an address in a tag's `src` or `href` is stamped, and only one that stays inside the build.
+  An address without the hash (a link preview's picture, a picture's address pasted elsewhere) can be up to 30
+  days old. `check_tree` fails a tree whose `/latest/` pages name site.css without the hash,
   since that rule is a year. The playground's own files keep `no-cache`. An `.html`
   file under `site-assets/` is no page and is served with `X-Robots-Tag: noindex`. `cleanUrls` and
   `trailingSlash` are left unset: a folder address without its slash already redirects to the one with it.

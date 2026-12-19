@@ -61,9 +61,9 @@ site_url (docs/internals/scripts-docs-ci.md has the list).
 
 Browser caches. website/firebase.json lets a browser keep site.css for a year and a picture for a month, which is
 safe only because the same pass (`stamp`) ends every page's address for one with ?v= and a hash of the file: a
-changed file has a new address, and the page that names it is kept for five minutes. `check_tree` refuses a tree
-whose /latest/ pages name site.css without it. The pass also has each page ask for the text font ahead of the
-stylesheet that names it (FONT_PRELOAD).
+changed file has a new address, and the page that names it is kept for an hour at most. `check_tree` refuses a
+tree whose /latest/ pages name site.css without it. The pass also has each page ask for the text font itself
+(FONT_PRELOAD), so that a browser fetches it beside the stylesheet that names it and not after reading that.
 
 Needs Zensical, on the PATH or in work/site-venv (once):
   python3 -m venv work/site-venv && work/site-venv/bin/pip install -r website/requirements.txt
@@ -652,11 +652,14 @@ HEAD_TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 ANY_CANONICAL = re.compile(r"""<link\b[^>]*\brel=["']?canonical["']?[^>]*>""", re.I)
 SOCIAL_CARD = os.path.join("site-assets", "social-card.png")      # website/assets/social-card.png, when there is one
 # The font of running text (website/assets/fonts, named in site.css): each page asks for it in its <head>, since a
-# browser otherwise learns of it only once it has read site.css. A new cut of the font is a new name in both.
+# browser otherwise learns of it only once it has read site.css. A new cut of the font is a new name in both
+# (check_tree compares them).
 FONT_PRELOAD = "site-assets/fonts/atkinson-hyperlegible-next-v7-latin.woff2"
 SITE_CSS = re.compile(r'href="([^"?#]*)site-assets/site\.css(?:\?v=[0-9a-f]+)?"')
-# A page's own stylesheet and pictures, by a path (not another site's, and not one with a query of its own)
-STAMPED = re.compile(r'\b(src|href)="([^"?#:]+\.(?:svg|png|webp|jpe?g|gif)|[^"?#:]*site-assets/site\.css)'
+# A page's own stylesheet and pictures, by a path (not another site's, and not one with a query of its own), in a
+# tag's src or href: a page that shows HTML as text has the same words outside a tag
+TAG = re.compile(r"<[a-zA-Z][^<>]*>")
+STAMPED = re.compile(r'(?<![\w-])(src|href)="([^"?#:]+\.(?:svg|png|webp|jpe?g|gif)|[^"?#:]*site-assets/site\.css)'
                      r'(?:\?v=[0-9a-f]+)?"')
 NAV_ITEM = re.compile(r"""^(\s*)-\s+(?:'((?:[^']|'')*)'|"([^"]*)"|([^:'"][^:]*?))\s*:(?:\s+(.*?))?\s*$""")
 
@@ -789,10 +792,13 @@ def last_changed(newest, rels):
 def stamp(text, folder, rel, hashes):
     """`text` (of the page at `rel` in the copy in `folder`) with ?v= and the file's hash after each address of
     site.css or a picture that the build has: what lets website/firebase.json give them long lifetimes. An address
-    that starts with / (404.html's do) is from the root: the tree's, which holds the copy, or a plain build's own
-    folder. `hashes` keeps the hashes between pages."""
-    def digest(path):
-        path = os.path.normpath(path)
+    that starts with / (404.html's do) is from the root: a plain build's own folder, or the tree's, which holds the
+    copy. One that leaves its root is left alone. `hashes` keeps the hashes between pages."""
+    def digest(root, *parts):
+        root = os.path.normpath(root)
+        path = os.path.normpath(os.path.join(root, *parts))
+        if not path.startswith(root + os.sep):
+            return None
         if path not in hashes:
             try:
                 with open(path, "rb") as f:
@@ -803,11 +809,12 @@ def stamp(text, folder, rel, hashes):
 
     def one(m):
         url = urllib.parse.unquote(html.unescape(m.group(2)))
-        found = digest(os.path.join(os.path.dirname(folder), url.lstrip("/"))) or digest(
-            os.path.join(folder, url.lstrip("/"))) if url.startswith("/") \
-            else digest(os.path.join(folder, os.path.dirname(rel), url))
+        if url.startswith("/"):
+            found = digest(folder, url.lstrip("/")) or digest(os.path.dirname(folder), url.lstrip("/"))
+        else:
+            found = digest(folder, os.path.dirname(rel), url)
         return '%s="%s%s"' % (m.group(1), m.group(2), "?v=" + found if found else "")
-    return STAMPED.sub(one, text)
+    return TAG.sub(lambda tag: STAMPED.sub(one, tag.group(0)), text)
 
 
 def json_ld(data):
@@ -1079,6 +1086,15 @@ def check_tree(tree, newest):
         # gets the next one
         if any("?v=" not in m.group(0) for m in SITE_CSS.finditer(head)):
             problems.append("latest/%s: names site.css without its hash" % rel)
+    try:
+        with open(os.path.join(latest, "site-assets", "site.css"), encoding="utf-8") as f:
+            css = f.read()
+        # the font each page asks for must be one site.css uses, or every reader fetches a file for nothing
+        if not os.path.isfile(os.path.join(latest, FONT_PRELOAD)) \
+                or "url(%s)" % FONT_PRELOAD[len("site-assets/"):] not in css:
+            problems.append("FONT_PRELOAD (%s) is not a font that site-assets/site.css names" % FONT_PRELOAD)
+    except OSError:
+        pass                # a tree from before the site had a stylesheet of its own
     try:
         with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
             text = f.read()
