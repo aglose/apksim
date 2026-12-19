@@ -2,20 +2,36 @@
 # harmless as defaults: handles, finalizers, tracing, binder identity, SurfaceControl transactions (nothing composites
 # here), allocation bookkeeping. Bound as if not a gap and never counted (dev.apksim.Gaps). One Class.method(desc) a
 # line, sorted. Added by looking at each entry; a native whose default could mislead an app (a getter) stays out and
-# shows in `gaps`. Left out for now: CameraMetadataNative.nativeGetBufferSize (answers 0; its only caller is the
+# shows in `gaps` (scripts/ci-smoke.sh lists the known ones). CameraMetadataNative.nativeGetBufferSize (0; its only caller is the
 # object's native-allocation accounting, where 0 is harmless, so it is a candidate once camera metadata is looked at).
 # OsConstants.initConstants is in: Robolectric's ShadowOsConstants sets the constants itself (ENOENT=2, S_IFMT=61440).
+# The media, sensor and VelocityTracker entries are setup and teardown of a native object nothing here uses: shadows do
+# the work (ShadowSimMediaCodec, ShadowSimMediaPlayer, VideoSurfaces, Sensors, ShadowVelocityTracker). Binder's
+# flushPendingCommands and setThreadStrictModePolicy talk to a kernel driver that is not there.
 android.app.Activity.getDlWarning()Ljava/lang/String;
 android.content.res.ApkAssets.nativeDestroy(J)V
 android.content.res.AssetManager.nativeGetThemeFreeFunction()J
+android.graphics.SurfaceTexture.nativeFinalize()V
+android.graphics.SurfaceTexture.nativeInit(ZIZLjava/lang/ref/WeakReference;)V
+android.graphics.SurfaceTexture.nativeRelease()V
+android.hardware.SystemSensorManager.nativeClassInit()V
+android.hardware.SystemSensorManager.nativeCreate(Ljava/lang/String;)J
+android.hardware.SystemSensorManager.nativeGetDefaultDeviceSensorAtIndex(JLandroid/hardware/Sensor;I)Z
 android.hardware.camera2.impl.CameraMetadataNative.nativeClose(J)V
 android.hardware.camera2.impl.CameraMetadataNative.nativeSwap(JJ)V
+android.media.MediaCodec.native_finalize()V
 android.media.MediaCodec.native_init()V
+android.media.MediaCodec.native_setup(Ljava/lang/String;ZZII)V
+android.media.MediaCodecList.native_init()V
+android.media.MediaPlayer.native_finalize()V
+android.media.MediaPlayer.native_setup(Ljava/lang/Object;Landroid/os/Parcel;I)V
 android.os.Binder.clearCallingIdentity()J
+android.os.Binder.flushPendingCommands()V
 android.os.Binder.getNativeBBinderHolder()J
 android.os.Binder.getNativeFinalizer()J
 android.os.Binder.isDirectlyHandlingTransactionNative()Z
 android.os.Binder.restoreCallingIdentity(J)V
+android.os.Binder.setThreadStrictModePolicy(I)V
 android.os.MessageQueue.nativeInit()J
 android.os.Parcel.nativeHasFileDescriptors(J)Z
 android.os.Parcel.nativePushAllowFds(JZ)Z
@@ -46,6 +62,8 @@ android.view.SurfaceControl.nativeSanitize(JII)V
 android.view.SurfaceControl.nativeSetFlags(JJII)V
 android.view.SurfaceControl.nativeSetFrameRateSelectionStrategy(JJI)V
 android.view.SurfaceControl.nativeSetTransformHint(JI)V
+android.view.TextureView.nDestroyNativeWindow()V
+android.view.VelocityTracker.nativeInitialize(I)J
 com.android.internal.os.ApplicationSharedMemory.nativeCreate()I
 com.android.internal.os.ApplicationSharedMemory.nativeInit(J)V
 dalvik.system.VMRuntime.notifyNativeAllocationsInternal()V

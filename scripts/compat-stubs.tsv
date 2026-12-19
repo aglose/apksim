@@ -155,7 +155,6 @@ android.media.AudioSystem	triggerSystemPropertyUpdate(J)V
 android.media.AudioSystem	unregisterAudioVolumeGroupCallback(Landroid/media/INativeAudioVolumeGroupCallback;)I
 android.media.AudioSystem	updatePolicyMixes([Landroid/media/audiopolicy/AudioMix;[Landroid/media/audiopolicy/AudioMixingRule;)I
 android.media.MediaCodec	createInputSurface()Landroid/view/Surface;
-android.media.MediaCodec	getCanonicalName()Ljava/lang/String;
 android.media.MediaCodec	setVideoScalingMode(I)V
 android.media.MediaCodec	signalEndOfInputStream()V
 android.media.MediaCrypto	release()V

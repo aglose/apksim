@@ -192,6 +192,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
 
   private Decoder decoder;
   private AudioDecoder audio;
+  private String canonicalName;
 
   /** Video codecs not yet released, for the `video` control command. */
   private static final Set<Decoder> LIVE = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -236,6 +237,13 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       audio = new AudioDecoder(codec == MP3, this);
       ReflectionHelpers.setField(this, "fakeCodec", audio);
     }
+    canonicalName = !nameIsType ? name : decoder != null ? decoder.name : codec == AAC ? AAC_DECODER : codec == MP3 ? MP3_DECODER : null;
+  }
+
+  /** The codec's name in MediaCodecList, which getName answers too for one made by type (both were null). */
+  @Implementation
+  protected String getCanonicalName() {
+    return canonicalName;
   }
 
   /**
