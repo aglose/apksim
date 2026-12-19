@@ -161,6 +161,8 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   session after each `gh pr create`; a PR opened any other way (the app's Create PR button, the web) needs the same
   review before it is merged. Other agents (Codex and the like) without the agent file: review the diff with the same
   checklist, on a Sonnet-class model where you can choose.
+- **A fix for a user's report fixes the class, not the call that was reported:** the PR's "Siblings" section gives the
+  command that lists the others of the same kind and says what became of each (fixed, or an issue number).
 
 ## Hard-won rules
 - Restart your instance with `scripts/relaunch.sh PORT APK [LOG]`: launching while the old instance still holds the
