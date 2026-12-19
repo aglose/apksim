@@ -56,8 +56,30 @@ public class ShadowSimX509TrustManagerExtensions {
   protected List<X509Certificate> checkServerTrusted(X509Certificate[] chain, String authType, String host)
       throws CertificateException {
     if (checkServerTrusted != null) return invokeCheck(checkServerTrusted, chain, authType, host);
-    trustManager.checkServerTrusted(chain, authType);
+    try {
+      trustManager.checkServerTrusted(chain, authType);
+    } catch (CertificateException e) {
+      if (!isUnknownAuthType(e) || chain == null || chain.length == 0 || chain[0] == null) throw e;
+      String mappedAuthType = leafAuthType(chain[0]);
+      if (mappedAuthType.equals(authType)) throw e;
+      trustManager.checkServerTrusted(chain, mappedAuthType);
+    }
     return anchoredChain(chain);
+  }
+
+  /** Conscrypt accepts any non-empty authType; the JDK's default trust manager only knows key-exchange names. */
+  private static boolean isUnknownAuthType(CertificateException e) {
+    String message = e.getMessage();
+    return message != null && message.startsWith("Unknown authType:");
+  }
+
+  /** The authType matching the leaf key's signature algorithm, or UNKNOWN for the JDK's generic signature check. */
+  private static String leafAuthType(X509Certificate leaf) {
+    String algorithm = leaf.getPublicKey().getAlgorithm();
+    if ("EC".equalsIgnoreCase(algorithm) || "ECDSA".equalsIgnoreCase(algorithm)) return "ECDHE_ECDSA";
+    if ("RSA".equalsIgnoreCase(algorithm)) return "ECDHE_RSA";
+    if ("DSA".equalsIgnoreCase(algorithm)) return "DHE_DSS";
+    return "UNKNOWN";
   }
 
   @Implementation

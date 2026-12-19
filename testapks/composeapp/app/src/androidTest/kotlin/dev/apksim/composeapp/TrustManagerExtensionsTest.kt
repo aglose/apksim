@@ -56,6 +56,23 @@ class TrustManagerExtensionsTest {
   }
 
   @Test
+  fun acceptsGenericTlsAuthTypeForDefaultTrustManager() {
+    val ca = cert(CA)
+    val leaf = cert(LEAF)
+    val extensions = X509TrustManagerExtensions(defaultTrustManager(ca))
+
+    assertEquals(listOf(leaf, ca), extensions.checkServerTrusted(arrayOf(leaf), "TLS", "test.example"))
+  }
+
+  @Test
+  fun rejectsAnUntrustedChainWithGenericTlsAuthType() {
+    val extensions = X509TrustManagerExtensions(defaultTrustManager(cert(CA)))
+    assertThrows(CertificateException::class.java) {
+      extensions.checkServerTrusted(arrayOf(cert(ROGUE)), "TLS", "test.example")
+    }
+  }
+
+  @Test
   fun rejectsAnUntrustedChain() {
     val extensions = X509TrustManagerExtensions(defaultTrustManager(cert(CA)))
     assertThrows(CertificateException::class.java) {
