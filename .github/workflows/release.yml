@@ -2,7 +2,8 @@
 # (docker/Dockerfile) for linux/amd64 and linux/arm64, and makes a draft GitHub release of them.
 # - Each push to main that changes more than the docs builds a release candidate, version 0.0.0-ci.SHA7: `apks` builds
 #   the test app once (Android's build tools are x86_64-only), `image` builds each image on its own architecture and
-#   pushes it as ghcr.io/aglose/apksim:candidate-ARCH, and `package` builds the Mac tarball and checks it starts as an
+#   pushes it as ghcr.io/aglose/apksim-candidate:ARCH (a package of their own: the image's page on GitHub offers its
+#   newest push to pull, which must be a release), and `package` builds the Mac tarball and checks it starts as an
 #   installed copy would: from a read-only folder, training its startup cache, then launching the test app headless.
 #   The image and Mac jobs build the runtime while `apks` builds the test app (scripts/ci-wait-artifact.sh): ~5 min.
 # - A pushed tag vX.Y.Z promotes main's candidate for its commit (`promote`, scripts/promote-release.py): the same
@@ -300,9 +301,9 @@ jobs:
             testapks/composeapp/peer/build/outputs/apk
           retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 2 }}
 
-  # Each image, built on its own architecture. On main it is pushed as the candidate (ghcr.io/aglose/apksim:candidate-ARCH,
-  # a tag each push moves) and its digest goes into the candidate-ARCH artifact, which is what a tag promotes; elsewhere
-  # it goes to the legs as an artifact.
+  # Each image, built on its own architecture. On main it is pushed as the candidate (ghcr.io/aglose/apksim-candidate:ARCH,
+  # a tag each push moves, in a package of its own so that the released image's has releases only) and its digest goes
+  # into the candidate-ARCH artifact, which is what a tag promotes; elsewhere it goes to the legs as an artifact.
   image:
     needs: [changes, promote]
     if: ${{ !cancelled() && github.event_name != 'release' && needs.changes.outputs.image != 'false' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
@@ -348,16 +349,16 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
-          docker tag "$IMAGE:$VERSION-$ARCH" "$IMAGE:candidate-$ARCH"
+          docker tag "$IMAGE:$VERSION-$ARCH" "$IMAGE-candidate:$ARCH"
           for i in 1 2 3; do
-            docker push "$IMAGE:candidate-$ARCH" && break
+            docker push "$IMAGE-candidate:$ARCH" && break
             [ "$i" -lt 3 ] || exit 1
             echo "docker push failed (attempt $i); retrying in $((i * 10))s..." >&2
             sleep $((i * 10))
           done
           # What the tag moved to, checked to be this run's (the label says its version), by digest.
           mkdir -p candidate
-          python3 scripts/promote-release.py check-image "$IMAGE:candidate-$ARCH" "$VERSION" --platform "linux/$ARCH" \
+          python3 scripts/promote-release.py check-image "$IMAGE-candidate:$ARCH" "$VERSION" --platform "linux/$ARCH" \
             --digest-file candidate/digest
       - uses: actions/upload-artifact@v4
         if: env.CANDIDATE == 'true'
@@ -476,8 +477,9 @@ jobs:
             tests/junit.xml
 
   # A pull request that builds both the Mac package and the images promotes them as a tag would, in a registry of this
-  # job's own (registry:2): the images pushed there as candidates, promoted with promote-release.py, the amd64 one run,
-  # and the tarball unpacked. A tag's own `promote` adds finding the candidate's run and ghcr.io.
+  # job's own (registry:2): the images pushed there as candidates, in a repository of their own as on ghcr.io, promoted
+  # with promote-release.py, the amd64 one run, and the tarball unpacked. A tag's own `promote` adds finding the
+  # candidate's run and ghcr.io.
   promote-check:
     needs: [package, image]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.package.result == 'success' && needs.image.result == 'success' }}
@@ -511,9 +513,9 @@ jobs:
           command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
           for arch in amd64 arm64; do
             zstd -dc "$RUNNER_TEMP/$arch/image.tar.zst" | docker load
-            docker tag "ghcr.io/$GITHUB_REPOSITORY:$C-$arch" "$R:candidate-$arch"
-            docker push -q "$R:candidate-$arch"
-            python3 scripts/promote-release.py check-image "$R:candidate-$arch" "$C" --platform "linux/$arch" --insecure \
+            docker tag "ghcr.io/$GITHUB_REPOSITORY:$C-$arch" "$R-candidate:$arch"
+            docker push -q "$R-candidate:$arch"
+            python3 scripts/promote-release.py check-image "$R-candidate:$arch" "$C" --platform "linux/$arch" --insecure \
               --digest-file "$RUNNER_TEMP/$arch.digest"
           done
       - name: Promote

@@ -13,6 +13,10 @@ run with `promote`) reaches ghcr.io and GitHub's API, so what would break there 
   credentials, scope pull,push), sends blob reads to another host that must not see the token, checks each digest it is
   sent, and is never asked for the big layers: a Docker manifest, an OCI index with an attestation entry, pushed by
   digest (no tag moves) and then tagged, the same digests a second time, and the refusals.
+- The same from candidates in a repository of their own, as release.yml has them: the token also asks to pull there,
+  each layer is mounted (no big layer read or sent) and the image is the one a candidate beside the target gives; with a
+  registry that does not mount, each layer is copied and arrives whole; a layer that comes back wrong refuses, pushes
+  no manifest and deletes the upload it opened.
 - cmd_promote end to end (the GitHub side faked): the outputs release.yml reads, and no tag moved.
 - gh: a failed call is tried again.
 
@@ -32,6 +36,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -222,12 +227,21 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # ---- The images, in a fake registry -------------------------------------------------------------------------------
 
-BLOBS, MANIFESTS, TAGS, LOG, BAD = {}, {}, {}, [], []
-TOKEN_SCOPE = "repository:aglose/apksim:pull,push"
+class Repo:
+    """A repository's own blobs, manifests and tags."""
+    def __init__(self):
+        self.blobs, self.manifests, self.tags = {}, {}, {}
 
 
-def store(data):
-    BLOBS[sha(data)] = data
+MAIN, CAND = Repo(), Repo()  # the released image's repository, and the candidates' own
+REPOS = {"aglose/apksim": MAIN, "aglose/apksim-candidate": CAND}
+BLOBS, MANIFESTS, TAGS, LOG, BAD = MAIN.blobs, MAIN.manifests, MAIN.tags, [], []
+TOKENS, OPEN, COPIES = {}, {}, []  # each token's scopes; uploads begun and not ended; big layers read or sent
+MOUNTS, COPYING, CORRUPT = [True], [False], [False]  # what the registry does, and what a check expects of it
+
+
+def store(data, repo=MAIN):
+    repo.blobs[sha(data)] = data
     return sha(data)
 
 
@@ -247,10 +261,10 @@ def stamp_tar(release, aot):
     return raw.getvalue()
 
 
-def seed_image(arch, mt, aot=CV, plain=False):
+def seed_image(arch, mt, aot=CV, plain=False, repo=MAIN, salt=b""):
     """A candidate image: a big layer (never to be read) and the stamp layer, gzip or (plain) a tar as it is, as a push
     of a loaded image can send it. Returns its manifest's digest."""
-    big = hashlib.sha256(arch.encode() + aot.encode()).digest() * (pr.STAMP_LAYER_MAX // 32 + 1000)
+    big = hashlib.sha256(arch.encode() + aot.encode() + salt).digest() * (pr.STAMP_LAYER_MAX // 32 + 1000)
     stamp = stamp_tar(CV, aot)
     stamp_blob = stamp if plain else gzip.compress(stamp, mtime=0)
     stamp_type = "application/vnd.oci.image.layer.v1.tar" if plain else pr.LAYER_TYPE[mt]
@@ -263,31 +277,44 @@ def seed_image(arch, mt, aot=CV, plain=False):
     body = json.dumps({
         "schemaVersion": 2, "mediaType": mt,
         "config": {"mediaType": "application/vnd.oci.image.config.v1+json" if oci else
-                   "application/vnd.docker.container.image.v1+json", "digest": store(config), "size": len(config)},
-        "layers": [{"mediaType": pr.LAYER_TYPE[mt], "digest": store(big), "size": len(big)},
-                   {"mediaType": stamp_type, "digest": store(stamp_blob), "size": len(stamp_blob)}]}).encode()
-    MANIFESTS[sha(body)] = (mt, body)
+                   "application/vnd.docker.container.image.v1+json", "digest": store(config, repo), "size": len(config)},
+        "layers": [{"mediaType": pr.LAYER_TYPE[mt], "digest": store(big, repo), "size": len(big)},
+                   {"mediaType": stamp_type, "digest": store(stamp_blob, repo), "size": len(stamp_blob)}]}).encode()
+    repo.manifests[sha(body)] = (mt, body)
     return sha(body)
+
+
+def seed_index(image, repo=MAIN):
+    """An index of an arm64 image and an attestation, as a `docker push` of a build with provenance is."""
+    attestation = json.dumps({"schemaVersion": 2, "mediaType": pr.OCI_MANIFEST, "layers": [],
+                              "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                                         "digest": store(b"{}", repo), "size": 2}}).encode()
+    repo.manifests[sha(attestation)] = (pr.OCI_MANIFEST, attestation)
+    index = json.dumps({"schemaVersion": 2, "mediaType": pr.OCI_INDEX, "manifests": [
+        {"mediaType": pr.OCI_MANIFEST, "digest": image, "size": len(repo.manifests[image][1]),
+         "platform": {"architecture": "arm64", "os": "linux"}},
+        {"mediaType": pr.OCI_MANIFEST, "digest": sha(attestation), "size": len(attestation),
+         "platform": {"architecture": "unknown", "os": "unknown"},
+         "annotations": {"vnd.docker.reference.type": "attestation-manifest"}}]}).encode()
+    repo.manifests[sha(index)] = (pr.OCI_INDEX, index)
+    return sha(index)
 
 
 amd_image = seed_image("amd64", pr.DOCKER_MANIFEST)
 TAGS["candidate-amd64"] = amd_image
 arm_image = seed_image("arm64", pr.OCI_MANIFEST, plain=True)
-attestation = json.dumps({"schemaVersion": 2, "mediaType": pr.OCI_MANIFEST, "layers": [],
-                          "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
-                                     "digest": store(b"{}"), "size": 2}}).encode()
-MANIFESTS[sha(attestation)] = (pr.OCI_MANIFEST, attestation)
-arm_index = json.dumps({"schemaVersion": 2, "mediaType": pr.OCI_INDEX, "manifests": [
-    {"mediaType": pr.OCI_MANIFEST, "digest": arm_image, "size": len(MANIFESTS[arm_image][1]),
-     "platform": {"architecture": "arm64", "os": "linux"}},
-    {"mediaType": pr.OCI_MANIFEST, "digest": sha(attestation), "size": len(attestation),
-     "platform": {"architecture": "unknown", "os": "unknown"},
-     "annotations": {"vnd.docker.reference.type": "attestation-manifest"}}]}).encode()
-MANIFESTS[sha(arm_index)] = (pr.OCI_INDEX, arm_index)
-TAGS["candidate-arm64"] = sha(arm_index)
+arm_index = seed_index(arm_image)
+TAGS["candidate-arm64"] = arm_index
 odd_image = seed_image("amd64", pr.DOCKER_MANIFEST, aot="0.0.0-ci.fffffff")  # a stamp file saying something else
-BIG = [layer["digest"] for d in (amd_image, arm_image, odd_image)
-       for layer in json.loads(MANIFESTS[d][1])["layers"] if layer["size"] > pr.STAMP_LAYER_MAX]
+# The candidates' own repository, as release.yml pushes them (its tags are the architectures): images whose big layer
+# the released image's repository lacks, and whose stamp layer it has (as it has a base layer every release shares).
+own_amd = seed_image("amd64", pr.DOCKER_MANIFEST, repo=CAND, salt=b"own")
+own_arm = seed_image("arm64", pr.OCI_MANIFEST, plain=True, repo=CAND, salt=b"own")
+own_bad = seed_image("amd64", pr.DOCKER_MANIFEST, repo=CAND, salt=b"bad")  # the one whose big layer reads wrong
+CAND.tags.update(amd64=own_amd, arm64=seed_index(own_arm, CAND))
+BIG = [layer["digest"] for repo, d in ((MAIN, amd_image), (MAIN, arm_image), (MAIN, odd_image), (CAND, own_amd),
+                                       (CAND, own_arm), (CAND, own_bad))
+       for layer in json.loads(repo.manifests[d][1])["layers"] if layer["size"] > pr.STAMP_LAYER_MAX]
 
 
 class Registry(BaseHTTPRequestHandler):
@@ -303,69 +330,106 @@ class Registry(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def big(self, what):
+        """A big layer read or sent: what a copy does, and nothing else may."""
+        (COPIES if COPYING[0] else BAD).append(f"{self.command} {what}: a big layer")
+
     def handle_any(self):
         host, path = self.headers["Host"], self.path
         LOG.append((self.command, host, path))
-        if any(d in path for d in BIG):
-            BAD.append(f"{self.command} {path}: a big layer")
         if path.startswith("/storage/"):  # where blob reads are sent: another host, which must not get the token
             if self.headers.get("Authorization"):
                 BAD.append(f"the token went to {host}")  # served all the same: the check below says so
-            return self.send(200, BLOBS[path.split("/")[2]])
+            d = path.split("/")[2]
+            if d in BIG:
+                self.big(path)
+            data = next(repo.blobs[d] for repo in REPOS.values() if d in repo.blobs)
+            return self.send(200, data[:-1] + bytes([data[-1] ^ 1]) if CORRUPT[0] and d in BIG else data)
         if host.startswith("127.0.0.1"):
             BAD.append(f"{self.command} {path} went to the storage host")
             return self.send(404)
         if path.startswith("/token"):
-            if "scope=" + TOKEN_SCOPE.replace(":", "%3A").replace("/", "%2F").replace(",", "%2C") not in path:
+            scopes = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("scope", [])
+            # Its own repository to pull and push, then any other to pull only.
+            if not scopes or not re.fullmatch(r"repository:aglose/apksim(-candidate)?:pull,push", scopes[0]) or any(
+                    not re.fullmatch(r"repository:aglose/apksim(-candidate)?:pull", x) for x in scopes[1:]):
                 BAD.append(f"token asked for with {path}")
             if self.headers.get("Authorization") != "Basic c29tZW9uZTpzZWNyZXQ=":  # someone:secret
                 BAD.append("no basic credentials for the token")
-            return self.send(200, json.dumps({"token": "T"}).encode())
-        if self.headers.get("Authorization") != "Bearer T":
+            TOKENS[f"T{len(TOKENS)}"] = scopes
+            return self.send(200, json.dumps({"token": f"T{len(TOKENS) - 1}"}).encode())
+        token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        if token not in TOKENS:
             return self.send(401, b"", [("WWW-Authenticate", f'Bearer realm="http://{host}/token",service="fake"')])
-        m = re.match(r"^/v2/aglose/apksim/(manifests|blobs)/(.+?)(\?.*)?$", path)
+        m = re.match(r"^/v2/(aglose/apksim(?:-candidate)?)/(manifests|blobs)/(.+?)(\?.*)?$", path)
         if not m:
             return self.send(404)
-        kind, ref, query = m.group(1), m.group(2), m.group(3) or ""
+        name, kind, ref, query = m.group(1), m.group(2), m.group(3), urllib.parse.parse_qs((m.group(4) or "?")[1:])
+        repo = REPOS[name]
+        if not any(x.startswith(f"repository:{name}:") for x in TOKENS[token]):
+            BAD.append(f"{self.command} {path} with a token for {TOKENS[token]}")
         n = int(self.headers.get("Content-Length") or 0)
         data = self.rfile.read(n) if n else b""
+        if len(data) > pr.STAMP_LAYER_MAX:
+            self.big(path)
         if kind == "manifests":
             if self.command in ("GET", "HEAD"):
-                d = TAGS.get(ref, ref)
-                if d not in MANIFESTS:
+                d = repo.tags.get(ref, ref)
+                if d not in repo.manifests:
                     return self.send(404)
-                return self.send(200, MANIFESTS[d][1], [("Content-Type", MANIFESTS[d][0]), ("Docker-Content-Digest", d)])
+                return self.send(200, repo.manifests[d][1],
+                                 [("Content-Type", repo.manifests[d][0]), ("Docker-Content-Digest", d)])
             if self.command == "PUT":
                 d = sha(data)
                 if ref.startswith("sha256:") and ref != d:
                     BAD.append(f"manifest {d} sent as {ref}")
                     return self.send(400)
-                MANIFESTS[d] = (self.headers["Content-Type"], data)
+                missing = [x["digest"] for x in json.loads(data).get("layers", []) if x["digest"] not in repo.blobs]
+                if missing:  # as a registry answers a manifest whose layers its repository lacks
+                    BAD.append(f"manifest {d} names {len(missing)} layers {name} lacks")
+                    return self.send(400)
+                repo.manifests[d] = (self.headers["Content-Type"], data)
                 if not ref.startswith("sha256:"):
-                    TAGS[ref] = d
+                    repo.tags[ref] = d
                 return self.send(201, b"", [("Docker-Content-Digest", d)])
         if ref == "uploads/" and self.command == "POST":
-            return self.send(202, b"", [("Location", f"/v2/aglose/apksim/blobs/uploads/{uuid.uuid4()}?_state=x")])
-        if ref.startswith("uploads/") and self.command == "PUT":
-            want = re.search(r"digest=([^&]+)", query).group(1).replace("%3A", ":")
-            if sha(data) != want:
-                BAD.append(f"blob {sha(data)} sent as {want}")
-                return self.send(400)
-            BLOBS[want] = data
-            return self.send(201, b"", [("Docker-Content-Digest", want)])
-        if self.command in ("GET", "HEAD") and ref in BLOBS:
+            d, source = query.get("mount", [""])[0], query.get("from", [""])[0]
+            if d and f"repository:{source}:pull" not in [x.removesuffix(",push") for x in TOKENS[token]]:
+                BAD.append(f"mount from {source} with a token for {TOKENS[token]}")
+            elif d and MOUNTS[0] and d in REPOS[source].blobs:
+                repo.blobs[d] = REPOS[source].blobs[d]
+                return self.send(201, b"", [("Location", f"/v2/{name}/blobs/{d}"), ("Docker-Content-Digest", d)])
+            session = str(uuid.uuid4())
+            OPEN[session] = b""
+            return self.send(202, b"", [("Location", f"/v2/{name}/blobs/uploads/{session}?_state=x")])
+        if ref.startswith("uploads/") and ref[8:] in OPEN:
+            if self.command == "PATCH":
+                OPEN[ref[8:]] += data
+                return self.send(202, b"", [("Location", f"/v2/{name}/blobs/uploads/{ref[8:]}?_state=y")])
+            if self.command == "DELETE":
+                del OPEN[ref[8:]]
+                return self.send(204)
+            if self.command == "PUT":
+                data, want = OPEN.pop(ref[8:]) + data, query["digest"][0]
+                if sha(data) != want:
+                    BAD.append(f"blob {sha(data)} sent as {want}")
+                    return self.send(400)
+                repo.blobs[want] = data
+                return self.send(201, b"", [("Docker-Content-Digest", want)])
+        if self.command in ("GET", "HEAD") and ref in repo.blobs:
             if self.command == "HEAD":
                 return self.send(200)
             return self.send(307, b"", [("Location", f"http://127.0.0.1:{host.split(':')[1]}/storage/{ref}")])
         return self.send(404 if self.command in ("GET", "HEAD") else 405)
 
-    do_GET = do_HEAD = do_PUT = do_POST = handle_any
+    do_GET = do_HEAD = do_PUT = do_POST = do_PATCH = do_DELETE = handle_any
 
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Registry)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 HOST = f"localhost:{server.server_address[1]}"
 R = f"{HOST}/aglose/apksim"
+RC = f"{R}-candidate"
 os.environ.update(REGISTRY_USER="someone", REGISTRY_TOKEN="secret")
 for k in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
     os.environ.pop(k, None)
@@ -376,27 +440,34 @@ check(amd_candidate == f"{R}@{amd_image}" and arm_candidate == f"{R}@{arm_image}
       "check_image: a candidate by tag, and an index's entry for the platform past its attestation")
 tags = dict(TAGS)
 amd = pr.promote_image(amd_candidate, "1.2.3", R, "linux/amd64", True, CV)
-arm = pr.promote_image(f"{R}@{sha(arm_index)}", "1.2.3", R, "linux/arm64", True, CV)  # an index names it too
+arm = pr.promote_image(f"{R}@{arm_index}", "1.2.3", R, "linux/arm64", True, CV)  # an index names it too
 index = pr.make_index(R, [amd, arm], True)
 check(TAGS == tags, "promote_image and make_index push by digest: no tag moved")
 for arch in ("amd64", "arm64"):
     pr.check_image(index, "1.2.3", f"linux/{arch}", True)
-for arch, new, old in (("amd64", amd, amd_image), ("arm64", arm, arm_image)):
-    old_mt, old_body = MANIFESTS[old]
+
+
+def promoted_as_candidate(new, old, source=MAIN):
+    """Whether new, in the released image's repository, is source's candidate old with the version 1.2.3 and no more."""
+    old_mt, old_body = source.manifests[old]
     new_mt, new_body = MANIFESTS[new.split("@")[1]]
     o, n = json.loads(old_body), json.loads(new_body)
-    oc, nc = json.loads(BLOBS[o["config"]["digest"]]), json.loads(BLOBS[n["config"]["digest"]])
+    oc, nc = json.loads(source.blobs[o["config"]["digest"]]), json.loads(BLOBS[n["config"]["digest"]])
     raw = gzip.decompress(BLOBS[n["layers"][-1]["digest"]])
     with tarfile.open(fileobj=io.BytesIO(raw)) as t:
         entries = [(m.name, m.mode, m.mtime, t.extractfile(m).read() if m.isfile() else None) for m in t]
-    check(new_mt == old_mt and n["layers"][:-1] == o["layers"] and n["layers"][-1]["mediaType"] == pr.LAYER_TYPE[old_mt]
-          and nc["config"]["Labels"][pr.VERSION_LABEL] == "1.2.3" and nc["config"]["Env"] == oc["config"]["Env"]
-          and nc["rootfs"]["diff_ids"] == oc["rootfs"]["diff_ids"] + [sha(raw)]
-          and nc["history"][:-1] == oc["history"] and nc["history"][-1].get("created") == oc["created"]
-          and entries == [("opt/apksim/work", 0o755, 1764000000, None),
-                          ("opt/apksim/work/release", 0o644, 1764000000, b"1.2.3\n"),
-                          ("opt/apksim/work/app.aot.release", 0o644, 1764000000, b"1.2.3\n")],
-          f"promote_image ({arch}, {'Docker' if new_mt == pr.DOCKER_MANIFEST else 'OCI'} manifest, "
+    return (new_mt == old_mt and n["layers"][:-1] == o["layers"] and n["layers"][-1]["mediaType"] == pr.LAYER_TYPE[old_mt]
+            and nc["config"]["Labels"][pr.VERSION_LABEL] == "1.2.3" and nc["config"]["Env"] == oc["config"]["Env"]
+            and nc["rootfs"]["diff_ids"] == oc["rootfs"]["diff_ids"] + [sha(raw)]
+            and nc["history"][:-1] == oc["history"] and nc["history"][-1].get("created") == oc["created"]
+            and entries == [("opt/apksim/work", 0o755, 1764000000, None),
+                            ("opt/apksim/work/release", 0o644, 1764000000, b"1.2.3\n"),
+                            ("opt/apksim/work/app.aot.release", 0o644, 1764000000, b"1.2.3\n")])
+
+
+for arch, new, old in (("amd64", amd, amd_image), ("arm64", arm, arm_image)):
+    check(promoted_as_candidate(new, old),
+          f"promote_image ({arch}, {'Docker' if arch == 'amd64' else 'OCI'} manifest, "
           f"{'tar' if arch == 'arm64' else 'gzip'} stamp layer): the candidate's layers and one gzip layer of the version files "
           "saying the version; the label, diff_ids and history to match")
 check(pr.promote_image(amd_candidate, "1.2.3", R, "linux/amd64", True, CV) == amd
@@ -410,6 +481,54 @@ check(pr.check_image(f"{R}:1.2.3", "1.2.3", "linux/arm64", True) == arm, "check_
 check(not BAD, "the registry saw the token asked for with pull,push and basic credentials, never sent to the storage "
       "host, every digest right, and no big layer read or sent" + (f"; but {BAD[:3]}" if BAD else ""))
 check(sum(1 for _, _, p in LOG if p.startswith("/storage/")) > 0, "blob reads went through the storage host")
+
+# Candidates in a repository of their own, as release.yml pushes them: the registry mounts their layers.
+own_amd_ref = pr.check_image(f"{RC}:amd64", CV, "linux/amd64", True)
+own_arm_ref = pr.check_image(f"{RC}:arm64", CV, "linux/arm64", True)
+check(own_amd_ref == f"{RC}@{own_amd}" and own_arm_ref == f"{RC}@{own_arm}",
+      "check_image: a candidate in the candidates' own repository, by its tag")
+
+
+def layers_of(d):
+    return [layer["digest"] for layer in json.loads(CAND.manifests[d][1])["layers"]]
+
+
+def mounts_since(n):
+    return [p for c, _, p in LOG[n:] if c == "POST" and "mount=" in p]
+
+
+tags, own_tags, tokens, seen = dict(TAGS), dict(CAND.tags), len(TOKENS), len(LOG)
+across = pr.promote_image(own_amd_ref, "1.2.3", R, "linux/amd64", True, CV)
+check(promoted_as_candidate(across, own_amd, CAND) and all(BLOBS.get(d) == CAND.blobs[d] for d in layers_of(own_amd))
+      and [p.split("?")[1] for p in mounts_since(seen)] == [urllib.parse.urlencode(
+          {"mount": layers_of(own_amd)[0], "from": "aglose/apksim-candidate"})]
+      and ["repository:aglose/apksim:pull,push", "repository:aglose/apksim-candidate:pull"] in list(TOKENS.values())[tokens:]
+      and not OPEN and not BAD and TAGS == tags and CAND.tags == own_tags,
+      "promote_image from the candidates' repository: the layer the target lacks mounted with a token that may pull "
+      "there (the one it has, left alone), no big layer read or sent, no upload left open, no tag moved" + (f"; but {BAD[:3]}" if BAD else ""))
+seen = len(LOG)
+MANIFESTS[own_amd] = CAND.manifests[own_amd]  # the same candidate beside the target, whose layers are there by now
+store(CAND.blobs[json.loads(CAND.manifests[own_amd][1])["config"]["digest"]])
+check(pr.promote_image(own_amd_ref, "1.2.3", R, "linux/amd64", True, CV) == across and not mounts_since(seen)
+      and pr.promote_image(f"{R}@{own_amd}", "1.2.3", R, "linux/amd64", True, CV) == across,
+      "promoting it again mounts nothing and pushes the same digest, the one a candidate beside the target gives")
+
+# A registry that opens an upload instead of mounting: the layer is read and sent, through a file.
+MOUNTS[0], COPYING[0], seen = False, True, len(LOG)
+copied = pr.promote_image(f"{RC}@{CAND.tags['arm64']}", "1.2.3", R, "linux/arm64", True, CV)
+MOUNTS[0], COPYING[0] = True, False
+check(promoted_as_candidate(copied, own_arm, CAND) and all(BLOBS.get(d) == CAND.blobs[d] for d in layers_of(own_arm))
+      and len(mounts_since(seen)) == 1 and sum(1 for c, _, _ in LOG[seen:] if c == "PATCH") == 1
+      and len(COPIES) == 2 and not OPEN and not BAD,
+      "promote_image where the registry does not mount: the layer copied whole (read once and sent once), its "
+      "upload ended" + (f"; but {BAD[:3]}" if BAD else ""))
+MOUNTS[0], COPYING[0], CORRUPT[0], manifests, seen = False, True, True, len(MANIFESTS), len(LOG)
+refuses("a layer that comes back wrong", lambda: pr.promote_image(
+    f"{RC}@{own_bad}", "1.2.3", R, "linux/amd64", True, CV), "came back as")
+MOUNTS[0], COPYING[0], CORRUPT[0] = True, False, False
+check(len(MANIFESTS) == manifests and layers_of(own_bad)[0] not in BLOBS and not OPEN
+      and sum(1 for c, _, _ in LOG[seen:] if c == "DELETE") == 1 and not BAD,
+      "and then no layer and no manifest is pushed, and the upload it opened is deleted")
 refuses("a candidate of another version", lambda: pr.promote_image(
     amd_candidate, "1.2.4", R, "linux/amd64", True, "0.0.0-ci.fffffff"), "is version")
 refuses("a stamp file saying another version", lambda: pr.promote_image(
@@ -417,8 +536,8 @@ refuses("a stamp file saying another version", lambda: pr.promote_image(
 refuses("a candidate by tag", lambda: pr.promote_image(f"{R}:candidate-amd64", "1.2.3", R, "linux/amd64", True),
         "by digest")
 refuses("the wrong platform", lambda: pr.promote_image(amd_candidate, "1.2.3", R, "linux/arm64", True), "not linux/arm64")
-refuses("a target in another repository", lambda: pr.promote_image(
-    amd_candidate, "1.2.3", f"{HOST}/other/repo", "linux/amd64", True), "candidate's repository")
+refuses("a target on another registry", lambda: pr.promote_image(
+    amd_candidate, "1.2.3", "other.example/aglose/apksim", "linux/amd64", True), "candidate's registry")
 refuses("a target that is a digest", lambda: pr.promote_image(amd_candidate, "1.2.3", amd, "linux/amd64", True),
         "REPO:TAG")
 refuses("not a version", lambda: pr.promote_image(amd_candidate, "v1.2", R, "linux/amd64", True), "not a version")
@@ -434,7 +553,7 @@ with tempfile.TemporaryDirectory() as tmp:
     dist, digests, out = (os.path.join(tmp, d) for d in ("dist", "digests", "out"))
     os.makedirs(dist)
     make_candidate_dist(dist)
-    for arch, ref in (("amd64", amd_candidate), ("arm64", arm_candidate)):
+    for arch, ref in (("amd64", own_amd_ref), ("arm64", own_arm_ref)):  # as release.yml's image job writes them
         os.makedirs(os.path.join(digests, arch))
         with open(os.path.join(digests, arch, "digest"), "w") as f:
             f.write(ref + "\n")
@@ -450,7 +569,7 @@ with tempfile.TemporaryDirectory() as tmp:
     readme = os.path.join(tmp, "README.md")
     with open(readme, "w") as f:
         f.write("# apksim\n")
-    tags = dict(TAGS)
+    tags, own_tags = dict(TAGS), dict(CAND.tags)
     try:
         pr.cmd_promote(argparse.Namespace(version="1.2.4", image=R, out=out, readme=readme, timeout=60,
                                           commit="f" * 40, repo="o/r", workflow="release.yml"))
@@ -459,7 +578,7 @@ with tempfile.TemporaryDirectory() as tmp:
         del os.environ["GITHUB_OUTPUT"]
         outputs = dict(line.strip().split("=", 1) for line in open(os.path.join(tmp, "outputs")))
     read = set(re.findall(r"steps\.promote\.outputs\.([\w-]+)", WORKFLOW))
-    check(waited == ["dist", "candidate-amd64", "candidate-arm64"] and TAGS == tags
+    check(waited == ["dist", "candidate-amd64", "candidate-arm64"] and TAGS == tags and CAND.tags == own_tags
           and outputs.get("candidate-run") == "42" and read <= set(outputs)
           and sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.4-macos-arm64.tar.gz", "apksim-testapp-1.2.4.apk"],
           f"cmd_promote: the Mac files, by digest only, and every output release.yml reads ({', '.join(sorted(read))})")

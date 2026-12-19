@@ -54,7 +54,7 @@ over the 20 releases to 0.82), most of it the image legs (10-14 min; crawl the l
 release tag is on the docs commit 1-7 min (median ~2.4) after the last code merge, so nothing that waits for a build
 started at the merge, let alone its legs, can be much faster; a build started *by* the merge can.
 - **Candidates.** A push to `main` builds the release as version `0.0.0-ci.SHA7`: `apks` (the test app, once),
-  `image` per architecture, pushed as `ghcr.io/aglose/apksim:candidate-ARCH` (a tag each push moves) with the digest
+  `image` per architecture, pushed as `ghcr.io/aglose/apksim-candidate:ARCH` (a tag each push moves) with the digest
   in the `candidate-ARCH` artifact, and `package` (the tarball, checked as an installed copy as before; the `dist`
   artifact). Artifacts are kept 7 days. No legs on `main`: ci.yml checks every change, and the legs run on what is
   released. `image` and `package` build the runtime while `apks` builds the test app and then wait for its artifact
@@ -72,7 +72,11 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   (`work/release`, `app.aot.release`, checked to be the only files there) and the version label, through the registry
   API: only manifests, the config and that layer are read or sent, so it takes seconds, and the candidate's layers are
   the release's (gzip or plain tar: a push of a loaded image can send them as they are, as `promote-check`'s arm64 one,
-  loaded on an amd64 runner, did). Everything is pushed by digest, with an OCI index of the two, and checked by reading it back; then the
+  loaded on an amd64 runner, did). The candidates are in a package of their own (below), so each layer the released
+  image's package lacks is first mounted from theirs (`POST .../blobs/uploads/?mount=DIGEST&from=aglose/apksim-candidate`,
+  with a token that may also pull there): the registry links the blob and no bytes move. A registry that opens an
+  upload instead gets the layer copied through a temporary file, checked against its digest (the upload is deleted if
+  that fails). Everything is pushed by digest, with an OCI index of the two, and checked by reading it back; then the
   draft; then the tags `VERSION-ARCH` (now plain image manifests, without the build's provenance attestation) and
   `VERSION` (the index), last, so that no tag names a release that was not made. The stamp layer keeps the candidate's
   file times and the history entry its creation time, so promoting a candidate as the same version again gives the
@@ -122,8 +126,22 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   5 s after the push began, its runner 5 s later, the guard 1.2 s, the promotion 45 s, the draft with its three files
   12.6 s, the three image tags 4.1 s), against 20.6. All 12 legs then passed on the released images, 12 min after
   the draft.
+- **The candidates' own package** (`ghcr.io/aglose/apksim-candidate`, tags `amd64` and `arm64`; until 0.96.0 they
+  were `ghcr.io/aglose/apksim:candidate-ARCH`). The package's page on GitHub offers its newest pushed tag to pull, so
+  after every merge it said `docker pull ghcr.io/aglose/apksim:candidate-amd64`, not a release. Now the released
+  image's package gets pushes from releases only (and a dry run's untagged ones). The first push from `main` makes the
+  new package with the workflow's token, which gives this repository's workflows access to it; it is private until
+  made public in its settings, which nothing needs (only `promote` reads it). Checked: `promote-release-check.py`
+  (a fake registry with two repositories: mounted, not mounted and copied, a layer that reads back wrong), and by hand
+  against `registry:2` with a released arm64 image as the candidate: 14 layers mounted in 0.1 s, the same digest as
+  promoting within one repository, and with every mount refused 14 layers copied in 4.6 s (50 MB peak memory), the
+  result pulled and run. `promote-check` does the mounted case in CI. Not checked before it ran on `main`: that
+  ghcr.io lets the workflow's token create the package, and that it honours the mount (else the copy runs, ~1 GB an
+  image); `promote` failing either way builds the release from the tag, as before. The two old `candidate-ARCH` tags
+  stay in the released image's package, on the last build pushed to them, until deleted by hand (its page, "Manage
+  versions").
 - **Not done:** the images still compile FFmpeg on every build (~64 s on amd64, in the candidate's critical path);
-  the untagged candidate and dry-run images stay in the ghcr package (nothing deletes old versions).
+  the untagged candidate and dry-run images stay in their ghcr packages (nothing deletes old versions).
 
 ## Linux / Docker
 `docker/Dockerfile` builds a headless image for linux/amd64 (`scripts/docker-build.sh`; Colima with Rosetta on this
@@ -152,7 +170,7 @@ its zlib private, so `dlsym(RTLD_DEFAULT)` found none and inflate/deflate were s
 Colima shares only the home folder with its VM, so mount folders under it (`work/...`), not the scratchpad in
 /private/tmp: those mounts are empty in the container. Tag images you build for a check with a name of your own
 (`apksim:ci` and `apksim:latest` are shared). Releases publish the image as `ghcr.io/aglose/apksim:VERSION`, both architectures under one tag (`release.yml`
-promotes main's candidates, `candidate-amd64` and `candidate-arm64`, to `VERSION-amd64` and `VERSION-arm64` and joins them, then checks each in parallel legs; see "Releases from candidates"; `:latest` moves on publishing), with `instrument.py`, `snapshot.py` and `drive.py` on its `PATH` for other
+promotes main's candidates, `ghcr.io/aglose/apksim-candidate:amd64` and `:arm64`, to `VERSION-amd64` and `VERSION-arm64` and joins them, then checks each in parallel legs; see "Releases from candidates"; `:latest` moves on publishing), with `instrument.py`, `snapshot.py` and `drive.py` on its `PATH` for other
 repositories' CI (`--entrypoint instrument.py`, `--entrypoint snapshot.py`). `.github/actions/linux-build` is the Linux build both workflows share.
 
 ## Cloud Run sample
