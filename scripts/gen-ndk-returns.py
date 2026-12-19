@@ -4,7 +4,7 @@
 native/ndk_returns.h: what a missing import of each function the NDK's libraries export returns as its failure, for
 missing_stub (native/bionic.c, native/linux/bionic_linux.c). Only the names whose failure is not the default, -1 with
 errno ENOSYS, are in it. scripts/ndk-variadics.tsv: the functions that take variable arguments or a va_list, for
-scripts/check-variadics.py.
+scripts/native-census.py.
 
 Reads every public header with the NDK's clang (its AST) and the stub libraries' symbols.
 Usage: scripts/gen-ndk-returns.py   (NDK: $ANDROID_NDK_HOME, else the newest under $ANDROID_HOME/ndk)

@@ -16,6 +16,8 @@
 #include "elfloader.h"
 #include "ndk_returns.h"
 
+volatile int native_fallthrough;
+
 #define A_ENOSYS 38  // Linux's and Android's number, whatever the host's is
 
 // A failed host call's errno, also where Android code keeps a pointer to it (bionic.c's set_errno).

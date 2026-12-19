@@ -190,6 +190,8 @@ static void eventfd_closing(int fd) {
   pthread_cond_broadcast(&e->cv);
   efd_put(e);
 }
+static int s_eventfd_read(int fd, uint64_t *v) { return events_read(fd, v, sizeof *v) == sizeof *v ? 0 : -1; }
+static int s_eventfd_write(int fd, uint64_t v) { return events_write(fd, &v, sizeof v) == sizeof v ? 0 : -1; }
 
 // ---------------------------------------------------------------- epoll
 
@@ -435,7 +437,7 @@ static int s_dup2(int oldfd, int newfd) {
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("read", events_read), E("write", events_write), E("dup2", s_dup2),
+    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("eventfd_read", s_eventfd_read), E("eventfd_write", s_eventfd_write), E("read", events_read), E("write", events_write), E("dup2", s_dup2),
     E("epoll_create", s_epoll_create), E("epoll_create1", s_epoll_create1), E("epoll_ctl", s_epoll_ctl),
     E("epoll_wait", s_epoll_wait), E("epoll_pwait", s_epoll_pwait),
 };

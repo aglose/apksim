@@ -208,7 +208,7 @@ def native(z, entries, abi, add):
             continue
         if name == "libflutter.so" and "libEGL.so" in libs[name][0]:
             add(2, "flutter", "The loader refuses Flutter's native EGL renderer.")
-    missing = so.missing(libs, set(tables["shims"]))
+    missing = so.missing(libs, set(tables["symbols"][abi]))
     for row in rows:
         if "error" in row:
             continue

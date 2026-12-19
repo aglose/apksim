@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "../elfloader.h"
+#include "../native_census.h"
 
 #ifdef __x86_64__
 void *elf_tls_get_addr(void *index);
@@ -237,6 +238,9 @@ static char *s_setlocale(int category, const char *name) {
 }
 static void *s_newlocale(int mask, const char *name, void *base) { return newlocale(LC_ALL_MASK, name, base); }
 
+static int s_system_property_read(const void *pi, char *name, char *value) { return s_system_property_get(name, value); }
+static const char *s_getprogname(void) { return program_invocation_short_name; }
+
 // Fortify checks glibc does not have.
 static size_t s_strlen_chk(const char *s, size_t c) { return strlen(s); }
 static char *s_strchr_chk(const char *s, int ch, size_t c) { return (char *)strchr(s, ch); }
@@ -251,15 +255,7 @@ static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(f
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
 static long s_gettid(void) { return syscall(SYS_gettid); }
 
-// Older code names the standard streams as &__sF[0..2] (bionic FILE is 152 bytes): map those to glibc's.
-static char sF[3 * 152];
-static FILE *map_file(FILE *f) {
-  if ((char *)f == sF) return stdin;
-  if ((char *)f == sF + 152) return stdout;
-  if ((char *)f == sF + 304) return stderr;
-  return f;
-}
-static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, map_file(f)); }
+static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, bionic_file(f)); }
 // FORTIFY's fwrite (React Native's glog writes through it): bionic aborts when the write would read past the buffer.
 static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t buf_size) {
   if (b && a > buf_size / b) {
@@ -286,16 +282,20 @@ static char *s_strncpy_chk2(char *d, const char *s, size_t n, size_t dst_len, si
 }
 static char *s_fgets_chk(char *d, int n, FILE *f, size_t c) {
   if (n < 0 || (size_t)n > c) fortify_fatal("fgets", (size_t)n, c);
-  return fgets(d, n, map_file(f));
+  return fgets(d, n, bionic_file(f));
 }
 static size_t s_fread_chk(void *b, size_t size, size_t count, FILE *f, size_t c) {
   size_t total;
   if (__builtin_mul_overflow(size, count, &total) || total > c) fortify_fatal("fread", total, c);
-  return fread(b, size, count, map_file(f));
+  return fread(b, size, count, bionic_file(f));
 }
 static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pread", n, c);
   return pread(fd, b, n, off);
+}
+static ssize_t s_write_chk(int fd, const void *b, size_t n, size_t c) {
+  if (n > c) fortify_fatal("write", n, c);
+  return write(fd, b, n);
 }
 static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pwrite", n, c);
@@ -310,14 +310,14 @@ static void s_assert2(const char *file, int line, const char *fn, const char *ms
   abort();
 }
 static int *s_get_h_errno(void) { return __h_errno_location(); }
-static int s_fputs(const char *s, FILE *f) { return fputs(s, map_file(f)); }
-static int s_fputc(int c, FILE *f) { return fputc(c, map_file(f)); }
-static int s_fflush(FILE *f) { return fflush(f ? map_file(f) : NULL); }
-static int s_vfprintf(FILE *f, const char *fmt, va_list v) { return vfprintf(map_file(f), fmt, v); }
+static int s_fputs(const char *s, FILE *f) { return fputs(s, bionic_file(f)); }
+static int s_fputc(int c, FILE *f) { return fputc(c, bionic_file(f)); }
+static int s_fflush(FILE *f) { return fflush(f ? bionic_file(f) : NULL); }
+static int s_vfprintf(FILE *f, const char *fmt, va_list v) { return vfprintf(bionic_file(f), fmt, v); }
 static int s_fprintf(FILE *f, const char *fmt, ...) {
   va_list v;
   va_start(v, fmt);
-  int r = vfprintf(map_file(f), fmt, v);
+  int r = vfprintf(bionic_file(f), fmt, v);
   va_end(v);
   return r;
 }
@@ -573,7 +573,7 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("__errno", s_errno), E("_ctype_", a_ctype), E("__sF", sF),
+    E("__errno", s_errno), E("_ctype_", a_ctype),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
@@ -603,6 +603,7 @@ static const Entry table[] = {
     E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
     E("vfprintf", s_vfprintf), E("eglGetCurrentContext", s_null),
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find), E("__system_property_read_callback", s_system_property_read_callback),
+    E("__system_property_read", s_system_property_read), E("getprogname", s_getprogname), E("pthread_atfork", s_zero),
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),
     E("android_fdsan_exchange_owner_tag", s_noop), E("android_fdsan_close_with_tag", close), E("android_fdsan_get_owner_tag", s_zero),
     E("__android_log_print", s_log_print), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),
@@ -618,7 +619,7 @@ static const Entry table[] = {
     E("__memcpy_chk", s_memcpy_chk),
     E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
-    E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
+    E("__pwrite_chk", s_pwrite_chk), E("__write_chk", s_write_chk), E("__readlink_chk", s_readlink_chk), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("ATrace_beginSection", s_noop), E("ATrace_endSection", s_noop), E("ATrace_isEnabled", s_zero),
     E("ATrace_beginAsyncSection", s_noop), E("ATrace_endAsyncSection", s_noop), E("ATrace_setCounter", s_noop),
     E("__cxa_atexit", s_cxa_atexit), E("__cxa_finalize", s_cxa_finalize), E("__cxa_thread_atexit_impl", s_cxa_atexit),
@@ -626,15 +627,14 @@ static const Entry table[] = {
     E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 
-static void *host_libz;
-static void open_libz(void) { host_libz = dlopen("libz.so.1", RTLD_NOW | RTLD_LOCAL); }
-
 void *bionic_lookup(const char *name) {
   if (!a_ctype['a' + 1]) init_ctype();
   void *common = common_lookup(name);
   if (common) return common;
   void *wide = wchar_lookup(name);  // glibc's convert by the process's locale, "C" in the image
   if (wide) return wide;
+  void *libc = libc_lookup(name);
+  if (libc) return libc;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
   void *assets = assets_lookup(name);
@@ -644,12 +644,19 @@ void *bionic_lookup(const char *name) {
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
+  // Only what the census says is as Android's (../bionic.c). glibc and bionic share the kernel's structs and numbers, so
+  // that is most of it; what the JVM or Robolectric's library has under this name never is.
+  if (!census_host_same(name) && !native_fallthrough) return NULL;
   void *p = dlsym(RTLD_DEFAULT, name);
   if (p) return p;
-  // libz.so is a system library for the loader (is_system_lib), but a Temurin JVM keeps its zlib private, so
-  // RTLD_DEFAULT has none of its symbols (issue 148: inflate/deflate fell to the stubs, SIGILL in a Rust SDK). Look in the
-  // host's own libz, opened once; zlib exports nothing else, so asking it for any other name is harmless.
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, open_libz);
-  return host_libz ? dlsym(host_libz, name) : NULL;
+  // A Temurin JVM keeps its zlib private, and its C++ library, so RTLD_DEFAULT has none of their symbols (issue 148:
+  // inflate and deflate fell to the stubs). Look in the image's own, opened once.
+  static const char *const files[] = {"libz.so.1", "libstdc++.so.6"};
+  static _Atomic(void *) libs[2];
+  for (int i = 0; i < 2; i++) {
+    void *lib = atomic_load(&libs[i]);
+    if (!lib) atomic_store(&libs[i], lib = dlopen(files[i], RTLD_NOW | RTLD_LOCAL));
+    if (lib && (p = dlsym(lib, name))) return p;
+  }
+  return NULL;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lists what an APK's arm64 .so files import that they do not provide themselves."""
-import collections, ctypes, json, re, struct, sys, zipfile
+import collections, json, re, struct, sys, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,11 +15,42 @@ def body(text, name):
 ENTRY = re.compile(r'(?:\bE\(|\{)\s*"([A-Za-z_0-9]+)"\s*,')
 
 
-def shim_symbols(mac):
+TARGETS = {"__APPLE__", "__linux__", "__x86_64__", "__aarch64__"}
+
+
+def compiled(text, defined):
+    """TEXT without what conditionals on the host and the architecture (TARGETS, with `defined`, !, && and ||) leave out;
+    other conditionals stay as they are."""
+    def value(condition):
+        names = set(re.findall(r"\w+", condition)) - {"defined"}
+        if not names or not names <= TARGETS or not re.fullmatch(r"[\w\s()!&|]*", condition):
+            return None
+        python = re.sub(r"\w+", lambda n: "" if n[0] == "defined" else str(n[0] in defined), condition)
+        return eval(python.replace("||", " or ").replace("&&", " and ").replace("!", " not ").strip())
+
+    out, stack = [], []  # an entry: whether its lines are kept, and whether a branch of it was; None: not read
+    for line in text.splitlines():
+        m = re.match(r"#\s*(ifdef|ifndef|if|elif|else|endif)\b([^/]*)", line)
+        if not m:
+            if all(entry is None or entry[0] for entry in stack):
+                out.append(line)
+        elif m[1].startswith("if"):
+            v = value(m[2])
+            stack.append(None if v is None else [v != (m[1] == "ifndef")] * 2)
+        elif m[1] == "endif":
+            stack.pop()
+        elif stack[-1] is not None:
+            keep = not stack[-1][1] and (m[1] == "else" or bool(value(m[2])))
+            stack[-1] = [keep, stack[-1][1] or keep]
+    return "\n".join(out)
+
+
+def shim_symbols(mac, arch="arm64"):
     """The names the loader's shim answers for the target OS. Read by following bionic_lookup to the *_lookup functions
     it asks and the tables they walk, so that a name (or a table, or a lookup) added there needs no change here."""
     root = ROOT / ("native/bionic.c" if mac else "native/linux/bionic_linux.c")
-    sources = {f: f.read_text() for f in [root, *sorted((ROOT / "native").glob("*.c"))]}
+    defined = {"__APPLE__", "__aarch64__"} if mac else {"__linux__", "__x86_64__" if arch == "x86_64" else "__aarch64__"}
+    sources = {f: compiled(f.read_text(), defined) for f in [root, *sorted((ROOT / "native").glob("*.c"))]}
     names, todo, seen = set(), ["bionic_lookup"], set()
     while todo:
         fn = todo.pop()
@@ -42,48 +73,37 @@ def shim_symbols(mac):
     return names
 
 
+ABIS = {"arm64-v8a": "arm64", "x86_64": "x86_64"}
+
+
+def answered(mac, arch="arm64"):
+    """The names an import is bound to anything for: the shim's, and those scripts/native-census.tsv says to take from the
+    host (native.md "The native census"). Whatever else the host exports is a missing import. The same on any machine."""
+    names = shim_symbols(mac, arch)
+    for line in (ROOT / "scripts/native-census.tsv").read_text().splitlines():
+        if not line.startswith("#"):
+            symbol, _, on_mac, on_linux = line.split("\t")[:4]
+            arm64, _, x86_64 = on_linux.partition("/")
+            if (on_mac if mac else x86_64 or arm64 if arch == "x86_64" else arm64) == "host-same":
+                names.add(symbol)
+    return names
+
+
 def loader_tables(mac):
     """Match is_system_lib: every other DT_NEEDED name must come from the APK."""
     source = (ROOT / "native/elfloader.c").read_text()
     table = re.search(r"static int is_system_lib\([^)]*\)\s*\{\s*static const char \*sys\[\] = \{([^}]+)\}", source)
     if not table or not re.fullmatch(r'(?:\s*"[^"]+",)+\s*NULL', table[1]):
         raise ValueError("cannot read is_system_lib in native/elfloader.c")
-    return {"system": re.findall(r'"([^"]+)"', table[1]), "shims": sorted(shim_symbols(mac))}
+    return {"system": re.findall(r'"([^"]+)"', table[1]), "symbols": {abi: sorted(answered(mac, arch)) for abi, arch in ABIS.items()}}
 
 
-_hosts = None
-
-
-def host_has(name):
-    """What bionic_lookup asks the host for once no table has the name: dlsym(RTLD_DEFAULT) in a JVM, here the C library,
-    libm, libz and libc++. Never a GL entry point: bionic_lookup refuses `gl[A-Z]*` (a desktop GL has no Android EGL
-    context), so only a table serves one (glGetString), and the host has no EGL or OpenSL ES."""
-    if re.match(r"(?:gl|egl)[A-Z]|SL_IID_|slCreateEngine", name):
-        return False
-    global _hosts
-    if _hosts is None:
-        # On a Mac by name, not through CDLL(None): what the Python build itself links is not the JVM's.
-        _hosts = [] if sys.platform == "darwin" else [ctypes.CDLL(None)]
-        for lib in (("/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libz.1.dylib")
-                    if sys.platform == "darwin" else ("libz.so.1", "libm.so.6", "libstdc++.so.6", "libdl.so.2")):
-            try:
-                _hosts.append(ctypes.CDLL(lib))
-            except OSError:
-                pass
-    for h in _hosts:
-        try:
-            h[name]
-            return True
-        except (AttributeError, OSError):
-            pass
-    return False
-
-
-def missing(libs, shim):
-    """Strong imports unresolved even assuming all the APK's matching libraries are loaded."""
+def missing(libs, names):
+    """Strong imports neither another library of the APK nor the loader (NAMES: answered()) resolves, assuming that all of
+    the APK's matching libraries are loaded."""
     provided = {s for _, _, defined, _ in libs.values() for s in defined}
     imports = {lib: set(und) - weak for lib, (_, und, _, weak) in libs.items()}
-    absent = {s for s in set().union(*imports.values()) - provided - shim if not host_has(s)}
+    absent = set().union(*imports.values()) - provided - names
     return {lib: sorted(symbols & absent) for lib, symbols in sorted(imports.items()) if symbols & absent}
 
 

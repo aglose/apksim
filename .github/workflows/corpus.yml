@@ -72,8 +72,8 @@ jobs:
           grep -E '^  NEW |^new findings' out/corpus.txt | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
 
-  # The Mac loader's shim (native/bionic.c and the tables it asks) and macOS's C library, which the Linux job says
-  # nothing about. Imports only: reads the APKs and native/*.c, so nothing is built.
+  # The Mac loader's shim (native/bionic.c and the tables it asks) and what the census takes from macOS, which the Linux
+  # job says nothing about. Imports only: reads the APKs and native/*.c, so nothing is built.
   mac-imports:
     if: github.event.schedule != '17 5 * * 0'
     runs-on: macos-15

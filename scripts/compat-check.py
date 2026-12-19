@@ -67,6 +67,10 @@ def check_imports():
     libs = {"client": ([], symbols | {"optional", "provided", "shim", "glGetString"}, [], {"optional"}),
             "other": ([], [], ["provided"], set())}
     assert compat["so"].missing(libs, {"shim", "glGetString"}) == {"client": sorted(symbols)}
+    # What the host exports is no answer: only the shim's names and the census's host-same ones are.
+    mac, linux = compat["so"].answered(True), compat["so"].answered(False)
+    assert {"malloc", "strtold", "sqrt"} <= mac & linux and "sqrtl" in linux - mac, (len(mac), len(linux))
+    assert not {"ANativeWindow_fromSurface", "setitimer", "JVM_Halt"} & (mac | linux)
 
 
 def check_inputs(apk, tmp, launcher):

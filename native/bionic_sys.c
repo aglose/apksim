@@ -177,6 +177,31 @@ static int s_futimens(int fd, const struct timespec *t) {
   struct timespec h[2];
   return result(futimens(fd, file_times(t, h)));
 }
+// Linux's copies from in_fd at *offset, or at its position when there is none, to a file or a socket; macOS's takes
+// its arguments in another order and only sockets.
+static ssize_t s_sendfile(int out, int in, off_t *offset, size_t count) {
+  off_t at = offset ? *offset : lseek(in, 0, SEEK_CUR);
+  if (at < 0) return fail(offset ? EINVAL : errno);
+  char buf[16384];
+  size_t done = 0;
+  int failed = 0;
+  while (done < count && !failed) {
+    ssize_t n = pread(in, buf, count - done < sizeof buf ? count - done : sizeof buf, at);
+    if (n <= 0) {
+      failed = n < 0;
+      break;
+    }
+    for (ssize_t sent = 0; sent < n && !failed;) {
+      ssize_t w = write(out, buf + sent, (size_t)(n - sent));
+      if (w < 0) failed = 1;
+      else sent += w, at += w, done += (size_t)w;
+    }
+  }
+  int e = errno;
+  if (offset) *offset = at;
+  else lseek(in, at, SEEK_SET);
+  return failed && !done ? fail(e) : (ssize_t)done;
+}
 // MS_ASYNC 1 and MS_INVALIDATE 2 agree; MS_SYNC is 4, macOS's MS_KILLPAGES (its own is 0x10).
 static int s_msync(void *p, size_t n, int flags) {
   if ((flags & ~7) || (flags & 5) == 5) return fail(EINVAL);
@@ -215,6 +240,7 @@ void *sys_lookup(const char *name) {
       E("unlinkat", s_unlinkat), E("mkdirat", s_mkdirat), E("faccessat", s_faccessat), E("fchmodat", s_fchmodat),
       E("fchownat", s_fchownat), E("linkat", s_linkat), E("symlinkat", s_symlinkat), E("renameat", s_renameat),
       E("readlinkat", s_readlinkat), E("utimensat", s_utimensat), E("futimens", s_futimens), E("msync", s_msync),
+      E("sendfile", s_sendfile), E("sendfile64", s_sendfile),
       E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
       E("sigaltstack", s_sigaltstack),
   };

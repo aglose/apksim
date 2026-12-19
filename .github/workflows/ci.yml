@@ -248,8 +248,8 @@ jobs:
         run: python3 scripts/known-gaps-check.py --static
       - name: Launch options (every launcher option decided for serve, beam and mcp)
         run: python3 scripts/check-launch-options.py
-      - name: Variadic bionic functions (each has an entry in the Mac's shim)
-        run: python3 scripts/check-variadics.py
+      - name: Native census (every NDK symbol classified, as the shim's tables and the loader's generated one have it)
+        run: python3 scripts/native-census.py
       - name: apksim avd (install, Studio's Start flags, Wipe Data, uninstall; a stand-in launcher, no Studio or SDK)
         run: scripts/check-avd.sh
       - name: Bundle index (index.json per shard, the merge, partial evidence for a dead process; no apksim)

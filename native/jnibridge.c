@@ -431,6 +431,10 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetMoveSharedData(JNIEnv 
   elf_set_move_shared_data(on);
 }
 
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *env, jclass c, jboolean on) {
+  native_fallthrough = on;
+}
+
 JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir) {
   if (!jt_alt_ready) jt_alt_install();  // initializers and JNI_OnLoad run ELF code on this thread
   install_table(env, c);

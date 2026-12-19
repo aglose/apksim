@@ -328,6 +328,19 @@ static int net_accept(int fd, void *a, socklen_t *alen) {
   return r;
 }
 
+static int net_accept4(int fd, void *a, socklen_t *alen, int flags) {
+  if (flags & ~(A_SOCK_NONBLOCK | A_SOCK_CLOEXEC)) {
+    errno = EINVAL;
+    return -1;
+  }
+  int r = net_accept(fd, a, alen);
+  if (r < 0) return r;
+  int status = fcntl(r, F_GETFL);  // macOS's accept passes the listening socket's O_NONBLOCK on
+  fcntl(r, F_SETFL, flags & A_SOCK_NONBLOCK ? status | O_NONBLOCK : status & ~O_NONBLOCK);
+  if (flags & A_SOCK_CLOEXEC) fcntl(r, F_SETFD, FD_CLOEXEC);
+  return r;
+}
+
 static int name_of(int fd, void *a, socklen_t *alen, int peer) {
   if (nl_slot(fd) >= 0) {
     // sockaddr_nl: family, padding, port id, groups.
@@ -532,6 +545,60 @@ static void net_freeaddrinfo(struct addrinfo *a) {
   }
 }
 
+// The NI_* and EAI_* numbers agree.
+static int net_getnameinfo(const void *a, socklen_t alen, char *host, socklen_t hl, char *service, socklen_t sl, int flags) {
+  struct sockaddr_storage m;
+  socklen_t mlen = 0;
+  if (!a || addr_a2m(a, alen, &m, &mlen)) return EAI_FAMILY;
+  if (net_offline && !loopback_m(&m)) {  // no name server to ask
+    if (flags & NI_NAMEREQD) return EAI_NONAME;
+    flags |= NI_NUMERICHOST;
+  }
+  return getnameinfo((struct sockaddr *)&m, mlen, host, hl, service, sl, flags);
+}
+
+static unsigned if_flags_m2a(unsigned f) {
+  return (f & 0x3ff) | (f & IFF_MULTICAST ? 0x1000 : 0);  // above that, macOS has its own flags
+}
+// struct ifaddrs has the same fields on both. Each entry is one block, with its name and addresses behind it. The
+// link-layer ones (AF_LINK here, AF_PACKET there) are left out: their address is hidden from apps since Android 11.
+typedef struct { struct ifaddrs a; struct sockaddr_storage addr[3]; char name[IFNAMSIZ]; } IfEntry;
+static int net_getifaddrs(struct ifaddrs **out) {
+  struct ifaddrs *list;
+  *out = NULL;
+  if (getifaddrs(&list)) return -1;
+  struct ifaddrs **tail = out;
+  for (struct ifaddrs *i = list; i; i = i->ifa_next) {
+    if (!i->ifa_addr || (i->ifa_addr->sa_family != AF_INET && i->ifa_addr->sa_family != AF_INET6)) continue;
+    IfEntry *e = calloc(1, sizeof *e);
+    strlcpy(e->name, i->ifa_name, sizeof e->name);
+    e->a.ifa_name = e->name;
+    e->a.ifa_flags = if_flags_m2a(i->ifa_flags);
+    struct sockaddr *from[3] = {i->ifa_addr, i->ifa_netmask, i->ifa_dstaddr};
+    struct sockaddr **to[3] = {&e->a.ifa_addr, &e->a.ifa_netmask, &e->a.ifa_dstaddr};
+    for (int k = 0; k < 3; k++) {
+      if (!from[k]) continue;
+      struct sockaddr_storage m = {0};
+      socklen_t len = sizeof e->addr[k];
+      memcpy(&m, from[k], from[k]->sa_len < sizeof m ? from[k]->sa_len : sizeof m);
+      m.ss_family = i->ifa_addr->sa_family;  // a netmask may come without one
+      addr_m2a(&m, 0, &e->addr[k], &len);
+      *to[k] = (struct sockaddr *)&e->addr[k];
+    }
+    *tail = &e->a;
+    tail = &e->a.ifa_next;
+  }
+  freeifaddrs(list);
+  return 0;
+}
+static void net_freeifaddrs(struct ifaddrs *a) {
+  while (a) {
+    struct ifaddrs *next = a->ifa_next;
+    free(a);
+    a = next;
+  }
+}
+
 // Interface ioctls: Android's ifreq is 40 bytes and BSD's 32, but the name and the first union member
 // share offsets. Flags agree except IFF_MULTICAST.
 // The interface requests (a struct ifreq argument); anything else is ENOTTY without touching arg, which a request
@@ -551,10 +618,7 @@ int net_ioctl(int fd, unsigned long req, void *arg) {
   switch (req) {
     case 0x8913: {  // SIOCGIFFLAGS
       if (ioctl(fd, SIOCGIFFLAGS, &r) < 0) return -1;
-      unsigned short f = (unsigned short)r.ifr_flags;
-      unsigned short a = f & 0x3ff;  // Above that, macOS has its own flags.
-      if (f & IFF_MULTICAST) a |= 0x1000;
-      *(unsigned short *)((char *)arg + 16) = a;
+      *(unsigned short *)((char *)arg + 16) = (unsigned short)if_flags_m2a((unsigned short)r.ifr_flags);
       return 0;
     }
     case 0x8933: {  // SIOCGIFINDEX
@@ -580,11 +644,12 @@ int net_ioctl(int fd, unsigned long req, void *arg) {
 typedef struct { const char *name; void *fn; } NetEntry;
 static const NetEntry net_table[] = {
     {"socket", net_socket}, {"socketpair", net_socketpair}, {"close", net_close}, {"bind", net_bind},
-    {"connect", net_connect}, {"accept", net_accept}, {"getsockname", net_getsockname},
+    {"connect", net_connect}, {"accept", net_accept}, {"accept4", net_accept4}, {"getsockname", net_getsockname},
     {"getpeername", net_getpeername}, {"send", net_send}, {"sendto", net_sendto}, {"sendmsg", net_sendmsg},
     {"recv", net_recv}, {"recvfrom", net_recvfrom}, {"recvmsg", net_recvmsg}, {"setsockopt", net_setsockopt},
     {"getsockopt", net_getsockopt}, {"poll", net_poll}, {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},
+    {"getnameinfo", net_getnameinfo}, {"getifaddrs", net_getifaddrs}, {"freeifaddrs", net_freeifaddrs},
 };
 
 void *net_lookup(const char *name) {

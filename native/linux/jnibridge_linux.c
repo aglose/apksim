@@ -11,6 +11,10 @@ static JavaVM *vm;
 static char search[1024];
 const char *elf_search_dir(void) { return search; }
 
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *env, jclass c, jboolean on) {
+  native_fallthrough = on;
+}
+
 JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir) {
   if (!vm) (*env)->GetJavaVM(env, &vm);
   jnigraphics_init(env);

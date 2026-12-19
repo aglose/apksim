@@ -2,6 +2,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #ifndef __APPLE__
 // glibc before 2.38 has no strlcpy/strlcat.
@@ -88,6 +89,11 @@ void *missing_stub(const char *name);
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 void *wchar_lookup(const char *name);  // bionic_wchar.c
+void *libc_lookup(const char *name);   // bionic_libc.c
+extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
+FILE *bionic_file(FILE *f);
+// Takes every import and dlsym the shim has no function for from the host's libraries again, whatever the census says.
+extern volatile int native_fallthrough;  // -Dapksim.nativeFallthrough=true
 #ifdef __APPLE__
 int bionic_errno_to_host(int android);
 int bionic_errno_to_android(int host);

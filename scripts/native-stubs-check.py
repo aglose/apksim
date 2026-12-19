@@ -2,15 +2,24 @@
 """Imports nothing implements, called as ELF code calls them (native/bionic_common.c's missing_stub; by hand, no app).
 
 Loads the built loader library (default work/runtime/libelfloader.dylib, .so on Linux) and checks what the stubs of
-missing functions return, what they leave in the caller's variables, that each name has one slot, and that names past
-the last slot still get a stub that says so. Usage: scripts/native-stubs-check.py [LIBRARY]
+missing functions return, what they leave in the caller's variables, that each name has one slot, that names past the
+last slot still get a stub that says so, and that the host's function of a name is bound only as the census allows. Usage: scripts/native-stubs-check.py [LIBRARY]
 """
 import ctypes as C
-import os, signal, subprocess, sys, tempfile, threading
+import importlib.util, os, platform, signal, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MINUS_ONE = 2**64 - 1
+
+
+def host_same():
+    """The names scripts/native-census.tsv says to take from this host."""
+    spec = importlib.util.spec_from_file_location("so_imports", ROOT / "scripts/so-imports.py")
+    so = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(so)
+    arch = "x86_64" if platform.machine() == "x86_64" else "arm64"
+    return sorted(so.answered(sys.platform == "darwin", arch) - so.shim_symbols(sys.platform == "darwin", arch))
 
 
 def checks(path):
@@ -76,6 +85,18 @@ def checks(path):
     errno[0] = 0
     call("pthread_mutexattr_setprotocol", 0, 0)
     check("an error number sets no errno", errno[0], 0)
+
+    # A name the shim has nothing for: the host's only where scripts/native-census.tsv says it is as Android's.
+    refused = [b"setitimer", b"ANativeWindow_fromSurface", b"mach_absolute_time" if sys.platform == "darwin" else b"gnu_get_libc_version"]
+    check("the host's sqrt is bound", lib.bionic_lookup(b"sqrt") is not None, True)
+    check("setitimer and what Android has not are refused", [lib.bionic_lookup(n) for n in refused], [None] * 3)
+    same = host_same()
+    lost = [n for n in same if lib.bionic_lookup(n.encode()) is None]
+    check(f"the census's {len(same)} host-same names are there", lost, [])
+    fallthrough = C.c_int.in_dll(lib, "native_fallthrough")
+    fallthrough.value = 1
+    check("-Dapksim.nativeFallthrough binds them", lib.bionic_lookup(refused[0]) and lib.bionic_lookup(refused[2]) and True, True)
+    fallthrough.value = 0
 
     # tgkill: a bad signal, none, one the app handles (dropped), and abort's, which ends the process on Linux.
     tgkill = C.CFUNCTYPE(C.c_int, C.c_int, C.c_int, C.c_int)(lib.common_lookup(b"tgkill"))

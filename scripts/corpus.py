@@ -3,7 +3,7 @@
 running them. docs/corpus.md.
 
   scripts/corpus.py [--list scripts/corpus.json] [--cache work/corpus] [--only NAME[,NAME]] [--json OUT]
-                    [--imports-only] [--fail-on-new BASELINE] [--update-baseline BASELINE] [--report REPORT.json]
+                    [--imports-only [--os darwin|linux]] [--fail-on-new BASELINE] [--update-baseline BASELINE] [--report REPORT.json]
                     [--selftest]
 
 For each APK of the list (fetched into CACHE/NAME/SHA256.apk, checked against the list's hash, never run or installed):
@@ -14,10 +14,10 @@ For each APK of the list (fetched into CACHE/NAME/SHA256.apk, checked against th
      ahead of the APK's own classes, as on apksim's class path): `link errors`
      (IncompatibleClassChangeError, NoSuchMethodError, IllegalAccessError, AbstractMethodError: the shapes of issues 275,
      299, 522);
-  3. the arm64 libraries' imports that no library of the APK, no table of the shim (native/*.c) and no host library
-     provides (`scripts/so-imports.py`'s reader): `missing imports`, which the loader binds to a stub that logs when
-     called (bionic_common.c `missing_stub`).
---imports-only does 3 alone, which needs no build. Output: a table, the missing imports ranked by how many apps want
+  3. the arm64 libraries' imports that no library of the APK, no table of the shim (native/*.c) and no host-same row of
+     the census (scripts/native-census.tsv) provides (`scripts/so-imports.py`'s reader): `missing imports`, which the loader
+     binds to a stub that logs when called (bionic_common.c `missing_stub`).
+--imports-only does 3 alone, which needs no build, for the Mac or Linux whichever it runs on (--os darwin|linux). Output: a table, the missing imports ranked by how many apps want
 them, and with --json a file. Exit 0 whatever was found, 1 on a tool error (no build, a fetch or hash failure, the Java
 tool failing), 3 when --fail-on-new finds something the baseline (scripts/corpus-baseline.json, or an earlier --json
 file of the same OS) lacks; what the baseline has and the run no longer finds is listed as FIXED. --update-baseline
@@ -111,7 +111,7 @@ def so_imports():
     return mod
 
 
-def missing_imports(apk, so, shim):
+def missing_imports(apk, so, names):
     """{lib: [symbol]}: undefined, non-weak imports of the APK's arm64 libraries that nothing provides."""
     import zipfile
     libs, errors = {}, []
@@ -122,7 +122,7 @@ def missing_imports(apk, so, shim):
                     libs[e.split("/")[-1]] = so.parse(z.read(e))
                 except Exception as ex:  # an unreadable library is a finding of its own
                     errors.append("%s: unreadable (%s)" % (e.split("/")[-1], type(ex).__name__))
-    return len(libs), so.missing(libs, shim), errors
+    return len(libs), so.missing(libs, names), errors
 
 
 # ---- running
@@ -138,7 +138,7 @@ def link_check(apk, out_json, cp, platform, timeout):
     return json.load(open(out_json)), None
 
 
-def run_app(app, path, cp, platform, so, shim, tmp):
+def run_app(app, path, cp, platform, so, names, tmp):
     row = {"name": app["name"], "stack": app.get("stack", ""), "sha256": app["sha256"], "size": os.path.getsize(path)}
     t0 = time.time()
     rep, err = link_check(path, os.path.join(tmp, app["name"] + ".json"), cp, platform, 3600)
@@ -149,7 +149,7 @@ def run_app(app, path, cp, platform, so, shim, tmp):
                hiddenByRuntime=hidden(rep.get("shadowedBy", {})),
                translateFailures=rep["translateFailures"], invokes=rep["invokes"], unresolvedCalls=rep["unresolvedCalls"],
                linkKinds=rep["linkKinds"], linkErrors=rep["linkErrors"], unresolvedOwners=rep["unresolvedOwners"])
-    nlibs, miss, errs = missing_imports(path, so, shim)
+    nlibs, miss, errs = missing_imports(path, so, names)
     row["linkErrorsTruncated"] = len(rep["linkErrors"]) < sum(rep["linkKinds"].values())
     row.update(nativeLibs=nlibs, missingImports=miss, nativeErrors=errs, seconds=round(time.time() - t0, 1))
     return row
@@ -310,13 +310,13 @@ def selftest_baseline(stale_ok=False):
     ok &= not stale or stale_ok
     so = so_imports()
     for mac in (True, False):
-        # One name of each lookup bionic_lookup asks, and GL: only what a table serves, whatever the host has.
-        got = so.shim_symbols(mac)
+        # One name of each lookup bionic_lookup asks, one the census takes from the host, and GL: only what a table serves.
+        got = so.answered(mac)
         want = {"__errno", "glGetString", "AndroidBitmap_lockPixels", "AAssetManager_open", "ALooper_pollOnce"}
         want |= {"epoll_wait", "__system_property_get", "getaddrinfo"} if mac else set()
         miss = so.missing({"x.so": ([], ["glGetString", "glDrawArrays", "malloc"], [], set())}, got)
         good = want <= got and miss == {"x.so": ["glDrawArrays"]}
-        print("selftest shim table %-5s %d names: %s" % ("mac" if mac else "linux", len(got), "ok" if good else "WRONG %s %s" % (want - got, miss)))
+        print("selftest loader names %-5s %d names: %s" % ("mac" if mac else "linux", len(got), "ok" if good else "WRONG %s %s" % (want - got, miss)))
         ok &= good
     return not ok
 
@@ -344,8 +344,8 @@ def selftest(cp, platform):
     return 1 if bad else 0
 
 
-def imports_row(app, path, so, shim):
-    nlibs, miss, errs = missing_imports(path, so, shim)
+def imports_row(app, path, so, names):
+    nlibs, miss, errs = missing_imports(path, so, names)
     return {"name": app["name"], "stack": app.get("stack", ""), "sha256": app["sha256"], "nativeLibs": nlibs, "missingImports": miss, "nativeErrors": errs}
 
 
@@ -356,12 +356,15 @@ def main():
     ap.add_argument("--only", help="comma-separated app names")
     ap.add_argument("--json", help="write the full report here")
     ap.add_argument("--imports-only", action="store_true", help="only the native imports, with no runtime built")
+    ap.add_argument("--os", choices=("darwin", "linux"), default=sys.platform, help="with --imports-only: whose shim and census (default: this machine's)")
     ap.add_argument("--fail-on-new", metavar="BASELINE", help="exit 3 when a finding is not in this baseline (or earlier --json file)")
     ap.add_argument("--update-baseline", metavar="BASELINE", help="write what this run found into the baseline")
     ap.add_argument("--report", metavar="REPORT", help="take an earlier run's --json file instead of running")
     ap.add_argument("--selftest", action="store_true", help="check the link check on the translator fixtures and exit")
     ap.add_argument("--stale-ok", action="store_true", help="for a --selftest: a baseline behind corpus.json is said, not failed (corpus.yml, whose report updates it)")
     a = ap.parse_args()
+    if a.os != sys.platform and not a.imports_only:
+        ap.error("--os is for --imports-only")
     if a.report:
         rep = json.load(open(a.report))
         rows, host = rep["apps"], rep.get("os") or sys.exit("corpus: %s does not say which OS it ran on (\"os\")" % a.report)
@@ -380,7 +383,7 @@ def main():
         if not apps:
             sys.exit("corpus: --only matches nothing in " + a.list)
     so = so_imports()
-    shim = so.shim_symbols(sys.platform == "darwin")
+    names = so.answered(a.os == "darwin")
     rows, tool_error = [], False
     with tempfile.TemporaryDirectory() as tmp:
         for app in apps:
@@ -391,7 +394,7 @@ def main():
                 rows.append({"name": app["name"], "sha256": app["sha256"], "error": err})
                 tool_error = True
                 continue
-            row = imports_row(app, path, so, shim) if a.imports_only else run_app(app, path, cp, platform, so, shim, tmp)
+            row = imports_row(app, path, so, names) if a.imports_only else run_app(app, path, cp, platform, so, names, tmp)
             if "error" in row:
                 print("   " + row["error"], flush=True)
                 tool_error = True
@@ -399,8 +402,8 @@ def main():
     sha = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
     if a.json:
         with open(a.json, "w") as f:
-            json.dump({"apksim": sha, "os": sys.platform, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "apps": rows}, f, indent=1)
-    return finish(a, rows, sys.platform, tool_error)
+            json.dump({"apksim": sha, "os": a.os, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "apps": rows}, f, indent=1)
+    return finish(a, rows, a.os, tool_error)
 
 
 def finish(a, rows, host, tool_error):

@@ -33,6 +33,7 @@
 #include <os/os_sync_wait_on_address.h>
 
 #include "elfloader.h"
+#include "native_census.h"
 
 void *net_lookup(const char *name);
 void *events_lookup(const char *name);
@@ -278,7 +279,6 @@ static char *a_text(const char *fmt, AVaList *v, int wide, int *len) {
           "  ldp x29, x30, [sp, #256]\n  add sp, sp, #288\n  ret\n");                             \
   extern void sym(void);
 
-static FILE *map_file(FILE *f);
 
 int impl_snprintf(char *b, size_t n, const char *f, AVaList *v) { return a_vsnprintf(b, n, f, v); }
 int impl_sprintf(char *b, const char *f, AVaList *v) { return a_vsnprintf(b, (size_t)-1 >> 1, f, v); }
@@ -286,7 +286,7 @@ static int write_text(FILE *o, int fd, char *text, int n) {
   if (!text) return -1;
   size_t left = (size_t)n, done = 0;
   if (o) {
-    if (fwrite(text, 1, left, map_file(o)) != left) n = -1;
+    if (fwrite(text, 1, left, bionic_file(o)) != left) n = -1;
   } else {
     while (done < left) {
       ssize_t w = write(fd, text + done, left - done);
@@ -375,7 +375,7 @@ int s_vsscanf(const char *s, const char *f, AVaList *v) { AVaList c = *v; return
 int impl_fscanf(FILE *in, const char *f, AVaList *v) {
   void *p[MAX_SCAN];
   for (int i = 0; i < MAX_SCAN; i++) p[i] = (void *)va_gr(v);
-  return fscanf(map_file(in), f, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
+  return fscanf(bionic_file(in), f, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11]);
 }
 THUNK(fscanf_thunk, 2, impl_fscanf)
 // Android's syslog goes to the log; here to stderr, like __android_log_print. libSystem's would read the arguments
@@ -602,13 +602,20 @@ static pthread_mutex_t *host_mutex(void *m) {
 
 static int s_mutexattr_init(long *a) { *a = 0; return 0; }
 static int s_mutexattr_destroy(long *a) { return 0; }
-static int s_mutexattr_settype(long *a, int t) { *a = t; return 0; }
-static int s_mutexattr_gettype(long *a, int *t) { *t = (int)*a; return 0; }
+// The type in the low byte, as bionic's; the protocol (0 PTHREAD_PRIO_NONE, 1 INHERIT) is remembered only.
+static int s_mutexattr_settype(long *a, int t) { *a = (*a & ~0xffL) | t; return 0; }
+static int s_mutexattr_gettype(long *a, int *t) { *t = (int)(*a & 0xff); return 0; }
+static int s_mutexattr_setprotocol(long *a, int p) {
+  if (p < 0 || p > 1) return EINVAL;  // 22 on both
+  *a = (*a & 0xff) | (long)p << 8;
+  return 0;
+}
+static int s_mutexattr_getprotocol(long *a, int *p) { *p = (int)(*a >> 8); return 0; }
 static int s_mutex_init(void *m, long *attr) {
   pthread_mutex_t *n = malloc(sizeof *n);
   pthread_mutexattr_t a;
   pthread_mutexattr_init(&a);
-  int t = attr ? (int)*attr : 0;
+  int t = attr ? (int)(*attr & 0xff) : 0;
   pthread_mutexattr_settype(&a, t == 1 ? PTHREAD_MUTEX_RECURSIVE : t == 2 ? PTHREAD_MUTEX_ERRORCHECK : PTHREAD_MUTEX_NORMAL);
   int r = pthread_mutex_init(n, &a);
   pthread_mutexattr_destroy(&a);
@@ -1039,6 +1046,9 @@ static int s_pthread_create(pthread_t *t, const AAttr *a, void *(*fn)(void *), v
   pthread_attr_destroy(&h);
   return d2a_errno(r);
 }
+static int s_pthread_join(pthread_t t, void **result) {
+  return d2a_errno(pthread_equal(t, pthread_self()) ? EDEADLK : pthread_join(t, result));
+}
 static int s_pthread_setname(pthread_t t, const char *name) {
   if (pthread_equal(t, pthread_self())) pthread_setname_np(name);
   return 0;
@@ -1047,6 +1057,7 @@ static int s_setschedparam(pthread_t t, int p, void *x) { return 0; }
 // An app may set the priority of its own threads on Android; macOS refuses a Linux tid (ESRCH). Nothing changes: the
 // caller (Flutter's engine logs a failure) gets success.
 static int s_setpriority(int which, unsigned id, int prio) { return 0; }
+static int s_getpriority(int which, unsigned id) { return 0; }
 // Likewise its threads' CPU affinity (the engine pins its UI and raster threads to the faster cores): macOS has no
 // such call, so every CPU is the set, and setting one changes nothing. A thread reads SCHED_OTHER (Linux's 0) at
 // priority 0, as pthread_setschedparam above changes nothing either.
@@ -1159,7 +1170,11 @@ static int s_openat(int d, const char *p, int flags, int mode) { return openat(d
 // bionic's names macOS lacks: openat without a mode, as _FORTIFY_SOURCE compiles it; lseek64 (off_t is 64 bits on
 // both); malloc_usable_size.
 static int s_openat_2(int d, const char *p, int flags) { return s_openat(d, p, flags, 0); }
-static off_t s_lseek64(int fd, off_t off, int whence) { return lseek(fd, off, whence); }
+static off_t s_lseek64(int fd, off_t off, int whence) {
+  return lseek(fd, off, whence == 3 ? SEEK_DATA : whence == 4 ? SEEK_HOLE : whence);  // 4 and 3 on macOS
+}
+static int s_mkostemps(char *path, int suffix, int flags) { return mkostemps(path, suffix, map_open_flags(flags) & (O_APPEND | O_CLOEXEC)); }
+static int s_mkostemp(char *path, int flags) { return s_mkostemps(path, 0, flags); }
 static size_t s_malloc_usable_size(const void *p) { return p ? malloc_size(p) : 0; }
 
 typedef struct { short l_type, l_whence; int64_t l_start, l_len; int l_pid; } AFlock;
@@ -1228,17 +1243,8 @@ static ADirent *s_readdir(DIR *d) {
   return &t_dirent;
 }
 
-// Android programs may refer to the standard streams through __sF.
-static char sF[3 * 256];
-static FILE *map_file(FILE *f) {
-  if ((char *)f >= sF && (char *)f < sF + sizeof sF) {
-    int i = (int)(((char *)f - sF) / 152);
-    return i == 0 ? stdin : i == 1 ? stdout : stderr;
-  }
-  return f;
-}
 static FILE *a_stdin, *a_stdout, *a_stderr;
-static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, map_file(f)); }
+static size_t s_fwrite(const void *p, size_t a, size_t b, FILE *f) { return fwrite(p, a, b, bionic_file(f)); }
 // FORTIFY's fwrite (React Native's glog writes through it): bionic aborts when the write would read past the buffer.
 static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t buf_size) {
   if (b && a > buf_size / b) {
@@ -1247,10 +1253,9 @@ static size_t s_fwrite_chk(const void *p, size_t a, size_t b, FILE *f, size_t bu
   }
   return s_fwrite(p, a, b, f);
 }
-static int s_fputs(const char *s, FILE *f) { return fputs(s, map_file(f)); }
-static int s_fputc(int c, FILE *f) { return fputc(c, map_file(f)); }
-static int s_fflush(FILE *f) { return fflush(f ? map_file(f) : NULL); }
-static int s_ferror(FILE *f) { return ferror(map_file(f)); }
+static int s_fputs(const char *s, FILE *f) { return fputs(s, bionic_file(f)); }
+static int s_fputc(int c, FILE *f) { return fputc(c, bionic_file(f)); }
+static int s_fflush(FILE *f) { return fflush(f ? bionic_file(f) : NULL); }
 
 // Dual-mapped W^X closures (libffi/JNA dlmmap): on macOS Apple Silicon, mmap(PROT_READ|PROT_EXEC, MAP_SHARED, fd) on an
 // unlinked temp file fails with EACCES. Back the RX mapping with an anonymous RW region aliased via mach_vm_remap and
@@ -1342,15 +1347,18 @@ static long s_sysconf(int name) {
   }
 }
 static unsigned long s_getauxval(unsigned long t) { return t == 6 ? 16384 : 0; }
-static int s_clock_gettime(int id, struct timespec *t) {
-  clockid_t c;
+static clockid_t clock_a2d(int id) {
   switch (id) {
-    case 0: case 5: c = CLOCK_REALTIME; break;
-    case 2: c = CLOCK_PROCESS_CPUTIME_ID; break;
-    case 3: c = CLOCK_THREAD_CPUTIME_ID; break;
-    case 4: c = CLOCK_MONOTONIC_RAW; break;
-    default: c = CLOCK_MONOTONIC; break;
+    case 0: case 5: return CLOCK_REALTIME;
+    case 2: return CLOCK_PROCESS_CPUTIME_ID;
+    case 3: return CLOCK_THREAD_CPUTIME_ID;
+    case 4: return CLOCK_MONOTONIC_RAW;
+    default: return CLOCK_MONOTONIC;
   }
+}
+static int s_clock_getres(int id, struct timespec *t) { return clock_getres(clock_a2d(id), t); }
+static int s_clock_gettime(int id, struct timespec *t) {
+  clockid_t c = clock_a2d(id);
   return clock_gettime(c, t);
 }
 // Linux arm64 system call numbers the APK's native code makes through syscall() rather than libc.
@@ -1658,12 +1666,12 @@ static char *s_strncpy_chk2(char *d, const char *s, size_t n, size_t dst_len, si
 }
 static char *s_fgets_chk(char *d, int n, FILE *f, size_t c) {
   if (n < 0 || (size_t)n > c) fortify_fatal("fgets", (size_t)n, c);
-  return fgets(d, n, map_file(f));
+  return fgets(d, n, bionic_file(f));
 }
 static size_t s_fread_chk(void *b, size_t size, size_t count, FILE *f, size_t c) {
   size_t total;
   if (__builtin_mul_overflow(size, count, &total) || total > c) fortify_fatal("fread", total, c);
-  return fread(b, size, count, map_file(f));
+  return fread(b, size, count, bionic_file(f));
 }
 static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pread", n, c);
@@ -1791,7 +1799,7 @@ static const Entry table[] = {
     E("sincos", s_sincos), E("sincosf", s_sincosf), E("eglGetCurrentContext", s_egl_current), E("_ctype_", a_ctype),
     E("__cmsg_nxthdr", s_cmsg_nxthdr), 
     E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
-    E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail), E("__sF", sF),
+    E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail),
     E("stdin", &a_stdin), E("stdout", &a_stdout), E("stderr", &a_stderr),
     E("snprintf", snprintf_thunk), E("sprintf", sprintf_thunk), E("fprintf", fprintf_thunk), E("printf", printf_thunk),
     E("__snprintf_chk", snprintf_chk_thunk), E("__sprintf_chk", sprintf_chk_thunk),
@@ -1815,6 +1823,7 @@ static const Entry table[] = {
     E("__system_property_read_callback", s_system_property_read_callback), E("__system_property_read", s_system_property_read),
     E("pthread_mutexattr_init", s_mutexattr_init), E("pthread_mutexattr_destroy", s_mutexattr_destroy),
     E("pthread_mutexattr_settype", s_mutexattr_settype), E("pthread_mutexattr_gettype", s_mutexattr_gettype),
+    E("pthread_mutexattr_setprotocol", s_mutexattr_setprotocol), E("pthread_mutexattr_getprotocol", s_mutexattr_getprotocol),
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
     E("pthread_mutex_trylock", s_mutex_trylock), E("pthread_mutex_unlock", s_mutex_unlock),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
@@ -1843,14 +1852,14 @@ static const Entry table[] = {
     E("sem_trywait", s_sem_trywait), E("sem_timedwait", s_sem_timedwait), E("sem_timedwait_monotonic_np", s_sem_timedwait_monotonic),
     E("sem_clockwait", s_sem_clockwait), E("sem_getvalue", s_sem_getvalue), E("sem_open", s_sem_open), E("sem_close", s_sem_close),
     E("sem_unlink", s_sem_unlink),
-    E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority),
+    E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
-    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
-    E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("ferror", s_ferror),
+    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
+    E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush),
     E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
-    E("clock_gettime", s_clock_gettime), E("syscall", s_syscall), E("prctl", s_prctl),
+    E("clock_gettime", s_clock_gettime), E("clock_getres", s_clock_getres), E("syscall", s_syscall), E("prctl", s_prctl),
     E("__memcpy_chk", s_memcpy_chk), E("__memmove_chk", s_memmove_chk), E("__memset_chk", s_memset_chk), E("__strlen_chk", s_strlen_chk),
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
@@ -1867,9 +1876,9 @@ static const Entry table[] = {
 };
 
 void *bionic_lookup(const char *name) {
-  a_stdin = (FILE *)(sF + 0);
-  a_stdout = (FILE *)(sF + 152);
-  a_stderr = (FILE *)(sF + 304);
+  a_stdin = stdin;
+  a_stdout = stdout;
+  a_stderr = stderr;
   if (!a_ctype['a' + 1]) init_ctype();
   pthread_once(&abort_once, install_abort_handler);
   void *net = net_lookup(name);
@@ -1882,6 +1891,8 @@ void *bionic_lookup(const char *name) {
   if (sys) return sys;
   void *wide = wchar_lookup(name);
   if (wide) return wide;
+  void *libc = libc_lookup(name);
+  if (libc) return libc;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
   void *assets = assets_lookup(name);
@@ -1891,7 +1902,18 @@ void *bionic_lookup(const char *name) {
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
-  // Desktop GL assumes a CGL context. A Java EGL context (ANGLE or a stand-in) never supplies one.
-  if (name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z') return NULL;
-  return dlsym(RTLD_DEFAULT, name);
+  // Only what the census says is as Android's. Anything else macOS, the JVM or Robolectric's library has under this
+  // name (sem_init, glGetString, ANativeWindow_fromSurface) is not bound: the import is a missing one.
+  // From the system's own libraries, whatever else has one by that name (the JVM's and Robolectric's carry copies).
+  if (census_host_same(name)) {
+    static const char *const files[] = {"/usr/lib/libSystem.B.dylib", "/usr/lib/libz.1.dylib", "/usr/lib/libc++.1.dylib", "/usr/lib/libiconv.2.dylib"};
+    static _Atomic(void *) libs[4];
+    for (int i = 0; i < 4; i++) {
+      void *lib = atomic_load(&libs[i]);
+      if (!lib) atomic_store(&libs[i], lib = dlopen(files[i], RTLD_LAZY | RTLD_LOCAL));
+      void *p = lib ? dlsym(lib, name) : NULL;
+      if (p) return p;
+    }
+  }
+  return native_fallthrough ? dlsym(RTLD_DEFAULT, name) : NULL;
 }
