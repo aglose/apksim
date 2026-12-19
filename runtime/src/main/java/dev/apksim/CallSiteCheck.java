@@ -288,7 +288,18 @@ public final class CallSiteCheck {
     expect("gaps names the instance native, twice", gaps.contains(cls + ".nat(I)Ljava/lang/String;: x2"), true);
     expect("gaps names the static native, once", gaps.contains(cls + ".snat()I: x1"), true);
     expect("most called first", gaps.indexOf(".nat(") < gaps.indexOf(".snat("), true);
-    expect("the exit line", String.valueOf(Gaps.exitLine(8)).startsWith("[apksim] gaps: 2 unshadowed framework natives called: "), true);
+    expect("the exit line", String.valueOf(Gaps.exitLine()).startsWith("[apksim] gaps: 2 unshadowed framework natives called: "), true);
+    String cut = " x2, ... (apksim gaps)", whole = ".snat x1 (apksim gaps)";
+    expect("cut short past its limit", Gaps.exitLine(1).endsWith(cut), true);
+    for (int i = 0; i < 8; i++) {  // ten in all
+      MethodHandle h = Gaps.count(Target.class, "more" + i, MethodType.methodType(void.class), true, MethodHandles.empty(MethodType.methodType(void.class)));
+      h.invokeExact();
+      h.invokeExact();
+    }
+    expect("eight by default", Gaps.exitLine().endsWith(cut), true);
+    System.setProperty("apksim.gapsAtExit", "true");
+    expect("and every one with apksim.gapsAtExit", Gaps.exitLine().endsWith(whole), true);
+    System.clearProperty("apksim.gapsAtExit");
     // A native in the baseline gets no counter at all: its handle comes back as it went in.
     MethodHandle plainNative = MethodHandles.constant(boolean.class, false).asType(MethodType.methodType(boolean.class))
         ;

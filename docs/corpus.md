@@ -69,7 +69,7 @@ symbols; a finding list is capped at 200,000 per app and `linkErrorsTruncated` s
 per OS), `scripts/corpus-run-baseline.json` each app's known state in the launch run (`fail` < `frame+exit` < `ok`) with
 the line it failed with. `.github/workflows/corpus.yml` compares with them: the nightly `corpus` and `mac-imports` jobs
 go red for a finding that is not there (`NEW`), the weekly `launch` job for an app below its state there twice in a row
-(`DROPPED`; it is launched again first). What is known stays green, what is gone is printed (`FIXED`, `UP`) and stays
+(`DROPPED`; it is launched again first) or not there by its APK's hash (`NOT IN THE BASELINE`). What is known stays green, what is gone is printed (`FIXED`, `UP`) and stays
 green too. The report is uploaded whatever happened, and a red job says which it was: its last step ("New findings",
 "Apps that dropped") for a finding, an earlier one for a tool error (a build, a download, a hash).
 
@@ -84,8 +84,8 @@ scripts/corpus-run.py --report corpus-run-report/corpus-run.json --update-baseli
 ```
 
 On a Mac, `scripts/corpus.py --imports-only --update-baseline scripts/corpus-baseline.json` does the second directly. An
-update rewrites only the apps and checks that ran. `corpus.py --selftest` (CI's quick checks) fails when an APK of
-`corpus.json` is missing from the baseline or was replaced since. Baselines as of 2026-12-19: Linux from that day's
+update rewrites only the apps and checks that ran. The two `--selftest`s (CI's quick checks) fail when an APK of
+`corpus.json` is missing from their baseline or was replaced since (`--stale-ok`, in the workflow whose report updates it, only says so). Baselines as of 2026-12-19: Linux from that day's
 nightly and the first launch run, the Mac's imports from macOS 26 (every host symbol they rely on is in macOS 15's
 libraries too, which the job has).
 
@@ -123,8 +123,10 @@ what CI does. A first frame says the app drew once, not that it works: the point
 apps went from `fail` to `ok` between two weeks. Each row also lists the framework natives nobody answers that the app
 called (`gaps` in the JSON, a list under the table in the markdown: internals/robolectric-overrides.md), from the
 `[apksim] gaps:` line of its exit or, for an app stopped at the end of its 15 s, of its shutdown
-(`-Dapksim.gapsAtExit=true`). Exit 0, 1 when the tool itself failed or an APK could not be fetched, 3 when
-`--fail-on-drop` found an app below its baseline twice.
+(`-Dapksim.gapsAtExit=true`, which also prints more than the usual eight and leaves the launch as it is: on a Mac,
+where the work folder stays, a second run still gets each app's own startup cache, which the Docker job never has). Exit 0, 1 when the tool itself failed or an APK could not be fetched, 3 when
+`--fail-on-drop` found an app below its baseline twice, or one the host's section of the baseline lacks (the weekly
+job's is `linux-arm64`, the only one committed; a Mac needs an `--update-baseline` run of its own first).
 `--selftest` (no download, no launch) checks how the script reads a launch's output.
 
 `.github/workflows/corpus.yml`'s `launch` job runs it weekly (Sunday) and by hand, in the linux/arm64 image on an arm64

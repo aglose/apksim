@@ -67,9 +67,9 @@ public final class Main {
           freshDl, downloadHeaders, downloadNetrc);
     }
     // For scripts/corpus-run.py, which stops an app that runs on with a SIGTERM: no exit line, so no gaps line either.
-    if (Boolean.getBoolean("apksim.gapsAtExit")) {
+    if (Gaps.atExit()) {
       Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-        String gaps = Exits.ending ? null : Gaps.exitLine(Integer.MAX_VALUE);
+        String gaps = Exits.ending ? null : Gaps.exitLine();
         if (gaps != null) System.err.println(gaps);
       }, "apksim-gaps-at-exit"));
     }

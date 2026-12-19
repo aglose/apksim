@@ -113,6 +113,16 @@ public final class Gaps {
     return sb.append(tail).toString();
   }
 
+  /** Set by scripts/corpus-run.py: every gap in the exit line, and one for an app a SIGTERM stops (Main). */
+  static boolean atExit() {
+    return Boolean.getBoolean("apksim.gapsAtExit");
+  }
+
+  /** The exit line: the eight called most, or all of them for {@link #atExit}. */
+  static String exitLine() {
+    return exitLine(atExit() ? Integer.MAX_VALUE : 8);
+  }
+
   /** The exit line, with the {@code most} called first, or null when nothing was called. */
   static String exitLine(int most) {
     List<Map.Entry<String, Long>> l = called();

@@ -4,7 +4,7 @@
 #   and its native imports compared with the Linux loader's shim, nothing launched. Baseline: corpus-baseline.json.
 # - mac-imports (nightly): the same import comparison with the Mac's shim and C library; needs no build.
 # - launch (weekly, scripts/corpus-run.py): every APK launched headless for 15 s in the linux/arm64 image. Baseline: each
-#   app's state in corpus-run-baseline.json (fail < frame+exit < ok); red when one drops, twice in a row.
+#   app's state in corpus-run-baseline.json (fail < frame+exit < ok); red when one drops, twice in a row, or is not there.
 # Each keeps its report as an artifact whatever it found, and fails in one of two ways: the tool's own step (exit 1: a
 # build, a download, a hash) or the last one, "New findings" or "Apps that dropped" (exit 3). After a fix, or for a
 # finding that is accepted, take the report and rewrite the baseline: docs/corpus.md "The baseline".
@@ -40,7 +40,7 @@ jobs:
           path: work/corpus
           key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
       - name: The check's own proof (translator fixtures)
-        run: python3 scripts/corpus.py --selftest
+        run: python3 scripts/corpus.py --selftest --stale-ok  # a new or updated APK: this run makes its baseline
       - name: Corpus
         id: corpus
         shell: bash  # -o pipefail: a tool error (download, hash, the Java tool) fails the job through tee
@@ -149,7 +149,7 @@ jobs:
           path: work/corpus
           key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
       - name: The runner's own proof (its parsing of a launch's output)
-        run: python3 scripts/corpus-run.py --selftest
+        run: python3 scripts/corpus-run.py --selftest --stale-ok
       - name: Build the image
         run: scripts/docker-build.sh apksim:corpus --platform linux/arm64
       - name: Launch every app
@@ -165,7 +165,7 @@ jobs:
             ${ONLY:+--only "$ONLY"} | tee out/corpus-run.txt || status=$?
           cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY" || true
           echo "status=$status" >> "$GITHUB_OUTPUT"
-          [ "$status" = 3 ] || exit "$status"  # 3: apps below their baseline, for the last step, once the report is kept
+          [ "$status" = 3 ] || exit "$status"  # 3: apps below their baseline or not in it, for the last step, once the report is kept
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -175,6 +175,6 @@ jobs:
       - name: Apps that dropped
         if: steps.launch.outputs.status == '3'
         run: |
-          echo "::error::apps below their state in scripts/corpus-run-baseline.json, twice (docs/corpus.md \"The baseline\")"
-          grep -E '^DROPPED ' out/corpus-run.txt
+          echo "::error::apps below their state in scripts/corpus-run-baseline.json, twice, or not in it (docs/corpus.md \"The baseline\")"
+          grep -E '^(DROPPED|NOT IN THE BASELINE) ' out/corpus-run.txt
           exit 1

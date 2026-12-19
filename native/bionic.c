@@ -1487,6 +1487,9 @@ typedef struct {
 #define TFDS 64
 static TimerFd *tfds[TFDS];
 static pthread_mutex_t tfd_mu = PTHREAD_MUTEX_INITIALIZER;
+// The fds below TFD_MARKS that are timers: what a read that found nothing asks first, so that no other fd's takes tfd_mu.
+#define TFD_MARKS 65536
+static _Atomic unsigned char tfd_mark[TFD_MARKS];
 static clockid_t tfd_clock(int c) { return c == 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC; }
 static int ts_cmp(struct timespec a, struct timespec b) {
   return a.tv_sec != b.tv_sec ? (a.tv_sec < b.tv_sec ? -1 : 1) : (a.tv_nsec < b.tv_nsec ? -1 : a.tv_nsec > b.tv_nsec);
@@ -1552,6 +1555,7 @@ static int s_timerfd_create(int clock, int flags) {
   for (int i = 0; i < TFDS; i++) if (!tfds[i]) { slot = i; break; }
   if (slot < 0) { pthread_mutex_unlock(&tfd_mu); close(fds[0]); close(fds[1]); free(t); set_errno(EMFILE); return -1; }
   tfds[slot] = t;
+  if (t->rd < TFD_MARKS) tfd_mark[t->rd] = 1;
   pthread_mutex_unlock(&tfd_mu);
   pthread_t th;
   pthread_attr_t at;
@@ -1560,6 +1564,7 @@ static int s_timerfd_create(int clock, int flags) {
   if (pthread_create(&th, &at, tfd_thread, t)) {
     pthread_mutex_lock(&tfd_mu);
     tfds[slot] = NULL;
+    if (t->rd < TFD_MARKS) tfd_mark[t->rd] = 0;
     pthread_mutex_unlock(&tfd_mu);
     close(fds[0]); close(fds[1]); free(t);
     set_errno(EAGAIN);
@@ -1571,6 +1576,7 @@ static int s_timerfd_create(int clock, int flags) {
 // between taking back the unread count and sending the sum. Without it a read at the moment of an expiry said EAGAIN
 // with counts pending.
 int timerfd_settled(int fd) {
+  if ((unsigned)fd < TFD_MARKS && !tfd_mark[fd]) return 0;
   TimerFd *t = NULL;
   pthread_mutex_lock(&tfd_mu);
   for (int i = 0; i < TFDS; i++) if (tfds[i] && tfds[i]->rd == fd) t = tfds[i];
@@ -1583,6 +1589,7 @@ void timerfd_closing(int fd) {
   TimerFd *t = NULL;
   pthread_mutex_lock(&tfd_mu);
   for (int i = 0; i < TFDS; i++) if (tfds[i] && tfds[i]->rd == fd) { t = tfds[i]; tfds[i] = NULL; }
+  if (t && fd < TFD_MARKS) tfd_mark[fd] = 0;
   pthread_mutex_unlock(&tfd_mu);
   if (t) {
     pthread_mutex_lock(&t->mu);

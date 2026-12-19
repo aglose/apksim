@@ -488,4 +488,4 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `corpus.py --selftest`, then `corpus.py` over `scripts/corpus.json`, red for a finding `corpus-baseline.json` lacks;
   beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly and by hand): the image
   built, `corpus-run.py --selftest`, then every app launched in it, red when one drops below `corpus-run-baseline.json`
-  twice. None is a required check; the reports are artifacts either way.
+  twice or is not there. None is a required check; the reports are artifacts either way.

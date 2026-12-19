@@ -577,7 +577,8 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --avd-path) [[ "$2" == /* ]] || { echo "--avd-path takes an absolute folder" >&2; exit 2; }; EXTRA+=("-Dapksim.avdPath=$2"); shift 2 ;;
     # The AVD's last Wipe Data: the runtime erases the app's data once per id (Host.usePersistentDataDir).
     --avd-wipe) [[ "$2" =~ ^[0-9-]+$ ]] || { echo "--avd-wipe takes the id of a Wipe Data (digits and '-')" >&2; exit 2; }; EXTRA+=("-Dapksim.avdWipe=$2"); shift 2 ;;
-    --jvm) EXTRA+=("$2"); USER_JVM=1; shift 2 ;;
+    # An app's own AOT cache is not used with the user's JVM options; gapsAtExit (corpus-run.py's) only prints at the end.
+    --jvm) EXTRA+=("$2"); [[ "$2" == -Dapksim.gapsAtExit=* ]] || USER_JVM=1; shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache).
     --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;

@@ -412,7 +412,7 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   first frame). Built in the background (`apksim-client detach`, `taskpolicy -c utility` / `nice`, log in
   `cache/cds/build.log`, one build at a time through `build.pid`, a `KEY.failed` marker stops retries; the 5 built
   last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
-  launches do not use it), not a test run, beam, `--jvm`, `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
+  launches do not use it), not a test run, beam, `--jvm` (but for `-Dapksim.gapsAtExit`, which corpus-run.py adds), `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
   `-Dapksim.classCache=false`, `APKSIM_AOT_RELOCATE=1` or `APKSIM_FLAT_FRAMEWORK=0`, with `app.aot` built for this
   folder. `APKSIM_APK_AOT=0` turns it off, `APKSIM_APK_AOT_AUTO=0` only the background build. The sandbox denies the
   app writes to `cache/cds/`.

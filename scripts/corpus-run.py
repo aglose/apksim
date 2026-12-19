@@ -15,10 +15,11 @@ Each app is fetched as corpus.py does (CACHE/NAME/SHA256.apk, hash-checked) and 
   skipped    the APK could not be fetched.
 Each row also has the framework natives nobody answers that the app called (the `[apksim] gaps:` line).
 --fail-on-drop compares each result with the baseline's (scripts/corpus-run-baseline.json, per host): fail < frame+exit
-< ok. An app below its baseline is launched once more, and only if that run is below it too is it a drop: exit 3. One
-above it is listed as UP. --update-baseline writes the results into the baseline for the apps that ran; --report takes
-a finished run's --json file (CI's artifact) instead of launching. Otherwise exit 0 whatever happened, and 1 when the
-tool itself failed (no launcher, no APK list, an APK that could not be fetched).
+< ok. An app below its baseline is launched once more, and only if that run is below it too is it a drop: exit 3. An
+app the baseline does not have, or has by another hash of its APK, is exit 3 too. One above it is listed as UP.
+--update-baseline writes the results into the baseline for the apps that ran; --report takes a finished run's --json
+file (CI's artifact) instead of launching. Otherwise exit 0 whatever happened, and 1 when the tool itself failed (no
+launcher, no APK list, an APK that could not be fetched).
 --apksim is the command that runs apksim: by default this checkout's ./apksim. For the Linux image give a command with
 `{dir}` in it, e.g. "docker run --rm -v {dir}:/work apksim:ci": each APK is then linked into a folder of its own,
 mounted there, and launched as /work/app.apk.
@@ -30,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 FIRST_FRAME = re.compile(r"first-frame\s+(\d+) ms")
 EXIT_LINE = re.compile(r"^\[apksim\] exit (\d+)(?:: (.*))?$")
 GAPS_LINE = re.compile(r"^\[apksim\] gaps: \d+ unshadowed framework natives called: (.*?)(?: \(apksim gaps\))?$")
+CI_HOST = "linux-arm64"  # the weekly job's section of the committed baseline
 RANK = {"fail": 0, "frame+exit": 1, "ok": 2}
 FAILURE = re.compile(r"(FATAL EXCEPTION|Exception|Error\b|UnsatisfiedLink|Abort|abort|Segmentation|SIGSEGV|failed to|cannot|Cannot)")
 
@@ -85,7 +87,7 @@ def classify(lines, ended, status, seconds):
 def gaps_of(lines):
     """The framework natives nobody answers, from the launch's gaps line: ["android.os.X.y x3", ...]."""
     m = next((m for m in map(GAPS_LINE.match, map(str.strip, reversed(lines))) if m), None)
-    return m[1].split(", ") if m else []
+    return [g for g in m[1].split(", ") if g != "..."] if m else []  # "...": a list an older build cut short
 
 
 def launch(cmd, apk, seconds, name=None):
@@ -151,24 +153,31 @@ def baseline(path, host):
     return json.load(open(path)).get(host, {}) if os.path.exists(path) else {}
 
 
+def known(row, base):
+    """The app's baseline entry, if it was made for this build of its APK."""
+    old = base.get(row["name"])
+    return old if old and old["sha256"] == row["sha256"] else None
+
+
 def dropped(row, base):
     """Whether the app is in a lower state than its baseline's."""
-    old = base.get(row["name"])
+    old = known(row, base)
     return bool(old) and row["result"] in RANK and RANK[row["result"]] < RANK[old["result"]]
 
 
 def changes(rows, base):
-    """The lines to print about the rows against the baseline, and how many are drops."""
-    out, drops = [], 0
+    """The lines to print about the rows against the baseline, and how many turn the run red: drops, and unknown apps."""
+    out, red = [], 0
     for r in rows:
-        old = base.get(r["name"])
+        old = known(r, base)
         if r["result"] not in RANK:
             continue
         what = ": " + r["detail"] if r.get("detail") else ""
         if not old:
-            out.append("NOT IN THE BASELINE %s: %s%s" % (r["name"], r["result"], what))
+            red += 1
+            out.append("NOT IN THE BASELINE %s%s: %s%s" % (r["name"], " (another build of its APK is)" if r["name"] in base else "", r["result"], what))
         elif dropped(r, base):
-            drops += 1
+            red += 1
             out.append("DROPPED %s: %s -> %s, twice%s" % (r["name"], old["result"], r["result"], what))
         elif RANK[r["result"]] > RANK[old["result"]]:
             out.append("UP %s: %s -> %s (tighten the baseline: --update-baseline)" % (r["name"], old["result"], r["result"]))
@@ -176,7 +185,7 @@ def changes(rows, base):
             out.append("FLAKY %s: %s, then %s" % (r["name"], r["rerun"], r["result"]))
         elif old.get("detail", "") != (r.get("detail") or "")[:200]:
             out.append("SAME STATE, ANOTHER REASON %s: %s%s" % (r["name"], r["result"], what))
-    return out, drops
+    return out, red
 
 
 def update_baseline(path, rows, host, listed):
@@ -191,7 +200,7 @@ def update_baseline(path, rows, host, listed):
         f.write(json.dumps(b, indent=1, sort_keys=True) + "\n")
 
 
-def selftest():
+def selftest(stale_ok=False):
     cases = [
         (["[apksim] first-frame 410 ms"], False, None, "ok", 410),
         (["[apksim] first-frame 410 ms", "[apksim] exit 10: uncaught exception"], True, 10, "frame+exit", 410),
@@ -208,6 +217,7 @@ def selftest():
     assert classify(["a"], True, -11, 15)[2].startswith("killed by SIGSEGV"), classify(["a"], True, -11, 15)
     line = "[apksim] gaps: 2 unshadowed framework natives called: android.os.A.b x3, libcore.io.Linux.chown x1 (apksim gaps)"
     assert gaps_of(["x", line, "y"]) == ["android.os.A.b x3", "libcore.io.Linux.chown x1"] and gaps_of(["x"]) == [], gaps_of([line])
+    assert gaps_of([line.replace(" (apksim gaps)", ", ... (apksim gaps)")]) == gaps_of([line]), "a cut-short list"
     row = lambda name, result, detail="": {"name": name, "result": result, "detail": detail, "sha256": "0"}
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
@@ -219,9 +229,20 @@ def selftest():
     assert changes(same, base) == ([], 0), changes(same, base)
     assert [dropped(row(*x), base) for x in (("a", "frame+exit"), ("a", "fail"), ("b", "fail"), ("b", "ok"), ("c", "fail"), ("c", "ok"), ("new", "fail"), ("a", "skipped"))] \
         == [True, True, False, False, True, False, False, False]
-    out, n = changes([row("a", "fail", "y"), row("b", "fail", "z"), row("c", "ok"), row("new", "fail")], base)
-    assert n == 1 and [x.split()[0] for x in out] == ["DROPPED", "SAME", "UP", "NOT"], out
-    print("corpus-run selftest ok")
+    out, n = changes([row("a", "fail", "y"), row("b", "fail", "z"), row("c", "ok")], base)
+    assert n == 1 and [x.split()[0] for x in out] == ["DROPPED", "SAME", "UP"], out
+    # An app the baseline does not know, or knows by another build of its APK, has nothing to drop from: red too.
+    other = dict(row("a", "ok"), sha256="1")
+    assert not dropped(dict(other, result="fail"), base)
+    out, n = changes([row("new", "ok"), other, dict(row("s", "skipped"), sha256="1")], base)
+    assert n == 2 and [x.split()[0] for x in out] == ["NOT", "NOT"], out
+    # The committed baseline knows every listed APK, by the hash it was made for (CI's host; corpus.py does its own).
+    apps = {x["name"]: x["sha256"] for x in json.load(open(os.path.join(ROOT, "scripts/corpus.json")))["apps"]}
+    committed = {n: x["sha256"] for n, x in baseline(os.path.join(ROOT, "scripts/corpus-run-baseline.json"), CI_HOST).items()}
+    stale = sorted(n for n in apps.keys() | committed.keys() if apps.get(n) != committed.get(n))
+    note = "scripts/corpus-run-baseline.json is stale for %s (docs/corpus.md \"The baseline\")" % ", ".join(stale)
+    assert not stale or stale_ok, note
+    print("corpus-run selftest ok" + (": " + note if stale else ""))
     return 0
 
 
@@ -234,14 +255,15 @@ def main():
     ap.add_argument("--apksim", default=os.path.join(ROOT, "apksim"))
     ap.add_argument("--json")
     ap.add_argument("--markdown")
-    ap.add_argument("--fail-on-drop", metavar="BASELINE", help="exit 3 when an app's state is below this baseline's, twice")
+    ap.add_argument("--fail-on-drop", metavar="BASELINE", help="exit 3 when an app's state is below this baseline's, twice, or not in it")
     ap.add_argument("--update-baseline", metavar="BASELINE", help="write each app's state into the baseline")
     ap.add_argument("--report", metavar="REPORT", help="take an earlier run's --json file instead of launching")
     ap.add_argument("--host", help="the baseline's section (default: from --apksim and this machine; needed with --report)")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--stale-ok", action="store_true", help="for a --selftest: a baseline behind corpus.json is said, not failed (corpus.yml, whose report updates it)")
     a = ap.parse_args()
     if a.selftest:
-        return selftest()
+        return selftest(a.stale_ok)
     corpus = load_corpus()
     apps = json.load(open(a.list))["apps"]
     listed = {x["name"] for x in apps}
@@ -311,9 +333,9 @@ def finish(a, rows, base, host, listed, sha=""):
     """Prints the table and acts on it (--fail-on-drop, --update-baseline); the exit code."""
     print()
     print(table(rows))
-    out, drops = changes(rows, base) if a.fail_on_drop else ([], 0)
+    out, red = changes(rows, base) if a.fail_on_drop else ([], 0)
     if a.fail_on_drop:
-        print("\n" + "\n".join(out + ["apps below their baseline (%s): %d" % (host, drops)]))
+        print("\n" + "\n".join(out + ["apps below their baseline or not in it (%s): %d" % (host, red)]))
     if a.markdown:
         with open(a.markdown, "w") as f:
             f.write("apksim %s, %s, %s, %d s per app\n\n%s\n" % (sha, host, time.strftime("%Y-%m-%d", time.gmtime()), a.seconds, table(rows)))
@@ -325,7 +347,7 @@ def finish(a, rows, base, host, listed, sha=""):
         print("baseline written: %s (%s)" % (a.update_baseline, host))
     if any(r["result"] == "skipped" for r in rows):
         return 1  # an APK that could not be fetched says nothing about apksim, and must not pass for "no drop"
-    return 3 if drops else 0
+    return 3 if red else 0
 
 
 if __name__ == "__main__":

@@ -282,7 +282,7 @@ def act_on(rows, path, host):
     return n
 
 
-def selftest_baseline():
+def selftest_baseline(stale_ok=False):
     """A known finding passes, a new one of each kind is new, one that went away is fixed, and OSes keep apart."""
     row = {"name": "a", "sha256": "0", "translateFailures": [], "hiddenByRuntime": {}, "nativeErrors": [],
            "linkErrors": [{"kind": "icce", "class": "C", "method": "m", "insn": "i"}], "missingImports": {"x.so": ["p", "q"]}}
@@ -307,7 +307,7 @@ def selftest_baseline():
     committed = {n: x["sha256"] for n, x in json.load(open(os.path.join(ROOT, "scripts/corpus-baseline.json")))["apps"].items()}
     stale = sorted(n for n in apps.keys() | committed.keys() if apps.get(n) != committed.get(n))
     print("selftest scripts/corpus-baseline.json against corpus.json: %s" % ("stale for %s (docs/corpus.md \"The baseline\")" % ", ".join(stale) if stale else "ok"))
-    ok &= not stale
+    ok &= not stale or stale_ok
     so = so_imports()
     for mac in (True, False):
         # One name of each lookup bionic_lookup asks, and GL: only what a table serves, whatever the host has.
@@ -360,6 +360,7 @@ def main():
     ap.add_argument("--update-baseline", metavar="BASELINE", help="write what this run found into the baseline")
     ap.add_argument("--report", metavar="REPORT", help="take an earlier run's --json file instead of running")
     ap.add_argument("--selftest", action="store_true", help="check the link check on the translator fixtures and exit")
+    ap.add_argument("--stale-ok", action="store_true", help="for a --selftest: a baseline behind corpus.json is said, not failed (corpus.yml, whose report updates it)")
     a = ap.parse_args()
     if a.report:
         rep = json.load(open(a.report))
@@ -367,7 +368,7 @@ def main():
         if a.only:
             rows = [r for r in rows if r["name"] in a.only.split(",")]
         return finish(a, rows, host, any("error" in r for r in rows))
-    if a.selftest and selftest_baseline():
+    if a.selftest and selftest_baseline(a.stale_ok):
         return 1
     cp, platform = (None, None) if a.imports_only else classpaths()
     if a.selftest:

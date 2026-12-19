@@ -12,6 +12,7 @@ import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assume.assumeNotNull
 import org.junit.Test
@@ -62,5 +63,23 @@ class FrameworkNativesTest {
     } finally {
       codec.release()
     }
+  }
+
+  /** So does one whose type has no codec in apksim (a phone has all three), and it is not a decoder's name for an encoder. */
+  @Test
+  fun aCodecOfAnotherTypeHasANameToo() {
+    val decoders = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder }.map { it.name }
+    fun check(what: String, codec: MediaCodec, encoder: Boolean) {
+      try {
+        assertNotNull("$what: name", codec.name)
+        assertNotNull("$what: canonicalName", codec.canonicalName)
+        if (encoder) assertFalse("$what is the decoder ${codec.name}", codec.name in decoders)
+      } finally {
+        codec.release()
+      }
+    }
+    check("Opus decoder", MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS), false)
+    check("AVC encoder", MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC), true)
+    check("AAC encoder", MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC), true)
   }
 }
