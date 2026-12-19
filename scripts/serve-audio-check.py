@@ -287,15 +287,18 @@ def silence_inside(mine, pcm, ch):
         last = max((k for k in loud if k < end), default=None)
         if last is None:
             continue
-        j = (last + 1) * w - 1  # the stream's last sample of sound, decoded: its time from its packet's
+        # Sample-accurate end of the stream's last sound (not the end of its 5 ms window, which overestimates by up to
+        # 5 ms and can drop a 31-35 ms underrun below the 30 ms threshold).
+        amp = 32768 * 10 ** (-40 / 20)
+        j = max((s for s in range(last * w, (last + 1) * w) if abs(left[s]) > amp), default=last * w)
         sound_end = mine[j // per][1] + (j % per + 1) * 1000 / 48
         if os.environ.get("SAC_DEBUG"):
             print("     break after packet %d (window %d): step %.1f ms, sound ends at window %d, the next stream %.1f ms after it; rms dB %s" % (i, end, (mine[i + 1][1] - mine[i][1]) / 1000, last, (mine[i + 1][1] + 6500 - sound_end) / 1000,
                   " ".join("%.0f" % (20 * math.log10(r + 1e-9)) for r in rms[end - 6:end + 4])))
-        # The next stream's sound starts a lookahead (6.5 ms) after its first packet's time: the decoder gives the
-        # encoder's held samples first.
+        # The next stream's sound starts a lookahead (6.5 ms, 1.3 windows) after its first packet's time: the decoder
+        # gives the encoder's held samples first, so both window `end` (0-5 ms) and `end + 1` (5-10 ms) can be quiet.
         if mine[i + 1][1] + 6500 - sound_end > 30000:
-            excused.update(range(last + 1, end + 1))
+            excused.update(range(last + 1, end + 2))
     quiet = [i for i in range(loud[0], loud[-1] + 1) if rms[i] < 10 ** (-50 / 20)]
     counted = [i for i in quiet if i not in excused]
     if counted:

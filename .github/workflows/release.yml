@@ -346,7 +346,12 @@ jobs:
         run: |
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
           docker tag "$IMAGE:$VERSION-$ARCH" "$IMAGE:candidate-$ARCH"
-          docker push "$IMAGE:candidate-$ARCH"
+          for i in 1 2 3; do
+            docker push "$IMAGE:candidate-$ARCH" && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "docker push failed (attempt $i); retrying in $((i * 10))s..." >&2
+            sleep $((i * 10))
+          done
           # What the tag moved to, checked to be this run's (the label says its version), by digest.
           mkdir -p candidate
           python3 scripts/promote-release.py check-image "$IMAGE:candidate-$ARCH" "$VERSION" --platform "linux/$ARCH" \
@@ -590,7 +595,12 @@ jobs:
           command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
           zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push "$IMAGE:$V-${{ matrix.arch }}"
+          for i in 1 2 3; do
+            docker push "$IMAGE:$V-${{ matrix.arch }}" && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "docker push failed (attempt $i); retrying in $((i * 10))s..." >&2
+            sleep $((i * 10))
+          done
 
   # :VERSION as both architectures, then the draft: publishing it moves :latest to that image, so the draft is made only
   # once the image of its version is pushed.

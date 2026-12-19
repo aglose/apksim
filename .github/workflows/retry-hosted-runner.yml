@@ -1,0 +1,75 @@
+# Automatically reruns failed jobs on main when a `ci` or `release` run failed solely because GitHub could not acquire
+# a hosted runner (e.g. macOS arm64 capacity timeouts: "The job was not acquired by Runner of type hosted").
+# Never reruns real test/build failures, never reruns superseded commits, and caps attempts at 2.
+name: retry-hosted-runner
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Rerun failed jobs if every failure was a hosted-runner acquisition timeout
+        run: |
+          python3 - <<'EOF'
+          import json, os, subprocess, sys, time
+
+          repo = os.environ["REPO"]
+          run_id = os.environ["RUN_ID"]
+          attempt = os.environ["ATTEMPT"]
+          head_sha = os.environ["HEAD_SHA"]
+
+          def api(path):
+              out = subprocess.check_output(["gh", "api", path], text=True)
+              return json.loads(out)
+
+          main_sha = api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"]
+          if main_sha != head_sha:
+              print(f"main moved on ({main_sha[:7]} != {head_sha[:7]}): skipping rerun of {run_id}")
+              sys.exit(0)
+
+          # Paginate jobs for this attempt (slurp handles multi-page responses).
+          raw = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", "--jq", ".jobs[]"],
+              text=True,
+          )
+          jobs = [json.loads(line) for line in raw.splitlines() if line.strip()]
+          gates = {"linux-smoke", "release-checks"}
+          bad = [j for j in jobs if j["name"] not in gates and j.get("conclusion") not in ("success", "skipped")]
+          if not bad:
+              print(f"run {run_id}: no failed/cancelled non-gate jobs found")
+              sys.exit(0)
+
+          for j in bad:
+              if j.get("conclusion") != "cancelled":
+                  print(f"run {run_id}: job {j['name']} ended with {j.get('conclusion')} (not runner acquisition): not rerunning")
+                  sys.exit(0)
+              anns = api(f"repos/{repo}/check-runs/{j['id']}/annotations")
+              if not any("not acquired by Runner of type hosted" in a.get("message", "") for a in anns):
+                  print(f"run {run_id}: job {j['name']} cancelled without hosted-runner acquisition error: not rerunning")
+                  sys.exit(0)
+              print(f"run {run_id}: job {j['name']} failed hosted-runner acquisition")
+
+          print(f"run {run_id}: all {len(bad)} failing job(s) were hosted-runner acquisition timeouts; rerunning failed jobs")
+          time.sleep(15)
+          subprocess.check_call(["gh", "run", "rerun", run_id, "--failed", "-R", repo])
+          EOF

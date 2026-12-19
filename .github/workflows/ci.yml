@@ -19,19 +19,20 @@ on:
         description: Release tag startup-gate measures against (default scripts/startup-gate.json's anchor)
         required: false
 
-# A new push to a pull request cancels its older run; runs on main always finish.
+# A new push to a pull request or to main cancels its older run (only main's latest commit needs to be green;
+# queuing stale runs piles up on hosted macOS runners).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
-  # What a pull request changed, so that only the checks it can affect run (pushes to main and manual runs run all):
+  # What a pull request or push to main changed, so that only the checks it can affect run (manual runs run all):
   # - code: anything but docs and text files (Markdown, .txt, docs/, licence and notice files, .claude/). Without it no
   #   job runs but `linux-smoke`, which still holds the privacy check.
   # - startup: anything a packaged Mac launch is built from or reads (not the test app, the Linux image, Linux-only
   #   natives, CI's own check scripts or Python tools: the gate launches the anchor's test app). Else no Mac runner.
-  # - arm64: what can differ on arm64 Linux (natives, the image, the Gradle build, the Linux build action, the smoke
-  #   script, the native fixtures): Java runs the same on both, and main's own run covers every change, this file's too.
+  # - arm64: on pull requests, what can differ on arm64 Linux (natives, the image, the Gradle build, the Linux build
+  #   action, the smoke script, the native fixtures); on main, every code change runs arm64.
   # A job skipped this way counts as passed for the required checks (a path filter on the workflow would leave them
   # pending for ever). If the diff step itself fails, its outputs are empty and everything runs.
   # The privacy check runs here too, so it reports in seconds rather than after the build.
@@ -48,20 +49,26 @@ jobs:
           fetch-depth: 0  # the diff, and the privacy check reads every new commit
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           code=true startup=true arm64=true
+          files=""
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
-            docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
-            linux_only='^(testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
-            arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
-            if [ -n "$files" ]; then
-              printf '%s\n' "$files" | grep -qvE "$docs" || code=false
-              mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
-              printf '%s\n' "$files" | grep -qE '^scripts/(startup|footprint)-gate' && mac=yes
-              [ -n "$mac" ] || startup=false
+          elif [ "${{ github.event_name }}" = push ] && [ "${{ github.ref }}" = refs/heads/main ] \
+              && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            files=$(git diff --no-renames --name-only "$BASE..$HEAD_SHA")
+          fi
+          docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
+          linux_only='^(testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus|retry-hosted-runner)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
+          arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files" | grep -qvE "$docs" || code=false
+            mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
+            printf '%s\n' "$files" | grep -qE '^scripts/(startup|footprint)-gate' && mac=yes
+            [ -n "$mac" ] || startup=false
+            if [ "${{ github.event_name }}" = pull_request ]; then
               printf '%s\n' "$files" | grep -qE "$arm" || arm64=false
             fi
           fi

@@ -46,5 +46,18 @@ cp "$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk" "$CTX/t
 NETWORK=()
 for a in "$@"; do [[ "$a" == --network* ]] && NETWORK=(skip); done
 [[ -n "${CI:-}" && ${#NETWORK[@]} -eq 0 ]] && NETWORK=(--network host) || NETWORK=()
-"${BUILD[@]}" "$@" ${NETWORK[@]+"${NETWORK[@]}"} --load ${PLATFORM[@]+"${PLATFORM[@]}"} -t "$TAG" -f "$ROOT/docker/Dockerfile" "$CTX"
+# In CI, retry transient registry/network failures (e.g. Docker Hub OAuth 401 or mirror hiccups) before failing.
+attempts=1
+[[ -n "${CI:-}" ]] && attempts=3
+for i in $(seq 1 "$attempts"); do
+  if "${BUILD[@]}" "$@" ${NETWORK[@]+"${NETWORK[@]}"} --load ${PLATFORM[@]+"${PLATFORM[@]}"} -t "$TAG" -f "$ROOT/docker/Dockerfile" "$CTX"; then
+    break
+  fi
+  if [[ "$i" -eq "$attempts" ]]; then
+    rm -rf "$CTX"
+    exit 1
+  fi
+  echo "docker-build.sh: attempt $i failed; retrying in $((i * 10))s..." >&2
+  sleep $((i * 10))
+done
 rm -rf "$CTX"
