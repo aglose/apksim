@@ -263,10 +263,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   from. Checked on a three-shard Mac run and the diff of PR 831 against JaCoCo XML (docs/coverage.md).
   `linux-smoke-arm64` (the arm64 image on an arm64 runner, with the test APKs `build` makes; on pull requests only
   when natives, the image, the Gradle build or the smoke script change, always on `main`; not required), and
-  `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; the Mac's job-started hook, `scripts/runner-job-started.sh`, refuses every other job and forks' pull requests: docs/startup-gate.md; the same job then runs the footprint gate against `scripts/footprint-gate.json`'s release). A `changes` job runs the personal-information check and skips the build, test and Mac jobs for a pull request that
+  `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; the Mac's job-started hook, `scripts/runner-job-started.sh`, refuses every other job and forks' pull requests: docs/startup-gate.md; the same job then runs the footprint gate against `scripts/footprint-gate.json`'s release). A `changes` job runs the personal-information check and skips the build, test and Mac jobs for a pull request or push to `main` that
   touches only Markdown, `.txt`, `docs/`, `.claude/`, LICENSE or NOTICE, and `startup-gate` for one that touches
   nothing a packaged Mac launch is built from (only the test app, `docker/`, `native/linux/`, CI's check scripts or
   Python tools; skipped jobs count as passed for the required checks, which a workflow path filter would leave pending).
+  Concurrency cancels superseded runs on both pull requests and pushes to `main` (scoped by `event_name` so a push never cancels a manual `workflow_dispatch` run).
+  `.github/workflows/retry-hosted-runner.yml`: on `workflow_run` completion of `ci` or `release` pushes to `main`, if `main` has not moved on, `run_attempt < 3`, and every non-success/non-skipped non-gate job was cancelled with `"not acquired by Runner of type hosted"`, reruns the failed jobs (`gh run rerun --failed`); never reruns real test/build failures.
   `.github/workflows/corpus.yml`: nightly and by hand, `linux-build` (no test app), `corpus.py --selftest`, then
   `corpus.py --json` over `scripts/corpus.json`; the report is the artifact. Not required, and green whatever it finds.
   The `launch` job (weekly and by hand): the image built, `corpus-run.py --selftest`, then every app launched in it.

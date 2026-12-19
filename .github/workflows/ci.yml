@@ -22,7 +22,7 @@ on:
 # A new push to a pull request or to main cancels its older run (only main's latest commit needs to be green;
 # queuing stale runs piles up on hosted macOS runners).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
