@@ -71,6 +71,8 @@ final class Replay {
   private final Map<String, Object> checkpoint;
   private final long cpUptime;
   private final long cpWall;
+  /** Optional trace viewer position in milliseconds from the checkpoint, on the recorder's wall clock. */
+  private final long untilMs;
   private final long endUptime;
   private final long windowTo;
   private final List<Item> items = new ArrayList<>();
@@ -123,8 +125,9 @@ final class Replay {
     cpUptime = (long) num(checkpoint.get("uptime"));
     cpWall = (long) num(checkpoint.get("wall"));
     Map<String, Object> window = ReplayPlan.map(manifest.get("window"));
-    endUptime = window != null && window.get("uptimeAtSave") != null ? (long) num(window.get("uptimeAtSave")) : -1;
-    windowTo = window != null && window.get("to") != null ? (long) num(window.get("to")) : 0;
+    untilMs = Long.parseLong(plan.getProperty("untilMs", "-1"));
+    long saved = window != null && window.get("uptimeAtSave") != null ? (long) num(window.get("uptimeAtSave")) : -1;
+    windowTo = untilMs >= 0 ? cpWall + untilMs : window != null && window.get("to") != null ? (long) num(window.get("to")) : 0;
     compareMode = plan.getProperty("compare", "all");
     Path avi = dir.resolve("screen.avi");
     movie = Files.isRegularFile(avi) && !compareMode.equals("none") ? Movie.read(avi, dir.resolve("screen-times.txt"),
@@ -155,6 +158,9 @@ final class Replay {
         if ((long) num(m.get("t")) >= cpUptime && m.get("secret") instanceof String s) eventsOf.merge(s, 1, Integer::sum);
       }
     }
+    // The viewer scrubs by wall time (w), but the Host dispatches by uptime (t). Anchor the
+    // remaining wait at the last included event, bounded by the next event or save.
+    long lastWall = cpWall, lastTime = cpUptime, bound = saved;
     // --input none: the checkpoint only (scripts/journey.py drives from there).
     if (journal != null && !"none".equals(plan.getProperty("input"))) {
       int down = 0;
@@ -165,6 +171,15 @@ final class Replay {
           long at = (long) num(m.get("t"));
           long wall = (long) num(m.get("w"));
           if (at < cpUptime) continue;  // from before the checkpoint (none are saved, but an older bundle might)
+          if (untilMs >= 0) {
+            if (wall <= 0) throw new IOException("--until-ms needs dated input events");
+            if (wall > windowTo) {
+              bound = bound < 0 ? at : Math.min(bound, at);
+              continue;
+            }
+            lastWall = wall;
+            lastTime = at;
+          }
           if (m.get("cmd") instanceof List<?> c) {
             String[] a = c.stream().map(String::valueOf).toArray(String[]::new);
             if (a.length == 0) continue;
@@ -224,6 +239,8 @@ final class Replay {
       }
     }
     items.sort(java.util.Comparator.comparingLong(Item::t));
+    long cutoff = lastTime + (windowTo - lastWall);
+    endUptime = untilMs < 0 ? saved : bound < 0 ? cutoff : Math.min(cutoff, bound);
   }
 
   private int kept;
@@ -405,6 +422,18 @@ final class Replay {
     // changed the screen); only --input none (journey.py's start) skips it.
     long end = endUptime >= 0 && !"none".equals(plan.getProperty("input")) ? endUptime - cpUptime : 0;
     if (now - base < end) return null;
+    if (untilMs >= 0) {
+      // A takeover must not leave a finger pressed, nor turn a half-recorded tap into a click.
+      if (pointers > 0) {
+        pointers = 0;
+        notes.add("cancelled the active touch at the replay cutoff");
+        return new SimWindow.Event(SimWindow.CANCEL, 0, 0, 0);
+      }
+      // Hand off immediately. Waiting for quiet could run a timer well past the selected moment.
+      if (!compareMode.equals("none")) compare(host, "cutoff", windowTo, now - base);
+      finish(host);
+      return null;
+    }
     long real = System.nanoTime();
     if (endSince == 0) {
       endSince = real;
@@ -787,6 +816,7 @@ final class Replay {
     m.put("checkpoint", checkpoint.get("id"));
     m.put("network", plan.getProperty("network"));
     m.put("data", plan.getProperty("data"));
+    if (untilMs >= 0) m.put("untilMs", untilMs);
     m.put("events", items.size());
     m.put("done", next);
     m.put("threshold", Math.round(threshold));

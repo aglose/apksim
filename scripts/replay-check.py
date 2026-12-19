@@ -9,6 +9,7 @@ with the fixture server stopped, so every answer must come from the bundle's HAR
 
   1. replays it with --control: the replay must match at every compared point, and once it is done the app must be
      on the Trips tab with the renamed trip, and still answer (a person can take over);
+     also stop on the final touch down, cancel it, then rename the trip with a live tap;
   2. replays it without --control: exit 0;
   3. replays it as a changed build (`--feature dev.apksim.testapp.rename_v2`: the rename writes "Roman holiday"):
      exit 3, the first divergence at the end (after the rename) and none before it, with the difference map written;
@@ -213,13 +214,15 @@ def record(fport):
     return bundle, end
 
 
-def replay_control(bundle):
-    print("== replay with --control (fixture stopped)")
+def replay_control(bundle, until=None):
+    name = "replay-a" if until is None else "takeover"
+    print(f"== replay with --control (fixture stopped, {name})")
     t0 = time.time()
-    p, port = launch("replaycheck-a", ["replay", "--out", wpath(os.path.join(a.out, "replay-a")), "--headless",
-                                       "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")), wpath(bundle)],
-                     "replay-a.log", port=True)
-    d = Drive(port, os.path.join(a.out, "replay-a.log"))
+    extra = [] if until is None else ["--until-ms", str(until), "--compare", "none", "--secrets", "off"]
+    p, port = launch("replaycheck-" + name, ["replay", "--out", wpath(os.path.join(a.out, name)), "--headless",
+                                             "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
+                                             *extra, wpath(bundle)], name + ".log", port=True)
+    d = Drive(port, os.path.join(a.out, name + ".log"))
     status = ""
     for _ in range(600):
         status = d("replay")
@@ -228,10 +231,20 @@ def replay_control(bundle):
         time.sleep(0.2)
     took = time.time() - t0
     check(status.startswith("replay: matched"), f"replay matched: {status[:160]}")
+    r = report(name)
+    if until is not None:
+        check(r.get("untilMs") == until and any("cancelled the active touch" in n for n in r.get("notes", [])),
+              "replayed through the selected down and cancelled it")
+        check(r.get("requests", {}).get("asked", 0) > 0 and r["requests"]["unmatched"] == 0,
+              "the fetch before the cutoff was answered from the HAR")
+        d("settle 5000")
+        texts = d.texts()
+        if check("Italian vacation" in texts and "Roman vacation" not in texts, "the recorded up never renamed the trip"):
+            d.tap_text("Italian vacation")
+            check(d.wait_text(lambda t: t == "Roman vacation") is not None, "a live tap renamed the trip")
     texts = d.texts()
     check("Roman vacation" in texts and "Italian vacation" not in texts, f"the app is on Trips with the renamed trip: {texts[:6]}")
     check(d("ping") == "pong", "the app answers after the replay (taken over)")
-    r = report("replay-a")
     print(f"  ..    {took:.1f} s from launch to the result; points {show(r)}; network {r.get('network')}")
     d("quit")
     finish(p, 60)
@@ -693,6 +706,14 @@ def main():
         check(qa.get("unmatched") == 0 and qa.get("recorded", 0) >= 1 and qa.get("asked") == qa.get("recorded")
               and all(e["matched"] == ["exact"] for e in qa.get("entries", []) if e["asked"]),
               f"the report lists the recorded requests, each asked again: {qa.get('asked')} of {qa.get('recorded')}, {qa.get('unmatched')} unmatched")
+        with zipfile.ZipFile(bundle) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            journal = [json.loads(line) for line in z.read("input.jsonl").splitlines()]
+        down = next(e for e in reversed(journal) if e.get("ev") == "down")
+        start = manifest["checkpoint"]["wall"]
+        replay_control(bundle, down["w"] - start)
+        replay_exit("past-end", bundle, ["--until-ms", str(manifest["window"]["to"] - start + 1)], 2,
+                    "a position after the save is refused")
         replay_exit("replay-b", bundle, [], 0, "replay without --control")
         line = requests_line("replay-b")
         check(line is not None and line[0] == line[1] >= 1 and line[2] == 0, f"stderr's summary counts them: {line}")
@@ -758,7 +779,7 @@ def main():
             if p.poll() is None:
                 p.kill()
         if a.image:
-            for n in ["rec", "a", "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
+            for n in ["rec", "replay-a", "takeover", "past-end", "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
                 subprocess.run(["docker", "rm", "-f", f"replaycheck-{n}"], capture_output=True)
     done()
 

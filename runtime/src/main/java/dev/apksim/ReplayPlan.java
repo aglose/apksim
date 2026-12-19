@@ -70,13 +70,14 @@ public final class ReplayPlan {
   }
 
   static final String USAGE = "usage: apksim replay [--apk APK] [--live-network] [--loose] [--out DIR] [--compare all|end|none]"
-      + " [--threshold N] [--journey] [--input all|none] [--secrets store|FILE|off] [APKSIM OPTIONS...] BUNDLE.apkrec";
+      + " [--threshold N] [--until-ms N] [--journey] [--input all|none] [--secrets store|FILE|off] [APKSIM OPTIONS...] BUNDLE.apkrec";
 
   static List<String> plan(String[] args, Path state) throws Exception {
     String apkArg = null;
     String outArg = null;
     String compare = "all";
     String threshold = null;
+    Long until = null;
     boolean live = false;
     boolean journey = false;
     boolean loose = false;
@@ -88,6 +89,15 @@ public final class ReplayPlan {
         case "--apk" -> apkArg = need(args, ++i);
         case "--live-network" -> live = true;
         case "--journey" -> journey = true;
+        case "--until-ms" -> {
+          String ms = need(args, ++i);
+          try {
+            until = Long.parseLong(ms);
+            if (until < 0) throw new NumberFormatException();
+          } catch (NumberFormatException e) {
+            throw new Refused("--until-ms takes a non-negative number of milliseconds from the checkpoint");
+          }
+        }
         case "--loose" -> loose = true;
         case "--input" -> {
           input = need(args, ++i);
@@ -122,6 +132,14 @@ public final class ReplayPlan {
       String pkg = String.valueOf(m.get("package"));
       if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) throw new Refused("bad package in the manifest: " + pkg);
 
+      if (until != null) {
+        if (input.equals("none")) throw new Refused("--until-ms needs the input journal enabled");
+        Map<String, Object> window = map(m.get("window"));
+        long start = (long) dnum(cp.get("wall"));
+        long end = window == null ? 0 : (long) dnum(window.get("to"));
+        if (start <= 0 || end < start) throw new Refused("--until-ms needs a dated checkpoint and window");
+        if (until > end - start) throw new Refused("--until-ms is past the recording's end (+" + (end - start) + " ms)");
+      }
       Path apk = apk(m, bundle, apkArg);
 
       // The bundle's parts, where the instance reads them; the data into a slot of its own.
@@ -183,6 +201,7 @@ public final class ReplayPlan {
       if (threshold != null) p.setProperty("threshold", threshold);
       if (journey) p.setProperty("journey", "true");
       p.setProperty("input", input);
+      if (until != null) p.setProperty("untilMs", until.toString());
       p.setProperty("network", har ? "har" : live ? "live" : "live (the recording has no net channel)");
       p.setProperty("data", data != null ? "restored" : "none in the bundle");
       java.io.ByteArrayOutputStream planned = new java.io.ByteArrayOutputStream();

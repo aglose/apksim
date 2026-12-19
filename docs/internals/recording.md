@@ -39,6 +39,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `apksim replay --loose` (`--network-loose`) answers it from the closest such entry, marked in the report.
   `scripts/bisect-rec.py BUNDLE BUILD...`: the first build whose replay diverges, an HTML report (`bisect-rec-check.py`).
   `apksim replay --journey` writes journey.json (taps resolved to nodes: `Journey`), run by `scripts/journey.py` (JUnit XML; `journey-start-check.py`: its start and steps' timing, against a stand-in apksim; `check-journey.sh`: `JourneyCheck`, which texts it may expect and how taps and presses become steps, on a stand-in screen).
+- `apksim replay --until-ms N` takes a prefix of the journal through `checkpoint.wall + N`, inclusive,
+  the trace viewer's clock (`w`). Input runs at its original uptime offsets (`t`). Between events,
+  `Replay` waits from the last included event or the checkpoint, bounded by the next event and the save.
+  A partial touch gets `CANCEL` before handoff. The usual quiet wait would let timers run past the
+  chosen moment, so the final comparison is immediately at the cutoff. `ReplayPlan` checks the range
+  before unpacking. The option belongs to the replay subcommand, outside the launcher's option table.
 - `serve/TraceView`, `resources/dev/apksim/serve/trace-viewer.html`: `apksim rec view [FILE]`, the static trace viewer for
   `.apkrec` and zipped failure bundles (docs/trace-viewer.md; `scripts/trace-viewer-check.py`, `--update-csp` after editing its script).
 - `--coverage DIR` (`dex/Coverage`, `CoverageDump`, `scripts/coverage.py`): hits per method and line of `--instrument` runs, JaCoCo XML, LCOV and HTML. `coverage-diff.py` compares the merged report with a PR (scripts-docs-ci.md, docs/coverage.md).

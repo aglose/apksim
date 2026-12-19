@@ -9,6 +9,7 @@ or that it never did, and leaves the app running for a person to carry on with `
 apksim replay session.apkrec                                  # window, the recorded build, network from the HAR
 apksim replay --headless session.apkrec; echo $?              # 0 matched, 3 diverged, 10 crashed, 2 cannot replay
 apksim replay --control auto session.apkrec                   # stays up afterwards: `replay` reports, then it is yours
+apksim replay --until-ms 3500 --control auto session.apkrec   # take over 3.5 s after the checkpoint
 apksim replay --apk app-new.apk session.apkrec                # another build of the app (same signer)
 apksim replay --live-network --compare end session.apkrec
 apksim replay --loose session.apkrec                          # query values made at run time still get their answers
@@ -20,6 +21,23 @@ of answering from `network.har`), `--loose` ("A session with a sign-in" below), 
 ordinary launch option and is passed on after the replay's own, so it wins: `--headless`, `--control auto`,
 `--network-trust CERT` (a server the app reached with a certificate apksim was told to trust while recording),
 `--feature`, `--device`, `--jvm`...
+
+## Take control partway through
+
+Use `--until-ms N` with `--control auto` to play through a chosen moment and leave the app running.
+The offset starts at the checkpoint. To use an event from `input.jsonl`, subtract the checkpoint's
+`wall` in `manifest.json` from the event's `w`. All input and device commands at that millisecond
+are included. The checkpoint can precede the visible recording window. Negative offsets, times
+past the save and `--input none` with a cutoff are refused.
+
+Wait for the `replay` control command to say `matched` or `diverged` before sending new input.
+A gesture still down at the cutoff gets a cancel, so a recorded release after the cutoff cannot
+complete a tap. App timers and work already in flight keep running. The network keeps its replay
+settings. Use `--secrets off` to keep password placeholders even when local values are available.
+
+The cutoff replaces the final wait for quiet and the end comparison uses the selected time.
+For a point mid-animation, use `--compare none` if you only want to interact. The report records
+`untilMs` and counts just the part played. Without `--control` the process exits at that point.
 
 ## What it does
 
