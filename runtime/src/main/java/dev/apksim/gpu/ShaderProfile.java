@@ -25,15 +25,17 @@ public final class ShaderProfile {
 
   public static void start(String mode) {
     if (!dev.apksim.HostOs.MAC || dev.apksim.Snapshot.ON || Boolean.getBoolean("apksim.noGpu")) return;
-    Path file = Path.of(System.getProperty("apksim.cache"), "metal-shaders-v1");
-    if ("record".equals(mode)) {
-      recording = file;
-      return;
-    }
-    if (!"true".equals(mode) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return;
-    long start = System.nanoTime();
-    int warmed = 0;
     try {
+      String cache = System.getProperty("apksim.cache");
+      if (cache == null || cache.isBlank()) return;
+      Path file = Path.of(cache, "metal-shaders-v1");
+      if ("record".equals(mode)) {
+        recording = file;
+        return;
+      }
+      if (!"true".equals(mode) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return;
+      long start = System.nanoTime();
+      int warmed = 0;
       for (String source : read(file)) {
         try {
           if (TrackedRuntimeShader.prewarm(source)) warmed++;

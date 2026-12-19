@@ -64,7 +64,9 @@ never try to scale. A shader that never compiled counts on each use. Reusing a G
 `ShadowGpuRenderNode` counts changes on plain nodes (including View.setRenderEffect) as `layerPlainNode`.
 `GpuRenderNode` counts its own changes, including a CPU effect pending a new recording (`layerWaiting`).
 The existing bitmap report groups source upload failures and source budget misses with the copy budget.
-The new counts split out `bitmapSource` and `bitmapBudget`.
+The new counts split out `bitmapSource` and `bitmapBudget`. Totals and affected frames include
+deliberate CPU choices, such as small icons (`bitmapSmall`), waiting for a repeated size or content
+(`bitmapNew`), and `shaderDisabled` on Linux. Use the reasons and frame times together to spot regressions.
 
 Only a rejection takes the counter lock. After beforeSync, one volatile read tells whether there was
 work to count for that frame. `frames` reports the interval, `shaders` the totals and `stats` their sum.
@@ -74,7 +76,8 @@ a gradient input and a small scale, sets blur and chain effects and a View effec
 The test's own decisions are visible in the reports.
 
 On Mac, `--jvm -Dapksim.prewarmShaders=record` saves the AGSL sources with positive GPU runs on
-normal Host exit. `ShaderProfile` replaces `metal-shaders-v1` in the APK cache atomically (last writer
+normal Host exit. Closing the window and `quit` save the profile. `quit fast` bypasses Host.exit,
+and crashes and nonzero exits skip the save. `ShaderProfile` replaces `metal-shaders-v1` in the APK cache atomically (last writer
 wins). Most runs first, ties by source, at most 32 programs, 65535 modified UTF-8 bytes each and
 256 KiB total. No uniforms, input textures or native code. The source determines the descriptor
 (entry points, math mode and BGRA format fixed in gpushader.m). With `=true`, Host validates the

@@ -23,11 +23,18 @@ left work to the CPU since the first call. For example, `gpuFallbacks=12 affecte
 means 12 rejected shader draws across four frames, up to three per frame. `stats` gives the total since
 launch. `shaders` gives the running counts by reason alongside the GPU runs and bitmap cache hits.
 
+The totals include deliberate CPU work. A screen that redraws small icons can have a high
+`affectedFrames` count even when it meets every frame deadline. Check the reasons alongside the
+frame intervals before investigating a slowdown.
+
 - `shaderInput` means a shader input was not a bitmap. `shaderSampling` means its transform, filter or
   tiling needs CPU sampling. `shaderDisabled` is expected on Linux.
 - `layerPlainNode` includes View effects. `layerBlur` and `layerChain` identify effects on app render nodes.
-- `bitmapNew` means a new scale or content the cache has yet to see again. `bitmapBudget` means the
-  scaled copy would exceed its budget. `bitmapUnaligned` covers fractional edges and unsupported transforms.
+- `bitmapSmall` means the destination covers fewer than 4,096 pixels. `bitmapConfig` means the
+  pixel format or color space needs CPU sampling. `bitmapDensity` means Android applies density scaling.
+- `bitmapNew` means the cache is waiting for a size or content to repeat. This is common during zooms
+  or video playback. `bitmapBudget` means the scaled copy would exceed its budget. `bitmapUnaligned`
+  covers fractional edges and unsupported transforms.
 
 These count decisions when drawing or installing effects. Replaying the same recorded drawing adds
 nothing. Offscreen decisions count toward the next frame if it arrives before you read `frames`.
@@ -35,7 +42,8 @@ nothing. Offscreen decisions count toward the next frame if it arrives before yo
 ### Prewarm shaders on a Mac
 
 To move Metal compilation to startup, run `apksim --jvm -Dapksim.prewarmShaders=record APP.apk`,
-visit the screens you care about and quit normally. Next time run
+visit the screens you care about, then close the window or send `quit`. A crash, a nonzero exit
+or `quit fast` leaves the previous profile untouched. Next time run
 `apksim --jvm -Dapksim.prewarmShaders=true APP.apk`. Look for the number of pipelines and the time
 spent warming them in the launch log. This can delay the first frame. It is off by default.
 

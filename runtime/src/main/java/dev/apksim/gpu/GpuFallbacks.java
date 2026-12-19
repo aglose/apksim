@@ -23,7 +23,9 @@ public final class GpuFallbacks {
     }
 
     long count() {
-      return count;
+      synchronized (GpuFallbacks.class) {
+        return count;
+      }
     }
 
     <T> T reject() {

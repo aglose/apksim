@@ -26,8 +26,9 @@ def counters(send):
     cumulative = counts(send("shaders"))
     interval = counts(send("frames"))
     assert total == cumulative["gpuFallbacks"] == before + interval["gpuFallbacks"], (before, cumulative, interval)
+    # The self-test checks its own exact deltas. The app may also have drawn during redraw.
     for reason in ("layerBlur", "layerChain", "layerPlainNode", result.split()[-1]):
-        assert interval.get(reason) == 1, interval
+        assert interval.get(reason, 0) >= 1, interval
     assert interval["affectedFrames"] >= 1 and interval["peakPerFrame"] >= 4, interval
     assert counts(send("frames"))["gpuFallbacks"] == 0
     assert counts(send("shaders"))["gpuFallbacks"] == total
