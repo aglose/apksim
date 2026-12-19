@@ -13,8 +13,9 @@ limits = (8, 1.0, 1.0)
 class VisualTest(unittest.TestCase):
     def test_budget(self):
         previous = os.environ.get("BASE_VISUAL_BUDGET")
-        current = budget(([v["limits"](previous)] if previous else []) + [v["BUDGET"]])
-        self.assertTrue(all(x <= y for x, y in zip(current, limits)))
+        base = v["limits"](previous) if previous else limits
+        current = budget([base, v["BUDGET"]])
+        self.assertTrue(all(x <= y for x, y in zip(current, base)))
         for increase in [(9, .1, .1), (1, 1.01, .1), (1, .1, 1.01), (1, -.1, 1), (1, float("nan"), 1)]:
             with self.assertRaises(ValueError):
                 budget([increase])
@@ -45,21 +46,44 @@ class VisualTest(unittest.TestCase):
 
     def test_schedule_and_probes(self):
         data = {"density": 320, "frames": [{"name": n, "ms": t, "nodes": [{"text": "Trips"}]} for n, t in v["SCHEDULE"]],
-                "lifetime": {k: {"created": 5, "live": 0} for k in ("view", "bitmap", "listener")}}
+                "lifetime": {phase: {k: {"created": 5, "live": 0} for k in ("view", "bitmap", "listener")}
+                             for phase in ("afterClose", "afterTeardown")}}
         validate = v["validate"]
         self.assertFalse(any(validate(data).values()))
-        data["lifetime"]["listener"]["live"] = 1
-        self.assertTrue(any(validate(data).values()))
-        data["lifetime"]["listener"]["created"] = 4
+        for phase in ("afterClose", "afterTeardown"):
+            counts = data["lifetime"][phase]["listener"]
+            counts["live"] = 1
+            self.assertEqual(validate(data)[phase, "listener"], 1)
+            counts["live"] = 0
+        counts["created"] = 4
         with self.assertRaises(ValueError):
             validate(data)
-        data["lifetime"]["listener"]["created"] = 5
+        counts["created"] = 5
         data["frames"][1]["ms"] += 1
         with self.assertRaises(ValueError):
             validate(data)
         del data["frames"][1]
         with self.assertRaises(ValueError):
             validate(data)
+
+    def test_emulator_settings(self):
+        values = {"getprop ro.build.version.sdk": "36",
+                  "wm size": "Physical size: 1080x1920\nOverride size: 822x1782",
+                  "wm density": "Physical density: 320",
+                  "settings get global window_animation_scale": "0.0",
+                  "settings get global transition_animation_scale": "0",
+                  "settings get global animator_duration_scale": "null",
+                  "settings get system font_scale": "1.0",
+                  "settings get secure navigation_mode": "2",
+                  "am get-config": "config: mcc310-mnc260-en-rUS-ldltr-sw411dp",
+                  "dumpsys window displays": "mDisplayCutout=DisplayCutout{insets=Rect(0, 0 - 0, 0)}"}
+
+        def check(settings):
+            v["preflight"](lambda *args: settings[" ".join(args)])
+        check(values)
+        for key in values:
+            with self.subTest(setting=key), self.assertRaises(ValueError):
+                check({**values, key: "3"})
 
     def test_semantics(self):
         tree = v["tree"]

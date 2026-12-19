@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.view.Choreographer
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageView
@@ -31,6 +32,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.services.storage.TestStorage
 import dev.apksim.composeapp.ui.theme.ComposeAppTheme
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
@@ -91,6 +94,20 @@ class VisualConformanceTest {
     val automation = inst.uiAutomation
     val storage = TestStorage()
     val frames = JSONArray()
+    val lifetime = JSONObject()
+    fun retained(): JSONObject {
+      for (i in 1..8) {
+        System.gc()
+        System.runFinalization()
+        inst.waitForIdleSync()
+        if (probes.values.all { refs -> refs.all { it.get() == null } }) break
+      }
+      val counts = JSONObject()
+      probes.forEach { (kind, refs) ->
+        counts.put(kind, JSONObject().put("created", refs.size).put("live", refs.count { it.get() != null }))
+      }
+      return counts
+    }
     Db(inst.targetContext).use { db ->
       runComposeUiTest {
         mainClock.autoAdvance = false
@@ -126,14 +143,22 @@ class VisualConformanceTest {
           waitForIdle()
         }
         // A dialog and its dim layer can reach the display in separate transactions. Leave Compose
-        // frozen until two successive screenshots agree. Never choose a frame by its match to the other host.
+        // frozen through two host frames and three matching shots. Never choose a shot by the other host.
         fun presented(name: String): Bitmap {
+          val ready = CountDownLatch(1)
+          inst.runOnMainSync {
+            val host = Choreographer.getInstance()
+            host.postFrameCallback { host.postFrameCallback { ready.countDown() } }
+          }
+          check(ready.await(3, TimeUnit.SECONDS)) { "No host frames at $name" }
+          var matches = 1
           var previous = checkNotNull(automation.takeScreenshot())
           try {
             repeat(8) {
               Thread.sleep(32)
               val current = checkNotNull(automation.takeScreenshot())
-              if (previous.sameAs(current)) return current
+              matches = if (previous.sameAs(current)) matches + 1 else 1
+              if (matches == 3) return current
               previous.recycle()
               previous = current
             }
@@ -179,6 +204,7 @@ class VisualConformanceTest {
           runOnIdle { overlay = "" }
           settle()
         }
+        lifetime.put("afterClose", retained())
         runOnIdle { overlay = "list" }
         settle()
         motion("fling") { runOnIdle { fling = true } }
@@ -195,16 +221,7 @@ class VisualConformanceTest {
         frame("trips-dark")
       }
     }
-    for (i in 1..8) {
-      System.gc()
-      System.runFinalization()
-      inst.waitForIdleSync()
-      if (probes.values.all { refs -> refs.all { it.get() == null } }) break
-    }
-    val lifetime = JSONObject()
-    probes.forEach { (kind, refs) ->
-      lifetime.put(kind, JSONObject().put("created", refs.size).put("live", refs.count { it.get() != null }))
-    }
+    lifetime.put("afterTeardown", retained())
     val report = JSONObject().put("frames", frames).put("lifetime", lifetime)
         .put("density", inst.targetContext.resources.displayMetrics.densityDpi)
     storage.openOutputFile("$run/frames.json").bufferedWriter().use { it.write(report.toString()) }

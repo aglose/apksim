@@ -6,6 +6,7 @@ import functools
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
@@ -15,10 +16,12 @@ import conformance
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / "testapks/composeapp/app/build/outputs/apk"
 WIDTH, HEIGHT, BAR = 822, 1782, 48
+PHASES = {"afterClose": "after five dismissals, activity open", "afterTeardown": "after activity teardown"}
 MOTIONS = ("sheet", "dialog", "fling", "tab")
 SCHEDULE = [("home-light", 0)] + [
     (f"{motion}-{i}", 16 * (i + 1)) for motion in MOTIONS for i in range(12)
 ] + [("trips-light", 0), ("home-dark", 0), ("trips-dark", 0)]
+
 
 def limits(source):
     data = json.loads(source)
@@ -90,11 +93,14 @@ def validate(data):
             raise ValueError(f"empty accessibility tree at {f['name']}")
         if not f["ms"] and not any(n["text"] for n in f["nodes"]):
             raise ValueError(f"no text bounds at {f['name']}")
-    for kind in ("view", "bitmap", "listener"):
-        count = data["lifetime"][kind]
-        if count["created"] != 5 or not 0 <= count["live"] <= 5:
-            raise ValueError(f"expected five {kind} probes")
-    return {k: v["live"] for k, v in data["lifetime"].items()}
+    live = {}
+    for phase in PHASES:
+        for kind in ("view", "bitmap", "listener"):
+            count = data["lifetime"][phase][kind]
+            if count["created"] != 5 or not 0 <= count["live"] <= 5:
+                raise ValueError(f"expected five {kind} probes at {phase}")
+            live[phase, kind] = count["live"]
+    return live
 
 
 def tree(nodes):
@@ -121,9 +127,11 @@ def report(out):
     failed = any(any(counts.values()) for counts in live)
     lines = ["# Visual conformance", "", (out / "revision.txt").read_text().strip(), "",
              f"RGB threshold {limits[0]}, maximum {limits[1]}% over, maximum MAE {limits[2]}.",
-             "", "Still reachable after five dialog cycles", ""]
-    for side, counts in zip(sides, live):
-        lines.append(f"- {side} " + ", ".join(f"{v} {k}(s)" for k, v in counts.items()))
+             "", "| Still reachable | Host | Views | Bitmaps | Listeners |", "|---|---|---:|---:|---:|"]
+    for phase, label in PHASES.items():
+        for side, counts in zip(sides, live):
+            cells = " | ".join(str(counts[phase, k]) for k in ("view", "bitmap", "listener"))
+            lines.append(f"| {label} | {side} | {cells} |")
     lines += ["", "| Frame | ms | Emulator | apksim | Over (%) | MAE | Tree | Result |",
               "|---|---:|---|---|---:|---:|---|---|"]
     seen = {(s, m): set() for s in sides for m in MOTIONS}
@@ -167,9 +175,38 @@ def report(out):
     return int(failed)
 
 
+def preflight(shell):
+    """Check effective settings without changing the AVD."""
+    def expect(name, actual, wanted):
+        if actual != wanted:
+            raise ValueError(f"emulator {name}: expected {wanted}, got {actual}")
+
+    expect("API level", shell("getprop", "ro.build.version.sdk"), "36")
+    for setting, wanted in (("size", f"{WIDTH}x{HEIGHT}"), ("density", "320")):
+        # wm prints the physical value first, then the override when set.
+        values = re.findall(rf"(?:Physical|Override) {setting}: ([0-9x]+)", shell("wm", setting))
+        expect("wm " + setting, values[-1] if values else "unknown", wanted)
+    for namespace, key, wanted in (("global", "window_animation_scale", 0),
+                                   ("global", "transition_animation_scale", 0),
+                                   ("global", "animator_duration_scale", 1),
+                                   ("system", "font_scale", 1)):
+        value = shell("settings", "get", namespace, key)
+        expect(key, 1 if value == "null" else float(value), wanted)
+    expect("navigation_mode (gesture)", shell("settings", "get", "secure", "navigation_mode"), "2")
+    config = shell("am", "get-config").partition("\n")[0]
+    if "en-rUS-" not in config:
+        raise ValueError(f"expected US English, got {config}")
+    displays = shell("dumpsys", "window", "displays")
+    if "mDisplayCutout=DisplayCutout{insets=Rect(0, 0 - 0, 0)" not in displays:
+        raise ValueError("expected an API 36 emulator without a display cutout")
+
+
+def fingerprints(paths):
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+
+
 def capture(serial, services, out):
-    if conformance.adb(serial, "shell", "getprop", "ro.build.version.sdk").strip() != "36":
-        raise ValueError("expected an API 36 emulator")
+    preflight(lambda *cmd: conformance.adb(serial, "shell", *cmd).strip())
     run = uuid.uuid4().hex
     budget([BUDGET])
     out.mkdir(parents=True)
@@ -178,11 +215,15 @@ def capture(serial, services, out):
         return subprocess.check_output(["git", *cmd], cwd=ROOT, text=True).strip()
 
     revision = git("rev-parse", "HEAD") + (" (dirty)" if git("status", "--porcelain") else "")
-    (out / "revision.txt").write_text(revision + "\n")
     a = argparse.Namespace(app=str(APK / "debug/app-debug.apk"), test=str(APK / "androidTest/debug/app-debug-androidTest.apk"),
                            emulator=serial, util=[services], grant_permissions=False, j=1, isolate=False,
                            e=[("class", "dev.apksim.composeapp.VisualConformanceTest"), ("visualRun", run)],
                            apksim_opts=["--test-outputs", str(out)])
+
+    inputs = [Path(a.app), Path(a.test), Path(services), ROOT / "work/apksim.jar"]
+    hashes = fingerprints(inputs)
+    (out / "revision.txt").write_text(revision + "\n\n" + "".join(
+        f"- {name} SHA-256 `{digest}`\n" for name, digest in hashes.items()))
 
     def run_test(side, runner):
         print("Capturing", side, flush=True)
@@ -197,6 +238,8 @@ def capture(serial, services, out):
     finally:
         conformance.adb(serial, "shell", "rm", "-rf", remote, check=False)
     run_test("here", conformance.run_here)
+    if fingerprints(inputs) != hashes:
+        raise ValueError("APK or runtime changed during capture")
     (out / "googletest/test_outputfiles" / run).rename(out / "here")
 
 

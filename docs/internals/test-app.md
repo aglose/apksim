@@ -77,14 +77,6 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
 measures a vertical offset between two shots. Under heavy machine load the emulator lags by seconds and its system
 server can ANR; `both.py` retakes shots until the two agree.
 
-`VisualConformanceTest` (only with `-e visualRun ID`, scripts/visual-conformance.py) uses the real Root and
-HomeScreen with a fixed 4000 px/s fling and Material sheet, and a dialog with an AndroidView to track release.
-It reserves and consumes 24 dp at top and bottom because the two instrumentation hosts dispatch different system
-insets. Its clock is paused, advanced a frame before each shot, with waitForIdle for layout and draw.
-At a fixed clock time it waits for two identical shots (the dialog and its dim layer can arrive separately).
-The tab action uses semantics because Android's touch ripple runs on RenderThread even with Compose paused.
-UiAutomation's cache is cleared before walking the active window. Test Storage carries the PNGs and frames.json
-under the run ID. See docs/conformance.md "Visual and motion checks".
 `ApksimCmp30` is the same on Android 11 (`system-images;android-30;google_apis;arm64-v8a`, `pixel_2`, 2 GB), the
 ground truth for an app that targets 28 and tests on API 30. `avdmanager create avd` refuses that image here ("Package
 path is not valid": the SDK manager's XML is newer than the tool), so the AVD is `ApksimCmp36`'s `config.ini` with
@@ -104,3 +96,16 @@ API 30, API 36 and apksim, with the full-suite comparison). On API 33+ a target-
 which takes the focus from later tests of an emulator run: close it (Back) while the run goes. `scripts/target-gate-check.sh
 DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `tests` leg runs
 Target28Test, BleTest, BluetoothTest and InstallPermissionsTest on the target-28 pair.
+
+## Visual and motion checks
+
+`VisualConformanceTest` (only with `-e visualRun ID`, scripts/visual-conformance.py) uses the real Root and
+HomeScreen with a fixed 4000 px/s fling and Material sheet, and a dialog with an AndroidView to track release.
+It reserves and consumes 24 dp at top and bottom because the two instrumentation hosts dispatch different system
+insets. Each motion step advances the paused Compose clock one frame. After waitForIdle for layout and draw,
+two host frame callbacks and three identical shots guard against late presentation of a separate dim layer.
+The tab action uses semantics because Android's touch ripple runs on RenderThread even with Compose paused.
+UiAutomation's cache is cleared before walking the active window. Test Storage carries the PNGs and frames.json
+under the run ID. The test checks weak references after the fifth dismissal and again after teardown.
+The report records the jar and APK hashes and rejects changes to those files during a run.
+See docs/conformance.md "Visual and motion checks".

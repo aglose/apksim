@@ -67,16 +67,6 @@ jobs:
           fi
           { echo "code=$code"; echo "startup=$startup"; echo "arm64=$arm64"; } >> "$GITHUB_OUTPUT"
           echo "code changes: $code, startup-gate: $startup, arm64: $arm64"
-      - name: Visual budgets can only tighten
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git cat-file -e "$BASE:scripts/visual-budget.json" 2>/dev/null; then
-            BASE_VISUAL_BUDGET=$(git show "$BASE:scripts/visual-budget.json")
-            export BASE_VISUAL_BUDGET
-          fi
-          python3 scripts/visual-conformance-check.py
       # Personal information (the owner's apps, employer, servers, emails) must never reach the repo. The terms are
       # the PRIVATE_DENYLIST secret, never printed: reports name the file and line or the commit, not the text.
       - name: No personal information
@@ -96,6 +86,16 @@ jobs:
           printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | scripts/hooks/check-private --text "pull request title or body" || status=1
           printf '%s\n' "$HEAD_REF" | scripts/hooks/check-private --text "branch name" || status=1
           exit $status
+      - name: Visual budgets can only tighten
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git cat-file -e "$BASE:scripts/visual-budget.json" 2>/dev/null; then
+            BASE_VISUAL_BUDGET=$(git show "$BASE:scripts/visual-budget.json")
+            export BASE_VISUAL_BUDGET
+          fi
+          python3 scripts/visual-conformance-check.py
 
   # The runtime, the test app and the image, once; the image goes to the legs as an artifact (~0.5 GB with zstd).
   build:
