@@ -147,6 +147,51 @@ class NativeLoaderTest {
     LoaderFixture.bionicExtras(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path),
   )
 
+  // Bionic's structs, constants and variadic functions against the host's (libcfixture.c), each struct with guard bytes
+  // after it: macOS's statfs, utsname, termios and mbstate_t are larger and overran the caller's, and its msync,
+  // unlinkat, signal and rlimit numbers differ.
+  private fun libc(name: String) =
+    LoaderFixture.checkLibc(name, InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path)
+
+  @Test fun unameIsLinux() = assertEquals("ok", libc("uname"))
+
+  @Test fun statfsAndStatvfsStayInsideTheirStructs() = assertEquals("ok", libc("statfs"))
+
+  @Test fun timevalsAndRusageAreLinuxs() = assertEquals("ok", libc("times"))
+
+  @Test fun tcgetattrStaysInsideTermios() = assertEquals("ok", libc("termios"))
+
+  @Test fun sigaltstackReportsWhatWasSet() = assertEquals("ok", libc("sigaltstack"))
+
+  @Test fun resourceLimitsHaveLinuxNumbers() = assertEquals("ok", libc("rlimits"))
+
+  @Test fun multibyteConversionsStayInsideMbstate() = assertEquals("ok", libc("multibyte"))
+
+  @Test fun fileFlagsAreLinuxs() = assertEquals("ok", libc("files"))
+
+  @Test fun signalNumbersAreLinuxs() = assertEquals("ok", libc("signals"))
+
+  @Test fun variadicFunctionsReadTheirArguments() = assertEquals("ok", libc("variadics"))
+
+  // On Linux printf's wide conversions are glibc's, by the process's locale ("C" in the image).
+  @Test fun wideTextIsUtf8InFormats() {
+    assumeTrue(mac)
+    assertEquals("ok", libc("wideText"))
+  }
+
+  // dlopen of a library that does not exist is NULL with a dlerror, so an app's probe falls back as on a device.
+  @Test fun dlopenFailsForALibraryThatIsNotThere() = assertEquals("ok", libc("dlopen"))
+
+  // System libraries apksim has nothing of (Vulkan, AAudio, OpenSL ES, NNAPI) are not there for a probe either.
+  @Test fun dlopenOfASystemLibraryWithNoImplementationFails() {
+    assumeTrue(mac)
+    assertEquals("none", libc("unimplemented"))
+  }
+
+  // Imports nothing implements fail as the function does: NULL, 0, an error number (issue 897: glGetStringi's -1 crashed
+  // the app in strlen).
+  @Test fun missingImportsFailAsTheFunctionDoes() = assertEquals("ok", MissingFixture.check())
+
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled
   // _00024 in the symbol): the binder compared against an unescaped '$' and left it unbound (issue 813).
   @Test fun overloadedNativesWithANestedClassInTheSignatureAreBound() {

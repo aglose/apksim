@@ -16,6 +16,13 @@ object LoaderFixture {
   /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, rtldNext, assignable, looperThread, looperJava*. */
   external fun check(name: String): String
 
+  /**
+   * Bionic calls whose structs, constants or calling convention differ from the host's, in [dir] (a writable folder):
+   * uname, statfs, times, termios, sigaltstack, rlimits, multibyte, files, signals, variadics, wideText, dlopen; `unimplemented`
+   * says "none" when dlopen finds none of the system libraries apksim has nothing of.
+   */
+  external fun checkLibc(name: String, dir: String): String
+
   /** Bionic-only fortified stdio/unistd calls, h_errno and ATrace, on a file in [dir] (a writable folder). */
   external fun bionicExtras(dir: String): String
 
