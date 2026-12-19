@@ -7,8 +7,10 @@ import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -30,8 +32,9 @@ public final class LazySystemServices {
   private record Entry(String serviceName, String className, char kind, String spec, String flagOwner, String flagMethod) {}
 
   private static volatile boolean tableLoaded;
-  private static Map<String, Entry> byService;
-  private static Map<String, Entry> byClass;
+  /** A service can have several rows, each under its own condition (an if and its else). */
+  private static Map<String, List<Entry>> byService;
+  private static Map<String, List<Entry>> byClass;
   private static final Set<String> ranInitializers = new HashSet<>();
   private static final Set<String> loadedServices = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -45,8 +48,8 @@ public final class LazySystemServices {
     if (tableLoaded) return;
     synchronized (LazySystemServices.class) {
       if (tableLoaded) return;
-      Map<String, Entry> sMap = new HashMap<>(256);
-      Map<String, Entry> cMap = new HashMap<>(256);
+      Map<String, List<Entry>> sMap = new HashMap<>(256);
+      Map<String, List<Entry>> cMap = new HashMap<>(256);
       ClassLoader cl = ClassLoader.getSystemClassLoader();
       try (InputStream in = cl.getResourceAsStream(RESOURCE)) {
         if (in != null) {
@@ -63,8 +66,8 @@ public final class LazySystemServices {
               String fOwner = p.length > 4 ? p[4] : "";
               String fMethod = p.length > 5 ? p[5] : "";
               Entry e = new Entry(svc, cls, kind, spec, fOwner, fMethod);
-              if (kind != 'A') sMap.putIfAbsent(svc, e);
-              cMap.putIfAbsent(cls, e);
+              if (kind != 'A') sMap.computeIfAbsent(svc, k -> new ArrayList<>(1)).add(e);
+              cMap.computeIfAbsent(cls, k -> new ArrayList<>(1)).add(e);
             }
           }
         }
@@ -98,25 +101,33 @@ public final class LazySystemServices {
     if (e.flagOwner.isEmpty()) return true;
     try {
       Class<?> c = Class.forName(e.flagOwner, true, ClassLoader.getSystemClassLoader());
-      Object r = c.getMethod(e.flagMethod).invoke(null);
-      return Boolean.TRUE.equals(r);
+      boolean not = e.flagMethod.startsWith("!");
+      Object r = c.getMethod(not ? e.flagMethod.substring(1) : e.flagMethod).invoke(null);
+      return (not ? Boolean.FALSE : Boolean.TRUE).equals(r);
     } catch (Throwable t) {
       return false;
     }
+  }
+
+  /** The first of a service's (or class's) rows whose condition holds, or null. */
+  private static Entry active(List<Entry> rows) {
+    if (rows != null) for (Entry e : rows) if (checkFlag(e)) return e;
+    return null;
   }
 
   /** Lazily instantiates and registers the fetcher (or runs the initializer) for {@code serviceName}. */
   public static Object loadFetcher(String serviceName) {
     if (serviceName == null) return null;
     ensureTable();
-    Entry e = byService.get(serviceName);
-    if (e == null) return null;
+    List<Entry> rows = byService.get(serviceName);
+    if (rows == null) return null;
     Object result;
     synchronized (LazySystemServices.class) {
       try {
         Object existing = getFetcher.invoke(null, serviceName);
         if (existing != null) return existing;
-        if (!checkFlag(e)) return null;
+        Entry e = active(rows);
+        if (e == null) return null;
         ClassLoader cl = ClassLoader.getSystemClassLoader();
         if (e.kind == 'F') {
           Class<?> mgr = Class.forName(e.className, false, cl);
@@ -177,18 +188,16 @@ public final class LazySystemServices {
   public static String serviceNameForClass(Class<?> serviceClass) {
     if (serviceClass == null) return null;
     ensureTable();
-    Entry e = byClass.get(serviceClass.getName());
-    if (e == null) return null;
-    if (!checkFlag(e)) return null;
-    return e.serviceName;
+    Entry e = active(byClass.get(serviceClass.getName()));
+    return e == null ? null : e.serviceName;
   }
 
   /** Returns the service name for a manager class or any of its superclasses (for {@link ServiceReport}). */
   static String serviceNameForHierarchy(Class<?> c) {
     ensureTable();
     for (Class<?> cur = c; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
-      Entry e = byClass.get(cur.getName());
-      if (e != null) return e.serviceName;
+      List<Entry> rows = byClass.get(cur.getName());
+      if (rows != null) return rows.get(0).serviceName;
     }
     return null;
   }
@@ -197,8 +206,8 @@ public final class LazySystemServices {
   public static String classNameForService(String serviceName) {
     if (serviceName == null) return null;
     ensureTable();
-    Entry e = byService.get(serviceName);
-    if (e == null || !checkFlag(e)) return null;
+    Entry e = active(byService.get(serviceName));
+    if (e == null) return null;
     String name = e.className;
     int sep = Math.max(name.lastIndexOf('.'), name.lastIndexOf('$'));
     return sep >= 0 ? name.substring(sep + 1) : name;

@@ -128,12 +128,38 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `-Dapksim.deps=true` in a running instance (read at start and again by `Probes.reload` as a standby takes the launch, so `--record-deps --standby` is warm; test runs never). Re-copy the file and put the two
   lines back at every Robolectric upgrade.
   Robolectric 4.18.1 adopted the sparse `Theme.SetTo` and reverse-loop `Theme.ApplyStyle` optimizations upstream;
-  apksim's copy keeps only clearing absent types (`packages_[p].types[t] = null`) in `Theme.SetTo`.
+  apksim's copy keeps clearing absent types (`packages_[p].types[t] = null`) in `Theme.SetTo` and adds `trimIdle()`
+  (clearing `cached_bags_` and `cachedResolvedValues` via `ConcurrentHashMap` on standby ready and first idle trim).
+- `org.robolectric.internal.bytecode.ShadowWrangler` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
+  path): Robolectric 4.18.1 added a permanent `ClassValueMap<ShadowMethods>` cache (`cachedShadowMethods`) that eagerly
+  calls `method.getParameters()` on every shadow method and pins ~1.9 MB of reflected `Method`, `Parameter`,
+  `AnnotationInvocationHandler`, and `LinkedHashMap` objects in Tenured for the life of the process. apksim's copy
+  guards `method.getParameters()` to methods with an `Object.class` parameter and replaces the four `ClassValueMap`
+  caches with clearable `ConcurrentHashMap`s dropped by `ShadowWrangler.trimIdle()` on standby ready (`Standby`) and
+  first idle trim (`HeapTrim`), bringing Android 17 idle and standby footprints back to Android 16 levels. Re-copy and
+  re-apply at every Robolectric upgrade.
 - `scripts/relocate-libs.java` `patchVelocityMovement`: `ShadowVelocityTracker.Movement.clear` also forgets its positions.
   Robolectric resets only the pointer count while `hasPointer` looks at the positions, so a recycled tracker counted an
   earlier gesture's samples, and a fling soon after another (or after a test whose clock had run further) got a wrong
   speed or none (`InputUpgradeTest.aFlingHasTheFingersSpeed`, after any test that had flung). The build fails if the
   class changes shape.
+- Android 17 (API 37) and Robolectric 4.18.1, where Robolectric changes its mind at 37 and apksim does not (each patch in
+  `relocate-libs.java` fails the build if what it patches is gone):
+  - `patchShadowView`: real draw traversals are not forced on. They draw each window a second time on the main thread,
+    beside HwRenderer or a screenshot: slower scrolling and captures of the frame before. Without them
+    `ShadowSimViewRootImpl.updateRenderTargetIfNeeded` keeps 37's `mRenderTargetIsValid` false while there is no
+    surface, or ViewRootImpl waits for a draw that never comes.
+  - `patchShadowChoreographer`: 37 keeps the vsync Choreographer. The one without vsync paces frames 15 ms apart
+    whatever `setFrameDelay` says: 66 fps for 118. Its DisplayEventReceiver shadow is capped at 36, and the capped
+    class's methods are not found through a subclass either, so `ShadowSimDisplayEventReceiver` declares each again
+    (and `nativeInit` with 37's arguments).
+  - `SimRunner.setUpApplicationState` turns 37's lock-free MessageQueue off (`setUseDeliQueue(false)`): it leaves
+    `mMessages` empty, which `settle`, the crawler and `Host` read, so `settle` answered while a message was due.
+  - `ShadowSimViewConfiguration`: the framework's own timeouts.
+  - `CppAssetManager2.Theme.SetTo` between two AssetManagers maps cookies and package ids and leaves out what the
+    destination cannot resolve, as AOSP has since Android 11 (`setToAcrossAssetManagers`); both managers first take the
+    framework's packages as they are now, or a copy into the first context of a second language lost every framework
+    reference (`ThemesUpgradeTest.aThemeCopiedToAnotherLanguageKeepsTheFrameworksReferences`, run alone).
 - The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
   Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
   `com.google.common` imports must be changed the same way, or it compiles against nothing.

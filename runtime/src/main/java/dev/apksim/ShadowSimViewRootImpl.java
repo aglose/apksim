@@ -67,6 +67,19 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
   }
 
   /**
+   * Whether the window can be drawn into: only with a valid surface, which is what Android 16 asked. Android 17 asks
+   * mRenderTargetIsValid instead and sets it after every relayout, but a window here has no surface (real draw
+   * traversals are off, scripts/relocate-libs.java): its renderer was then enabled again in every draw, which asked
+   * for another traversal, without end.
+   */
+  @Implementation(minSdk = 37)
+  protected void updateRenderTargetIfNeeded() {
+    org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "updateRenderTargetIfNeeded");
+    android.view.Surface surface = ReflectionHelpers.getField(realObject, "mSurface");
+    if (!surface.isValid()) ReflectionHelpers.setField(realObject, "mRenderTargetIsValid", false);
+  }
+
+  /**
    * A window going away, or stopping (which discards its views' display lists): a test movie or the viewer takes the
    * frame it still owes from the window's last draw first.
    */

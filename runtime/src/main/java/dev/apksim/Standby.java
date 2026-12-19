@@ -98,6 +98,8 @@ final class Standby {
     // ZipFile$Source CEN/entries), closing the already-opened JarFiles while single-threaded before listening.
     MappedClassPath.install(true);
     org.robolectric.res.android.ZipArchiveHandle.trimIdle();
+    org.robolectric.internal.bytecode.ShadowWrangler.trimIdle();
+    org.robolectric.res.android.CppAssetManager2.trimIdle();
     // First GC queues Cleaners (HardwareRenderer's native proxy) and Finalizers (ResStringPool) and advances the
     // SoftReference clock; runFinalization drains them; the second GC clears dead SoftReferences and trims pages.
     System.gc();

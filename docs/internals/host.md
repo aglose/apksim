@@ -228,7 +228,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   animations. Line k is at k * 1000 / hz ms rounded down, and `ms * hz / 1000` rounded down is not its inverse (8 ms
   gives line 0): until 2026-11-05 the loop took the line it stood on for the one before, waited for a line already
   passed, and spun the main thread for the rest of every frame (a core, headless, whenever anything animated).
-  `lineAtOrBefore(ms, hz)`/`lineAfter` are exact for every rate (checked for 1-120 Hz).
+  `lineAtOrBefore(ms, hz)`/`lineAfter` are exact for every rate (checked for 1-120 Hz). On the 120 Hz grid, `paceInner`
+  aligns real-time wakes to the exact nanosecond grid (`k * 1e9 / 120`, avoiding the 9 ms quantization step while the
+  looper clock still advances whole ms) and uses `parkPrecisely` (kernel park for most of the interval, finishing the
+  last ~0.25 ms without macOS's ~0.5-1.5 ms timer-coalescing overshoot) while animating.
 - Phone, foldable and tablet report a 24 dp (48 px) status bar and gesture-nav inset (Robolectric's `SystemUi`, set
   in `SystemBars.apply`; desktop and TV have none; `--status-bar`/`--nav-bar` and `bars` override it per bar, and a bar
   the app hides reports 0), and `useDeviceGestureThresholds` replaces Robolectric's 16 dp touch slop with the framework's 8 dp.

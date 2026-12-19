@@ -4113,7 +4113,7 @@ android.view.CompositionSamplingListener	nativeRegister	(JJIIII)V	unshadowed	int
 android.view.CompositionSamplingListener	nativeUnregister	(J)V	unshadowed	internal
 android.view.DisplayEventReceiver	nativeGetDisplayEventReceiverFinalizer	()J	unshadowed	internal
 android.view.DisplayEventReceiver	nativeGetLatestVsyncEventData	(J)Landroid/view/DisplayEventReceiver$VsyncEventData;	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver	internal
-android.view.DisplayEventReceiver	nativeInit	(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IJ)J	unshadowed	internal
+android.view.DisplayEventReceiver	nativeInit	(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IJ)J	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver	internal
 android.view.DisplayEventReceiver	nativeScheduleVsync	(J)V	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver	internal
 android.view.InputApplicationHandle	nativeDispose	()V	unshadowed	internal
 android.view.InputChannel	nativeDispose	(J)V	unshadowed	internal

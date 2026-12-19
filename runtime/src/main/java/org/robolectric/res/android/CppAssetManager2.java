@@ -1,8 +1,9 @@
-// apksim's copy of Robolectric 4.18.1's CppAssetManager2, ahead of it on the class path. Two changes. GetResource and
+// apksim's copy of Robolectric 4.18.1's CppAssetManager2, ahead of it on the class path. Three changes. GetResource and
 // GetBag(int, List) tell dev.apksim.ResourceHits which resource ids were resolved (-Dapksim.deps=true; one static read
-// otherwise), for the `deps resources` control command (docs/crawl-deps-spike.md). And SetConfiguration rebuilds
+// otherwise), for the `deps resources` control command (docs/crawl-deps-spike.md). SetConfiguration rebuilds
 // package groups if the filtered system table was widened for another locale (CppApkAssets), and Theme.SetTo clears
-// absent types. Everything else is Robolectric's file.
+// absent types. And Theme.setTo between AssetManagers copies what AOSP's does (setToAcrossAssetManagers). Everything
+// else is Robolectric's file.
 package org.robolectric.res.android;
 
 import static org.robolectric.res.android.ApkAssetsCookie.K_INVALID_COOKIE;
@@ -24,12 +25,15 @@ import apksim.relocated.com.google.common.annotations.VisibleForTesting;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.res.Fs;
 import org.robolectric.res.android.AssetDir.FileInfo;
 import org.robolectric.res.android.CppApkAssets.ForEachFileCallback;
@@ -227,13 +231,34 @@ public class CppAssetManager2 {
   // may need to be purged.
   private ResTable_config configuration_ = new ResTable_config();
 
+  private static final Set<CppAssetManager2> INSTANCES =
+      Collections.newSetFromMap(new WeakHashMap<>());
+
+  {
+    synchronized (INSTANCES) {
+      INSTANCES.add(this);
+    }
+  }
+
+  /** apksim: clears resolved-value and bag caches on idle/standby trim; rebuilt lazily on demand. */
+  public static void trimIdle() {
+    List<CppAssetManager2> live;
+    synchronized (INSTANCES) {
+      live = new ArrayList<>(INSTANCES);
+    }
+    for (CppAssetManager2 am : live) {
+      am.cached_bags_.clear();
+      am.cachedResolvedValues.clear();
+    }
+  }
+
   // Cached set of bags. These are cached because they can inherit keys from parent bags,
   // which involves some calculation.
   //  private std.unordered_map<int, util.unique_cptr<ResolvedBag>> cached_bags_;
-  private final Map<Integer, ResolvedBag> cached_bags_ = new HashMap<>();
+  private final Map<Integer, ResolvedBag> cached_bags_ = new ConcurrentHashMap<>();
 
   // Cached set of resolved resource values.
-  @VisibleForTesting final Map<Integer, ResolvedValue> cachedResolvedValues = new HashMap<>();
+  @VisibleForTesting final Map<Integer, ResolvedValue> cachedResolvedValues = new ConcurrentHashMap<>();
 
   //  };
 
@@ -464,9 +489,7 @@ public class CppAssetManager2 {
     // every manager built from the filtered table, not only this one, rebuilds its package groups when next
     // configured, or it would keep answering the first language's strings for the new one.
     CppApkAssets.ensureSystemLocale(configuration);
-    if (builtForSystemTable_ != CppApkAssets.systemTableGeneration() && apk_assets_ != null && !apk_assets_.isEmpty()) {
-      SetApkAssets(apk_assets_, false);
-    }
+    rebuildIfSystemTableChanged();
     final int diff = configuration_.diff(configuration);
     configuration_ = configuration;
 
@@ -474,6 +497,13 @@ public class CppAssetManager2 {
       RebuildFilterList();
       //      InvalidateCaches(static_cast<int>(diff));
       InvalidateCaches(diff);
+    }
+  }
+
+  /** Takes the packages of the framework's table as it is now, if it was read again since they were taken. */
+  private void rebuildIfSystemTableChanged() {
+    if (builtForSystemTable_ != CppApkAssets.systemTableGeneration() && apk_assets_ != null && !apk_assets_.isEmpty()) {
+      SetApkAssets(apk_assets_, false);
     }
   }
 
@@ -1796,6 +1826,10 @@ public class CppAssetManager2 {
       if (this == o) {
         return true;
       }
+      if (!copyOnlySystem && asset_manager_ != o.asset_manager_) {
+        setToAcrossAssetManagers(o);
+        return true;
+      }
 
       type_spec_flags_ = o.type_spec_flags_;
 
@@ -1855,8 +1889,108 @@ public class CppAssetManager2 {
       return true;
     }
 
-    //
+    // apksim: what Theme::SetTo has done since Android 11 (android17-release libs/androidfw/AssetManager2.cpp).
+    // Robolectric copies every package with the source's cookies and package ids, so a theme given to another APK's
+    // resources took attributes that mean something else there.
+    // ResourcesManager gives every AssetManager an APK is in the same ApkAssets, so identity tells what they share.
+    @SuppressWarnings("ReferenceEquality")
+    private void setToAcrossAssetManagers(final Theme o) {
+      // Packages are matched by identity below, so both must hold the same ones. AssetManager.setThemeTo has both locks.
+      o.asset_manager_.rebuildIfSystemTableChanged();
+      asset_manager_.rebuildIfSystemTableChanged();
+      List<CppApkAssets> srcAssets = o.asset_manager_.GetApkAssets();
+      List<CppApkAssets> dstAssets = asset_manager_.GetApkAssets();
+      int[] dstCookie = new int[srcAssets.size()];
+      for (int i = 0; i < dstCookie.length; i++) {
+        dstCookie[i] = kInvalidCookie;
+        for (int j = 0; j < dstAssets.size(); j++) {
+          if (srcAssets.get(i) == dstAssets.get(j)) {
+            dstCookie[i] = j;
+            break;
+          }
+        }
+      }
+
+      Clear();
+      type_spec_flags_ = o.type_spec_flags_;
+      for (int p = 0; p < o.packages_.length; p++) {
+        ThemePackage from = o.packages_[p];
+        if (from == null) continue;
+        for (int t = 0; t < from.types.length; t++) {
+          ThemeType type = from.types[t];
+          if (type == null) continue;
+          for (int i = 0; i < type.entry_count; i++) {
+            ThemeEntry entry = type.entries[i];
+            if (entry == null) continue;
+            int cookie = entry.cookie.intValue();
+            int mapped = cookie >= 0 && cookie < dstCookie.length ? dstCookie[cookie] : kInvalidCookie;
+            Res_value value = copyResourceValue(entry.value);
+            boolean reference =
+                (value.dataType == Res_value.TYPE_ATTRIBUTE
+                        || value.dataType == Res_value.TYPE_REFERENCE
+                        || value.dataType == Res_value.TYPE_DYNAMIC_ATTRIBUTE
+                        || value.dataType == Res_value.TYPE_DYNAMIC_REFERENCE)
+                    && value.data != 0;
+            if (mapped == kInvalidCookie) {
+              // Not in the destination: only a literal means the same there.
+              if (reference || value.dataType == Res_value.TYPE_STRING) continue;
+              mapped = 0;
+            } else if (reference) {
+              int id = packageIdIn(o, cookie, get_package_id(value.data));
+              if (id < 0) continue;
+              value = new Res_value(value.dataType, fix_package_id(value.data, id));
+            }
+
+            int attributePackage = p;
+            if (p != 0x01) {
+              int attribute = (p << 24) | (t << 16) | i;
+              ApkAssetsCookie owner =
+                  o.asset_manager_.FindEntry(attribute, (short) 0, new Ref<FindEntryResult>(null));
+              if (owner.intValue() == kInvalidCookie || dstCookie[owner.intValue()] == kInvalidCookie) continue;
+              attributePackage = packageIdIn(o, owner.intValue(), p);
+              if (attributePackage < 0) continue;
+            }
+
+            ThemePackage to = packages_[attributePackage];
+            if (to == null) to = packages_[attributePackage] = new ThemePackage();
+            ThemeType toType = to.types[t];
+            if (toType == null) {
+              toType = to.types[t] = new ThemeType();
+              toType.entry_count = type.entry_count;
+              toType.entries = new ThemeEntry[type.entry_count];
+            } else if (toType.entry_count < type.entry_count) {
+              toType.entries = Arrays.copyOf(toType.entries, type.entry_count);
+              toType.entry_count = type.entry_count;
+            }
+            ThemeEntry copy = new ThemeEntry();
+            copy.cookie = ApkAssetsCookie.forInt(mapped);
+            copy.type_spec_flags = entry.type_spec_flags;
+            copy.value = value;
+            toType.entries[i] = copy;
+          }
+        }
+      }
+    }
+
+    // The id here of the package that has [packageId] in `o` and comes from its APK [cookie], or -1.
+    private int packageIdIn(Theme o, int cookie, int packageId) {
+      for (LoadedPackage loaded : o.asset_manager_.GetApkAssets().get(cookie).GetLoadedArsc().GetPackages()) {
+        if (o.asset_manager_.assignedPackageId(loaded) == packageId) return asset_manager_.assignedPackageId(loaded);
+      }
+      return -1;
+    }
   } // namespace android
+
+  // AssetManager2::GetAssignedPackageId, which Robolectric has not.
+  @SuppressWarnings("ReferenceEquality")
+  private int assignedPackageId(LoadedPackage loaded) {
+    for (PackageGroup group : package_groups_) {
+      for (ConfiguredPackage p : group.packages_) {
+        if (p.loaded_package_ == loaded) return group.dynamic_ref_table.mAssignedPackageId & 0xff;
+      }
+    }
+    return -1;
+  }
 
   public List<AssetPath> getAssetPaths() {
     ArrayList<AssetPath> assetPaths = new ArrayList<>(apk_assets_.size());

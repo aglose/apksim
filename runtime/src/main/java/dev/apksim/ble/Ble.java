@@ -572,32 +572,34 @@ public final class Ble {
     public void registerAndStartScan(IScannerCallback callback, ScanSettings settings, List<ScanFilter> filters,
         WorkSource ws, AttributionSource source) {
       enforceScan("ScanController registerAndStartScan", source);
+      Scanner s = new Scanner();
       synchronized (LOCK) {
-        int id = nextId++;
-        boolean tooOften = scanningTooFrequently();
-        Scanner s = null;
-        if (!tooOften) {
-          s = new Scanner();
-          s.id = id;
-          s.cb = callback;
-          s.settings = settings;
-          s.filters = filters;
-          scanners.put(id, s);
+        if (scanningTooFrequently()) {
+          // Later, as from the Bluetooth process: the framework files the callback once this call has returned, and
+          // an answer before that would leave it filed as already started.
+          deliverOn(registrar, () -> registered(callback, ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY, -1));
+          return;
         }
-        Scanner started = s;
-        // From another thread: the caller may wait for it, and startScanner delivers matches after registration.
-        deliverOn(registrar, () -> {
-          try {
-            callback.onScannerRegistered(tooOften ? ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY : GATT_SUCCESS, tooOften ? -1 : id);
-          } catch (RemoteException e) {
-            throw e.rethrowAsRuntimeException();
-          }
-          if (started != null) {
-            synchronized (LOCK) {
-              if (scanners.get(id) == started && !started.started) startScanner(started);
-            }
-          }
-        });
+        s.id = nextId++;
+        s.cb = callback;
+        s.settings = settings;
+        s.filters = filters;
+        scanners.put(s.id, s);
+      }
+      // Before this call returns, so that the report delay and the matches count from startScan on the simulated
+      // clock. Android 17's startScan no longer waits for the registration, so a device has a moment in which
+      // stopScan finds no scanner to stop; here there is none.
+      registered(callback, GATT_SUCCESS, s.id);
+      synchronized (LOCK) {
+        if (scanners.get(s.id) == s) startScanner(s);
+      }
+    }
+
+    private static void registered(IScannerCallback callback, int status, int id) {
+      try {
+        callback.onScannerRegistered(status, id);
+      } catch (RemoteException e) {
+        throw e.rethrowAsRuntimeException();
       }
     }
 

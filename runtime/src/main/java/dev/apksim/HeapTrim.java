@@ -107,6 +107,8 @@ public final class HeapTrim {
               AppClasses.trimIdle();
               InstallState.trimIdle();
               org.robolectric.res.android.ZipArchiveHandle.trimIdle();
+              org.robolectric.internal.bytecode.ShadowWrangler.trimIdle();
+              org.robolectric.res.android.CppAssetManager2.trimIdle();
               System.gc();
               Thread.sleep(20);
               if (wanted) {

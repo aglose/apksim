@@ -544,6 +544,86 @@ public class RelocateLibs {
     };
   }
 
+  /**
+   * Patches {@code ShadowView.areRealDrawTraversalsEnabled} so SDK 37 does not force real draw traversals on (33 and
+   * up can still opt in with {@code -Drobolectric.useRealDrawTraversals=true}). They give each window a surface that
+   * ViewRootImpl draws on the main thread, beside the frame HwRenderer or a screenshot draws: scrolling fell from
+   * ~100 to ~70 fps and captures read stale frames (docs/internals/robolectric-overrides.md).
+   */
+  static ClassVisitor patchShadowView(ClassVisitor next) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      private int patched;
+
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if (!"areRealDrawTraversalsEnabled".equals(name)) return out;
+        return new MethodVisitor(Opcodes.ASM9, out) {
+          @Override public void visitIntInsn(int op, int operand) {
+            if (op == Opcodes.BIPUSH && operand == 37) {
+              patched++;
+              super.visitIntInsn(Opcodes.SIPUSH, Short.MAX_VALUE);
+              return;
+            }
+            super.visitIntInsn(op, operand);
+          }
+        };
+      }
+
+      @Override public void visitEnd() {
+        // A Robolectric upgrade that changes the method must not bring the second draw back unnoticed.
+        if (patched != 1) throw new IllegalStateException("ShadowView.areRealDrawTraversalsEnabled: SDK 37 check not found");
+        super.visitEnd();
+      }
+    };
+  }
+
+  /**
+   * Keeps Robolectric's vsync-driven Choreographer on SDK 37, as on 36. For 37 it picks one without vsync
+   * ({@code ShadowPausedNoVsyncChoreographer}), where the framework paces frames with a delay of its own that Robolectric
+   * sets to 15 ms and {@code ShadowChoreographer.setFrameDelay} does not reach: Host's running instances drew 66 fps
+   * instead of 118, and {@code --realtime-clock}, which posts each frame from DisplayEventReceiver, saw none. The
+   * receiver's side is {@code ShadowSimDisplayEventReceiver}. Also leaves the framework its own default frame delay
+   * (10 ms), which startup delays subtract.
+   */
+  static ClassVisitor patchShadowChoreographer(ClassVisitor next, boolean picker) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      private int patched;
+
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if (picker && "pickShadowClass".equals(name) && (access & Opcodes.ACC_BRIDGE) == 0) {
+          return new MethodVisitor(Opcodes.ASM9, out) {
+            @Override public void visitIntInsn(int op, int operand) {
+              if (op == Opcodes.BIPUSH && operand == 36) {
+                patched++;
+                super.visitIntInsn(Opcodes.SIPUSH, Short.MAX_VALUE);
+                return;
+              }
+              super.visitIntInsn(op, operand);
+            }
+          };
+        }
+        if (!picker && "getDefaultFrameDelay".equals(name)) {
+          return new MethodVisitor(Opcodes.ASM9, out) {
+            @Override public org.objectweb.asm.AnnotationVisitor visitAnnotation(String d, boolean visible) {
+              if (!d.equals("Lorg/robolectric/annotation/Implementation;")) return super.visitAnnotation(d, visible);
+              patched++;  // no longer a shadow of the framework's method, only Robolectric's own default
+              return null;
+            }
+          };
+        }
+        return out;
+      }
+
+      @Override public void visitEnd() {
+        if (patched != 1) throw new IllegalStateException("ShadowChoreographer" + (picker ? "$Picker" : "") + " has changed");
+        super.visitEnd();
+      }
+    };
+  }
+
   /** Minimal superclass/interface index across input jars for {@code COMPUTE_FRAMES} when upgrading pre-Java-6 bytecode. */
   static final class Hierarchy {
     final Map<String, String> superOf = new HashMap<>();
@@ -695,6 +775,12 @@ public class RelocateLibs {
             cv = patchShadowServiceManagerBinderService(cv);
           } else if (n.equals("org/robolectric/shadows/ShadowVelocityTracker$Movement.class")) {
             cv = patchVelocityMovement(cv);
+          } else if (n.equals("org/robolectric/shadows/ShadowChoreographer.class")) {
+            cv = patchShadowChoreographer(cv, false);
+          } else if (n.equals("org/robolectric/shadows/ShadowChoreographer$Picker.class")) {
+            cv = patchShadowChoreographer(patchShadowPicker(cv, sup), true);
+          } else if (n.equals("org/robolectric/shadows/ShadowView.class")) {
+            cv = patchShadowView(cv);
           } else if ("org/robolectric/shadows/GraphicsShadowPicker".equals(sup)
               || "org/robolectric/shadows/SQLiteShadowPicker".equals(sup)
               || "org/robolectric/shadows/LooperShadowPicker".equals(sup)) {

@@ -13,7 +13,6 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ApksimClock;
 import org.robolectric.shadows.ShadowChoreographer;
-import org.robolectric.shadows.ShadowDisplayEventReceiver;
 import org.robolectric.shadows.ShadowPausedSystemClock;
 import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.reflector.Direct;
@@ -249,10 +248,10 @@ final class RealTimeClock {
 
   /** DisplayEventReceiver with a vsync message for each frame asked for; registered only with the switch on. */
   @Implements(DisplayEventReceiver.class)
-  public static class ShadowRealTimeDisplayEventReceiver extends ShadowDisplayEventReceiver {
+  public static class ShadowRealTimeDisplayEventReceiver extends ShadowSimDisplayEventReceiver {
     @Implementation
     protected static void nativeScheduleVsync(long receiverPtr) {
-      ShadowDisplayEventReceiver.nativeScheduleVsync(receiverPtr);
+      ShadowSimDisplayEventReceiver.nativeScheduleVsync(receiverPtr);
       vsyncWanted();
     }
   }

@@ -1008,12 +1008,38 @@ public class Host {
         wait = next == 0 ? 1_000_000_000L / 120  // a drag's next move, with no frame asked for yet
             : Math.min(1_000_000_000L / 120, (vsyncMs - nowMs) * 1_000_000 - (System.nanoTime() - clockSynced));
       } else {
-        long nextLine = lineAfter(nowMs, 120) + 1;
-        wait = (nextLine - nowMs) * 1_000_000 - (System.nanoTime() - clockSynced);
+        long nextLine = lineAfter(nowMs, 120);
+        // Pace real-time wakes on the exact 120 Hz nanosecond grid (k * 1e9 / 120) while the looper clock steps
+        // whole ms (8, 8, 9 ms): eliminates the 0.67 ms 9 ms quantization spike so every frame lands 8.33 ms apart.
+        long k = (nextLine * 120 + 999) / 1000;
+        long subMsNanos = (k * 1_000_000_000L / 120) - nextLine * 1_000_000L;
+        wait = (nextLine - nowMs) * 1_000_000L + subMsNanos + 50_000L - (System.nanoTime() - clockSynced);
       }
     }
     if (!wanted && quiet && idleWait(clockSynced)) return;
-    if (wait > 50_000L && wakeCount.get() == turnWakes && Control.QUEUE.isEmpty()) LockSupport.parkNanos(wait);
+    if (wait > 50_000L && wakeCount.get() == turnWakes && Control.QUEUE.isEmpty()) {
+      if (wanted) parkPrecisely(System.nanoTime() + wait);
+      else LockSupport.parkNanos(wait);
+    }
+  }
+
+  /**
+   * Parks until {@code deadline} while animating at 120 Hz without macOS's ~0.5-1.5 ms timer coalescing overshoot:
+   * sleeps most of the interval in the kernel (0 CPU) and finishes the last ~0.25 ms with a short spin-wait so
+   * consecutive frames stay on the 120 Hz grid / display vsync. Exits immediately on input or control commands.
+   */
+  private void parkPrecisely(long deadline) {
+    while (wakeCount.get() == turnWakes && Control.QUEUE.isEmpty()) {
+      long rem = deadline - System.nanoTime();
+      if (rem <= 0) return;
+      if (rem > 1_200_000L) {
+        LockSupport.parkNanos(rem - 900_000L);
+      } else if (rem > 300_000L) {
+        LockSupport.parkNanos(rem - 200_000L);
+      } else {
+        Thread.onSpinWait();
+      }
+    }
   }
 
   private final Memory memory = new Memory();

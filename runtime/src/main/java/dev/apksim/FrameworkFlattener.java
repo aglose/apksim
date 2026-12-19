@@ -83,7 +83,7 @@ public final class FrameworkFlattener {
   private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
   private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
   private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
-  private static final String VERSION = "b2-v15";
+  private static final String VERSION = "b2-v16";
   /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
   private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
   private static final String STATICS_SUFFIX = "$ApksimStatics";
@@ -1323,16 +1323,26 @@ public final class FrameworkFlattener {
           inInitializing = prev != null && prev.getOpcode() == Opcodes.ICONST_1;
           continue;
         }
-        // Track Flags.foo() followed by IFEQ skipLabel
-        if (n instanceof org.objectweb.asm.tree.JumpInsnNode ji && ji.getOpcode() == Opcodes.IFEQ) {
+        // A condition: Flags.foo() and a jump over what it guards. IFNE guards with !Flags.foo(), written "!foo".
+        if (n instanceof org.objectweb.asm.tree.JumpInsnNode ji
+            && (ji.getOpcode() == Opcodes.IFEQ || ji.getOpcode() == Opcodes.IFNE)) {
           var prev = prevReal(n);
           if (prev instanceof org.objectweb.asm.tree.MethodInsnNode fm
               && fm.getOpcode() == Opcodes.INVOKESTATIC
               && "()Z".equals(fm.desc)) {
             flagOwner = fm.owner.replace('/', '.');
-            flagMethod = fm.name;
+            flagMethod = (ji.getOpcode() == Opcodes.IFNE ? "!" : "") + fm.name;
             flagSkipLabel = ji.label;
           }
+          continue;
+        }
+        // An else branch: a jump over it just before the label the condition skips to.
+        if (flagSkipLabel != null
+            && n instanceof org.objectweb.asm.tree.JumpInsnNode ji
+            && ji.getOpcode() == Opcodes.GOTO
+            && nextReal(flagSkipLabel) == nextReal(n)) {
+          flagMethod = flagMethod.startsWith("!") ? flagMethod.substring(1) : "!" + flagMethod;
+          flagSkipLabel = ji.label;
           continue;
         }
         // Pattern 1: registerService("name", Cls.class, new SystemServiceRegistry$N())
@@ -1385,44 +1395,16 @@ public final class FrameworkFlattener {
             && mi.getOpcode() == Opcodes.INVOKESTATIC
             && "()V".equals(mi.desc)
             && !ssr.equals(mi.owner)) {
-          ZipEntry iz = zf.getEntry(mi.owner + ".class");
-          if (iz == null) continue;
-          org.objectweb.asm.tree.ClassNode icn = new org.objectweb.asm.tree.ClassNode(ASM);
-          try (InputStream iin = zf.getInputStream(iz)) {
-            new ClassReader(iin.readAllBytes()).accept(icn, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-          }
           String spec = mi.owner.replace('/', '.') + "#" + mi.name;
-          for (org.objectweb.asm.tree.MethodNode im : icn.methods) {
-            for (var x = im.instructions.getFirst(); x != null; x = x.getNext()) {
-              if (x instanceof org.objectweb.asm.tree.MethodInsnNode reg
-                  && reg.getOpcode() == Opcodes.INVOKESTATIC
-                  && ssr.equals(reg.owner)
-                  && reg.name.startsWith("register")
-                  && reg.name.endsWith("Service")) {
-                // Scan backwards for ldc String (svcName) and ldc Type (mgrClass).
-                String svcName = null;
-                String mgrClass = null;
-                var cur = prevReal(x);
-                for (int step = 0; step < 12 && cur != null; step++, cur = prevReal(cur)) {
-                  if (cur instanceof org.objectweb.asm.tree.LdcInsnNode ldc) {
-                    if (mgrClass == null && ldc.cst instanceof Type t && t.getSort() == Type.OBJECT) {
-                      mgrClass = t.getClassName();
-                    } else if (mgrClass != null && svcName == null && ldc.cst instanceof String s) {
-                      svcName = s;
-                      break;
-                    }
-                  }
-                }
-                if (svcName != null && mgrClass != null) {
-                  tsv.append("I\t").append(svcName)
-                      .append('\t').append(mgrClass)
-                      .append('\t').append(spec)
-                      .append('\t').append(flagOwner)
-                      .append('\t').append(flagMethod).append('\n');
-                  initServiceCount++;
-                }
-              }
-            }
+          List<String[]> found = new ArrayList<>();
+          initializerServices(zf, mi.owner, mi.name, 0, found);
+          for (String[] f : found) {
+            tsv.append("I\t").append(f[0])
+                .append('\t').append(f[1])
+                .append('\t').append(spec)
+                .append('\t').append(flagOwner)
+                .append('\t').append(flagMethod).append('\n');
+            initServiceCount++;
           }
         }
       }
@@ -1434,6 +1416,60 @@ public final class FrameworkFlattener {
       int total = directCount + initServiceCount;
       return new LazyRegistryPlan(tsv.toString().getBytes(StandardCharsets.UTF_8), Math.max(256, total + 32));
     }
+  }
+
+  /**
+   * The services (name, manager class) an initializer class registers. One that registers none itself passes the call
+   * on (TelecomDependencies.registerServiceWrapper to DependencyAdapter to TelecomFrameworkInitializer): followed.
+   */
+  private static void initializerServices(ZipFile zf, String owner, String method, int depth, List<String[]> out)
+      throws IOException {
+    ZipEntry iz = zf.getEntry(owner + ".class");
+    if (iz == null || depth > 3) return;
+    org.objectweb.asm.tree.ClassNode icn = new org.objectweb.asm.tree.ClassNode(ASM);
+    try (InputStream iin = zf.getInputStream(iz)) {
+      new ClassReader(iin.readAllBytes()).accept(icn, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    }
+    for (org.objectweb.asm.tree.MethodNode im : icn.methods) {
+      for (var x = im.instructions.getFirst(); x != null; x = x.getNext()) {
+        if (x instanceof org.objectweb.asm.tree.MethodInsnNode reg
+            && reg.getOpcode() == Opcodes.INVOKESTATIC
+            && "android/app/SystemServiceRegistry".equals(reg.owner)
+            && reg.name.startsWith("register")
+            && reg.name.endsWith("Service")) {
+          // Scan backwards for ldc String (the name) and ldc Type (the manager class).
+          String svcName = null;
+          String mgrClass = null;
+          var cur = prevReal(x);
+          for (int step = 0; step < 12 && cur != null; step++, cur = prevReal(cur)) {
+            if (cur instanceof org.objectweb.asm.tree.LdcInsnNode ldc) {
+              if (mgrClass == null && ldc.cst instanceof Type t && t.getSort() == Type.OBJECT) {
+                mgrClass = t.getClassName();
+              } else if (mgrClass != null && svcName == null && ldc.cst instanceof String str) {
+                svcName = str;
+                break;
+              }
+            }
+          }
+          if (svcName != null && mgrClass != null) out.add(new String[] {svcName, mgrClass});
+        }
+      }
+    }
+    if (!out.isEmpty()) return;
+    for (org.objectweb.asm.tree.MethodNode im : icn.methods) {
+      if (!im.name.equals(method) && !im.name.endsWith("$" + method)) continue;
+      for (var x = im.instructions.getFirst(); x != null; x = x.getNext()) {
+        if (x instanceof org.objectweb.asm.tree.MethodInsnNode call && call.getOpcode() == Opcodes.INVOKESTATIC
+            && "()V".equals(call.desc) && !call.owner.equals(owner)) {
+          initializerServices(zf, call.owner, call.name, depth + 1, out);
+        }
+      }
+    }
+  }
+
+  private static org.objectweb.asm.tree.AbstractInsnNode nextReal(org.objectweb.asm.tree.AbstractInsnNode n) {
+    for (var p = n.getNext(); p != null; p = p.getNext()) if (p.getOpcode() >= 0) return p;
+    return null;
   }
 
   private static org.objectweb.asm.tree.AbstractInsnNode prevReal(org.objectweb.asm.tree.AbstractInsnNode n) {
