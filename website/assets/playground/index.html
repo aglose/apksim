@@ -7,7 +7,19 @@
 <title>Playground · apksim</title>
 <link rel="icon" href="../logo.svg">
 <link rel="stylesheet" href="playground.css">
-<script>if (new URLSearchParams(location.search).has("embed")) document.documentElement.className = "embed";</script>
+<script>
+  const root = document.documentElement;
+  if (new URLSearchParams(location.search).has("embed")) root.classList.add("embed");
+  // The site's explicit theme can differ from the browser's preferred scheme.
+  const palette = window.frameElement?.closest("[data-md-color-scheme]");
+  const preference = matchMedia("(prefers-color-scheme: dark)");
+  function syncPalette() {
+    root.classList.toggle("night", palette ? palette.dataset.mdColorScheme === "slate" : preference.matches);
+  }
+  syncPalette();
+  if (palette) new MutationObserver(syncPalette).observe(palette, {attributeFilter:["data-md-color-scheme"]});
+  else preference.addEventListener("change", syncPalette);
+</script>
 <script defer src="demo.js"></script>
 <script defer src="launch.js"></script>
 </head>
@@ -30,20 +42,20 @@
         <div class="bar"><strong>ComposeApp</strong><button data-action="menu" aria-expanded="false" aria-label="Sample menu">⋮</button></div>
         <div id="menu" hidden><button data-action="clear">Clear saved places</button><button data-action="zero">Reset counter</button></div>
         <div id="screen"></div>
-        <button id="fab" data-action="count" aria-label="Increase counter">+</button>
+        <button id="fab" tabindex="0" data-action="count" aria-label="Increase counter">+</button>
         <nav aria-label="Sample screens"></nav>
         <div class="gesture"></div>
         <output id="toast" aria-live="polite"></output>
       </div>
     </div>
     <div class="tools" role="group" aria-label="Demo controls">
-      <button data-action="theme" aria-label="Light or dark app" title="Light or dark app"></button>
+      <button data-action="theme" aria-label="Dark app theme" aria-pressed="false" title="Light or dark app"></button>
       <button data-action="reset" aria-label="Reset demo" title="Reset demo"></button>
       <a class="expand" target="_top" href="./" aria-label="Open playground" title="Open playground"></a>
     </div>
     <div class="caption"><i></i> Interactive web demo <span>·</span> <span id="hint">Tap a heart to save</span></div>
     <noscript>
-      <style>.phone,.tools,.caption,.orbit,form{display:none}</style>
+      <style>.phone,.tools,.caption,.orbit,.mast,.launcher{display:none}main{display:block;padding:0}.studio{height:100svh;padding:0;top:0}</style>
       <img src="../showcase/pair.webp" width="600" height="574" style="width:100%;height:auto" alt="The sample in dark and light mode">
       Enable JavaScript to try the demo.
     </noscript>
@@ -66,7 +78,7 @@
         <div id="publisher" hidden>
           <label for="version">Bundle version code</label>
           <input id="version" type="text" placeholder="e.g. 42" inputmode="numeric" maxlength="10">
-          <p>For your own published app. The helper downloads the signed universal APK using your local <a href="https://developers.google.com/android-publisher/getting_started">Play Developer API access</a>. Requires Google Application Default Credentials with publisher access and <code>google-auth[requests]</code> in your active Python environment.</p>
+          <p>For your own published app. The helper downloads the signed universal APK using your local <a href="https://developers.google.com/android-publisher/getting_started">Play Developer API access</a>. Use a service account invited to the app in Play Console. Configure <a href="https://cloud.google.com/docs/authentication/application-default-credentials">Application Default Credentials</a> locally and install <code>google-auth[requests]</code> in your Python virtual environment.</p>
         </div>
         <p id="device">Install the app through Google Play on an Android device you control. Connect it to your Mac and authorize <a href="https://developer.android.com/tools/adb">adb</a>. The helper checks the recorded installer and copies the installed APK and splits.</p>
         <p class="notice">A listing alone cannot supply an APK or guarantee its safety. Only run apps you trust and have permission to use. Some apps require unsupported <a href="../../limitations/">Google services</a>.</p>
@@ -77,8 +89,8 @@
     <div id="ready" hidden>
       <h2 tabindex="-1">Launch on your Mac</h2>
       <ol>
-        <li><a href="../../quickstart/">Install apksim</a> and Python 3, then <a href="apksim-play.py" download>download the helper</a> to Downloads. <a href="https://github.com/aglose/apksim/blob/main/website/assets/playground/apksim-play.py" target="_blank" rel="noopener">View source ↗</a></li>
-        <li>Run this command in Terminal. Keep it open during the session.</li>
+        <li><a href="../../quickstart/">Install apksim</a> 0.89.0 or later and Python 3.9+, then <a href="apksim-play.py" download>download the helper</a> to Downloads. <a href="https://github.com/aglose/apksim/blob/main/website/assets/playground/apksim-play.py" target="_blank" rel="noopener">View source ↗</a></li>
+        <li>Run this command in Terminal. It starts the app with network access. Keep Terminal open during the session.</li>
       </ol>
       <div class="command"><code></code><button type="button" id="copy">Copy</button></div>
       <p>Your browser opens the local simulator. Press Ctrl+C in Terminal to stop it.</p>

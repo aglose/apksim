@@ -19,11 +19,12 @@ hide:
 [Get started →](quickstart.md){ .md-button }
 
 <p class="hero-release"><a href="site-assets/playground/index.html#play">Run an app from Google Play ↗</a></p>
+<a class="skip-demo" href="#after-demo">Skip the interactive demo</a>
 </div>
 <iframe class="try-demo" title="Interactive web version of the sample app" src="site-assets/playground/index.html?embed=1"></iframe>
 </div>
 
-<div class="benchline" markdown>
+<div class="benchline" id="after-demo" tabindex="-1" markdown>
 <div><strong>0.20 s</strong>Warm first frame</div>
 <div><strong>120 Hz</strong>Peak refresh rate</div>
 <div><strong>70 MB</strong>Idle sample app</div>

@@ -2,15 +2,13 @@
 [hidden] { display:none!important }
 .embed .mast, .embed .launcher, html:not(.embed) .expand { display:none }
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --ink:#231937; --paper:#fff; --sub:#665e78; --accent:#5c36c5; --stroke:#ded8ed;
   --surface:#f5f3fc; --bright:#d0ffad;
   font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   color:var(--ink); background:var(--paper);
 }
-@media (prefers-color-scheme:dark) {
-  :root { --paper:#181524; --ink:#faf7ff; --sub:#c3bbd6; --accent:#c7b4ff; --stroke:#423953; --surface:#221d33 }
-}
+.night { color-scheme:dark; --paper:#181524; --ink:#faf7ff; --sub:#c3bbd6; --accent:#c7b4ff; --stroke:#423953; --surface:#221d33 }
 body, h1, h2, p { margin:0 }
 a { color:var(--accent); text-underline-offset:3px }
 button,input,select,textarea { font:inherit; color:inherit; accent-color:var(--accent) }
@@ -44,6 +42,7 @@ fieldset label:focus-within { outline:2px solid var(--accent) }
 .primary span { font-size:1.4rem; line-height:1; transition:transform .2s }
 .primary:hover span { transform:translateX(4px) }
 #error { color:var(--accent); margin:.65rem 0 0 }
+code { overflow-wrap: anywhere }
 footer, #ready { border-top:1px solid var(--stroke); margin-top:1.35rem; padding-top:1.2rem }
 #ready ol { padding-left:1.25rem }
 #ready li + li { margin-top:.45rem }

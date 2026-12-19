@@ -53,14 +53,24 @@
       <button data-action="open" data-id="${id}"><b class="shape s${id%3}">${id}</b>
       <span>Item ${id}<small>${city} · ${days} days</small></span>${icon("next")}</button>${heart(id)}</div>`).join("") ||
       `<p>${state.onlySaved && !state.saved.size ? "Tap a heart in All to save a place." : "No matching places."}</p>`;
+    if (filtered.length) currentRow($("#places .place"));
   }
+  function currentRow(row) {
+    for (const control of screen.querySelectorAll(".place button")) {
+      control.tabIndex = row.contains(control) ? 0 : -1;
+    }
+  }
+  screen.addEventListener("focusin", e => {
+    const row = e.target.closest(".place");
+    if (row) currentRow(row);
+  });
   function home() {
     screen.innerHTML = `<div class="counter" style="--angle:${state.count * 30}deg"><small>Where to next?</small>
       <strong aria-live="polite">FAB clicks: ${state.count}</strong><small>Tap + to count.<br>Plan your trip below.</small></div>
       <label class="search">${icon("search")}<input type="search" placeholder="Search places" aria-label="Search places"></label>
       <div class="filters"><button data-action="all" aria-pressed="${!state.onlySaved}">All</button>
       <button id="saved" data-action="saved" aria-pressed="${state.onlySaved}"></button><small id="total"></small></div>
-      <div id="places"></div>`;
+      <div id="places" role="group" aria-label="Places. Use the up and down arrow keys to change rows."></div>`;
     const search = $("input[type=search]");
     search.value = state.query;
     search.oninput = () => { state.query = search.value; screen.scrollTop = 0; list(); };
@@ -85,10 +95,23 @@
     $("textarea").value = state.note;
     $("textarea").oninput = e => state.note = e.target.value;
   }
+  // Tab visits one row's two actions. Arrow keys move between places in the same column.
+  screen.addEventListener("keydown", e => {
+    const row = e.target.closest(".place");
+    if (!row || !["ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = {ArrowUp:row.previousElementSibling, ArrowDown:row.nextElementSibling,
+                  Home:row.parentNode.firstElementChild, End:row.parentNode.lastElementChild}[e.key];
+    next?.querySelector('[data-action="' + e.target.dataset.action + '"]').focus();
+  });
+  function applyTheme() {
+    $(".glass").classList.toggle("dark", state.dark);
+    $('.tools [data-action="theme"]').setAttribute("aria-pressed", String(state.dark));
+  }
   function render() {
     $("#toast").textContent = "";
     $("#hint").textContent = state.detail ? "Plan a sample trip" : tabs[state.tab];
-    $(".glass").classList.toggle("dark",state.dark);
+    applyTheme();
     $("nav").innerHTML = Object.keys(tabs).map(tab => `<button aria-pressed="${state.tab===tab}" data-action="tab" data-tab="${tab}">${icon(tab)}${tab}</button>`).join("");
     $("#fab").hidden = !!state.detail || state.tab !== "Home";
     screen.scrollTop = 0;
@@ -108,10 +131,20 @@
     $("#menu").hidden = !open;
     $('[data-action="menu"]').setAttribute("aria-expanded", String(open));
   }
+  function back() {
+    const id = state.detail.id;
+    state.detail = null;
+    render();
+    screen.scrollTop = homeScroll;
+    $('#places [data-action="open"][data-id="' + id + '"]')?.focus({preventScroll:true});
+    if (!screen.contains(document.activeElement)) $("#saved").focus();
+  }
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
-    if (!$("#menu").hidden) menu(false);
-    else if (state.detail) { state.detail = null; render(); }
+    if (!$("#menu").hidden) {
+      menu(false);
+      $('[data-action="menu"]').focus();
+    } else if (state.detail) back();
   });
   document.addEventListener("click", e => {
     const button = e.target.closest("[data-action]");
@@ -120,12 +153,13 @@
     if (!button) return;
     const {action,tab} = button.dataset;
     const id = Number(button.dataset.id);
+    const scroll = screen.scrollTop;
     switch (action) {
       case "theme":
         state.dark = !state.dark;
-        if (state.tab === "Settings") render();
-        else $(".glass").classList.toggle("dark", state.dark);
-        return;
+        applyTheme();
+        if (state.tab !== "Settings") return;
+        break;
       case "tab": state.tab = tab; state.detail = null; break;
       case "reset": state = fresh(); break;
       case "count":
@@ -135,12 +169,15 @@
       case "zero": state.count = 0; break;
       case "clear": state.saved.clear(); break;
       case "open": homeScroll = screen.scrollTop; state.detail = places[id - 1]; break;
-      case "back": state.detail = null; break;
+      case "back": return back();
       case "book":
         state.trips.push(state.detail.city + " · " + $(".detail select").value + " travelling");
         state.bookings.push(($(".detail input[type=date]").value || "Dates open") + " · $" + $(".detail input[type=range]").value);
         state.detail = null; state.tab = "Trips";
-        render(); toast("Added to Trips"); return;
+        render();
+        $(".trip:last-of-type").focus();
+        toast("Added to Trips");
+        return;
       case "save":
         if (state.saved.has(id)) state.saved.delete(id); else state.saved.add(id);
         button.setAttribute("aria-pressed",String(state.saved.has(id)));
@@ -154,9 +191,15 @@
       case "remix": button.style.filter = "hue-rotate(" + Math.random() * 360 + "deg)"; return;
     }
     render();
-    if (action === "back") screen.scrollTop = homeScroll;
-    if (action === "open") $('[data-action="back"]').focus({preventScroll:true});
-    if (action === "tab") $('[data-tab="'+tab+'"]').focus({preventScroll:true});
+    let focus;
+    if (action === "open") focus = $('[data-action="back"]');
+    else if (action === "tab") focus = $('[data-tab="'+tab+'"]');
+    else if (button.closest("#menu")) focus = $('[data-action="menu"]');
+    else if (action === "rename") {
+      screen.scrollTop = scroll;
+      focus = $('.trip[data-id="'+id+'"]');
+    } else if (!button.isConnected) focus = screen.querySelector('[data-action="'+action+'"]');
+    focus?.focus({preventScroll:true});
   });
   render();
 })();

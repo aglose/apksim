@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import ssl
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import webbrowser
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener, urlopen
 from zipfile import ZIP_STORED, ZipFile, is_zipfile
 
 
@@ -83,15 +84,19 @@ def publisher(folder, package, version):
 
 def device(folder, package):
     def adb(*args):
-        return subprocess.check_output(["adb", *args], text=True, timeout=180).splitlines()
+        try:
+            return subprocess.check_output(["adb", *args], text=True, timeout=180).splitlines()
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            raise ValueError("adb failed. Connect one authorized device or set ANDROID_SERIAL.") from None
 
     if not shutil.which("adb"):
         raise ValueError("Install Android SDK Platform Tools and put adb on PATH.")
     # Installer metadata is a filter, not a safety guarantee. Never copy data or install anything.
     def installed_paths():
         records = adb("shell", "pm", "list", "packages", "-i", package)
-        expected = ["package:" + package, "installer=com.android.vending"]
-        if not any(line.split() == expected for line in records):
+        fields = (line.split() for line in records)
+        if not any(row and row[0] == "package:" + package and "installer=com.android.vending" in row[1:]
+                   for row in fields):
             raise ValueError("No matching Google Play installation. Check the device and package name.")
         lines = adb("shell", "pm", "path", package)
         if not lines or not all(re.fullmatch(r"package:/[^\s]+\.apk", s) for s in lines):
@@ -131,8 +136,13 @@ def serve(path):
                 match = re.match(r"\[serve\] (http://localhost:[0-9]+/)\s", line)
                 if match and not opened:
                     address = match[1]
-                    with urlopen(address + "api/apps", timeout=15) as response:
-                        app = json.load(response)[0]["id"]
+                    # The process we just started is always on loopback, even with a system proxy.
+                    local = build_opener(ProxyHandler({}))
+                    try:
+                        with local.open(address + "api/apps", timeout=15) as response:
+                            app = json.load(response)[0]["id"]
+                    except (OSError, ValueError, KeyError, IndexError, TypeError):
+                        raise ValueError("Could not load the app list from the local simulator.") from None
                     url = address + "?app=" + quote(app, safe="")
                     print("Open", url, "· Press Ctrl+C here to stop.", flush=True)
                     webbrowser.open(url)
@@ -177,7 +187,14 @@ def main():
         serve(path)
 
 
+def stop(signum, frame):
+    # Unwind the server and temporary directory when the terminal closes.
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
     try:
         main()
     except KeyboardInterrupt:

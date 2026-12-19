@@ -278,6 +278,13 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
   text-wrap: initial;
 }
 .hero h1 span { color: var(--md-accent-fg-color); display: block; }
+.skip-demo:not(:focus) {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
 .try-demo {
   display: block;
   width: 100%;

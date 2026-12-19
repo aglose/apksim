@@ -260,15 +260,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   without the query adds the local launch form. It lives in site-assets, outside the indexed docs. `demo.js`
   implements a browser version of the Compose sample with in-memory state. Keep the main interactions and
   places in sync with the test app. Check search, saving, trips, reset, theme, keyboard navigation and reduced
-  motion in both layouts. The phone pair is the fallback with scripts disabled.
+  motion in both layouts. The home page has a skip link. Tab visits a single row and its heart, the arrow keys
+  change rows and Back or Escape restores the selected place. The frame follows the parent’s palette toggle.
+  The phone pair is the fallback with scripts disabled.
   `launch.js` accepts a Play details link or package name and formats arguments for `apksim-play.py`, a local
   helper downloaded by the visitor. No remote simulator is provisioned. For the sample it fetches the latest
   release APK from GitHub. For a connected device it checks the recorded installer and copies the APKs named
   by `pm path` (a filter, no guarantee of safety). For a publisher it uses Application Default Credentials
   locally to download the first available universal APK for a specific bundle from the Play Developer API.
-  It starts a loopback `apksim serve` on an OS-assigned port and opens its one catalog app. Ctrl+C cleans up
-  the temporary downloads. The runtime has its usual caches. `scripts/playground-check.py` tests both Play
-  sources offline in docs CI. Check the real sample by running the helper with `sample` and rotating the app.
+  It starts a loopback `apksim serve` on an OS-assigned port, reads the catalog directly without a proxy and
+  opens its one app. Ctrl+C, SIGHUP and SIGTERM stop the server and remove the temporary downloads. The runtime
+  keeps its usual caches. `scripts/playground-check.py` tests both Play sources, sample download, local launch
+  and the form and helper’s argument checks offline in docs CI (Python and Node). Check the real sample by
+  running the helper with `sample` and rotating the app.
   The workflow builds on pull requests that touch a source, and deploys every version on a push to `main` that
   touches one and whenever a release is published (which is what moves `/latest/`). Its `build` job is not a required
   check (ci.yml skips its jobs for these paths), so look at it before merging a docs change.
