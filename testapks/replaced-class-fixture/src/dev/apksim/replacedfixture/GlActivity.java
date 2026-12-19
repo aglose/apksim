@@ -52,9 +52,9 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   private void next() {
     if (!resumedOnce) {
       resumedOnce = true;
-      view.onPause();
+      view.onPause();  // returns once the GL thread has stopped
+      Say.line("paused");  // before onResume, which lets the GL thread speak at once
       view.onResume();
-      Say.line("paused and resumed");
       return;
     }
     setContentView(new android.view.View(this));

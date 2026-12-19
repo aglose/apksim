@@ -36,7 +36,7 @@ GL="GLSurfaceView made
 onSurfaceCreated on a GL thread
 onSurfaceChanged to the view's size true
 60 frames paced by the display true
-paused and resumed
+paused
 onSurfaceCreated on a GL thread
 onSurfaceChanged to the view's size true
 60 frames paced by the display true
