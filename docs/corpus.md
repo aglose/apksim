@@ -7,8 +7,12 @@ such things without running anything: sixteen open-source APKs (`scripts/corpus.
 committed) are fetched, translated and checked statically. The launch half (below) starts each one.
 
 ```
-scripts/corpus.py [--list FILE] [--cache DIR] [--only NAME[,NAME]] [--json OUT] [--fail-on-new BASELINE.json] [--selftest]
+scripts/corpus.py [--list FILE] [--cache DIR] [--only NAME[,NAME]] [--json OUT] [--imports-only]
+                  [--fail-on-new BASELINE] [--update-baseline BASELINE] [--report REPORT.json] [--selftest]
 ```
+
+What each app is known to show is committed, and CI's nightly and weekly jobs fail for anything beyond it ("The
+baseline" below).
 
 Needs `scripts/build.sh` (work/apksim.jar, work/runtime/lib) first. Downloads (curl, a generic user agent) go to
 `work/corpus/NAME/SHA256.apk` (https only, 300 MB at most per file; each app's `urls` are tried in order, F-Droid's `/repo/`
@@ -38,23 +42,52 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    the app's own copy of that library never runs. Not checked: fields, class accessibility, invokedynamic, signature-polymorphic
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
-   weak ones are left out, as the loader leaves them null), no table of the shim answers (`native/bionic_common.c`,
-   `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both, with `bionic.c`, `bionic_sys.c`, `bionic_net.c`
-   and `bionic_events.c` on the Mac and `native/linux/bionic_linux.c` on Linux) and no host library has (dlsym through
-   ctypes). The loader binds such an import to a stub that logs when it is called and fails as that function does
-   (`bionic_common.c` `missing_stub`), so a symbol here matters at run time only if the app reaches it.
+   weak ones are left out, as the loader leaves them null), no table of the shim answers (whatever `bionic_lookup` asks,
+   read by following it: `native/bionic_common.c`, `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both,
+   with `bionic.c`, `bionic_sys.c`, `bionic_net.c` and `bionic_events.c` on the Mac and `native/linux/bionic_linux.c` on
+   Linux) and no host library has (dlsym through ctypes; a `gl[A-Z]*` or `egl[A-Z]*` name never counts as the host's, as
+   `bionic_lookup` refuses a desktop GL: only a table serves one, `glGetString`). The loader binds such an import to a stub
+   that logs when it is called and fails as that function does (`bionic_common.c` `missing_stub`), so a symbol here
+   matters at run time only if the app reaches it.
    The host half is the Python process's view (`dlsym` through ctypes: libc, libm, libz, libc++ where there is one) plus
    the shim tables read as text, **not the JVM's**: inside the JVM `dlsym(RTLD_DEFAULT)` also sees libjvm, Conscrypt and
    apksim's own natives, so a symbol only they define shows as missing here, and the real loader may bind it. The
-   set depends on the OS that runs the check (glibc has `lseek64`, macOS does not); the nightly runs on x86_64 Linux
-   against the APKs' arm64 libraries, using Linux's shim table, so its numbers differ from a Mac's and compare within
-   one OS only (`--fail-on-new` too). A library whose symbol count cannot be read (neither DT_HASH nor DT_GNU_HASH) or
+   set depends on the OS that runs the check (glibc has `lseek64`, macOS does not), so the baseline keeps one per OS: the nightly
+   `corpus` job runs on x86_64 Linux against the APKs' arm64 libraries with Linux's shim table, and `mac-imports` runs this
+   check alone (`--imports-only`, which reads the APKs and `native/*.c` and needs no build) on a Mac. A library whose symbol count cannot be read (neither DT_HASH nor DT_GNU_HASH) or
    that does not parse is an `unreadable libs` finding (the table's last column), not a clean one.
 
-Output: one table (APK, classes, translate failures, link errors, missing imports, unreadable libs, hidden by runtime) and the first findings; `--json` writes
+Output: one table (APK, classes, translate failures, link errors, missing imports, unreadable libs, hidden by runtime), the first findings and
+the missing imports by how many apps want them (what to add to the shim next; GL and EGL as one line); `--json` writes
 everything (per app: counts, every finding with class, method and instruction, unresolved owners, per library missing
 symbols; a finding list is capped at 200,000 per app and `linkErrorsTruncated` says when it was). Exit 0 whatever was found, 1 on a tool error (no build, a download or hash failure, the Java tool failing),
-3 when `--fail-on-new BASELINE.json` finds something a previous `--json` file (same OS) lacks.
+3 when `--fail-on-new` finds something the baseline (or a previous `--json` file of the same OS) lacks.
+
+## The baseline
+
+`scripts/corpus-baseline.json` has each app's known findings (code findings, the same on every OS, and missing imports
+per OS), `scripts/corpus-run-baseline.json` each app's known state in the launch run (`fail` < `frame+exit` < `ok`) with
+the line it failed with. `.github/workflows/corpus.yml` compares with them: the nightly `corpus` and `mac-imports` jobs
+go red for a finding that is not there (`NEW`), the weekly `launch` job for an app below its state there twice in a row
+(`DROPPED`; it is launched again first). What is known stays green, what is gone is printed (`FIXED`, `UP`) and stays
+green too. The report is uploaded whatever happened, and a red job says which it was: its last step ("New findings",
+"Apps that dropped") for a finding, an earlier one for a tool error (a build, a download, a hash).
+
+A red job is a regression to fix, or a finding to accept. To accept one, or to tighten the baseline after a fix, take
+the run's reports and commit what changes, saying why:
+
+```
+gh run download RUN_ID    # corpus-report, corpus-mac-imports, corpus-run-report
+scripts/corpus.py --report corpus-report/corpus.json --update-baseline scripts/corpus-baseline.json
+scripts/corpus.py --report corpus-mac-imports/imports.json --update-baseline scripts/corpus-baseline.json
+scripts/corpus-run.py --report corpus-run-report/corpus-run.json --update-baseline scripts/corpus-run-baseline.json
+```
+
+On a Mac, `scripts/corpus.py --imports-only --update-baseline scripts/corpus-baseline.json` does the second directly. An
+update rewrites only the apps and checks that ran. `corpus.py --selftest` (CI's quick checks) fails when an APK of
+`corpus.json` is missing from the baseline or was replaced since. Baselines as of 2026-12-19: Linux from that day's
+nightly and the first launch run, the Mac's imports from macOS 26 (every host symbol they rely on is in macOS 15's
+libraries too, which the job has).
 
 ## Proof the link check catches the 522 shape
 
@@ -69,12 +102,14 @@ fixtures (`SuperCall$Impl`, `SuperCall2$Impl`) and 1 in `multidex` (`MultiImpl$I
 
 Choose one with a stack the list lacks (the launch run then says whether it draws), a URL that stays valid for that exact build (F-Droid moves a superseded build from `/repo/` to `/archive/`: list both
 in `urls`, `/repo/` first; one APK per ABI where the app splits, take the arm64 one) and a licence that allows reading it. Download it once, `shasum -a 256`, add the
-entry. Nothing else; the cache is keyed by hash.
+entry, dispatch the workflow on the branch (`gh workflow run corpus.yml --ref BRANCH`; it goes red for the new app) and
+take its findings into the baseline (above). The cache is keyed by hash.
 
 ## The launch run
 
 ```
-scripts/corpus-run.py [--only NAME[,NAME]] [--seconds 15] [--apksim "CMD"] [--json OUT] [--markdown OUT] [--selftest]
+scripts/corpus-run.py [--only NAME[,NAME]] [--seconds 15] [--apksim "CMD"] [--json OUT] [--markdown OUT]
+                      [--fail-on-drop BASELINE] [--update-baseline BASELINE] [--report REPORT.json [--host HOST]] [--selftest]
 ```
 
 Each APK is fetched as above and launched cold (`APKSIM_STANDBY=0`, `--headless --no-network`) for 15 s, its output
@@ -85,13 +120,24 @@ first output line naming an error, and a process that died of a signal (no `exit
 By default it runs this checkout's `./apksim` on the Mac; `--apksim "docker run --rm --init -v {dir}:/work IMAGE"` runs
 the image (each APK is linked into a folder of its own, mounted at `{dir}`, and launched as `/work/app.apk`), which is
 what CI does. A first frame says the app drew once, not that it works: the point is the failure's first line, and which
-apps went from `fail` to `ok` between two weeks. Exit 0 whatever happened, 1 only when the tool itself failed.
+apps went from `fail` to `ok` between two weeks. Each row also lists the framework natives nobody answers that the app
+called (`gaps` in the JSON, a list under the table in the markdown: internals/robolectric-overrides.md), from the
+`[apksim] gaps:` line of its exit or, for an app stopped at the end of its 15 s, of its shutdown
+(`-Dapksim.gapsAtExit=true`). Exit 0, 1 when the tool itself failed or an APK could not be fetched, 3 when
+`--fail-on-drop` found an app below its baseline twice.
 `--selftest` (no download, no launch) checks how the script reads a launch's output.
 
 `.github/workflows/corpus.yml`'s `launch` job runs it weekly (Sunday) and by hand, in the linux/arm64 image on an arm64
 runner (the apps ship arm64-v8a libraries: an x86_64 image would load none of them), writes the table
-to the job summary and keeps the JSON as `corpus-run-report`. Not a required check; a hand dispatch runs the nightly job too (its `only` input narrows both). Times from a shared
+to the job summary, keeps the JSON as `corpus-run-report` and fails when an app dropped below its state in the baseline. Not a required check; a hand dispatch runs the nightly jobs too (its `only` input narrows all). Times from a shared
 runner are for comparing one week with the next, not with a Mac's.
+
+### Result in CI (apksim b7835ba1, linux/arm64 image, 2026-12-19, the first run: the baseline)
+
+Ten `ok` (markor, wikipedia, homeassistant, florisboard, jitsi, gramophone, mpv, fossify-gallery, demodulate, luanti),
+syncup `frame+exit` and five `fail`. The four Flutter apps stop in FlutterLoader (`Could not find 'libflutter.so'. Looked
+for: [armeabi-v7a], but only found: [arm64-v8a]`), another failure than the Mac's; wireguard and syncup in Go's runtime
+(`runtime/cgo: inittls: failed to dlopen main program`).
 
 ### Result (apksim 194bdb33, macOS, 2026-12-13, `--seconds 15`)
 
@@ -114,8 +160,7 @@ runner are for comparing one week with the next, not with a Mac's.
 | wireguard | Go library | fail | killed by SIGSYS about 1 s in (`libwg-go.so`: `setresuid`, `setresgid` have no implementation) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
-Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet. A row that
-changes between two weekly runs is the signal; read the JSON of both.
+Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet.
 
 The React Native rows (2026-12-13, after the fixes below; each found by launching the app, then traced): all three
 stopped in `Application.onCreate`, two in `SoLoader.init` on a null `ApplicationInfo.nativeLibraryDir`. Then, in

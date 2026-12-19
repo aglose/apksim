@@ -3,7 +3,8 @@
 running them. docs/corpus.md.
 
   scripts/corpus.py [--list scripts/corpus.json] [--cache work/corpus] [--only NAME[,NAME]] [--json OUT]
-                    [--fail-on-new BASELINE.json] [--selftest]
+                    [--imports-only] [--fail-on-new BASELINE] [--update-baseline BASELINE] [--report REPORT.json]
+                    [--selftest]
 
 For each APK of the list (fetched into CACHE/NAME/SHA256.apk, checked against the list's hash, never run or installed):
   1. every class is translated as apksim does (`scripts/link-check.java`, the same ClassTranslator calls as
@@ -16,12 +17,16 @@ For each APK of the list (fetched into CACHE/NAME/SHA256.apk, checked against th
   3. the arm64 libraries' imports that no library of the APK, no table of the shim (native/*.c) and no host library
      provides (`scripts/so-imports.py`'s reader): `missing imports`, which the loader binds to a stub that logs when
      called (bionic_common.c `missing_stub`).
-Output: a table, and with --json a file. Exit 0 whatever was found (findings are the product), 1 on a tool error (no
-build, a fetch or hash failure, the Java tool failing), 3 when --fail-on-new BASELINE.json finds a finding the
-baseline lacks. --selftest runs the link check on testapks/translator-fixture, which must pass as built and fail with
-the translator's hierarchy knowledge taken away (the check's own proof; no download).
+--imports-only does 3 alone, which needs no build. Output: a table, the missing imports ranked by how many apps want
+them, and with --json a file. Exit 0 whatever was found, 1 on a tool error (no build, a fetch or hash failure, the Java
+tool failing), 3 when --fail-on-new finds something the baseline (scripts/corpus-baseline.json, or an earlier --json
+file of the same OS) lacks; what the baseline has and the run no longer finds is listed as FIXED. --update-baseline
+writes this run's findings into the baseline, for the apps and checks that ran; --report takes a finished run's --json
+file (CI's artifact) instead of running. --selftest runs the link check on testapks/translator-fixture, which must pass
+as built and fail with the translator's hierarchy knowledge taken away, and checks the baseline comparison and the
+shim's table (the check's own proof; no download).
 """
-import argparse, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UA = "apk-corpus/1.0"
@@ -167,32 +172,153 @@ def table(rows):
         if "error" in r:
             body.append((r["name"], "-", "-", "-", "ERROR", "-", "-"))
         else:
-            kinds = ", ".join("%s %d" % kv for kv in sorted(r["linkKinds"].items()))
-            body.append((r["name"], str(r["classes"]), str(len(r["translateFailures"])),
-                         str(sum(r["linkKinds"].values())) + (" (%s)" % kinds if kinds else ""),
+            kinds = ", ".join("%s %d" % kv for kv in sorted(r.get("linkKinds", {}).items()))
+            code = (str(r["classes"]), str(len(r["translateFailures"])), str(sum(r["linkKinds"].values())) + (" (%s)" % kinds if kinds else "")) \
+                if "classes" in r else ("-",) * 3  # --imports-only
+            body.append((r["name"],) + code + (
                          "%d in %d libs" % (count_missing(r), len(r["missingImports"])) if r["nativeLibs"] else "no arm64 libs",
-                         str(len(r["nativeErrors"])), str(sum(r.get("hiddenByRuntime", {}).values()))))
+                         str(len(r["nativeErrors"])), str(sum(r["hiddenByRuntime"].values())) if "hiddenByRuntime" in r else "-"))
     w = [max(len(x[i]) for x in [head] + body) for i in range(len(head))]
     lines = ["  ".join(c.ljust(w[i]) for i, c in enumerate(x)).rstrip() for x in [head] + body]
     lines.insert(1, "  ".join("-" * x for x in w))
     return "\n".join(lines)
 
 
-def keys(rows):
-    """Every finding as a string, per app, for --fail-on-new."""
-    out = {}
+def ranking(rows):
+    """[(symbol, [apps])]: the missing imports, those most apps want first."""
+    apps = {}
+    for r in rows:
+        for syms in r.get("missingImports", {}).values():
+            for x in syms:
+                apps.setdefault(x, set()).add(r["name"])
+    return sorted(((x, sorted(a)) for x, a in apps.items()), key=lambda e: (-len(e[1]), e[0]))
+
+
+# ---- the baseline: what is known of each app. Code findings are the same on every OS; imports depend on its shim and libc.
+
+def known(row):
+    """What the baseline keeps of a row: {"code": [...], "unreadable": [...], "imports": {lib: [symbol]}}; no "code"
+    from an --imports-only run."""
+    out = {"unreadable": sorted(row.get("nativeErrors", [])), "imports": {l: sorted(x) for l, x in sorted(row.get("missingImports", {}).items())}}
+    if "linkErrors" in row:
+        k = {"translate %s" % f["class"] for f in row["translateFailures"]}
+        k.update("link %s %s.%s %s" % (f["kind"], f["class"], f["method"], f["insn"]) for f in row["linkErrors"])
+        k.update("hidden by %s" % j for j in row.get("hiddenByRuntime", {}))
+        if row.get("linkErrorsTruncated"):
+            k.add("link-errors-truncated")
+        out["code"] = sorted(k)
+    return out
+
+
+def findings(k):
+    """known()'s, as one set of strings."""
+    return set(k.get("code", [])) | {"unreadable %s" % e for e in k["unreadable"]} \
+        | {"import %s %s" % (lib, x) for lib, syms in k["imports"].items() for x in syms}
+
+
+def baseline(path, host):
+    """{app: known()'s shape} of a baseline file for HOST (linux, darwin), or of an earlier --json report."""
+    base = json.load(open(path))
+    if isinstance(base["apps"], list):
+        return {r["name"]: known(r) for r in base["apps"] if "error" not in r}
+    return {n: {"code": a.get("code", []), "unreadable": a.get("unreadable", []), "imports": a.get("imports", {}).get(host, {})}
+            for n, a in base["apps"].items()}
+
+
+def compare(rows, base):
+    """(new, fixed): {app: [finding]} of the rows against baseline()'s; an app that failed to run says nothing."""
+    new, fixed = {}, {}
     for r in rows:
         if "error" in r:
             continue
-        k = set()
-        k.update("translate %s" % f["class"] for f in r["translateFailures"])
-        k.update("link %s %s.%s %s" % (f["kind"], f["class"], f["method"], f["insn"]) for f in r["linkErrors"])
-        k.update("unreadable %s" % e for e in r.get("nativeErrors", []))
-        k.update("link-errors-truncated" for _ in [0] if r.get("linkErrorsTruncated"))
-        k.update("hidden by %s" % j for j in r.get("hiddenByRuntime", {}))
-        k.update("import %s %s" % (lib, s) for lib, syms in r["missingImports"].items() for s in syms)
-        out[r["name"]] = k
-    return out
+        k = known(r)
+        old = dict(base.get(r["name"], {"code": [], "unreadable": [], "imports": {}}))
+        if "code" not in k:
+            old.pop("code", None)
+        a, b = findings(k), findings(old)
+        if a - b:
+            new[r["name"]] = sorted(a - b)
+        if b - a:
+            fixed[r["name"]] = sorted(b - a)
+    return new, fixed
+
+
+def update_baseline(path, rows, host, listed=None):
+    """Rows' findings into the baseline at PATH; apps that did not run stay as they were, those no longer listed go."""
+    base = json.load(open(path)) if os.path.exists(path) else {"apps": {}}
+    if listed is not None:
+        base["apps"] = {n: x for n, x in base["apps"].items() if n in listed}
+    for r in rows:
+        if "error" in r:
+            continue
+        k, a = known(r), base["apps"].setdefault(r["name"], {})
+        a["sha256"] = r["sha256"]
+        if "code" in k:
+            a["code"] = k["code"]
+        a["unreadable"] = k["unreadable"]
+        a.setdefault("imports", {})[host] = k["imports"]
+    base["about"] = "Findings of scripts/corpus.py that are known (docs/corpus.md). Written by --update-baseline."
+    text = json.dumps(base, indent=1, sort_keys=True)
+    # One line for each library's symbols, so that a diff shows which library changed and the file stays short.
+    text = re.sub(r'\[\s*((?:"[^"\s]*",?\s*)+)\]', lambda m: "[" + " ".join(m[1].split()) + "]", text)
+    with open(path, "w") as f:
+        f.write(text + "\n")
+
+
+def act_on(rows, path, host):
+    """Prints what is new and fixed against the baseline at PATH; the number of new findings."""
+    new, fixed = compare(rows, baseline(path, host))
+    for name, k in sorted(fixed.items()):
+        print("  FIXED %s: %d known findings gone: %s%s" % (name, len(k), "; ".join(k[:5]), " ..." if len(k) > 5 else ""))
+    if fixed:
+        print("  the baseline can be tightened: scripts/corpus.py --report REPORT.json --update-baseline %s" % os.path.relpath(path, ROOT))
+    for name, k in sorted(new.items()):
+        for x in k[:50]:
+            print("  NEW %s: %s" % (name, x))
+        if len(k) > 50:
+            print("  NEW %s: ... and %d more" % (name, len(k) - 50))
+    n = sum(len(k) for k in new.values())
+    print("new findings: %d, fixed: %d" % (n, sum(len(k) for k in fixed.values())))
+    return n
+
+
+def selftest_baseline():
+    """A known finding passes, a new one of each kind is new, one that went away is fixed, and OSes keep apart."""
+    row = {"name": "a", "sha256": "0", "translateFailures": [], "hiddenByRuntime": {}, "nativeErrors": [],
+           "linkErrors": [{"kind": "icce", "class": "C", "method": "m", "insn": "i"}], "missingImports": {"x.so": ["p", "q"]}}
+    with tempfile.TemporaryDirectory() as tmp:
+        f = os.path.join(tmp, "b.json")
+        update_baseline(f, [row], "linux")
+        same = compare([row], baseline(f, "linux"))
+        more = dict(row, missingImports={"x.so": ["p", "z"]}, nativeErrors=["y.so: unreadable (E)"], translateFailures=[{"class": "D"}])
+        changed = compare([more], baseline(f, "linux"))
+        other_os = compare([row], baseline(f, "darwin"))
+        imports = {k: row[k] for k in ("name", "sha256", "missingImports", "nativeErrors")}
+        only = compare([imports], baseline(f, "linux"))
+        update_baseline(f, [dict(imports, missingImports={})], "darwin")  # an --imports-only run keeps the code findings
+        kept = compare([row], baseline(f, "linux"))
+        failed = compare([{"name": "a", "sha256": "0", "error": "download"}], baseline(f, "linux"))
+    ok = same == only == kept == failed == ({}, {}) \
+        and changed == ({"a": ["import x.so z", "translate D", "unreadable y.so: unreadable (E)"]}, {"a": ["import x.so q"]}) \
+        and other_os == ({"a": ["import x.so p", "import x.so q"]}, {})
+    print("selftest baseline (known, new, fixed, per OS, imports only): %s" % ("ok" if ok else "WRONG"))
+    # The committed baseline knows every listed APK, by the hash it was made for: adding or updating one needs both.
+    apps = {x["name"]: x["sha256"] for x in json.load(open(os.path.join(ROOT, "scripts/corpus.json")))["apps"]}
+    committed = {n: x["sha256"] for n, x in json.load(open(os.path.join(ROOT, "scripts/corpus-baseline.json")))["apps"].items()}
+    stale = sorted(n for n in apps.keys() | committed.keys() if apps.get(n) != committed.get(n))
+    print("selftest scripts/corpus-baseline.json against corpus.json: %s" % ("stale for %s (docs/corpus.md \"The baseline\")" % ", ".join(stale) if stale else "ok"))
+    ok &= not stale
+    so = so_imports()
+    for mac in (True, False):
+        # One name of each lookup bionic_lookup asks, and GL: only what a table serves, whatever the host has.
+        got = so.shim_symbols(mac)
+        want = {"__errno", "glGetString", "AndroidBitmap_lockPixels", "AAssetManager_open", "ALooper_pollOnce"}
+        want |= {"epoll_wait", "__system_property_get", "getaddrinfo"} if mac else set()
+        miss = so.missing({"x.so": ([], ["glGetString", "glDrawArrays", "malloc"], [], set())}, got)
+        good = want <= got and miss == {"x.so": ["glDrawArrays"]}
+        print("selftest shim table %-5s %d names: %s" % ("mac" if mac else "linux", len(got), "ok" if good else "WRONG %s %s" % (want - got, miss)))
+        ok &= good
+    return not ok
 
 
 def selftest(cp, platform):
@@ -218,16 +344,32 @@ def selftest(cp, platform):
     return 1 if bad else 0
 
 
+def imports_row(app, path, so, shim):
+    nlibs, miss, errs = missing_imports(path, so, shim)
+    return {"name": app["name"], "stack": app.get("stack", ""), "sha256": app["sha256"], "nativeLibs": nlibs, "missingImports": miss, "nativeErrors": errs}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--list", default=os.path.join(ROOT, "scripts/corpus.json"))
     ap.add_argument("--cache", default=os.path.join(ROOT, "work/corpus"))
     ap.add_argument("--only", help="comma-separated app names")
     ap.add_argument("--json", help="write the full report here")
-    ap.add_argument("--fail-on-new", metavar="BASELINE", help="exit 3 when a finding is not in this earlier --json file")
+    ap.add_argument("--imports-only", action="store_true", help="only the native imports, with no runtime built")
+    ap.add_argument("--fail-on-new", metavar="BASELINE", help="exit 3 when a finding is not in this baseline (or earlier --json file)")
+    ap.add_argument("--update-baseline", metavar="BASELINE", help="write what this run found into the baseline")
+    ap.add_argument("--report", metavar="REPORT", help="take an earlier run's --json file instead of running")
     ap.add_argument("--selftest", action="store_true", help="check the link check on the translator fixtures and exit")
     a = ap.parse_args()
-    cp, platform = classpaths()
+    if a.report:
+        rep = json.load(open(a.report))
+        rows, host = rep["apps"], rep.get("os") or sys.exit("corpus: %s does not say which OS it ran on (\"os\")" % a.report)
+        if a.only:
+            rows = [r for r in rows if r["name"] in a.only.split(",")]
+        return finish(a, rows, host, any("error" in r for r in rows))
+    if a.selftest and selftest_baseline():
+        return 1
+    cp, platform = (None, None) if a.imports_only else classpaths()
     if a.selftest:
         return selftest(cp, platform)
     apps = json.load(open(a.list))["apps"]
@@ -248,11 +390,20 @@ def main():
                 rows.append({"name": app["name"], "sha256": app["sha256"], "error": err})
                 tool_error = True
                 continue
-            row = run_app(app, path, cp, platform, so, shim, tmp)
+            row = imports_row(app, path, so, shim) if a.imports_only else run_app(app, path, cp, platform, so, shim, tmp)
             if "error" in row:
                 print("   " + row["error"], flush=True)
                 tool_error = True
             rows.append(row)
+    sha = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump({"apksim": sha, "os": sys.platform, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "apps": rows}, f, indent=1)
+    return finish(a, rows, sys.platform, tool_error)
+
+
+def finish(a, rows, host, tool_error):
+    """Prints the findings and acts on them (--update-baseline, --fail-on-new); the exit code."""
     print()
     print(table(rows))
     for r in rows:
@@ -262,22 +413,23 @@ def main():
             print("  link error %s: %s %s.%s: %s" % (r["name"], f["kind"], f["class"], f["method"], f["insn"]))
         for j, n in r.get("hiddenByRuntime", {}).items():
             print("  hidden by runtime %s: %d classes of the APK are %s's" % (r["name"], n, j))
-    sha = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    if a.json:
-        with open(a.json, "w") as f:
-            json.dump({"apksim": sha, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "apps": rows}, f, indent=1)
+    rank = ranking(rows)
+    if rank:
+        gl = [e for e in rank if re.match(r"(?:gl|egl)[A-Z]", e[0])]  # one subject, hundreds of names
+        rest = [e for e in rank if e not in gl]
+        print("  missing imports by number of apps (%d names):" % len(rank))
+        if gl:
+            print("    %2d  %-40s %s" % (len(gl[0][1]), "gl*, egl* (%d names)" % len(gl), ", ".join(gl[0][1])))
+        for x, apps in rest[:60]:
+            print("    %2d  %-40s %s" % (len(apps), x, ", ".join(apps)))
+        if len(rest) > 60:
+            print("    ... and %d more, in the JSON" % (len(rest) - 60))
     code = 1 if tool_error else 0
-    if a.fail_on_new:
-        base = json.load(open(a.fail_on_new))
-        old = keys(base["apps"])
-        new = {n: k - old.get(n, set()) for n, k in keys(rows).items()}
-        new = {n: sorted(k) for n, k in new.items() if k}
-        for n, k in new.items():
-            for x in k[:20]:
-                print("  NEW %s: %s" % (n, x))
-        print("new findings: %d" % sum(len(k) for k in new.values()))
-        if new and not tool_error:
-            code = 3
+    if a.fail_on_new and act_on(rows, a.fail_on_new, host) and not tool_error:
+        code = 3
+    if a.update_baseline:
+        update_baseline(a.update_baseline, rows, host, {x["name"] for x in json.load(open(a.list))["apps"]})
+        print("baseline written: %s (%s)" % (a.update_baseline, host))
     return code
 
 

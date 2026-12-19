@@ -41,7 +41,7 @@ area, read its file; to find a class, option, command or issue number, `grep -rn
   `scripts/docs-site.py`: the documentation site, https://apksim.dev.
 - `testapks/composeapp`: the test app (and its `src/androidTest` suite), with an `apksim://...` screen per feature;
   `translator-fixture`, `loader-fixture`, `bitmap-fixture`, `media-fixture`: regression fixtures (test-app.md).
-- `.github/workflows/`: `ci.yml` (`linux-smoke`, `startup-gate`), `release.yml`, `docs.yml`, `corpus.yml`.
+- `.github/workflows/`: `ci.yml` (`linux-smoke`, `startup-gate`), `release.yml` (`release-checks`), `docs.yml`, `corpus.yml`.
 - `work/` (not source): `lib/` jars as Gradle fetched them, `runtime/lib/` the runtime's class path made from them
   (`build.sh`), `runtime/` dylibs, fonts and ICU, `apksim.jar`, `app.aot`, `cache/` (per-APK manifest, extracted
   `.so` files, app data).
@@ -126,8 +126,9 @@ line; the main ones, with arguments and behaviour in control-commands.md): input
 
 ## Git and pull requests
 The repo is public (https://github.com/aglose/apksim, Apache 2.0). `main` takes changes only through pull requests: a
-GitHub ruleset requires a PR whose `linux-smoke` and `startup-gate` checks pass (`.github/workflows/ci.yml`: builds the
-runtime and the Linux image, then runs the test app headless in parallel legs; launch times on a Mac), and blocks force-pushes and deleting `main`. A collaborator's
+GitHub ruleset requires a PR whose `linux-smoke`, `startup-gate` (`.github/workflows/ci.yml`: builds the runtime and the
+Linux image, then runs the test app headless in parallel legs; launch times on a Mac) and `release-checks` (`release.yml`:
+the packages a PR can break) checks pass, and blocks force-pushes and deleting `main`. A collaborator's
 pull request needs no approving review; anybody else's needs one from a collaborator (the required `outside-approval`
 status, `scripts/outside-approval.py`). Never approve one, or bypass the rule, unless the owner asks. Work on a branch, push it, `gh pr create`, wait for the check, then squash it: `gh pr merge --squash`, one
 commit per PR on `main` (`--rebase` when a PR's commits are worth keeping apart). Keep branches current by rebasing,
@@ -225,7 +226,8 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   tap): `scripts/observer-gate.py` in CI compares a suite with and without them.
 - **Translator changes** must leave `scripts/translate-all.java`'s output identical unless they mean to change the
   bytecode; a newly miscompiled shape goes into `testapks/translator-fixture` first, failing before the fix
-  (`scripts/check-translator.sh`), and through `scripts/corpus.py`. Loader and bionic cases: `loader-fixture`.
+  (`scripts/check-translator.sh`), and through `scripts/corpus.py`, whose nightly job fails for a finding
+  `scripts/corpus-baseline.json` lacks. Loader and bionic cases: `loader-fixture` (`scripts/native-loader-check.sh`).
 - **Bookkeeping a change needs** (the first two are CI quick checks): a new launcher option gets a row in
   `scripts/launch-options.tsv` (`check-launch-options.py`: decide serve, beam and mcp for it); a changed shadow,
   `scripts/stub-census.sh --update`; a new `docs/*.md` or `website/**/*.md` page, a place in the site's nav or

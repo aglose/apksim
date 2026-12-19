@@ -66,6 +66,13 @@ public final class Main {
       downloadFuture = ApkDownloader.downloadToCacheAsync(targetArg, Path.of(System.getProperty("apksim.cacheRoot")),
           freshDl, downloadHeaders, downloadNetrc);
     }
+    // For scripts/corpus-run.py, which stops an app that runs on with a SIGTERM: no exit line, so no gaps line either.
+    if (Boolean.getBoolean("apksim.gapsAtExit")) {
+      Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+        String gaps = Exits.ending ? null : Gaps.exitLine(Integer.MAX_VALUE);
+        if (gaps != null) System.err.println(gaps);
+      }, "apksim-gaps-at-exit"));
+    }
     if (Boolean.getBoolean("apksim.traceExit")) {
       Runtime.getRuntime().addShutdownHook(new Thread(() -> Thread.getAllStackTraces().forEach((t, st) -> {
         for (StackTraceElement f : st) {

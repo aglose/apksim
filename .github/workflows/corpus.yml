@@ -1,9 +1,13 @@
-# The app corpus, offline half (scripts/corpus.py, docs/corpus.md): every APK of scripts/corpus.json translated, its
-# translated output link-checked and its native imports compared with the loader's shim, nothing launched. Findings are
-# the product, so the job passes whatever it finds; it fails only when the tool does (a build, a download or a hash).
-# Not a required check: it runs nightly and by hand, and the JSON report is the artifact (diff two with --fail-on-new).
-# The run-time half (job `launch`, scripts/corpus-run.py) runs weekly and by hand: every APK launched headless for 15 s
-# in the linux/arm64 image, its first frame or the failure's first line recorded (docs/corpus.md has the table).
+# The app corpus (docs/corpus.md), against what is known of each app: a finding or a failure that is in the committed
+# baseline passes, a new one fails the job. Not required checks: they run on main, nightly and weekly, and by hand.
+# - corpus (nightly, scripts/corpus.py): every APK of scripts/corpus.json translated, its translated output link-checked
+#   and its native imports compared with the Linux loader's shim, nothing launched. Baseline: corpus-baseline.json.
+# - mac-imports (nightly): the same import comparison with the Mac's shim and C library; needs no build.
+# - launch (weekly, scripts/corpus-run.py): every APK launched headless for 15 s in the linux/arm64 image. Baseline: each
+#   app's state in corpus-run-baseline.json (fail < frame+exit < ok); red when one drops, twice in a row.
+# Each keeps its report as an artifact whatever it found, and fails in one of two ways: the tool's own step (exit 1: a
+# build, a download, a hash) or the last one, "New findings" or "Apps that dropped" (exit 3). After a fix, or for a
+# finding that is accepted, take the report and rewrite the baseline: docs/corpus.md "The baseline".
 name: corpus
 on:
   schedule:
@@ -38,12 +42,17 @@ jobs:
       - name: The check's own proof (translator fixtures)
         run: python3 scripts/corpus.py --selftest
       - name: Corpus
+        id: corpus
         shell: bash  # -o pipefail: a tool error (download, hash, the Java tool) fails the job through tee
         env:
           ONLY: ${{ github.event.inputs.only }}
         run: |
           mkdir -p out
-          python3 scripts/corpus.py --json out/corpus.json ${ONLY:+--only "$ONLY"} | tee out/corpus.txt
+          status=0
+          python3 scripts/corpus.py --json out/corpus.json --fail-on-new scripts/corpus-baseline.json \
+            ${ONLY:+--only "$ONLY"} | tee out/corpus.txt || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          [ "$status" = 3 ] || exit "$status"  # 3: new findings, for the last step, once the report is kept
       - name: Keep the verified APKs
         if: success() && steps.apks.outputs.cache-hit != 'true' && github.event.inputs.only == ''
         uses: actions/cache/save@v4
@@ -56,6 +65,52 @@ jobs:
           name: corpus-report
           path: out/
           retention-days: 30
+      - name: New findings
+        if: steps.corpus.outputs.status == '3'
+        run: |
+          echo "::error::findings the baseline lacks (scripts/corpus-baseline.json, docs/corpus.md \"The baseline\")"
+          grep -E '^  NEW |^new findings' out/corpus.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  # The Mac loader's shim (native/bionic.c and the tables it asks) and macOS's C library, which the Linux job says
+  # nothing about. Imports only: reads the APKs and native/*.c, so nothing is built.
+  mac-imports:
+    if: github.event.schedule != '17 5 * * 0'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # The corpus job's cache (the same path and key; caches are not kept apart by OS). Without one, or with a stale
+      # one, the APKs are downloaded.
+      - name: Downloaded APKs
+        uses: actions/cache/restore@v4
+        with:
+          path: work/corpus
+          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+      - name: Imports against the Mac shim
+        id: imports
+        shell: bash
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          mkdir -p out
+          status=0
+          python3 scripts/corpus.py --imports-only --json out/imports.json --fail-on-new scripts/corpus-baseline.json \
+            ${ONLY:+--only "$ONLY"} | tee out/imports.txt || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          [ "$status" = 3 ] || exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: corpus-mac-imports
+          path: out/
+          retention-days: 30
+      - name: New findings
+        if: steps.imports.outputs.status == '3'
+        run: |
+          echo "::error::findings the baseline lacks (scripts/corpus-baseline.json, docs/corpus.md \"The baseline\")"
+          grep -E '^  NEW |^new findings' out/imports.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   # The test app's APKs (the image trains its startup cache on it): Google's Android build tools run on x86_64 Linux
   # only, so the arm64 launch job below takes them from here, as ci.yml's linux-smoke-arm64 does.
@@ -72,7 +127,7 @@ jobs:
           path: testapks/composeapp/app/build/outputs/apk
           retention-days: 1
 
-  # Weekly and by hand, not nightly: 16 launches of 15 s each. On an arm64 runner and the linux/arm64 image: most of the
+  # Weekly and by hand, not nightly: 16 launches of 15 s each (one more for an app below its baseline). On an arm64 runner and the linux/arm64 image: most of the
   # list ships arm64-v8a libraries only, which an x86_64 image would not load, so the table would show the ABI, not the
   # apps. The result still differs from the Mac's (Linux's shim, Mesa): compare one week with the next.
   launch:
@@ -98,17 +153,28 @@ jobs:
       - name: Build the image
         run: scripts/docker-build.sh apksim:corpus --platform linux/arm64
       - name: Launch every app
+        id: launch
         shell: bash
         env:
           ONLY: ${{ github.event.inputs.only }}
         run: |
           mkdir -p out
+          status=0
           python3 scripts/corpus-run.py --apksim 'docker run --rm --init -v {dir}:/work apksim:corpus' \
-            --json out/corpus-run.json --markdown out/corpus-run.md ${ONLY:+--only "$ONLY"} | tee out/corpus-run.txt
-          cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY"
+            --json out/corpus-run.json --markdown out/corpus-run.md --fail-on-drop scripts/corpus-run-baseline.json \
+            ${ONLY:+--only "$ONLY"} | tee out/corpus-run.txt || status=$?
+          cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY" || true
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          [ "$status" = 3 ] || exit "$status"  # 3: apps below their baseline, for the last step, once the report is kept
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: corpus-run-report
           path: out/
           retention-days: 30
+      - name: Apps that dropped
+        if: steps.launch.outputs.status == '3'
+        run: |
+          echo "::error::apps below their state in scripts/corpus-run-baseline.json, twice (docs/corpus.md \"The baseline\")"
+          grep -E '^DROPPED ' out/corpus-run.txt
+          exit 1

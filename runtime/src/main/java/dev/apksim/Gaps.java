@@ -113,16 +113,16 @@ public final class Gaps {
     return sb.append(tail).toString();
   }
 
-  /** The exit line, or null when nothing was called. */
-  static String exitLine() {
+  /** The exit line, with the {@code most} called first, or null when nothing was called. */
+  static String exitLine(int most) {
     List<Map.Entry<String, Long>> l = called();
     if (l.isEmpty()) return null;
     StringBuilder sb = new StringBuilder("[apksim] gaps: " + l.size() + " unshadowed framework natives called: ");
-    for (int i = 0; i < l.size() && i < 8; i++) {
+    for (int i = 0; i < l.size() && i < most; i++) {
       String k = l.get(i).getKey();
       sb.append(i > 0 ? ", " : "").append(k, 0, k.indexOf('(')).append(" x").append(l.get(i).getValue());
     }
-    if (l.size() > 8) sb.append(", ...");
+    if (l.size() > most) sb.append(", ...");
     return sb.append(" (apksim gaps)").toString();
   }
 }

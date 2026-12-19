@@ -6,19 +6,39 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def body(text, name):
+    """The body of the C function NAME (its closing brace is at the start of a line), or None."""
+    m = re.search(r"^(?!typedef)[^\n;=]*\b%s\([^;{)]*\)\s*\{(.*?)^\}" % re.escape(name), text, re.S | re.M)
+    return m[1] if m else None
+
+
+ENTRY = re.compile(r'(?:\bE\(|\{)\s*"([A-Za-z_0-9]+)"\s*,')
+
+
 def shim_symbols(mac):
-    """The names the loader's shim tables answer (bionic_lookup and its helper tables), for the target OS."""
-    names = {"glGetString"}  # jnigraphics_lookup handles it before the AndroidBitmap_ table.
-    files = ["native/bionic_common.c", "native/bionic_wchar.c"] + (
-        ["native/bionic.c", "native/bionic_net.c", "native/bionic_events.c", "native/bionic_sys.c"] if mac else ["native/linux/bionic_linux.c"])
-    for f in files:
-        text = (ROOT / f).read_text()
-        names.update(re.findall(r'\bE\("([^"]+)"', text))
-        if f.endswith("bionic_net.c"):
-            names.update(re.findall(r'\{"([A-Za-z_0-9]+)",\s*net_', text))
-    for f, prefix in (("native/jnigraphics.c", "AndroidBitmap_"), ("native/alooper.c", "ALooper_"), ("native/assets.c", "")):
-        text = (ROOT / f).read_text()
-        names.update(prefix + n for n in re.findall(r'\{"([A-Za-z_0-9]+)",\s*\(void \*\)', text))
+    """The names the loader's shim answers for the target OS. Read by following bionic_lookup to the *_lookup functions
+    it asks and the tables they walk, so that a name (or a table, or a lookup) added there needs no change here."""
+    root = ROOT / ("native/bionic.c" if mac else "native/linux/bionic_linux.c")
+    sources = {f: f.read_text() for f in [root, *sorted((ROOT / "native").glob("*.c"))]}
+    names, todo, seen = set(), ["bionic_lookup"], set()
+    while todo:
+        fn = todo.pop()
+        seen.add(fn)
+        text, code = next(((t, b) for t in sources.values() for b in [body(t, fn)] if b is not None), (None, None))
+        if code is None:
+            raise ValueError("cannot find %s in native/" % fn)
+        todo += [n for n in re.findall(r"\b(\w+_lookup)\(name\)", code) if n not in seen and n not in todo]
+        found = set(re.findall(r'!strcmp\(name, "([^"]+)"\)', code))
+        # A lookup may take a family by its prefix and walk a table of the rest of the names (`name + N`).
+        prefix = re.search(r'strncmp\(name, "([^"]+)", (\d+)\)', code)
+        prefix = prefix[1] if prefix and re.search(r"\bname \+ %s\b" % prefix[2], code) else ""
+        for table in re.findall(r"sizeof\s*\(?(\w+)\)?\s*/\s*sizeof", code):
+            m = re.search(r"\b%s\[[^\]]*\]\s*=\s*\{(.*?)^\s*\};" % table, code, re.S | re.M) \
+                or re.search(r"\b%s\[[^\]]*\]\s*=\s*\{(.*?)^\s*\};" % table, text, re.S | re.M)
+            found |= {prefix + n for n in ENTRY.findall(m[1])} if m else set()
+        if not found and not (set(re.findall(r"\b(\w+_lookup)\(name\)", code)) - {fn}):
+            raise ValueError("%s: no names found in native/" % fn)
+        names |= found
     return names
 
 
@@ -35,12 +55,17 @@ _hosts = None
 
 
 def host_has(name):
-    """dlsym(RTLD_DEFAULT) after the libraries a JVM has loaded: libc, libm, libz, libc++ where there is one."""
+    """What bionic_lookup asks the host for once no table has the name: dlsym(RTLD_DEFAULT) in a JVM, here the C library,
+    libm, libz and libc++. Never a GL entry point: bionic_lookup refuses `gl[A-Z]*` (a desktop GL has no Android EGL
+    context), so only a table serves one (glGetString), and the host has no EGL or OpenSL ES."""
+    if re.match(r"(?:gl|egl)[A-Z]|SL_IID_|slCreateEngine", name):
+        return False
     global _hosts
     if _hosts is None:
-        _hosts = [ctypes.CDLL(None)]
-        for lib in (("/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libz.1.dylib") if sys.platform == "darwin"
-                    else ("libz.so.1", "libm.so.6", "libstdc++.so.6", "libdl.so.2")):
+        # On a Mac by name, not through CDLL(None): what the Python build itself links is not the JVM's.
+        _hosts = [] if sys.platform == "darwin" else [ctypes.CDLL(None)]
+        for lib in (("/usr/lib/libSystem.B.dylib", "/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libz.1.dylib")
+                    if sys.platform == "darwin" else ("libz.so.1", "libm.so.6", "libstdc++.so.6", "libdl.so.2")):
             try:
                 _hosts.append(ctypes.CDLL(lib))
             except OSError:
@@ -58,9 +83,7 @@ def missing(libs, shim):
     """Strong imports unresolved even assuming all the APK's matching libraries are loaded."""
     provided = {s for _, _, defined, _ in libs.values() for s in defined}
     imports = {lib: set(und) - weak for lib, (_, und, _, weak) in libs.items()}
-    candidates = set().union(*imports.values()) - provided - shim
-    # Desktop GL entry points do not implement an Android EGL context. glGetString is in the shim.
-    absent = {s for s in candidates if re.match(r"(?:gl|egl)[A-Z]|SL_IID_|slCreateEngine", s) or not host_has(s)}
+    absent = {s for s in set().union(*imports.values()) - provided - shim if not host_has(s)}
     return {lib: sorted(symbols & absent) for lib, symbols in sorted(imports.items()) if symbols & absent}
 
 

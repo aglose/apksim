@@ -1,0 +1,75 @@
+{
+ "about": "What scripts/corpus-run.py is known to find of each app (docs/corpus.md). Written by --update-baseline.",
+ "linux-arm64": {
+  "demodulate": {
+   "result": "ok",
+   "sha256": "8ab1670e85e8439494413af8347c373ff7e32845a22855e59a82b5d5c601d49d"
+  },
+  "florisboard": {
+   "result": "ok",
+   "sha256": "d8ef30b212730e7c005250f3f9a8bcee4afd1605b66efaa15f7f59a89cffa9b5"
+  },
+  "fossify-gallery": {
+   "result": "ok",
+   "sha256": "ff3e6122ccf1873620e9e8e374b9c9dec4d7eb3a8f42559135bd82562c65f41f"
+  },
+  "gramophone": {
+   "result": "ok",
+   "sha256": "fe36158a4ba3829f74aa43c50f3048c26f0a9e15635460b9d823cf01dbff034c"
+  },
+  "homeassistant": {
+   "result": "ok",
+   "sha256": "61d96f4bcfb1f890aa10dd66dbeba55ffcdea8d98be56989360dbbffd0e81f49"
+  },
+  "jitsi": {
+   "result": "ok",
+   "sha256": "72a89e53ca532b3ab44e9204644edeef282d7d66a366939ea55f062057c47df4"
+  },
+  "localsend": {
+   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: C2.a: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at A3.f.a(r8-map-id-3f2adc2b04caa742f",
+   "result": "fail",
+   "sha256": "82ec3568fba2aa5295b9aae8b76f701d7a4703d86b9f8bad749472038fbaeab3"
+  },
+  "luanti": {
+   "result": "ok",
+   "sha256": "6244e68e0d40caec7864b852aea1a15b8b43d650a6ea21d2e76b925b4d89dfac"
+  },
+  "markor": {
+   "result": "ok",
+   "sha256": "c29412e02d03e4f0511746a1bcef48c6b73fc1f70c1024fbf04903b0b3f4c485"
+  },
+  "mpv": {
+   "result": "ok",
+   "sha256": "5cba2237b20ba34b79eaccfbd39bdb5b09d2a9a774bdccee09ca450eac4edd34"
+  },
+  "sossoldi": {
+   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: C0.b: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at a1.d.f(SourceFile)",
+   "result": "fail",
+   "sha256": "0f840076fbfc0054c1878629e328348470d3d3cf68a6b4e3ca884097ea29d37f"
+  },
+  "syncup": {
+   "detail": "exit 134: runtime/cgo: inittls: failed to dlopen main program",
+   "result": "frame+exit",
+   "sha256": "b1fdd750713b4efc4a37c903518f3c88389b8ab5a64065a213e67b2a726fc2b2"
+  },
+  "trudido": {
+   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: c7.o0: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at p8.e.a(r8-map-id-1a4f04bbc1d72850",
+   "result": "fail",
+   "sha256": "80a173a967653849ed4679d61fdabb7af067d8ecc02c8050160323a06c2286a6"
+  },
+  "tu-expense": {
+   "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: lg: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at mp0.c(r8-map-id-e310d9e5facc103f2ef0",
+   "result": "fail",
+   "sha256": "6de353e16783f405c77741f7665f3f0376e01dba4d7180c7cc9efc7e1bc7e70b"
+  },
+  "wikipedia": {
+   "result": "ok",
+   "sha256": "d225e5d08fe461f12fa0af7b617e6e715f3112986165c34e0572a1a056129dd1"
+  },
+  "wireguard": {
+   "detail": "runtime/cgo: inittls: failed to dlopen main program",
+   "result": "fail",
+   "sha256": "f92971bc804f4c448e8845ae97e426095eab06ec09a2473a3fa2cfe7288e3298"
+  }
+ }
+}
