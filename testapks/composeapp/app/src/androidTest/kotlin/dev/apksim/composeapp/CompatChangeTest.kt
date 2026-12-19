@@ -24,7 +24,7 @@ class CompatChangeTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val onApksim = Build.FINGERPRINT == "robolectric"
 
-  private val sinceTarget36 = 364980165L  // ENABLE_FILE_SYSTEM_ACCESS
+  private val sinceTarget36 = 377864165L  // DISABLE_OPT_OUT_EDGE_TO_EDGE
   private val sinceTarget37 = 297019750L  // RENDERSCRIPT_SCRIPTC_DEPRECATION_CHANGE_ID
   private val disabled = 189969744L  // DOWNSCALE_65
 

@@ -1264,7 +1264,7 @@ page that runs a new build per pull request made the visitor repeat it for every
   build has the same package (its manifest) and the same signers as the saved build, Android's own condition for an
   update that keeps an app's data; else 409 with why. `ApkSigners` takes the newest scheme the APK has and verifies it
   as a device's package manager does before naming a signer (a certificate is public: copied into another APK, it says
-  nothing): v3 (signers covering API 36) or v2, each signer's signature over its signed data with its own key, which
+  nothing): v3 (signers covering API 37) or v2, each signer's signature over its signed data with its own key, which
   must be its certificate's, and the content digest recomputed over the APK's entries, central directory and end record
   (1 MB chunks); else v1 through the JDK's verifying JarFile (every entry outside META-INF signed, by the same signers,
   each signer's own certificate from its certificate path, not a CA's). The answer is each signer certificate's SHA-256. A

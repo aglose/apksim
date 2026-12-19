@@ -96,7 +96,7 @@ empty ones and answers the two binders the real classes talk to, as the Bluetoot
 - `isOffloadedFilteringSupported` and `isOffloadedScanBatchingSupported` are true, as on a phone's controller, so every
   `ScanSettings` callback type and batching are allowed (Robolectric's adapter had no service to ask: false).
 
-So everything the framework does on the app's side is AOSP's, unchanged (Android 16, the android-all jar
+So everything the framework does on the app's side is AOSP's, unchanged (Android 17, the android-all jar
 Robolectric runs): `BleScanCallbackWrapper` registering the scanner and waiting for the answer, posting results to the
 main looper, `SCAN_FAILED_ALREADY_STARTED` for a callback scanning twice, the checks of settings against filters
 (FIRST_MATCH/MATCH_LOST need a non-empty filter); `BluetoothGatt`'s busy flag (one outstanding request:

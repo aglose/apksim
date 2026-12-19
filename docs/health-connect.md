@@ -14,7 +14,7 @@ python3 scripts/drive.py 7400 'health' 'health add {"type":"weight","time":"-1h"
 ## How apps reach Health Connect (traced)
 
 Traced with `scripts/jdi/Trace.java` on a large R8 app that shows a fitness card and a heart-rate chip from Health
-Connect, and read from AndroidX's `connect-client` 1.1.0 and the framework jar (Android 16, the android-all jar
+Connect, and read from AndroidX's `connect-client` 1.1.0 and the framework jar (Android 17, the android-all jar
 Robolectric runs):
 
 - On API 34 and later Health Connect is part of the platform, not a provider app. `HealthConnectClient.getSdkStatus`
@@ -198,7 +198,7 @@ class) is made at the app's first `getSystemService("healthconnect")`.
   (READ_HEALTH_DATA_IN_BACKGROUND), rate limits, record validation beyond what the framework's own builders do, and
   change tokens expiring after 30 days (they expire here only once the log has moved past them).
 - Health Connect's own screens (the permission rationale, `ACTION_MANAGE_HEALTH_DATA`), exercise routes' consent flow,
-  medical records, and apps below API 34's path (a provider app; apksim is always API 36).
+  medical records, and apps below API 34's path (a provider app; apksim is always API 37).
 - `serve` and `beam` do not accept `--health` (it may name a file); the flight recorder records no health calls (the
   store travels in a checkpoint's slot, above).
 - With `--clock` ahead of the real clock, a record the app builds "now" is refused by the framework's own builder,

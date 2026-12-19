@@ -122,6 +122,25 @@ def check_inputs(apk, tmp, launcher):
         else:
             assert not report["libraries"] and any(f["check"] == "abi" and f["status"] == "likely blocker"
                                                    for f in report["findings"]), report
+    # minSdk 37 is supported on Android 17 (API 37); minSdk 38 is a likely blocker.
+    with zipfile.ZipFile(apk) as z:
+        app_manifest = z.read("AndroidManifest.xml")
+    min26 = struct.pack("<HBBi", 8, 0, 0x10, 26)
+    pos = app_manifest.find(min26)
+    assert pos >= 0 and app_manifest.find(min26, pos + 1) < 0, "expected unique minSdk=26 in test app manifest"
+    for sdk, blocked in ((37, False), (38, True)):
+        patched = app_manifest[:pos] + struct.pack("<HBBi", 8, 0, 0x10, sdk) + app_manifest[pos + len(min26):]
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("AndroidManifest.xml", patched)
+        result = run("--json", path)
+        assert result.returncode == 0, result
+        report = json.loads(result.stdout)
+        assert report["minSdk"] == sdk, report
+        sdk_findings = [f for f in report["findings"] if f["check"] == "sdk"]
+        if blocked:
+            assert len(sdk_findings) == 1 and sdk_findings[0]["status"] == "likely blocker" and "apksim runs API 37" in sdk_findings[0]["message"], sdk_findings
+        else:
+            assert not sdk_findings, sdk_findings
     path.write_bytes(b"not a zip")
     result = run("--json", path)
     assert result.returncode == 2 and not result.stdout and "Traceback" not in result.stderr, result

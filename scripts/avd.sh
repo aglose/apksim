@@ -291,7 +291,7 @@ EOF
       echo "hw.lcd.width=$1"; echo "hw.lcd.height=$2"; echo "hw.lcd.density=$3"
     fi
     echo "tag.id=default"
-    echo "target=android-36"
+    echo "target=android-37"
     echo "PlayStore.enabled=false"
   } > "$dir/config.ini.tmp" || die "cannot write in $dir"
   mv -f "$dir/config.ini.tmp" "$dir/config.ini"
@@ -301,7 +301,7 @@ EOF
     echo "avd.ini.encoding=UTF-8"
     echo "path=$dir"
     [[ -n "$rel" ]] && echo "path.rel=$rel"
-    echo "target=android-36"
+    echo "target=android-37"
   } > "$AVD_HOME/$name.ini.tmp" || die "cannot write in $AVD_HOME"
   mv -f "$AVD_HOME/$name.ini.tmp" "$AVD_HOME/$name.ini"
 

@@ -225,10 +225,14 @@ gravity per rotation, light and proximity changes, flat, `sensor light off`).
 `compat [all]` (`CompatTable`, `CompatShadows`, `runtime/src/main/resources/dev/apksim/compat-table.tsv`): platform compat
 changes follow the app's targetSdk. Robolectric's `ShadowCompatibility.isChangeEnabled(long)` answered false for
 78294732, compared the target for two ids and otherwise called the real `Compatibility`, whose default delegate says
-true: an app targeting 28 got every target-gated behaviour of the latest SDK. The table (355 changes, from an API 36
-emulator's `dumpsys platform_compat` by `scripts/gen-compat-table.py [-s SERIAL]`, sorted so a regeneration diffs
-cleanly; per-package overrides ignored) gives each id's enableSinceTargetSdk or `disabled`; `ShadowSimCompatibility`
-answers disabled → false, since N → min(targetSdk, 36) >= N (as a device's `CompatChange.isEnabled` clamps to the platform's SDK, so the 37- and 10000-gated changes are off for every app, one targeting 37 too), and an id the table lacks as before. 78294732 stays off
+true: an app targeting 28 got every target-gated behaviour of the latest SDK. The table (393 changes, sorted so a
+regeneration diffs cleanly; per-package overrides ignored) combines the 344 framework ids from Android 17's
+`*_compat_config.xml` files inside the framework jar with the 49 extra mainline/system ids from an API 36 emulator's
+`dumpsys platform_compat` (`scripts/gen-compat-table.py --merge-jar JAR` overlays the jar's XML onto the device dump,
+mapping `enableSinceTargetSdk` as is, `enableAfterTargetSdk` + 1, and `disabled`/`loggingOnly` flags). Each row gives
+its enableSinceTargetSdk or `disabled`; `ShadowSimCompatibility` answers disabled → false, since N →
+min(targetSdk, 37) >= N (as a device's `CompatChange.isEnabled` clamps to the platform's SDK, so 38- and 10000-gated
+changes are off for every app, one targeting 38 too), and an id the table lacks as before. 78294732 stays off
 (Robolectric's activity controller delivers results itself). The target is the manifest's `uses-sdk` (else
 minSdkVersion, else 1), set by `AppInfo.load` per launch (`CompatTable.configure`: a standby boots before the APK is
 known, so nothing is kept; with no target known the old answers stand). `CompatChanges.isChangeEnabled(long, pkg, user)`
@@ -239,9 +243,11 @@ increment: no allocation. `compat` lists the changes this process asked about, "
 ids the table lacks as "(not in table)"; `compat all` adds the table's size and the target in use. It works in test runs
 too (`executeShellCommand("apksim compat")`; counts restart each test), to see which gates a target-N app hits.
 `-Dapksim.compatTable=false` restores the old answers for A/B runs. `scripts/check-compat-table.sh` (CI,
-`CompatTableCheck`) checks the logic and that a lookup allocates nothing; `CompatChangeTest` (test app, target 36: a
-36-gated change on, a 37-gated one and a disabled one off) passes on the API 36 emulator and here. The table is parsed
-in the standby's warm-up (`CompatTable.preload`), not on a launch's main thread.
+`CompatTableCheck`) checks the logic, verifies that every `compat-change` in the framework jar's `*_compat_config.xml`
+is present in `compat-table.tsv` with the same target gate/disabled flag, and confirms a lookup allocates nothing;
+`CompatChangeTest` (test app, target 36: a 36-gated change on, a 37-gated one and a disabled one off) passes on the
+API 36 emulator and here. The table is parsed in the standby's warm-up (`CompatTable.preload`), not on a launch's main
+thread.
 `keyboard soft on|off` / `keyboard show|hide` (`SoftKeyboard`): as in the iOS Simulator a hardware keyboard counts as
 connected, so no soft keyboard by default; with it on (Device > Software Keyboard Cmd+K, `--soft-keyboard`) a focused
 text field raises a drawn keyboard and the app gets real IME insets (imePadding/adjustResize), Back closes it first.

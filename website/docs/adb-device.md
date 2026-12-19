@@ -87,7 +87,7 @@ What does not work, or works differently:
 - **Wipe Data** erases the app's data at the next Start, as `apksim --fresh app.apk` does. Two AVDs of the same app
   share its data. **Cold Boot and
   snapshots** do nothing: every Start is a fresh boot of the app with its data kept.
-- **The API level** is always 36, whatever Studio shows; network speed and latency settings are ignored, and so is a
+- **The API level** is always 37, whatever Studio shows; network speed and latency settings are ignored, and so is a
   console port: the first free pair is taken.
 - **Other tools** see the AVD too (`emulator -list-avds`, Flutter): the emulator itself cannot start it.
 - **Edit in the Device Manager** may drop the setting that runs apksim. `apksim avd status` says so, and `apksim avd

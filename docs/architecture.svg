@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="912" viewBox="0 0 1080 912" role="img" aria-labelledby="title desc">
   <title id="title">How apksim runs an APK</title>
-  <desc id="desc">The launcher selects a standby or fresh JVM. In that process, HotSpot runs translated DEX bytecode alongside the Android 16 framework and the APK’s native arm64 libraries. Host handles input and activities on the main thread. Views and Compose record display lists for HWUI and Skia to draw. The frame goes to the Mac window or a browser stream.</desc>
+  <desc id="desc">The launcher selects a standby or fresh JVM. In that process, HotSpot runs translated DEX bytecode alongside the Android 17 framework and the APK’s native arm64 libraries. Host handles input and activities on the main thread. Views and Compose record display lists for HWUI and Skia to draw. The frame goes to the Mac window or a browser stream.</desc>
   <defs>
     <linearGradient id="canvas" x2=".92" y2="1">
       <stop stop-color="#f3f0ff"/><stop offset="1" stop-color="#e6e2fa"/>
@@ -84,7 +84,7 @@
     <text x="214" y="399" class="label white">App code</text>
     <text x="214" y="439" class="inside">DEX to JVM bytecode</text>
     <text x="214" y="469" class="inside">as classes load</text>
-    <text x="540" y="399" class="label white">Android 16</text>
+    <text x="540" y="399" class="label white">Android 17</text>
     <text x="540" y="439" class="inside">AOSP framework with</text>
     <text x="540" y="469" class="inside">service stand-ins</text>
     <text x="866" y="399" class="label white">Native libraries</text>

@@ -10,10 +10,11 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
 /**
  * The platform's compat changes as a device answers them for an app with no override: Robolectric's Compatibility
  * shadow answers `true` for every id but three, so an app targeting 28 got every target-gated behaviour of the latest SDK.
- * The table (`compat-table.tsv`, written by scripts/gen-compat-table.py from a device's `dumpsys platform_compat`) gives
- * each change's enableSinceTargetSdk or disabled flag; {@link #answer} decides from it and the running app's targetSdk
- * clamped to the platform's SDK, as a device's CompatChange.isEnabled does (min(targetSdk, platform) >= since, so a
- * change enabled since 37 is off on an API 36 device for every app, one targeting 37 too),
+ * The table (`compat-table.tsv`, written by scripts/gen-compat-table.py from the framework jar's `*_compat_config.xml`
+ * plus mainline/system ids from a device's `dumpsys platform_compat`) gives each change's enableSinceTargetSdk or
+ * disabled flag; {@link #answer} decides from it and the running app's targetSdk clamped to the platform's SDK, as a
+ * device's CompatChange.isEnabled does (min(targetSdk, platform) >= since, so a change enabled since 38 is off on an
+ * API 37 device for every app, one targeting 38 too),
  * which AppInfo reads from the manifest ({@link #configure}, per launch: a standby boots before the APK is known).
  * Plain Java, no Android types, so scripts/check-compat-table.sh runs it on a plain JVM. The lookup is a binary search
  * and an array increment: it allocates nothing (it sits on hot framework paths).
@@ -205,6 +206,13 @@ public final class CompatTable {
   /** How many changes the table has. */
   public static int size() {
     return table().ids.length;
+  }
+
+  /** Table's since level for {@code id} (0 = always on, {@link Integer#MAX_VALUE} = disabled, -1 = absent). */
+  static int sinceFor(long id) {
+    Table t = table();
+    int i = Arrays.binarySearch(t.ids, id);
+    return i < 0 ? -1 : t.since[i];
   }
 
   /**

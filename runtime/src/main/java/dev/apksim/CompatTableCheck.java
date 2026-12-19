@@ -31,16 +31,19 @@ public final class CompatTableCheck {
   public static void main(String[] args) throws Exception {
     final long since33 = 183155436L;
     final long since30 = 132742131L;  // RESOURCES_ARSC_COMPRESSED
-    final long since36 = 364980165L;  // ENABLE_FILE_SYSTEM_ACCESS
+    final long since36 = 377864165L;  // DISABLE_OPT_OUT_EDGE_TO_EDGE
     final long since37 = 297019750L;  // RENDERSCRIPT_SCRIPTC_DEPRECATION_CHANGE_ID
+    final long since37New = 416031865L;  // PARCEL_HARDENING (from Android 17 jar XML)
     final long disabled = 189969744L;  // DOWNSCALE_65
+    final long disabledNew = 413207127L;  // OVERRIDE_MOUSE_TO_TOUCH (from Android 17 jar XML)
     final long absent = 1L;
     final long since0 = 149924527L;  // DEFAULT_SCOPED_STORAGE
     final long logging = 135920175L;  // CHANGE_RESTRICT_SAW_INTENT, loggingOnly
     final long nextRelease = 216114297L;  // enabled since 10000
+    final long nextReleaseNew = 464275874L;  // ENFORCE_THREAD_CHECKS_ON_VIEW_ROOT_IMPL_APIS (10000, from Android 17 jar XML)
     final long resultBeforeResume = CompatTable.CALL_ACTIVITY_RESULT_BEFORE_RESUME;
     final long notInTable = 330902016L;  // ENABLE_CHECKING_TELEPHONY_FEATURES_FOR_VCN: Robolectric's own map has it
-    check(CompatTable.size() > 300, "table has " + CompatTable.size() + " changes");
+    check(CompatTable.size() > 380, "table has " + CompatTable.size() + " changes");
 
     CompatTable.configure("p.q", 28);
     expect(since30, 28, CompatTable.OFF);
@@ -53,13 +56,19 @@ public final class CompatTableCheck {
     expect(since37, 36, CompatTable.OFF);
     expect(since37, 37, CompatTable.ON);
     expect(since37, 10000, CompatTable.ON);
+    expect(since37New, 36, CompatTable.OFF);
+    expect(since37New, 37, CompatTable.ON);
     expect(since36, 37, CompatTable.ON);
     expect(since0, 1, CompatTable.ON);
     expect(logging, 28, CompatTable.ON);
     expect(nextRelease, 37, CompatTable.OFF);
     expect(nextRelease, 10000, CompatTable.OFF);  // clamped to the platform's 37, as a device: off for every app
+    expect(nextReleaseNew, 37, CompatTable.OFF);
     expect(resultBeforeResume, 36, CompatTable.OFF);  // since 32, but Robolectric's one stays off
-    for (int t : new int[] {1, 28, 36, 37, 10000}) expect(disabled, t, CompatTable.OFF);
+    for (int t : new int[] {1, 28, 36, 37, 10000}) {
+      expect(disabled, t, CompatTable.OFF);
+      expect(disabledNew, t, CompatTable.OFF);
+    }
     expect(absent, 36, CompatTable.UNKNOWN);
     expect(since36, 0, CompatTable.UNKNOWN);
     expect(since36, -1, CompatTable.UNKNOWN);
@@ -139,10 +148,60 @@ public final class CompatTableCheck {
     check(used < 4096, "1,000,000 lookups allocated " + used + " bytes");
     if (sink == 42) System.out.println();
 
+    if (args.length > 0) {
+      checkFrameworkJar(args[0]);
+    }
+
     if (failures > 0) {
       System.err.println(failures + " failed");
       System.exit(1);
     }
     System.out.println("compat table: all checks passed (" + CompatTable.size() + " changes)");
+  }
+
+  /** Every compat-change in the framework jar's {@code *_compat_config.xml} must be in the table with the same gate. */
+  private static void checkFrameworkJar(String jarPath) throws Exception {
+    javax.xml.parsers.DocumentBuilderFactory dbf = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+    dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+    javax.xml.parsers.DocumentBuilder db = dbf.newDocumentBuilder();
+    int xmlIds = 0;
+    int missing = 0;
+    int mismatched = 0;
+    try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(jarPath)) {
+      java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zf.entries();
+      while (entries.hasMoreElements()) {
+        java.util.zip.ZipEntry e = entries.nextElement();
+        if (!e.getName().endsWith("compat_config.xml")) continue;
+        org.w3c.dom.Document doc = db.parse(zf.getInputStream(e));
+        org.w3c.dom.NodeList nodes = doc.getElementsByTagName("compat-change");
+        for (int i = 0; i < nodes.getLength(); i++) {
+          org.w3c.dom.Element el = (org.w3c.dom.Element) nodes.item(i);
+          long id = Long.parseLong(el.getAttribute("id"));
+          String name = el.getAttribute("name");
+          int want;
+          if ("true".equals(el.getAttribute("disabled"))) {
+            want = Integer.MAX_VALUE;
+          } else if (el.hasAttribute("enableSinceTargetSdk")) {
+            want = Integer.parseInt(el.getAttribute("enableSinceTargetSdk"));
+          } else if (el.hasAttribute("enableAfterTargetSdk")) {
+            want = Integer.parseInt(el.getAttribute("enableAfterTargetSdk")) + 1;
+          } else {
+            want = 0;
+          }
+          xmlIds++;
+          int got = CompatTable.sinceFor(id);
+          if (got < 0) {
+            missing++;
+            if (missing <= 10) System.err.println("FAIL: framework jar id missing from compat-table.tsv: " + id + " (" + name + ")");
+          } else if (got != want) {
+            mismatched++;
+            if (mismatched <= 10) System.err.println("FAIL: compat-table.tsv mismatch for " + id + " (" + name + "): table=" + got + ", jar=" + want);
+          }
+        }
+      }
+    }
+    check(xmlIds >= 300, "expected >=300 compat-change ids in " + jarPath + ", found " + xmlIds);
+    check(missing == 0, missing + " framework jar compat ids missing from compat-table.tsv (run scripts/gen-compat-table.py --merge-jar)");
+    check(mismatched == 0, mismatched + " framework jar compat ids disagree with compat-table.tsv (run scripts/gen-compat-table.py --merge-jar)");
   }
 }

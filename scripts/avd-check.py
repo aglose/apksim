@@ -11,7 +11,7 @@ and the check fails if anything in the SDK or ~/.android/avd changed.
    another AVD, two APKs).
 2. With Android Studio installed ($STUDIO, or /Applications or ~/Applications/Android Studio*.app), Studio's own
    classes (scripts/avd-studio-probe.java on its runtime and jars): sdklib's AvdManager lists the AVD with status OK,
-   API 36 and the shim as its emulatorBinary, without rewriting config.ini; EmulatorCommandBuilder builds Start's
+   API 37 and the shim as its emulatorBinary, without rewriting config.ini; EmulatorCommandBuilder builds Start's
    command lines (in the Running Devices tool window, quick boot, cold boot, a snapshot), each naming the shim.
 3. Each of those command lines, run as Studio runs it (its environment) plus -no-window: emulator-N is listed, `adb
    emu avd name` is the AVD's, adblib's console (authenticated with the token, as the Device Manager's claim) gives
@@ -186,12 +186,12 @@ SUBDIR = os.path.join(DIR, "environments")
 SHIM = os.path.join(SUBDIR, "apksim-emulator")
 want = {
     os.path.join(AVD_HOME, "apksim_test.ini"):
-        "avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/apksim_test.avd\ntarget=android-36\n" % DIR,
+        "avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/apksim_test.avd\ntarget=android-37\n" % DIR,
     os.path.join(DIR, "config.ini"):
         "# Written by apksim avd install. Android Studio starts apksim for this AVD (user-settings.ini).\n"
         "avd.ini.encoding=UTF-8\nAvdId=apksim_test\navd.ini.displayname=apksim phone\n"
         "image.sysdir.1=%s/apksim-image/\nabi.type=arm64-v8a\nhw.cpu.arch=arm64\nhw.lcd.width=822\nhw.lcd.height=1782\n"
-        "hw.lcd.density=320\ntag.id=default\ntarget=android-36\nPlayStore.enabled=false\n" % SUBDIR,
+        "hw.lcd.density=320\ntag.id=default\ntarget=android-37\nPlayStore.enabled=false\n" % SUBDIR,
     os.path.join(DIR, "user-settings.ini"): "emulatorBinary=%s\n" % SHIM,
     SHIM:
         "#!/bin/bash\n# Written by `apksim avd install`: Android Studio runs this in place of the emulator for this AVD.\n"
@@ -233,13 +233,13 @@ CONFIG_SHA = sha(os.path.join(DIR, "config.ini"))
 if STUDIO:
     avds = {a["name"]: a for a in probe("list", AVD_HOME, SDK)["avds"]}
     a = avds.get("apksim_test")
-    if not a or a["status"] != "OK" or a["error"] is not None or a["emulatorBinary"] != SHIM or a["api"] != 36:
+    if not a or a["status"] != "OK" or a["error"] is not None or a["emulatorBinary"] != SHIM or a["api"] != 37:
         fail("Studio's AvdManager: " + json.dumps(a))
     if a["dataFolder"] != DIR:
         fail("Studio's data folder %s is not %s" % (a["dataFolder"], DIR))
     if sha(os.path.join(DIR, "config.ini")) != CONFIG_SHA:
         fail("listing the AVDs rewrote config.ini")
-    ok("Studio's AvdManager lists apksim_test: status OK, API 36, emulatorBinary the shim, config.ini unchanged")
+    ok("Studio's AvdManager lists apksim_test: status OK, API 37, emulatorBinary the shim, config.ini unchanged")
     cmds = probe("cmd", AVD_HOME, SDK, "apksim_test")
     for mode, c in cmds.items():
         if c["exe"] != SHIM:

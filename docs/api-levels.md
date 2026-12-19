@@ -1,7 +1,7 @@
 # Another API level (`--api 30`): a feasibility spike
 
-apksim runs every APK on one framework, Robolectric's `android-all` for API 36 (`SimRunner.OneSdk`, `Host`'s
-`@Config(sdk = 36)`), whatever the APK targets. A consumer's app targets 28 and its device tests run on API 30
+apksim runs every APK on one framework, Robolectric's `android-all` for API 37 (`SimRunner.OneSdk`, `Host`'s
+`@Config(sdk = 37)`), whatever the APK targets. At the time of this spike apksim ran API 36. A consumer's app targets 28 and its device tests run on API 30
 emulators, so the question was whether apksim could run the API 30 (Android 11) framework instead, and what an
 `--api 30` option would cost. This is the record of a one-day spike (2026-11-12): what ran, what broke in the order it
 broke, what each breakage is, and a recommendation. No feature came out of it.
