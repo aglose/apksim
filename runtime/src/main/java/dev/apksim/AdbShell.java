@@ -1680,7 +1680,7 @@ final class AdbShell {
           if (!addFormats(formats, a.get(++i))) return 1;
         }
         case "--proto" -> {
-          // Android Studio asks API 36 devices for it (behind a flag); this device reports a lower level.
+          // Android Studio asks API 36+ devices for it (behind a flag); apksim does not implement logcat --proto.
           print("logcat: --proto is not supported here; use -v long -v epoch or -B\n");
           return 1;
         }

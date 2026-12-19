@@ -153,7 +153,7 @@ real `emulator-check`); `install` and `status` read `$SDK/emulator/package.xml` 
 
 **The files**, in `$ANDROID_AVD_HOME`, else `$ANDROID_USER_HOME/avd`, else `~/.android/avd` (sdklib's order):
 `NAME.ini` (`path=` the physical folder, written once with no trailing slash; `path.rel` only under the user's Android
-folder, and sdklib reads it only when `path=` is no folder, so a symlinked home does not matter; `target=android-36`)
+folder, and sdklib reads it only when `path=` is no folder, so a symlinked home does not matter; `target=android-37`)
 and `NAME.avd/` with `config.ini` (`image.sysdir.1` an existing folder outside the SDK, `environments/apksim-image/`
 with a README, so sdklib's status is OK with no system image; arm64; `hw.lcd.*` from the device's pixels; no
 `hw.device.name`, which would make sdklib look the device up, call it missing and rewrite `config.ini` at each
@@ -210,7 +210,7 @@ instance included) blocks neither `uninstall` nor a start. `install` and `uninst
 `NAME.ini` names too (by `path=` or `path.rel=`), and `uninstall` a `NAME.ini` with no `path=`.
 
 **Measured** (`scripts/avd-check.py`, Android Studio 2026.2.2 with SDK emulator 37.1.11, on clones in a scratch HOME,
-with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 36 and the shim as
+with a private adb server): sdklib's `AvdManager.getAllAvds()` gives the AVD status OK, API 37 and the shim as
 `emulatorBinary`, and leaves `config.ini` alone; `EmulatorCommandBuilder.build()` runs the shim for the tool window,
 quick boot, cold boot and a snapshot; each of those command lines boots `emulator-N` (cold and warm), adblib's
 `EmulatorConsole` authenticates and gets back an `avd path` equal to the AVD's data folder, `getPid` reads the

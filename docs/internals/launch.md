@@ -171,7 +171,7 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   is an arm64e system command too, so on such a Mac a native crash ended without its summary (CI's `mac-native`).
 - **A launch that throws** (`Main.main`): any exception out of the launch is printed as the JVM prints it and ends
   the process with status 1 through `Standby.haltNow`, so the client gets its exit code. Before, `main` simply threw:
-  a cold JVM then exited 1, but a standby's warm-up leaves Robolectric's non-daemon `SDK 36 Main Thread`, so a warm
+  a cold JVM then exited 1, but a standby's warm-up leaves Robolectric's non-daemon `SDK 37 Main Thread`, so a warm
   launch that threw stayed up with its client waiting (traced with `jstack` on a launch with a read-only
   `cache/apk-cache.lock`; in the Linux image with `work/cache:ro` the measurement's warm launch ran into its 120 s timeout).
   `ApkCache.take` now turns a cache folder it cannot write (permission denied, read-only file system) into one line

@@ -228,8 +228,10 @@ changes follow the app's targetSdk. Robolectric's `ShadowCompatibility.isChangeE
 true: an app targeting 28 got every target-gated behaviour of the latest SDK. The table (393 changes, sorted so a
 regeneration diffs cleanly; per-package overrides ignored) combines the 344 framework ids from Android 17's
 `*_compat_config.xml` files inside the framework jar with the 49 extra mainline/system ids from an API 36 emulator's
-`dumpsys platform_compat` (`scripts/gen-compat-table.py --merge-jar JAR` overlays the jar's XML onto the device dump,
-mapping `enableSinceTargetSdk` as is, `enableAfterTargetSdk` + 1, and `disabled`/`loggingOnly` flags). Each row gives
+`dumpsys platform_compat`. To regenerate from scratch against a device or saved dump, run
+`scripts/gen-compat-table.py [-s SERIAL] [--from FILE] --jar JAR` (overlays the jar's XML onto the dump); to update
+the committed `-o` table in place from a new framework jar, run `scripts/gen-compat-table.py --merge-jar JAR` (each
+maps `enableSinceTargetSdk` as is, `enableAfterTargetSdk` + 1, and `disabled`/`loggingOnly` flags). Each row gives
 its enableSinceTargetSdk or `disabled`; `ShadowSimCompatibility` answers disabled → false, since N →
 min(targetSdk, 37) >= N (as a device's `CompatChange.isEnabled` clamps to the platform's SDK, so 38- and 10000-gated
 changes are off for every app, one targeting 38 too), and an id the table lacks as before. 78294732 stays off

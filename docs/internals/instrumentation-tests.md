@@ -183,8 +183,8 @@ for the host's `instrument.py`. `scripts/bundle-check.py` (CI) checks it with th
 classes, which fail only with `-e failOnPurpose true` (`watchdog` for the one that ends the process). `scripts/observer-gate.py` (CI) runs a suite plain and with every observer on (bundles of all tests, movies, `--rec net,db`, coverage) and fails when a test's outcome or the set of tests differs: an observer must never change what it observes. Two things this needed in `SimRunner`: one shared injector (so one sandbox: a second
 sandbox brought a second main thread to a main Looper already bound to the first), and `SimTestEnvironment`, whose
 reset between tests asks the JVM's loader which classes are loaded (Robolectric casts its own loader to
-`ClassTracker`, which `FlatLoader` bypasses). Every test runs on API 36 whatever the APK targets (`SimRunner.OneSdk`:
-Robolectric otherwise picks the manifest's targetSdk, and an app targeting 37 had no tests left to run). Test classes
+`ClassTracker`, which `FlatLoader` bypasses). Every test runs on API 37 whatever the APK targets (`SimRunner.OneSdk`:
+Robolectric otherwise picks the manifest's targetSdk, and an app targeting 38 had no tests left to run). Test classes
 are found from their class bytes (ASM), not reflection: that runs before the sandbox exists, and parsing an annotation
 whose default is a framework enum initialized that class without it, breaking it for the run. A library's test APK
 (KMP `androidDeviceTest`, which instruments itself) is passed as both: `--instrument X-androidTest.apk X-androidTest.apk`

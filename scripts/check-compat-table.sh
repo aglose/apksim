@@ -5,7 +5,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
-JAR="$(ls "$ROOT"/work/lib/android-all-instrumented-*.jar 2>/dev/null | head -n 1 || true)"
+JAR="$(ls "$ROOT"/work/lib/android-all-instrumented-*.jar 2>/dev/null | sort -V | tail -n 1 || true)"
 if [ -z "$JAR" ]; then
   echo "check-compat-table: missing work/lib/android-all-instrumented-*.jar" >&2
   exit 1

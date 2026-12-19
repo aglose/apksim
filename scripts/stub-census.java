@@ -36,7 +36,7 @@ import org.objectweb.asm.Type;
  * instrument keeps its native methods as they are; those count too.
  *
  * Status, from the @Implements shadows on the class path (shadows-framework, Robolectric's other jars, work/apksim.jar):
- *   shadowed-by CLASS  a shadow of the declaring class (value or className, SDK range holding 36, not a ShadowLegacy*)
+ *   shadowed-by CLASS  a shadow of the declaring class (value or className, SDK range holding 37, not a ShadowLegacy*)
  *                      has an @Implementation of that name and parameter types (a shadow's Object stands for any
  *                      reference type: looseSignatures), declared in it or in a shadow superclass. apksim's own
  *                      shadows are preferred to Robolectric's, those to the native runtime's.

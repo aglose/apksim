@@ -40,7 +40,7 @@ grep -q "warning" "$T/out" && fail "install warned: $(cat "$T/out")"
 [[ "$(cat "$AVD_HOME/apksim_test.ini")" == "avd.ini.encoding=UTF-8
 path=$DIR
 path.rel=avd/apksim_test.avd
-target=android-36" ]] || fail "NAME.ini: $(cat "$AVD_HOME/apksim_test.ini")"
+target=android-37" ]] || fail "NAME.ini: $(cat "$AVD_HOME/apksim_test.ini")"
 [[ "$(cat "$DIR/user-settings.ini")" == "emulatorBinary=$SHIM" ]] || fail "user-settings.ini: $(cat "$DIR/user-settings.ini")"
 grep -qx "image.sysdir.1=$SUBDIR/apksim-image/" "$DIR/config.ini" || fail "config.ini's image.sysdir.1"
 grep -qx "hw.lcd.width=822" "$DIR/config.ini" || fail "config.ini's hw.lcd.width"

@@ -214,14 +214,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the
-  framework jar, 5,934 on API 36: `shadowed-by CLASS` 800 (an @Implements shadow of that class, apksim's before
-  Robolectric's, has an @Implementation of that name and parameter types, SDK 36 in range, ShadowLegacy* ignored, a
-  shadow superclass counted, `Object` parameters only for looseSignatures), `native-runtime` 894 (a ShadowNative* shadow
+  framework jar, 6,189 on API 37: `shadowed-by CLASS` 805 (an @Implements shadow of that class, apksim's before
+  Robolectric's, has an @Implementation of that name and parameter types, SDK 37 in range, ShadowLegacy* ignored, a
+  shadow superclass counted, `Object` parameters only for looseSignatures), `native-runtime` 889 (a ShadowNative* shadow
   method, or libandroid_runtime registers the name AND the class's exact shadow, apksim's if any, has
   `callNativeMethodsByDefault`), `registered-unbound` 40 (registered, no such shadow: Robolectric's instrumented `X`
   returns the default and `ShadowWrangler` calls `$$robo$$X$nativeBinding` only for such a shadow; proved in a test run:
   `android.graphics.Camera` kept an identity matrix and `YuvImage.compressToJpeg` returned false while Bitmap worked) or
-  `unshadowed` 4,200 (a call returns the default). The registered names are `docs/stub-census-registered.txt`, from one
+  `unshadowed` 4,455 (a call returns the default). The registered names are `docs/stub-census-registered.txt`, from one
   launch's `-Xlog:jni+resolve=debug` by `--update-registered APK` on a Mac (by name: every overload counts). Last column:
   public/protected member of a public class or internal. No argument checks the table against `work/runtime/lib` and
   `work/apksim.jar`, `--update` rewrites it, `--summary` prints natives per package; a changed shadow in `runtime/`
