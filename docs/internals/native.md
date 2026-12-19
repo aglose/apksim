@@ -189,6 +189,50 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   asset in the Java heap (read whole) and then in native memory, so a very large one (a game's pack file) can fail to
   open where a device streams it; `AAssetManager_fromJava`'s small structs are never freed. `loaderfixture.c` `assets` (the test app's `loader-fixture/`
   assets, on the test's thread and a native one) / `NativeLoaderTest.assetsReadThroughLibandroid`.
+- **The native census** (`scripts/native-census.tsv`, `scripts/native-census.py`): what an import or a `dlsym` gets when
+  no library of the APK has the name. One row per symbol of the NDK's libc, libm, libdl, liblog, libz, libandroid, EGL,
+  GLES and libjnigraphics, with a status for the Mac and for Linux (`ARM64/X86_64` where the two differ): `shim` (a table
+  of `native/`), `host-same` (the host's function behaves as Android's: reviewed), `host-differs` (the host has the name
+  with another struct, constant or meaning; the note says which) and `missing`. Libraries nothing here implements have
+  one row each. Only `host-same` names are taken from the host (`native/native_census.h`, a sorted table made from the
+  census, in `bionic_lookup`). Every other name without a shim is a missing import: its typed stub, the load line, the
+  crash summary, and for `dlsym` NULL with a `dlerror` and no line on stderr. Before, `bionic_lookup` ended in
+  `dlsym(RTLD_DEFAULT)`, so whatever macOS, the JVM or Robolectric's library exported was bound without a word: `sem_init`
+  (issue 848), `glGetString` (811), `ANativeWindow_fromSurface` (899, a crash in libandroid_runtime; now NULL). On the
+  Mac a `host-same` name comes from libSystem, libz, libc++ or libiconv by handle, since RTLD_DEFAULT answered from
+  another library with a copy (`open_memstream` from CoreImage, `reallocarray` from libcrypto). On Linux it is
+  RTLD_DEFAULT, where `libdevicepaths.so` is in front, then the image's libz and libstdc++.
+  - *A row's status*: run `--compare mac`, and `--compare arm64|x86_64 --headers DIR` with an Ubuntu 24.04
+    /usr/include. It compiles the NDK's headers and the host's and writes what differs of the prototype, of the structs it
+    reaches (size, offsets) and of the constants that belong to the function into `differs`. `host-same` needs either
+    nothing there or a note on why it does not matter, and it says nothing about behaviour: read the function. In doubt it is
+    `host-differs`; shim it when an app wants it (`scripts/corpus.py --imports-only`). `declared nowhere` is a symbol no
+    header has (compiler and C++ runtime names).
+  - *The check* (no arguments; CI quick check, needs no NDK) fails on an NDK symbol without a row (with the census's NDK
+    installed; without it, on the variadic ones), a status or a note that is missing, a name in a shim's table that the
+    census does not call `shim` and the reverse, a variadic or `va_list` function that is `host-same` on the Mac (macOS
+    reads those from the stack), and a stale `native_census.h`. After a change to a shim's table: set the row's status,
+    then `scripts/native-census.py --update`. After a new NDK: `gen-ndk-returns.py`, then `--update`, which adds the new
+    symbols as `unclassified`.
+  - *Off switch*, for one release: `--jvm -Dapksim.nativeFallthrough=true` (read at each load, warm launches too) binds
+    what the census refuses to whatever the process has, as before. Remove it (ElfLoader, `native_fallthrough`, the
+    launcher's list) after that.
+  - *Functions added with it* (`bionic_libc.c`, both hosts; `hostfixture.c`): `strerror` and `strerror_r` (error numbers;
+    glibc's symbol is the GNU one), `strtold`, `strtold_l`, `wcstold` (Android's long double is an IEEE quad in a vector
+    register, with a double's precision on the Mac), `ilogb`, `fegetround`/`fesetround`, `pathconf`, `localeconv`, `isatty` (never), regex, `fnmatch`,
+    `basename`/`dirname` (Linux), `getpwuid` and `getpwnam` (the app's user, not the Mac's), and every stdio function that
+    takes a `FILE`, for code that has `stdin` as `&__sF[0]` (`fgets` read through it as a FILE). The Mac's
+    `sendfile`, `accept4`, `getnameinfo`, `getifaddrs`, `mkostemp`, `lseek`'s SEEK_DATA and SEEK_HOLE, and a few names macOS lacks
+    (`ftruncate64`, `pread64`, `memalign`, `getrandom`, `eventfd_read`). An app's `fclose` or `freopen` of a standard stream
+    leaves the process's own open.
+  - *Cost*: the binary search stands in for dlsym's walk of every loaded image for a name nobody has: all of libluanti's
+    757 imports take 0.95 ms against 1.88, libmpv's 574 0.58 against 1.60, libmaplibre's 368 and libwebrtc's 238 the same
+    as before.
+  - *Corpus* (16 apps, December 2026): the names bound before and refused now are `ANativeWindow_*` (9 apps link it),
+    `setitimer` (Luanti's Lua profiler: its signal would end the process, no handler being installed) and `__libc_init` (WireGuard's
+    command-line programs). Each app's 12 s on the Mac ended as before.
+  - *Not done*: glibc's `*_l` functions crash on `LC_GLOBAL_LOCALE`, which bionic's ignore; `%Lf` of an x86_64 app prints
+    the x87's number on Linux; the rest of the long double functions on the Mac (`sqrtl`, `fmodl`, ...) and x86_64 Linux are refused.
 - **Flutter, what is left** (`scripts/so-imports.py` on the four corpus apps, December 2026, less what the loader
   binds): EGL, GLES and `ANativeWindow_*` (C2). `elf_load` refuses `libflutter.so` with a DT_NEEDED on `libEGL.so`
   before its constructors run (issue 845). Log why as well as returning a load error: ReLinker catches it and can
@@ -196,10 +240,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   EGL diagnostic and exit 10. Before, Impeller used a NULL config after the EGL stubs failed (SIGSEGV).
   Other missing imports include
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
-  `accept4`, `sendfile64`, `ftruncate64`; in some apps also `__poll_chk`, `posix_fadvise`, `sched_getcpu` and `libvulkan.so`'s
+  in some apps also `__poll_chk`, `sched_getcpu` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
-  `bionic_lookup` nor the host): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
+  the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
   counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out). Before (issue 523) the
   line named the symbol only, without its library, and every relocation of it. Of the test app's fixtures only
   `libmissingfixture.so` prints one.
@@ -238,13 +282,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   dropped, since handlers are never installed, unless it is a fatal one. `tgkill` does the same on Linux; on the Mac,
   which has no thread for a Linux tid, it checks the number and sends nothing, so a library that ends the process this
   way runs on. `sigaltstack` keeps what the library sets and
-  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `getpwuid`'s struct passwd, `localeconv`'s
-  order, `sigwait`, `isatty` of 0 to 2, and `android.system.Os.uname()` (null: no shadow).
+  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `sigwait` (refused: the census), and
+  `android.system.Os.uname()` (null: no shadow).
 - Variadic functions on the Mac: every one the NDK declares, and every one taking a `va_list`, has an entry in
   `bionic.c` (`dprintf`, `asprintf`, the wide printf and scanf families, `err.h`, `execl*`, zlib's `gzprintf`, the log
-  buffers), else it would be libSystem's, which reads its arguments from the stack. `scripts/check-variadics.py` (CI quick
-  check) fails when `scripts/ndk-variadics.tsv` names one without; `clone`, `error` and `error_at_line` are excused, macOS has
-  none. Wide formats go through UTF-8 (`a_format`'s `wide`), strings are formatted by apksim (`%ls` by the host's locale
+  buffers), else it would be libSystem's, which reads its arguments from the stack. `scripts/native-census.py`
+  (CI quick check) fails when one that `scripts/ndk-variadics.tsv` names is `host-same` on the Mac; `clone`, `error` and
+  `error_at_line` are `missing`, macOS has none. Wide formats go through UTF-8 (`a_format`'s `wide`), strings are formatted by apksim (`%ls` by the host's locale
   ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
   stops the process at signals) and EPERM otherwise. `%ls` of other than ASCII on Linux is glibc's, by the process's locale.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
@@ -286,8 +330,8 @@ also shares the import check with `corpus.py`, and reads the shim's names by fol
 `*_lookup` functions it asks and the tables they walk (a new table or lookup needs no change there). An APK library's definitions count even if it might load
 later. Missing functions are partial findings because the loader can substitute stubs until called. The
 512 stub slots are process-wide, one per name (later names share stubs), and the scan cannot predict their use. Weak imports may stay null.
-Strong imports need another library, a shim entry or a host export (an estimate using the Python process
-and system libraries). Never load the APK's libraries. Desktop GL exports cannot supply Android GL. The
+Strong imports need another library, a shim entry or a `host-same` row of scripts/native-census.tsv: what the loader binds,
+whatever machine the scan runs on. Never load the APK's libraries. Desktop GL exports cannot supply Android GL. The
 `glGetString` exception is jnigraphics_lookup's. The scanner checks PT_LOAD alignment and also mirrors
 `code_page_conflict` for a 16 KB host, including the GNU RELRO exception. Only overlapping writable data
 outside RELRO needs the move on Mac. The test app has both cases in loader-fixture. The scan cannot predict whether

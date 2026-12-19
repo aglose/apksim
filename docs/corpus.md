@@ -43,18 +43,16 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    calls.
 3. **Missing native imports**: for the arm64 libraries, symbols no library of the APK defines (`so-imports.py`'s reader;
    weak ones are left out, as the loader leaves them null), no table of the shim answers (whatever `bionic_lookup` asks,
-   read by following it: `native/bionic_common.c`, `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both,
+   read by following it: `native/bionic_common.c`, `bionic_libc.c`, `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both,
    with `bionic.c`, `bionic_sys.c`, `bionic_net.c` and `bionic_events.c` on the Mac and `native/linux/bionic_linux.c` on
-   Linux) and no host library has (dlsym through ctypes; a `gl[A-Z]*` or `egl[A-Z]*` name never counts as the host's, as
-   `bionic_lookup` refuses a desktop GL: only a table serves one, `glGetString`). The loader binds such an import to a stub
-   that logs when it is called and fails as that function does (`bionic_common.c` `missing_stub`), so a symbol here
-   matters at run time only if the app reaches it.
-   The host half is the Python process's view (`dlsym` through ctypes: libc, libm, libz, libc++ where there is one) plus
-   the shim tables read as text, **not the JVM's**: inside the JVM `dlsym(RTLD_DEFAULT)` also sees libjvm, Conscrypt and
-   apksim's own natives, so a symbol only they define shows as missing here, and the real loader may bind it. The
-   set depends on the OS that runs the check (glibc has `lseek64`, macOS does not), so the baseline keeps one per OS: the nightly
-   `corpus` job runs on x86_64 Linux against the APKs' arm64 libraries with Linux's shim table, and `mac-imports` runs this
-   check alone (`--imports-only`, which reads the APKs and `native/*.c` and needs no build) on a Mac. A library whose symbol count cannot be read (neither DT_HASH nor DT_GNU_HASH) or
+   Linux) and the loader does not take from the host: only the
+   `host-same` rows of `scripts/native-census.tsv` are, whatever else the host exports (internals/native.md "The native census").
+   The loader binds such an import to a stub that logs when it is called
+   and fails as that function does (`bionic_common.c` `missing_stub`), so a symbol here matters at run time only if the app reaches it.
+   The answer is the same on any machine but differs per target OS, so the baseline keeps one per OS: the nightly
+   `corpus` job runs against the APKs' arm64 libraries with Linux's, and `mac-imports` runs this check alone with the Mac's
+   (`--imports-only`, which reads the APKs, the census and `native/*.c` and needs no build; `--os darwin|linux` picks the
+   target). A library whose symbol count cannot be read (neither DT_HASH nor DT_GNU_HASH) or
    that does not parse is an `unreadable libs` finding (the table's last column), not a clean one.
 
 Output: one table (APK, classes, translate failures, link errors, missing imports, unreadable libs, hidden by runtime), the first findings and
@@ -83,11 +81,10 @@ scripts/corpus.py --report corpus-mac-imports/imports.json --update-baseline scr
 scripts/corpus-run.py --report corpus-run-report/corpus-run.json --update-baseline scripts/corpus-run-baseline.json
 ```
 
-On a Mac, `scripts/corpus.py --imports-only --update-baseline scripts/corpus-baseline.json` does the second directly. An
+`scripts/corpus.py --imports-only --os darwin --update-baseline scripts/corpus-baseline.json` does the second directly. An
 update rewrites only the apps and checks that ran. The two `--selftest`s (CI's quick checks) fail when an APK of
 `corpus.json` is missing from their baseline or was replaced since (`--stale-ok`, in the workflow whose report updates it, only says so). Baselines as of 2026-12-19: Linux from that day's
-nightly and the first launch run, the Mac's imports from macOS 26 (every host symbol they rely on is in macOS 15's
-libraries too, which the job has).
+nightly and the first launch run, the imports of both from the census.
 
 ## Proof the link check catches the 522 shape
 

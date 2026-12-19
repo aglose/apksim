@@ -214,8 +214,9 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   (rendering.md "Rules").
 - **Native code:** macOS never makes a page writable and executable at once, and an extracted `.so` is never
   rewritten in place (rename a new file over it). Nothing may change the process locale once the JVM runs threads:
-  check new native libraries for `setlocale` imports (`nm -u`). A variadic libc function an APK imports needs a
-  `THUNK` in `bionic.c` (`scripts/check-variadics.py`, `scripts/so-imports.py APK`). native.md, media.md.
+  check new native libraries for `setlocale` imports (`nm -u`). A name in a shim's table needs its row in
+  `scripts/native-census.tsv` (`scripts/native-census.py --update`), and only `host-same` rows reach the host's libraries; a
+  variadic libc function needs a `THUNK` in `bionic.c`. native.md, media.md.
 - A thread a person's eyes wait for (it draws or presents frames) calls `ThreadQos.ui()` as it starts: every other
   thread shares the Mac's cores evenly with whatever else runs (launch.md "Launches on a busy machine").
 - Every thread apksim starts is named `apksim-...` (`Crashes` takes any other thread for the app's). Resolve paths
