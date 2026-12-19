@@ -136,7 +136,8 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 
 Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s for x86_64 relocations and
 TLS), `native/linux/bionic_linux.c` (bionic→glibc: only what differs, since both use the Linux kernel ABI and
-the same calling convention) and `native/linux/jnibridge_linux.c` (no varargs translation needed). On arm64, Android
+the same calling convention), `native/bionic_common.c` and `native/bionic_wchar.c` (shared with macOS: `dlopen`, signals,
+stubs of missing imports, UTF-8 conversions) and `native/linux/jnibridge_linux.c` (no varargs translation needed). On arm64, Android
 code reads its stack-protector guard at `[TPIDR_EL0 + 0x28]`, which on Linux is glibc's thread pointer: the loader
 rewrites each `mrs xN, tpidr_el0` into an `adrp` of a read-only page placed after the module, holding the guard
 (on both Linux and macOS), and TLSDESC accesses resolve against that page. glibc's `pthread_mutex_t` and

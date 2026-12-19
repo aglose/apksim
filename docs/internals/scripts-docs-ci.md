@@ -39,6 +39,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
   files; docs/coverage.md "Changed lines"),
+  `check-variadics.py` (CI quick check: every variadic or `va_list` function of `ndk-variadics.tsv` has an entry in the
+  Mac's bionic shim), `gen-ndk-returns.py` (makes that file and `native/ndk_returns.h` from an NDK), `native-stubs-check.py` (by
+  hand, after `build-native.sh`: what the stubs of missing imports return; native.md "missing_stub"),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and

@@ -112,7 +112,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `simwindow.m`: Cocoa window and IOSurface present, input queue, Cmd+V paste, `wshot` self-capture.
 - `threadqos.c`: the main, drawing and VM threads' priority, with a window or headless (`ThreadQos`, launch.md
   "Launches on a busy machine").
-- `elfloader.c`, `bionic.c`, `jnibridge.c`: the Android ELF loader, bionic→libSystem shim, and a JNI table wrapper
+- `elfloader.c`, `bionic*.c`, `jnibridge.c`: the Android ELF loader, bionic→libSystem shim, and a JNI table wrapper
   for the AAPCS-vs-Apple varargs difference (chosen by caller address).
 - `bionic.c` also has `timerfd_create`/`timerfd_settime` (Mac only, Linux has glibc's: a pipe fed by a thread per
   timer, freed when ELF code calls `close` on it (`net_close`; not `dup2` over it); expirations are added up and written as one 8-byte count while the pipe
@@ -197,9 +197,51 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   `bionic_lookup` nor the host): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
-  counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out); each gets a stub that logs `native code called unsupported function:
-  NAME` when called. Before (issue 523) the line named the symbol only, without its library, and every relocation of it.
-  The test app's fixtures print none.
+  counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out). Before (issue 523) the
+  line named the symbol only, without its library, and every relocation of it. Of the test app's fixtures only
+  `libmissingfixture.so` prints one.
+- `bionic_common.c` (Mac and Linux) `missing_stub`: the stub each such import gets. A call logs `native code called
+  unsupported function: NAME` (the first 20 of a name) and fails as that function does: 0 for one returning a pointer,
+  a handle, an unsigned value, a bool or a GL or EGL value, 38 (ENOSYS) for `pthread_*`, `posix_*` and others that
+  return an error number, 0.0 in d0 for all, else -1 with errno ENOSYS; a variable (`SL_IID_*`, `AMEDIAFORMAT_KEY_*`)
+  reads as NULL. The kinds are `native/ndk_returns.h`, a sorted table `scripts/gen-ndk-returns.py` makes from the NDK's
+  headers and stub libraries (rerun it for a new NDK; names whose failure is the default are not in it, and an
+  undeclared `gl*`/`egl*` name is 0). Stubs also zero what callers read unasked: one value of `glGetIntegerv` and its kin, the
+  names of `glGen*`, `eglInitialize`'s version, `eglChooseConfig`'s count (`outs`). `eglGetError` is EGL_NOT_INITIALIZED
+  once after a failed EGL stub, then EGL_SUCCESS, so a loop until EGL_SUCCESS ends. One slot per name, 512 for the process; names past them
+  share a stub per kind that still logs, without the name or the zeroing. Before, every stub returned -1 (a pointer an
+  app read through: issue 897, `glGetStringi` then `strlen`; a `while (glGetError())` without end), each importing
+  library took a slot of its own, and past 512 the import was NULL. Checks: `scripts/native-stubs-check.py` (the
+  library loaded in Python, by hand), `missingfixture.c` / `NativeLoaderTest.missingImportsFailAsTheFunctionDoes`.
+- `dlopen` (`bionic_common.c`) fails for a library that is not there: NULL, with bionic's message in `dlerror`. In
+  order: a loaded library of that base name; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
+  name, or under /system or /apex), whose `dlsym` finds the shim's and host's functions ahead of an app library's of the
+  same name. `RTLD_NOLOAD` (4) loads nothing. Libraries nothing here implements a function of
+  (`elf_system_lib`: Vulkan, AAudio, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync,
+  nativewindow) are NULL to dlopen, with a line on stderr, since an app that probes for one has another path, and still
+  load as a DT_NEEDED, with stubs (the APK's own copy first). Before, every name gave a handle. EGL and GLES keep
+  theirs (`glGetString` and `eglGetCurrentContext` work). `libcfixture.c` `dlopen`,
+  `unimplemented`.
+- Structs and numbers that differ on the Mac, reached by name before (`bionic_sys.c`, `bionic_wchar.c`; `libcfixture.c`
+  has guard bytes after each struct): `uname` (1280 bytes there, 390 here: Luanti 5.18.1 of the corpus ended with "stack
+  corruption detected"; it gets further now and stops at EGL) answers as `adb shell uname -a`; `statfs`/`statvfs` and
+  the f and 64 forms (2168 against 120, from the host's statfs, so through `devicepaths.c`); `gettimeofday` and
+  `getrusage` (macOS's tv_usec is an int, so the upper half of Android's was garbage; ru_maxrss in kB); `tcgetattr` and
+  `tcsetattr` (ENOTTY, as for any descriptor of an app; Linux too); `getrlimit`, `setrlimit`, `prlimit` (resource
+  numbers, RLIM_INFINITY); `msync` (MS_SYNC is macOS's MS_KILLPAGES); the `*at` calls (AT_FDCWD, AT_REMOVEDIR and the
+  other flags, UTIME_NOW and UTIME_OMIT); `sysconf`'s `_SC_PAGE_SIZE`, `_SC_OPEN_MAX`, `_SC_CHILD_MAX`. The multibyte functions (`mbrtowc` and the rest, also `<uchar.h>`) are apksim's own
+  on both hosts, always UTF-8: macOS's mbstate_t is 128 bytes against 8, and both hosts convert by the process's locale.
+  `kill`, `raise` and `pthread_kill` translate signal numbers (SIGUSR1 was SIGBUS); one the app has a handler for is
+  dropped, since handlers are never installed, unless it is a fatal one. `sigaltstack` keeps what the library sets and
+  changes nothing: the thread's stack is the JVM's (issue 876). Not done: `getpwuid`'s struct passwd, `localeconv`'s
+  order, `sigwait`, `isatty` of 0 to 2, and `android.system.Os.uname()` (null: no shadow).
+- Variadic functions on the Mac: every one the NDK declares, and every one taking a `va_list`, has an entry in
+  `bionic.c` (`dprintf`, `asprintf`, the wide printf and scanf families, `err.h`, `execl*`, zlib's `gzprintf`, the log
+  buffers), else it would be libSystem's, which reads its arguments from the stack. `scripts/check-variadics.py` (CI quick
+  check) fails when `scripts/ndk-variadics.tsv` names one without; `clone`, `error` and `error_at_line` are excused, macOS has
+  none. Wide formats go through UTF-8 (`a_format`'s `wide`), strings are formatted by apksim (`%ls` by the host's locale
+  ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
+  stops the process at signals) and EPERM otherwise. `%ls` of other than ASCII on Linux is glibc's, by the process's locale.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's
@@ -235,7 +277,7 @@ differ from the JVM). `so-imports.py` reads the loader's `is_system_lib` list fr
 DT_NEEDED name must appear in this ABI's directory or the referring library cannot load. The scanner
 also shares the import check with `corpus.py`. An APK library's definitions count even if it might load
 later. Missing functions are partial findings because the loader can substitute stubs until called. The
-512 stub slots are process-wide and the scan cannot predict their use. Weak imports may stay null.
+512 stub slots are process-wide, one per name (later names share stubs), and the scan cannot predict their use. Weak imports may stay null.
 Strong imports need another library, a shim entry or a host export (an estimate using the Python process
 and system libraries). Never load the APK's libraries. Desktop GL exports cannot supply Android GL. The
 `glGetString` exception is jnigraphics_lookup's. The scanner checks PT_LOAD alignment and also mirrors
