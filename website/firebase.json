@@ -17,7 +17,7 @@
           "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
         },
         {
-          "source": "**/site-assets/playground/launch.js",
+          "source": "**/site-assets/playground/*.@(html|js|css)",
           "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
         },
         {
