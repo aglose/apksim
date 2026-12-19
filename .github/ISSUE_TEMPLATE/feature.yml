@@ -1,0 +1,27 @@
+name: Feature
+description: Something apksim should do, or a part of Android it should simulate
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This repository is public.** Leave out private data: names of unreleased apps, servers, tokens, email addresses, real user data.
+
+        Look at [Limitations](https://apksim.dev/latest/limitations/) and the open issues first: it may be known.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The task, not only the option or API you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: "What apksim does instead, with its `[apksim] known gaps` line if there is one, and what you do to get around it."
+  - type: textarea
+    id: android
+    attributes:
+      label: What Android does
+      description: "For a part of Android: the API, what a device or an emulator answers, and which apps or libraries use it."

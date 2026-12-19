@@ -1,0 +1,69 @@
+name: Bug
+description: An app crashes, shows something wrong, or behaves differently from a device
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This repository is public.** Do not attach an APK, recording, screenshot or log with private data: names of unreleased apps, servers, tokens, email addresses, real user data. Cut or replace what you would not publish. A small APK or source that shows the problem helps most.
+
+        [Limitations](https://apksim.dev/latest/limitations/) lists what apksim is known to lack.
+  - type: input
+    id: version
+    attributes:
+      label: apksim version
+      description: "`apksim --version`"
+      placeholder: apksim 0.90.0
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: The Mac's macOS version and chip, or for the Linux image the host's system and architecture.
+      placeholder: macOS 26.1, M3 Pro / Docker on Ubuntu 24.04, x86_64
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: APK
+      description: What kind of app it is. Pick all that apply.
+      multiple: true
+      options:
+        - Debug build
+        - Release build (R8)
+        - Split APKs (.apks, .xapk, .apkm, a folder)
+        - Compose
+        - Views
+        - Native libraries
+        - Flutter
+        - React Native
+        - A test run (--instrument)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what a device does
+      description: The steps, with the launch command. Say if you compared with a device or an emulator, and which Android version.
+    validations:
+      required: true
+  - type: textarea
+    id: exit
+    attributes:
+      label: The exit block
+      description: "If the app ended: the `[apksim] exit N: ...` line and everything after it on stderr. For a native crash copy it before the next launch, which can delete the full report."
+      render: text
+  - type: textarea
+    id: compat
+    attributes:
+      label: apksim compat
+      description: "The output of `apksim compat app.apk`. Its first line has the package name: replace it if it is private."
+      render: text
+  - type: textarea
+    id: gaps
+    attributes:
+      label: Gaps
+      description: "The `[apksim] known gaps` and `[apksim] gaps` lines of the run, or the answer of the `gaps` control command."
+      render: text
