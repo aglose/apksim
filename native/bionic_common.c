@@ -82,6 +82,7 @@ uint64_t stub_hit(int i, const uint64_t *args) {
             calls == 19 ? " (further calls are not logged)" : "");
   }
   if (s->name) {
+    crash_note_called(s->name);  // for a crash's summary
     for (const Out *out = &outs[s->out]; out < &outs[s->out_end]; out++) {
       int n = out->count > 0 ? (int)args[out->count - 1] : out->count < 0 ? (int)args[-out->count - 1] > 0 : 1;
       uint64_t to = args[out->arg + (out->arg >= REGISTERS ? STACK_GAP : 0)];

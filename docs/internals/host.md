@@ -128,6 +128,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   An address in a library the ELF loader mapped is anonymous memory to the JVM (a bare `C  0x0000007000004608`): the
   loader appends `BASE SIZE lib/ABI/NAME.so` to `APKSIM_SCRATCH/elf-modules` as each library loads, and the summary
   names the address `lib/arm64-v8a/NAME.so+0xOFFSET` (checked by a library whose JNI function writes through NULL).
+  With an APK library in the crash it also prints the last missing functions native code called (three at most, the
+  last one first) and the imports nothing implements of the crashing library and of the one that imports the last one called, from
+  `elf-called` and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
+  (`known-gaps`, written by `KnownGaps`). A call before the crash is a lead, not proof: another thread may have made it.
+  SIGSYS, which HotSpot does not handle, ended the process with no line (issue 914: a library's own `svc #0`, as Go's
+  runtime makes; macOS takes the call's number from x16, where Linux code leaves anything). `crashnotes.c` handles it on
+  macOS: `[apksim] exit 134: native crash: SIGSYS in lib/arm64-v8a/NAME.so+0xOFFSET: the library makes Linux system calls
+  itself ...`, the known gaps, then `abort()`, so the status is 134 cold and warm (before, 140 cold). No system call is
+  emulated, and one whose x16 happens to hold a macOS number still does something else unseen.
   Serve's and beam's reports are read by Java without that list: an app library's frame there is still an address. No flight-recorder bundle is written for a JVM crash (nothing is left to write
   it: only Java crashes, `Crashes`, save one). Checked by `kill -SEGV` of an instance (cold, warm, serve).
 - `Watchdog` (`--timeout SEC`: 124; `--anr-timeout N`, default 5, 0 off: 11 with every thread's stack, docs/exit-statuses.md):

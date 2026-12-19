@@ -47,6 +47,8 @@ public final class Exits {
       System.err.println("[apksim] exit " + code + ": " + reason);
       String gaps = Gaps.exitLine();
       if (gaps != null) System.err.println(gaps);
+      String known = KnownGaps.exitLine();
+      if (known != null) System.err.println(known);
       System.err.flush();
     } catch (Throwable ignored) {
       // Ending anyway.

@@ -30,7 +30,7 @@ last call, then what reached the screen per display vsync, GPU fallbacks by reas
 `tap-text TEXT` (a tap at the centre of the first element showing or described by TEXT: `tapped X,Y` or `not found: TEXT`) and
 `autofill [on|off|fill FIELDS]` (`Autofill`: the saved sign-in's state, or a sign-in handed over as URL-encoded
 `Label=value&...&submit=Button`, logged by length only; media.md "Video", at its end): serve and beam tabs may send both.
-`gaps` (`Gaps`, see robolectric-overrides.md): framework natives with no shadow that this process called, outside the baseline of harmless ones.
+`gaps` (`Gaps`, see robolectric-overrides.md): framework natives with no shadow that this process called, outside the baseline of harmless ones; then `known gap: ...` per known gap this run met (`KnownGaps`: the manifest's ignored declarations, WebView pages, SMS, MediaRecorder).
 `gaps services [on|off|all|reset]` (`ServiceReport`, robolectric-overrides.md "The service report"): per system service, the calls the app made on its manager and who answered, with the answers that look like a default; `on` starts counting (off by default).
 `deps [reset|read|mark|resources [all]|start [resources]]` (`dex.Probes`, `ResourceHits`; with `--jvm -Dapksim.deps=true`): the app classes whose code ran and the resources resolved since the last reset or `restart` (each `restart` opens a span), and the app-start span; `crawl.py --record-deps` reads them per screen (docs/crawl.md "Per-screen dependencies").
 For screenshot tests (docs/snapshots.md): `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]` (answers once nothing is queued,

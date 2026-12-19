@@ -53,7 +53,7 @@ COPY lib /opt/apksim/work/runtime/lib
 # Natives: the ELF loader and bionic shim (the window, Metal and VideoToolbox parts are macOS-only).
 RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c -ldl -lpthread && \
+      -o /opt/apksim/work/runtime/libelfloader.so native/elfloader.c native/linux/bionic_linux.c native/bionic_common.c native/bionic_wchar.c native/linux/jnibridge_linux.c native/jnigraphics.c native/assets.c native/alooper.c native/crashnotes.c -ldl -lpthread && \
     # Unused heap pages given back while idle (HeapTrim.java).
     gcc -O2 -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
       -o /opt/apksim/work/runtime/libheaptrim.so native/heaptrim.c -ldl && \

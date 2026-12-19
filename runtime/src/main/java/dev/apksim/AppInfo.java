@@ -156,6 +156,7 @@ final class AppInfo {
     List<ActivityEntry> activityOrder = new ArrayList<>();
     List<ReceiverSpec> receivers = new ArrayList<>();
     Set<String> seeds = new LinkedHashSet<>();
+    KnownGaps.Declared ignored = new KnownGaps.Declared();
 
     String xml = Axml.parse(raw, Integer.MAX_VALUE, needWrite, new Axml.Visitor() {
       ActivityEntry curAct;
@@ -166,6 +167,7 @@ final class AppInfo {
 
       @Override
       public void startTag(String tag, Map<String, String> attrs) {
+        ignored.tag(tag, attrs);
         switch (tag) {
           case "manifest" -> {
             if (pkgRef[0].isEmpty()) pkgRef[0] = attrs.getOrDefault("package", "");
@@ -300,6 +302,7 @@ final class AppInfo {
     int target = targetSdk[0] > 0 ? targetSdk[0] : minSdk[0];
     CompatTable.configure(pkg, target > 0 ? target : 1);
     Gaps.reset();
+    KnownGaps.launched(ignored);
     dev.apksim.net.NetFailures.reset();  // a standby's own failures before the launch are not the app's
     if (launcher != null) System.setProperty("apksim.launcher", launcher.name);
     StringBuilder aliases = new StringBuilder(",");

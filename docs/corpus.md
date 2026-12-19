@@ -137,7 +137,7 @@ say how each is handled. What stops each now:
   where the bionic shim could translate them. Skipping it (`--skip-library gojni`) only moves the crash: its
   JavaScript needs the `GoServerBridge` module. Running Go code needs a translation of its raw system calls (a
   rewrite of the `svc` sites to calls into the shim at load, or a SIGSYS handler that emulates them), a subsystem of
-  its own.
+  its own. The run's last lines now say so and name the library (host.md "Fatal signals").
 
 ## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down, and the Flutter rows' missing imports after C1 and libandroid's asset calls: December 2026)
 

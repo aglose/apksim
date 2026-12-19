@@ -44,7 +44,7 @@ STATUS = {
     'keystore': ('partial', '', 'test keystore: keys persist in the clear, no use restrictions enforced'),
     'mediacodec': ('partial', '--video, --audio', 'MediaCodec: H.264, HEVC, AAC, MP3 decoders; no VP9/AV1/Opus/Vorbis; encoders get nothing'),
     'media-other': ('missing', '', 'MediaPlayer, MediaExtractor, MediaMuxer, MediaDrm, MediaCrypto: Robolectric stand-ins at best (ExoPlayer is the path that is checked)'),
-    'webview': ('missing', '', 'Robolectric WebView stand-in: a WebView screen renders nothing'),
+    'webview': ('missing', '', 'pages do not load: a WebView stays blank (Robolectric stand-in)'),
     'background-work': ('simulated', 'jobs, services, alarms', 'WorkManager, JobScheduler, AlarmManager and services run on the simulated clock'),
     'native-gles': ('missing', '', 'GLES called from native libraries is a stub (`--gles` covers the Java GLES20/30 API only)'),
     'native-audio': ('missing', '', 'OpenSL ES / AAudio libraries are stubs (Java AudioTrack plays)'),
@@ -213,7 +213,9 @@ ANDROID_NS = 'http://schemas.android.com/apk/res/android'
 # Attribute resource ids: the names in the string pool may be stripped or reused, the ids are what the platform reads.
 RES_ATTRS = {0x01010003: 'name', 0x0101020c: 'minSdkVersion', 0x01010270: 'targetSdkVersion',
              0x0101028e: 'required', 0x01010281: 'glEsVersion', 0x01010024: 'value',
-             0x01010591: 'isSplitRequired', 0x0101064e: 'requiredSplitTypes'}
+             0x01010591: 'isSplitRequired', 0x0101064e: 'requiredSplitTypes',
+             0x01010011: 'process', 0x010103a9: 'isolatedProcess', 0x0101000b: 'sharedUserId',
+             0x0101064d: 'sharedUserMaxSdkVersion', 0x0101000e: 'enabled'}
 
 
 def parse_axml(d):

@@ -1,0 +1,149 @@
+// What a native crash's summary says besides the signal (apksim --crash-summary, docs/internals/host.md "Fatal signals"):
+// - elf-missing: one line per library with imports nobody implements, "lib/ABI/NAME.so FUNCTION...", at its load.
+// - elf-called: the last missing functions native code called, the last one first (a stub returns -1 and the library
+//   goes on with it, so the crash that follows is often that call's).
+// Both are in the process's scratch folder (APKSIM_SCRATCH, beside elf-modules), as the summary runs in a process of its
+// own while the JVM dies. Nothing is written for a library that misses nothing.
+// And on macOS the end of a library that makes Linux system calls itself (Go's runtime, `svc #0`): macOS answers with
+// SIGSYS, which HotSpot does not handle, so the process ended with no line at all (issue 914). It still ends: the
+// handler only says why.
+#include "elfloader.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifdef __aarch64__
+#define ENTRY "lib/arm64-v8a/"
+#else
+#define ENTRY "lib/x86_64/"
+#endif
+
+static int scratch(char *path, size_t n, const char *file) {
+  const char *dir = getenv("APKSIM_SCRATCH");
+  return dir && *dir && snprintf(path, n, "%s/%s", dir, file) < (int)n;
+}
+
+void crash_note_missing(const Module *m, const char *name) {
+  char path[1100];
+  if (!m->missing_count || !scratch(path, sizeof path, "elf-missing")) return;
+  size_t len = strlen(name) + sizeof ENTRY + 2;
+  for (int i = 0; i < m->missing_count; i++) len += strlen(m->missing_seen[i]) + 1;
+  char *line = malloc(len);
+  if (!line) return;
+  size_t at = (size_t)snprintf(line, len, ENTRY "%s", name);
+  for (int i = 0; i < m->missing_count; i++) at += (size_t)snprintf(line + at, len - at, " %s", m->missing_seen[i]);
+  line[at++] = '\n';
+  int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+  if (fd >= 0) {
+    (void)!write(fd, line, at);
+    close(fd);
+  }
+  free(line);
+}
+
+// The last three different functions, so that one called in a loop costs a comparison and a file of one line.
+#define CALLED 3
+static const char *called[CALLED];
+static pthread_mutex_t called_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void crash_note_called(const char *name) {
+  int saved = errno;
+  pthread_mutex_lock(&called_lock);
+  if (!called[0] || strcmp(called[0], name)) {
+    int at = 0;
+    while (at < CALLED - 1 && called[at] && strcmp(called[at], name)) at++;
+    for (; at > 0; at--) called[at] = called[at - 1];
+    called[0] = name;
+    char path[1100], line[1024];
+    if (scratch(path, sizeof path, "elf-called")) {
+      int n = 0;
+      for (int i = 0; i < CALLED && called[i]; i++) {
+        int more = snprintf(line + n, sizeof line - n, "%s%s", i ? " " : "", called[i]);
+        if (more >= (int)sizeof line - n - 1) break;
+        n += more;
+      }
+      line[n++] = '\n';
+      int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      if (fd >= 0) {
+        (void)!write(fd, line, n);
+        close(fd);
+      }
+    }
+  }
+  pthread_mutex_unlock(&called_lock);
+  errno = saved;
+}
+
+#if defined(__APPLE__) && defined(__arm64__)
+#include <mach/thread_status.h>
+#include <sys/ucontext.h>
+
+static char gaps_path[1100];  // KnownGaps.java's line for this run
+
+static size_t put(char *b, size_t at, size_t n, const char *s) {
+  while (*s && at < n) b[at++] = *s++;
+  return at;
+}
+
+// Only async-signal-safe calls from here.
+static void sigsys(int sig, siginfo_t *info, void *context) {
+  (void)sig;
+  (void)info;
+  ucontext_t *uc = context;
+  uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(uc->uc_mcontext->__ss) - 4;  // the svc: the pc is past it
+  Module *m = elf_module_for((void *)pc);
+  char line[1024];
+  size_t at = put(line, 0, sizeof line, "[apksim] exit 134: native crash: SIGSYS");
+  if (m) {
+    const char *slash = strrchr(m->name, '/');
+    at = put(line, at, sizeof line, " in " ENTRY);
+    at = put(line, at, sizeof line, slash ? slash + 1 : m->name);
+    at = put(line, at, sizeof line, "+0x");
+    char hex[17];
+    int d = 16;
+    hex[d] = 0;
+    uintptr_t off = pc - m->base;
+    do hex[--d] = "0123456789abcdef"[off & 15]; while (off >>= 4);
+    at = put(line, at, sizeof line, hex + d);
+    if ((*(const uint32_t *)pc & 0xffe0001f) == 0xd4000001) {
+      at = put(line, at, sizeof line, ": the library makes Linux system calls itself (svc), not through the C library, as "
+               "Go code does. macOS refuses them and apksim does not emulate them. https://apksim.dev/latest/limitations/");
+    }
+  }
+  at = put(line, at, sizeof line - 1, "\n");
+  (void)!write(2, line, at);
+  int fd = gaps_path[0] ? open(gaps_path, O_RDONLY) : -1;
+  if (fd >= 0) {
+    ssize_t n;
+    while ((n = read(fd, line, sizeof line)) > 0) (void)!write(2, line, (size_t)n);
+    close(fd);
+  }
+  // Ends as every other native crash does, with abort's status: a signal's own (140) differs between a cold launch and
+  // a warm one, whose client only sees its connection close.
+  signal(SIGABRT, SIG_DFL);
+  abort();
+}
+
+static void install(void) {
+  struct sigaction sa;
+  if (sigaction(SIGSYS, NULL, &sa) || (sa.sa_flags & SA_SIGINFO) || sa.sa_handler != SIG_DFL) return;
+  if (!scratch(gaps_path, sizeof gaps_path, "known-gaps")) gaps_path[0] = 0;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = sigsys;
+  sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGSYS, &sa, NULL);
+}
+
+void crash_notes_install(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, install);
+}
+#else
+// Linux runs a library's own system calls; a seccomp filter that kills for one is the host's.
+void crash_notes_install(void) {}
+#endif

@@ -1213,7 +1213,9 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   if (m->missing_count) {
     fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s\n", base_name, m->missing_count,
             m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "");
+    crash_note_missing(m, base_name);
   }
+  crash_notes_install();
 #ifdef __APPLE__
   if (m->moved_by) {
     move_dynamic_addresses(m, (uint64_t *)d);

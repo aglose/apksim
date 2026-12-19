@@ -15,7 +15,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 
 !!! tip "Audit your APK in seconds"
 
-    Run `apksim compat app.apk` (needs Python 3) to check an APK without starting it: libraries for this CPU, 16 KB pages, missing native libraries and imports, incomplete split sets, and the simulated or missing services it refers to. See [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch). `scripts/subsystem-audit.py app.apk` lists every Android subsystem the APK references (Play Services, camera, sensors, Bluetooth, NFC, telephony, Health Connect, etc.) with apksim's support status and the relevant flags for each.
+    Run `apksim compat app.apk` (needs Python 3) to check an APK without starting it: libraries for this CPU, 16 KB pages, missing native libraries and imports, incomplete split sets, what its manifest declares that apksim ignores, and the simulated or missing services it refers to. See [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch). `scripts/subsystem-audit.py app.apk` lists every Android subsystem the APK references (Play Services, camera, sensors, Bluetooth, NFC, telephony, Health Connect, etc.) with apksim's support status and the relevant flags for each.
 
 ## What is real vs. simulated
 
@@ -30,6 +30,8 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | **Health Connect & BLE** | Scripted via `--health` and `--ble` presets/files rather than real hardware. |
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
 | **Flutter, React Native and other toolkits** | Flutter apps do not run yet. When the Flutter engine depends on native EGL, the loader reports that requirement at startup. `--gles on` cannot provide Flutter window rendering. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (including Settings, Search and streaming); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
+| **WebView** | Pages do not load: `loadUrl`, `loadData` and `postUrl` return, the view stays blank, and `WebViewClient` is never called. See [WebView pages](#webview-pages). |
+| **SMS, microphone** | `SmsManager` sends nothing and calls no sent or delivered intent back; `MediaRecorder` starts and stops but leaves an empty file. |
 | **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. See [One process per app](#one-process-per-app). |
 | **`GLSurfaceView` and `VideoView`** | They run, but show nothing yet. A `GLSurfaceView` calls its renderer at the display's rate (on a real OpenGL ES with `--gles on`), and the view stays blank. A `VideoView` prepares, reports its position and completes on time, without picture or sound. Media3 (ExoPlayer) shows video. |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
@@ -46,6 +48,20 @@ An app runs in one process in apksim, whatever its manifest declares. Activities
 - A content provider declared with another `android:process` is not created at all, neither at startup nor when the app queries its authority. A call to its authority finds no provider: `query`, `getType`, `call(Uri, ...)` and `acquireContentProviderClient` return `null`, and `call(String authority, ...)` throws `IllegalArgumentException` ("Unknown authority").
 
 The supported answer today is one process per app. An app whose processes keep separate state (a library initialised once per process, a singleton with a different implementation in each) needs a guard for the case where both start in one process. Separate apps do get separate processes ([Several Apps at Once](multi-app.md)), but the components of one app do not. A second process for `android:process` is open work ([#877](https://github.com/aglose/apksim/issues/877)).
+
+`android:isolatedProcess` services run in that process too, and `Process.isIsolated()` is false. `android:sharedUserId` is ignored: no other app shares this one's user id or files.
+
+## WebView pages
+
+A `WebView` in apksim has no browser engine behind it. The view is created, takes its place in the layout and keeps its settings, but no page loads: it stays blank, whether the content comes from a URL or from a string of HTML. `WebViewClient` and `WebChromeClient` callbacks (`onPageFinished`, `onReceivedError`) are never called, JavaScript does not run, and nothing is requested from the network. Test a screen built on one on an emulator or a device ([#903](https://github.com/aglose/apksim/issues/903)).
+
+## What apksim says about it
+
+When an app meets one of these limits, apksim says so on stderr instead of leaving a blank screen to explain:
+
+- At launch, one line when the manifest declares something apksim ignores (`android:process`, `isolatedProcess`, `sharedUserId`).
+- One line the first time in a run that the app loads a WebView page, sends an SMS or starts a `MediaRecorder`. An app that only contains such code gets no line.
+- The `gaps` command lists both, and they follow the `[apksim] exit N: ...` line. A native crash also names the functions the library called that apksim does not implement, and a library that makes Linux system calls itself is named as the cause when macOS ends the process for it.
 
 ## Key technical constraints
 

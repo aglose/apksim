@@ -238,6 +238,8 @@ jobs:
         run: python3 scripts/crawl-freeze-check.py
       - name: Subsystem audit (what the test app refers to, against apksim's status table)
         run: python3 scripts/subsystem-audit-check.py
+      - name: Known gaps (apksim compat words what a manifest declares and apksim ignores as a launch does; no launch)
+        run: python3 scripts/known-gaps-check.py --static
       - name: Launch options (every launcher option decided for serve, beam and mcp)
         run: python3 scripts/check-launch-options.py
       - name: Variadic bionic functions (each has an entry in the Mac's shim)

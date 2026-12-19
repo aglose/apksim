@@ -270,6 +270,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   when that mapping is asked for (at most 64 RX halves waiting for theirs). `elfloader.c` redirects NDK compiler-rt's
   `__aarch64_sync_cache_range` and `__clear_cache` to `sys_icache_invalidate`: they read `CTR_EL0`, which macOS traps
   at EL0 (SIGILL after libffi writes a trampoline).
+- `crashnotes.c` (Mac and Linux): what a native crash's summary says besides the signal: a library's unimplemented
+  imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
 
 ## Checking an APK before launch

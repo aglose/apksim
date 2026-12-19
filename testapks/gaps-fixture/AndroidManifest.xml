@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Known-gaps fixture (scripts/known-gaps-check.py), built by build.sh beside it: a manifest that declares what apksim
+     ignores (other processes, an isolated service, a shared user id), with the cases that must not be
+     counted beside them, and an app that uses what apksim lacks when told to (Main.java). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.gapsfixture"
+    android:sharedUserId="dev.apksim.shared">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application android:label="gaps fixture" android:extractNativeLibs="true">
+        <activity android:name=".Main" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="gapsfixture" />
+            </intent-filter>
+        </activity>
+        <service android:name=".Parts$Remote" android:process=":remote" />
+        <receiver android:name=".Parts$Receiver" android:process=":remote" android:exported="false" />
+        <service android:name=".Parts$Isolated" android:isolatedProcess="true" />
+        <provider android:name=".Parts$Provider" android:process=":sync" android:authorities="dev.apksim.gapsfixture.sync"
+            android:exported="false" />
+        <!-- Not counted: the app's own process by name, and a component that is off. -->
+        <service android:name=".Parts$Same" android:process="dev.apksim.gapsfixture" />
+        <service android:name=".Parts$Off" android:process=":off" android:enabled="false" />
+    </application>
+</manifest>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same app with nothing declared that apksim ignores: it must print no known-gaps line, though its code refers to
+     WebView, SmsManager and MediaRecorder. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.gapsfixture">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="gaps fixture" android:extractNativeLibs="true">
+        <activity android:name=".Main" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="gapsfixture" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -50,6 +50,10 @@ APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $I
 # subclasses of the classes whose shadow apksim replaces (testapks/replaced-class-fixture; issue 898).
 APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/manifest-fixture-check.sh"
 APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/replaced-class-check.sh"
+# What apksim lacks is said when an app meets it: the manifest's declarations it ignores, the first WebView page, SMS or
+# recording, and a native crash's missing functions (testapks/gaps-fixture); an app that meets none hears nothing. --init:
+# abort() does not end a container's process 1 by its signal, and the status of a native crash is then 127, not 134.
+APKSIM="docker run --rm --init --platform $PLATFORM -v $OUT:/work $IMAGE" OUTDIR="$OUT" python3 "$ROOT/scripts/known-gaps-check.py"
 # An overlay window the app adds before its activity and never sizes (0x0) is the bottom window: the first frame must
 # not wait for it (issue 83, the screen stayed black). The test app adds one with this feature. Without the fix the run
 # never ends, hence the timeout (where there is one: macOS has no timeout).
@@ -580,7 +584,7 @@ gaps_out="$(drive gaps)"
 echo "$gaps_out"
 new_gaps="$(python3 - "$gaps_out" <<'EOF'
 import sys
-out = sys.argv[1].split("gaps -> ", 1)[-1]
+out = sys.argv[1].split("gaps -> ", 1)[-1].split("; known gap: ")[0]
 known = ("CameraMetadataNative.nativeGetBufferSize(",)
 if out.startswith("no unshadowed") or out.startswith("not counted"):
     sys.exit(0)
@@ -593,6 +597,9 @@ if [[ -n "$new_gaps" ]]; then
   echo "unshadowed framework natives called, not in the baseline:" >&2; echo "$new_gaps" >&2
   [[ "${GAPS_CHECK:-warn}" == strict ]] && exit 1
 fi
+# What the test app's manifest declares and apksim ignores is in the same answer (OtherProcessProvider).
+[[ "$gaps_out" == *"; known gap: manifest: "*"1 content provider with android:process (:other) is not created"* ]] \
+  || { echo "gaps does not name the provider declared in another process" >&2; exit 1; }
 # An app's own default uncaught-exception handler gets a coroutine's crash and decides: this one keeps the app running
 # (issue 104, the test app's apksim://crash?kind=handled). Last: the handler stays the app's for the rest of the run.
 handled="$(drive 'open apksim://crash?kind=handled' 'wait 2500' nodes | grep -oE 'text="crash: handled by the app [^"]*"' || true)"

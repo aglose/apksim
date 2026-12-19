@@ -37,6 +37,15 @@ public final class CrashCheck {
 
     check("no header", Crash.hsErrLines("not a report\n# a comment later\nHOME=/x\n").isEmpty());
 
+    // KnownGaps' lines say what the app met, not why it ended: never a session's reason.
+    Crash.Reason reason = new Crash.Reason();
+    reason.line("[apksim] --activity .X: no activity .X in the manifest");
+    reason.line("[apksim] known gaps: the manifest declares what apksim ignores: sharedUserId is ignored. https://x");
+    check("known gaps are no end reason (" + reason.text() + ")", reason.text().startsWith("--activity .X"));
+    reason.line("[apksim] exit 134: native crash: SIGSYS in lib/arm64-v8a/liba.so+0x10: the library");
+    reason.line("[apksim] known gaps in this run: manifest: sharedUserId is ignored");
+    check("nor after the exit line (" + reason.text() + ")", reason.text().startsWith("exit 134: native crash: SIGSYS"));
+
     Path dir = Files.createTempDirectory("apksim-crash-check");
     Files.writeString(dir.resolve("hs_err_pid7.log"), report(1, 1));
     Files.writeString(dir.resolve("hs_err_pid8.log"), report(1, 1));
@@ -110,6 +119,27 @@ public final class CrashCheck {
     }
     check("launcher: no register dump or environment", bus.stream().noneMatch(line -> line.contains("secret")));
     check("launcher: the marker for the abort handler", Files.exists(dir.resolve("crash-reported")));
+    // What the loader and KnownGaps leave beside elf-modules: the last missing functions called, the unimplemented
+    // imports of the crashing library and of the one that imports the last called, and this run's known gaps.
+    String own = bare.replace("0x0000007000004608", "0x00000070000046f8");
+    Files.writeString(dir.resolve("hs_err_pid7.log"), own);
+    check("launcher: no word of missing functions without any", run(launcher, dir.resolve("hs_err_pid7.log")).stream()
+        .noneMatch(l -> l.contains("missing functions") || l.contains("nothing here implements") || l.contains("known gaps")));
+    Files.writeString(dir.resolve("elf-missing"), "lib/arm64-v8a/libfoo.so f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13\n"
+        + "lib/arm64-v8a/libbar.so b1\nlib/arm64-v8a/libother.so o1\n");
+    Files.writeString(dir.resolve("elf-called"), "b1 f2\n");
+    Files.writeString(dir.resolve("known-gaps"), "[apksim] known gaps in this run: manifest: sharedUserId is ignored\n");
+    List<String> lacks = run(launcher, dir.resolve("hs_err_pid7.log"));
+    check("launcher: the missing functions called", has(lacks, "[apksim]   missing functions native code called before this, the last one first: b1, f2"));
+    check("launcher: the crashing library's missing imports, twelve at most",
+        has(lacks, "[apksim]   lib/arm64-v8a/libfoo.so imports 13 functions nothing here implements: f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, ..."));
+    check("launcher: those of the last called one's library", has(lacks, "[apksim]   lib/arm64-v8a/libbar.so imports 1 function nothing here implements: b1"));
+    check("launcher: no other library's", lacks.stream().noneMatch(l -> l.contains("libother")));
+    check("launcher: the known gaps", has(lacks, "[apksim] known gaps in this run: manifest: sharedUserId is ignored"));
+    Files.writeString(dir.resolve("hs_err_pid7.log"), vm);
+    List<String> jvm = run(launcher, dir.resolve("hs_err_pid7.log"));
+    check("launcher: a crash with no APK library in it has the known gaps alone", has(jvm, "[apksim] known gaps in this run: manifest: sharedUserId is ignored")
+        && jvm.stream().noneMatch(l -> l.contains("missing functions") || l.contains("nothing here implements")));
     // A missing report: a line saying so, never a failure.
     List<String> none = run(launcher, dir.resolve("nothing-here.log"));
     check("launcher: a missing report (" + none + ")", none.size() == 1 && none.get(0).startsWith("[apksim] exit 134: native crash (no report"));

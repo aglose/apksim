@@ -103,6 +103,52 @@ NOTES = {
 }
 
 
+def declared(manifest):
+    """What the manifest declares and apksim ignores, as KnownGaps.java words it on the launch's line."""
+    pkg = own = None
+    shared = False
+    counts = {"component": 0, "content provider": 0, "isolatedProcess service": 0}
+    names = {"component": [], "content provider": []}
+
+    def text(value):  # a reference as Axml.java prints one
+        return f"@0x{value[1]:x}" if isinstance(value, tuple) else str(value or "")
+
+    def full(process):
+        return (pkg + process if process.startswith(":") else process)
+
+    def some(l):
+        short = [re.sub(r"[^\x21-\x7e]", "?", n) for n in l[:3]]
+        return ", ".join(n[:60] + "..." if len(n) > 60 else n for n in short) + (f" and {len(l)-3} more" if len(l) > 3 else "")
+
+    for tag, a in audit.parse_axml(manifest):
+        if tag == "manifest" and pkg is None:
+            own = pkg = str(a.get("package") or "")
+            cap = a.get("sharedUserMaxSdkVersion")
+            shared = bool(a.get("sharedUserId")) and (not isinstance(cap, int) or cap >= 36)
+        elif tag == "application" and a.get("process"):
+            own = full(text(a["process"]))
+        elif tag in ("activity", "service", "receiver", "provider") and a.get("enabled") is not False:
+            if tag == "service" and a.get("isolatedProcess") is True:
+                counts["isolatedProcess service"] += 1
+                continue
+            process = text(a.get("process"))
+            if process and full(process) != own:
+                kind = "content provider" if tag == "provider" else "component"
+                counts[kind] += 1
+                if process not in names[kind]:
+                    names[kind].append(process)
+
+    def said(kind, one, many, rest):
+        n = counts[kind]
+        where = f" with android:process ({some(names[kind])})" if kind in names else ""
+        return [f"{n} {kind}{'' if n == 1 else 's'}{where} {one if n == 1 else many} {rest}"] if n else []
+
+    return ", ".join(said("component", "runs", "run", "in the app's one process")
+                     + said("content provider", "is", "are", "not created")
+                     + said("isolatedProcess service", "runs", "run", "in the app's one process, not isolated")
+                     + (["sharedUserId is ignored"] if shared else []))
+
+
 def layout(d, abi):
     """Mirror elfloader.c code_page_conflict. RELRO data becomes read-only after relocation."""
     if d[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", d, 18)[0] != (183 if abi == "arm64-v8a" else 62):
@@ -212,6 +258,9 @@ def scan(path, abi=ABI):
                     (tag == "meta-data" and attrs.get("name") == "com.android.vending.splits.required" and attrs.get("value"))):
                 add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
                 break
+        ignored = declared(manifest)
+        if ignored:
+            add(1, "manifest", f"apksim ignores what the manifest declares: {ignored}.")
         minimum = info["minSdk"]
         if isinstance(minimum, int) and minimum > 36:
             add(2, "sdk", f"Requires API {minimum}. apksim runs API 36.")

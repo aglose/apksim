@@ -181,6 +181,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
   `library-fixture-check.sh` (CI quick check, and `--launch-only` in ci-smoke's app leg, which has no built checkout: `testapks/library-fixture`'s own
   Guava `Joiner` is the one its code gets, statically through `link-check.java` and by launching it),
+  `known-gaps-check.py` (`--static` a CI quick check, the launches in ci-smoke's app leg and on the Mac: `testapks/gaps-fixture`'s
+  ignored manifest declarations, first WebView page, SMS and recording, and native crashes say so, word for word as
+  `apksim compat` does, and an app that meets none says nothing; robolectric-overrides.md "Known gaps"),
   `split-fixture-check.sh` (ci-smoke's app leg, and the Mac: `testapks/split-fixture`'s archive repacked as `.xapk`,
   `.apkm` and a folder, each launched `--locale de-DE` to its first frame, the base alone refused, and with adb on the
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines

@@ -52,6 +52,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ever shown, in a TabActivity or an AndroidX FragmentTabHost. A tab that is an activity is launched by ActivityThread,
   which needs its system context and `getSdkSandboxPackageName`. `scripts/stub-census.sh` (CI) fails on the next such class:
   it reads every registration in `SimRunner`, conditional ones too, and the framework's class hierarchy.
+- Known gaps (`KnownGaps`, `ShadowKnownGaps`): what apksim is known to lack, said when an app meets it (the tripwire above
+  finds the natives nobody knew of). Two kinds, each in `gaps` (`known gap: ...` after the natives), after the exit line
+  (`[apksim] known gaps in this run: ...`, `Exits.log`) and in a native crash's summary (host.md "Fatal signals"):
+  - The manifest's declarations apksim ignores, one line at launch: components with another `android:process` (count and
+    names; providers apart, as `InstallState.installProviders` never creates those), `isolatedProcess` services,
+    `sharedUserId` (not with a `sharedUserMaxSdkVersion` below 36, which a device's Android 16 ignores too). A
+    component with `enabled="false"`, and a process name that is the app's own, do not count. `AppInfo.load` collects
+    them in the parse of the manifest every launch makes anyway, so nothing is stored in the APK's cache entry and an
+    old entry needs nothing. `apksim compat` words the same finding (`compat.py` `declared`); `-Dapksim.quiet=true`
+    leaves the launch line out.
+  - The first real use in a run of a subsystem with only a silent stand-in, one line (`KnownGaps.used`): a WebView page
+    (`loadUrl`, `loadData`, `loadDataWithBaseURL`, `postUrl`; not `about:` or `javascript:`, nor creating the view),
+    `SmsManager.sendTextMessage`/`sendMultipartTextMessage`, `MediaRecorder.start`. Each was first seen to do nothing
+    and say nothing on `testapks/gaps-fixture`. Left out, not tried there: `AudioRecord`
+    (Robolectric's shadow is final, so it needs another way in), `SpeechRecognizer`, classic Bluetooth sockets, the legacy
+    camera, data and multimedia messages. A new entry needs a `missing` row in `subsystem-audit.py`'s STATUS.
+
+  The state is in system properties: `AppInfo` runs outside the sandbox, the shadows inside it, each with its own copy of
+  the class. In a test run the lines come once per process, whatever the test; `serve` and `beam` sessions have them in
+  their log, never as the reason a session ended (`Crash.Reason`). `scripts/known-gaps-check.py` (`--static` in CI's quick
+  checks, the launches in ci-smoke's app leg).
 - The service report (`ServiceReport`, `gaps services [on|off|all|reset]`; control, `adb shell apksim gaps services`): the
   list of what to build next for an app, as droidsim's `--trace-services` is. For every call site on a framework service
   manager (an `android.*` class named `*Manager`, `*ManagerImpl` or `*ManagerGlobal`, and `Vibrator`; not `AssetManager`

@@ -246,6 +246,18 @@ EOF
       BEGIN {
         dir = file; sub(/[^\/]*$/, "", dir)
         while ((getline l < (dir "elf-modules")) > 0) { split(l, f, " "); nmod++; mbase[nmod] = hex(f[1]); msize[nmod] = hex(f[2]); ment[nmod] = f[3] }
+        # What else the loader and KnownGaps left there: the libraries'"'"' unimplemented imports, the last of those called
+        # (the last one first), and the known gaps this run met.
+        while ((getline l < (dir "elf-missing")) > 0) { split(l, f, " "); lacks[f[1]] = substr(l, length(f[1]) + 2) }
+        ncalled = 0; if ((getline l < (dir "elf-called")) > 0) ncalled = split(l, called, " ")
+        if ((getline l < (dir "known-gaps")) > 0) gaps = l
+      }
+      # A library'"'"'s unimplemented imports, twelve at most, once.
+      function missing(e,   n, f, i, s) {
+        if (!(e in lacks) || (e in told)) return
+        told[e] = 1; n = split(lacks[e], f, " "); s = ""
+        for (i = 1; i <= n && i <= 12; i++) s = s (i > 1 ? ", " : "") f[i]
+        printf "[apksim]   %s imports %d function%s nothing here implements: %s%s\n", e, n, (n == 1 ? "" : "s"), s, (n > 12 ? ", ..." : "")
       }
       /^# +SIG[A-Z0-9]+ \(0x/ && !sig { sig = $0; sub(/^# +/, "", sig); sub(/ .*/, "", sig) }
       # The crashing thread: its stack bounds and stack pointer, which with the fault address tell a stack overflow.
@@ -269,7 +281,7 @@ EOF
       /^$/ { sec = "" }
       sec != "" && left > 0 {
         line = $0
-        if (sec == "n" && line ~ /^[A-Za-z] +0x[0-9a-f]+/) { t = line; sub(/^[A-Za-z] +/, "", t); sub(/ .*/, "", t); m = mapped(t); if (m != "") line = substr(line, 1, 1) "  [" m "]" }
+        if (sec == "n" && line ~ /^[A-Za-z] +0x[0-9a-f]+/) { t = line; sub(/^[A-Za-z] +/, "", t); sub(/ .*/, "", t); m = mapped(t); if (m != "") { line = substr(line, 1, 1) "  [" m "]"; if (applib == "") applib = m } }
         body[sec] = body[sec] "[apksim]   " line "\n"; left--
       }
       END {
@@ -290,6 +302,18 @@ EOF
         printf "[apksim] exit %s: native crash: %s%s\n", status, what, (where != "" ? " in " where : "")
         if (info != "") printf "[apksim]   %s%s\n", info, (target != "" ? " (" target ")" : "")
         printf "%s%s", body["n"], body["j"]
+        # Only for a crash with an APK library in it: the JVM'"'"'s own are not explained by what a library misses.
+        if (lib ~ /^lib\//) applib = lib
+        if (applib != "") {
+          sub(/\+0x[0-9a-fA-F]+$/, "", applib)
+          if (ncalled) {
+            s = ""; for (i = 1; i <= ncalled; i++) s = s (i > 1 ? ", " : "") called[i]
+            printf "[apksim]   missing functions native code called before this, the last one first: %s\n", s
+          }
+          missing(applib)
+          if (ncalled) for (e in lacks) if (index(" " lacks[e] " ", " " called[1] " ")) missing(e)
+        }
+        if (gaps != "") print gaps
         printf "[apksim] the full report: %s\n", file
       }' "$2" >&2 2>/dev/null
     exit 0 ;;

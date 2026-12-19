@@ -25,6 +25,14 @@ and fault address (`si_addr`). If that address belongs to a loaded APK library, 
 offset. The instruction and the data it accessed can be in different libraries. On macOS a native stack protector
 abort also names the library and offset of the call to `__stack_chk_fail` when available.
 
+A crash in an APK library also prints the last functions native code called that apksim does not implement, and the
+library's other missing imports. `SIGSYS` on a Mac means the library makes Linux system calls itself, as Go code does:
+the line names it, and the library cannot run here.
+
+After the exit line of any run, `[apksim] known gaps in this run: ...` lists what the app met that apksim lacks: the
+manifest declarations it ignores, and WebView pages, SMS or recordings the app asked for
+([Limitations](https://apksim.dev/latest/limitations/#what-apksim-says-about-it)).
+
 ## `--timeout SEC`
 
 Ends the run with status 124 after `SEC` seconds, counted from the start of the launch (a warm launch: from the

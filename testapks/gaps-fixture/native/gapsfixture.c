@@ -1,0 +1,37 @@
+// The known-gaps fixture's native library (scripts/known-gaps-check.py): imports nobody implements, a crash after calling
+// one, and a Linux system call made with the library's own svc instruction, as Go's runtime makes them (issue 914).
+#include <jni.h>
+
+int apksim_fixture_missing_one(void);
+int apksim_fixture_missing_two(void);
+int apksim_fixture_never_called(void);
+
+JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_missing(JNIEnv *env, jclass cls) {
+  (void) env;
+  (void) cls;
+  return apksim_fixture_missing_one();
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_crash(JNIEnv *env, jclass cls) {
+  (void) env;
+  apksim_fixture_missing_one();
+  int r = apksim_fixture_missing_two();
+  if (!cls) apksim_fixture_never_called();
+  *(volatile int *) 16 = r;
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_syscall(JNIEnv *env, jclass cls) {
+  (void) env;
+  (void) cls;
+#ifdef __aarch64__
+  // Linux takes the number from x8 (178: gettid), macOS from x16, which holds whatever the code left there: a number
+  // macOS does not have, so that this always ends the same way.
+  register long x8 __asm__("x8") = 178;
+  register long x16 __asm__("x16") = 0x7fff;
+  register long x0 __asm__("x0") = 0;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x16) : "memory", "cc");
+  return (jint) x0;
+#else
+  return -1;
+#endif
+}

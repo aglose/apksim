@@ -94,9 +94,12 @@ public final class Gaps {
     return out;
   }
 
-  /** {@code gaps [services [on|off|all|reset]]}: the natives, or the service report; {@code a[0]} is "gaps". */
+  /** {@code gaps [services [on|off|all|reset]]}: the natives and the known gaps this run met, or the service report; {@code a[0]} is "gaps". */
   public static String command(String[] a) {
-    return a.length > 1 && a[1].equals("services") ? ServiceReport.command(a) : report();
+    if (a.length > 1 && a[1].equals("services")) return ServiceReport.command(a);
+    StringBuilder b = new StringBuilder(report());
+    for (String known : KnownGaps.entries()) b.append("\nknown gap: ").append(known);
+    return b.toString();
   }
 
   /** {@code gaps}: one "Class.method(desc): xN" per unshadowed native called, joined as every answer is. */

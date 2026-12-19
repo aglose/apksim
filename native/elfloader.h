@@ -96,6 +96,11 @@ void *sys_lookup(const char *name);  // bionic_sys.c
 static inline int bionic_errno_to_android(int host) { return host; }
 #endif
 
+// crashnotes.c: what a native crash's summary reads besides elf-modules.
+void crash_note_missing(const Module *m, const char *name);  // the library's unimplemented imports, at its load
+void crash_note_called(const char *name);                    // native code called one of them
+void crash_notes_install(void);                              // macOS: say why a library's own system call ended the process
+
 // jnigraphics.c: libjnigraphics (AndroidBitmap_*), through dev.apksim.NativeBitmaps. Init takes a JNIEnv *.
 void jnigraphics_init(void *env);
 void *jnigraphics_lookup(const char *name);
