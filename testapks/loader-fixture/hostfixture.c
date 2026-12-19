@@ -2,13 +2,19 @@
 // constants, structs or types (scripts/native-census.tsv, native/bionic_libc.c), so that the host's own would answer
 // wrongly or write past the caller's struct. A device passes all of it. NativeLoaderTest runs it (checkLibc).
 #define _GNU_SOURCE
+#include <android/log.h>
 #include <arpa/inet.h>
+#include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fenv.h>
 #include <float.h>
 #include <fnmatch.h>
+#include <glob.h>
+#include <grp.h>
 #include <ifaddrs.h>
+#include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
 #include <locale.h>
@@ -21,6 +27,8 @@
 #include <pwd.h>
 #include <regex.h>
 #include <sched.h>
+#include <search.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,8 +36,11 @@
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 #include <wchar.h>
+#include <wctype.h>
+#include <zlib.h>
 
 static char err[400];
 #define FAIL(...) do { snprintf(err, sizeof err, __VA_ARGS__); return err; } while (0)
@@ -98,6 +109,11 @@ const char *check_numbers(void) {
   pthread_mutex_unlock(&m);
   pthread_mutex_unlock(&m);
   pthread_mutex_destroy(&m);
+  // The types a static initialiser carries, which glibc keeps in another place (on x86_64 the first lock hung).
+  static pthread_mutex_t recursive = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP, checked = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP;
+  if (pthread_mutex_lock(&recursive) || pthread_mutex_lock(&recursive) || pthread_mutex_trylock(&recursive)) FAIL("a static recursive mutex does not recurse");
+  for (int i = 0; i < 3; i++) if (pthread_mutex_unlock(&recursive)) FAIL("unlock %d of a static recursive mutex", i);
+  if (pthread_mutex_trylock(&checked) || pthread_mutex_lock(&checked) != EDEADLK || pthread_mutex_unlock(&checked)) FAIL("a static error-checking mutex");
   pthread_t thread;
   void *joined = NULL;
   if (pthread_create(&thread, NULL, join_itself, NULL) || pthread_join(thread, &joined) || (intptr_t)joined != EDEADLK) FAIL("pthread_join of the thread itself is %ld", (long)(intptr_t)joined);
@@ -108,6 +124,107 @@ const char *check_numbers(void) {
   char buf[512];
   if (getpwuid_r(getuid(), &own.v, buf, sizeof buf, &out) || out != &own.v || strcmp(own.v.pw_name, pw->pw_name)) FAIL("getpwuid_r");
   if (!INTACT(own)) FAIL("getpwuid_r wrote past struct passwd");
+  return "ok";
+}
+
+// Android's locale is always "C" with UTF-8, whatever this process's is, and its *_l functions ignore theirs.
+const char *check_locale(void) {
+  static const struct { nl_item item; const char *text; } items[] = {
+      {CODESET, "UTF-8"}, {RADIXCHAR, "."}, {THOUSEP, ""}, {D_FMT, "%F"}, {DAY_1, "Sunday"}, {ABDAY_7, "Sat"}, {MON_1, "January"}, {ABMON_12, "Dec"}, {YESEXPR, "^[yY]"}, {CRNCYSTR, ""}, {9999, ""}};
+  for (size_t i = 0; i < sizeof items / sizeof items[0]; i++) {
+    const char *text = nl_langinfo(items[i].item);
+    if (!text || strcmp(text, items[i].text)) FAIL("nl_langinfo(%d) is \"%.40s\"", items[i].item, text ? text : "NULL");
+  }
+  if (strcmp(nl_langinfo_l(CODESET, LC_GLOBAL_LOCALE), "UTF-8") || MB_CUR_MAX != 4) FAIL("MB_CUR_MAX is %zu", MB_CUR_MAX);
+  static const int bytes[] = {0xe9, 0xa0, 0x85, 0xc9, EOF};
+  for (size_t i = 0; i < 5; i++) {
+    volatile int c = bytes[i];
+    if (isalpha(c) || isspace(c) || isupper(c) || isalnum(c) || isprint(c) || ispunct(c) || iscntrl(c) || tolower(c) != c || toupper(c) != c) FAIL("byte %#x has a class", c);
+  }
+  static int (*const tests[])(int) = {isupper, islower, isdigit, isspace, ispunct, iscntrl, isxdigit, isblank};
+  static const char *const members[] = {"AZ", "az", "09", " \t\r", "!~_", "\n\x7f", "afAF09", " \t"};
+  for (size_t i = 0; i < 8; i++) for (const char *p = members[i]; *p; p++) if (!tests[i](*p)) FAIL("class %zu lacks %#x", i, *p);
+  if (!isalpha_l('a', LC_GLOBAL_LOCALE) || strtol_l("12x", NULL, 10, LC_GLOBAL_LOCALE) != 12 || strtod_l("1.5", NULL, LC_GLOBAL_LOCALE) != 1.5 || towupper_l(0xe9, LC_GLOBAL_LOCALE) != 0xc9) FAIL("a function with LC_GLOBAL_LOCALE");
+  volatile wint_t wide = 0xe9;
+  if (towupper(wide) != 0xc9 || !iswalpha(wide) || !iswlower(wide) || !iswctype(0x4e2d, wctype("alpha")) || towctrans(0x3b1, wctrans("toupper")) != 0x391) FAIL("wide classes: towupper(0xe9) is %#x", towupper(wide));
+  if (wcwidth(0x4e2d) != 2 || wcwidth('a') != 1 || wcwidth(0x301) != 0 || wcwidth(7) != -1 || wcswidth(L"a\u4e2d", 9) != 3) FAIL("wcwidth(U+4E2D) is %d", wcwidth(0x4e2d));
+  if (wcscasecmp(L"\u00e9t\u00e9", L"\u00c9T\u00c9") || strcasecmp("Content-Type", "content-type") || !strcasecmp("\xe9", "\xc9") || !strncasecmp("\xe9", "\xc9", 1)) FAIL("strcasecmp or wcscasecmp");
+  char sorted[8];
+  if (strcoll("a", "B") <= 0 || strcoll_l("a", "B", LC_GLOBAL_LOCALE) <= 0 || wcscoll(L"a", L"B") <= 0 || strxfrm(sorted, "abc", sizeof sorted) != 3 || strcmp(sorted, "abc")) FAIL("strcoll(\"a\", \"B\") is %d", strcoll("a", "B"));
+  struct tm t = {.tm_year = 70, .tm_mday = 1, .tm_wday = 4}, parsed = {0};
+  char text[64];
+  if (!strftime(text, sizeof text, "%A %B %x", &t) || strcmp(text, "Thursday January 01/01/70")) FAIL("strftime is \"%s\"", text);
+  if (!strptime("Thursday 2 March 1972", "%A %d %B %Y", &parsed) || parsed.tm_mon != 2 || parsed.tm_year != 72) FAIL("strptime: month %d", parsed.tm_mon);
+  if (strcmp(strsignal(SIGUSR1), "User signal 1") || strcmp(sys_siglist[SIGBUS], "Bus error") || strcmp(sys_signame[SIGCHLD], "CHLD")) FAIL("signal 10 is \"%s\"", strsignal(SIGUSR1));
+  // liblog's levels, which answered -1 (loggable, whatever the priority). API 30: looked up.
+  int (*loggable)(int, const char *, size_t, int) = (int (*)(int, const char *, size_t, int))dlsym(RTLD_DEFAULT, "__android_log_is_loggable_len");
+  int32_t (*minimum)(void) = (int32_t (*)(void))dlsym(RTLD_DEFAULT, "__android_log_get_minimum_priority");
+  if (loggable && (loggable(ANDROID_LOG_VERBOSE, "t", 1, ANDROID_LOG_INFO) || !loggable(ANDROID_LOG_ERROR, "t", 1, ANDROID_LOG_INFO))) FAIL("__android_log_is_loggable_len(VERBOSE)");
+  if (minimum && minimum() < 0) FAIL("__android_log_get_minimum_priority is %d", minimum());
+  if (!dlvsym(RTLD_DEFAULT, "strlen", "LIBC")) FAIL("dlvsym(strlen): %s", dlerror());
+  void *libc = dlopen("libc.so", RTLD_NOW);
+  if (!libc || !dlvsym(libc, "strlen", "LIBC")) FAIL("dlvsym(libc.so, strlen): %s", dlerror());
+  return "ok";
+}
+
+static int glob_names(const glob_t *g, const char *const *names, size_t n) {
+  if (g->gl_pathc != n) return 0;
+  for (size_t i = 0; i < n; i++) if (!strstr(g->gl_pathv[g->gl_offs + i], names[i])) return 0;
+  return !g->gl_pathv[g->gl_offs + n];
+}
+static int told;
+static int glob_failed(const char *path, int e) { return told = e; }
+
+// glibc's glob_t, flags and results are others, and macOS's gl_matchc is an int.
+const char *check_glob(const char *dir) {
+  char made[300], pattern[400];
+  snprintf(made, sizeof made, "%s/globXXXXXX", dir);
+  if (!mkdtemp(made)) FAIL("mkdtemp: errno %d", errno);
+  static const char *const files[] = {"B.txt", "a.txt", "c.dat"};
+  for (int i = 0; i < 3; i++) {
+    snprintf(pattern, sizeof pattern, "%s/%s", made, files[i]);
+    close(open(pattern, O_CREAT | O_WRONLY, 0600));
+  }
+  GUARDED(glob_t, g);
+  snprintf(pattern, sizeof pattern, "%s/*.txt", made);
+  int r = glob(pattern, 0, NULL, &g.v);
+  if (r || !glob_names(&g.v, files, 2) || g.v.gl_matchc != 2 || g.v.gl_offs) FAIL("glob is %d with %zu paths, %zu matches", r, g.v.gl_pathc, g.v.gl_matchc);
+  snprintf(pattern, sizeof pattern, "%s/*.dat", made);
+  r = glob(pattern, GLOB_APPEND, NULL, &g.v);
+  if (r || !glob_names(&g.v, files, 3) || g.v.gl_matchc != 1) FAIL("glob(GLOB_APPEND) is %d with %zu paths, %zu matches", r, g.v.gl_pathc, g.v.gl_matchc);
+  globfree(&g.v);
+  if (!INTACT(g)) FAIL("glob wrote past glob_t");
+  g.v.gl_offs = 2;
+  snprintf(pattern, sizeof pattern, "%s/{c,a}.*", made);
+  r = glob(pattern, GLOB_DOOFFS | GLOB_NOSORT | GLOB_BRACE, NULL, &g.v);
+  if (r || g.v.gl_pathc != 2 || g.v.gl_pathv[0] || g.v.gl_pathv[1] || !strstr(g.v.gl_pathv[2], "c.dat")) FAIL("glob(GLOB_DOOFFS | GLOB_BRACE) is %d with %zu paths", r, g.v.gl_pathc);
+  globfree(&g.v);
+  snprintf(pattern, sizeof pattern, "%s/none*", made);
+  if ((r = glob(pattern, 0, NULL, &g.v)) != GLOB_NOMATCH) FAIL("glob of nothing is %d", r);
+  r = glob(pattern, GLOB_NOCHECK, NULL, &g.v);
+  if (r || g.v.gl_pathc != 1 || g.v.gl_matchc || strcmp(g.v.gl_pathv[0], pattern)) FAIL("glob(GLOB_NOCHECK) is %d with %zu paths, %zu matches", r, g.v.gl_pathc, g.v.gl_matchc);
+  globfree(&g.v);
+  snprintf(pattern, sizeof pattern, "%s/a.txt/*", made);
+  r = glob(pattern, GLOB_ERR, glob_failed, &g.v);
+  if (r != GLOB_NOMATCH && (r != GLOB_ABORTED || (told && told != ENOTDIR))) FAIL("glob below a file is %d, error %d", r, told);
+  for (int i = 0; i < 3; i++) {
+    snprintf(pattern, sizeof pattern, "%s/%s", made, files[i]);
+    unlink(pattern);
+  }
+  rmdir(made);
+
+  // macOS's popen refuses "e", its hdestroy frees the app's keys and its CRC table has 64-bit entries.
+  FILE *f = popen("echo hi", "re");
+  char line[16] = "";
+  if (!f || !fgets(line, sizeof line, f) || strcmp(line, "hi\n") || pclose(f)) FAIL("popen(\"re\") read \"%s\", errno %d", line, errno);
+  if (!hcreate(16)) FAIL("hcreate");
+  ENTRY *e = hsearch((ENTRY){"key", line}, ENTER), *found = hsearch((ENTRY){"key", NULL}, FIND);
+  if (!e || found != e || e->data != line || hsearch((ENTRY){"none", NULL}, FIND)) FAIL("hsearch");
+  hdestroy();
+  const unsigned *crc = (const unsigned *)get_crc_table();
+  if (crc[0] || crc[1] != 0x77073096u || crc[255] != 0x2d02ef8du) FAIL("get_crc_table()[1] is %#x", crc[1]);
+  struct group *group = getgrgid(getgid());
+  if (!group || group->gr_gid != getgid() || !group->gr_name[0] || !group->gr_mem) FAIL("getgrgid(getgid()) is %s", group ? group->gr_name : "NULL");
   return "ok";
 }
 

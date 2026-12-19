@@ -203,35 +203,50 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   another library with a copy (`open_memstream` from CoreImage, `reallocarray` from libcrypto). On Linux it is
   RTLD_DEFAULT, where `libdevicepaths.so` is in front, then the image's libz and libstdc++.
   - *A row's status*: run `--compare mac`, and `--compare arm64|x86_64 --headers DIR` with an Ubuntu 24.04
-    /usr/include. It compiles the NDK's headers and the host's and writes what differs of the prototype, of the structs it
+    /usr/include (the packages `libc6-dev`, `linux-libc-dev`, `zlib1g-dev` of each architecture, unpacked). It compiles the
+    NDK's headers and the host's (one that is not there or does not compile fails it) and writes what differs of the prototype, of the structs it
     reaches (size, offsets) and of the constants that belong to the function into `differs`. `host-same` needs either
-    nothing there or a note on why it does not matter, and it says nothing about behaviour: read the function. In doubt it is
+    nothing there or a note on why it does not matter, and an empty column says nothing about behaviour: read the function,
+    and ask what it does in another locale, as another user and with a NULL or a literal. `glob` was `host-same` on Linux,
+    where its struct, flags and results are others: --compare left out every name beginning with `gl`, meant for GL's. In doubt it is
     `host-differs`; shim it when an app wants it (`scripts/corpus.py --imports-only`). `declared nowhere` is a symbol no
     header has (compiler and C++ runtime names).
   - *The check* (no arguments; CI quick check, needs no NDK) fails on an NDK symbol without a row (with the census's NDK
-    installed; without it, on the variadic ones), a status or a note that is missing, a name in a shim's table that the
+    installed; CI has none, and sees only a missing variadic one), a status or a note that is missing, a name in a shim's table that the
     census does not call `shim` and the reverse, a variadic or `va_list` function that is `host-same` on the Mac (macOS
     reads those from the stack), and a stale `native_census.h`. After a change to a shim's table: set the row's status,
     then `scripts/native-census.py --update`. After a new NDK: `gen-ndk-returns.py`, then `--update`, which adds the new
     symbols as `unclassified`.
   - *Off switch*, for one release: `--jvm -Dapksim.nativeFallthrough=true` (read at each load, warm launches too) binds
-    what the census refuses to whatever the process has, as before. Remove it (ElfLoader, `native_fallthrough`, the
+    what the census refuses to whatever the process has, as before (but no `gl*` on the Mac: issue 811). The load line
+    names the imports it would change, and the switch. `native-stubs-check.py` and a run of `native-loader-check.sh` test
+    it. Remove it (ElfLoader, `native_fallthrough`, the
     launcher's list) after that.
   - *Functions added with it* (`bionic_libc.c`, both hosts; `hostfixture.c`): `strerror` and `strerror_r` (error numbers;
     glibc's symbol is the GNU one), `strtold`, `strtold_l`, `wcstold` (Android's long double is an IEEE quad in a vector
     register, with a double's precision on the Mac), `ilogb`, `fegetround`/`fesetround`, `pathconf`, `localeconv`, `isatty` (never), regex, `fnmatch`,
-    `basename`/`dirname` (Linux), `getpwuid` and `getpwnam` (the app's user, not the Mac's), and every stdio function that
+    `basename`/`dirname` (Linux), `glob` (above; macOS's `gl_matchc` is an int), `nl_langinfo`
+    (other item numbers; its stub's NULL crashed the usual `strcmp(nl_langinfo(CODESET), "UTF-8")`), `getpwuid`, `getgrgid`
+    and their kin (the app's user and group, not the Mac's or the image's), `gethostname` (Mac: "localhost"), and every stdio function that
     takes a `FILE`, for code that has `stdin` as `&__sF[0]` (`fgets` read through it as a FILE). The Mac's
     `sendfile`, `accept4`, `getnameinfo`, `getifaddrs`, `mkostemp`, `lseek`'s SEEK_DATA and SEEK_HOLE, and a few names macOS lacks
     (`ftruncate64`, `pread64`, `memalign`, `getrandom`, `eventfd_read`). An app's `fclose` or `freopen` of a standard stream
-    leaves the process's own open.
+    leaves the process's own open. `hsearch` (macOS's `hdestroy` frees the app's keys), `popen` and `fopen` with "e"
+    (macOS refuses it, or ignores it), `get_crc_table` (64-bit entries there), `strchrnul` (macOS 15.4), `syslog` on Linux.
+  - *Locale* (`bionic_wchar.c`, both hosts): the process's is the user's. In a UTF-8 one macOS's `isalpha(0xe9)` and
+    `isspace(0xa0)` are true for a byte, in "C" its `towupper` and `wcwidth` know ASCII only; `strcoll`, `glob` and `strftime`
+    sort and name days in the user's language. Byte classes are ASCII here, wide ones Unicode's, the order `strcmp`'s, the
+    names English, and the `*_l` functions ignore their locale, as bionic's do (glibc's crash on `LC_GLOBAL_LOCALE`).
+    `MB_CUR_MAX` is 4. Not done: `%ls` and `%s` of the wide formats on Linux.
+  - *Static mutex initialisers on x86_64 Linux*: `PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP` has the type in glibc's lock
+    word, so the first lock waited for ever. `host_mutex` (`bionic_linux.c`) moves it to where glibc has it.
+  - *A stub's answer*: `sbrk` and `shmat` fail with `(void *)-1`, not NULL (`gen-ndk-returns.py`).
   - *Cost*: the binary search stands in for dlsym's walk of every loaded image for a name nobody has: all of libluanti's
-    757 imports take 0.95 ms against 1.88, libmpv's 574 0.58 against 1.60, libmaplibre's 368 and libwebrtc's 238 the same
-    as before.
+    757 imports take 1.0 ms against 1.7, libmpv's 574 0.65 against 1.45, and libwebrtc's 238 the same as before (0.2).
   - *Corpus* (16 apps, December 2026): the names bound before and refused now are `ANativeWindow_*` (9 apps link it),
     `setitimer` (Luanti's Lua profiler: its signal would end the process, no handler being installed) and `__libc_init` (WireGuard's
     command-line programs). Each app's 12 s on the Mac ended as before.
-  - *Not done*: glibc's `*_l` functions crash on `LC_GLOBAL_LOCALE`, which bionic's ignore; `%Lf` of an x86_64 app prints
+  - *Not done*: `glob` with `GLOB_ALTDIRFUNC` on the Mac (the app's `readdir` gives Android's structs: it fails with ENOSYS); `%Lf` of an x86_64 app prints
     the x87's number on Linux; the rest of the long double functions on the Mac (`sqrtl`, `fmodl`, ...) and x86_64 Linux are refused.
 - **Flutter, what is left** (`scripts/so-imports.py` on the four corpus apps, December 2026, less what the loader
   binds): EGL, GLES and `ANativeWindow_*` (C2). `elf_load` refuses `libflutter.so` with a DT_NEEDED on `libEGL.so`
@@ -244,7 +259,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
-  counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out). Before (issue 523) the
+  counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out), and after it those the
+  host has but not as Android's, with the switch that binds them. Before (issue 523) the
   line named the symbol only, without its library, and every relocation of it. Of the test app's fixtures only
   `libmissingfixture.so` prints one.
 - `bionic_common.c` (Mac and Linux) `missing_stub`: the stub each such import gets. A call logs `native code called
@@ -259,7 +275,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   share a stub per kind that still logs, without the name or the zeroing. Before, every stub returned -1 (a pointer an
   app read through: issue 897, `glGetStringi` then `strlen`; a `while (glGetError())` without end), each importing
   library took a slot of its own, and past 512 the import was NULL. Checks: `scripts/native-stubs-check.py` (the
-  library loaded in Python, by hand), `missingfixture.c` / `NativeLoaderTest.missingImportsFailAsTheFunctionDoes`.
+  library loaded in Python; first in `native-loader-check.sh`), `missingfixture.c` / `NativeLoaderTest.missingImportsFailAsTheFunctionDoes`.
 - `dlopen` (`bionic_common.c`) fails for a library that is not there: NULL, with bionic's message in `dlerror`. In
   order: a loaded library of that base name; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
   name, or under /system or /apex), whose `dlsym` finds the shim's and host's functions ahead of an app library's of the

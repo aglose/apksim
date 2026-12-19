@@ -119,6 +119,8 @@ def main():
         kind = ("D" if not function else failure(name, functions[name]) if name in functions else None)
         if not kind and re.match(r"(gl|egl)[A-Z]", name) and name in functions and not functions[name].startswith("void"):
             kind = "-"  # missing_stub takes an undeclared gl* or egl* name for a 0
+        if name in ("sbrk", "shmat"):
+            kind = "-"  # (void *)-1, not NULL
         if kind:
             table[name] = kind
     blob, offsets, lines = 0, [], []

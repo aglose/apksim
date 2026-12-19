@@ -383,8 +383,13 @@ def compare(os, rows, headers):
     else:
         dirs = [Path(headers), Path(headers) / f"{arch}-linux-gnu"]
         host = Target([tool / "bin/clang", f"--target={arch}-linux-gnu", "-nostdlibinc", *[x for d in dirs if d.exists() for x in ("-isystem", d)]], dirs)
-    print("headers that do not compile after the others:", "NDK", ndk.left_out, "host", host.left_out)
-    names = [r.symbol for r in rows if r.status[os] in ("host-same", "host-differs", "unclassified") and re.fullmatch(r"[a-zA-Z_]\w*", r.symbol) and not r.symbol.startswith(("_Z", "gl", "egl"))]
+    # time64.h is for 32-bit ABIs; ucontext.h wants _XOPEN_SOURCE there. One more would leave its functions unjudged.
+    if set(ndk.left_out) - {"time64.h"} or set(host.left_out) - ({"ucontext.h"} if os == "mac" else set()) or "stdio.h" not in host.headers:
+        sys.exit(f"native-census: headers that are missing or do not compile: NDK {ndk.left_out}, host {host.left_out or host.include}")
+    names = [r.symbol for r in rows if r.status[os] in ("host-same", "host-differs", "unclassified") and re.fullmatch(r"[a-zA-Z_]\w*", r.symbol) and not re.match(r"_Z|e?gl[A-Z]", r.symbol)]
+    unread = [p for p, _ in CONSTANTS if not any(re.fullmatch(p, n) for n in names) and any(re.fullmatch(p, r.symbol) and r.status[os] in ("host-same", "host-differs") for r in rows)]
+    if unread:
+        sys.exit(f"native-census: no function is compared for {unread}")
     a, b = ndk.prototypes(names), host.prototypes(names)
     words = {w for p in (a, b) for t in p.values() for w in re.findall(r"[A-Za-z_]\w*", t)} - KEYWORDS
     ra, rb = ndk.records(words), host.records(words)

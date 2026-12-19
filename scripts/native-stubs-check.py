@@ -49,6 +49,7 @@ def checks(path):
     check("slCreateEngine is not SL_RESULT_SUCCESS", call("slCreateEngine") != 0, True)
     check("inotify_init1 is -1", call("inotify_init1", 0), MINUS_ONE)
     check("pthread_mutexattr_setprotocol is ENOSYS", call("pthread_mutexattr_setprotocol", 0, 0), 38)
+    check("sbrk and shmat are (void *)-1", (call("sbrk", 0), call("shmat", 0, 0, 0)), (MINUS_ONE, MINUS_ONE))
     check("a name nobody knows is -1", call("no_such_function"), MINUS_ONE)
     check("a double function is 0.0", call("no_such_double", ret=C.c_double), 0.0)
     check("a missing variable reads as NULL", C.c_void_p.from_address(lib.missing_stub(b"SL_IID_ENGINE")).value, None)
@@ -96,6 +97,9 @@ def checks(path):
     fallthrough = C.c_int.in_dll(lib, "native_fallthrough")
     fallthrough.value = 1
     check("-Dapksim.nativeFallthrough binds them", lib.bionic_lookup(refused[0]) and lib.bionic_lookup(refused[2]) and True, True)
+    # Not the desktop's OpenGL, whose glGetString crashes without a CGL context (issue 811).
+    C.CDLL("/System/Library/Frameworks/OpenGL.framework/OpenGL") if sys.platform == "darwin" else None
+    check("but no desktop OpenGL", [lib.bionic_lookup(n) for n in (b"glGetError", b"glGenTextures")], [None] * 2)
     fallthrough.value = 0
 
     # tgkill: a bad signal, none, one the app handles (dropped), and abort's, which ends the process on Linux.

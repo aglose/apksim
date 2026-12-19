@@ -24,7 +24,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   mkdir -p "$OUT/$abi"
   # 16 KB pages: macOS refuses 4 KB-aligned libraries (no W+X pages). No debug info, so no build paths inside.
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -fstack-protector-all -Wall -Werror \
-    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" "$HERE/libcfixture.c" "$HERE/hostfixture.c" -lz -landroid -lGLESv2
+    -Wl,-z,max-page-size=16384 -Wl,--build-id=none -o "$OUT/$abi/libloaderfixture.so" "$HERE/loaderfixture.c" "$HERE/libcfixture.c" "$HERE/hostfixture.c" -lz -landroid -lGLESv2 -llog
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libloaderfixture.so"
   # Imports nothing here implements (missingfixture.c).
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \

@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <fenv.h>
 #include <fnmatch.h>
+#include <glob.h>
+#include <grp.h>
 #include <limits.h>
 #include <locale.h>
 #include <math.h>
@@ -15,6 +17,7 @@
 #include <pwd.h>
 #include <regex.h>
 #include <sched.h>
+#include <search.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +39,13 @@ FILE *bionic_file(FILE *f) {
   return f;
 }
 #define F bionic_file(f)
+// Wide text goes to a stream as UTF-8, which is the locale's to say on both hosts.
+#define WIDE(T, call) { \
+    locale_t was = uselocale(bionic_locale()); \
+    T r = call; \
+    uselocale(was); \
+    return r; \
+  }
 static void l_clearerr(FILE *f) { clearerr(F); }
 // The process's own three streams are the JVM's too, and stay open.
 static int standard(FILE *host) { return host == stdin || host == stdout || host == stderr; }
@@ -44,13 +54,14 @@ static int l_feof(FILE *f) { return feof(F); }
 static int l_ferror(FILE *f) { return ferror(F); }
 static int l_fgetc(FILE *f) { return fgetc(F); }
 static char *l_fgets(char *s, int n, FILE *f) { return fgets(s, n, F); }
-static wchar_t *l_fgetws(wchar_t *s, int n, FILE *f) { return fgetws(s, n, F); }
+static wchar_t *l_fgetws(wchar_t *s, int n, FILE *f) WIDE(wchar_t *, fgetws(s, n, F))
 static int l_fseek(FILE *f, long at, int whence) { return fseek(F, at, whence); }
 static long l_ftell(FILE *f) { return ftell(F); }
-static wint_t l_fgetwc(FILE *f) { return fgetwc(F); }
+static wint_t l_fgetwc(FILE *f) WIDE(wint_t, fgetwc(F))
 static int l_fileno(FILE *f) { return fileno(F); }
-static wint_t l_fputwc(wchar_t c, FILE *f) { return fputwc(c, F); }
-static int l_fputws(const wchar_t *s, FILE *f) { return fputws(s, F); }
+static wint_t l_fputwc(wchar_t c, FILE *f) WIDE(wint_t, fputwc(c, F))
+static int l_fputws(const wchar_t *s, FILE *f) WIDE(int, fputws(s, F))
+static int l_fwide(FILE *f, int mode) { return fwide(F, mode); }
 static size_t l_fread(void *p, size_t a, size_t b, FILE *f) { return fread(p, a, b, F); }
 static int l_getc_unlocked(FILE *f) { return getc_unlocked(F); }
 static ssize_t l_getdelim(char **s, size_t *n, int d, FILE *f) { return getdelim(s, n, d, F); }
@@ -62,7 +73,7 @@ static void l_setbuffer(FILE *f, char *b, int n) { setbuffer(F, b, n); }
 static int l_setlinebuf(FILE *f) { return setvbuf(F, NULL, _IOLBF, 0); }
 static int l_setvbuf(FILE *f, char *b, int mode, size_t n) { return setvbuf(F, b, mode, n); }
 static int l_ungetc(int c, FILE *f) { return ungetc(c, F); }
-static wint_t l_ungetwc(wint_t c, FILE *f) { return ungetwc(c, F); }
+static wint_t l_ungetwc(wint_t c, FILE *f) WIDE(wint_t, ungetwc(c, F))
 static void l_flockfile(FILE *f) { flockfile(F); }
 static void l_funlockfile(FILE *f) { funlockfile(F); }
 static int l_ftrylockfile(FILE *f) { return ftrylockfile(F); }
@@ -71,6 +82,23 @@ static FILE *l_freopen(const char *path, const char *mode, FILE *f) {
   if (!standard(F)) return freopen(path, mode, F);
   return path ? fopen(path, mode) : F;  // an app's stdout sent to a file would take apksim's log along
 }
+#ifdef __APPLE__
+static int l_fgetpos(FILE *f, fpos_t *at) { return fgetpos(F, at); }
+static int l_fsetpos(FILE *f, const fpos_t *at) { return fsetpos(F, at); }
+static char *l_fgetln(FILE *f, size_t *n) { return fgetln(F, n); }
+static int l_fpurge(FILE *f) { return fpurge(F); }
+// macOS takes fopen's "e" (close on exec) and does nothing for it, and popen refuses it.
+static FILE *l_fopen(const char *path, const char *mode) {
+  FILE *f = fopen(path, mode);
+  if (f && strchr(mode, 'e')) fcntl(fileno(f), F_SETFD, FD_CLOEXEC);
+  return f;
+}
+static FILE *l_popen(const char *command, const char *mode) {
+  char plain[8] = "";
+  for (size_t n = 0; *mode && n < sizeof plain - 1; mode++) if (*mode != 'e') plain[n++] = *mode;
+  return popen(command, plain);  // the pipe's end is closed on exec anyway
+}
+#endif
 #undef F
 
 // ---------------------------------------------------------------- names and numbers
@@ -142,7 +170,190 @@ static struct lconv *l_localeconv(void) {
   return &c;
 }
 
+// Android's items have numbers of their own, and one answer each (bionic's langinfo.cpp).
+static const char *l_nl_langinfo(int item) {
+  static const char *const texts[] = {
+      [1] = "UTF-8", "%F %T %z", "%F", "%T", "%I:%M:%S %p", "AM", "PM",
+      "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+      "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+      [51] = ".", [53] = "^[yY]", "^[nN]"};
+  const char *text = item > 0 && item < (int)(sizeof texts / sizeof texts[0]) ? texts[item] : NULL;
+  return text ? text : "";
+}
+static const char *l_nl_langinfo_l(int item, void *l) { return l_nl_langinfo(item); }
+
+// ---------------------------------------------------------------- glob
+// bionic's glob_t is BSD's with a 64-bit gl_matchc (an int on macOS, which left the upper half as it was). glibc's has
+// gl_pathv at 8, where that one is, other numbers for the flags, and results of the other sign.
+typedef struct { size_t pathc, matchc, offs; int flags; char **pathv; void *errfunc, *functions[5]; } AGlob;
+_Static_assert(sizeof(AGlob) == 88, "glob_t");
+typedef int (*GlobError)(const char *, int);
+static __thread GlobError glob_error;
+static int tell_glob_error(const char *path, int e) { return glob_error(path, bionic_errno_to_android(e)); }
+static int l_glob(const char *pattern, int af, GlobError error, AGlob *a) {
+  GlobError outer = glob_error;
+  glob_error = error;
+  locale_t was = uselocale(bionic_locale());  // sorted as strcmp does
 #ifdef __APPLE__
+  int r = -1;
+  if (af & GLOB_ALTDIRFUNC) bionic_set_errno(ENOSYS);  // the app's readdir and stat give Android's structs
+  else {
+    r = glob(pattern, af, error ? tell_glob_error : NULL, (glob_t *)a);
+    a->matchc = (size_t)((glob_t *)a)->gl_matchc;
+  }
+#else
+  glob_t h = {0};
+  enum { APPEND = 1, DOOFFS = 2, NOCHECK = 0x10, NOMAGIC = 0x200 };
+  if (af & DOOFFS) h.gl_offs = a->offs;
+  if (af & APPEND) h.gl_pathc = a->pathc, h.gl_pathv = a->pathv, h.gl_offs = a->offs;
+  h.gl_closedir = (void (*)(void *))a->functions[0];
+  h.gl_readdir = (struct dirent *(*)(void *))a->functions[1];
+  h.gl_opendir = (void *(*)(const char *))a->functions[2];
+  h.gl_lstat = (int (*)(const char *, struct stat *))a->functions[3];
+  h.gl_stat = (int (*)(const char *, struct stat *))a->functions[4];
+  int f = (af & APPEND ? GLOB_APPEND : 0) | (af & DOOFFS ? GLOB_DOOFFS : 0) | (af & 4 ? GLOB_ERR : 0) | (af & 8 ? GLOB_MARK : 0) |
+          (af & 0x20 ? GLOB_NOSORT : 0) | (af & 0x40 ? GLOB_ALTDIRFUNC : 0) | (af & 0x80 ? GLOB_BRACE : 0) |
+          (af & 0x800 ? GLOB_TILDE : 0) | (af & 0x2000 ? GLOB_NOESCAPE : 0);
+  size_t before = h.gl_pathc;
+  int r = glob(pattern, f, error ? tell_glob_error : NULL, &h);
+  a->matchc = r ? 0 : h.gl_pathc - before;  // of this call, GLOB_APPEND or not
+  // The pattern itself as the result, which is no match.
+  if (r == GLOB_NOMATCH && af & (NOCHECK | NOMAGIC)) {
+    r = glob(pattern, f | (af & NOCHECK ? GLOB_NOCHECK : 0) | (af & NOMAGIC ? GLOB_NOMAGIC : 0), error ? tell_glob_error : NULL, &h);
+  }
+  a->pathc = h.gl_pathc;
+  a->pathv = h.gl_pathv;
+  a->offs = h.gl_offs;
+  a->flags = (af & ~0x100) | (h.gl_flags & GLOB_MAGCHAR ? 0x100 : 0);
+  a->errfunc = (void *)error;
+  r = r == GLOB_NOSPACE ? -1 : r == GLOB_ABORTED ? -2 : r == GLOB_NOMATCH ? -3 : r;
+#endif
+  uselocale(was);
+  glob_error = outer;
+  return r;
+}
+#ifndef __APPLE__
+static void l_globfree(AGlob *a) {
+  glob_t h = {.gl_pathc = a->pathc, .gl_pathv = a->pathv, .gl_offs = a->offs};
+  globfree(&h);
+  a->pathc = 0;
+  a->pathv = NULL;
+}
+#endif
+
+// ---------------------------------------------------------------- users
+// The app's user and group, as a device has them: the host's databases have the Mac's user and home folder, or the
+// image's. macOS's passwd is another struct too; struct group is one everywhere.
+typedef struct { char *name, *passwd; uid_t uid; gid_t gid; char *gecos, *dir, *shell; } APasswd;
+// Whether ID, or a user or group of that NAME, is root or the app's own; *id and text (32 bytes) are then its.
+static int known_user(uid_t *id, const char *name, int group, char *text) {
+  uid_t ids[] = {0, getuid(), group ? getgid() : 0};  // the app's group is its user's number on a device, not here
+  for (int i = 0; i < 3; i++) {
+    if (ids[i]) snprintf(text, 32, "u0_a%u", ids[i] >= 10000 ? ids[i] - 10000 : ids[i]);
+    else strcpy(text, "root");
+    if (name ? strcmp(name, text) : ids[i] != *id) continue;
+    *id = ids[i];
+    return 1;
+  }
+  return 0;
+}
+static int app_user(uid_t uid, const char *name, APasswd *p, char *buf, size_t n, APasswd **out) {
+  char user[32];
+  *out = NULL;
+  if (!known_user(&uid, name, 0, user)) return 0;  // no such user
+  const char *dir = uid ? "/data" : "/", *shell = "/system/bin/sh";
+  size_t need = strlen(user) + strlen(dir) + strlen(shell) + 4;
+  if (n < need) return ERANGE;
+  *p = (APasswd){.name = buf, .uid = uid, .gid = uid};
+  buf = stpcpy(buf, user);
+  p->passwd = p->gecos = buf;  // ""
+  p->dir = buf + 1;
+  p->shell = stpcpy(p->dir, dir) + 1;
+  strcpy(p->shell, shell);
+  *out = p;
+  return 0;
+}
+static int l_getpwuid_r(uid_t uid, APasswd *p, char *buf, size_t n, APasswd **out) { return app_user(uid, NULL, p, buf, n, out); }
+static int l_getpwnam_r(const char *name, APasswd *p, char *buf, size_t n, APasswd **out) { return app_user(0, name, p, buf, n, out); }
+static __thread struct { APasswd p; char text[64]; } user;
+static APasswd *l_getpwuid(uid_t uid) {
+  APasswd *r;
+  app_user(uid, NULL, &user.p, user.text, sizeof user.text, &r);
+  return r;
+}
+static APasswd *l_getpwnam(const char *name) {
+  APasswd *r;
+  app_user(0, name, &user.p, user.text, sizeof user.text, &r);
+  return r;
+}
+static char *l_getlogin(void) { return l_getpwuid(getuid())->name; }
+static int l_getlogin_r(char *buf, size_t n) { return (size_t)snprintf(buf, n, "%s", l_getlogin()) < n ? 0 : ERANGE; }
+static int l_getgrouplist(const char *name, gid_t gid, gid_t *out, int *n) {  // no group but the given one, as bionic's
+  int room = *n;
+  *n = 1;
+  if (room < 1) return -1;
+  *out = gid;
+  return 1;
+}
+static int app_group(gid_t gid, const char *name, struct group *g, char *buf, size_t n, struct group **out) {
+  char text[32];
+  *out = NULL;
+  if (!known_user(&gid, name, 1, text)) return 0;
+  char **members = (char **)(((uintptr_t)buf + 7) & ~(uintptr_t)7);
+  char *own = (char *)(members + 2);
+  if (own + strlen(text) + 1 > buf + n) return ERANGE;
+  strcpy(own, text);
+  members[0] = own;
+  members[1] = NULL;
+  *g = (struct group){.gr_name = own, .gr_passwd = own + strlen(own), .gr_gid = gid, .gr_mem = members};
+  *out = g;
+  return 0;
+}
+static int l_getgrgid_r(gid_t gid, struct group *g, char *buf, size_t n, struct group **out) { return app_group(gid, NULL, g, buf, n, out); }
+static int l_getgrnam_r(const char *name, struct group *g, char *buf, size_t n, struct group **out) { return app_group(0, name, g, buf, n, out); }
+static __thread struct { struct group g; char text[64]; } own_group;
+static struct group *l_getgrgid(gid_t gid) {
+  struct group *r;
+  app_group(gid, NULL, &own_group.g, own_group.text, sizeof own_group.text, &r);
+  return r;
+}
+static struct group *l_getgrnam(const char *name) {
+  struct group *r;
+  app_group(0, name, &own_group.g, own_group.text, sizeof own_group.text, &r);
+  return r;
+}
+
+#ifdef __APPLE__
+static int l_gethostname(char *buf, size_t n) {  // uname's; the Mac's is the user's own name for it
+  if (strlcpy(buf, "localhost", n) < n) return 0;
+  bionic_set_errno(ENAMETOOLONG);
+  return -1;
+}
+// macOS's hdestroy frees the keys, which are the app's (often literals): it gets copies.
+static ENTRY *l_hsearch(ENTRY e, ACTION a) {
+  ENTRY *r = hsearch(e, FIND);
+  if (r || a == FIND) return r;
+  e.key = strdup(e.key);
+  return e.key ? hsearch(e, ENTER) : NULL;
+}
+static const char *l_strchrnul(const char *s, int c) {  // in macOS since 15.4
+  while (*s && *s != (char)c) s++;
+  return s;
+}
+static uint32_t crc_table[256];  // macOS's has 64-bit entries
+static void make_crc_table(void) {
+  for (uint32_t i = 0; i < 256; i++) {
+    uint32_t c = i;
+    for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ c >> 1 : c >> 1;
+    crc_table[i] = c;
+  }
+}
+static const uint32_t *l_get_crc_table(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, make_crc_table);
+  return crc_table;
+}
 static char *l_strerror(int e) {
   static __thread char text[256];
   l_strerror_r(e, text, sizeof text);
@@ -169,44 +380,6 @@ static Quad l_strtold(const char *s, char **end) { return quad(strtod(s, end)); 
 static Quad l_strtold_l(const char *s, char **end, locale_t l) { return quad(strtod(s, end)); }
 static Quad l_wcstold(const wchar_t *s, wchar_t **end) { return quad(wcstod(s, end)); }
 static Quad l_wcstold_l(const wchar_t *s, wchar_t **end, locale_t l) { return quad(wcstod(s, end)); }
-
-// The app's user, as a device has it: macOS's passwd is another struct, and would give the Mac's user and home folder.
-typedef struct { char *name, *passwd; uid_t uid; gid_t gid; char *gecos, *dir, *shell; } APasswd;
-static int app_user(uid_t uid, const char *name, APasswd *p, char *buf, size_t n, APasswd **out) {
-  char user[32] = "root";
-  *out = NULL;
-  uid_t own = getuid();
-  if (own) snprintf(user, sizeof user, "u0_a%u", own >= 10000 ? own - 10000 : own);
-  if (name ? strcmp(name, user) && strcmp(name, "root") : uid != own && uid != 0) return 0;  // no such user
-  if (name ? !strcmp(name, "root") : uid == 0) {
-    own = 0;
-    strcpy(user, "root");
-  }
-  const char *dir = own ? "/data" : "/", *shell = "/system/bin/sh";
-  size_t need = strlen(user) + strlen(dir) + strlen(shell) + 4;
-  if (n < need) return ERANGE;
-  *p = (APasswd){.name = buf, .uid = own, .gid = own};
-  buf = stpcpy(buf, user);
-  p->passwd = p->gecos = buf;  // ""
-  p->dir = buf + 1;
-  p->shell = stpcpy(p->dir, dir) + 1;
-  strcpy(p->shell, shell);
-  *out = p;
-  return 0;
-}
-static int l_getpwuid_r(uid_t uid, APasswd *p, char *buf, size_t n, APasswd **out) { return app_user(uid, NULL, p, buf, n, out); }
-static int l_getpwnam_r(const char *name, APasswd *p, char *buf, size_t n, APasswd **out) { return app_user(0, name, p, buf, n, out); }
-static __thread struct { APasswd p; char text[64]; } user;
-static APasswd *l_getpwuid(uid_t uid) {
-  APasswd *r;
-  app_user(uid, NULL, &user.p, user.text, sizeof user.text, &r);
-  return r;
-}
-static APasswd *l_getpwnam(const char *name) {
-  APasswd *r;
-  app_user(0, name, &user.p, user.text, sizeof user.text, &r);
-  return r;
-}
 
 // Linux's policies: 0 SCHED_NORMAL, 1 FIFO, 2 RR, 3 BATCH, 5 IDLE, 6 DEADLINE.
 static int priority_limit(int policy, int realtime) {
@@ -349,6 +522,10 @@ void *libc_lookup(const char *name) {
       E("ftrylockfile", l_ftrylockfile), E("rewind", l_rewind), E("fseek", l_fseek), E("fseeko", l_fseek), E("fseeko64", l_fseek),
       E("ftell", l_ftell), E("ftello", l_ftell), E("ftello64", l_ftell), E("freopen", l_freopen), E("freopen64", l_freopen),
       E("strerror_r", l_strerror_r), E("pathconf", l_pathconf), E("fpathconf", l_fpathconf), E("isatty", l_isatty), E("localeconv", l_localeconv),
+      E("nl_langinfo", l_nl_langinfo), E("nl_langinfo_l", l_nl_langinfo_l), E("glob", l_glob), E("fwide", l_fwide),
+      E("getpwuid", l_getpwuid), E("getpwuid_r", l_getpwuid_r), E("getpwnam", l_getpwnam), E("getpwnam_r", l_getpwnam_r),
+      E("getlogin", l_getlogin), E("getlogin_r", l_getlogin_r), E("getgrouplist", l_getgrouplist),
+      E("getgrgid", l_getgrgid), E("getgrgid_r", l_getgrgid_r), E("getgrnam", l_getgrnam), E("getgrnam_r", l_getgrnam_r),
 #ifdef __aarch64__
       E("fegetround", l_fegetround), E("fesetround", l_fesetround),
 #endif
@@ -358,14 +535,15 @@ void *libc_lookup(const char *name) {
 #endif
 #ifdef __APPLE__
       E("strerror", l_strerror), E("strerror_l", l_strerror),
-      E("getpwuid", l_getpwuid), E("getpwuid_r", l_getpwuid_r), E("getpwnam", l_getpwnam), E("getpwnam_r", l_getpwnam_r),
+      E("fgetpos", l_fgetpos), E("fsetpos", l_fsetpos), E("fgetln", l_fgetln), E("fpurge", l_fpurge), E("fopen", l_fopen), E("popen", l_popen),
+      E("gethostname", l_gethostname), E("hsearch", l_hsearch), E("strchrnul", l_strchrnul), E("get_crc_table", l_get_crc_table),
       E("sched_get_priority_max", l_sched_get_priority_max), E("sched_get_priority_min", l_sched_get_priority_min),
       E("sched_getscheduler", l_sched_getscheduler), E("memalign", l_memalign), E("memrchr", l_memrchr), E("reallocarray", l_reallocarray),
       E("posix_fadvise", l_posix_fadvise), E("posix_fadvise64", l_posix_fadvise), E("getrandom", l_getrandom),
       E("ftruncate64", ftruncate), E("truncate64", truncate), E("pread64", pread), E("pwrite64", pwrite),
 #else
       E("strerror_l", l_strerror_l), E("dirname", l_dirname), E("basename", l_basename), E("fnmatch", l_fnmatch),
-      E("regcomp", l_regcomp), E("regexec", l_regexec), E("regfree", l_regfree), E("regerror", l_regerror),
+      E("globfree", l_globfree), E("regcomp", l_regcomp), E("regexec", l_regexec), E("regfree", l_regfree), E("regerror", l_regerror),
 #endif
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {

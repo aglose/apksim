@@ -1426,9 +1426,6 @@ static int s_system_property_read(const void *pi, char *name, char *value) {
   return 0;
 }
 static int s_api_level(void) { return 36; }
-// As liblog with no log.tag property set: the caller's default priority decides. Answering yes to everything made
-// native code format (and print) every verbose and debug line.
-static int s_log_is_loggable(int prio, const char *tag, int default_prio) { return prio >= default_prio; }
 static void s_stack_chk_fail(void) {
   // Name the call instruction, so even a stripped library can be symbolized against the same build.
   uintptr_t pc = (uintptr_t)__builtin_return_address(0) - 4;
@@ -1765,7 +1762,6 @@ static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
   buf[n] = 0;
   return buf;
 }
-static size_t s_ctype_mb_cur_max(void) { return MB_CUR_MAX; }
 static int s_cxa_finalize(void *d) { return 0; }
 static int s_cxa_atexit(void (*f)(void *), void *a, void *d) { return 0; }
 static int s_cxa_thread_atexit(void (*f)(void *), void *a, void *d) { return 0; }
@@ -1817,7 +1813,7 @@ static const Entry table[] = {
     E("__vsnprintf_chk", s_vsnprintf_chk), E("sscanf", sscanf_thunk), E("vsscanf", s_vsscanf),
     E("fscanf", fscanf_thunk), E("syslog", syslog_thunk), E("vsyslog", s_vsyslog),
     E("__android_log_print", log_print_thunk), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),
-    E("__android_log_assert", log_assert_thunk), E("__android_log_is_loggable", s_log_is_loggable),
+    E("__android_log_assert", log_assert_thunk),
     E("android_set_abort_message", s_set_abort_message), E("android_get_device_api_level", s_api_level),
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find),
     E("__system_property_read_callback", s_system_property_read_callback), E("__system_property_read", s_system_property_read),
@@ -1864,7 +1860,7 @@ static const Entry table[] = {
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
     E("__read_chk", s_read_chk), E("__write_chk", s_write_chk), E("__FD_SET_chk", s_fd_set_chk), E("__FD_CLR_chk", s_fd_clr_chk), E("__FD_ISSET_chk", s_fd_isset_chk),
-    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("__ctype_get_mb_cur_max", s_ctype_mb_cur_max),
+    E("newlocale", s_newlocale), E("setlocale", s_setlocale),
     E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
@@ -1915,5 +1911,5 @@ void *bionic_lookup(const char *name) {
       if (p) return p;
     }
   }
-  return native_fallthrough ? dlsym(RTLD_DEFAULT, name) : NULL;
+  return native_fallthrough && bionic_host_has(name) ? dlsym(RTLD_DEFAULT, name) : NULL;
 }

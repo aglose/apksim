@@ -1,4 +1,5 @@
 #pragma once
+#include <locale.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -53,6 +54,8 @@ typedef struct Module {
   // Imports that resolved to nothing (a stub that says so when called): counted, the first names kept, logged once per library.
   int missing_count, missing_cut;  // distinct names; whether the list below left some out
   char missing_names[400];
+  int refused_count;  // those of them the host has, but not as Android's (the census)
+  char refused_names[200];
   char **missing_seen;  // every distinct name, to count each once
   int missing_cap;
   // JNI_OnLoad has run: at the app's first System.load/loadLibrary of this library, as ART runs it, whether or not
@@ -89,11 +92,13 @@ void *missing_stub(const char *name);
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
 void *wchar_lookup(const char *name);  // bionic_wchar.c
+locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
 FILE *bionic_file(FILE *f);
 // Takes every import and dlsym the shim has no function for from the host's libraries again, whatever the census says.
 extern volatile int native_fallthrough;  // -Dapksim.nativeFallthrough=true
+int bionic_host_has(const char *name);  // whether that switch finds it
 #ifdef __APPLE__
 int bionic_errno_to_host(int android);
 int bionic_errno_to_android(int host);

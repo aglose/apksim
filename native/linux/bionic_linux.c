@@ -26,6 +26,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #include "../elfloader.h"
 #include "../native_census.h"
@@ -98,7 +99,6 @@ static void s_log_assert(const char *cond, const char *tag, const char *f, ...) 
   fputc('\n', stderr);
   abort();
 }
-static int s_log_is_loggable(int prio, const char *tag, int def) { return prio >= def; }
 
 // ---------------------------------------------------------------- differing constants and layouts
 
@@ -238,7 +238,11 @@ static char *s_setlocale(int category, const char *name) {
 }
 static void *s_newlocale(int mask, const char *name, void *base) { return newlocale(LC_ALL_MASK, name, base); }
 
-static int s_system_property_read(const void *pi, char *name, char *value) { return s_system_property_get(name, value); }
+static int s_system_property_read(const void *pi, char *name, char *value) {  // ../bionic.c's
+  if (name) name[0] = 0;
+  if (value) value[0] = 0;
+  return 0;
+}
 static const char *s_getprogname(void) { return program_invocation_short_name; }
 
 // Fortify checks glibc does not have.
@@ -320,6 +324,30 @@ static int s_fprintf(FILE *f, const char *fmt, ...) {
   int r = vfprintf(bionic_file(f), fmt, v);
   va_end(v);
   return r;
+}
+// The rest of stdio that takes a FILE, and glibc's C99 scanf (the plain symbol reads `%as` as GNU's allocating one).
+static int s_vfscanf(FILE *f, const char *fmt, va_list v) { return vfscanf(bionic_file(f), fmt, v); }
+static int s_vfwprintf(FILE *f, const wchar_t *fmt, va_list v) { return vfwprintf(bionic_file(f), fmt, v); }
+static int s_vfwscanf(FILE *f, const wchar_t *fmt, va_list v) { return vfwscanf(bionic_file(f), fmt, v); }
+#define FORMATTED(name, C) \
+  static int s_f##name(FILE *f, const C *fmt, ...) { \
+    va_list v; \
+    va_start(v, fmt); \
+    int r = s_vf##name(f, fmt, v); \
+    va_end(v); \
+    return r; \
+  }
+FORMATTED(scanf, char) FORMATTED(wprintf, wchar_t) FORMATTED(wscanf, wchar_t)
+// Android's syslog goes to the log, as ../bionic.c's does; glibc's to a /dev/log no container has.
+static void s_vsyslog(int priority, const char *f, va_list v) {
+  static const char android[] = {7, 7, 7, 6, 5, 4, 4, 3};  // LOG_EMERG, ALERT, CRIT: FATAL ... DEBUG
+  s_log_vprint(android[priority & 7], "syslog", f, v);
+}
+static void s_syslog(int priority, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  s_vsyslog(priority, f, v);
+  va_end(v);
 }
 static void *s_null(void) { return NULL; }
 // An app's descriptors are never a terminal on a device; here 0 to 2 can be. glibc's termios is 60 bytes, bionic's 36.
@@ -426,7 +454,22 @@ ATTR1(getschedpolicy, int *) ATTR1(setinheritsched, int) ATTR1(getinheritsched, 
 #endif
 
 #ifndef __aarch64__
-static inline pthread_mutex_t *host_mutex(void *m) { return m; }  // glibc's own on x86_64
+// glibc's own on x86_64, whose type is in __kind (the int at 16), once a static initialiser's is there: Android has it
+// in bits 14-15 of the first int, which is glibc's lock word, so the first lock waited for ever. No other mutex's lock
+// word is either number: it is 0 to 2, or a thread's id in one whose kind has more bits (robust, priority inheriting).
+static pthread_mutex_t *host_mutex(void *m) {
+  _Atomic int *lock = m, *kind = (_Atomic int *)((char *)m + 16);
+  int v = atomic_load_explicit(lock, memory_order_relaxed);
+  if ((v == 1 << 14 || v == 2 << 14) && !(atomic_load(kind) & ~3)) {
+    atomic_store(kind, v >> 14);  // PTHREAD_MUTEX_RECURSIVE and _ERRORCHECK: 1 and 2 on both
+    atomic_compare_exchange_strong(lock, &v, 0);
+  }
+  return m;
+}
+static int s_mutex_lock(void *m) { return pthread_mutex_lock(host_mutex(m)); }
+static int s_mutex_trylock(void *m) { return pthread_mutex_trylock(host_mutex(m)); }
+static int s_mutex_timedlock(void *m, const struct timespec *t) { return pthread_mutex_timedlock(host_mutex(m), t); }
+static int s_mutex_clocklock(void *m, clockid_t c, const struct timespec *t) { return pthread_mutex_clocklock(host_mutex(m), c, t); }
 #endif
 
 // pthread_cond_t is 48 bytes on both, but bionic's is only int-aligned while glibc uses 64-bit atomics on its
@@ -573,6 +616,10 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
+#ifndef __aarch64__
+    E("pthread_mutex_lock", s_mutex_lock), E("pthread_mutex_trylock", s_mutex_trylock),
+    E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
+#endif
     E("__errno", s_errno), E("_ctype_", a_ctype),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
@@ -601,13 +648,14 @@ static const Entry table[] = {
     E("setjmp", _setjmp), E("sigsetjmp", _setjmp), E("_setjmp", _setjmp),
     E("longjmp", _longjmp), E("siglongjmp", _longjmp), E("_longjmp", _longjmp),
     E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
-    E("vfprintf", s_vfprintf), E("eglGetCurrentContext", s_null),
+    E("vfprintf", s_vfprintf), E("fscanf", s_fscanf), E("vfscanf", s_vfscanf), E("fwprintf", s_fwprintf), E("vfwprintf", s_vfwprintf),
+    E("fwscanf", s_fwscanf), E("vfwscanf", s_vfwscanf), E("syslog", s_syslog), E("vsyslog", s_vsyslog), E("eglGetCurrentContext", s_null),
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find), E("__system_property_read_callback", s_system_property_read_callback),
     E("__system_property_read", s_system_property_read), E("getprogname", s_getprogname), E("pthread_atfork", s_zero),
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),
     E("android_fdsan_exchange_owner_tag", s_noop), E("android_fdsan_close_with_tag", close), E("android_fdsan_get_owner_tag", s_zero),
     E("__android_log_print", s_log_print), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),
-    E("__android_log_buf_write", s_log_buf_write), E("__android_log_buf_print", s_log_buf_print), E("__android_log_assert", s_log_assert), E("__android_log_is_loggable", s_log_is_loggable),
+    E("__android_log_buf_write", s_log_buf_write), E("__android_log_buf_print", s_log_buf_print), E("__android_log_assert", s_log_assert),
     E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),

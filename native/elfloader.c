@@ -266,6 +266,11 @@ static void *resolve(Module *self, const Sym *sym, int is_call) {
   size_t used = strlen(self->missing_names), len = strlen(name);
   if (!self->missing_cut && used + len + 3 < sizeof self->missing_names) snprintf(self->missing_names + used, sizeof self->missing_names - used, "%s%s", used ? ", " : "", name);
   else self->missing_cut = 1;
+  if (bionic_host_has(name)) {
+    self->refused_count++;
+    used = strlen(self->refused_names);
+    if (used + len + 3 < sizeof self->refused_names) snprintf(self->refused_names + used, sizeof self->refused_names - used, "%s%s", used ? ", " : "", name);
+  }
   return missing_stub(name);
 }
 
@@ -1211,8 +1216,13 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   // One line per library: a call to one of these says which function, but a library that only dies later in its own
   // code (a function it expected, a NULL it dereferences) is explained by this line (issue 523).
   if (m->missing_count) {
-    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s\n", base_name, m->missing_count,
-            m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "");
+    char refused[400] = "";
+    if (m->refused_count) {
+      snprintf(refused, sizeof refused, "; the host has %d of them but not as Android's (%s): --jvm -Dapksim.nativeFallthrough=true binds those, for one release",
+               m->refused_count, m->refused_names);
+    }
+    fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s\n", base_name, m->missing_count,
+            m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "", refused);
     crash_note_missing(m, base_name);
   }
   crash_notes_install();

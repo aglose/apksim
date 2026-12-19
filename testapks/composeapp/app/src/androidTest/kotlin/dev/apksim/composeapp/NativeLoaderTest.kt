@@ -208,8 +208,16 @@ class NativeLoaderTest {
 
   // Names macOS, glibc or the JVM exports with another behaviour are missing imports, not bound (scripts/native-census.tsv).
   @Test fun aHostsOtherFunctionOfTheSameNameIsNotBound() {
-    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assumeTrue(!fallthrough && System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
     assertEquals("refused", MissingFixture.refused())
+  }
+
+  // `--jvm -Dapksim.nativeFallthrough=true` (native-loader-check.sh), which binds them again. It goes with the switch.
+  private val fallthrough = System.getProperty("apksim.nativeFallthrough") == "true"
+
+  @Test fun theFallthroughSwitchBindsTheHostsFunctions() {
+    assumeTrue(fallthrough)
+    assertEquals("setitimer was bound (errno 0)", MissingFixture.refused())
   }
 
   // The same numbers, structs and types as bionic's where the host's differ: error numbers, long double, rounding
@@ -217,6 +225,12 @@ class NativeLoaderTest {
   @Test fun numbersAndLongDoublesAreAndroids() = assertEquals("ok", libc("numbers"))
 
   @Test fun textAndPathFunctionsAreAndroids() = assertEquals("ok", libc("text"))
+
+  // Byte and wide character classes, order, dates and nl_langinfo: the "C" locale with UTF-8, whatever the host's is.
+  @Test fun localeFunctionsAreAndroids() = assertEquals("ok", libc("locale"))
+
+  // glob_t and the GLOB_ numbers, popen's "e", hdestroy, zlib's CRC table, groups.
+  @Test fun globAndOtherHostFunctionsAreAndroids() = assertEquals("ok", libc("glob"))
 
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
 

@@ -432,15 +432,15 @@ __android_log_buf_vprint	-	shim	missing
 __android_log_buf_write	log	shim	shim
 __android_log_call_aborter	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
 __android_log_default_aborter	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
-__android_log_get_minimum_priority	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
+__android_log_get_minimum_priority	log	shim	shim
 __android_log_is_loggable	log	shim	shim
-__android_log_is_loggable_len	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
+__android_log_is_loggable_len	log	shim	shim
 __android_log_logd_logger	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
 __android_log_print	log	shim	shim
 __android_log_set_aborter	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
 __android_log_set_default_tag	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
 __android_log_set_logger	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
-__android_log_set_minimum_priority	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
+__android_log_set_minimum_priority	log	shim	shim
 __android_log_stderr_logger	log	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy of liblog, which apksim's own log functions do not go through
 __android_log_vprint	log	shim	shim
 __android_log_write	log	shim	shim
@@ -453,7 +453,7 @@ __cfi_shadow_size	dl	missing	missing
 __cfi_slowpath	dl	missing	missing
 __cfi_slowpath_diag	dl	missing	missing
 __cmsg_nxthdr	c	shim	host-same
-__ctype_get_mb_cur_max	c	shim	host-same
+__ctype_get_mb_cur_max	c	shim	shim
 __cxa_atexit	c	shim	shim
 __cxa_finalize	c	shim	shim
 __cxa_guard_abort	stdc++	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	the Itanium C++ ABI's: a guard is 8 bytes
@@ -588,7 +588,7 @@ __signbitl	m	host-differs	host-same/host-differs	mac: declared nowhere; arm64: n
 __snprintf_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __sprintf_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __stack_chk_fail	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	the compiler's stack protector, one ABI
-__stack_chk_guard	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	the compiler's stack protector, one ABI
+__stack_chk_guard	c	host-same	host-same/missing	mac: declared nowhere; arm64: declared nowhere	the compiler's stack protector, one ABI; not on x86_64, whose guard is at %fs:40 and where glibc has no variable
 __stpcpy_chk	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 __stpncpy_chk	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 __stpncpy_chk2	c	missing	missing
@@ -891,7 +891,7 @@ dlclose	dl	shim	shim
 dlerror	dl	shim	shim
 dlopen	dl	shim	shim
 dlsym	dl	shim	shim
-dlvsym	dl	missing	host-same
+dlvsym	dl	shim	shim
 dn_expand	c	host-same	host-same
 dprintf	c	shim	host-same
 drand48	c	host-same	host-same
@@ -974,12 +974,12 @@ eglWaitGL	EGL	missing	missing
 eglWaitNative	EGL	missing	missing
 eglWaitSync	EGL	missing	missing
 eglWaitSyncKHR	EGL	missing	missing
-endgrent	c	host-same	host-same
+endgrent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 endhostent	c	host-same	host-same
 endmntent	c	missing	host-same
 endnetent	c	host-same	host-same
 endprotoent	c	host-same	host-same
-endpwent	c	host-differs	host-same		Mac: the Mac's user database; its passwd is another struct (getpwuid and getpwnam are shims)
+endpwent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 endservent	c	host-same	host-same
 endutent	c	missing	host-same
 environ	c	host-same	host-same	mac: not in the host's headers	Mac: not declared, the same
@@ -1074,8 +1074,8 @@ ffsl	c	host-same	host-same
 ffsll	c	host-same	host-same
 fgetc	c	shim	shim
 fgetc_unlocked	c	missing	host-same
-fgetln	c	host-same	missing
-fgetpos	c	host-same	host-differs	arm64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos_t*); x86_64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos_t*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
+fgetln	c	shim	missing
+fgetpos	c	shim	host-differs	arm64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos_t*); x86_64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos_t*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
 fgetpos64	c	missing	host-differs	arm64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos64_t*); x86_64: int (__sFILE*, long*) against int (_IO_FILE*, _G_fpos64_t*)	fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
 fgets	c	shim	shim
 fgets_unlocked	c	missing	host-same
@@ -1106,13 +1106,13 @@ fmod	m	host-same	host-same
 fmodf	m	host-same	host-same
 fmodl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, __float128) against long double (long double, long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 fnmatch	c	host-same	shim
-fopen	c	host-same	host-same
+fopen	c	shim	host-same
 fopen64	c	missing	host-same
 fork	c	host-same	host-same
 forkpty	c	host-differs	host-differs	mac: not in the host's headers; arm64: termios is 36 bytes against 60; x86_64: termios is 36 bytes against 60	Mac: termios and its constants differ; Linux: termios is 60 bytes in glibc, 36 there
 fpathconf	c	shim	shim
 fprintf	c	shim	shim
-fpurge	c	host-same	missing
+fpurge	c	shim	missing
 fputc	c	shim	shim
 fputc_unlocked	c	missing	host-same
 fputs	c	shim	shim
@@ -1131,11 +1131,11 @@ freopen64	c	shim	shim
 frexp	m	host-same	host-same
 frexpf	m	host-same	host-same
 frexpl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, int*) against long double (long double, int*) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-fscanf	c	shim	host-same
+fscanf	c	shim	shim
 fseek	c	shim	shim
 fseeko	c	shim	shim
 fseeko64	c	shim	shim
-fsetpos	c	host-same	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
+fsetpos	c	shim	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos_t const*)	Linux: fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
 fsetpos64	c	missing	host-differs	arm64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos64_t const*); x86_64: int (__sFILE*, long const*) against int (_IO_FILE*, _G_fpos64_t const*)	fpos_t is 16 bytes in glibc, 8 there: past the end of the app's
 fsetxattr	c	host-differs	host-same	mac: int (int, char const*, void const*, unsigned long, int) against int (int, char const*, void const*, unsigned long, unsigned int, int), XATTR_CREATE 1/2, XATTR_REPLACE 2/4	Mac: macOS has more arguments (a position, options)
 fstat	c	shim	host-same	arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
@@ -1167,18 +1167,18 @@ funopen64	c	missing	missing
 futimens	c	shim	host-same
 futimes	c	host-same	host-same	mac: timeval.tv_usec (8 bytes at 8 against tv_usec, 4 at 8)	Mac: tv_usec is 4 bytes here: the low half of the 8 there, which are only read
 futimesat	c	missing	host-same
-fwide	c	host-same	host-same
-fwprintf	c	shim	host-same
+fwide	c	shim	shim
+fwprintf	c	shim	shim
 fwrite	c	shim	shim
 fwrite_unlocked	c	missing	host-same
-fwscanf	c	shim	host-same
+fwscanf	c	shim	shim
 gai_strerror	c	host-same	shim
 gamma	m	missing	host-same
 gamma_r	m	missing	missing
 gammaf	m	missing	host-same
 gammaf_r	m	missing	missing
 get_avphys_pages	c	missing	host-same
-get_crc_table	z	host-differs	host-same	mac: unsigned int const* () against unsigned long const* ()	Mac: a table of 64-bit numbers here, 32-bit there
+get_crc_table	z	shim	host-same		Mac: a table of 64-bit numbers here, 32-bit there
 get_nprocs	c	missing	host-same
 get_nprocs_conf	c	missing	host-same
 get_phys_pages	c	missing	host-same
@@ -1196,12 +1196,12 @@ getentropy	c	host-same	host-same
 getenv	c	host-same	host-same
 geteuid	c	host-same	host-same
 getgid	c	host-same	host-same
-getgrent	c	host-same	host-same
-getgrgid	c	host-same	host-same
-getgrgid_r	c	host-same	host-same
-getgrnam	c	host-same	host-same
-getgrnam_r	c	host-same	host-same
-getgrouplist	c	host-same	host-same
+getgrent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
+getgrgid	c	shim	shim
+getgrgid_r	c	shim	shim
+getgrnam	c	shim	shim
+getgrnam_r	c	shim	shim
+getgrouplist	c	shim	shim
 getgroups	c	host-same	host-same
 gethostbyaddr	c	host-differs	host-same	mac: AF_APPLETALK 5/16, AF_INET6 10/30, AF_IPX 4/23, AF_ISDN 34/28 and 2 more	Mac: addresses and AF_* numbers as macOS has them
 gethostbyaddr_r	c	missing	host-same
@@ -1210,13 +1210,13 @@ gethostbyname2	c	host-differs	host-same	mac: AF_APPLETALK 5/16, AF_INET6 10/30, 
 gethostbyname2_r	c	missing	host-same
 gethostbyname_r	c	missing	host-same
 gethostent	c	host-same	host-same
-gethostname	c	host-same	host-same
+gethostname	c	shim	host-same
 getifaddrs	c	shim	host-same
 getitimer	c	host-differs	host-differs	mac: timeval.tv_usec (8 bytes at 8 against tv_usec, 4 at 8)	the timer's signal would end the process: the app's handler is never installed
 getline	c	shim	shim
 getloadavg	c	host-same	host-same
-getlogin	c	host-differs	host-same		Mac: the Mac's user name (getpwuid has the app's)
-getlogin_r	c	host-differs	host-same		Mac: the Mac's user name (getpwuid has the app's)
+getlogin	c	shim	shim
+getlogin_r	c	shim	shim
 getmntent	c	missing	host-same
 getmntent_r	c	missing	host-same
 getnameinfo	c	shim	shim
@@ -1238,11 +1238,11 @@ getprotobyname	c	host-same	host-same
 getprotobynumber	c	host-same	host-same
 getprotoent	c	host-same	host-same
 getpt	c	missing	host-same
-getpwent	c	host-differs	host-same	mac: passwd is 48 bytes against 72	Mac: the Mac's user database; its passwd is another struct (getpwuid and getpwnam are shims)
-getpwnam	c	shim	host-same
-getpwnam_r	c	shim	host-same
-getpwuid	c	shim	host-same
-getpwuid_r	c	shim	host-same
+getpwent	c	host-differs	host-differs	mac: passwd is 48 bytes against 72	the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
+getpwnam	c	shim	shim
+getpwnam_r	c	shim	shim
+getpwuid	c	shim	shim
+getpwuid_r	c	shim	shim
 getrandom	c	shim	host-same
 getresgid	c	missing	host-same
 getresuid	c	missing	host-same
@@ -1905,8 +1905,8 @@ glViewport	GLESv1_CM,GLESv2,GLESv3	host-differs	missing		desktop OpenGL's, which
 glWaitSync	GLESv3	host-differs	missing		desktop OpenGL's, which needs a CGL context: the app's EGL one never is (native/elfloader.h, issue 811)
 glWeightPointerOES	GLESv1_CM	missing	missing
 glWeightPointerOESBounds	GLESv1_CM	missing	missing
-glob	c	host-same	host-same
-globfree	c	host-same	host-same
+glob	c	shim	shim
+globfree	c	host-same	shim	mac: glob_t.gl_matchc (8 bytes at 8 against gl_matchc, 4 at 8)	Mac: it reads neither gl_matchc, an int there, nor the errors (glob is a shim)
 gmtime	c	host-same	host-same
 gmtime_r	c	host-same	host-same
 grantpt	c	host-same	host-same
@@ -1948,7 +1948,7 @@ hcreate_r	c	missing	host-differs	arm64: hsearch_data is 8 bytes against 16; x86_
 hdestroy	c	host-same	host-same
 hdestroy_r	c	missing	host-differs	arm64: hsearch_data is 8 bytes against 16; x86_64: hsearch_data is 8 bytes against 16	hsearch_data is 16 bytes in glibc, 8 there
 herror	c	host-same	host-same
-hsearch	c	host-same	host-same
+hsearch	c	shim	host-same
 hsearch_r	c	missing	host-differs	arm64: hsearch_data is 8 bytes against 16; x86_64: hsearch_data is 8 bytes against 16	hsearch_data is 16 bytes in glibc, 8 there
 hstrerror	c	host-same	host-same
 htonl	c	host-same	host-same	mac: not in the host's headers	Mac: functions by these names, which the headers have as macros
@@ -2011,70 +2011,70 @@ inotify_init1	c	missing	host-same
 inotify_rm_watch	c	missing	host-same
 insque	c	host-same	host-same
 ioctl	c	shim	host-same	arm64: not in the NDK's headers; x86_64: not in the NDK's headers	undeclared on one side; the same arguments, structs and numbers
-isalnum	c	host-same	host-same
-isalnum_l	c	host-same	host-same
-isalpha	c	host-same	host-same
-isalpha_l	c	host-same	host-same
+isalnum	c	shim	shim
+isalnum_l	c	shim	shim
+isalpha	c	shim	shim
+isalpha_l	c	shim	shim
 isascii	c	host-same	host-same
 isatty	c	shim	shim
-isblank	c	host-same	host-same
-isblank_l	c	host-same	host-same
-iscntrl	c	host-same	host-same
-iscntrl_l	c	host-same	host-same
-isdigit	c	host-same	host-same
-isdigit_l	c	host-same	host-same
+isblank	c	shim	shim
+isblank_l	c	shim	shim
+iscntrl	c	shim	shim
+iscntrl_l	c	shim	shim
+isdigit	c	shim	shim
+isdigit_l	c	shim	shim
 isfinite	c	missing	missing
 isfinitef	c	missing	missing
 isfinitel	c	missing	missing
-isgraph	c	host-same	host-same
-isgraph_l	c	host-same	host-same
+isgraph	c	shim	shim
+isgraph_l	c	shim	shim
 isinf	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Mac: true or false on a double, as bionic's; Linux: true or false; -1 for minus infinity in glibc, true as well
 isinff	c	missing	host-same
 isinfl	c	missing	host-same/host-differs	x86_64: int (__float128) against int (long double) noexcept	x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-islower	c	host-same	host-same
-islower_l	c	host-same	host-same
+islower	c	shim	shim
+islower_l	c	shim	shim
 isnan	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Mac: true or false on a double, as bionic's; Linux: true or false; -1 for minus infinity in glibc, true as well
 isnanf	c	missing	host-same
 isnanl	c	missing	host-same/host-differs	x86_64: int (__float128) against int (long double) noexcept	x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
 isnormal	c	missing	missing
 isnormalf	c	missing	missing
 isnormall	c	missing	missing
-isprint	c	host-same	host-same
-isprint_l	c	host-same	host-same
-ispunct	c	host-same	host-same
-ispunct_l	c	host-same	host-same
-isspace	c	host-same	host-same
-isspace_l	c	host-same	host-same
-isupper	c	host-same	host-same
-isupper_l	c	host-same	host-same
-iswalnum	c	host-same	host-same
-iswalnum_l	c	host-same	host-same
-iswalpha	c	host-same	host-same
-iswalpha_l	c	host-same	host-same
-iswblank	c	host-same	host-same
-iswblank_l	c	host-same	host-same
-iswcntrl	c	host-same	host-same
-iswcntrl_l	c	host-same	host-same
-iswctype	c	host-same	host-same	mac: int (unsigned int, long) against int (int, unsigned int)	Mac: a handle only these functions read, 32 bits here
-iswctype_l	c	host-same	host-same	mac: int (unsigned int, long, __locale_t*) against int (int, unsigned int, _xlocale*)	Mac: a handle only these functions read, 32 bits here
-iswdigit	c	host-same	host-same
-iswdigit_l	c	host-same	host-same
-iswgraph	c	host-same	host-same
-iswgraph_l	c	host-same	host-same
-iswlower	c	host-same	host-same
-iswlower_l	c	host-same	host-same
-iswprint	c	host-same	host-same
-iswprint_l	c	host-same	host-same
-iswpunct	c	host-same	host-same
-iswpunct_l	c	host-same	host-same
-iswspace	c	host-same	host-same
-iswspace_l	c	host-same	host-same
-iswupper	c	host-same	host-same
-iswupper_l	c	host-same	host-same
-iswxdigit	c	host-same	host-same
-iswxdigit_l	c	host-same	host-same
-isxdigit	c	host-same	host-same
-isxdigit_l	c	host-same	host-same
+isprint	c	shim	shim
+isprint_l	c	shim	shim
+ispunct	c	shim	shim
+ispunct_l	c	shim	shim
+isspace	c	shim	shim
+isspace_l	c	shim	shim
+isupper	c	shim	shim
+isupper_l	c	shim	shim
+iswalnum	c	shim	shim
+iswalnum_l	c	shim	shim
+iswalpha	c	shim	shim
+iswalpha_l	c	shim	shim
+iswblank	c	shim	shim
+iswblank_l	c	shim	shim
+iswcntrl	c	shim	shim
+iswcntrl_l	c	shim	shim
+iswctype	c	shim	shim
+iswctype_l	c	shim	shim
+iswdigit	c	shim	shim
+iswdigit_l	c	shim	shim
+iswgraph	c	shim	shim
+iswgraph_l	c	shim	shim
+iswlower	c	shim	shim
+iswlower_l	c	shim	shim
+iswprint	c	shim	shim
+iswprint_l	c	shim	shim
+iswpunct	c	shim	shim
+iswpunct_l	c	shim	shim
+iswspace	c	shim	shim
+iswspace_l	c	shim	shim
+iswupper	c	shim	shim
+iswupper_l	c	shim	shim
+iswxdigit	c	shim	shim
+iswxdigit_l	c	shim	shim
+isxdigit	c	shim	shim
+isxdigit_l	c	shim	shim
 j0	m	host-same	host-same
 j0f	m	missing	host-same
 j1	m	host-same	host-same
@@ -2242,8 +2242,8 @@ nexttowardl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, 
 nftw	c	host-differs	host-differs	mac: stat is 128 bytes against 144; arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120), FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more; x86_64: FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more	Mac: stat is another struct; Linux: FTW_* are other numbers
 nftw64	c	missing	host-differs	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120), FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more; x86_64: FTW_CHDIR 8/4, FTW_DEPTH 4/8, FTW_DP 3/5, FTW_NS 4/3 and 1 more	FTW_* are other numbers
 nice	c	host-same	host-same
-nl_langinfo	c	host-differs	host-differs	mac: CODESET 1/0, DAY_1 8/7, D_FMT 3/2, D_T_FMT 2/1 and 5 more; arm64: CODESET 1/14, DAY_1 8/131079, D_FMT 3/131113, D_T_FMT 2/131112 and 5 more; x86_64: CODESET 1/14, DAY_1 8/131079, D_FMT 3/131113, D_T_FMT 2/131112 and 5 more	nl_item numbers differ
-nl_langinfo_l	c	host-differs	host-differs	mac: CODESET 1/0, DAY_1 8/7, D_FMT 3/2, D_T_FMT 2/1 and 5 more; arm64: CODESET 1/14, DAY_1 8/131079, D_FMT 3/131113, D_T_FMT 2/131112 and 5 more; x86_64: CODESET 1/14, DAY_1 8/131079, D_FMT 3/131113, D_T_FMT 2/131112 and 5 more	nl_item numbers differ
+nl_langinfo	c	shim	shim
+nl_langinfo_l	c	shim	shim
 nrand48	c	host-same	host-same
 ns_format_ttl	c	missing	missing
 ns_get16	c	missing	missing
@@ -2295,7 +2295,7 @@ pidfd_send_signal	c	missing	host-same
 pipe	c	host-same	host-same
 pipe2	c	shim	host-same
 poll	c	shim	host-same	arm64: int (pollfd*, unsigned int, int) against int (pollfd*, unsigned long, int); x86_64: int (pollfd*, unsigned int, int) against int (pollfd*, unsigned long, int)	nfds_t is 8 bytes in glibc; the kernel takes 4
-popen	c	host-same	host-same
+popen	c	shim	host-same
 posix_fadvise	c	shim	host-same
 posix_fadvise64	c	shim	host-same
 posix_fallocate	c	missing	host-same
@@ -2407,13 +2407,13 @@ pthread_join	c	shim	host-same
 pthread_key_create	c	shim	host-same
 pthread_key_delete	c	shim	host-same
 pthread_kill	c	shim	shim
-pthread_mutex_clocklock	c	missing	shim/host-same
+pthread_mutex_clocklock	c	missing	shim
 pthread_mutex_destroy	c	shim	shim/host-same
 pthread_mutex_init	c	shim	shim/host-same	x86_64: int (pthread_mutex_t*, long const*) against int (pthread_mutex_t*, pthread_mutexattr_t const*) noexcept	glibc's object is as large as bionic's, and only glibc's functions read it
-pthread_mutex_lock	c	shim	shim/host-same
-pthread_mutex_timedlock	c	missing	shim/host-same
+pthread_mutex_lock	c	shim	shim
+pthread_mutex_timedlock	c	missing	shim
 pthread_mutex_timedlock_monotonic_np	c	missing	missing
-pthread_mutex_trylock	c	shim	shim/host-same
+pthread_mutex_trylock	c	shim	shim
 pthread_mutex_unlock	c	shim	shim/host-same
 pthread_mutexattr_destroy	c	shim	host-same	arm64: int (long*) against int (pthread_mutexattr_t*) noexcept; x86_64: int (long*) against int (pthread_mutexattr_t*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
 pthread_mutexattr_getprotocol	c	shim	host-same	arm64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept; x86_64: int (long const*, int*) against int (pthread_mutexattr_t const*, int*) noexcept	glibc's attribute is no larger than bionic's, and only glibc's functions read it
@@ -2586,7 +2586,7 @@ seteuid	c	host-same	host-same
 setfsgid	c	missing	host-same
 setfsuid	c	missing	host-same
 setgid	c	host-same	host-same
-setgrent	c	host-same	host-same
+setgrent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 setgroups	c	host-same	host-same	mac: int (unsigned long, unsigned int const*) against int (int, unsigned int const*)	Mac: the length is an int here: the low half of the size_t there
 sethostent	c	host-same	host-same
 sethostname	c	host-same	host-same	mac: int (char const*, unsigned long) against int (char const*, int)	Mac: the length is an int here: the low half of the size_t there
@@ -2603,7 +2603,7 @@ setpgrp	c	host-same	host-same
 setpriority	c	shim	host-same
 setprogname	c	host-same	missing
 setprotoent	c	host-same	host-same
-setpwent	c	host-differs	host-same		Mac: the Mac's user database; its passwd is another struct (getpwuid and getpwnam are shims)
+setpwent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 setregid	c	host-same	host-same
 setresgid	c	missing	host-same
 setresuid	c	missing	host-same
@@ -2701,15 +2701,15 @@ stdin	c	shim	host-same
 stdout	c	shim	host-same
 stpcpy	c	host-same	host-same
 stpncpy	c	host-same	host-same
-strcasecmp	c	host-same	host-same
-strcasecmp_l	c	host-same	host-same
-strcasestr	c	host-same	host-same	mac: not in the NDK's headers; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
+strcasecmp	c	shim	shim
+strcasecmp_l	c	shim	shim
+strcasestr	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 strcat	c	host-same	host-same
 strchr	c	host-same	host-same	mac: not in the NDK's headers; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
-strchrnul	c	host-same	host-same	mac: not in the NDK's headers; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
+strchrnul	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 strcmp	c	host-same	host-same
-strcoll	c	host-same	host-same
-strcoll_l	c	host-same	host-same
+strcoll	c	shim	shim
+strcoll_l	c	shim	shim
 strcpy	c	host-same	host-same
 strcspn	c	host-same	host-same
 strdup	c	host-same	host-same
@@ -2717,46 +2717,46 @@ strerror	c	shim	host-same
 strerror_l	c	shim	shim
 strerror_r	c	shim	shim
 strerrorname_np	c	missing	host-same
-strftime	c	host-same	host-same
-strftime_l	c	host-same	host-same
+strftime	c	shim	shim
+strftime_l	c	shim	shim
 strlcat	c	host-same	shim
 strlcpy	c	host-same	shim
 strlen	c	host-same	host-same
-strncasecmp	c	host-same	host-same
-strncasecmp_l	c	host-same	host-same
+strncasecmp	c	shim	shim
+strncasecmp_l	c	shim	shim
 strncat	c	host-same	host-same
 strncmp	c	host-same	host-same
 strncpy	c	host-same	host-same
 strndup	c	host-same	host-same
 strnlen	c	host-same	host-same
 strpbrk	c	host-same	host-same	mac: not in the NDK's headers; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
-strptime	c	host-same	host-same
-strptime_l	c	host-same	host-same
+strptime	c	shim	shim
+strptime_l	c	shim	shim
 strrchr	c	host-same	host-same	mac: not in the NDK's headers; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 strsep	c	host-same	host-same
 strsignal	c	shim	shim
 strspn	c	host-same	host-same
 strstr	c	host-same	host-same	mac: not in the NDK's headers; arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 strtod	c	host-same	host-same
-strtod_l	c	host-same	host-same
+strtod_l	c	shim	shim
 strtof	c	host-same	host-same
-strtof_l	c	host-same	host-same
+strtof_l	c	shim	shim
 strtoimax	c	host-same	host-same
 strtok	c	host-same	host-same
 strtok_r	c	host-same	host-same
 strtol	c	host-same	host-same
-strtol_l	c	host-same	host-same
+strtol_l	c	shim	shim
 strtold	c	shim	host-same/shim
-strtold_l	c	shim	host-same/shim
+strtold_l	c	shim	shim
 strtoll	c	host-same	host-same
-strtoll_l	c	host-same	host-same
+strtoll_l	c	shim	shim
 strtoul	c	host-same	host-same
-strtoul_l	c	host-same	host-same
+strtoul_l	c	shim	shim
 strtoull	c	host-same	host-same
-strtoull_l	c	host-same	host-same
+strtoull_l	c	shim	shim
 strtoumax	c	host-same	host-same
-strxfrm	c	host-same	host-same
-strxfrm_l	c	host-same	host-same
+strxfrm	c	shim	shim
+strxfrm_l	c	shim	shim
 swab	c	host-same	host-same
 swapoff	c	missing	host-same
 swapon	c	host-differs	host-same	mac: int (char const*, int) against int (char const*)	Mac: another call under the same name
@@ -2767,12 +2767,12 @@ symlinkat	c	shim	host-same
 sync	c	host-same	host-same
 sync_file_range	c	missing	host-same
 syncfs	c	missing	host-same
-sys_siglist	c	host-differs	missing	mac: char const* const  [65] against char const* const  [32], SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	Linux numbers signals another way, and sigset_t is 8 bytes there and 4 here
-sys_signame	c	host-differs	missing	mac: char const* const  [65] against char const* const  [32], SIGBUS 7/10, SIGCHLD 17/20, SIGCONT 18/19, SIGIO 29/23 and 6 more	Linux numbers signals another way, and sigset_t is 8 bytes there and 4 here
+sys_siglist	c	shim	shim
+sys_signame	c	shim	shim
 syscall	c	shim	host-same
 sysconf	c	shim	shim
 sysinfo	c	missing	host-same
-syslog	c	shim	host-same
+syslog	c	shim	shim
 system	c	host-same	host-same	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGUSR1 10/30, SIGUSR2 12/31 and 1 more	Mac: the status and WNOHANG, WUNTRACED are the same; a signal's number in the status is macOS's
 tan	m	host-same	host-same
 tanf	m	host-same	host-same
@@ -2828,16 +2828,16 @@ tmpfile	c	host-same	host-same
 tmpfile64	c	missing	host-same
 tmpnam	c	host-same	host-same
 toascii	c	host-same	host-same
-tolower	c	host-same	host-same
-tolower_l	c	host-same	host-same
-toupper	c	host-same	host-same
-toupper_l	c	host-same	host-same
-towctrans	c	host-same	host-same	mac: unsigned int (unsigned int, void const*) against int (int, int); arm64: unsigned int (unsigned int, void const*) against unsigned int (unsigned int, int const*) noexcept; x86_64: unsigned int (unsigned int, void const*) against unsigned int (unsigned int, int const*) noexcept	Mac: a handle only these functions read, 32 bits here; Linux: a handle only these functions read
-towctrans_l	c	host-same	host-same	mac: unsigned int (unsigned int, void const*, __locale_t*) against int (int, int, _xlocale*); arm64: unsigned int (unsigned int, void const*, __locale_t*) against unsigned int (unsigned int, int const*, __locale_struct*) noexcept; x86_64: unsigned int (unsigned int, void const*, __locale_t*) against unsigned int (unsigned int, int const*, __locale_struct*) noexcept	Mac: a handle only these functions read, 32 bits here; Linux: a handle only these functions read
-towlower	c	host-same	host-same
-towlower_l	c	host-same	host-same
-towupper	c	host-same	host-same
-towupper_l	c	host-same	host-same
+tolower	c	shim	shim
+tolower_l	c	shim	shim
+toupper	c	shim	shim
+toupper_l	c	shim	shim
+towctrans	c	shim	shim
+towctrans_l	c	shim	shim
+towlower	c	shim	shim
+towlower_l	c	shim	shim
+towupper	c	shim	shim
+towupper_l	c	shim	shim
 trunc	m	host-same	host-same
 truncate	c	host-same	host-same
 truncate64	c	shim	host-same
@@ -2880,9 +2880,9 @@ verr	c	shim	host-same
 verrx	c	shim	host-same
 vfork	c	host-same	host-same
 vfprintf	c	shim	shim
-vfscanf	c	shim	host-same
-vfwprintf	c	shim	host-same
-vfwscanf	c	shim	host-same
+vfscanf	c	shim	shim
+vfwprintf	c	shim	shim
+vfwscanf	c	shim	shim
 vmsplice	c	missing	host-same
 vprintf	c	shim	host-same
 vscanf	c	shim	host-same
@@ -2891,7 +2891,7 @@ vsprintf	c	shim	host-same
 vsscanf	c	shim	host-same
 vswprintf	c	shim	host-same
 vswscanf	c	shim	host-same
-vsyslog	c	shim	host-same
+vsyslog	c	shim	shim
 vwarn	c	shim	host-same
 vwarnx	c	shim	host-same
 vwprintf	c	shim	host-same
@@ -2905,23 +2905,23 @@ warnx	c	shim	host-same
 wcpcpy	c	host-same	host-same
 wcpncpy	c	host-same	host-same
 wcrtomb	c	shim	shim
-wcscasecmp	c	host-same	host-same
-wcscasecmp_l	c	host-same	host-same
+wcscasecmp	c	shim	shim
+wcscasecmp_l	c	shim	shim
 wcscat	c	host-same	host-same
 wcschr	c	host-same	host-same
 wcscmp	c	host-same	host-same
-wcscoll	c	host-same	host-same
-wcscoll_l	c	host-same	host-same
+wcscoll	c	shim	shim
+wcscoll_l	c	shim	shim
 wcscpy	c	host-same	host-same
 wcscspn	c	host-same	host-same
 wcsdup	c	host-same	host-same
-wcsftime	c	host-same	host-same
-wcsftime_l	c	host-same	host-same
+wcsftime	c	shim	shim
+wcsftime_l	c	shim	shim
 wcslcat	c	host-same	host-same
 wcslcpy	c	host-same	host-same
 wcslen	c	host-same	host-same
-wcsncasecmp	c	host-same	host-same
-wcsncasecmp_l	c	host-same	host-same
+wcsncasecmp	c	shim	shim
+wcsncasecmp_l	c	shim	shim
 wcsncat	c	host-same	host-same
 wcsncmp	c	host-same	host-same
 wcsncpy	c	host-same	host-same
@@ -2934,33 +2934,33 @@ wcsrtombs_l	c	host-differs	missing	mac: mbstate_t is 8 bytes against 128	mbstate
 wcsspn	c	host-same	host-same
 wcsstr	c	host-same	host-same
 wcstod	c	host-same	host-same
-wcstod_l	c	host-same	host-same
+wcstod_l	c	shim	shim
 wcstof	c	host-same	host-same
-wcstof_l	c	host-same	host-same
+wcstof_l	c	shim	shim
 wcstoimax	c	host-same	host-same
 wcstok	c	host-same	host-same
 wcstol	c	host-same	host-same
-wcstol_l	c	host-same	host-same
+wcstol_l	c	shim	shim
 wcstold	c	shim	host-same/shim
-wcstold_l	c	shim	host-same/shim
+wcstold_l	c	shim	shim
 wcstoll	c	host-same	host-same
-wcstoll_l	c	host-same	host-same
+wcstoll_l	c	shim	shim
 wcstombs	c	shim	shim
 wcstoul	c	host-same	host-same
-wcstoul_l	c	host-same	host-same
+wcstoul_l	c	shim	shim
 wcstoull	c	host-same	host-same
-wcstoull_l	c	host-same	host-same
+wcstoull_l	c	shim	shim
 wcstoumax	c	host-same	host-same
-wcswidth	c	host-same	host-same
-wcsxfrm	c	host-same	host-same
-wcsxfrm_l	c	host-same	host-same
+wcswidth	c	shim	shim
+wcsxfrm	c	shim	shim
+wcsxfrm_l	c	shim	shim
 wctob	c	shim	shim
 wctomb	c	shim	shim
-wctrans	c	host-same	host-same	mac: void const* (char const*) against int (char const*); arm64: void const* (char const*) against int const* (char const*) noexcept; x86_64: void const* (char const*) against int const* (char const*) noexcept	Mac: a handle only these functions read, 32 bits here; Linux: a handle only these functions read
-wctrans_l	c	host-same	host-same	mac: void const* (char const*, __locale_t*) against int (char const*, _xlocale*); arm64: void const* (char const*, __locale_t*) against int const* (char const*, __locale_struct*) noexcept; x86_64: void const* (char const*, __locale_t*) against int const* (char const*, __locale_struct*) noexcept	Mac: a handle only these functions read, 32 bits here; Linux: a handle only these functions read
-wctype	c	host-same	host-same	mac: long (char const*) against unsigned int (char const*)	Mac: a handle only these functions read, 32 bits here
-wctype_l	c	host-same	host-same	mac: long (char const*, __locale_t*) against unsigned int (char const*, _xlocale*)	Mac: a handle only these functions read, 32 bits here
-wcwidth	c	host-same	host-same
+wctrans	c	shim	shim
+wctrans_l	c	shim	shim
+wctype	c	shim	shim
+wctype_l	c	shim	shim
+wcwidth	c	shim	shim
 wmemchr	c	host-same	host-same
 wmemcmp	c	host-same	host-same
 wmemcpy	c	host-same	host-same

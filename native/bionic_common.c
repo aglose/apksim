@@ -16,7 +16,16 @@
 #include "elfloader.h"
 #include "ndk_returns.h"
 
+// TODO (December 2026): remove it, its reader (ElfLoader, the launcher's list) and bionic_host_has one release after the
+// first that has the census.
 volatile int native_fallthrough;
+int bionic_host_has(const char *name) {
+#ifdef __APPLE__
+  // Never bound, census or not: the desktop's OpenGL needs a CGL context, and glGetString crashed without (issue 811).
+  if (!strncmp(name, "gl", 2) && name[2] >= 'A' && name[2] <= 'Z') return 0;
+#endif
+  return dlsym(RTLD_DEFAULT, name) != NULL;
+}
 
 #define A_ENOSYS 38  // Linux's and Android's number, whatever the host's is
 
@@ -236,10 +245,18 @@ static int s_tgkill(int tgid, int tid, int s) {
 #endif
   return 0;
 }
+static const char *const signal_names[65] = {
+    [1] = "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM",
+    "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"};
+static const char *const signal_texts[65] = {
+    [1] = "Hangup", "Interrupt", "Quit", "Illegal instruction", "Trap", "Aborted", "Bus error", "Floating point exception",
+    "Killed", "User signal 1", "Segmentation fault", "User signal 2", "Broken pipe", "Alarm clock", "Terminated", "Stack fault",
+    "Child exited", "Continue", "Stopped (signal)", "Stopped", "Stopped (tty input)", "Stopped (tty output)",
+    "Urgent I/O condition", "CPU time limit exceeded", "File size limit exceeded", "Virtual timer expired",
+    "Profiling timer expired", "Window size changed", "I/O possible", "Power failure", "Bad system call"};
 static char *s_strsignal(int s) {
-  int h = signal_a2d(s);
   static __thread char text[32];
-  if (h > 0) return strsignal(h);
+  if (s > 0 && s < 32) return (char *)signal_texts[s];
   snprintf(text, sizeof text, s >= 32 && s <= 64 ? "Real-time signal %d" : "Unknown signal %d", s >= 32 && s <= 64 ? s - 32 : s);
   return text;
 }
@@ -287,11 +304,11 @@ static void *s_dlopen(const char *name, int flags) {
   return DL_FAIL("dlopen failed: %s", err);
 }
 
-static void *s_dlsym(void *handle, const char *name) {
+static void *symbol(void *handle, const char *name, const void *caller) {
   void *p = NULL;
   if (handle == A_RTLD_NEXT) {
     // Only what comes after the caller's library (elf_find_next), never its own definition (issue 875).
-    p = elf_find_next(__builtin_return_address(0), name);
+    p = elf_find_next(caller, name);
   } else if (handle == &system_library) {
     // The library's own function ahead of one an app's library defines by that name (an interposer looks up libc's).
     p = bionic_lookup(name);
@@ -304,6 +321,10 @@ static void *s_dlsym(void *handle, const char *name) {
   return p ? p : DL_FAIL("undefined symbol: %s", name);
 }
 
+static void *s_dlsym(void *handle, const char *name) { return symbol(handle, name, __builtin_return_address(0)); }
+// The libraries' version definitions are not read. The host's own would take apksim's handles for its.
+static void *s_dlvsym(void *handle, const char *name, const char *version) { return symbol(handle, name, __builtin_return_address(0)); }
+
 static int s_dlclose(void *handle) { return 0; }
 
 // The message is good until the next dl* call of the thread, as bionic's.
@@ -313,17 +334,33 @@ static const char *s_dlerror(void) {
   return dl_error;
 }
 
+// ---------------------------------------------------------------- liblog's levels
+// With no log.tag property set: the app's own minimum if it set one, else the caller's default. Answering yes to
+// everything made native code format (and print) every verbose and debug line.
+enum { LOG_UNSET = 1 };  // ANDROID_LOG_DEFAULT
+static _Atomic int log_minimum = LOG_UNSET;
+static int s_log_set_minimum(int priority) { return atomic_exchange(&log_minimum, priority); }
+static int s_log_get_minimum(void) { return atomic_load(&log_minimum); }
+static int s_log_is_loggable(int priority, const char *tag, int otherwise) {
+  int minimum = atomic_load(&log_minimum);
+  return priority >= (minimum == LOG_UNSET ? otherwise : minimum);
+}
+static int s_log_is_loggable_len(int priority, const char *tag, size_t n, int otherwise) { return s_log_is_loggable(priority, tag, otherwise); }
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *common_lookup(const char *name) {
   static const Entry table[] = {
-      E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror),
+      E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlvsym", s_dlvsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror),
       E("sigaction", s_sigaction), E("sigaction64", s_sigaction), E("signal", s_signal), E("bsd_signal", s_signal),
       E("sigemptyset", s_sigemptyset), E("sigemptyset64", s_sigemptyset), E("sigfillset", s_sigfillset), E("sigfillset64", s_sigfillset),
       E("sigaddset", s_sigaddset), E("sigaddset64", s_sigaddset), E("sigdelset", s_sigdelset), E("sigdelset64", s_sigdelset),
       E("sigismember", s_sigismember), E("sigismember64", s_sigismember), E("sigpending", s_sigpending),
       E("sigprocmask", s_sigprocmask), E("sigprocmask64", s_sigprocmask), E("pthread_sigmask", s_sigprocmask), E("pthread_sigmask64", s_sigprocmask),
       E("kill", s_kill), E("raise", s_raise), E("pthread_kill", s_pthread_kill), E("tgkill", s_tgkill), E("strsignal", s_strsignal),
+      E("sys_siglist", signal_texts), E("sys_signame", signal_names),
+      E("__android_log_is_loggable", s_log_is_loggable), E("__android_log_is_loggable_len", s_log_is_loggable_len),
+      E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
