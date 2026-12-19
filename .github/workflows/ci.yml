@@ -158,7 +158,7 @@ jobs:
         run: scripts/check-baseline-profile.sh testapks/composeapp/app/build/outputs/apk/minified/app-minified.apk
       - name: Upload digest check (an upload hashed while it is written is stored as its SHA-256; a wrong expected SHA-256 and every failure leave no part file and no thread)
         run: scripts/check-upload-digest.sh
-      - name: Stub census check (docs/stub-census.tsv current against the framework and shadow jars)
+      - name: Stub census check (docs/stub-census.tsv current against the framework and shadow jars; every shadow below a class apksim replaces extends the replacement)
         run: scripts/stub-census.sh
       - name: Media probe check (MediaPlayer durations by container; the app's descriptor left open)
         run: scripts/check-media-probe.sh

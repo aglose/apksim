@@ -178,6 +178,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `.apkm` and a folder, each launched `--locale de-DE` to its first frame, the base alone refused, and with adb on the
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines
   and the crash with its first stack lines; translator-and-caches.md "Split APKs"),
+  `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 36 install, process and component facts of
+  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, and three in a test run),
+  `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
+  shadow apksim replaces, GLSurfaceView with and without `--gles on`; robolectric-overrides.md "Replaced shadows"),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the
@@ -193,7 +197,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   public/protected member of a public class or internal. No argument checks the table against `work/runtime/lib` and
   `work/apksim.jar`, `--update` rewrites it, `--summary` prints natives per package; a changed shadow in `runtime/`
   changes rows, so `--update` after one. A native is a `$$robo$$X$nativeBinding` method with the native flag. Not told:
-  a native of a `callNativeMethodsByDefault` class that nothing registers, which throws UnsatisfiedLinkError),
+  a native of a `callNativeMethodsByDefault` class that nothing registers, which throws UnsatisfiedLinkError.
+  It also fails when a registered shadow breaks the chain: every framework class below one whose shadow apksim replaces
+  must have a shadow that extends the replacement (`checkReplacements`, robolectric-overrides.md "Replaced shadows"); that half has no table),
   `make-media.sh` (test clips), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI; the image's build stage itself checks `libvtdecoder.so` on a clip per codec, media.md, and `libh264enc.so` with `native/linux/h264enc_bench.c --selftest`: keyframes only when asked, every frame decoding at once, the PSNR floor, the conversion against its reference, opening at 20000 and 100000 kbps, only JNI exports and no OpenH264 or FFmpeg linked; serve-and-beam.md "Linux encoder";
   `libvp9enc.so` with `vp9enc_check.c`; `libaudioenc.so` with `native/linux/opusenc_check.c`: a tone per channel decoded
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,

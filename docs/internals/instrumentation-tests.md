@@ -365,7 +365,24 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   (a RuntimeException only; an explicit `-Dapksim.providerFailures=fail` fails it; issue 353; the test app's
   `OnceOnlyProvider`, `OnceOnlyProviderTest`). Providers declared with another `android:process` are registered as
   `null` in `ShadowContentResolver` so they are never lazily created in the app's main process on first use
-  (issue 799; `OtherProcessProvider`, `ContentProviderStartupTest`). `--network-profile offline` still holds through it (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks. A WebView provider is installed, as on a
+  (issue 799; `OtherProcessProvider`, `ContentProviderStartupTest`). Which process is the app's comes from its
+  ApplicationInfo, and from the package's name if that says nothing (issue 896). A provider is made by the app's
+  `AppComponentFactory.instantiateProvider`, as ActivityThread makes it.
+- What installing fills in of the parsed manifest (`ShadowSimPackageParser.addInstalled`, as PackageManagerService does;
+  running instances too): the application's process name (its `android:process`, else the package), that of every
+  component which names none, and FLAG_INSTALLED. Robolectric sets them on the ApplicationInfo it gives the package
+  manager, which is a copy when the application has `<meta-data>`, so the app's own `getApplicationInfo()` had
+  `processName` null (issue 896: providers of other processes were created in the app's) and no FLAG_INSTALLED. The
+  copy in turn had a device's `/data/user_de/0/PACKAGE` as its device-protected folder, which the app's had not
+  (`ShadowSimPackageManager.shareStorage`). `Application.getProcessName()`, `Process.myProcessName()` (empty before) and
+  `getRunningAppProcesses()` name the application's process (`AppCallbacks.ShadowSimApplication.callAttach`,
+  `InstallState.nameRunningProcess`). `scripts/manifest-fixture-check.sh`, in a running instance and a test run.
+- What each kind of component declared in another process gets (one process per app, open-work.md): activities
+  (`Host.start`, `TestActivities`), started services and jobs (`BackgroundWork`), bound services (`BoundServices`) and
+  manifest receivers (made and registered by Robolectric before Application.onCreate) all run in the app's process and
+  do not look at `processName`; only providers do, and are not made. All but a provider Robolectric makes late (one that failed at startup) go
+  through the app's AppComponentFactory.
+- Before Application.onCreate, too: `--network-profile offline` still holds through `InstallState` (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks. A WebView provider is installed, as on a
   Google APIs emulator image (`InstallState.standInWebView`, issue 874): `com.google.android.webview` (130.0.6723.102,
   a system app) in the package manager and as `WebView.getCurrentWebViewPackage()` (Robolectric's `ShadowWebView`
   answers null until told), since apps read its version at startup for diagnostics and one that did not catch the

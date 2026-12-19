@@ -78,6 +78,19 @@ implements: touching EGL10 ended the app). EGLImpl is EGL10 over `android.opengl
 `ShadowSimEGL14` has one and Robolectric's stand-ins otherwise; a window surface is EGL14's pbuffer (512 square for a SurfaceTexture: its
 default buffer size is not read). Not done: pixmap surfaces, `eglCopyBuffers`, `EGLContext.getGL()` (null; the GL10/GL11 interface). `GlesTest`
 renders through it.
+GLSurfaceView (issue 898) runs its own code on `ShadowSimSurfaceView`'s surface in running instances: the GL thread makes
+its context when the surface comes up, and the renderer's three callbacks run, through onPause and onResume. Without
+`--gles on` that is Robolectric's stand-in GL: calls are accepted and nothing is drawn. With it, ANGLE or Mesa draws into
+a pbuffer. Either way **the view stays blank**: nothing reads a window surface back (issue 900). For it:
+- `eglSwapBuffers` of a window surface waits for the display (`awaitDisplay`, the instance's `--max-fps`): a pbuffer's
+  returns at once, so a view in its default continuous mode would keep a core busy. Test runs do not wait.
+- The stand-in's configs answer `eglGetConfigAttrib` with what `eglChooseConfig` was asked for, and a context without a
+  client version is made (GLSurfaceView's defaults for both failed: "No config chosen", then a NullPointerException).
+- A config chosen for an alpha size of exactly 0 says it has none. ANGLE's all have alpha, and GLSurfaceView's default
+  chooser takes only one without.
+- Test runs keep Robolectric's SurfaceHolder, so there no surface comes up and the renderer is not called.
+- Not done: `EGLContext.getGL()` is null, so an OpenGL ES 1 renderer that uses its `GL10` argument fails.
+`scripts/replaced-class-check.sh`.
 
 ## Rules
 - **Native memory counts towards collection** (`NativeMemory`, running instances on macOS via `phys_footprint` and on

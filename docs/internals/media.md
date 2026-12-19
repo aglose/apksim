@@ -90,7 +90,9 @@ with dataSource" and the app died. A local file that cannot be opened throws Fil
 Sources this class registered are probed again at each call (Robolectric's keys are coarse), one registered by anyone
 else is left alone. The probe reads the app's descriptor in place, never closes it, and clears an interrupt flag for
 the read (an interrupted channel read would close the app's descriptor). No sound yet; test runs keep Robolectric's
-strict shadow; SoundPool is still Robolectric's. `apksim://mediaplayer?src=NAME` (`ci-smoke.sh`),
+strict shadow; SoundPool is still Robolectric's. A `VideoView` runs its own code over it (issue 898), so a video is
+prepared, reports its position and completes on time, with no picture and no sound (`scripts/replaced-class-check.sh`).
+`apksim://mediaplayer?src=NAME` (`ci-smoke.sh`),
 `scripts/check-media-probe.sh` (CI, `MediaProbeCheck`).
 On Linux (issue 229) the video decoder is libavcodec (FFmpeg 7.1.5, only the decoders in the Dockerfile's
 `VIDEO_DECODERS` and swscale: H.264 alone by default, so the published image lists no HEVC decoder and logs one line

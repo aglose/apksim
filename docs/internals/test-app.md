@@ -67,6 +67,15 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
   xhdpi value, its native library and its `Feature` class are each only in a split, so the base alone throws before
   its first frame. Built by its `build.sh` (javac, D8, aapt2 `--split`, the NDK's clang; unsigned), the archive
   committed. `scripts/split-fixture-check.sh` (translator-and-caches.md "Split APKs").
+- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` on the application, a
+  provider, service, receiver and activity in other processes, a provider with two authorities, an
+  `AppComponentFactory` that injects every constructor, an `<activity-alias>`, launchers of different priority. It is
+  apart from the test app because that one is the startup cache's training workload. Its `build.sh` also makes a variant
+  whose application names its process and a test APK (one class, on the runtime's JUnit); all three are committed.
+  `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
+  `scripts/manifest-fixture-check.sh`.
+- `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity.
+  `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 
 ## Comparing with the emulator

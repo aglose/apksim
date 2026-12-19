@@ -46,6 +46,10 @@ APKSIM="docker run --rm --platform $PLATFORM -v $OUT:/work $IMAGE" "$ROOT/script
 # An app delivered as splits (.apks, .xapk, .apkm, a folder) runs as one app: its language, density, ABI and feature
 # splits' resources, library and code (testapks/split-fixture; the base alone throws before its first frame).
 APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/split-fixture-check.sh"
+# What installing gives an app with everything in its manifest (testapks/manifest-fixture), and the framework's own
+# subclasses of the classes whose shadow apksim replaces (testapks/replaced-class-fixture; issue 898).
+APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/manifest-fixture-check.sh"
+APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/replaced-class-check.sh"
 # An overlay window the app adds before its activity and never sizes (0x0) is the bottom window: the first frame must
 # not wait for it (issue 83, the screen stayed black). The test app adds one with this feature. Without the fix the run
 # never ends, hence the timeout (where there is one: macOS has no timeout).

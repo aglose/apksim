@@ -43,6 +43,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ci-smoke.sh` (app part) prints `gaps` and warns about anything beyond the baseline and that one (`GAPS_CHECK=strict`
   fails; checked on the Mac only). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
   `CallSiteCheck` covers counting, the baseline and both bindings.
+- **Replaced shadows and the classes below them** (issue 898): an object has one shadow, of its own class or the
+  nearest superclass with one, and a method is called on the shadow class of the class that declares it. So when
+  `SimRunner` replaces the shadow of a class, Robolectric's shadows of its subclasses must be replaced too, with ones that
+  extend the replacement, or the first replaced method throws ClassCastException: GLSurfaceView and VideoView
+  (`ShadowSimSurfaceView`), ActivityGroup and TabActivity (`TestActivities.ShadowSimActivity`). Those four run the framework's own code
+  now, and so do TabHost, its TabSpec and TabWidget (`ShadowSimTabHost`), whose Robolectric shadows only listed the tabs: none was
+  ever shown, in a TabActivity or an AndroidX FragmentTabHost. A tab that is an activity is launched by ActivityThread,
+  which needs its system context and `getSdkSandboxPackageName`. `scripts/stub-census.sh` (CI) fails on the next such class:
+  it reads every registration in `SimRunner`, conditional ones too, and the framework's class hierarchy.
 - The service report (`ServiceReport`, `gaps services [on|off|all|reset]`; control, `adb shell apksim gaps services`): the
   list of what to build next for an app, as droidsim's `--trace-services` is. For every call site on a framework service
   manager (an `android.*` class named `*Manager`, `*ManagerImpl` or `*ManagerGlobal`, and `Vibrator`; not `AssetManager`
