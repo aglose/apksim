@@ -490,9 +490,10 @@ waiting on the permission prompt (Chrome draws it, a script cannot see it).
      `-Dapksim.offVsyncFrames=true` restores the old loop, for A/B runs.
   2. The tab drew each frame the moment it was decoded, and the stream's jitter (raster, encode, transport, decode:
      5-12 ms between frames sent every 8.3) put two within one browser refresh and none in the next. Measured per
-     refresh with the instance on its own grid: of 361, 162 had one frame, 100 none and 99 two. Now the page shows
-     decoded frames at `requestAnimationFrame` from a queue of at most two, as the window shows its frames at the
-     display's vsync; that costs no time, since a canvas draw is shown at the next refresh either way.
+     refresh with the instance on its own grid: of 361, 162 had one frame, 100 none and 99 two. Phase 1b moved
+     display to `requestAnimationFrame` with a queue of two. During sustained motion the shared page now also
+     buffers up to 50 ms to smooth bursts. See [Stream](serve.md#stream) for the measurements and `?playout=0` to
+     reproduce the two-picture queue.
   3. The headless instance paced on its own 120 Hz grid, which drifts against the browser's display. The page now
      measures where in its refresh interval frames are decoded (against when its `requestAnimationFrame` callbacks
      run, not their timestamps: a frame decoded after the callback waits a whole refresh) and every 500 ms sends

@@ -53,9 +53,27 @@ none for a stream that did not ask; ci-smoke's app part), `serve-check.py`'s `ch
 canvas == `shot`; Mac, not CI). Not done: JPEG streams (no flag byte; a JPEG page could take a PNG by its magic), and
 `viewport`'s k = 2 is kept (a still is at the encoded size: with the canvas shown at half size or less in device
 pixels, the pixels it drops are not on screen anyway).
+The page's decoded queue (`present`, `presentTick`) uses the original server timestamps so clock offset
+updates cannot change the spacing. From four consecutive pictures at most 64 ms apart with at most
+100 ms between decodes, `playoutDue` targets the best ping RTT plus p95 jitter, capped at 50 ms.
+Every eighth sample it sorts the last 48 decode times minus source times. Their minimum is the floor
+(including any clock difference), p95 minus that floor the jitter. A picture is due at its source
+time plus floor plus target, at most 50 ms after decode. The next refresh draws it. A future frame
+in the queue no longer counts as a display falling behind. Overdue pictures can be skipped. An idle
+restart or still PNG supersedes buffered video, a hidden tab keeps just the newest frame, and closing
+a session releases its pictures. The cap of eight covers six 120 Hz intervals plus two frames across a
+refresh boundary. `?playout=0` keeps the two-frame queue. The page still measures vsync phase at decode.
+
+`scripts/playout-check.cjs` feeds the page's frame handlers a 100 Hz stream with an extra 24 ms of
+delay every eighth frame and in-order delivery. Of 130 refreshes after warm-up, 16 had no new frame
+with playout off, zero with it on (10 and 90 ms RTT, JPEG, H.264 and VP9, simulated decoders).
+On a Mac with the test app, `still-page-check.py` in headless Chrome matched the settled PNG to
+`shot` pixel for pixel and got video and another still after tapping. `viewport-page-check.py --codec jpeg`
+checked resizing and touch coordinates.
+
 Serve relays frames with a window in flight per tab sized from the ping round trip and the app's frame interval, up to
-`--in-flight` and 1 MB (`Session.window`, `mayFly`; the page acknowledges each one decoded and shows it at its
-next display refresh, from a queue of at most two, pacing the instance to that display with `vsync`; with H.264 a tab that
+`--in-flight` and 1 MB (`Session.window`, `mayFly`; the page acknowledges each one decoded and shows it at a
+display refresh, pacing the instance to that display with `vsync`; with H.264 a tab that
 falls behind drops to the next keyframe, which serve asks for; when that repeats, the tab decoding slower than the app
 draws, serve sends the instance `pace MS` and `FrameStream` encodes at most one new frame per MS, the newest, so the
 stream stays a delta chain at the tab's rate instead of freezing on keyframes: `serve.Pacer`, issue 232, checked on a

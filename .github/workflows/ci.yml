@@ -180,6 +180,8 @@ jobs:
         run: scripts/launch-priority-check.sh
       - name: serve pacing check (an H.264 tab slower than the app, on a simulated clock)
         run: scripts/check-pacer.sh
+      - name: Browser frame playout under simulated jitter
+        run: node scripts/playout-check.cjs
       - name: serve adaptive bitrate check (ramp-up, congestion step-down, probe backoff, on a simulated clock)
         run: scripts/check-bitrate.sh
       - name: control channel gate check (a web page's POST refused, the token wanted first)

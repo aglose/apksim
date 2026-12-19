@@ -527,7 +527,7 @@ function openSocket(url, onMac, fallback) {
   const sock = ws = new WebSocket(url);
   sock.fallback = fallback || null; sock.gen = startGen;
   sock.binaryType = "arraybuffer";
-  bestRtt = Infinity; clockOffset = 0;
+  bestRtt = Infinity; clockOffset = 0; resetPlayout();
   sock.onopen = () => {
     if (sock !== ws) return;
     refresh();
@@ -656,7 +656,7 @@ function promote(m, first) {
   socketClosed(old); old.onclose = null; old.close();
   wire(sock, m.to === "mac");
   sock.fallback = null; sock.gen = startGen;
-  bestRtt = Infinity; clockOffset = 0;
+  bestRtt = Infinity; clockOffset = 0; resetPlayout();
   for (const t of m.texts) if (t[0] !== "t") onText(t);
   onFrame(first, sock);
   for (let i = 0; i < 5; i++) setTimeout(syncClock, 200 * i);
@@ -1044,7 +1044,7 @@ function onFrame(buf, sock) {
   const rw = dv.getInt32(0), rh = dv.getInt32(4), w = rw & 0xffff, h = rh & 0xffff;
   const dw = (rw >>> 16) || w, dh = (rh >>> 16) || h, encode = dv.getInt32(16) / 1000;
   streamW = w; streamH = h;
-  const presented = Number(dv.getBigInt64(8)) / 1000 - clockOffset;  // in this machine's time
+  const source = Number(dv.getBigInt64(8)) / 1000, presented = source - clockOffset;  // in this machine's time
   received.push([now(), buf.byteLength]);
   while (received.length && received[0][0] < now() - 1000) received.shift();
   if (mode === "h264" || mode === "vp9") return onVideo(dv, buf, sock, w, h, presented, encode, dw, dh);
@@ -1052,42 +1052,86 @@ function onFrame(buf, sock) {
   chain = chain.then(() => createImageBitmap(jpeg)).then(bmp => {
     // Decoding takes a moment: by now Stop or a new session may have replaced this frame's socket.
     if (sock !== ws || ended) { bmp.close(); return; }
-    present(bmp, dw, dh, presented, encode, buf.byteLength, sock);
+    present(bmp, dw, dh, presented, encode, buf.byteLength, sock, false, source);
   }).catch(() => { if (sock === ws) send("ack"); });
 }
-// Decoded frames reach the canvas at the display's refresh (requestAnimationFrame), as the Mac window presents its
-// frames at its vsync. Drawn as soon as decoded, two that the stream's jitter (encode, transport, decode: 5-12 ms
-// between frames sent every 8.3) brought within one refresh interval showed only the second, and the next refresh
-// none. Drawing at the refresh costs no time: a canvas draw is shown at the next refresh either way. The second of two
-// waits for the refresh after (a queue of at most two); one left waiting at every refresh for long means frames come a
-// refresh late, and one is skipped to catch up.
+// One decoded queue for JPEG and WebCodecs. Acknowledge at decode so holding a picture here never
+// throttles the sender. Use the server's original presentation clock for spacing: a better ping can
+// change clockOffset between two frames, but must not change the distance between them.
+const adaptivePlayout = params.get("playout") !== "0";
 const ready = [];
 let presenting = false, standing = 0;
-function present(image, w, h, presented, encode, bytes, sock, still) {
-  if (!still) paced();  // a still frame is not on the instance's vsync grid: it would skew the phase
-  send("ack");  // decoded: the server may send the next; the queue below bounds itself
-  ready.push({ image, w, h, presented, encode, bytes, sock, still });
-  while (ready.length > 2) dropFrame(ready.shift());
-  if (!presenting) { presenting = true; requestAnimationFrame(presentTick); }
+const playout = { samples: [], last: 0, source: 0, floor: 0, jitter: 0, target: 0, n: 0 };
+function resetPlayout() {
+  playout.samples.length = 0;
+  playout.last = playout.source = playout.jitter = playout.target = playout.n = 0;
+  standing = 0;
 }
-function dropFrame(f) { f.image.close(); drawsSinceVsync++; }  // never shown: apksimPacing counts it as replaced
+function playoutDue(source, t) {
+  const p = playout;
+  // A static screen, slow updates and the first few frames of a gesture pay no extra delay.
+  if (source <= p.source || source - p.source > 64 || t - p.last > 100) resetPlayout();
+  p.last = t;
+  p.source = source;
+  push(p.samples, t - source, 48);
+  if (++p.n < 4 || !Number.isFinite(bestRtt)) return 0;
+  // The fastest recent trip includes encode, transport, decode and any clock skew. Measure the
+  // 95th percentile of the excess over it. Already-late frames spend less time in the queue.
+  if (p.n === 4 || p.n % 8 === 0) {
+    const sorted = [...p.samples].sort((a, b) => a - b);
+    p.floor = sorted[0];
+    p.jitter = sorted[Math.ceil(sorted.length * .95) - 1] - p.floor;
+    p.target = Math.min(50, bestRtt + p.jitter);
+  }
+  return p.target ? Math.min(t + 50, source + p.floor + p.target) : 0;
+}
+function schedulePresent() {
+  if (!presenting && ready.length) { presenting = true; requestAnimationFrame(presentTick); }
+}
+function present(image, w, h, presented, encode, bytes, sock, still, source) {
+  if (!still) paced();  // a still frame is not on the instance's vsync grid: it would skew the phase
+  send("ack");
+  const t = now(), last = ready[ready.length - 1];
+  if (still || document.hidden || last && (last.w !== w || last.h !== h || last.sock !== sock)) resetPlayout();
+  const due = adaptivePlayout && !still && !document.hidden ? playoutDue(source, t) : 0;
+  // An idle restart or a settled PNG must not wait behind an old deadline.
+  if (last && (!due && last.due || last.still)) {
+    while (ready.length) dropFrame(ready.shift());
+  }
+  ready.push({ image, w, h, presented, encode, bytes, sock, still, due, decoded: t });
+  // Six 120 Hz intervals at the cap, plus the usual two pictures for a refresh boundary.
+  const limit = document.hidden ? 1 : due ? 8 : 2;
+  while (ready.length > limit) dropFrame(ready.shift());
+  schedulePresent();
+}
+function dropFrame(f) {
+  f.image.close();
+  if (f.still) stillCounts.stillsDropped++;
+  else if (pacing) pacing.replaced++;  // dropping while the next picture waits is not a shown refresh
+}
 function presentTick() {
   presenting = false;
   while (ready.length && (ready[0].sock !== ws || ended)) ready.shift().image.close();
   if (!ready.length) { standing = 0; return; }
-  let f = ready.shift();
-  if (ready.length && standing > 8) { dropFrame(f); f = ready.shift(); standing = 0; }
+  const t = now();
+  if (ready[0].due > t) { schedulePresent(); return; }
+  // A slow display or a stalled tab must catch up. A future picture is intentional headroom,
+  // not a backlog. Keep the old two-frame grace for a pair that straddles a refresh.
+  while (ready.length > 1 && ready[1].due <= t && (standing > 8 || t - ready[0].decoded >= 50)) {
+    dropFrame(ready.shift());
+    standing = 0;
+  }
+  const f = ready.shift();
   draw(f.image, f.w, f.h);
   f.image.close();
-  if (f.still) {  // the same screen, sharper: not a new frame for the stats or apksimPacing
+  if (f.still) {
     stills++; drawsSinceVsync--;
-    if (ready.length) { presenting = true; requestAnimationFrame(presentTick); }
-    return;
+  } else {
+    shown(f.presented, f.encode, f.bytes);
+    f.sock.shownFrames = (f.sock.shownFrames || 0) + 1;
   }
-  shown(f.presented, f.encode, f.bytes);
-  f.sock.shownFrames = (f.sock.shownFrames || 0) + 1;  // apksimStats' frames: this session's own, from its first
-  standing = ready.length ? standing + 1 : 0;
-  if (ready.length) { presenting = true; requestAnimationFrame(presentTick); }
+  standing = ready.length && ready[0].due <= t ? standing + 1 : 0;
+  schedulePresent();
 }
 function draw(image, w, h) {
   if (w !== frameW || h !== frameH) { frameW = canvas.width = w; frameH = canvas.height = h; fit(); fillFrame(w, h); getMacArm(); }
@@ -1181,7 +1225,7 @@ function shown(presented, encode, bytes) {
 // H.264 (docs/serve.md "Stream"): asked for with codec=h264 when this browser's WebCodecs decodes it; the server
 // answers "c h264" or "c jpeg". Each frame is [keyframe flag] + one access unit in Annex B, the SPS and PPS in front of
 // keyframes. Frames depend on the ones before, so after a decoder error (or a frame before the first keyframe) this
-// asks for a keyframe ("key") and drops frames until it comes. Each frame is acknowledged once drawn, or dropped.
+// asks for a keyframe ("key") and drops frames until it comes. Each frame is acknowledged once decoded, or dropped before decode.
 let mode = "jpeg", vp9Ok = false, h264Ok = false, decoder = null, decoderCodec = "", decoderW = 0, decoderH = 0, needKey = true,
   keyAsked = false, decoding = [];
 function videoCodecList() {
@@ -1247,6 +1291,10 @@ let retryTimer = 0;
 // and an older socket closing never touches a newer session's decoder.
 let decoderSock = null;
 function socketClosed(sock) {
+  for (let i = ready.length - 1; i >= 0; i--) {
+    if (ready[i].sock === sock) ready.splice(i, 1)[0].image.close();
+  }
+  if (sock === ws || !ws) resetPlayout();
   if (decoderSock === sock) { closeDecoder(); decoderSock = null; }
   if (opusSock === sock) { opusClose(); audioTracks.clear(); }  // the sound's decoders go with it too
 }
@@ -1315,7 +1363,7 @@ function onVideo(dv, buf, sock, w, h, presented, encode, dw, dh) {
           const m = decoding.shift();
           // (m.seq <= stillSeq: a still of a later frame was drawn while this one was held in the decoder)
           if (d !== decoder || !m || m.sock !== ws || ended || m.seq <= stillSeq) { frame.close(); if (m && m.sock === ws) send("ack"); showStill(); return; }
-          present(frame, m.w, m.h, m.presented, m.encode, m.bytes, m.sock);
+          present(frame, m.w, m.h, m.presented, m.encode, m.bytes, m.sock, false, frame.timestamp / 1000);
           showStill();  // one that waited for this frame to come out
         },
         error: e => { if (d === decoder) e.name === "NotSupportedError" ? unsupported(e.message) : videoLost(e.message); },
@@ -1356,6 +1404,8 @@ window.apksimStats = () => ({ fps: drawnAt.filter(x => x > now() - 1000).length,
   encodeMs: median(encodes), kb: sizes.length ? sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024 : NaN,
   frames: (ws && ws.shownFrames) || 0,
   width: frameW, height: frameH, streamWidth: streamW, streamHeight: streamH, viewport: (ws && ws.viewportSent) || "", codec: mode,
+  playoutMs: now() - playout.last <= 100 ? playout.target : 0,
+  jitterMs: now() - playout.last <= 100 ? playout.jitter : 0, queuedFrames: ready.length,
   stills, ...stillCounts });  // still frames drawn (onStill), and what came of the others
 // The size the stream is shown at, in device pixels (issue 499): the instance encodes no larger than that when it is
 // clearly smaller than the display (a small window, a split layout, a display that is not HiDPI). Sent once the first
@@ -2206,6 +2256,9 @@ addEventListener("beforeunload", () => { if (ws) ws.close(); });
 // meanwhile, saving the server or this Mac a core's worth of drawing and encoding on an animated screen, and its own
 // pace again when the tab is back. The app goes on otherwise (timers, sound, network), as one in the foreground.
 document.addEventListener("visibilitychange", () => {
+  resetPlayout();
+  while (ready.length > 1) dropFrame(ready.shift());
+  if (ready.length) ready[0].due = 0;
   if (ws && ws.readyState === 1 && !ended) send(document.visibilityState === "hidden" ? "maxfps 1" : "maxfps 120");
 });
 $("share").onclick = async () => {

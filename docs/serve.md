@@ -693,10 +693,18 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
   `scripts/viewport-page-check.py URL` the page in Chrome.
 - Each frame carries the time it was presented and how long it took to encode, so the tab can show the stream's fps,
   present→screen delay and input→screen latency.
-- The page shows decoded frames at its display's refresh (`requestAnimationFrame`), as the Mac window shows its own at
-  the display's vsync, from a queue of at most two: two frames the stream's jitter brings within one refresh are
-  shown one each, not the first overwritten (docs/beam.md, "Phase 1b as built"). Its present→screen and input→screen
-  figures therefore end at that refresh.
+- The page acknowledges each frame as soon as it finishes decoding. The canvas shows one picture
+  per display refresh. The first frames after idle go to the next available refresh, so a tap on a
+  settled screen pays no extra delay.
+- During sustained motion the page buffers up to 50 ms of video to smooth bursts. The target is the
+  fastest measured round trip plus the 95th percentile of jitter. The page measures jitter as the
+  extra time from presentation to decode relative to the fastest recent frame. A late frame therefore
+  waits less. At most eight decoded pictures wait at once. The display refresh itself can add another
+  interval. A settled PNG skips the delay.
+- To compare with the original two-picture queue, open the page with `?playout=0` (or append
+  `&playout=0` to a link with options). `window.apksimStats()` gives the current target in `playoutMs`,
+  the jitter estimate in `jitterMs` and the number waiting in `queuedFrames`. The target goes to zero
+  when idle. The actual present-to-screen and input-to-screen measurements include the wait.
 - Pacing to the tab's display: while frames come, the page measures where in its refresh interval they are decoded
   and every 500 ms sends `vsync PERIOD_US SHIFT_US` (its refresh period, and how far to move the instance's frames so
   they land mid-interval). The instance then times its frames to that display instead of its own 120 Hz grid
