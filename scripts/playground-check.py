@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the website's local launcher without an Android device, Google account or network."""
+import hashlib
 import importlib.util
 import io
 import os
@@ -170,7 +171,17 @@ class LauncherCheck(unittest.TestCase):
             assert(command("device", store+"com.example&id=com.other").error);
             assert(command("device", "https://example.com/store/apps/details?id=com.example").error);
             check(command("sample"), "sample");
+            for (const site of ["latest", "dev", "0.95.0", "other"]) {
+              globalThis.location = {pathname: "/" + site + "/site-assets/playground/"};
+              const expected = site === "other" ? "latest" : site;
+              assert(command("sample").text.includes("https://apksim.dev/" + expected + "/site-assets/playground/apksim-play.py"));
+            }
         """, json.dumps(cases)], cwd=SCRIPT.parent, check=True)
+
+    def test_helper_digest(self):
+        digest = hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+        self.assertIn(f'const digest = "{digest}"', SCRIPT.with_name("launch.js").read_text(),
+                      "Update the digest in launch.js to " + digest)
 
     def test_launch_command(self):
         # Run the generated command offline with both a matching and a stale download.
@@ -179,7 +190,7 @@ class LauncherCheck(unittest.TestCase):
         env = dict(os.environ, PATH=str(self.folder) + os.pathsep + os.environ["PATH"],
                    TMPDIR=str(self.folder), APK_HELPER=str(SCRIPT))
         for name, code in [
-            ("curl", 'cp "$APK_HELPER" "$4"'),
+            ("curl", 'while [ "$#" -gt 1 ] && [ "$1" != -o ]; do shift; done; cp "$APK_HELPER" "$2"'),
             ("python3", 'test "$1" = -I && cmp "$2" "$APK_HELPER" && test "$3" = sample && echo "started"'),
         ]:
             exe = self.folder / name
@@ -192,10 +203,12 @@ class LauncherCheck(unittest.TestCase):
                 run = subprocess.run([shell, "-c", command], env=env, text=True, capture_output=True)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertIn("started", run.stdout)
+                self.assertEqual(list(self.folder.glob("tmp.*")), [])
                 run = subprocess.run([shell, "-c", command], env=dict(env, APK_HELPER=str(self.folder / "curl")),
                                      text=True, capture_output=True)
                 self.assertNotEqual(run.returncode, 0)
                 self.assertNotIn("started", run.stdout)
+                self.assertIn("Reload the playground", run.stderr)
                 self.assertEqual(list(self.folder.glob("tmp.*")), [])
 
     def test_non_apk(self):

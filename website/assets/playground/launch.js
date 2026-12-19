@@ -25,12 +25,17 @@
     }
     // Run only this revision of the helper. The docs check compares the digest to the shipped file.
     const digest = "1d4e8d8d2952bff154ed1c42de9a368a8e629182c95b7b9f3193b1ebd5251119";
+    // Use only the site's version segment in shell text, never the host, query or arbitrary path.
+    const site = /^\/(latest|dev|[0-9]+\.[0-9]+\.[0-9]+)\//.exec(globalThis.location?.pathname)?.[1] || "latest";
     const text = `(
   set -e
   helper=$(mktemp)
   trap 'rm -f "$helper"' EXIT INT HUP TERM
-  curl -fsS https://apksim.dev/latest/site-assets/playground/apksim-play.py -o "$helper"
-  echo "${digest}  $helper" | shasum -a 256 -c - || exit 1
+  curl -fsS --proto '=https' --max-time 30 https://apksim.dev/${site}/site-assets/playground/apksim-play.py -o "$helper"
+  echo "${digest}  $helper" | shasum -a 256 -c - || {
+    echo "Helper version mismatch. Reload the playground and copy the command again." >&2
+    exit 1
+  }
   python3 -I "$helper" ${args.join(" ")}
 )`;
     return {text};

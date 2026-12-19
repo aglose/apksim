@@ -262,12 +262,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   places in sync with the test app. Check search, saving, trips, reset, theme, keyboard navigation and reduced
   motion in both layouts. The home page has a skip link. Tab visits a single row and its heart, the arrow keys
   change rows and Back or Escape restores the selected place. The frame follows the parent’s palette toggle.
-  Expand uses fullscreen or grows the current frame in place, keeping the app state. The phone pair is the
+  Expand uses fullscreen or grows the current frame in place, keeping the app state. The inline layout
+  stays non-modal. Escape closes a menu or a place before shrinking the frame. The phone pair is the
   fallback with scripts disabled.
   `launch.js` accepts a Play details link or package name and formats arguments for `apksim-play.py`, a local
-  helper. The command downloads to a temporary file, verifies its SHA-256 and removes it on exit. Keep the
+  helper. The command downloads from the matching site version on apksim.dev to a temporary file, verifies
+  its SHA-256 and removes it on exit. A mismatch asks the visitor to reload and copy again. Keep the
   digest in `launch.js` in sync with `shasum -a 256 website/assets/playground/apksim-play.py`. The docs
-  check runs the command with matching and mismatched downloads. A manual link requests the original filename
+  check compares the digest and runs the command with matching and mismatched downloads. A manual link requests the original filename
   with Content-Disposition. No remote simulator is provisioned. For the sample it fetches the latest
   release APK from GitHub. For a connected device it checks the recorded installer and copies the APKs named
   by `pm path` (a filter, no guarantee of safety). For a publisher it uses Application Default Credentials

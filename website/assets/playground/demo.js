@@ -25,7 +25,6 @@
     const label = large ? "Close" : "Expand";
     expand.innerHTML = icon(large ? "back" : "expand") + label;
     expand.title = label + " demo";
-    expand.setAttribute("aria-expanded", String(large));
   }
   async function toggleSize() {
     if (document.fullscreenElement) return document.exitFullscreen();
@@ -157,11 +156,11 @@
   }
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
-    if (studio.classList.contains("enlarged")) return toggleSize();
     if (!$("#menu").hidden) {
       menu(false);
       $('[data-action="menu"]').focus();
     } else if (state.detail) back();
+    else if (studio.classList.contains("enlarged")) toggleSize();
   });
   document.addEventListener("click", e => {
     const button = e.target.closest("[data-action]");
