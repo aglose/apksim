@@ -133,7 +133,7 @@ Looking for `android apksim`, the subcommand of Google's Android CLI? That is a 
 
 ## How it works
 
-apksim translates the app’s DEX code to JVM bytecode as classes load. HotSpot runs it alongside the Android 16 framework and the APK’s arm64 native libraries. Stand-ins handle system services outside the app.
+apksim translates the app’s DEX code to JVM bytecode as classes load. HotSpot runs it alongside the Android 17 framework and the APK’s arm64 native libraries. Stand-ins handle system services outside the app.
 
 [![The apksim launch path, Android runtime and host integrations](architecture.svg){ width=1080 height=912 loading=lazy }](architecture.svg)
 

@@ -284,7 +284,7 @@ a front one (`1`) in `CameraManager`.
     `off` gives black frames, as Android's camera privacy toggle does.
 
 **`--build`** takes fields such as `VERSION.SECURITY_PATCH=2026-10-05`, but not `VERSION.SDK_INT`: the framework
-is API 36. In test runs leave `FINGERPRINT` alone: with a device's, Compose's test rule waits for draw passes that
+is API 37. In test runs leave `FINGERPRINT` alone: with a device's, Compose's test rule waits for draw passes that
 never come.
 
 ### Per-instance costs

@@ -1,5 +1,5 @@
 ---
-description: "How apksim runs an Android APK in one process: DEX code translated to JVM bytecode, AOSP's Android 16 framework, and arm64 native libraries loaded directly."
+description: "How apksim runs an Android APK in one process: DEX code translated to JVM bytecode, AOSP's Android 17 framework, and arm64 native libraries loaded directly."
 title: "System design: how an APK runs in one process"
 ---
 
@@ -62,7 +62,7 @@ apksim caches the result per DEX file. After a rebuild it only translates files 
 
 ### Android framework
 
-Activity, View and Canvas come from the Android 16 framework (API 36) in Robolectric’s `android-all`. Android’s own HWUI, Skia and SQLite run alongside those classes. Where Android would call a separate system service, a Robolectric shadow handles the request in the app process. That lets you [change a device’s location or permissions](automation.md) while the app runs.
+Activity, View and Canvas come from the Android 17 framework (API 37) in Robolectric’s `android-all`. Android’s own HWUI, Skia and SQLite run alongside those classes. Where Android would call a separate system service, a Robolectric shadow handles the request in the app process. That lets you [change a device’s location or permissions](automation.md) while the app runs.
 
 ### Native libraries
 

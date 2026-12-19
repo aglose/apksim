@@ -125,7 +125,7 @@ The ends of each memory range are the macOS physical footprints for warm and col
 
 ## How it works
 
-- **Android framework** — AOSP Android 16 (API 36) supplies Skia, HWUI and SQLite. Robolectric shadows stand in for system services.
+- **Android framework** — AOSP Android 17 (API 37) supplies Skia, HWUI and SQLite. Robolectric shadows stand in for system services.
 - **App code** — apksim translates DEX classes to JVM bytecode as they load. HotSpot compiles them, and a pre-booted JVM handles warm launches.
 - **Native code and graphics** — an ELF loader runs arm64 libraries with a bionic shim on macOS. Metal handles AGSL shaders and layer effects, and VideoToolbox decodes video.
 
@@ -137,7 +137,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 16. Play Services are absent, and apksim simulates the camera and sensors. Flutter apps are currently unsupported.
+- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter apps are currently unsupported.
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.

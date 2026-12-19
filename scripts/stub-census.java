@@ -53,7 +53,7 @@ import org.objectweb.asm.Type;
  * below one apksim replaces keeps a shadow that does not extend the replacement.
  */
 public class StubCensus {
-  static final int SDK = 36;
+  static final int SDK = 37;
   static final String HEADER = "class\tmethod\tdescriptor\tstatus\taccess";
 
   record Native(String cls, String name, String desc, boolean visible) {}

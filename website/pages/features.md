@@ -51,7 +51,7 @@ The <a href="#vs-emulator">comparison table</a> has the two side by side, and [L
 - [Resize the window](simulator-window.md), rotate, fold, change the locale or text size, simulate location and biometrics, or open a deep link.
 - Try [device profiles](devices-and-launch-options.md) for phones, tablets, foldables, desktop, TV and Wear OS. Choose a [skin](using-skins.md) or supply your own.
 - [Debug Kotlin and Java](debugging.md) with JDWP breakpoints, logcat, layout bounds and frame timings.
-- [See how it runs](system-design.md) on the Android 16 framework with Skia, HWUI, SQLite and arm64 libraries in one process. [Metal and VideoToolbox](performance.md) handle shader effects and video decoding.
+- [See how it runs](system-design.md) on the Android 17 framework with Skia, HWUI, SQLite and arm64 libraries in one process. [Metal and VideoToolbox](performance.md) handle shader effects and video decoding.
 
 </div>
 
@@ -105,14 +105,14 @@ An emulator boots a full virtual device. apksim runs your app and the Android fr
 
 | | apksim | Android emulator |
 |---|---|---|
-| **Runtime** | One process with the Android 16 framework, translated DEX and native libraries | Full VM: Linux kernel, system server, ART, system apps |
+| **Runtime** | One process with the Android 17 framework, translated DEX and native libraries | Full VM: Linux kernel, system server, ART, system apps |
 | **First frame** | 0.2–0.5 s warm, 1.1–1.6 s cold (~10 ms window) | 8–9 s Quick Boot snapshot, ~18 s full boot |
 | **Memory** | ~70–245 MB idle (~130–190 MB on sample app bitmap & shader screens) | 3–4 GB per instance |
 | **Install step** | None (`apksim app.apk`) | `adb install` onto booted device |
 | **Density** | 32 headless instances in ~7 GB on a 12-core Mac | A few multi-GB VMs |
 | **Frame rate** | Up to 120 fps paced to display vsync | Depends on host GPU emulation |
 | **CI device tests** | 4,107 tests in 4.7 min on Mac, 8.3 min in Linux container (no KVM) | ~19 min on two CI emulators (requires KVM or macOS runners) |
-| **API levels** | Android 16 (API 36) with `targetSdk` compat gates | Any system image and API level |
+| **API levels** | Android 17 (API 37) with `targetSdk` compat gates | Any system image and API level |
 | **System services** | Stand-ins (no Play Services; simulated camera, sensors, BLE, Health Connect) | Real system services & Google Play images |
 | **Native libraries** | `arm64-v8a` on Mac & arm64 Linux (16 KB-aligned on macOS); `x86_64` on x86_64 Linux | Matches system image ABI (4 KB or 16 KB pages) |
 

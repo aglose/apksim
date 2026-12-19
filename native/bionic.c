@@ -1425,7 +1425,7 @@ static int s_system_property_read(const void *pi, char *name, char *value) {
   if (value) value[0] = 0;
   return 0;
 }
-static int s_api_level(void) { return 36; }
+static int s_api_level(void) { return 37; }
 static void s_stack_chk_fail(void) {
   // Name the call instruction, so even a stripped library can be symbolized against the same build.
   uintptr_t pc = (uintptr_t)__builtin_return_address(0) - 4;

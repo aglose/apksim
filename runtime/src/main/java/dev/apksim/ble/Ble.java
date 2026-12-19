@@ -247,7 +247,7 @@ public final class Ble {
       int epoch = c.epoch;
       // An answer from a link that has since ended (or a client unregistered) is never delivered.
       later(p.latencyMs, () -> {
-        if (c.epoch == epoch && clients.get(c.id) == c) send.run();
+        if (c.epoch == epoch && clients.get(c.cb.asBinder()) == c) send.run();
       });
     }
   }
