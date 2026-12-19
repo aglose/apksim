@@ -9,11 +9,23 @@
       ],
       "headers": [
         {
-          "source": "**/*.@(html|svg|png|css|json|xml|txt)",
+          "source": "**/*.@(html|css|json|xml|txt)",
           "headers": [{ "key": "Cache-Control", "value": "public, max-age=300" }]
         },
         {
+          "source": "**/*.@(svg|png|webp|jpg|jpeg|gif)",
+          "headers": [{ "key": "Cache-Control", "value": "public, max-age=2592000" }]
+        },
+        {
           "source": "**/assets/**",
+          "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+        },
+        {
+          "source": "**/site-assets/site.css",
+          "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+        },
+        {
+          "source": "**/site-assets/fonts/*.woff2",
           "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
         },
         {

@@ -44,10 +44,8 @@ theme:
       toggle:
         icon: material/brightness-4
         name: Switch to system preference
-  # Atkinson Hyperlegible is drawn for legibility; JetBrains Mono is what Android Studio shows code in
-  font:
-    text: 'Atkinson Hyperlegible Next'
-    code: 'JetBrains Mono'
+  # The theme would fetch its fonts from Google Fonts: site.css serves the same two from website/assets/fonts
+  font: false
   features:
     - content.code.copy
     - content.code.select

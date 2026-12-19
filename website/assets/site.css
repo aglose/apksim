@@ -2,7 +2,39 @@
    Light is white paper with blue-grey ink; dark is a blue-grey slate, not black, so long pages do not glare.
    The accent and the terminal prompt pick up the violet and green of the sample APK. */
 
+/* The fonts, served from this site (website/assets/fonts, with their licences) and not from Google Fonts, so a page
+   needs no other host. Atkinson Hyperlegible is drawn for legibility; JetBrains Mono is what Android Studio shows
+   code in. Each file is the variable font's Latin part, as Google Fonts cuts it: a character outside it is drawn in
+   the system's font. A file never changes under its name (its lifetime in website/firebase.json is a year): a new
+   cut gets a new name, here and in docs-site.py's FONT_PRELOAD. */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url(fonts/atkinson-hyperlegible-next-v7-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url(fonts/atkinson-hyperlegible-next-v7-latin-italic.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url(fonts/jetbrains-mono-v24-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
+  --md-text-font: "Atkinson Hyperlegible Next";
+  --md-code-font: "JetBrains Mono";
   --apk-prose: 46rem;          /* the longest line of running text: ~80 characters */
 }
 
@@ -344,8 +376,10 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
 .benchline p { margin: .2rem 0; text-align: right; }
 .showcase img { display: block; width: 100%; height: auto; }
 @media (prefers-reduced-motion: no-preference) {
-  .hero > div { animation: enter-copy .55s cubic-bezier(.18,.85,.35,1) both; }
-  @keyframes enter-copy { from { transform: translateY(15px); opacity: 0; } }
+  /* The heading and lead rise into place but are never transparent: they are the page's largest text, and a
+     browser counts the page as shown only once they can be seen. */
+  .hero > div { animation: enter-copy .45s cubic-bezier(.18,.85,.35,1) both; }
+  @keyframes enter-copy { from { transform: translateY(12px); } }
   .showcase a:has(img) { overflow: hidden; }
   .showcase img { transition: transform .45s cubic-bezier(.18,.8,.32,1); }
   .showcase a:is(:hover, :focus-visible) img { transform: scale(1.025); }

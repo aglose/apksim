@@ -55,14 +55,21 @@ each; a plain build gets the same pass with itself as the only copy):
   - llms.txt at the root lists /latest/'s pages with their descriptions for language models (`llms_txt`), and the
     tree's 404.html gets links to the pages a reader most likely wanted.
   - website/root/* is copied to the root as it is: a search engine's site-verification file goes there.
-Everything the pass adds is in the page's <head>, between two comments, and a second run changes nothing. A page's
+What the pass adds is in the page's <head>, between two comments, and a second run changes nothing. A page's
 address is always made from SITE: moving the site to another host is that constant and website/mkdocs.yml's
 site_url (docs/internals/scripts-docs-ci.md has the list).
+
+Browser caches. website/firebase.json lets a browser keep site.css for a year and a picture for a month, which is
+safe only because the same pass (`stamp`) ends every page's address for one with ?v= and a hash of the file: a
+changed file has a new address, and the page that names it is kept for five minutes. `check_tree` refuses a tree
+whose /latest/ pages name site.css without it. The pass also has each page ask for the text font ahead of the
+stylesheet that names it (FONT_PRELOAD).
 
 Needs Zensical, on the PATH or in work/site-venv (once):
   python3 -m venv work/site-venv && work/site-venv/bin/pip install -r website/requirements.txt
 """
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -70,6 +77,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -643,6 +651,13 @@ HEAD_DESCRIPTION = re.compile(r'<meta name="description" content="([^"]*)">')
 HEAD_TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 ANY_CANONICAL = re.compile(r"""<link\b[^>]*\brel=["']?canonical["']?[^>]*>""", re.I)
 SOCIAL_CARD = os.path.join("site-assets", "social-card.png")      # website/assets/social-card.png, when there is one
+# The font of running text (website/assets/fonts, named in site.css): each page asks for it in its <head>, since a
+# browser otherwise learns of it only once it has read site.css. A new cut of the font is a new name in both.
+FONT_PRELOAD = "site-assets/fonts/atkinson-hyperlegible-next-v7-latin.woff2"
+SITE_CSS = re.compile(r'href="([^"?#]*)site-assets/site\.css(?:\?v=[0-9a-f]+)?"')
+# A page's own stylesheet and pictures, by a path (not another site's, and not one with a query of its own)
+STAMPED = re.compile(r'\b(src|href)="([^"?#:]+\.(?:svg|png|webp|jpe?g|gif)|[^"?#:]*site-assets/site\.css)'
+                     r'(?:\?v=[0-9a-f]+)?"')
 NAV_ITEM = re.compile(r"""^(\s*)-\s+(?:'((?:[^']|'')*)'|"([^"]*)"|([^:'"][^:]*?))\s*:(?:\s+(.*?))?\s*$""")
 
 
@@ -771,6 +786,30 @@ def last_changed(newest, rels):
     return {name: day for name, day in out.items() if re.fullmatch(r"\d{4}-\d\d-\d\d", day or "")}
 
 
+def stamp(text, folder, rel, hashes):
+    """`text` (of the page at `rel` in the copy in `folder`) with ?v= and the file's hash after each address of
+    site.css or a picture that the build has: what lets website/firebase.json give them long lifetimes. An address
+    that starts with / (404.html's do) is from the root: the tree's, which holds the copy, or a plain build's own
+    folder. `hashes` keeps the hashes between pages."""
+    def digest(path):
+        path = os.path.normpath(path)
+        if path not in hashes:
+            try:
+                with open(path, "rb") as f:
+                    hashes[path] = hashlib.sha256(f.read()).hexdigest()[:10]
+            except OSError:
+                hashes[path] = None
+        return hashes[path]
+
+    def one(m):
+        url = urllib.parse.unquote(html.unescape(m.group(2)))
+        found = digest(os.path.join(os.path.dirname(folder), url.lstrip("/"))) or digest(
+            os.path.join(folder, url.lstrip("/"))) if url.startswith("/") \
+            else digest(os.path.join(folder, os.path.dirname(rel), url))
+        return '%s="%s%s"' % (m.group(1), m.group(2), "?v=" + found if found else "")
+    return STAMPED.sub(one, text)
+
+
 def json_ld(data):
     # "<" as an escape: nothing in the JSON can then end the script element
     return '<script type="application/ld+json">%s</script>' % json.dumps(
@@ -794,6 +833,7 @@ def finish_copy(folder, own, canon, canon_dir, about):
         return (canon if os.path.exists(os.path.join(canon_dir, rel)) else own) + page_path(rel)
 
     pages = page_files(folder)
+    hashes = {}
     for rel in pages:
         path = os.path.join(folder, rel)
         with open(path, encoding="utf-8") as f:
@@ -801,7 +841,7 @@ def finish_copy(folder, own, canon, canon_dir, about):
         start, end = text.find("<head>"), text.find("</head>")
         if start < 0 or end < start:
             continue
-        head = HEAD_BLOCK.sub("", text[start:end])
+        head = stamp(HEAD_BLOCK.sub("", text[start:end]), folder, rel, hashes)
         lost = os.path.basename(rel) == "404.html"
         source = page_source(rel)
         mine = about["pages"].get(source, {})
@@ -898,8 +938,14 @@ def finish_copy(folder, own, canon, canon_dir, about):
                     {"@type": "ListItem", "position": k + 1, "name": t, "item": address(to)}
                     for k, (t, to) in enumerate(crumbs)]}))
 
+        # beside site.css, by the same path the page names that with: site.css's own address for the font
+        m = SITE_CSS.search(head)
+        if m and os.path.exists(os.path.join(folder, FONT_PRELOAD)):
+            add.append('<link rel="preload" href="%s%s" as="font" type="font/woff2" crossorigin>'
+                       % (m.group(1), FONT_PRELOAD))
+
         block = HEAD_OPEN + "\n" + "".join("    %s\n" % line for line in add) + "    " + HEAD_CLOSE + "\n"
-        write_if_changed(path, text[:start] + head + block + text[end:])
+        write_if_changed(path, text[:start] + head + block + stamp(text[end:], folder, rel, hashes))
 
     # The theme's script reads the copy's sitemap.xml: it follows a link without a page load only when the list
     # has it, and the version picker stays on the same page when the other version's list has it. It rebases the
@@ -1029,6 +1075,10 @@ def check_tree(tree, newest):
         # as an address, not as text: a description may say /dev/kvm when the newest copy is dev's
         if newest != "latest" and (SITE + newest + "/" in head or '"/%s/' % newest in head):
             problems.append("latest/%s: its <head> names /%s/" % (rel, newest))
+        # website/firebase.json lets a browser keep site.css for a year: only a page that names it by its hash
+        # gets the next one
+        if any("?v=" not in m.group(0) for m in SITE_CSS.finditer(head)):
+            problems.append("latest/%s: names site.css without its hash" % rel)
     try:
         with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
             text = f.read()
