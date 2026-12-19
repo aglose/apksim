@@ -4,7 +4,8 @@
 #   too. So this must never check out or run a pull request's code: it checks out main only.
 # - A review of a fork's pull request gets a read-only token, so outside-review.yml only marks that one happened, and
 #   its completion starts this.
-# - By hand: after changing who may write, or when a status is missing.
+# - On a schedule: what no event reports (a review of a pull request with conflicts, which GitHub runs no workflow for,
+#   or a change of who may write). By hand: the same, without the wait.
 # No job here may be named `outside-approval`: the required name must be the status alone.
 name: outside-approval
 on:
@@ -13,6 +14,8 @@ on:
   workflow_run:
     workflows: [outside-review]
     types: [completed]
+  schedule:
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:

@@ -468,8 +468,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   author, so the count stays 0 and this status passes when the author has write access, and otherwise once a
   collaborator with write access approved the current head and none still asks for changes; a push needs a new
   approval. Each run looks at every open pull request. It runs on `pull_request_target`, with main's code only, and
-  after `outside-review.yml`, which marks a review because a fork's review event gets a read-only token. Run it by
-  hand (`gh workflow run outside-approval.yml`) after changing who may write or when a status is missing. Not covered:
+  after `outside-review.yml`, which marks a review because a fork's review event gets a read-only token. It also
+  runs every half hour, for what no event reports (a review of a pull request with conflicts, a change of who may
+  write); `gh workflow run outside-approval.yml` does not wait for that. A bot's pull request counts as outside. Two
+  open pull requests with the same head commit share one status, which waits while either does. Not covered:
   whoever is on the ruleset's bypass list can still merge without it.
   `.github/workflows/corpus.yml`: nightly and by hand, `linux-build` (no test app), `corpus.py --selftest`, then
   `corpus.py --json` over `scripts/corpus.json`; the report is the artifact. Not required, and green whatever it finds.
