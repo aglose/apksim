@@ -758,7 +758,8 @@ def last_changed(newest, rels):
         return out
 
     ref = "HEAD" if newest == "dev" else "v" + newest
-    out = days(ref, "website/pages", "website/docs", "docs")
+    # docs/internals/ is not on the site, and a note there may share a page's name
+    out = days(ref, "website/pages", "website/docs", "docs", ":(exclude)docs/internals")
     shared = os.path.join(ROOT, "website", "pages")
     out.update((name, day) for name, day in days("HEAD", "website/pages").items()
                if os.path.exists(os.path.join(shared, name)))
@@ -876,7 +877,10 @@ def finish_copy(folder, own, canon, canon_dir, about):
             elif source:
                 article = {"@context": "https://schema.org", "@type": "TechArticle", "headline": title,
                            "description": description, "url": url, "mainEntityOfPage": url, "inLanguage": "en",
-                           "isPartOf": {"@id": SITE + "#website"}, "about": {"@id": canon + "#software"},
+                           # named in full: the home page's nodes are not read from another page by their @id
+                           "isPartOf": {"@type": "WebSite", "@id": SITE + "#website", "name": name, "url": SITE},
+                           "about": {"@type": "SoftwareApplication", "@id": canon + "#software", "name": name,
+                                     "url": canon},
                            "author": author}
                 if day:
                     article["dateModified"] = day
@@ -1022,13 +1026,26 @@ def check_tree(tree, newest):
         elif found != [SITE + "latest/" + page_path(rel)]:
             problems.append("latest/%s: canonical is %s, not its own /latest/ address alone"
                             % (rel, found or "missing"))
-        if newest != "latest" and "/%s/" % newest in head:
+        # as an address, not as text: a description may say /dev/kvm when the newest copy is dev's
+        if newest != "latest" and (SITE + newest + "/" in head or '"/%s/' % newest in head):
             problems.append("latest/%s: its <head> names /%s/" % (rel, newest))
     try:
         with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
-            listed = re.findall(r"<loc>([^<]*)</loc>", f.read())
+            text = f.read()
+        listed = re.findall(r"<loc>([^<]*)</loc>", text)
+        if any(not re.fullmatch(r"\d{4}-\d\d-\d\d", d) for d in re.findall(r"<lastmod>([^<]*)</lastmod>", text)):
+            problems.append("sitemap.xml has a <lastmod> that is not a day")
     except OSError:
         listed = None
+    if not os.path.isfile(os.path.join(tree, "llms.txt")):
+        problems.append("llms.txt is missing")
+    try:
+        with open(os.path.join(tree, "404.html"), encoding="utf-8") as f:
+            if "<h1>Page not found</h1>" not in f.read():
+                # the theme's heading changed: finish_tree's pattern for it needs the new one
+                problems.append("404.html still has the theme's text, not the links finish_tree gives it")
+    except OSError:
+        pass                # a tree with no /latest/404.html has none
     wanted = [SITE + "latest/" + page_path(p) for p in pages if os.path.basename(p) != "404.html"]
     if listed is None:
         problems.append("sitemap.xml is missing")

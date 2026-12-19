@@ -10,9 +10,11 @@ UiAutomator) headless in an ordinary container. There is no emulator and no virt
 tests run as one process on the Android 16 (API 36) framework, so the container needs no `/dev/kvm` and no
 `--privileged`. It runs on x86_64 and arm64 CI runners, GitHub's `ubuntu-24.04` and `ubuntu-24.04-arm` among them.
 
-A large app's 4,111 device tests pass this way on a GitHub `ubuntu-24.04` runner, one container per suite, in 350 s
-of test time, and agree with the API 34 emulators of the same CI run on every test
-([docs/ci-testbed.md](https://github.com/aglose/apksim/blob/main/docs/ci-testbed.md)).
+In a large app's own CI (2026-11-04, apksim 0.5.0), all 4,111 of its device tests passed in the image on a GitHub
+`ubuntu-24.04` runner, one container per suite, in 350 s of test time, and agreed with the API 34 emulators of the
+same run on every test ([docs/ci-testbed.md](https://github.com/aglose/apksim/blob/main/docs/ci-testbed.md)). The
+times given elsewhere on this site, 4.7 min on a Mac and 8.3 min in a container, are from an earlier local pass over
+the same suites, when they held 4,107 tests.
 
 ## 1. Build the two APKs
 

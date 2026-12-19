@@ -118,7 +118,7 @@ No. On a Mac, apksim needs Apple Silicon. Anywhere else it runs only headless, i
 
 ### Can I run an app from Google Play, or a split APK?
 
-Yes, when you have the app's APKs. An app delivered as splits runs as one app from a bundletool `.apks` archive, an `.xapk`, an `.apkm` or a folder of APKs (`apksim app.apks`); isolated splits and on-demand delivery are not simulated ([Launch options](devices-and-launch-options.md#launch-options)). For a Play build, the playground's helper copies an app installed through Google Play from a device you control, or downloads your own app's universal APK from Play Console. Google Play Services are not present, so an app that needs them at launch must guard or mock those calls. See [Run an Android APK in a browser tab](browser-tab.md#run-a-google-play-build-on-your-own-mac).
+Yes, when you have the app's APKs. An app delivered as splits runs as one app from a bundletool `.apks` archive, an `.xapk`, an `.apkm` or a folder of APKs (`apksim app.apks`, see [Launch options](devices-and-launch-options.md#launch-options)). Isolated splits and on-demand delivery are not simulated. For a Play build, the playground's helper copies an app installed through Google Play from a device you control, or downloads your own app's universal APK from Play Console. Google Play Services are not present, so an app that needs them at launch must guard or mock those calls. See [Run an Android APK in a browser tab](browser-tab.md#run-a-google-play-build-on-your-own-mac).
 
 ### Do I need Android Studio or the Android SDK?
 
@@ -126,7 +126,7 @@ No. apksim needs only an APK: a release is self-contained, with its own JDK 24 r
 
 ### Why does an APK with native libraries fail to start?
 
-Check two things first. The APK may have no libraries for the host CPU (`arm64-v8a` on Apple Silicon and arm64 Linux, `x86_64` on x86_64 Linux). Or, on macOS, a library built for 4 KB pages (an NDK before r27) keeps writable data on the same 16 KB page as code, and fails with an `UnsatisfiedLinkError`. For the second, rebuild for 16 KB pages, pass `--skip-library NAME` when the library is optional and the app catches the error, or try the experimental `--move-shared-data`. `apksim compat app.apk` reports both before you launch: see [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch).
+Check two things first. The APK may have no libraries for the host CPU (`arm64-v8a` on Apple Silicon and arm64 Linux, `x86_64` on x86_64 Linux). Or, on macOS, a library built for 4 KB pages (an NDK before r27) can keep writable data on the same 16 KB page as code, and then fails with an `UnsatisfiedLinkError`. For the second, rebuild for 16 KB pages, pass `--skip-library NAME` when the library is optional and the app catches the error, or try the experimental `--move-shared-data`. `apksim compat app.apk` reports both before you launch: see [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch).
 
 ### Can CI run Android UI tests without /dev/kvm?
 
