@@ -68,6 +68,9 @@ final class H2RuleCheck {
       }
       dieEarly = false;
       ss.close();
+      // On Linux an accept already in progress can still take the next connection after close().
+      // Wait for the listener to exit before using its port to test a refused connection.
+      a.join();
       Net.command(new String[] {"network", "rule", "clear"});
       missing(lan, ss.getLocalPort(), tls ? client : null);
       Net.command(new String[] {"network", "rule", "clear"});
@@ -168,7 +171,8 @@ final class H2RuleCheck {
     rule("*/mock", "200", "0", "text/plain", b64("here"), "-");
     try (Client c = new Client(lan, port, tls)) {
       check(c.call("GET", "/mock", null, true).text().equals("here"), how + ": a mock for a server that is not there");
-      check(c.call("GET", "/plain", null, true).status() == 502, how + ": a request no rule answers fails as the connect did");
+      Answer plain = c.call("GET", "/plain", null, true);
+      check(plain.status() == 502, how + ": a request no rule answers fails as the connect did (" + plain + ")");
     }
   }
 

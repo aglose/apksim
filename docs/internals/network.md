@@ -66,7 +66,10 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   socket to (hello field `id=HTTPS`): else, as end to end, the app checks the chain itself (gRPC may expect another name). The socket's `getApplicationProtocol()` is null until the handshake: it was "", which gRPC's Android
   negotiator, asking before it, took for an answer, so a rule broke every gRPC call over TLS. Not done: replay to
   such clients, gRPC trailers through a forward rule. Checked by `scripts/check-h2-tunnel.sh` and
-  `media-protocols-check.py --rules`. It logs `TLS handshake offers ALPN
+  `media-protocols-check.py --rules`. For the missing-server case `H2RuleCheck` joins the accept thread after closing the
+  listener. On Linux a pending accept could still take the next connection and serve `/plain` with 200 when the test
+  expected 502. Repeating the in-memory TLS case on one CPU reproduced this 167 times in 300 runs, zero with the join.
+  The engine logs `TLS handshake offers ALPN
   none|h2|...` with the TLS setters the app called, once per host, port, offer and set of setter calls (issue 395); it also takes Conscrypt's
   `setApplicationProtocols(String[])`, which OkHttp's Android adapters find by reflection. The JDK's
   HttpURLConnection is not app code: its socket factory is wrapped (`Net.TrackingFactory`) and hands the JDK a
