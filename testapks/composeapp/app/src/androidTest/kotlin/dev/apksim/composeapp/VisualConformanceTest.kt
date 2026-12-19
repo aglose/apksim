@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -124,13 +125,30 @@ class VisualConformanceTest {
           mainClock.advanceTimeBy(1000)
           waitForIdle()
         }
+        // A dialog and its dim layer can reach the display in separate transactions. Leave Compose
+        // frozen until two successive screenshots agree. Never choose a frame by its match to the other host.
+        fun presented(name: String): Bitmap {
+          var previous = checkNotNull(automation.takeScreenshot())
+          try {
+            repeat(8) {
+              Thread.sleep(32)
+              val current = checkNotNull(automation.takeScreenshot())
+              if (previous.sameAs(current)) return current
+              previous.recycle()
+              previous = current
+            }
+            error("Display did not settle at $name")
+          } finally {
+            previous.recycle()
+          }
+        }
         fun frame(name: String, time: Long = 0) {
           waitForIdle()
-          automation.clearCache()
+          val shot = presented(name)
           val nodes = JSONArray()
-          tree(checkNotNull(automation.rootInActiveWindow), nodes)
-          val shot = checkNotNull(automation.takeScreenshot())
           try {
+            automation.clearCache()
+            tree(checkNotNull(automation.rootInActiveWindow), nodes)
             storage.openOutputFile("$run/$name.png").use { check(shot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
           } finally {
             shot.recycle()
@@ -166,12 +184,13 @@ class VisualConformanceTest {
         motion("fling") { runOnIdle { fling = true } }
         runOnIdle { overlay = "" }
         settle()
-        motion("tab") { onNodeWithText("Trips").performClick() }
+        // A touch would add a wall-clock ripple on Android's RenderThread.
+        motion("tab") { onNodeWithText("Trips").performSemanticsAction(SemanticsActions.OnClick) }
         frame("trips-light")
         runOnIdle { dark = true }
         settle()
         frame("home-dark")
-        onNodeWithText("Trips").performClick()
+        onNodeWithText("Trips").performSemanticsAction(SemanticsActions.OnClick)
         settle()
         frame("trips-dark")
       }

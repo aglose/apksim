@@ -81,6 +81,8 @@ server can ANR; `both.py` retakes shots until the two agree.
 HomeScreen with a fixed 4000 px/s fling and Material sheet, and a dialog with an AndroidView to track release.
 It reserves and consumes 24 dp at top and bottom because the two instrumentation hosts dispatch different system
 insets. Its clock is paused, advanced a frame before each shot, with waitForIdle for layout and draw.
+At a fixed clock time it waits for two identical shots (the dialog and its dim layer can arrive separately).
+The tab action uses semantics because Android's touch ripple runs on RenderThread even with Compose paused.
 UiAutomation's cache is cleared before walking the active window. Test Storage carries the PNGs and frames.json
 under the run ID. See docs/conformance.md "Visual and motion checks".
 `ApksimCmp30` is the same on Android 11 (`system-images;android-30;google_apis;arm64-v8a`, `pixel_2`, 2 GB), the

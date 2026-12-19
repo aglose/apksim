@@ -41,7 +41,9 @@ reading of `am instrument` output and its table without a device.
 `scripts/visual-conformance.py` runs one instrumentation test twice, on an API 36 emulator and on apksim.
 It compares Home and Trips in both themes, then grades 12 consecutive frames each of a Material sheet opening,
 a dialog scaling in, a list fling and the switch to Trips. The captures use Compose's paused test clock. The times
-are 16 to 192 ms after each action, independent of how long adb, rendering or writing a PNG takes. This checks
+are 16 to 192 ms after each action, independent of how long adb, rendering or writing a PNG takes. At each
+step the clock stays frozen until two successive captures agree, so a window and its background dim can both
+reach the display. The tab uses its accessibility click action to avoid a real-time touch ripple. This checks
 what is drawn at each animation time. It does not measure real-time frame delivery.
 
 Use a disposable API 36 AVD with no cutout, gesture navigation and the default font scale and language. Start it
