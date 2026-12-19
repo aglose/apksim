@@ -160,7 +160,7 @@ jobs:
         run: |
           mkdir -p out
           status=0
-          python3 scripts/corpus-run.py --apksim 'docker run --rm --init -v {dir}:/work apksim:corpus' \
+          python3 scripts/corpus-run.py --apksim 'docker run --rm --init -e APKSIM_APK_AOT_AUTO=0 -v {dir}:/work apksim:corpus' \
             --json out/corpus-run.json --markdown out/corpus-run.md --fail-on-drop scripts/corpus-run-baseline.json \
             ${ONLY:+--only "$ONLY"} | tee out/corpus-run.txt || status=$?
           cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY" || true
