@@ -801,14 +801,25 @@ int symlinkat(const char *p, int fd, const char *q) {
 // --- dev.apksim.DevicePaths
 
 /** Whether this library was put in front of libc at the process's start (only then are calls rewritten). */
-static int preloaded(void) {
 #ifdef __APPLE__
+// Read once, then taken out of the environment: dyld has loaded what it names, and a child process must not inherit it.
+// Where macOS passes DYLD_* on (System Integrity Protection off, as on GitHub's Mac runners), dyld ends every arm64e
+// system command started with it: the JVM's -XX:OnError shell, so a native crash had no summary, or an app's own exec.
+static int was_preloaded;
+__attribute__((constructor)) static void take_preload_variable(void) {
   const char *v = getenv("DYLD_INSERT_LIBRARIES");
+  was_preloaded = v && strstr(v, "devicepaths") != NULL;
+  if (!was_preloaded) return;
+  setenv("APKSIM_PRELOADED", v, 1);  // for a cold restart, which execs the next JVM itself (standby.c nativeExec)
+  unsetenv("DYLD_INSERT_LIBRARIES");
+}
+static int preloaded(void) { return was_preloaded; }
 #else
+static int preloaded(void) {
   const char *v = getenv("LD_PRELOAD");
-#endif
   return v && strstr(v, "devicepaths") != NULL;
 }
+#endif
 
 JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativePreloaded(JNIEnv *env, jclass c) {
   (void)env, (void)c;

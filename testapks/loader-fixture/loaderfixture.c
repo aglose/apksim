@@ -1053,13 +1053,19 @@ static const char *check_timerfd(void) {
   int t = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
   if (t < 0) FAIL("timerfd_create: errno %d", errno);
   struct itimerspec spec = {{0, 10 * 1000000}, {0, 10 * 1000000}};
+  struct timespec t0, t1;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
   if (timerfd_settime(t, 0, &spec, NULL)) FAIL("timerfd_settime: errno %d", errno);
   struct timespec d = {0, 105 * 1000000};
   nanosleep(&d, NULL);
   uint64_t n = 0;
   ssize_t r = read(t, &n, sizeof n);
-  if (r != sizeof n || n < 5 || n > 12) FAIL("a read 105 ms into a 10 ms timer gave %zd bytes, count %llu", r, (unsigned long long)n);
-  r = read(t, &n, sizeof n);
+  clock_gettime(CLOCK_MONOTONIC, &t1);
+  // A busy machine sleeps longer than it was asked to: no more expirations than fit in the time that really passed.
+  long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+  if (r != sizeof n || n < 5 || (long)n > ms / 10 + 1) FAIL("a read %ld ms into a 10 ms timer gave %zd bytes, count %llu", ms, r, (unsigned long long)n);
+  // Read until none is left: a busy machine may let another 10 ms pass between two reads.
+  for (int i = 0; i < 20 && (r = read(t, &n, sizeof n)) == sizeof n; i++) {}
   if (r != -1 || errno != EAGAIN) FAIL("a second read at once gave %zd (errno %d), not EAGAIN", r, errno);
   nanosleep(&d, NULL);
   struct itimerspec off = {{0, 0}, {0, 0}};

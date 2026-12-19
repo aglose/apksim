@@ -22,6 +22,16 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+// Children must not inherit the preload (devicepaths.c take_preload_variable, which does this when both are loaded and
+// needs to read the variable first; this is for APKSIM_DEVICE_PATHS=0).
+__attribute__((constructor)) static void take_preload_variable(void) {
+  const char *v = getenv("DYLD_INSERT_LIBRARIES");
+  if (v && strstr(v, "loopback") && !strstr(v, "devicepaths")) {
+    setenv("APKSIM_PRELOADED", v, 1);
+    unsetenv("DYLD_INSERT_LIBRARIES");
+  }
+}
+
 // ---------------------------------------------------------------- kqueue filters, per descriptor
 
 typedef struct { int kq; struct kevent kev; } Filter;  // kev.ident is the descriptor; kev.flags without EV_ADD/EV_DELETE

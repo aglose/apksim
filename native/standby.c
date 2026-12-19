@@ -202,6 +202,11 @@ JNIEXPORT jint JNICALL Java_dev_apksim_Standby_nativeExec(JNIEnv *env, jclass c,
   char t0[32];
   snprintf(t0, sizeof t0, "%lld", (long long) tv.tv_sec * 1000 + tv.tv_usec / 1000);
   setenv("APKSIM_T0", t0, 1);
+#ifdef __APPLE__
+  // The runtime's preloads, which took themselves out of this JVM's environment (devicepaths.c take_preload_variable).
+  const char *preloaded = getenv("APKSIM_PRELOADED");
+  if (preloaded) setenv("DYLD_INSERT_LIBRARIES", preloaded, 1);
+#endif
   struct rlimit rl;
   int max = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < 65536 ? (int) rl.rlim_cur : 65536;
   for (int fd = 3; fd < max; fd++) {
