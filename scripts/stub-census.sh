@@ -12,8 +12,14 @@ source "$ROOT/scripts/jdk.sh"
 TABLE="$ROOT/docs/stub-census.tsv"
 CP="$(ls "$ROOT"/work/lib/asm-[0-9]*.jar | head -1)"
 run() { "$JDK/bin/java" -cp "$CP" "$ROOT/scripts/stub-census.java" "$ROOT" "$@"; }
+# A release ships only the public Android methods that return defaults. Keep the projection outside
+# docs/ (a docs-only commit makes no new release candidate).
+STUBS="$ROOT/scripts/compat-stubs.tsv"
+public_stubs() {
+  awk -F '\t' '$1 ~ /^android\./ && $5 == "public" && ($4 == "unshadowed" || $4 == "registered-unbound") {print $1 "\t" $2 $3}' "$TABLE"
+}
 case "${1:-}" in
-  --update) run --out "$TABLE" ;;
+  --update) run --out "$TABLE"; public_stubs > "$STUBS" ;;
   --summary) run ;;
   --update-registered)
     [[ -n "${2:-}" ]] || { echo "usage: $0 --update-registered APK" >&2; exit 2; }
@@ -21,6 +27,6 @@ case "${1:-}" in
     trap 'rm -f "$LOG"' EXIT
     APKSIM_STANDBY=0 "$ROOT/apksim" --headless --exit-after-first-frame --jvm "-Xlog:jni+resolve=debug:file=$LOG" "$2" >/dev/null 2>&1 || true
     run --registered-from "$LOG" ;;
-  "") run --check "$TABLE" --quiet ;;
+  "") run --check "$TABLE" --quiet; public_stubs | diff -u "$STUBS" - ;;
   *) echo "usage: $0 [--update|--summary|--update-registered APK]" >&2; exit 2 ;;
 esac

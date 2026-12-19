@@ -21,7 +21,7 @@ build, a fetch or hash failure, the Java tool failing), 3 when --fail-on-new BAS
 baseline lacks. --selftest runs the link check on testapks/translator-fixture, which must pass as built and fail with
 the translator's hierarchy knowledge taken away (the check's own proof; no download).
 """
-import argparse, ctypes, hashlib, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UA = "apk-corpus/1.0"
@@ -99,45 +99,6 @@ def fetch(app, cache):
 
 # ---- native imports
 
-def shim_symbols():
-    """The names the loader's shim tables answer (bionic_lookup and its helper tables), for this OS."""
-    names = set()
-    mac = sys.platform == "darwin"
-    files = ["native/bionic.c", "native/bionic_net.c", "native/bionic_events.c"] if mac else ["native/linux/bionic_linux.c"]
-    for f in files:
-        text = open(os.path.join(ROOT, f)).read()
-        names.update(re.findall(r'\bE\("([^"]+)"', text))
-        if f.endswith("bionic_net.c"):
-            names.update(re.findall(r'\{"([A-Za-z_0-9]+)",\s*net_', text))
-    for f, prefix in (("native/jnigraphics.c", "AndroidBitmap_"), ("native/alooper.c", "ALooper_"), ("native/assets.c", "")):
-        text = open(os.path.join(ROOT, f)).read()
-        names.update(prefix + n for n in re.findall(r'\{"([A-Za-z_0-9]+)",\s*\(void \*\)', text))
-    return names
-
-
-_hosts = None
-
-
-def host_has(name):
-    """dlsym(RTLD_DEFAULT) after the libraries a JVM has loaded: libc, libm, libz, libc++ where there is one."""
-    global _hosts
-    if _hosts is None:
-        _hosts = [ctypes.CDLL(None)]
-        for lib in (("/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libz.1.dylib") if sys.platform == "darwin"
-                    else ("libz.so.1", "libm.so.6", "libstdc++.so.6", "libdl.so.2")):
-            try:
-                _hosts.append(ctypes.CDLL(lib))
-            except OSError:
-                pass
-    for h in _hosts:
-        try:
-            h[name]
-            return True
-        except (AttributeError, OSError):
-            pass
-    return False
-
-
 def so_imports():
     spec = importlib.util.spec_from_file_location("so_imports", os.path.join(ROOT, "scripts/so-imports.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -156,21 +117,7 @@ def missing_imports(apk, so, shim):
                     libs[e.split("/")[-1]] = so.parse(z.read(e))
                 except Exception as ex:  # an unreadable library is a finding of its own
                     errors.append("%s: unreadable (%s)" % (e.split("/")[-1], type(ex).__name__))
-    provided = set(s for v in libs.values() for s in v[2])
-    out = {}
-    cache = {}
-    for lib, (need, und, defd, weak) in sorted(libs.items()):
-        miss = []
-        for s in und:
-            if s in provided or s in weak:
-                continue
-            if s not in cache:
-                cache[s] = s in shim or host_has(s)
-            if not cache[s]:
-                miss.append(s)
-        if miss:
-            out[lib] = sorted(set(miss))
-    return len(libs), out, errors
+    return len(libs), so.missing(libs, shim), errors
 
 
 # ---- running
@@ -289,7 +236,8 @@ def main():
         apps = [x for x in apps if x["name"] in want]
         if not apps:
             sys.exit("corpus: --only matches nothing in " + a.list)
-    so, shim = so_imports(), shim_symbols()
+    so = so_imports()
+    shim = so.shim_symbols(sys.platform == "darwin")
     rows, tool_error = [], False
     with tempfile.TemporaryDirectory() as tmp:
         for app in apps:

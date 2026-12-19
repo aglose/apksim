@@ -1,13 +1,70 @@
 #!/usr/bin/env python3
 """Lists what an APK's arm64 .so files import that they do not provide themselves."""
-import struct, sys, zipfile, collections
+import collections, ctypes, re, struct, sys, zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def shim_symbols(mac):
+    """The names the loader's shim tables answer (bionic_lookup and its helper tables), for the target OS."""
+    names = {"glGetString"}  # jnigraphics_lookup handles it before the AndroidBitmap_ table.
+    files = ["native/bionic.c", "native/bionic_net.c", "native/bionic_events.c"] if mac else ["native/linux/bionic_linux.c"]
+    for f in files:
+        text = (ROOT / f).read_text()
+        names.update(re.findall(r'\bE\("([^"]+)"', text))
+        if f.endswith("bionic_net.c"):
+            names.update(re.findall(r'\{"([A-Za-z_0-9]+)",\s*net_', text))
+    for f, prefix in (("native/jnigraphics.c", "AndroidBitmap_"), ("native/alooper.c", "ALooper_"), ("native/assets.c", "")):
+        text = (ROOT / f).read_text()
+        names.update(prefix + n for n in re.findall(r'\{"([A-Za-z_0-9]+)",\s*\(void \*\)', text))
+    return names
+
+
+_hosts = None
+
+
+def host_has(name):
+    """dlsym(RTLD_DEFAULT) after the libraries a JVM has loaded: libc, libm, libz, libc++ where there is one."""
+    global _hosts
+    if _hosts is None:
+        _hosts = [ctypes.CDLL(None)]
+        for lib in (("/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libz.1.dylib") if sys.platform == "darwin"
+                    else ("libz.so.1", "libm.so.6", "libstdc++.so.6", "libdl.so.2")):
+            try:
+                _hosts.append(ctypes.CDLL(lib))
+            except OSError:
+                pass
+    for h in _hosts:
+        try:
+            h[name]
+            return True
+        except (AttributeError, OSError):
+            pass
+    return False
+
+
+def missing(libs, shim):
+    """Strong imports unresolved even assuming all the APK's matching libraries are loaded."""
+    provided = {s for _, _, defined, _ in libs.values() for s in defined}
+    imports = {lib: set(und) - weak for lib, (_, und, _, weak) in libs.items()}
+    candidates = set().union(*imports.values()) - provided - shim
+    # Desktop GL entry points do not implement an Android EGL context. glGetString is in the shim.
+    absent = {s for s in candidates if re.match(r"(?:gl|egl)[A-Z]|SL_IID_|slCreateEngine", s) or not host_has(s)}
+    return {lib: sorted(symbols & absent) for lib, symbols in sorted(imports.items()) if symbols & absent}
+
+
 def parse(d):
+    if d[:6] != b'\x7fELF\x02\x01':
+        raise ValueError("expected a little-endian ELF64 library")
     phoff = struct.unpack_from('<Q', d, 32)[0]; phes, phn = struct.unpack_from('<HH', d, 54)
     segs = []; dyn = None
     for i in range(phn):
         t, fl, off, va, pa, fs, ms, al = struct.unpack_from('<IIQQQQQQ', d, phoff + i * phes)
         if t == 1: segs.append((va, off, fs))
         if t == 2: dyn = (off, fs)
+    if not dyn or not segs:
+        raise ValueError("missing dynamic or load segment")
     v2o = lambda v: next((v - va + o for va, o, f in segs if va <= v < va + f), None)
     tags = {}; needed = []
     for i in range(dyn[1] // 16):
@@ -29,6 +86,8 @@ def parse(d):
                 n = last + 1
             else: n = so
         else: raise ValueError("no DT_HASH or DT_GNU_HASH: the symbol count is unknown")
+    if symtab is None or strtab is None or n > (len(d) - symtab) // 24:
+        raise ValueError("invalid symbol table")
     und = []; defd = []; weak = set()
     for i in range(1, n):
         nm, info, oth, shndx, val, sz = struct.unpack_from('<IBBHQQ', d, symtab + i * 24)
@@ -36,7 +95,12 @@ def parse(d):
         if shndx == 0 and info >> 4 == 2: weak.add(name(nm))  # weak: the loader leaves it null when nothing provides it
     return [name(x) for x in needed], und, defd, weak
 
+
 def main():
+    # A release and the image have no native/ sources. Freeze just the target's symbol names.
+    if sys.argv[1:] in (["--shim-symbols", "mac"], ["--shim-symbols", "linux"]):
+        print(*sorted(shim_symbols(sys.argv[2] == "mac")), sep="\n")
+        return
     for apk in sys.argv[1:]:
         print('==', apk.split('/')[-1])
         z = zipfile.ZipFile(apk)

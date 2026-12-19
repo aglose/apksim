@@ -212,7 +212,8 @@ def walk_code(d, code, cls, types, strings, methods, fields, report):
 ANDROID_NS = 'http://schemas.android.com/apk/res/android'
 # Attribute resource ids: the names in the string pool may be stripped or reused, the ids are what the platform reads.
 RES_ATTRS = {0x01010003: 'name', 0x0101020c: 'minSdkVersion', 0x01010270: 'targetSdkVersion',
-             0x0101028e: 'required', 0x01010281: 'glEsVersion'}
+             0x0101028e: 'required', 0x01010281: 'glEsVersion', 0x01010024: 'value',
+             0x01010591: 'isSplitRequired', 0x0101064e: 'requiredSplitTypes'}
 
 
 def parse_axml(d):

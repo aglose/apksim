@@ -77,6 +77,8 @@ if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
   elif [[ "$PIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -x "$VERSIONS/$PIN/apksim" ]]; then exec "$VERSIONS/$PIN/apksim" "$@"
   else echo "[apksim] the pinned release ${PIN:-?} is missing: running the installed one (apksim use default clears the pin)" >&2; fi
 fi
+# A local APK scan uses the selected release's tables. No JVM, startup cache or standby.
+if [[ "${1:-}" == compat ]]; then shift; exec python3 -I "$ROOT/scripts/compat.py" "$@"; fi
 # Standbys are per install and state folder.
 KEY="$ROOT"; [[ "$STATE" != "$ROOT/work" ]] && KEY="$ROOT:$STATE"
 CLIENT="$ROOT/work/runtime/apksim-client"
@@ -187,6 +189,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim avd install [--name N] [--device D] [--config C] APP.apk | uninstall N | list | status [N]
                                            an AVD Android Studio's Device Manager starts and stops (docs/adb-device.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
+       apksim compat [--json] APP.apk    check compatibility without launching the app
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
 Common options (each is listed with its values in the README, "Devices and launch options"):
