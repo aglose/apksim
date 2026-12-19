@@ -149,6 +149,33 @@ class RealTimeClockTest {
     }
   }
 
+  /**
+   * An async main-thread post from a worker (as Dispatchers.Main's Handler.createAsync does) arriving while a
+   * traversal's sync barrier is up must not stop the looper from waiting out the barrier's vsync.
+   */
+  @Test
+  fun asyncPostsFromAWorkerDoNotBreakActivityLaunch() {
+    assumeTrue(!onApksim || InstrumentationRegistry.getArguments().getString("realtimeClock") == "true")
+    val asyncMain = Handler.createAsync(Looper.getMainLooper())
+    val running = AtomicBoolean(true)
+    val poster = thread {
+      while (running.get()) {
+        asyncMain.post {}
+        java.util.concurrent.locks.LockSupport.parkNanos(50_000L)
+      }
+    }
+    try {
+      repeat(20) {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+          scenario.onActivity { assertTrue(it.window.decorView.isAttachedToWindow) }
+        }
+      }
+    } finally {
+      running.set(false)
+      poster.join()
+    }
+  }
+
   private fun bannerShown(): Boolean = try {
     onView(withText(BANNER)).check(matches(isDisplayed()))
     true
