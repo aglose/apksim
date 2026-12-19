@@ -9,6 +9,7 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Looper;
+import dev.apksim.gpu.GpuFallbacks.Reason;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -60,6 +61,7 @@ public class ShadowGpuRecordingCanvas extends ShadowNativeBaseRecordingCanvas {
     int bitmapDensity = b == null ? Bitmap.DENSITY_NONE : b.getDensity();
     boolean densityScaled = canvasDensity != Bitmap.DENSITY_NONE && bitmapDensity != Bitmap.DENSITY_NONE
         && canvasDensity != bitmapDensity;
+    if (densityScaled && wanted(b, p)) Reason.bitmapDensity.hit();
     Bitmap scaled = densityScaled ? null : scaledFor(b, null, left, top, left + b.getWidth(), top + b.getHeight(), DST, p);
     if (scaled == null) direct().drawBitmap(b, left, top, p);
     else drawCopy(scaled, DST.left, DST.top, DST.right, DST.bottom, p);
@@ -79,7 +81,7 @@ public class ShadowGpuRecordingCanvas extends ShadowNativeBaseRecordingCanvas {
         float bottom = M[4] * b.getHeight() + M[5];
         scaled = scaledFor(b, null, l, t, r, bottom, DST, p);
       } else {
-        GpuBitmaps.passed[3]++;
+        Reason.bitmapUnaligned.hit();
       }
     }
     if (scaled == null) direct().drawBitmap(b, matrix, p);
@@ -114,7 +116,7 @@ public class ShadowGpuRecordingCanvas extends ShadowNativeBaseRecordingCanvas {
     real.getMatrix(MATRIX);
     MATRIX.getValues(M);
     if (M[1] != 0 || M[3] != 0 || M[6] != 0 || M[7] != 0 || M[8] != 1 || M[0] <= 0 || M[4] <= 0) {
-      GpuBitmaps.passed[3]++;
+      Reason.bitmapUnaligned.hit();
       return null;
     }
     float dl = M[0] * l + M[2];
@@ -139,7 +141,7 @@ public class ShadowGpuRecordingCanvas extends ShadowNativeBaseRecordingCanvas {
       // CPU sampling of it was ~15 ms a frame.
       if (!SNAP || (long) (ir - il) * (ib - it) < SNAP_MIN_PIXELS || Math.abs((ir - il) - (dr - dl)) > 0.002f * (dr - dl)
           || Math.abs((ib - it) - (db - dt)) > 0.002f * (db - dt)) {
-        GpuBitmaps.passed[3]++;
+        Reason.bitmapUnaligned.hit();
         return null;
       }
       l = (il - M[2]) / M[0];

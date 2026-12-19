@@ -71,6 +71,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   expected SHA-256 is refused with nothing stored; every failure leaves no `incoming-*.part` and no digest thread).
   Each of these three takes `--jar PATH`, for its own proof: a copy of the jar with one behaviour broken must fail
   it.
+  `gpu-check.py PORT` (GPU rejection reasons and interval reset on a settled test app, ci-smoke app leg,
+  or `--metal APP.apk` on a Mac for two isolated launches recording and reusing the Shader tab's pipeline),
   `agent-controls-check.py PORT` (two clients, lease takeover, cursor toggle, independent event reads in ci-smoke's app leg),
   `mcp-check.py` (both MCP protocol eras, a test-app journey, the agent controls across an app restart, errors and timeouts),
   `test-window-check.py` (Mac, by hand: `--window` with `--instrument` shows each test's screen, issue 881), `adb-check.py` (the adb device as a tool's on-device server uses it, and `logcat -v long -v epoch` and `-B` as Android Studio and liblog read them, see "adb device"), `adb-emu-check.py` (`--adb emulator`: listed as `emulator-N`, `adb emu ping|avd|status|kill`, a wrong console token refused, the exit line; Mac, by hand; issue 879), `avd-check.py` (`apksim avd`, issue 878: install's files, Android Studio's own sdklib and EmulatorCommandBuilder and adblib console run against the AVD through `avd-studio-probe.java`, Start's command lines run as Studio runs them, Stop by `adb emu kill` and by SIGTERM, a second AVD, FATAL lines, a stale lock, Studio's Wipe Data, uninstall; all in a scratch HOME and SDK clone with a private adb server, and it fails if the real SDK or `~/.android/avd` changed; Mac, by hand), `video-check.py` (recorded

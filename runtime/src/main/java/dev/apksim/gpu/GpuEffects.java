@@ -2,6 +2,7 @@ package dev.apksim.gpu;
 
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
+import dev.apksim.gpu.GpuFallbacks.Reason;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -26,6 +27,7 @@ public final class GpuEffects {
       t.countEffect();
       TrackedRuntimeShader.EffectProgram p = CPU_LAYER_EFFECTS ? null : t.effectProgram(input);
       if (p != null) GPU.put(effect, p);
+      else ShadowGpuRenderEffect.mark(effect, CPU_LAYER_EFFECTS ? Reason.layerDisabled : t.effectFallback());
     }
     return effect;
   }

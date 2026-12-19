@@ -197,6 +197,7 @@ final class HwRenderer {
     // Layers with a runtime-shader RenderEffect over their content: rasterize that content and run the shader
     // on Metal now, so HWUI only draws the result (see GpuRenderNode).
     dev.apksim.gpu.GpuRenderNode.beforeSync();
+    dev.apksim.gpu.GpuFallbacks.frame();
     long t1 = System.nanoTime();
     // Recording may overlap the previous frame's raster, but HWUI takes one frame at a time.
     idle.acquireUninterruptibly();

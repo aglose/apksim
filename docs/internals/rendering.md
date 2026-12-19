@@ -54,6 +54,40 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `gpushader.m`: Metal pipelines for translated AGSL.
 - `gl/`: GLES20/30 and EGL14 on a real GLES (ANGLE) for offscreen rendering in test runs (see "GLES").
 
+## GPU fallbacks and shader profiles
+
+`GpuFallbacks` counts one decision to use HWUI per rejected paint draw, filtered bitmap scale or
+effect installation, plus a GPU layer giving up at sync. A display list played again without being
+recorded makes no new decision. Empty draws, unfiltered and 1:1 blits and the disabled bitmap path
+never try to scale. A shader that never compiled counts on each use. Reusing a GPU result is a hit.
+`ShadowGpuRenderEffect` tags blur and chain effects on the effect itself, so an unused one adds nothing.
+`ShadowGpuRenderNode` counts changes on plain nodes (including View.setRenderEffect) as `layerPlainNode`.
+`GpuRenderNode` counts its own changes, including a CPU effect pending a new recording (`layerWaiting`).
+The existing bitmap report groups source upload failures and source budget misses with the copy budget.
+The new counts split out `bitmapSource` and `bitmapBudget`.
+
+Only a rejection takes the counter lock. After beforeSync, one volatile read tells whether there was
+work to count for that frame. `frames` reports the interval, `shaders` the totals and `stats` their sum.
+Decisions made between syncs (including offscreen draws on workers) count toward the next sync in
+the interval. A read before that sync gets the reasons but no affected frame. `selftest gpu` records
+a gradient input and a small scale, sets blur and chain effects and a View effect, and checks the counts.
+The test's own decisions are visible in the reports.
+
+On Mac, `--jvm -Dapksim.prewarmShaders=record` saves the AGSL sources with positive GPU runs on
+normal Host exit. `ShaderProfile` replaces `metal-shaders-v1` in the APK cache atomically (last writer
+wins). Most runs first, ties by source, at most 32 programs, 65535 modified UTF-8 bytes each and
+256 KiB total. No uniforms, input textures or native code. The source determines the descriptor
+(entry points, math mode and BGRA format fixed in gpushader.m). With `=true`, Host validates the
+sources as RuntimeShaders and runs this build's translator and compiler before starting the first
+activity. A miss compiles on demand as usual. No profile work by default, on Linux or in snapshot mode.
+
+Test app, headless Mac, cold JVM, interleaved three-second Shader tab samples (2026-12-19).
+Three runs on the parent averaged 120.0–120.1 fps, p95 10.4–11.8 ms. Three with counters averaged
+119.6–120.0 fps, p95 11.2–11.6 ms. Four with the one recorded pipeline prewarmed averaged
+120.0 fps, p95 10.3–11.2 ms. Warming took 25–26 ms before the first activity. From sending the tap
+to observing a GPU run via `shaders`, 53–67 ms warmed and 70–117 ms on demand. Small samples on a
+busy machine, including control and scheduling delays. No claim of a steady-state speedup.
+
 ## GLES (offscreen)
 `dev.apksim.gl`: android.opengl.GLES20/GLES30/EGL14 on a real GLES 3 in test runs (or `-Dapksim.gles=true`), for
 code that renders into a pbuffer and reads it back. ANGLE on Metal from `work/runtime/gles` or the Android SDK's

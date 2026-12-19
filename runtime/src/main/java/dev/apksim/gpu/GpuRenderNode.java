@@ -10,6 +10,7 @@ import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.media.Image;
 import android.media.ImageReader;
+import dev.apksim.gpu.GpuFallbacks.Reason;
 import java.lang.ref.Cleaner;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -83,11 +84,15 @@ public class GpuRenderNode extends RenderNode {
       gpu = null;
       waiting = null;
       if (was && content != null) passThrough();
-      return super.setRenderEffect(e) | was;
+      boolean changed = super.setRenderEffect(e);
+      if ((changed || was) && e != null) (failed ? Reason.layerFailed : ShadowGpuRenderEffect.reason(e)).hit();
+      return changed | was;
     }
     if (content == null && hasDisplayList()) {
       waiting = p;
-      return super.setRenderEffect(e);
+      boolean changed = super.setRenderEffect(e);
+      if (changed) Reason.layerWaiting.hit();
+      return changed;
     }
     gpu = p;
     waiting = null;
@@ -166,7 +171,8 @@ public class GpuRenderNode extends RenderNode {
   }
 
   /** Gives the effect back to HWUI (CPU) for good. */
-  private void fallBack(String why) {
+  private void fallBack(Reason reason, String why) {
+    reason.hit();
     fallbacks++;
     System.err.println("[apksim] layer effect stays on the CPU: " + why);
     failed = true;
@@ -211,7 +217,7 @@ public class GpuRenderNode extends RenderNode {
       try {
         n.frame();
       } catch (RuntimeException | LinkageError e) {
-        n.fallBack(e.toString());
+        n.fallBack(Reason.layerFailed, e.toString());
       }
     }
   }
@@ -221,7 +227,7 @@ public class GpuRenderNode extends RenderNode {
     int h = getHeight();
     if (content == null || !content.hasDisplayList() || w <= 0 || h <= 0) return;
     if ((long) w * h * 4 > (1L << 28)) {
-      fallBack("layer " + w + "x" + h + " too large");
+      fallBack(Reason.layerSize, "layer " + w + "x" + h + " too large");
       return;
     }
     long t0 = System.nanoTime();
@@ -245,7 +251,7 @@ public class GpuRenderNode extends RenderNode {
     long handle = GpuNative.submitEffect(p.pipeline(), p.uniforms(), p.uniformBytes(), IDENTITY, w, h, r.input);
     ByteBuffer pixels = scratchFor(w, h);
     if (!GpuNative.collect(handle, pixels)) {
-      fallBack("Metal could not run the shader");
+      fallBack(Reason.layerMetal, "Metal could not run the shader");
       return;
     }
     long t2 = System.nanoTime();

@@ -76,6 +76,7 @@ drive ping | grep -q pong || { echo "the app never answered on the control chann
 
 # A timed swipe flings in proportion to its speed and a press held in place does not scroll (issue 346).
 drive 'wait 3000' >/dev/null
+python3 "$ROOT/scripts/gpu-check.py" "$PORT"
 python3 "$ROOT/scripts/swipe-check.py" "$PORT"
 # A drag (screenshot specs, the crawler) scrolls a framework list by the same distance every time.
 python3 "$ROOT/scripts/drag-check.py" "$PORT"

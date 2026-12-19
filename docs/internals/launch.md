@@ -66,6 +66,9 @@ between tests. No app code runs before the launch. It then waits for the JIT que
 `JarLoader`s with `MappedClassPath` (below), drains finalizers, collects, and gives the heap's unused pages back
 (`HeapTrim`): ~1.5 s from start to ready, ~44 MB while it waits on macOS (PR 830, 0.92.0; ~100 MB in 0.91.0 after Track
 A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
+- `-Dapksim.prewarmShaders=record|true` passes through the launcher to a standby. Host reads it after
+  hand-off, with the APK known, before starting the first activity (rendering.md). A waiting standby
+  never reads another APK's shader profile.
 - One standby per apksim folder and sandbox flags (`--no-network`, `--no-sandbox`, and `b` for `apksim beam`'s
   instances, which the agent starts itself: docs/beam.md "The beam sandbox"), not per working directory.
   Instances start the next one 1 s after their first frame (`--spawn-standby`, inside their own sandbox) or on exit.

@@ -2,6 +2,7 @@ package dev.apksim.gpu;
 
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import dev.apksim.gpu.GpuFallbacks.Reason;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
@@ -89,8 +90,6 @@ public final class GpuBitmaps {
 
   static long made;
   static long hits;
-  /** Draws left to HWUI, by reason: [too small, first ask, over budget, off whole pixels or not scale+translate]. */
-  static final long[] passed = new long[4];
   /** Draws left to HWUI because of the bitmap's config, by config. */
   private static final Map<String, Long> CONFIGS = new java.util.TreeMap<>();
   /** True while a self-test draws HWUI's own result to compare with. */
@@ -102,16 +101,17 @@ public final class GpuBitmaps {
   static Bitmap scaled(Bitmap b, Rect src, int w, int h) {
     if (!ENABLED || b.isRecycled()) return null;
     if ((long) w * h < MIN_PIXELS) {
-      passed[0]++;
-      return null;
+      return Reason.bitmapSmall.reject();
     }
     if (b.getConfig() != Bitmap.Config.ARGB_8888) {
+      Reason.bitmapConfig.hit();
       CONFIGS.merge(String.valueOf(b.getConfig()), 1L, Long::sum);
       return null;
     }
     // The copy is sRGB: a Display P3 (or any other) image would lose its colours. Left to HWUI.
     android.graphics.ColorSpace cs = b.getColorSpace();
     if (cs != null && cs != SRGB && !SRGB.equals(cs)) {
+      Reason.bitmapConfig.hit();
       CONFIGS.merge("ARGB_8888/" + cs.getName().replace(' ', '_'), 1L, Long::sum);
       return null;
     }
@@ -134,20 +134,17 @@ public final class GpuBitmaps {
     Long seen = SEEN.put(key, frame);
     boolean firstOfBitmap = drawn[0] == frame;
     if (!firstOfBitmap && (seen == null || seen < frame - REPEAT_FRAMES)) {
-      passed[1]++;
-      return null;
+      return Reason.bitmapNew.reject();
     }
     if (bytes + (long) w * h * 4 > BUDGET_BYTES && !makeRoom((long) w * h * 4)) {
-      passed[2]++;
-      return null;
+      return Reason.bitmapBudget.reject();
     }
     Source s = source(b, key.generation());
     if (s == null) {
-      passed[2]++;
-      return null;
+      return Reason.bitmapSource.reject();
     }
     ByteBuffer out = scratchFor(w * h * 4);
-    if (!GpuNative.resample(s.texture, sl, st, (sr - sl) / (float) w, (sb - st) / (float) h, w, h, out)) return null;
+    if (!GpuNative.resample(s.texture, sl, st, (sr - sl) / (float) w, (sb - st) / (float) h, w, h, out)) return Reason.bitmapResample.reject();
     Bitmap scaled = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
     out.position(0).limit(w * h * 4);
     scaled.copyPixelsFromBuffer(out);
@@ -288,7 +285,8 @@ public final class GpuBitmaps {
   /** For the `shaders` command. */
   static String report() {
     return String.format("scaled bitmaps: cached=%d (%d MB) made=%d hits=%d sources=%d (%d MB); to HWUI: small=%d config=%s new=%d"
-        + " budget=%d unaligned=%d", SCALED.size(), bytes >> 20, made, hits, SOURCES.size(), sourceBytes >> 20, passed[0],
-        CONFIGS.isEmpty() ? "0" : CONFIGS.toString().replace(" ", ""), passed[1], passed[2], passed[3]);
+        + " budget=%d unaligned=%d", SCALED.size(), bytes >> 20, made, hits, SOURCES.size(), sourceBytes >> 20, Reason.bitmapSmall.count(),
+        CONFIGS.isEmpty() ? "0" : CONFIGS.toString().replace(" ", ""), Reason.bitmapNew.count(),
+        Reason.bitmapBudget.count() + Reason.bitmapSource.count(), Reason.bitmapUnaligned.count());
   }
 }

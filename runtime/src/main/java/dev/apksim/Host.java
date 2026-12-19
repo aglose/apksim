@@ -21,6 +21,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowManagerGlobal;
 import android.window.OnBackInvokedCallback;
+import dev.apksim.gpu.GpuFallbacks;
 import dev.apksim.gpu.TrackedRuntimeShader;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
@@ -185,6 +186,8 @@ public class Host {
     recorder = new FlightRecorder(app, stack, controls);
     controls.showTitle();
     Timing.detail("controls");
+    String shaders = System.getProperty("apksim.prewarmShaders");
+    if (shaders != null) dev.apksim.gpu.ShaderProfile.start(shaders);
 
     boolean background = AppInfo.noActivity();
     // apksim replay BUNDLE (docs/replay.md): the checkpoint's stack instead of the start activity.
@@ -1386,6 +1389,7 @@ public class Host {
     Exits.log(code, reason);
     SlotDevice.flush();
     ClassCache.flush();
+    if (code == 0 && System.getProperty("apksim.prewarmShaders") != null) dev.apksim.gpu.ShaderProfile.finish();
     FlightRecorder.awaitSaves(60_000);  // a `rec save` still writing reads checkpoints from the scratch folder
     Storage.deleteScratch();
     Standby.halt(code);
@@ -3053,6 +3057,7 @@ public class Host {
         return "ok, " + tree.lines().count() + " lines in " + Storage.absolute(a[1]);
       }
       case "selftest" -> {
+        if (a.length == 2 && a[1].equals("gpu")) return dev.apksim.gpu.GpuFallbackCheck.run(app);
         // selftest [file]: libwebrtc's native scaler (19 arguments: stack arguments must be translated; needs an APK with
         // libwebrtc), and with a file, MediaCodec as media players use it: H.264 (.h264) or HEVC (.h265) to a Surface,
         // AAC (.aac, ADTS) or MP3 (.mp3) through AudioTrack to the speakers.
@@ -3143,13 +3148,14 @@ public class Host {
       case "frames" -> {
         String held = " | off-vsync frames=" + offVsyncFrames + " held for their vsync=" + heldForVsync;
         offVsyncFrames = heldForVsync = 0;
-        return hw.frameIntervals() + " | " + SimWindow.vsyncStats() + held;
+        return hw.frameIntervals() + " | " + SimWindow.vsyncStats() + held + " | " + GpuFallbacks.report(true);
       }
       case "display" -> {
         return SimWindow.displayInfo();
       }
       case "shaders" -> {
-        return TrackedRuntimeShader.report() + " effects: runtime=" + dev.apksim.gpu.GpuEffects.runtimeEffects + " blur=" + dev.apksim.gpu.GpuEffects.otherEffects;
+        return TrackedRuntimeShader.report() + " effects: runtime=" + dev.apksim.gpu.GpuEffects.runtimeEffects + " blur=" + dev.apksim.gpu.GpuEffects.otherEffects
+            + " | " + GpuFallbacks.report(false);
       }
       case "fps" -> {
         // Frames that reached the window since the last `fps`, and what each stage cost on average.
@@ -3181,9 +3187,9 @@ public class Host {
         long ahead = SystemClock.uptimeMillis() - clockBaseMs - (System.nanoTime() - clockBaseNanos) / 1_000_000L;
         // footprintMb: the process as the system counts it (Footprint), which Java's heap figure is a fraction of.
         long fp = Footprint.bytes();
-        return String.format("frames=%d heapUsedMb=%d footprintMb=%d cpuMs=%d pid=%d data=%s clockAheadMs=%d lastDown=%s inputMerged=%d", frames,
+        return String.format("frames=%d heapUsedMb=%d footprintMb=%d cpuMs=%d pid=%d data=%s clockAheadMs=%d lastDown=%s inputMerged=%d gpuFallbacks=%d", frames,
             (rt.totalMemory() - rt.freeMemory()) >> 20, fp < 0 ? -1 : fp >> 20, Footprint.cpuMs(),
-            ProcessHandle.current().pid(), dataDir, ahead, lastDown, inputMerged);
+            ProcessHandle.current().pid(), dataDir, ahead, lastDown, inputMerged, GpuFallbacks.total());
       }
       case "redraw" -> {
         // Draws a frame now even if nothing changed (a frame stream that just started needs the current screen).

@@ -9,6 +9,7 @@ import android.graphics.Matrix;
 import android.graphics.RecordingCanvas;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
+import dev.apksim.gpu.GpuFallbacks.Reason;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -26,7 +27,7 @@ import java.util.Map;
  */
 public class TrackedRuntimeShader extends RuntimeShader {
   /** One compiled program; null pipeline means it stays on the CPU. */
-  private record Compiled(AgslTranslator.Program program, long pipeline, String why, long[] uses) {}
+  private record Compiled(AgslTranslator.Program program, long pipeline, String why, Reason fallback, long[] uses) {}
 
   private static final Map<String, Compiled> PROGRAMS = new HashMap<>();
   private static ByteBuffer scratch;
@@ -59,6 +60,10 @@ public class TrackedRuntimeShader extends RuntimeShader {
       new Throwable("CPU shader request; uniforms " + (compiled.program() == null ? "?" : compiled.program().fields().keySet())).printStackTrace();
     }
     return super.getNativeInstance();
+  }
+
+  Reason effectFallback() {
+    return uniforms == null ? compiled.fallback() : Reason.layerInputs;
   }
 
   void countEffect() {
@@ -177,11 +182,27 @@ public class TrackedRuntimeShader extends RuntimeShader {
         : null;
   }
 
+  static synchronized List<String> usedSources() {
+    return PROGRAMS.entrySet().stream().filter(e -> e.getValue().uses()[0] > 0)
+        .sorted(Map.Entry.<String, Compiled>comparingByValue(java.util.Comparator.comparingLong(c -> -c.uses()[0]))
+            .thenComparing(Map.Entry::getKey))
+        .map(Map.Entry::getKey).toList();
+  }
+
+  static synchronized boolean prewarm(String source) {
+    if (PROGRAMS.containsKey(source)) return false;
+    // Apply the same framework validation as the real constructor before translation.
+    new RuntimeShader(source);
+    if (compile(source).pipeline() != 0) return true;
+    PROGRAMS.remove(source);  // a failed speculative compile must not decide a later draw
+    return false;
+  }
+
   private static synchronized Compiled compile(String source) {
     Compiled c = PROGRAMS.get(source);
     if (c != null) return c;
     if (Boolean.getBoolean("apksim.noGpu") || dev.apksim.Snapshot.ON || !dev.apksim.HostOs.MAC) {
-      c = new Compiled(null, 0, "disabled", new long[3]);
+      c = new Compiled(null, 0, "disabled", Reason.shaderDisabled, new long[3]);
     } else {
       try {
         GpuNative.ensureLoaded();
@@ -191,9 +212,9 @@ public class TrackedRuntimeShader extends RuntimeShader {
         if (pipeline == 0) {
           System.err.println("[apksim] shader stays on the CPU, Metal rejected it: " + firstLine(error[0]));
         }
-        c = new Compiled(p, pipeline, pipeline == 0 ? firstLine(error[0]) : null, new long[3]);
+        c = new Compiled(p, pipeline, pipeline == 0 ? firstLine(error[0]) : null, Reason.shaderCompile, new long[3]);
       } catch (AgslTranslator.Unsupported e) {
-        c = new Compiled(null, 0, e.getMessage(), new long[3]);
+        c = new Compiled(null, 0, e.getMessage(), Reason.shaderTranslation, new long[3]);
       }
     }
     PROGRAMS.put(source, c);
@@ -335,13 +356,14 @@ public class TrackedRuntimeShader extends RuntimeShader {
     long[] textures = new long[names.size()];
     int signature = 0;
     for (int i = 0; i < textures.length; i++) {
-      if (!(inputs.get(names.get(i)) instanceof BitmapShader bs) || bs.getLocalMatrix(local)) return null;
+      if (!(inputs.get(names.get(i)) instanceof BitmapShader bs)) return Reason.shaderInput.reject();
+      if (bs.getLocalMatrix(local)) return Reason.shaderSampling.reject();
       Bitmap b = org.robolectric.util.ReflectionHelpers.getField(bs, "mBitmap");
       if (b == null || !clamps(bs, "mTileX") || !clamps(bs, "mTileY") || bs.getFilterMode() != BitmapShader.FILTER_MODE_LINEAR) {
-        return null;
+        return Reason.shaderSampling.reject();
       }
       textures[i] = GpuBitmaps.texture(b);
-      if (textures[i] == 0) return null;
+      if (textures[i] == 0) return Reason.shaderTexture.reject();
       signature = signature * 31 + System.identityHashCode(b) * 17 + b.getGenerationId();
     }
     signatureOut[0] = signature;
@@ -406,7 +428,9 @@ public class TrackedRuntimeShader extends RuntimeShader {
    * CPU renderer to draw, or null if this one must draw on the CPU.
    */
   Shader gpuOutput(Canvas c, int x, int y, int w, int h) {
-    if (uniforms == null || w <= 0 || h <= 0 || (long) w * h * 4 > (1L << 28)) return null;
+    if (w <= 0 || h <= 0) return null;
+    if (uniforms == null) return compiled.fallback().reject();
+    if ((long) w * h * 4 > (1L << 28)) return Reason.shaderSize.reject();
     synchronized (TrackedRuntimeShader.class) {
       // Inputs (`uniform shader`) drawn as a paint: image BitmapShaders are bound as textures; anything else, the CPU.
       long[] inputTextures = null;
@@ -415,16 +439,16 @@ public class TrackedRuntimeShader extends RuntimeShader {
       int inputSig = sig[0];
       getLocalMatrix(local);
       local.getValues(localValues);
-      if (localValues[6] != 0f || localValues[7] != 0f || localValues[8] != 1f) return null;
+      if (localValues[6] != 0f || localValues[7] != 0f || localValues[8] != 1f) return Reason.shaderMatrix.reject();
       if (!(c instanceof RecordingCanvas)) {
         // A Picture's canvas records the draw for later (it is no RecordingCanvas): a bitmap shared between its draws
         // would show the last one's pixels in all of them, so HWUI's CPU shader draws it.
-        if (c.getClass().getName().startsWith("android.graphics.Picture$")) return null;
+        if (c.getClass().getName().startsWith("android.graphics.Picture$")) return Reason.shaderPicture.reject();
         // A software Canvas (Canvas(bitmap)) draws at once, so one bitmap per shader serves every such draw: a slot
         // per canvas would fill the slots with canvases an app makes per draw.
-        if (!buildTransform(x, y)) return null;
+        if (!buildTransform(x, y)) return Reason.shaderMatrix.reject();
         long handle = submit(inputTextures, w, h);
-        if (handle == 0 || !GpuNative.collect(handle, scratchFor(w, h))) return null;
+        if (handle == 0 || !GpuNative.collect(handle, scratchFor(w, h))) return Reason.shaderMetal.reject();
         if (immediate == null || immediate.getWidth() != w || immediate.getHeight() != h) {
           immediate = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         }
@@ -441,7 +465,7 @@ public class TrackedRuntimeShader extends RuntimeShader {
       int uniformBytes = compiled.program().uniformBytes();
       // More than MAX_SLOTS draws of one shader in a frame (or a test run, where no frame boundary moves the slots
       // on): HWUI's CPU shader draws the rest. A one-off bitmap per draw held native pixels until a collection.
-      if (slot == null) return null;
+      if (slot == null) return Reason.shaderSlots.reject();
       boolean sameMatrix = slot.lastLocal != null && Arrays.equals(localValues, slot.lastLocal);
       boolean sameArea = slot.output != null && sameMatrix && x == slot.lastX && y == slot.lastY && w == slot.lastW && h == slot.lastH;
       if (sameArea && slot.uniformsMatch(uniforms, uniformBytes) && inputSig == slot.lastInputSignature) {
@@ -459,7 +483,7 @@ public class TrackedRuntimeShader extends RuntimeShader {
         reuses++;
         return slot.output;
       }
-      if (!buildTransform(x, y)) return null;
+      if (!buildTransform(x, y)) return Reason.shaderMatrix.reject();
       long t0 = System.nanoTime();
       boolean pipeline = allowPipeline && sameArea;
       if (slot.pending != 0) {
@@ -480,14 +504,14 @@ public class TrackedRuntimeShader extends RuntimeShader {
         // An animation: start this frame's pixels and show last frame's, one frame behind, so the
         // main thread never waits for the GPU.
         slot.pending = submit(inputTextures, w, h);
-        if (slot.pending == 0) return null;  // no target, or too many inputs: the CPU, and nothing recorded as done
+        if (slot.pending == 0) return Reason.shaderMetal.reject();  // no target, or too many inputs: the CPU, and nothing recorded as done
         slot.pendingW = w;
         slot.pendingH = h;
         IN_FLIGHT.add(this);
       } else {
         // First appearance, move/resize, or offscreen Canvas: wait for exact pixels for this draw.
         long handle = submit(inputTextures, w, h);
-        if (!GpuNative.collect(handle, scratchFor(w, h))) return null;
+        if (!GpuNative.collect(handle, scratchFor(w, h))) return Reason.shaderMetal.reject();
         slot.publish(x, y, w, h);
       }
       renderNanos += System.nanoTime() - t0;
