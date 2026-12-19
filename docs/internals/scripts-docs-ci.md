@@ -196,6 +196,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   artifact in the same run) (see "Releases" and "Releases from candidates"),
   `gen-device-skins.java` (every built-in skin, see `Fold`), `fold-frames.m` (the fold animation rendered
   from a skin's frames, no app: see `Fold`),
+  `visual-conformance.py` (local API 36 and apksim paired pixels, motion, accessibility and object lifetimes,
+  docs/conformance.md "Visual and motion checks"), `visual-conformance-check.py` (synthetic comparator cases in
+  ci-smoke.sh's app leg, also checks visual-budget.json against the PR base in the changes job),
   `gen-window-frames.py` and `window-frames-check.py` (each window's frame of the test app's window screens on an API 36
   emulator, `testapks/composeapp/window-frames-api36.tsv`, against apksim's `windows`; scenes in `window-frames-scenes.txt`,
   known differences in `testapks/composeapp/window-frames-known.tsv`; docs/conformance.md "Window frames"; the check is

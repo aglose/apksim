@@ -26,6 +26,7 @@ limit() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@";
 if part app; then
 # scripts/conformance.py reads `am instrument` output and tables two runs (docs/conformance.md); no device needed.
 python3 "$ROOT/scripts/conformance-check.py"
+python3 "$ROOT/scripts/visual-conformance-check.py"
 docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --exit-after-first-frame --shot first.png --jvm -Xlog:cds app.apk \
   > "$OUT/first.log" 2>&1 || { cat "$OUT/first.log"; exit 1; }
 grep first-frame "$OUT/first.log"

@@ -36,6 +36,47 @@ can stop responding; the script refuses to run while that dialog has the focus (
 RootViewWithoutFocusException otherwise). `scripts/conformance-check.py` (CI, `ci-smoke.sh`) checks the script's
 reading of `am instrument` output and its table without a device.
 
+## Visual and motion checks
+
+`scripts/visual-conformance.py` runs one instrumentation test twice, on an API 36 emulator and on apksim.
+It compares Home and Trips in both themes, then grades 12 consecutive frames each of a Material sheet opening,
+a dialog scaling in, a list fling and the switch to Trips. The captures use Compose's paused test clock. The times
+are 16 to 192 ms after each action, independent of how long adb, rendering or writing a PNG takes. This checks
+what is drawn at each animation time. It does not measure real-time frame delivery.
+
+Use a disposable API 36 AVD with no cutout, gesture navigation and the default font scale and language. Start it
+at 822×1782 and 320 dpi (or set these with `adb shell wm size` and `wm density` as for `scripts/both.py`).
+Turn off system window and transition animations on that AVD, leaving the animator scale at 1. The runner uses
+`conformance.py`'s install safeguards and refuses an existing app, test or Test Services package. Have apksim
+built at the revision being measured, adb on PATH, and Pillow installed in the Python environment.
+
+```bash
+(cd testapks/composeapp && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+python3 scripts/visual-conformance.py --emulator emulator-5580 \
+  --services ~/.gradle/caches/modules-2/files-2.1/androidx.test.services/test-services/1.6.0/*/*.apk \
+  --out work/visual-1
+```
+
+Use a fresh output directory. Open `report.md` there for the commit (marked if dirty), both PNGs per frame,
+white-on-black maps of pixels over budget, and accessibility diffs. Exit 0 means all checks passed, 1 means
+a difference exceeded a limit, and 2 means setup or capture failed. The comparison is deliberately strict.
+
+- Both hosts reserve 48 px at each end for the system bars. Compare every remaining pixel. A pixel counts if any
+  RGB channel differs by more than 8. Inside text bounds from either tree the match must be at the same position.
+  Elsewhere both colours may match within one pixel of their positions in the other image, excluding text. This
+  lets an antialiased edge move a pixel while still catching an erased stroke. At most 1% may differ.
+- Mean absolute error across all RGB channels at the original coordinates must also be at most 1 on the 0–255
+  scale. This catches e.g. a tint below the channel threshold. Each frame must pass both limits. A motion
+  sequence with no change fails. CI rejects increases to any limit in `scripts/visual-budget.json`.
+- The active accessibility tree must match in structure, class, text, content description and exact screen bounds
+  below redundant window wrappers. The raw trees and frame times are in each side's `frames.json`.
+- Five dialog open/close cycles leave weak references to the image views, their bitmaps and click listeners.
+  Anything still reachable after eight collection and idle attempts fails the check on that side. Retention at
+  that point warrants investigation and does not by itself prove a permanent leak.
+
+This is a local diagnostic. CI runs `scripts/visual-conformance-check.py` on synthetic data without an emulator.
+There are no exceptions for known differences, including one-pixel label bounds and the dialog background dim.
+
 ## Where the tests come from
 
 The plan was AndroidX's own device tests, built from the AndroidX repository's playground projects. Running that

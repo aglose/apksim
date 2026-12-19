@@ -76,6 +76,13 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
 `e-`, `s-` and `c-NAME.png` (side by side plus a difference map; `work/cmp/.venv` has Pillow). `scripts/vshift.py`
 measures a vertical offset between two shots. Under heavy machine load the emulator lags by seconds and its system
 server can ANR; `both.py` retakes shots until the two agree.
+
+`VisualConformanceTest` (only with `-e visualRun ID`, scripts/visual-conformance.py) uses the real Root and
+HomeScreen with a fixed 4000 px/s fling and Material sheet, and a dialog with an AndroidView to track release.
+It reserves and consumes 24 dp at top and bottom because the two instrumentation hosts dispatch different system
+insets. Its clock is paused, advanced a frame before each shot, with waitForIdle for layout and draw.
+UiAutomation's cache is cleared before walking the active window. Test Storage carries the PNGs and frames.json
+under the run ID. See docs/conformance.md "Visual and motion checks".
 `ApksimCmp30` is the same on Android 11 (`system-images;android-30;google_apis;arm64-v8a`, `pixel_2`, 2 GB), the
 ground truth for an app that targets 28 and tests on API 30. `avdmanager create avd` refuses that image here ("Package
 path is not valid": the SDK manager's XML is newer than the tool), so the AVD is `ApksimCmp36`'s `config.ini` with
