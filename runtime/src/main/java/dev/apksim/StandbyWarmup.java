@@ -22,7 +22,7 @@ import org.robolectric.shadows.ShadowLooper;
  * sandbox of its own.
  */
 @RunWith(SimRunner.class)
-@Config(sdk = 36)
+@Config(sdk = 37)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)

@@ -219,6 +219,13 @@ public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
     }, count -> new ConnectivityManager.TooManyRequestsException());
   }
 
+  @Override
+  public void setNetworkCapabilities(Network network, NetworkCapabilities networkCapabilities) {
+    // Robolectric 4.18+ notifies registered callbacks from setNetworkCapabilities; rematch() owns delivery here.
+    setNetworkCallbacksEnabled(false);
+    super.setNetworkCapabilities(network, networkCapabilities);
+  }
+
   /** Robolectric's record of the callback (register) and ours, together under TRACKED: expire() and unregister see both or neither. */
   private void track(Runnable register, Tracked t) {
     track(register, t, 0);
@@ -231,6 +238,7 @@ public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
   private void track(Runnable register, Tracked t, int timeoutMs) {
     synchronized (TRACKED) {
       checkLimit(t.cb);
+      setNetworkCallbacksEnabled(false);
       register.run();
       SystemLimits.add(SystemLimits.Kind.NETWORK_REQUESTS, t.cb, null);
       TRACKED.put(t.cb, t);

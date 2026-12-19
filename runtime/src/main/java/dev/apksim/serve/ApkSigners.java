@@ -43,8 +43,8 @@ public final class ApkSigners {
   // Public for `apksim replay` (dev.apksim.ReplayPlan), which applies the same signer rule: internal to apksim, not an
   // API anyone else builds on.
   private static final int V2 = 0x7109871a, V3 = 0xf05368c0;
-  /** The API level a v3 signer must cover (apksim runs every app as API 36). */
-  static final int SDK = 36;
+  /** The API level a v3 signer must cover (apksim runs every app as API 37). */
+  static final int SDK = 37;
   /** Reads at most this much of the signing block (real ones are a few KB; a big one is padding). */
   private static final long MAX_BLOCK = 16L << 20;
   private static final int CHUNK = 1 << 20;

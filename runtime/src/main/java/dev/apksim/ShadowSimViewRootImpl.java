@@ -53,10 +53,10 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
    * ({@link Host#syncWindowPositions}) left its nodes at the top left. Insets are worked out from the frame as
    * Robolectric gave it, as before.
    */
-  @Implementation(minSdk = 36)
-  protected void setFrame(Rect frame, boolean withinRelayout) {
+  @Implementation(minSdk = 37)
+  protected void setFrame(Rect frame) {
     org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "setFrame",
-        ClassParameter.from(Rect.class, frame), ClassParameter.from(boolean.class, withinRelayout));
+        ClassParameter.from(Rect.class, frame));
     View view = realObject.getView();
     if (view == null || TestActivities.testRun()) return;
     // Measured already: a relayout comes after the traversal's measure, before its layout.

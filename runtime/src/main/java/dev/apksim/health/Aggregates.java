@@ -235,9 +235,7 @@ final class Aggregates {
       value = of(s.result(), v);
     }
     @SuppressWarnings({"unchecked", "rawtypes"})
-    AggregateResult<?> out = new AggregateResult(value);
-    out.setDataOrigins(new ArrayList<>(origins));
-    if (zone != null) out.setZoneOffset(zone);
+    AggregateResult<?> out = new AggregateResult(value, zone, AggregateResult.convertDataOrigins(new ArrayList<>(origins)));
     return out;
   }
 

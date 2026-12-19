@@ -29,6 +29,7 @@ build.TYPE	unknown	(b) Build field is `unknown`: not set by Robolectric; `--buil
 build.USER	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
 build.serial	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
 build.version.INCREMENTAL	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
+build.version.SDK_INT	37	(b) by design: apksim runs the Android 17 (API 37) framework; device-probe-api36.tsv is from an API 36 emulator
 codec.aac.encoder	false	(a) encoders are not simulated (running instances and test runs list decoders only)
 codec.h264.encoder	false	(a) encoders are not simulated (running instances and test runs list decoders only)
 codec.hevc.decoder	false	(a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox)
@@ -40,7 +41,6 @@ conn.linkProperties.dns	0	(b) LinkProperties has no DNS servers
 display.flags.secure	false	(b) default display lacks FLAG_SECURE (a device's has it)
 display.hdrCaps	null	(a) Display.getHdrCapabilities() is null (device: an object with an empty or filled list): `.supportedHdrTypes` throws NullPointerException
 display.hdrTypes	EXCEPTION:NullPointerException	(a) follows display.hdrCaps: NullPointerException
-display.supportedModes	0	(a) Display.getSupportedModes() is empty: an app picking the best mode (maxByOrNull, first()) fails or finds none
 feature.hardware.camera	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
 feature.hardware.camera.any	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
 feature.hardware.microphone	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated

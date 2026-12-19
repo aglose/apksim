@@ -95,7 +95,8 @@ public final class Devices {
     @Override
     protected BluetoothGatt connectGatt(Context context, boolean autoConnect, BluetoothGattCallback callback, int transport,
         int phy, Handler handler) {
-      return self.connectGatt(context, autoConnect, callback, transport, false, phy, handler);
+      return self.connectGatt(context, autoConnect, callback, transport, false, phy,
+          handler == null ? Runnable::run : handler::post);
     }
 
     @Implementation

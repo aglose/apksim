@@ -92,9 +92,9 @@ public class SimRunner extends RobolectricTestRunner {
       .bind(SdkPicker.class, OneSdk.class).build();
 
   /**
-   * Every test runs on the one framework this runtime ships (API 36), whatever the APK targets. Robolectric's picker
-   * takes the manifest's targetSdk when a class has no @Config(sdk): an app targeting 37, which is not enabled, had its
-   * test classes left with no tests to run (Host itself carries @Config(sdk = 36)).
+   * Every test runs on the one framework this runtime ships (API 37), whatever the APK targets. Robolectric's picker
+   * takes the manifest's targetSdk when a class has no @Config(sdk): an app targeting a newer SDK, which is not enabled, had its
+   * test classes left with no tests to run (Host itself carries @Config(sdk = 37)).
    */
   public static final class OneSdk implements SdkPicker {
     private final SdkCollection sdks;
@@ -106,7 +106,7 @@ public class SimRunner extends RobolectricTestRunner {
 
     @Override
     public List<Sdk> selectSdks(ConfigurationStrategy.Configuration configuration, UsesSdk usesSdk) {
-      return List.of(sdks.getSdk(36));
+      return List.of(sdks.getSdk(37));
     }
   }
 
@@ -693,7 +693,7 @@ public class SimRunner extends RobolectricTestRunner {
 
   @Override
   protected Config buildGlobalConfig() {
-    return new Config.Builder().setSdk(36).build();
+    return new Config.Builder().setSdk(37).build();
   }
 
   @Override
