@@ -47,7 +47,7 @@ static int s_system_property_get(const char *n, char *v) {
 static void *s_system_property_find(const char *n) { return NULL; }
 // No property is found, so a caller has no prop_info to read: the readers take the NULL it should not pass them.
 static void s_system_property_read_callback(const void *pi, void (*cb)(void *, const char *, const char *, unsigned), void *cookie) {}
-static int s_api_level(void) { return 36; }
+static int s_api_level(void) { return 37; }
 static void s_set_abort_message(const char *m) { fprintf(stderr, "F/libc: %s\n", m); }
 static void s_noop(void) {}
 static int s_zero(void) { return 0; }

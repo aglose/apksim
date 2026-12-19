@@ -86,13 +86,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless
   `-Dapksim.deps=true` in a running instance (read at start and again by `Probes.reload` as a standby takes the launch, so `--record-deps --standby` is warm; test runs never). Re-copy the file and put the two
   lines back at every Robolectric upgrade.
-  The copy's `Theme.SetTo` and `Theme.ApplyStyle` also allocate only what they copy (marked `apksim:` in the file;
-  re-apply with the hooks). Robolectric's `SetTo` made a `ThemePackage` (a 256-slot array) for each of the 256 package
-  ids the source theme lacks and an entry object for every unset attribute slot, ~270 KB a copy, and every
-  `ContextThemeWrapper` an app makes copies its parent's theme: 15 of 326 main-thread samples of a Material Views
-  app's launch, which went from 605 to 521 ms (launch.md "Apps the cache was not trained on"). A null package,
-  type or entry reads as unset, as before; a type the source lacks is now cleared in the copy, as in AOSP's code
-  (the port skipped it).
+  Robolectric 4.18.1 adopted the sparse `Theme.SetTo` and reverse-loop `Theme.ApplyStyle` optimizations upstream;
+  apksim's copy keeps only clearing absent types (`packages_[p].types[t] = null`) in `Theme.SetTo`.
 - The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
   Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
   `com.google.common` imports must be changed the same way, or it compiles against nothing.

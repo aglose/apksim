@@ -18,7 +18,7 @@ title: Limitations
 
 | Area | How apksim handles it |
 |---|---|
-| **Android framework & UI** | Real AOSP Android 16 (API 36), Skia, HWUI, and SQLite. |
+| **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. |
 | **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
 | **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. |
 | **Other apps & intents** | No other apps are installed. `http(s)` and `mailto` open on the Mac; sharing uses macOS share sheet; a stand-in browser answers OAuth browser checks, and a stand-in WebView provider (`com.google.android.webview`, package metadata only) answers `WebView.getCurrentWebViewPackage()` and `getPackageInfo`. Opening Android's general Settings (not for a result) shows a notice that points to the `locale` command and `--locale` for the language; Wi-Fi Settings, and general Settings asked for with a package, throw `ActivityNotFoundException` for the app to catch. |
@@ -48,9 +48,9 @@ The supported answer today is one process per app. An app whose processes keep s
 <div class="sim-cards sim-cards--2" markdown>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Android version</div>
-**Single OS version (Android 16 / API 36)**
+**Single OS version (Android 17 / API 37)**
 
-Apps targeting any `targetSdk` run on Android 16, with `targetSdk`-gated compatibility flags answered per app. Older Android system images (e.g. API 30) are not bundled — use an emulator to test OS-version-specific quirks.
+Apps targeting any `targetSdk` run on Android 17, with `targetSdk`-gated compatibility flags answered per app. Older Android system images (e.g. API 30) are not bundled — use an emulator to test OS-version-specific quirks.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Native code</div>

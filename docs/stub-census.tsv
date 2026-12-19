@@ -101,7 +101,7 @@ android.content.res.AssetManager	nativeGetParentThemeIdentifier	(JI)I	unshadowed
 android.content.res.AssetManager	nativeGetResourceArray	(JI[I)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceArraySize	(JI)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceBagValue	(JIILandroid/util/TypedValue;)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
-android.content.res.AssetManager	nativeGetResourceConfigurations	(J)[Landroid/content/res/Configuration;	unshadowed	internal
+android.content.res.AssetManager	nativeGetResourceConfigurations	(J)[Landroid/content/res/Configuration;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceEntryName	(JI)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceIdentifier	(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceIntArray	(JI)[I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
@@ -123,7 +123,7 @@ android.content.res.AssetManager	nativeOpenXmlAssetFd	(JILjava/io/FileDescriptor
 android.content.res.AssetManager	nativeResolveAttrs	(JJII[I[I[I[I)Z	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeRetrieveAttributes	(JJ[I[I[I)Z	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeSetApkAssets	(J[Landroid/content/res/ApkAssets;ZZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager14	internal
-android.content.res.AssetManager	nativeSetConfiguration	(JIILjava/lang/String;[Ljava/lang/String;IIIIIIIIIIIIIIIIIZ)V	unshadowed	internal
+android.content.res.AssetManager	nativeSetConfiguration	(JIILjava/lang/String;[Ljava/lang/String;IIIIIIIIIIIIIIIIIZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager14	internal
 android.content.res.AssetManager	nativeSetOverlayConstraints	(JII)V	unshadowed	internal
 android.content.res.AssetManager	nativeSetResourceResolutionLoggingEnabled	(JZ)V	unshadowed	internal
 android.content.res.AssetManager	nativeThemeApplyStyle	(JJIZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
@@ -639,7 +639,7 @@ android.graphics.HardwareRenderer	nClearSyncTransaction	(J)V	unshadowed	internal
 android.graphics.HardwareRenderer	nCopyLayerInto	(JJJ)Z	native-runtime	internal
 android.graphics.HardwareRenderer	nCopySurfaceInto	(Landroid/view/Surface;IIIILandroid/graphics/HardwareRenderer$CopyRequest;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nCreateHardwareBitmap	(JII)Landroid/graphics/Bitmap;	native-runtime	internal
-android.graphics.HardwareRenderer	nCreateProxy	(ZJZ)J	native-runtime	internal
+android.graphics.HardwareRenderer	nCreateProxy	(ZJZ)J	shadowed-by org.robolectric.shadows.ShadowHardwareRenderer	internal
 android.graphics.HardwareRenderer	nCreateRootRenderNode	()J	native-runtime	internal
 android.graphics.HardwareRenderer	nCreateTextureLayer	(J)J	shadowed-by org.robolectric.shadows.ShadowHardwareRenderer	internal
 android.graphics.HardwareRenderer	nDeleteProxy	(J)V	native-runtime	internal
@@ -721,7 +721,7 @@ android.graphics.ImageDecoder	nCreate	(Ljava/io/FileDescriptor;JZLandroid/graphi
 android.graphics.ImageDecoder	nCreate	(Ljava/io/InputStream;[BZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nCreate	(Ljava/nio/ByteBuffer;IIZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nCreate	([BIIZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
-android.graphics.ImageDecoder	nDecodeBitmap	(JLandroid/graphics/ImageDecoder;ZIILandroid/graphics/Rect;ZIZZZJZJ)Landroid/graphics/Bitmap;	native-runtime	internal
+android.graphics.ImageDecoder	nDecodeBitmap	(JLandroid/graphics/ImageDecoder;ZIILandroid/graphics/Rect;ZIZZZJZJ)Landroid/graphics/Bitmap;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nGetColorSpace	(J)Landroid/graphics/ColorSpace;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nGetMimeType	(J)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nGetPadding	(JLandroid/graphics/Rect;)V	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
@@ -1620,7 +1620,7 @@ android.media.AudioSystem	getDeviceConnectionState	(ILjava/lang/String;)I	unshad
 android.media.AudioSystem	getDevicesForAttributes	(Landroid/media/AudioAttributes;IZ[Landroid/media/AudioDeviceAttributes;)I	unshadowed	internal
 android.media.AudioSystem	getDevicesForRoleAndCapturePreset	(IILjava/util/List;)I	unshadowed	public
 android.media.AudioSystem	getDevicesForRoleAndStrategy	(IILjava/util/List;)I	unshadowed	public
-android.media.AudioSystem	getDirectPlaybackSupport	(Landroid/media/AudioFormat;Landroid/media/AudioAttributes;I)I	unshadowed	public
+android.media.AudioSystem	getDirectPlaybackSupport	(Landroid/media/AudioFormat;Landroid/media/AudioAttributes;I)I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	public
 android.media.AudioSystem	getDirectProfilesForAttributes	(Landroid/media/AudioAttributes;ILjava/util/List;)I	unshadowed	public
 android.media.AudioSystem	getForceUse	(I)I	unshadowed	public
 android.media.AudioSystem	getHwOffloadFormatsSupportedForBluetoothMedia	(ILjava/util/ArrayList;)I	unshadowed	public
@@ -1666,7 +1666,7 @@ android.media.AudioSystem	nativeGetSpatializer	(Landroid/media/INativeSpatialize
 android.media.AudioSystem	native_getMaxChannelCount	()I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
 android.media.AudioSystem	native_getMaxSampleRate	()I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
 android.media.AudioSystem	native_getMinSampleRate	()I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
-android.media.AudioSystem	native_get_offload_support	(IILjava/lang/Object;I)I	unshadowed	internal
+android.media.AudioSystem	native_get_offload_support	(IILjava/lang/Object;I)I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
 android.media.AudioSystem	native_register_dynamic_policy_callback	()V	unshadowed	internal
 android.media.AudioSystem	native_register_recording_callback	()V	unshadowed	internal
 android.media.AudioSystem	native_register_routing_callback	()V	unshadowed	internal
@@ -1753,7 +1753,7 @@ android.media.AudioTrack	native_get_position	()I	unshadowed	internal
 android.media.AudioTrack	native_get_timestamp	([J)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_get_underrun_count	()I	unshadowed	internal
 android.media.AudioTrack	native_get_written_frames_count	()J	unshadowed	internal
-android.media.AudioTrack	native_is_direct_output_supported	(IILjava/lang/Object;III)Z	unshadowed	internal
+android.media.AudioTrack	native_is_direct_output_supported	(IILjava/lang/Object;III)Z	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_pause	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_release	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	public
 android.media.AudioTrack	native_reload_static	()I	unshadowed	internal
@@ -1774,7 +1774,7 @@ android.media.AudioTrack	native_set_playback_params	(Landroid/media/PlaybackPara
 android.media.AudioTrack	native_set_playback_rate	(I)I	unshadowed	internal
 android.media.AudioTrack	native_set_pos_update_period	(I)I	unshadowed	internal
 android.media.AudioTrack	native_set_position	(I)I	unshadowed	internal
-android.media.AudioTrack	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[ILjava/lang/Object;III[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;Ljava/lang/String;)I	unshadowed	internal
+android.media.AudioTrack	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[ILjava/lang/Object;III[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;Ljava/lang/String;)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_start	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_stop	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_write_byte	([BIIIZ)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
@@ -2225,7 +2225,7 @@ android.media.audiofx.Visualizer	native_setPeriodicCapture	(IZZ)I	unshadowed	int
 android.media.audiofx.Visualizer	native_setScalingMode	(I)I	unshadowed	internal
 android.media.audiofx.Visualizer	native_setup	(Ljava/lang/Object;I[ILandroid/os/Parcel;)I	unshadowed	internal
 android.media.audiopolicy.AudioProductStrategy	native_get_audio_attributes_for_legacy_stream	(ILandroid/media/AudioAttributes$Builder;)I	unshadowed	internal
-android.media.audiopolicy.AudioProductStrategy	native_get_legacy_stream_for_audio_attributes	(Landroid/media/AudioAttributes;)I	unshadowed	internal
+android.media.audiopolicy.AudioProductStrategy	native_get_legacy_stream_for_audio_attributes	(Landroid/media/AudioAttributes;)I	shadowed-by org.robolectric.shadows.ShadowAudioProductStrategy	internal
 android.media.audiopolicy.AudioProductStrategy	native_list_audio_product_strategies	(Ljava/util/ArrayList;)I	unshadowed	public
 android.media.audiopolicy.AudioVolumeGroup	native_list_audio_volume_groups	(Ljava/util/ArrayList;)I	unshadowed	internal
 android.media.tv.tuner.Descrambler	nativeAddPid	(IILandroid/media/tv/tuner/filter/Filter;)I	unshadowed	internal

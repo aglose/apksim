@@ -182,9 +182,9 @@ RUN cd /opt/apksim/work && ALL="$(ls runtime/lib/android-all-instrumented-*.jar 
     java -XX:+UseSerialGC -Xmx2g -XX:TieredStopAtLevel=1 -cp "$CP" dev.apksim.FrameworkFlattener \
       "$ALL" runtime/android-all-flat.jar apksim.jar runtime/lib && \
     zip -q -d "$ALL" '*.class' && rm -f runtime/android-all-flat.jar.stamp
-# Android 15+ frameworks run on android-all's own libandroid_runtime, and 16-robolectric-13921718-i7 has none for
-# linux/aarch64: an arm64 build takes the one from its respin, which docker-build.sh puts in linux-arm64/ (see
-# build.gradle.kts, linuxArm64Runtime). Either way both Robolectric libraries must be there for this CPU.
+# Android 15+ frameworks run on android-all's own libandroid_runtime. 17-robolectric-16653203-i7 ships
+# native/linux/aarch64/libandroid_runtime.so directly; linux-arm64/ stays as a fallback if a jar ever lacks it.
+# Either way both Robolectric libraries must be there for this CPU.
 COPY linux-arm64 /tmp/linux-arm64
 RUN cd /opt/apksim/work/runtime && \
     if [ ! -e libandroid_runtime.so ] && [ "$(uname -m)" = aarch64 ]; then cp /tmp/linux-arm64/libandroid_runtime.so .; fi && \

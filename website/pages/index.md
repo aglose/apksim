@@ -117,16 +117,16 @@ apksim app-debug.apk
 | **App on screen** | 0.2–0.5 s warm, 1.1–1.6 s cold | 8–9 s from snapshot, 18 s from boot |
 | **Idle memory** | ~70–245 MB | 3–4 GB |
 | **4,107 device tests** | 4.7 min on Mac, 8.3 min in Linux container | ~19 min on two CI emulators |
-| **What runs** | AOSP Android 16 framework + app DEX & native libs in one process | Full virtual device: Linux kernel, system server, system apps |
+| **What runs** | AOSP Android 17 framework + app DEX & native libs in one process | Full virtual device: Linux kernel, system server, system apps |
 
-Measured on an M4 Pro. See [Performance](performance.md) for full benchmarks and [Features](features.md) for the complete comparison. apksim has no Play Services and runs apps on Android 16 (API 36) — read [Limitations](limitations.md) before relying on it for device-specific behaviour.
+Measured on an M4 Pro. See [Performance](performance.md) for full benchmarks and [Features](features.md) for the complete comparison. apksim has no Play Services and runs apps on Android 17 (API 37) — read [Limitations](limitations.md) before relying on it for device-specific behaviour.
 
 ## How it works
 
 Three kinds of code share one native address space:
 
 - **The app's DEX code** is translated lazily to JVM bytecode, class by class, and JIT-compiled by HotSpot.
-- **The Android framework** is AOSP's own Android 16 code, with stand-ins where a device has a system server or other apps.
+- **The Android framework** is AOSP's own Android 17 code, with stand-ins where a device has a system server or other apps.
 - **The APK's arm64 native libraries** are mapped directly by an ELF loader and execute natively on the CPU.
 
 [![apksim system design: ways in, the launch, what runs inside the one process, what comes out, and the hosts it runs on](architecture.svg)](architecture.svg)
