@@ -107,7 +107,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
   back, the saved bundle, a crash bundle), `replay-check.py` (ci-smoke replay leg, the test app with the
-  fixture stopped, including takeover at a recorded touch down, a live tap and an out-of-range cutoff),
+  fixture stopped, including comparisons at quiet and mid-touch cutoffs, a live tap after cancellation,
+  the checkpoint boundary, invalid offsets, conflicting input mode and missing timestamps),
   `replay-adb.py` (a flight recording replayed on a device over adb, shipped in
   releases; `replay-adb-check.py` checks its plan on a synthetic bundle, no device), `device-profile-json-check.py` (JSON device profiles, the default profile, the `wear` and `auto` presets), `beam-device-check.py` (`apksim beam
   to-device` against a stand-in `adb` and a temporary state folder), `check-device-proxy.sh [APK[=yes|no]...]` (a device

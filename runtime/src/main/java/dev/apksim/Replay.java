@@ -105,6 +105,8 @@ final class Replay {
   private long quietSince;
   private String result;  // null while running
   private int pointers;
+  private SimWindow.Event lastTouch;
+  private boolean cutoffCompared;
   /** Characters the journal left out (password fields, pasted text), typed here as `x`. */
   private int leftOut;
   /** What the app asked of the recorded network (Net.replayReport), once the replay is over; null with a live network. */
@@ -126,7 +128,8 @@ final class Replay {
     cpWall = (long) num(checkpoint.get("wall"));
     Map<String, Object> window = ReplayPlan.map(manifest.get("window"));
     untilMs = Long.parseLong(plan.getProperty("untilMs", "-1"));
-    long saved = window != null && window.get("uptimeAtSave") != null ? (long) num(window.get("uptimeAtSave")) : -1;
+    endUptime = untilMs >= 0 ? Long.parseLong(plan.getProperty("cutoffUptime"))
+        : window != null && window.get("uptimeAtSave") != null ? (long) num(window.get("uptimeAtSave")) : -1;
     windowTo = untilMs >= 0 ? cpWall + untilMs : window != null && window.get("to") != null ? (long) num(window.get("to")) : 0;
     compareMode = plan.getProperty("compare", "all");
     Path avi = dir.resolve("screen.avi");
@@ -158,9 +161,6 @@ final class Replay {
         if ((long) num(m.get("t")) >= cpUptime && m.get("secret") instanceof String s) eventsOf.merge(s, 1, Integer::sum);
       }
     }
-    // The viewer scrubs by wall time (w), but the Host dispatches by uptime (t). Anchor the
-    // remaining wait at the last included event, bounded by the next event or save.
-    long lastWall = cpWall, lastTime = cpUptime, bound = saved;
     // --input none: the checkpoint only (scripts/journey.py drives from there).
     if (journal != null && !"none".equals(plan.getProperty("input"))) {
       int down = 0;
@@ -171,15 +171,7 @@ final class Replay {
           long at = (long) num(m.get("t"));
           long wall = (long) num(m.get("w"));
           if (at < cpUptime) continue;  // from before the checkpoint (none are saved, but an older bundle might)
-          if (untilMs >= 0) {
-            if (wall <= 0) throw new IOException("--until-ms needs dated input events");
-            if (wall > windowTo) {
-              bound = bound < 0 ? at : Math.min(bound, at);
-              continue;
-            }
-            lastWall = wall;
-            lastTime = at;
-          }
+          if (untilMs >= 0 && wall > windowTo) continue;
           if (m.get("cmd") instanceof List<?> c) {
             String[] a = c.stream().map(String::valueOf).toArray(String[]::new);
             if (a.length == 0) continue;
@@ -239,8 +231,6 @@ final class Replay {
       }
     }
     items.sort(java.util.Comparator.comparingLong(Item::t));
-    long cutoff = lastTime + (windowTo - lastWall);
-    endUptime = untilMs < 0 ? saved : bound < 0 ? cutoff : Math.min(cutoff, bound);
   }
 
   private int kept;
@@ -410,6 +400,8 @@ final class Replay {
       if (journey != null) journey.event(e, it.t - cpUptime);
       if (e.type() == SimWindow.DOWN || e.type() == SimWindow.TOUCH2_DOWN) pointers++;
       else if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL || e.type() == SimWindow.TOUCH2_UP) pointers = Math.max(0, pointers - 1);
+      if (e.type() == SimWindow.DOWN || e.type() == SimWindow.MOVE || e.type() == SimWindow.TOUCH2_DOWN
+          || e.type() == SimWindow.TOUCH2_MOVE) lastTouch = e;
       dispatched++;
       // (The journey above has the placeholder.) Into a password field only: a bundle someone else made could otherwise
       // have the password typed where it is shown or sent.
@@ -423,14 +415,18 @@ final class Replay {
     long end = endUptime >= 0 && !"none".equals(plan.getProperty("input")) ? endUptime - cpUptime : 0;
     if (now - base < end) return null;
     if (untilMs >= 0) {
-      // A takeover must not leave a finger pressed, nor turn a half-recorded tap into a click.
+      // Compare once, before a synthetic cancel can clear the recorded pressed state.
+      if (!cutoffCompared && !compareMode.equals("none")) {
+        compare(host, "cutoff", windowTo, now - base);
+        cutoffCompared = true;
+      }
+      // Return to the Host to dispatch the cancel before the next turn announces the handoff.
       if (pointers > 0) {
         pointers = 0;
         notes.add("cancelled the active touch at the replay cutoff");
-        return new SimWindow.Event(SimWindow.CANCEL, 0, 0, 0);
+        return new SimWindow.Event(SimWindow.CANCEL, lastTouch.x(), lastTouch.y(), 0);
       }
       // Hand off immediately. Waiting for quiet could run a timer well past the selected moment.
-      if (!compareMode.equals("none")) compare(host, "cutoff", windowTo, now - base);
       finish(host);
       return null;
     }

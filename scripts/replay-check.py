@@ -218,7 +218,7 @@ def replay_control(bundle, until=None):
     name = "replay-a" if until is None else "takeover"
     print(f"== replay with --control (fixture stopped, {name})")
     t0 = time.time()
-    extra = [] if until is None else ["--until-ms", str(until), "--compare", "none", "--secrets", "off"]
+    extra = [] if until is None else ["--until-ms", str(until), "--compare", "end", "--secrets", "off"]
     p, port = launch("replaycheck-" + name, ["replay", "--out", wpath(os.path.join(a.out, name)), "--headless",
                                              "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
                                              *extra, wpath(bundle)], name + ".log", port=True)
@@ -233,6 +233,7 @@ def replay_control(bundle, until=None):
     check(status.startswith("replay: matched"), f"replay matched: {status[:160]}")
     r = report(name)
     if until is not None:
+        check([p["label"] for p in r.get("points", [])] == ["cutoff"], "compared the active touch exactly once")
         check(r.get("untilMs") == until and any("cancelled the active touch" in n for n in r.get("notes", [])),
               "replayed through the selected down and cancelled it")
         check(r.get("requests", {}).get("asked", 0) > 0 and r["requests"]["unmatched"] == 0,
@@ -266,6 +267,37 @@ def replay_exit(name, bundle, extra, want, what):
     r = report(name)
     print(f"  ..    points {show(r)}")
     return r
+
+
+def cutoff_checks(bundle):
+    with zipfile.ZipFile(bundle) as z:
+        manifest = json.loads(z.read("manifest.json"))
+        journal = [json.loads(line) for line in z.read("input.jsonl").splitlines()]
+    start = manifest["checkpoint"]["wall"]
+    end = manifest["window"]["to"] - start
+    down = next(e for e in reversed(journal) if e.get("ev") == "down")
+    replay_control(bundle, down["w"] - start)
+    # The Trips screen was quiet for a second before opening the network screen.
+    opened = next(e for e in journal if e.get("cmd", [])[:1] == ["open"])
+    quiet = replay_exit("quiet", bundle, ["--until-ms", str(opened["w"] - start - 1)], 0,
+                        "default comparisons just before the open command")
+    labels = [p["label"] for p in quiet.get("points", [])]
+    check(labels[-1:] == ["cutoff"] and labels.count("cutoff") == 1
+          and quiet["events"] == sum(e["w"] < opened["w"] for e in journal),
+          "compared the quiet screen once at the cutoff without running the command")
+    zero = replay_exit("zero", bundle, ["--until-ms", "0", "--compare", "none"], 0, "checkpoint boundary")
+    check(zero.get("untilMs") == 0 and zero.get("done") == sum(e["w"] <= start for e in journal),
+          "zero includes only input at the checkpoint")
+    replay_exit("past-end", bundle, ["--until-ms", str(end + 1)], 2, "a position after the save is refused")
+    replay_exit("no-input", bundle, ["--until-ms", "0", "--input", "none"], 2, "conflicting input mode refused")
+    undated = os.path.join(a.out, "undated.apkrec")
+    with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(undated, "w") as dst:
+        for name in ("manifest.json", "checkpoint/state.bin"):
+            dst.writestr(name, src.read(name))
+        journal[0].pop("w")
+        dst.writestr("input.jsonl", json.dumps(journal[0]))
+    replay_exit("undated", undated, ["--until-ms", "0"], 2, "missing event date refused before launch")
+    check("needs dated input events" in read(os.path.join(a.out, "undated.log")), "diagnostic names the missing dates")
 
 
 def requests_line(name):
@@ -706,14 +738,7 @@ def main():
         check(qa.get("unmatched") == 0 and qa.get("recorded", 0) >= 1 and qa.get("asked") == qa.get("recorded")
               and all(e["matched"] == ["exact"] for e in qa.get("entries", []) if e["asked"]),
               f"the report lists the recorded requests, each asked again: {qa.get('asked')} of {qa.get('recorded')}, {qa.get('unmatched')} unmatched")
-        with zipfile.ZipFile(bundle) as z:
-            manifest = json.loads(z.read("manifest.json"))
-            journal = [json.loads(line) for line in z.read("input.jsonl").splitlines()]
-        down = next(e for e in reversed(journal) if e.get("ev") == "down")
-        start = manifest["checkpoint"]["wall"]
-        replay_control(bundle, down["w"] - start)
-        replay_exit("past-end", bundle, ["--until-ms", str(manifest["window"]["to"] - start + 1)], 2,
-                    "a position after the save is refused")
+        cutoff_checks(bundle)
         replay_exit("replay-b", bundle, [], 0, "replay without --control")
         line = requests_line("replay-b")
         check(line is not None and line[0] == line[1] >= 1 and line[2] == 0, f"stderr's summary counts them: {line}")
@@ -779,7 +804,8 @@ def main():
             if p.poll() is None:
                 p.kill()
         if a.image:
-            for n in ["rec", "replay-a", "takeover", "past-end", "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
+            for n in ["rec", "replay-a", "takeover", "quiet", "zero", "past-end", "no-input", "undated",
+                      "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
                 subprocess.run(["docker", "rm", "-f", f"replaycheck-{n}"], capture_output=True)
     done()
 

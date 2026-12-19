@@ -28,12 +28,13 @@ Use `--until-ms N` with `--control auto` to play through a chosen moment and lea
 The offset starts at the checkpoint. To use an event from `input.jsonl`, subtract the checkpoint's
 `wall` in `manifest.json` from the event's `w`. All input and device commands at that millisecond
 are included. The checkpoint can precede the visible recording window. Negative offsets, times
-past the save and `--input none` with a cutoff are refused.
+past the save and `--input none` with a cutoff are refused. The journal needs both wall and
+uptime timestamps. Between events, replay estimates the uptime from the surrounding timestamps.
 
 Wait for the `replay` control command to say `matched` or `diverged` before sending new input.
-A gesture still down at the cutoff gets a cancel, so a recorded release after the cutoff cannot
-complete a tap. App timers and work already in flight keep running. The network keeps its replay
-settings. Use `--secrets off` to keep password placeholders even when local values are available.
+If a finger is down, replay compares the screen before cancelling the touch at its last position.
+The recorded release after the cutoff cannot complete a tap. App timers and work already in flight
+keep running. The network keeps its replay settings. Use `--secrets off` to keep password placeholders even when local values are available.
 
 The cutoff replaces the final wait for quiet and the end comparison uses the selected time.
 For a point mid-animation, use `--compare none` if you only want to interact. The report records

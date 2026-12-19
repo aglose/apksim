@@ -120,6 +120,7 @@ Pass replay options before the bundle path, and any standard `apksim` launch fla
 | `--live-network` | Hit the real network instead of answering from the bundle's HAR |
 | `--out DIR` | Write `report.json`, recorded/replayed frames, and diff images into `DIR` |
 | `--compare all\|end\|none` | Compare frames before every gesture (`all`, default), only at the end (`end`), or never (`none`) |
+| `--until-ms N` | Replay through N milliseconds after the checkpoint. Add `--control auto` to take over there. |
 | `--threshold N` | Max differing pixels (or fraction `< 1`) before marking a point diverged |
 | `--secrets store\|off\|FILE` | Type the kept passwords (the default when the recording answers), `x` instead of them, or another account's |
 | `--journey` | Also write `journey.json` with element-targeted steps and assertions |
