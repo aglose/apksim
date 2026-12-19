@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <netdb.h>
 #include <pthread.h>
@@ -35,6 +36,7 @@ void *elf_tls_get_addr(void *index);
 // ---------------------------------------------------------------- Android-only
 
 static int *s_errno(void) { return __errno_location(); }
+void bionic_set_errno(int host) { errno = host; }
 // Bionic's GNU strerror_r is exported as __gnu_strerror_r; under _GNU_SOURCE glibc's strerror_r has the same ABI.
 static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
   if (!buf || len == 0) return "";
@@ -75,6 +77,15 @@ static int s_log_write(int prio, const char *tag, const char *msg) {
   fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", msg ? msg : "");
   return 1;
 }
+// Android's log buffers (main, crash, ...) are all stderr here.
+static int s_log_buf_write(int buf, int prio, const char *tag, const char *msg) { return s_log_write(prio, tag, msg); }
+static int s_log_buf_print(int buf, int prio, const char *tag, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = s_log_vprint(prio, tag, f, v);
+  va_end(v);
+  return r;
+}
 static void s_log_assert(const char *cond, const char *tag, const char *f, ...) {
   fprintf(stderr, "F/%s: assertion failed: %s ", tag ? tag : "", cond ? cond : "");
   if (f) {
@@ -98,9 +109,9 @@ static long s_sysconf(int name) {
     case 0x62: return sysconf(_SC_PHYS_PAGES);
     case 0x63: return sysconf(_SC_AVPHYS_PAGES);
     case 0x06: return sysconf(_SC_CLK_TCK);
-    case 0x05: return sysconf(_SC_OPEN_MAX);
     case 0x00: return sysconf(_SC_ARG_MAX);
-    case 0x01: return sysconf(_SC_CHILD_MAX);
+    case 0x05: return sysconf(_SC_CHILD_MAX);
+    case 0x0b: return sysconf(_SC_OPEN_MAX);
     default:
       errno = EINVAL;
       return -1;
@@ -191,22 +202,6 @@ static int s_getnameinfo(const struct sockaddr *sa, socklen_t len, char *host, s
   if (af & 8) f |= NI_NUMERICSERV;
   if (af & 16) f |= NI_DGRAM;
   return eai_to_android(getnameinfo(sa, len, host, hl, serv, sl, f));
-}
-
-// Signals belong to the JVM: registering handlers from a library would break it. Bionic's sigset_t is 8 bytes.
-static int s_sigaction(int s, const void *a, void *o) {
-  if (o) memset(o, 0, 32);
-  return 0;
-}
-static void *s_signal(int s, void *h) { return NULL; }
-static int s_sigemptyset(uint64_t *m) { *m = 0; return 0; }
-static int s_sigfillset(uint64_t *m) { *m = ~0ULL; return 0; }
-static int s_sigaddset(uint64_t *m, int s) { *m |= 1ULL << (s - 1); return 0; }
-static int s_sigdelset(uint64_t *m, int s) { *m &= ~(1ULL << (s - 1)); return 0; }
-static int s_sigismember(const uint64_t *m, int s) { return (int)((*m >> (s - 1)) & 1); }
-static int s_sigprocmask(int h, const uint64_t *m, uint64_t *o) {
-  if (o) *o = 0;
-  return 0;
 }
 
 // Bionic's ctype table: index with c + 1 (bits as in upstream ctype.h).
@@ -327,6 +322,11 @@ static int s_fprintf(FILE *f, const char *fmt, ...) {
   return r;
 }
 static void *s_null(void) { return NULL; }
+// An app's descriptors are never a terminal on a device; here 0 to 2 can be. glibc's termios is 60 bytes, bionic's 36.
+static int s_no_terminal(int fd) {
+  if (fcntl(fd, F_GETFD) >= 0) errno = ENOTTY;
+  return -1;
+}
 
 // setjmp: bionic's jmp_buf is 88 bytes on x86_64 and 256 on arm64, while glibc's setjmp and sigsetjmp also save the
 // signal mask after the registers, 200 and 312 bytes in all: past the end of Android's buffer (libpng keeps one in its
@@ -549,42 +549,6 @@ static int s_cxa_finalize(void *d) { return 0; }
 
 // ---------------------------------------------------------------- dynamic loader (as in ../bionic.c)
 
-static __thread const char *t_dlerror;
-const char *elf_search_dir(void);
-static void *s_dlopen(const char *name, int flags) {
-  if (!name) return RTLD_DEFAULT;
-  const char *b = strrchr(name, '/');
-  b = b ? b + 1 : name;
-  Module *m = elf_loaded(b);
-  if (m) return m;
-  char path[1200], err[256];
-  snprintf(path, sizeof path, "%s/%s", name[0] == '/' ? "" : elf_search_dir(), name[0] == '/' ? name + 1 : name);
-  m = elf_load(path, err, sizeof err);
-  if (m) return m;
-  // A system library: its symbols resolve through the shim, so hand back a harmless handle.
-  return RTLD_DEFAULT;
-}
-// Android's handles (LP64 bionic): RTLD_DEFAULT is 0 and RTLD_NEXT is -1, whatever the host's are.
-#define A_RTLD_NEXT ((void *)-1L)
-static void *s_dlsym(void *h, const char *name) {
-  void *p = NULL;
-  if (h == A_RTLD_NEXT) {
-    // Only what comes after the caller's library (elf_find_next), never its own definition (issue 875).
-    p = elf_find_next(__builtin_return_address(0), name);
-  } else {
-    if (h && h != RTLD_DEFAULT) p = elf_find(h, name);
-    if (!p) p = elf_find_global(name);
-  }
-  if (!p) p = bionic_lookup(name);
-  if (!p) t_dlerror = "symbol not found";
-  return p;
-}
-static int s_dlclose(void *h) { return 0; }
-static const char *s_dlerror(void) {
-  const char *e = t_dlerror;
-  t_dlerror = NULL;
-  return e;
-}
 static int s_dladdr(const void *a, Dl_info *i) {
   Module *m = elf_module_for(a);
   if (!m) return dladdr(a, i);
@@ -642,12 +606,10 @@ static const Entry table[] = {
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),
     E("android_fdsan_exchange_owner_tag", s_noop), E("android_fdsan_close_with_tag", close), E("android_fdsan_get_owner_tag", s_zero),
     E("__android_log_print", s_log_print), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),
-    E("__android_log_buf_write", s_log_write), E("__android_log_assert", s_log_assert), E("__android_log_is_loggable", s_log_is_loggable),
+    E("__android_log_buf_write", s_log_buf_write), E("__android_log_buf_print", s_log_buf_print), E("__android_log_assert", s_log_assert), E("__android_log_is_loggable", s_log_is_loggable),
+    E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
-    E("sigaction", s_sigaction), E("signal", s_signal), E("bsd_signal", s_signal), E("sigemptyset", s_sigemptyset),
-    E("sigfillset", s_sigfillset), E("sigaddset", s_sigaddset), E("sigdelset", s_sigdelset), E("sigismember", s_sigismember),
-    E("sigprocmask", s_sigprocmask), E("pthread_sigmask", s_sigprocmask),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
@@ -660,7 +622,7 @@ static const Entry table[] = {
     E("ATrace_beginSection", s_noop), E("ATrace_endSection", s_noop), E("ATrace_isEnabled", s_zero),
     E("ATrace_beginAsyncSection", s_noop), E("ATrace_endAsyncSection", s_noop), E("ATrace_setCounter", s_noop),
     E("__cxa_atexit", s_cxa_atexit), E("__cxa_finalize", s_cxa_finalize), E("__cxa_thread_atexit_impl", s_cxa_atexit),
-    E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror), E("dladdr", s_dladdr),
+    E("dladdr", s_dladdr),
     E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 
@@ -669,6 +631,10 @@ static void open_libz(void) { host_libz = dlopen("libz.so.1", RTLD_NOW | RTLD_LO
 
 void *bionic_lookup(const char *name) {
   if (!a_ctype['a' + 1]) init_ctype();
+  void *common = common_lookup(name);
+  if (common) return common;
+  void *wide = wchar_lookup(name);  // glibc's convert by the process's locale, "C" in the image
+  if (wide) return wide;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
   void *assets = assets_lookup(name);
@@ -686,32 +652,4 @@ void *bionic_lookup(const char *name) {
   static pthread_once_t once = PTHREAD_ONCE_INIT;
   pthread_once(&once, open_libz);
   return host_libz ? dlsym(host_libz, name) : NULL;
-}
-
-// An import nobody provides: only fatal if it is actually called, and then it says what was missing.
-#define STUBS 512
-static const char *stub_names[STUBS];
-static int stub_count;
-void stub_hit(int i) {
-  fprintf(stderr, "[apksim] native code called unsupported function: %s\n", i < stub_count ? stub_names[i] : "?");
-  errno = ENOSYS;
-}
-extern char stub_table[];
-#ifdef __x86_64__
-#define STUB_SIZE 16
-__asm__(".text\nstub_common:\n  push %rbp\n  mov %eax, %edi\n  call stub_hit@PLT\n  mov $-1, %rax\n  pop %rbp\n  ret\n"
-        ".balign 16\n.globl stub_table\nstub_table:\n"
-        ".set i, 0\n.rept 512\n  .balign 16\n  mov $i, %eax\n  jmp stub_common\n.set i, i+1\n.endr\n");
-#else
-#define STUB_SIZE 8
-__asm__(".text\n.p2align 2\nstub_common:\n  stp x29, x30, [sp, #-16]!\n  mov x29, sp\n  mov w0, w16\n  bl stub_hit\n"
-        "  mov x0, #-1\n  ldp x29, x30, [sp], #16\n  ret\n"
-        ".p2align 2\n.globl stub_table\nstub_table:\n"
-        ".set i, 0\n.rept 512\n  mov x16, #i\n  b stub_common\n.set i, i+1\n.endr\n");
-#endif
-
-void *missing_stub(const char *name) {
-  if (stub_count >= STUBS) return NULL;
-  stub_names[stub_count] = strdup(name);
-  return stub_table + STUB_SIZE * stub_count++;
 }

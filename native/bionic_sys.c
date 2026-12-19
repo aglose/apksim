@@ -1,0 +1,225 @@
+// Bionic's system calls whose structs or numbers are Linux's (macOS only: on Linux the host's are the same). By name
+// they reached macOS's, which wrote its own larger structs over the caller's (a statfs is 2168 bytes there, 120 here; a
+// utsname 1280 against 390) or took Linux's flags, signal and resource numbers for others.
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "elfloader.h"
+
+// A failed host call's errno, also where Android code keeps a pointer to it (bionic.c's set_errno).
+static int result(int r) {
+  if (r < 0) bionic_set_errno(errno);
+  return r;
+}
+static int fail(int host_errno) {
+  bionic_set_errno(host_errno);
+  return -1;
+}
+
+// ---------------------------------------------------------------- uname
+typedef struct { char sysname[65], nodename[65], release[65], version[65], machine[65], domainname[65]; } AUtsname;
+// As `adb shell uname -a` answers (AdbShell).
+static int s_uname(AUtsname *u) {
+  memset(u, 0, sizeof *u);
+  strlcpy(u->sysname, "Linux", sizeof u->sysname);
+  strlcpy(u->nodename, "localhost", sizeof u->nodename);
+  strlcpy(u->release, "6.6.0-apksim", sizeof u->release);
+  strlcpy(u->version, "#1 SMP PREEMPT", sizeof u->version);
+  strlcpy(u->machine, "aarch64", sizeof u->machine);
+  strlcpy(u->domainname, "(none)", sizeof u->domainname);
+  return 0;
+}
+
+// ---------------------------------------------------------------- statfs, statvfs
+typedef struct {
+  uint64_t type, bsize, blocks, bfree, bavail, files, ffree;
+  int32_t fsid[2];
+  uint64_t namelen, frsize, flags, spare[4];
+} AStatfs;
+typedef struct { uint64_t bsize, frsize, blocks, bfree, bavail, files, ffree, favail, fsid, flag, namemax; uint32_t reserved[6]; } AStatvfs;
+_Static_assert(sizeof(AStatfs) == 120 && sizeof(AStatvfs) == 112, "bionic's layouts on arm64");
+
+static uint64_t mount_flags(const struct statfs *h) {
+  return (h->f_flags & MNT_RDONLY ? 1 : 0) | (h->f_flags & MNT_NOSUID ? 2 : 0) | (h->f_flags & MNT_NODEV ? 4 : 0) |
+         (h->f_flags & MNT_NOEXEC ? 8 : 0);
+}
+static int to_statfs(int r, const struct statfs *h, AStatfs *a) {
+  if (r) return result(r);
+  *a = (AStatfs){.type = 0xEF53 /* ext4 */, .bsize = h->f_bsize, .blocks = h->f_blocks, .bfree = h->f_bfree, .bavail = h->f_bavail,
+                 .files = h->f_files, .ffree = h->f_ffree, .fsid = {h->f_fsid.val[0], h->f_fsid.val[1]}, .namelen = 255,
+                 .frsize = h->f_bsize, .flags = mount_flags(h) | 0x20 /* ST_VALID */};
+  return 0;
+}
+// From statfs, whose counts are 64-bit (macOS's statvfs has 32-bit ones).
+static int to_statvfs(int r, const struct statfs *h, AStatvfs *a) {
+  if (r) return result(r);
+  uint64_t fsid;
+  memcpy(&fsid, &h->f_fsid, sizeof fsid);
+  *a = (AStatvfs){.bsize = h->f_bsize, .frsize = h->f_bsize, .blocks = h->f_blocks, .bfree = h->f_bfree, .bavail = h->f_bavail,
+                  .files = h->f_files, .ffree = h->f_ffree, .favail = h->f_ffree, .fsid = fsid, .flag = mount_flags(h), .namemax = 255};
+  return 0;
+}
+// statfs() here goes through devicepaths.c, as every file call of this library does.
+static int s_statfs(const char *p, AStatfs *a) { struct statfs h; return to_statfs(statfs(p, &h), &h, a); }
+static int s_fstatfs(int fd, AStatfs *a) { struct statfs h; return to_statfs(fstatfs(fd, &h), &h, a); }
+static int s_statvfs(const char *p, AStatvfs *a) { struct statfs h; return to_statvfs(statfs(p, &h), &h, a); }
+static int s_fstatvfs(int fd, AStatvfs *a) { struct statfs h; return to_statvfs(fstatfs(fd, &h), &h, a); }
+
+// ---------------------------------------------------------------- times
+typedef struct { int64_t sec, usec; } ATimeval;  // macOS's tv_usec is an int: the rest of Android's long stayed garbage
+static int s_gettimeofday(ATimeval *t, void *zone) {
+  struct timeval h;
+  int r = gettimeofday(&h, zone);
+  if (!r && t) *t = (ATimeval){h.tv_sec, h.tv_usec};
+  return result(r);
+}
+typedef struct { ATimeval utime, stime; int64_t rest[14]; } ARusage;
+static int s_getrusage(int who, ARusage *a) {
+  struct rusage h;
+  if (getrusage(who == 1 /* RUSAGE_THREAD */ ? RUSAGE_SELF : who, &h)) return result(-1);
+  a->utime = (ATimeval){h.ru_utime.tv_sec, h.ru_utime.tv_usec};
+  a->stime = (ATimeval){h.ru_stime.tv_sec, h.ru_stime.tv_usec};
+  memcpy(a->rest, &h.ru_maxrss, sizeof a->rest);  // the same fourteen longs in the same order
+  a->rest[0] /= 1024;                             // ru_maxrss: bytes on macOS, kB on Linux
+  return 0;
+}
+
+// ---------------------------------------------------------------- resource limits
+static int resource_a2d(int r) {
+  static const signed char map[] = {RLIMIT_CPU, RLIMIT_FSIZE, RLIMIT_DATA, RLIMIT_STACK, RLIMIT_CORE,
+                                    RLIMIT_RSS, RLIMIT_NPROC, RLIMIT_NOFILE, RLIMIT_MEMLOCK, RLIMIT_AS};
+  return r >= 0 && r < (int)sizeof map ? map[r] : -1;
+}
+typedef struct { uint64_t cur, max; } ARlimit;
+#define A_INFINITY (~0ULL)
+static uint64_t limit_d2a(rlim_t v) { return v == RLIM_INFINITY ? A_INFINITY : v; }
+static rlim_t limit_a2d(uint64_t v) { return v >= RLIM_INFINITY ? RLIM_INFINITY : v; }
+static int s_getrlimit(int resource, ARlimit *a) {
+  if (resource < 0 || resource > 15) return fail(EINVAL);
+  int r = resource_a2d(resource);
+  struct rlimit h = {RLIM_INFINITY, RLIM_INFINITY};  // Linux's others (locks, signals, priorities): no limit
+  if (r >= 0 && getrlimit(r, &h)) return result(-1);
+  *a = (ARlimit){limit_d2a(h.rlim_cur), limit_d2a(h.rlim_max)};
+  return 0;
+}
+static int s_setrlimit(int resource, const ARlimit *a) {
+  if (resource < 0 || resource > 15) return fail(EINVAL);
+  int r = resource_a2d(resource);
+  if (r < 0) return 0;
+  struct rlimit h = {limit_a2d(a->cur), limit_a2d(a->max)};
+  if (!setrlimit(r, &h)) return 0;
+  // macOS refuses more files than this, also where it reports no hard limit, which an app then asks for.
+  int files = 0;
+  size_t size = sizeof files;
+  if (r == RLIMIT_NOFILE && errno == EINVAL && !sysctlbyname("kern.maxfilesperproc", &files, &size, NULL, 0) && h.rlim_cur > (rlim_t)files) {
+    h.rlim_cur = (rlim_t)files;
+    return result(setrlimit(r, &h));
+  }
+  return result(-1);
+}
+static int s_prlimit(int pid, int resource, const ARlimit *set, ARlimit *old) {
+  if (pid && pid != getpid()) return fail(EPERM);
+  if (old && s_getrlimit(resource, old)) return -1;
+  return set ? s_setrlimit(resource, set) : 0;
+}
+
+// ---------------------------------------------------------------- files
+static int at_fd(int fd) { return fd == -100 ? AT_FDCWD : fd; }
+static int at_flags(int a) {
+  return (a & 0x100 ? AT_SYMLINK_NOFOLLOW : 0) | (a & 0x400 ? AT_SYMLINK_FOLLOW : 0);
+}
+static int s_unlinkat(int fd, const char *p, int flags) {
+  if (flags & ~0x200) return fail(EINVAL);
+  return result(unlinkat(at_fd(fd), p, flags ? AT_REMOVEDIR : 0));
+}
+static int s_mkdirat(int fd, const char *p, mode_t mode) { return result(mkdirat(at_fd(fd), p, mode)); }
+static int s_faccessat(int fd, const char *p, int mode, int flags) {
+  return result(faccessat(at_fd(fd), p, mode, at_flags(flags) | (flags & 0x200 ? AT_EACCESS : 0)));
+}
+static int s_fchmodat(int fd, const char *p, mode_t mode, int flags) { return result(fchmodat(at_fd(fd), p, mode, at_flags(flags))); }
+static int s_fchownat(int fd, const char *p, uid_t u, gid_t g, int flags) { return result(fchownat(at_fd(fd), p, u, g, at_flags(flags))); }
+static int s_linkat(int fd, const char *p, int fd2, const char *p2, int flags) {
+  return result(linkat(at_fd(fd), p, at_fd(fd2), p2, at_flags(flags)));
+}
+static int s_symlinkat(const char *target, int fd, const char *p) { return result(symlinkat(target, at_fd(fd), p)); }
+static int s_renameat(int fd, const char *p, int fd2, const char *p2) { return result(renameat(at_fd(fd), p, at_fd(fd2), p2)); }
+static ssize_t s_readlinkat(int fd, const char *p, char *b, size_t n) {
+  ssize_t r = readlinkat(at_fd(fd), p, b, n);
+  if (r < 0) bionic_set_errno(errno);
+  return r;
+}
+// Linux's UTIME_NOW and UTIME_OMIT are 2^30 - 1 and 2^30 - 2, macOS's -1 and -2.
+static const struct timespec *file_times(const struct timespec *a, struct timespec *h) {
+  if (!a) return NULL;
+  for (int i = 0; i < 2; i++) {
+    h[i] = a[i];
+    if (a[i].tv_nsec == 0x3fffffff) h[i].tv_nsec = UTIME_NOW;
+    if (a[i].tv_nsec == 0x3ffffffe) h[i].tv_nsec = UTIME_OMIT;
+  }
+  return h;
+}
+static int s_utimensat(int fd, const char *p, const struct timespec *t, int flags) {
+  struct timespec h[2];
+  t = file_times(t, h);
+  return result(p ? utimensat(at_fd(fd), p, t, at_flags(flags)) : futimens(fd, t));
+}
+static int s_futimens(int fd, const struct timespec *t) {
+  struct timespec h[2];
+  return result(futimens(fd, file_times(t, h)));
+}
+// MS_ASYNC 1 and MS_INVALIDATE 2 agree; MS_SYNC is 4, macOS's MS_KILLPAGES (its own is 0x10).
+static int s_msync(void *p, size_t n, int flags) {
+  if ((flags & ~7) || (flags & 5) == 5) return fail(EINVAL);
+  return result(msync(p, n, (flags & 3) | (flags & 4 ? MS_SYNC : 0)));
+}
+// An app's descriptors are never a terminal on a device; here 0 to 2 can be the one apksim was started from. As
+// ioctl(TCGETS) answers (bionic.c). macOS's termios is 72 bytes, Linux's 36.
+static int s_no_terminal(int fd) { return fcntl(fd, F_GETFD) < 0 ? result(-1) : fail(ENOTTY); }
+
+// ---------------------------------------------------------------- signals (the rest is in bionic_common.c)
+// A library's alternate signal stack is for its own handlers, which never run. The thread's stays the one apksim gave
+// it, for the JVM's (issue 876); what the library set is what it reads back.
+typedef struct { void *sp; int32_t flags; size_t size; } AStack;
+enum { A_SS_DISABLE = 2, A_MINSIGSTKSZ = 5120 };
+static __thread AStack alt_stack;
+static int s_sigaltstack(const AStack *set, AStack *old) {
+  AStack now = alt_stack.sp ? alt_stack : (AStack){NULL, A_SS_DISABLE, 0};
+  if (set) {
+    if (set->flags & ~(A_SS_DISABLE | 1 /* SS_ONSTACK */)) return fail(EINVAL);
+    if (!(set->flags & A_SS_DISABLE) && set->size < A_MINSIGSTKSZ) return fail(ENOMEM);
+    alt_stack = set->flags & A_SS_DISABLE ? (AStack){0} : (AStack){set->sp, 0, set->size};
+  }
+  if (old) *old = now;
+  return 0;
+}
+
+typedef struct { const char *name; void *fn; } Entry;
+#define E(a, b) {a, (void *)b}
+void *sys_lookup(const char *name) {
+  static const Entry table[] = {
+      E("uname", s_uname), E("statfs", s_statfs), E("statfs64", s_statfs), E("fstatfs", s_fstatfs), E("fstatfs64", s_fstatfs),
+      E("statvfs", s_statvfs), E("statvfs64", s_statvfs), E("fstatvfs", s_fstatvfs), E("fstatvfs64", s_fstatvfs),
+      E("gettimeofday", s_gettimeofday), E("getrusage", s_getrusage),
+      E("getrlimit", s_getrlimit), E("getrlimit64", s_getrlimit), E("setrlimit", s_setrlimit), E("setrlimit64", s_setrlimit),
+      E("prlimit", s_prlimit), E("prlimit64", s_prlimit),
+      E("unlinkat", s_unlinkat), E("mkdirat", s_mkdirat), E("faccessat", s_faccessat), E("fchmodat", s_fchmodat),
+      E("fchownat", s_fchownat), E("linkat", s_linkat), E("symlinkat", s_symlinkat), E("renameat", s_renameat),
+      E("readlinkat", s_readlinkat), E("utimensat", s_utimensat), E("futimens", s_futimens), E("msync", s_msync),
+      E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
+      E("sigaltstack", s_sigaltstack),
+  };
+  for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+    if (!strcmp(table[i].name, name)) return table[i].fn;
+  }
+  return NULL;
+}

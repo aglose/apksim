@@ -76,8 +76,53 @@ static inline double va_fp(AVaList *v) {
 uint64_t aapcs_gr(void *v) { return va_gr(v); }
 double aapcs_fp(void *v) { return va_fp(v); }
 
-/** Host vsnprintf over an AAPCS argument list: formats one conversion at a time. */
-static int a_vsnprintf(char *out, size_t cap, const char *fmt, AVaList *v) {
+// The UTF-8 of one code point (bionic_wchar.c): its length, 0 when it is none.
+int bionic_utf8(char *out, uint32_t c);
+
+// The text of a %s, %ls, %c or %lc, padded to its width, in memory to free; *len is its bytes. The precision bounds
+// what is read of the string. In a wide format (wide) width and precision count characters, else bytes.
+static char *a_string(const void *p, int is_wide, int one, int width, int prec, int left, int wide, size_t *len) {
+  if (!p) p = "(null)", is_wide = 0;
+  size_t units = 0, bytes = 0;  // units: what width and precision count
+  char *text;
+  if (is_wide) {
+    const wchar_t *w = p;
+    size_t n = 0, max = one ? 1 : prec >= 0 ? (size_t)prec : SIZE_MAX;  // each character is at least a unit
+    while (n < max && (one || w[n])) n++;
+    text = malloc(n * 4 + 1);
+    for (size_t i = 0; i < n; i++) {
+      char c[4];
+      size_t k = (size_t)bionic_utf8(c, (uint32_t)w[i]);
+      if (!k) { c[0] = '?'; k = 1; }
+      if (!wide && !one && prec >= 0 && bytes + k > (size_t)prec) break;
+      memcpy(text + bytes, c, k);
+      bytes += k;
+      units += wide ? 1 : k;
+    }
+  } else {
+    const char *s = p;
+    if (one) {
+      bytes = units = 1;
+    } else if (wide) {  // whole characters: a byte that does not continue one starts the next
+      while (s[bytes] && (prec < 0 || units < (size_t)prec || (s[bytes] & 0xc0) == 0x80)) units += (s[bytes++] & 0xc0) != 0x80;
+    } else {
+      bytes = units = prec >= 0 ? strnlen(s, (size_t)prec) : strlen(s);
+    }
+    text = malloc(bytes + 1);
+    memcpy(text, s, bytes);
+  }
+  size_t pad = width > 0 && (size_t)width > units ? (size_t)width - units : 0;
+  if (pad) {
+    text = realloc(text, bytes + pad + 1);
+    if (!left) memmove(text + pad, text, bytes);
+    memset(left ? text + bytes : text, ' ', pad);
+  }
+  *len = bytes + pad;
+  return text;
+}
+
+/** Host vsnprintf over an AAPCS argument list: formats one conversion at a time. wide: for a wide format (as UTF-8). */
+static int a_format(char *out, size_t cap, const char *fmt, AVaList *v, int wide) {
   size_t n = 0;
   char tmp[512];
 #define EMIT(s, l)                                  \
@@ -100,29 +145,35 @@ static int a_vsnprintf(char *out, size_t cap, const char *fmt, AVaList *v) {
     char spec[64];
     int si = 0;
     spec[si++] = *fmt++;
-    while (*fmt && strchr("-+ #0'", *fmt) && si < 40) spec[si++] = *fmt++;
+    int left = 0, text_width = 0, text_prec = -1;  // the last two for a_string
+    while (*fmt && strchr("-+ #0'", *fmt) && si < 40) left |= *fmt == '-', spec[si++] = *fmt++;
     int width = 0, prec = 0, has_w = 0, has_p = 0;
     if (*fmt == '*') {
       width = (int)va_gr(v);
+      text_width = width;
+      if (width < 0) left = 1, text_width = -width;
       has_w = 1;
       spec[si++] = '*';
       fmt++;
     } else {
-      while (*fmt >= '0' && *fmt <= '9' && si < 50) spec[si++] = *fmt++;
+      while (*fmt >= '0' && *fmt <= '9' && si < 50) text_width = text_width * 10 + *fmt - '0', spec[si++] = *fmt++;
     }
     if (*fmt == '.') {
       spec[si++] = *fmt++;
+      text_prec = 0;
       if (*fmt == '*') {
         prec = (int)va_gr(v);
+        text_prec = prec;
         has_p = 1;
         spec[si++] = '*';
         fmt++;
       } else {
-        while (*fmt >= '0' && *fmt <= '9' && si < 55) spec[si++] = *fmt++;
+        while (*fmt >= '0' && *fmt <= '9' && si < 55) text_prec = text_prec * 10 + *fmt - '0', spec[si++] = *fmt++;
       }
     }
-    int lng = 0, isL = 0;
+    int lng = 0, isL = 0, isl = 0;
     while (*fmt && strchr("hlqjztL", *fmt)) {
+      if (*fmt == 'l') isl = 1;
       if (*fmt == 'l' || *fmt == 'q' || *fmt == 'j' || *fmt == 'z' || *fmt == 't') lng = 1;
       if (*fmt == 'L') isL = 1;
       spec[si++] = *fmt++;
@@ -141,7 +192,7 @@ static int a_vsnprintf(char *out, size_t cap, const char *fmt, AVaList *v) {
       case '%':
         EMIT("%", 1);
         continue;
-      case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'c': case 'p': {
+      case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'p': {
         uint64_t x = va_gr(v);
         if (conv == 'p' || lng) w = CALL((long)x);
         else w = CALL((int)x);
@@ -166,21 +217,22 @@ static int a_vsnprintf(char *out, size_t cap, const char *fmt, AVaList *v) {
         EMIT(tmp, w < (int)sizeof tmp ? w : (int)sizeof tmp - 1);
         break;
       }
-      case 's': {
-        const char *s = (const char *)va_gr(v);
-        if (!s) s = "(null)";
-        if (!has_w && !has_p && si == 2) {
+      case 'c': case 'C': case 's': case 'S': {
+        // Formatted here: the host would read wide text with its own locale, and a %.*s up to its NUL.
+        int one = conv == 'c' || conv == 'C';
+        uint64_t x = va_gr(v);
+        wchar_t wc = (wchar_t)x;
+        char nc = (char)x;
+        int is_wide = isl || conv == 'C' || conv == 'S';
+        if (!one && !is_wide && x && !text_width && text_prec < 0) {  // the plain %s of most log lines
+          const char *s = (const char *)x;
           EMIT(s, strlen(s));
-        } else {
-          size_t need = strlen(s) + 256 + (has_w ? (width < 0 ? -width : width) : 0);
-          char *big = malloc(need);
-          w = has_w && has_p ? snprintf(big, need, spec, width, prec, s)
-              : has_w        ? snprintf(big, need, spec, width, s)
-              : has_p        ? snprintf(big, need, spec, prec, s)
-                             : snprintf(big, need, spec, s);
-          EMIT(big, w);
-          free(big);
+          break;
         }
+        size_t len;
+        char *text = a_string(!one ? (const void *)x : is_wide ? (void *)&wc : &nc, is_wide, one, text_width, text_prec, left, wide, &len);
+        EMIT(text, len);
+        free(text);
         break;
       }
       case 'n': {
@@ -195,6 +247,16 @@ static int a_vsnprintf(char *out, size_t cap, const char *fmt, AVaList *v) {
   }
   if (out && cap) out[n < cap ? n : cap - 1] = 0;
   return (int)n;
+}
+static int a_vsnprintf(char *out, size_t cap, const char *fmt, AVaList *v) { return a_format(out, cap, fmt, v, 0); }
+
+/** The whole formatted text, in memory to free (NULL when there is none), and its length. */
+static char *a_text(const char *fmt, AVaList *v, int wide, int *len) {
+  AVaList count = *v;
+  *len = a_format(NULL, 0, fmt, &count, wide);
+  char *text = malloc((size_t)*len + 1);
+  if (text) a_format(text, (size_t)*len + 1, fmt, v, wide);
+  return text;
 }
 
 // Thunks for variadic functions: spill the argument registers into an AAPCS va_list, then call the C
@@ -220,11 +282,36 @@ static FILE *map_file(FILE *f);
 
 int impl_snprintf(char *b, size_t n, const char *f, AVaList *v) { return a_vsnprintf(b, n, f, v); }
 int impl_sprintf(char *b, const char *f, AVaList *v) { return a_vsnprintf(b, (size_t)-1 >> 1, f, v); }
-int impl_fprintf(FILE *o, const char *f, AVaList *v) {
-  char buf[4096];
-  int n = a_vsnprintf(buf, sizeof buf, f, v);
-  fwrite(buf, 1, n < (int)sizeof buf ? n : (int)sizeof buf - 1, map_file(o));
+static int write_text(FILE *o, int fd, char *text, int n) {
+  if (!text) return -1;
+  size_t left = (size_t)n, done = 0;
+  if (o) {
+    if (fwrite(text, 1, left, map_file(o)) != left) n = -1;
+  } else {
+    while (done < left) {
+      ssize_t w = write(fd, text + done, left - done);
+      if (w < 0 && errno == EINTR) continue;
+      if (w < 0) { n = -1; bionic_set_errno(errno); break; }
+      done += (size_t)w;
+    }
+  }
+  free(text);
   return n;
+}
+int impl_fprintf(FILE *o, const char *f, AVaList *v) {
+  int n;
+  char *text = a_text(f, v, 0, &n);
+  return write_text(o, -1, text, n);
+}
+int impl_dprintf(int fd, const char *f, AVaList *v) {
+  int n;
+  char *text = a_text(f, v, 0, &n);
+  return write_text(NULL, fd, text, n);
+}
+int impl_asprintf(char **out, const char *f, AVaList *v) {
+  int n;
+  *out = a_text(f, v, 0, &n);
+  return *out ? n : -1;
 }
 int impl_printf(const char *f, AVaList *v) { return impl_fprintf(stdout, f, v); }
 static const char *log_level(int p) {
@@ -254,6 +341,8 @@ THUNK(snprintf_thunk, 3, impl_snprintf)
 THUNK(sprintf_thunk, 2, impl_sprintf)
 THUNK(fprintf_thunk, 2, impl_fprintf)
 THUNK(printf_thunk, 1, impl_printf)
+THUNK(dprintf_thunk, 2, impl_dprintf)
+THUNK(asprintf_thunk, 2, impl_asprintf)
 THUNK(log_print_thunk, 3, impl_log_print)
 THUNK(log_assert_thunk, 3, impl_log_assert)
 THUNK(snprintf_chk_thunk, 5, impl_snprintf_chk)
@@ -262,13 +351,10 @@ THUNK(sprintf_chk_thunk, 4, impl_sprintf_chk)
 static int s_vsnprintf(char *b, size_t n, const char *f, AVaList *v) { AVaList c = *v; return a_vsnprintf(b, n, f, &c); }
 static int s_vsprintf(char *b, const char *f, AVaList *v) { AVaList c = *v; return a_vsnprintf(b, (size_t)-1 >> 1, f, &c); }
 static int s_vfprintf(FILE *o, const char *f, AVaList *v) { AVaList c = *v; return impl_fprintf(o, f, &c); }
-static int s_vasprintf(char **out, const char *f, AVaList *v) {
-  AVaList c = *v;
-  int n = a_vsnprintf(NULL, 0, f, &c);
-  *out = malloc(n + 1);
-  c = *v;
-  return a_vsnprintf(*out, n + 1, f, &c);
-}
+static int s_vprintf(const char *f, AVaList *v) { return s_vfprintf(stdout, f, v); }
+static int s_vdprintf(int fd, const char *f, AVaList *v) { AVaList c = *v; return impl_dprintf(fd, f, &c); }
+static int s_vasprintf(char **out, const char *f, AVaList *v) { AVaList c = *v; return impl_asprintf(out, f, &c); }
+static int s_vsprintf_chk(char *b, int flag, size_t dst, const char *f, AVaList *v) { return s_vsnprintf(b, dst, f, v); }
 static int s_vsnprintf_chk(char *b, size_t n, int flag, size_t dst, const char *f, AVaList *v) { return s_vsnprintf(b, n, f, v); }
 static int s_log_vprint(int prio, const char *tag, const char *f, AVaList *v) {
   AVaList c = *v;
@@ -305,6 +391,136 @@ static void s_vsyslog(int prio, const char *f, AVaList *v) {
   AVaList c = *v;
   impl_syslog(prio, f, &c);
 }
+
+// Android's log buffers (main, crash, ...) are all stderr here.
+int impl_log_buf_print(int buf, int prio, const char *tag, const char *f, AVaList *v) { return impl_log_print(prio, tag, f, v); }
+THUNK(log_buf_print_thunk, 4, impl_log_buf_print)
+static int s_log_buf_write(int buf, int prio, const char *tag, const char *msg) { return s_log_write(prio, tag, msg); }
+static int s_log_buf_vprint(int buf, int prio, const char *tag, const char *f, AVaList *v) { return s_log_vprint(prio, tag, f, v); }
+
+int impl_fscanf(FILE *in, const char *f, AVaList *v);
+static int s_vfscanf(FILE *in, const char *f, AVaList *v) { AVaList c = *v; return impl_fscanf(in, f, &c); }
+int impl_scanf(const char *f, AVaList *v) { return impl_fscanf(stdin, f, v); }
+THUNK(scanf_thunk, 1, impl_scanf)
+static int s_vscanf(const char *f, AVaList *v) { AVaList c = *v; return impl_scanf(f, &c); }
+
+// The wide functions, through UTF-8: %s is still a char * in a wide format, %ls a wchar_t *, as in a narrow one.
+char *bionic_narrow(const wchar_t *w);                // bionic_wchar.c: in memory to free
+size_t bionic_widen(wchar_t *out, const char *s);     // characters, without the NUL; out may be NULL
+int impl_swprintf(wchar_t *out, size_t cap, const wchar_t *f, AVaList *v) {
+  int n;
+  char *format = bionic_narrow(f), *text = a_text(format, v, 1, &n);
+  free(format);
+  if (!text) return -1;
+  size_t chars = bionic_widen(NULL, text);
+  wchar_t *all = malloc((chars + 1) * sizeof *all);
+  bionic_widen(all, text);
+  free(text);
+  if (cap) {
+    size_t k = chars < cap ? chars : cap - 1;
+    memcpy(out, all, k * sizeof *out);
+    out[k] = 0;
+  }
+  free(all);
+  if (chars < cap) return (int)chars;
+  bionic_set_errno(EOVERFLOW);
+  return -1;
+}
+int impl_fwprintf(FILE *o, const wchar_t *f, AVaList *v) {
+  int n;
+  char *format = bionic_narrow(f), *text = a_text(format, v, 1, &n);
+  free(format);
+  int chars = text ? (int)bionic_widen(NULL, text) : -1;
+  return write_text(o, -1, text, n) < 0 ? -1 : chars;
+}
+int impl_wprintf(const wchar_t *f, AVaList *v) { return impl_fwprintf(stdout, f, v); }
+int impl_swscanf(const wchar_t *s, const wchar_t *f, AVaList *v) {
+  char *text = bionic_narrow(s), *format = bionic_narrow(f);
+  int r = impl_sscanf(text, format, v);
+  free(text);
+  free(format);
+  return r;
+}
+int impl_fwscanf(FILE *in, const wchar_t *f, AVaList *v) {
+  char *format = bionic_narrow(f);
+  int r = impl_fscanf(in, format, v);
+  free(format);
+  return r;
+}
+int impl_wscanf(const wchar_t *f, AVaList *v) { return impl_fwscanf(stdin, f, v); }
+THUNK(swprintf_thunk, 3, impl_swprintf)
+THUNK(fwprintf_thunk, 2, impl_fwprintf)
+THUNK(wprintf_thunk, 1, impl_wprintf)
+THUNK(swscanf_thunk, 2, impl_swscanf)
+THUNK(fwscanf_thunk, 2, impl_fwscanf)
+THUNK(wscanf_thunk, 1, impl_wscanf)
+static int s_vswprintf(wchar_t *b, size_t n, const wchar_t *f, AVaList *v) { AVaList c = *v; return impl_swprintf(b, n, f, &c); }
+static int s_vfwprintf(FILE *o, const wchar_t *f, AVaList *v) { AVaList c = *v; return impl_fwprintf(o, f, &c); }
+static int s_vwprintf(const wchar_t *f, AVaList *v) { return s_vfwprintf(stdout, f, v); }
+static int s_vswscanf(const wchar_t *s, const wchar_t *f, AVaList *v) { AVaList c = *v; return impl_swscanf(s, f, &c); }
+static int s_vfwscanf(FILE *in, const wchar_t *f, AVaList *v) { AVaList c = *v; return impl_fwscanf(in, f, &c); }
+static int s_vwscanf(const wchar_t *f, AVaList *v) { return s_vfwscanf(stdin, f, v); }
+
+// zlib's printf (the host's libz reads its arguments the Apple way).
+int impl_gzprintf(void *file, const char *f, AVaList *v) {
+  static int (*gzwrite_)(void *, const void *, unsigned);
+  if (!gzwrite_) gzwrite_ = dlsym(RTLD_DEFAULT, "gzwrite");
+  int n;
+  char *text = a_text(f, v, 0, &n);
+  int r = text && gzwrite_ ? (n ? gzwrite_(file, text, (unsigned)n) : 0) : -2;  // Z_STREAM_ERROR
+  free(text);
+  return r;
+}
+THUNK(gzprintf_thunk, 2, impl_gzprintf)
+static int s_gzvprintf(void *file, const char *f, AVaList *v) { AVaList c = *v; return impl_gzprintf(file, f, &c); }
+
+// <err.h>: "app_process64: message: strerror", then exit for the err ones, as bionic's.
+static int a2d_errno(int a);
+static void warn_text(int with_errno, const char *f, AVaList *v) {
+  int saved = errno, n = 0;
+  char *text = f ? a_text(f, v, 0, &n) : NULL;
+  fprintf(stderr, "app_process64: %s%s%s\n", text ? text : "", with_errno && text ? ": " : "", with_errno ? strerror(saved) : "");
+  free(text);
+  errno = saved;
+}
+static int *s_errno(void);
+void impl_warn(const char *f, AVaList *v) { s_errno(); warn_text(1, f, v); }
+void impl_warnx(const char *f, AVaList *v) { warn_text(0, f, v); }
+void impl_err(int status, const char *f, AVaList *v) { impl_warn(f, v); exit(status); }
+void impl_errx(int status, const char *f, AVaList *v) { impl_warnx(f, v); exit(status); }
+THUNK(warn_thunk, 1, impl_warn)
+THUNK(warnx_thunk, 1, impl_warnx)
+THUNK(err_thunk, 2, impl_err)
+THUNK(errx_thunk, 2, impl_errx)
+static void s_vwarn(const char *f, AVaList *v) { AVaList c = *v; impl_warn(f, &c); }
+static void s_vwarnx(const char *f, AVaList *v) { AVaList c = *v; impl_warnx(f, &c); }
+static void s_verr(int status, const char *f, AVaList *v) { AVaList c = *v; impl_err(status, f, &c); }
+static void s_verrx(int status, const char *f, AVaList *v) { AVaList c = *v; impl_errx(status, f, &c); }
+
+// execl and its kin: the arguments up to the NULL as an argv (then, for execle, the environment).
+static int exec_list(const char *path, const char *arg0, AVaList *v, int with_env, int search) {
+  size_t n = 1;
+  AVaList count = *v;
+  if (arg0) while (va_gr(&count)) n++;
+  char **argv = calloc(n + 1, sizeof *argv);
+  if (!argv) { bionic_set_errno(ENOMEM); return -1; }
+  argv[0] = (char *)arg0;
+  if (arg0) for (size_t i = 1; (argv[i] = (char *)va_gr(v)); i++) {}
+  extern char ***_NSGetEnviron(void);
+  char **env = with_env ? (char **)va_gr(v) : *_NSGetEnviron();
+  if (search) execvp(path, argv);
+  else execve(path, argv, env);
+  int e = errno;
+  free(argv);
+  bionic_set_errno(e);
+  return -1;
+}
+int impl_execl(const char *p, const char *arg0, AVaList *v) { return exec_list(p, arg0, v, 0, 0); }
+int impl_execle(const char *p, const char *arg0, AVaList *v) { return exec_list(p, arg0, v, 1, 0); }
+int impl_execlp(const char *p, const char *arg0, AVaList *v) { return exec_list(p, arg0, v, 0, 1); }
+THUNK(execl_thunk, 2, impl_execl)
+THUNK(execle_thunk, 2, impl_execle)
+THUNK(execlp_thunk, 2, impl_execlp)
 
 // ---------------------------------------------------------------- errno
 
@@ -352,6 +568,7 @@ static void set_errno(int e) {
   t_errno = t_last = d2a_errno(e);
 }
 void bionic_set_errno(int host) { set_errno(host); }
+int bionic_errno_to_host(int android) { return a2d_errno(android); }
 
 // ---------------------------------------------------------------- pthread
 
@@ -1110,15 +1327,17 @@ static int s_madvise(void *a, size_t l, int advice) {
 }
 static long s_sysconf(int name) {
   switch (name) {
-    case 0x27: return 16384;                        // _SC_PAGESIZE
+    case 0x27: case 0x28: return 16384;             // _SC_PAGESIZE, _SC_PAGE_SIZE
     case 0x60: return sysconf(_SC_NPROCESSORS_CONF);
     case 0x61: return sysconf(_SC_NPROCESSORS_ONLN);
     case 0x62: return sysconf(_SC_PHYS_PAGES);
     case 0x63: return sysconf(_SC_PHYS_PAGES) / 2;
     case 0x06: return 100;                          // _SC_CLK_TCK
-    case 0x05: return sysconf(_SC_OPEN_MAX);
+    case 0x00: return sysconf(_SC_ARG_MAX);
+    case 0x05: return sysconf(_SC_CHILD_MAX);
+    case 0x0b: return sysconf(_SC_OPEN_MAX);
     default:
-      errno = EINVAL;
+      set_errno(EINVAL);
       return -1;
   }
 }
@@ -1389,21 +1608,6 @@ static int s_timerfd_settime(int fd, int flags, const struct timespec *nv, struc
   return 0;
 }
 
-// Signals belong to the JVM: registering handlers from a library would break it.
-static int s_sigaction(int s, const void *a, void *o) {
-  if (o) memset(o, 0, 32);
-  return 0;
-}
-static void *s_signal(int s, void *h) { return NULL; }
-static int s_sigemptyset(uint64_t *m) { *m = 0; return 0; }
-static int s_sigfillset(uint64_t *m) { *m = ~0ULL; return 0; }
-static int s_sigaddset(uint64_t *m, int s) { *m |= 1ULL << (s - 1); return 0; }
-static int s_sigdelset(uint64_t *m, int s) { *m &= ~(1ULL << (s - 1)); return 0; }
-static int s_sigprocmask(int h, const uint64_t *m, uint64_t *o) {
-  if (o) *o = 0;
-  return 0;
-}
-
 // fortify variants
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
 static void *s_memmove_chk(void *d, const void *s, size_t n, size_t c) { return memmove(d, s, n); }
@@ -1462,9 +1666,15 @@ static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(f
 // Host equivalents with different names, and things macOS has no notion of.
 static void s_sincos(double x, double *sn, double *cs) { *sn = sin(x); *cs = cos(x); }
 static void s_sincosf(float x, float *sn, float *cs) { *sn = sinf(x); *cs = cosf(x); }
-static int s_tgkill(int tgid, int tid, int sig) { return 0; }
 static void *s_egl_current(void) { return NULL; }
-static int s_enosys(void) { errno = ENOSYS; return -1; }
+static int s_enosys(void) { set_errno(ENOSYS); return -1; }
+// macOS's ptrace has other request numbers behind the same name, and its 0 (PT_TRACE_ME, Linux's PTRACE_TRACEME, which
+// libraries call to keep debuggers off) would stop this process at every signal.
+static long s_ptrace(int request, int pid, void *addr, void *data) {
+  if (request == 0) return 0;
+  set_errno(EPERM);
+  return -1;
+}
 // CMSG_NXTHDR for Android's cmsghdr layout (64-bit length, 8-byte alignment).
 typedef struct { void *n; unsigned nl; void *iov; size_t iovl; void *c; size_t cl; int f; } AMsg;
 typedef struct { size_t len; int level, type; } ACmsg;
@@ -1535,42 +1745,6 @@ static int s_cxa_atexit(void (*f)(void *), void *a, void *d) { return 0; }
 static int s_cxa_thread_atexit(void (*f)(void *), void *a, void *d) { return 0; }
 
 // dynamic loader, for libraries that look things up themselves
-static __thread const char *t_dlerror;
-static void *s_dlopen(const char *name, int flags) {
-  if (!name) return RTLD_DEFAULT;
-  const char *b = strrchr(name, '/');
-  b = b ? b + 1 : name;
-  Module *m = elf_loaded(b);
-  if (m) return m;
-  char path[1200], err[256];
-  extern const char *elf_search_dir(void);
-  snprintf(path, sizeof path, "%s/%s", name[0] == '/' ? "" : elf_search_dir(), name[0] == '/' ? name + 1 : name);
-  m = elf_load(path, err, sizeof err);
-  if (m) return m;
-  // A system library: its symbols resolve through the shim, so hand back a harmless handle.
-  return RTLD_DEFAULT;
-}
-// Android's handles (LP64 bionic): RTLD_DEFAULT is 0 and RTLD_NEXT is -1, whatever the host's are.
-#define A_RTLD_NEXT ((void *)-1L)
-static void *s_dlsym(void *h, const char *name) {
-  void *p = NULL;
-  if (h == A_RTLD_NEXT) {
-    // Only what comes after the caller's library (elf_find_next), never its own definition (issue 875).
-    p = elf_find_next(__builtin_return_address(0), name);
-  } else {
-    if (h && h != RTLD_DEFAULT) p = elf_find(h, name);
-    if (!p) p = elf_find_global(name);
-  }
-  if (!p) p = bionic_lookup(name);
-  if (!p) t_dlerror = "symbol not found";
-  return p;
-}
-static int s_dlclose(void *h) { return 0; }
-static const char *s_dlerror(void) {
-  const char *e = t_dlerror;
-  t_dlerror = NULL;
-  return e;
-}
 typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } ADlInfo;
 static int s_dladdr(const void *a, ADlInfo *i) {
   Module *m = elf_module_for(a);
@@ -1596,7 +1770,7 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("sincos", s_sincos), E("sincosf", s_sincosf), E("tgkill", s_tgkill), E("eglGetCurrentContext", s_egl_current), E("_ctype_", a_ctype),
+    E("sincos", s_sincos), E("sincosf", s_sincosf), E("eglGetCurrentContext", s_egl_current), E("_ctype_", a_ctype),
     E("__cmsg_nxthdr", s_cmsg_nxthdr), 
     E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
     E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail), E("__sF", sF),
@@ -1604,6 +1778,16 @@ static const Entry table[] = {
     E("snprintf", snprintf_thunk), E("sprintf", sprintf_thunk), E("fprintf", fprintf_thunk), E("printf", printf_thunk),
     E("__snprintf_chk", snprintf_chk_thunk), E("__sprintf_chk", sprintf_chk_thunk),
     E("vsnprintf", s_vsnprintf), E("vsprintf", s_vsprintf), E("vfprintf", s_vfprintf), E("vasprintf", s_vasprintf),
+    E("vprintf", s_vprintf), E("vdprintf", s_vdprintf), E("dprintf", dprintf_thunk), E("asprintf", asprintf_thunk),
+    E("swprintf", swprintf_thunk), E("fwprintf", fwprintf_thunk), E("wprintf", wprintf_thunk), E("vswprintf", s_vswprintf),
+    E("vfwprintf", s_vfwprintf), E("vwprintf", s_vwprintf), E("swscanf", swscanf_thunk), E("fwscanf", fwscanf_thunk),
+    E("wscanf", wscanf_thunk), E("vswscanf", s_vswscanf), E("vfwscanf", s_vfwscanf), E("vwscanf", s_vwscanf),
+    E("scanf", scanf_thunk), E("vscanf", s_vscanf), E("vfscanf", s_vfscanf), E("gzprintf", gzprintf_thunk), E("gzvprintf", s_gzvprintf),
+    E("warn", warn_thunk), E("warnx", warnx_thunk), E("err", err_thunk), E("errx", errx_thunk), E("vwarn", s_vwarn),
+    E("vwarnx", s_vwarnx), E("verr", s_verr), E("verrx", s_verrx), E("execl", execl_thunk), E("execle", execle_thunk),
+    E("execlp", execlp_thunk), E("ptrace", s_ptrace), E("semctl", s_enosys),
+    E("__vsprintf_chk", s_vsprintf_chk), E("__android_log_buf_print", log_buf_print_thunk),
+    E("__android_log_buf_write", s_log_buf_write), E("__android_log_buf_vprint", s_log_buf_vprint),
     E("__vsnprintf_chk", s_vsnprintf_chk), E("sscanf", sscanf_thunk), E("vsscanf", s_vsscanf),
     E("fscanf", fscanf_thunk), E("syslog", syslog_thunk), E("vsyslog", s_vsyslog),
     E("__android_log_print", log_print_thunk), E("__android_log_vprint", s_log_vprint), E("__android_log_write", s_log_write),
@@ -1644,13 +1828,11 @@ static const Entry table[] = {
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
-    E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
-    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
+    E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
+    E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("ferror", s_ferror),
     E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("syscall", s_syscall), E("prctl", s_prctl),
-    E("sigaction", s_sigaction), E("signal", s_signal), E("sigemptyset", s_sigemptyset), E("sigfillset", s_sigfillset), E("sigaddset", s_sigaddset),
-    E("sigdelset", s_sigdelset), E("sigprocmask", s_sigprocmask), E("pthread_sigmask", s_sigprocmask),
     E("__memcpy_chk", s_memcpy_chk), E("__memmove_chk", s_memmove_chk), E("__memset_chk", s_memset_chk), E("__strlen_chk", s_strlen_chk),
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),
     E("__strncat_chk", s_strncat_chk), E("__strncpy_chk", s_strncpy_chk), E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk),
@@ -1663,7 +1845,7 @@ static const Entry table[] = {
     E("ATrace_beginSection", s_atrace_noop), E("ATrace_endSection", s_atrace_noop), E("ATrace_isEnabled", s_atrace_enabled),
     E("ATrace_beginAsyncSection", s_atrace_noop), E("ATrace_endAsyncSection", s_atrace_noop), E("ATrace_setCounter", s_atrace_noop),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
-    E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror), E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
+    E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 
 void *bionic_lookup(const char *name) {
@@ -1676,6 +1858,12 @@ void *bionic_lookup(const char *name) {
   if (net) return net;
   void *events = events_lookup(name);
   if (events) return events;
+  void *common = common_lookup(name);
+  if (common) return common;
+  void *sys = sys_lookup(name);
+  if (sys) return sys;
+  void *wide = wchar_lookup(name);
+  if (wide) return wide;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
   void *assets = assets_lookup(name);
@@ -1688,23 +1876,4 @@ void *bionic_lookup(const char *name) {
   // Desktop GL assumes a CGL context. A Java EGL context (ANGLE or a stand-in) never supplies one.
   if (name[0] == 'g' && name[1] == 'l' && name[2] >= 'A' && name[2] <= 'Z') return NULL;
   return dlsym(RTLD_DEFAULT, name);
-}
-
-// An import nobody provides: only fatal if it is actually called, and then it says what was missing.
-#define STUBS 512
-static const char *stub_names[STUBS];
-static int stub_count;
-void stub_hit(int i) {
-  fprintf(stderr, "[apksim] native code called unsupported function: %s\n", i < stub_count ? stub_names[i] : "?");
-  errno = ENOSYS;
-}
-extern char stub_table[];
-__asm__(".text\n.p2align 2\n_stub_common:\n  stp x29, x30, [sp, #-16]!\n  mov x0, x16\n  bl _stub_hit\n  mov x0, #-1\n  ldp x29, x30, [sp], #16\n  ret\n"
-        ".p2align 2\n.globl _stub_table\n_stub_table:\n"
-        ".set i, 0\n.rept 512\n  mov x16, #i\n  b _stub_common\n.set i, i+1\n.endr\n");
-
-void *missing_stub(const char *name) {
-  if (stub_count >= STUBS) return NULL;
-  stub_names[stub_count] = strdup(name);
-  return stub_table + 8 * stub_count++;
 }

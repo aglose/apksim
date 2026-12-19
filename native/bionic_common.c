@@ -1,0 +1,303 @@
+// What the two bionic shims (bionic.c on macOS, linux/bionic_linux.c) share: imports nothing implements, signals, and
+// the dynamic loader's calls.
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "elfloader.h"
+#include "ndk_returns.h"
+
+#define A_ENOSYS 38  // Linux's and Android's number, whatever the host's is
+
+// A failed host call's errno, also where Android code keeps a pointer to it (bionic.c's set_errno).
+static int fail(int host_errno) {
+  bionic_set_errno(host_errno);
+  return -1;
+}
+static int result(int r) { return r < 0 ? fail(errno) : r; }
+
+// ---------------------------------------------------------------- missing imports
+// An import nobody provides gets a stub: calling it prints the function's name and returns what that function's failure
+// is (ndk_returns.h): NULL from one that returns a pointer, 0 as GL's and EGL's false, an error number from pthread_*,
+// else -1 with errno ENOSYS. One slot per name for the whole process; past the last slot each kind of failure has one
+// stub all further names share.
+enum { STUBS = 512, KINDS = 3 };
+static const char kinds[KINDS] = {'-', '0', 'E'};
+
+// What a failing call leaves in variables a caller reads without looking at the result first (GL calls return
+// nothing): zeros, as a GL without objects, extensions or a compiled shader would answer. count: 0 is one element, N
+// the number in argument N - 1, -N one element if argument N - 1 (a buffer's size) is above 0.
+typedef struct { const char *name; signed char arg, size, count; } Out;
+static const Out outs[] = {
+    {"eglChooseConfig", 4, 4, 0}, {"eglGetConfigAttrib", 3, 4, 0}, {"eglGetConfigs", 3, 4, 0}, {"eglInitialize", 1, 4, 0},
+    {"eglInitialize", 2, 4, 0}, {"eglQueryContext", 3, 4, 0}, {"eglQuerySurface", 3, 4, 0},
+    {"glGetActiveAttrib", 3, 4, 0}, {"glGetActiveAttrib", 4, 4, 0}, {"glGetActiveAttrib", 5, 4, 0}, {"glGetActiveAttrib", 6, 1, -3},
+    {"glGetActiveUniform", 3, 4, 0}, {"glGetActiveUniform", 4, 4, 0}, {"glGetActiveUniform", 5, 4, 0}, {"glGetActiveUniform", 6, 1, -3},
+    {"glGetBooleani_v", 2, 1, 0}, {"glGetBooleanv", 1, 1, 0}, {"glGetBufferParameteriv", 2, 4, 0}, {"glGetBufferPointerv", 2, 8, 0},
+    {"glGetFloatv", 1, 4, 0}, {"glGetFramebufferAttachmentParameteriv", 3, 4, 0}, {"glGetInteger64i_v", 2, 8, 0}, {"glGetInteger64v", 1, 8, 0},
+    {"glGetIntegeri_v", 2, 4, 0}, {"glGetIntegerv", 1, 4, 0}, {"glGetInternalformativ", 4, 4, -4}, {"glGetProgramInfoLog", 2, 4, 0},
+    {"glGetProgramInfoLog", 3, 1, -2}, {"glGetProgramiv", 2, 4, 0}, {"glGetQueryObjectuiv", 2, 4, 0}, {"glGetQueryiv", 2, 4, 0},
+    {"glGetRenderbufferParameteriv", 2, 4, 0}, {"glGetShaderInfoLog", 2, 4, 0}, {"glGetShaderInfoLog", 3, 1, -2},
+    {"glGetShaderPrecisionFormat", 2, 8, 0}, {"glGetShaderPrecisionFormat", 3, 4, 0}, {"glGetShaderiv", 2, 4, 0}, {"glGetSynciv", 3, 4, 0},
+    {"glGetSynciv", 4, 4, -3}, {"glGetTexParameterfv", 2, 4, 0}, {"glGetTexParameteriv", 2, 4, 0},
+    {"glGenBuffers", 1, 4, 1}, {"glGenFramebuffers", 1, 4, 1}, {"glGenFramebuffersOES", 1, 4, 1}, {"glGenProgramPipelines", 1, 4, 1},
+    {"glGenQueries", 1, 4, 1}, {"glGenRenderbuffers", 1, 4, 1}, {"glGenRenderbuffersOES", 1, 4, 1}, {"glGenSamplers", 1, 4, 1},
+    {"glGenTextures", 1, 4, 1}, {"glGenTransformFeedbacks", 1, 4, 1}, {"glGenVertexArrays", 1, 4, 1}, {"glGenVertexArraysOES", 1, 4, 1},
+};
+
+typedef struct { const char *name; char kind; _Atomic int calls; } Stub;
+static Stub stubs[STUBS + KINDS];
+static int stub_count;
+
+// eglGetError is a loop's condition (until EGL_SUCCESS), and the reason for the call that failed before it.
+static __thread int egl_failed;
+
+uint64_t stub_hit(int i, const uint64_t *args) {
+  Stub *s = &stubs[i];
+  int calls = atomic_fetch_add(&s->calls, 1);
+  if (calls < 20) {
+    fprintf(stderr, "[apksim] native code called unsupported function: %s%s\n",
+            s->name ? s->name : "one of those past the first 512 with no implementation (named as their library loaded)",
+            calls == 19 ? " (further calls are not logged)" : "");
+  }
+  if (s->name) {
+    for (size_t o = 0; o < sizeof outs / sizeof outs[0]; o++) {
+      const Out *out = &outs[o];
+      if (strcmp(out->name, s->name)) continue;
+      int n = out->count > 0 ? (int)args[out->count - 1] : out->count < 0 ? (int)args[-out->count - 1] > 0 : 1;
+      if (args[out->arg] && n > 0) memset((void *)args[out->arg], 0, (size_t)n * (size_t)out->size);
+    }
+    if (!strcmp(s->name, "eglGetError")) {
+      int failed = egl_failed;
+      egl_failed = 0;
+      return failed ? 0x3001 /* EGL_NOT_INITIALIZED */ : 0x3000 /* EGL_SUCCESS */;
+    }
+    if (!strncmp(s->name, "egl", 3)) egl_failed = 1;
+  }
+  fail(ENOSYS);
+  return s->kind == '0' ? 0 : s->kind == 'E' ? A_ENOSYS : (uint64_t)-1;
+}
+
+// The stubs: each loads its number and jumps to stub_common, which hands stub_hit the six or eight integer argument
+// registers and zeroes the other result registers (a floating-point function's failure is 0, a struct's is zeros).
+extern char stub_table[];
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define STUB_TOTAL 515  // STUBS + KINDS, for the assembler
+_Static_assert(STUB_TOTAL == STUBS + KINDS, "stub_table's size");
+#ifdef __APPLE__
+#define SYM(x) "_" #x
+#else
+#define SYM(x) #x
+#endif
+#ifdef __x86_64__
+#define STUB_SIZE 16
+__asm__(".text\nstub_common:\n  push %rbp\n  mov %rsp, %rbp\n  push %r9\n  push %r8\n  push %rcx\n  push %rdx\n  push %rsi\n  push %rdi\n"
+        "  mov %eax, %edi\n  mov %rsp, %rsi\n  call stub_hit@PLT\n  xor %edx, %edx\n  xorps %xmm0, %xmm0\n  xorps %xmm1, %xmm1\n"
+        "  leave\n  ret\n.balign 16\n.globl stub_table\nstub_table:\n"
+        ".set i, 0\n.rept " STR(STUB_TOTAL) "\n  .balign 16\n  mov $i, %eax\n  jmp stub_common\n.set i, i+1\n.endr\n");
+#else
+#define STUB_SIZE 8
+__asm__(".text\n.p2align 2\n" SYM(stub_common) ":\n  stp x29, x30, [sp, #-80]!\n  mov x29, sp\n  stp x0, x1, [sp, #16]\n"
+        "  stp x2, x3, [sp, #32]\n  stp x4, x5, [sp, #48]\n  stp x6, x7, [sp, #64]\n  mov x0, x16\n  add x1, sp, #16\n  bl " SYM(stub_hit) "\n"
+        "  mov x1, #0\n  movi v0.2d, #0\n  movi v1.2d, #0\n  movi v2.2d, #0\n  movi v3.2d, #0\n  ldp x29, x30, [sp], #80\n  ret\n"
+        ".p2align 2\n.globl " SYM(stub_table) "\n" SYM(stub_table) ":\n"
+        ".set i, 0\n.rept " STR(STUB_TOTAL) "\n  mov x16, #i\n  b " SYM(stub_common) "\n.set i, i+1\n.endr\n");
+#endif
+
+// What an imported variable nothing defines (SL_IID_ENGINE, AMEDIAFORMAT_KEY_MIME) reads as: NULL.
+static char no_data[4096];
+
+// Under elfloader.c's load lock. Never NULL: a call through it would crash with nothing to say what was missing.
+void *missing_stub(const char *name) {
+  char kind = ndk_failure(name);
+  if (kind == 'D') return no_data;
+  // Extensions and functions the NDK does not declare: GL and EGL functions fail with 0.
+  if (!kind) kind = (!strncmp(name, "gl", 2) && name[2] >= 'A' && name[2] <= 'Z') || (!strncmp(name, "egl", 3) && name[3] >= 'A' && name[3] <= 'Z') ? '0' : '-';
+  for (int i = 0; i < stub_count; i++) {
+    if (!strcmp(stubs[i].name, name)) return stub_table + STUB_SIZE * i;
+  }
+  if (stub_count < STUBS) {
+    char *copy = strdup(name);
+    if (copy) {
+      stubs[stub_count].name = copy;
+      stubs[stub_count].kind = kind;
+      return stub_table + STUB_SIZE * stub_count++;
+    }
+  }
+  int k = 0;
+  while (kinds[k] != kind) k++;
+  stubs[STUBS + k].kind = kind;
+  return stub_table + STUB_SIZE * (STUBS + k);
+}
+
+// ---------------------------------------------------------------- signals
+// They belong to the JVM: registering handlers from a library would break it. What an app sets is only remembered.
+// Bionic's sigset_t is 8 bytes (glibc's 128, macOS's 4).
+static _Atomic char handled[65];  // has a handler of the app's (or is ignored)
+static int s_sigaction(int s, const void *a, void *o) {
+  if (o) memset(o, 0, 32);
+  if (a && s > 0 && s <= 64) handled[s] = *(void *const *)((const char *)a + 8) != NULL;  // flags, then the handler
+  return 0;
+}
+static void *s_signal(int s, void *h) {
+  if (s > 0 && s <= 64) handled[s] = h != NULL;
+  return NULL;
+}
+static int s_sigemptyset(uint64_t *m) { *m = 0; return 0; }
+static int s_sigfillset(uint64_t *m) { *m = ~0ULL; return 0; }
+static int s_sigaddset(uint64_t *m, int s) { *m |= 1ULL << (s - 1); return 0; }
+static int s_sigdelset(uint64_t *m, int s) { *m &= ~(1ULL << (s - 1)); return 0; }
+static int s_sigismember(const uint64_t *m, int s) { return (int)((*m >> (s - 1)) & 1); }
+static int s_sigprocmask(int h, const uint64_t *m, uint64_t *o) {
+  if (o) *o = 0;
+  return 0;
+}
+static int s_sigpending(uint64_t *m) { *m = 0; return 0; }
+
+// Linux's signal number as the host's; -1 for one macOS lacks (SIGSTKFLT, SIGPWR, the real-time ones).
+static int signal_a2d(int s) {
+#ifndef __APPLE__
+  return s;
+#else
+  switch (s) {
+    case 7: return SIGBUS;
+    case 10: return SIGUSR1;
+    case 12: return SIGUSR2;
+    case 16: case 30: return -1;
+    case 17: return SIGCHLD;
+    case 18: return SIGCONT;
+    case 19: return SIGSTOP;
+    case 20: return SIGTSTP;
+    case 23: return SIGURG;
+    case 29: return SIGIO;
+    case 31: return SIGSYS;
+    default: return s >= 0 && s < 32 ? s : -1;
+  }
+#endif
+}
+// A signal sent to this process that the app has a handler for would meet the default action here, which ends the
+// process for most: it is dropped, as tgkill's are. One that ends the process on purpose still does.
+static int dropped(int s) {
+  int fatal = s == 4 || s == 5 || s == 6 || s == 7 || s == 8 || s == 9 || s == 11 || s == 15;  // ILL TRAP ABRT BUS FPE KILL SEGV TERM
+  return s > 0 && s <= 64 && handled[s] && !fatal;
+}
+static int s_kill(int pid, int s) {
+  if (s < 0 || s > 64) return fail(EINVAL);
+  if (pid == getpid() && dropped(s)) return 0;
+  int h = signal_a2d(s);
+  return h < 0 ? fail(EINVAL) : result(kill(pid, h));
+}
+static int s_raise(int s) {
+  if (s < 0 || s > 64) return fail(EINVAL);
+  if (dropped(s)) return 0;
+  int h = signal_a2d(s);
+  return h < 0 ? fail(EINVAL) : result(raise(h));
+}
+static int s_pthread_kill(pthread_t t, int s) {
+  if (s < 0 || s > 64) return EINVAL;  // 22 on both
+  if (dropped(s)) return 0;
+  int h = signal_a2d(s);
+  return h < 0 ? EINVAL : bionic_errno_to_android(pthread_kill(t, h));
+}
+static int s_tgkill(int tgid, int tid, int sig) { return 0; }
+static char *s_strsignal(int s) {
+  int h = signal_a2d(s);
+  static __thread char text[32];
+  if (h > 0) return strsignal(h);
+  snprintf(text, sizeof text, s >= 32 && s <= 64 ? "Real-time signal %d" : "Unknown signal %d", s >= 32 && s <= 64 ? s - 32 : s);
+  return text;
+}
+
+// ---------------------------------------------------------------- dynamic loader, for libraries that look things up
+
+const char *elf_search_dir(void);
+static __thread char dl_error[512];
+static __thread int dl_failed;
+#define DL_FAIL(...) (snprintf(dl_error, sizeof dl_error, __VA_ARGS__), dl_failed = 1, (void *)NULL)
+
+// dlopen's handles for what is not a library of the APK: everything loaded (dlopen(NULL)), and a system library, whose
+// symbols the shim has.
+static char all_libraries, system_library;
+#define A_RTLD_NOLOAD 4
+#define A_RTLD_NEXT ((void *)-1L)  // LP64 bionic: RTLD_DEFAULT is 0 and RTLD_NEXT -1, whatever the host's are
+
+static void *s_dlopen(const char *name, int flags) {
+  if (!name) return &all_libraries;
+  const char *base = strrchr(name, '/');
+  base = base ? base + 1 : name;
+  Module *m = elf_loaded(base);
+  if (m) return m;
+  // A system library, by name or from where a device keeps them. One apksim has nothing of is not there: an app that
+  // asks for libvulkan.so or libaaudio.so this way takes another path when it gets NULL (Oboe: OpenSL ES), where a
+  // handle without one working function left it calling NULL.
+  int system = elf_system_lib(base);
+  char path[1200], err[400] = "";
+  snprintf(path, sizeof path, "%s/%s", elf_search_dir(), base);
+  int packaged = !access(path, F_OK);  // in the APK, whose own copy goes ahead of a system library, as on a device
+  if (system && !packaged && (base == name || !strncmp(name, "/system/", 8) || !strncmp(name, "/apex/", 6))) {
+    if (system == ELF_SYSTEM) return &system_library;
+    static _Atomic int said;
+    if (atomic_fetch_add(&said, 1) < 20) fprintf(stderr, "[apksim] dlopen(\"%s\") fails: apksim has no implementation of it\n", name);
+    return DL_FAIL("dlopen failed: library \"%s\" not found", name);
+  }
+  if (flags & A_RTLD_NOLOAD) return DL_FAIL("dlopen failed: library \"%s\" wasn't loaded and RTLD_NOLOAD prevented it", name);
+  if (base != name) {
+    if ((m = elf_load(name, err, sizeof err))) return m;
+    // Not at that path (an app may build it from a device's folders): the APK's own library of that name.
+    if (access(name, F_OK) == 0) return DL_FAIL("dlopen failed: %s", err);
+  }
+  if (!packaged) return DL_FAIL("dlopen failed: library \"%s\" not found", name);
+  if ((m = elf_load(path, err, sizeof err))) return m;
+  return DL_FAIL("dlopen failed: %s", err);
+}
+
+static void *s_dlsym(void *handle, const char *name) {
+  void *p = NULL;
+  if (handle == A_RTLD_NEXT) {
+    // Only what comes after the caller's library (elf_find_next), never its own definition (issue 875).
+    p = elf_find_next(__builtin_return_address(0), name);
+  } else if (handle == &system_library) {
+    // The library's own function ahead of one an app's library defines by that name (an interposer looks up libc's).
+    p = bionic_lookup(name);
+    if (!p) p = elf_find_global(name);
+  } else {
+    if (handle && handle != &all_libraries) p = elf_find(handle, name);
+    if (!p) p = elf_find_global(name);
+  }
+  if (!p) p = bionic_lookup(name);
+  return p ? p : DL_FAIL("undefined symbol: %s", name);
+}
+
+static int s_dlclose(void *handle) { return 0; }
+
+// The message is good until the next dl* call of the thread, as bionic's.
+static const char *s_dlerror(void) {
+  if (!dl_failed) return NULL;
+  dl_failed = 0;
+  return dl_error;
+}
+
+typedef struct { const char *name; void *fn; } Entry;
+#define E(a, b) {a, (void *)b}
+void *common_lookup(const char *name) {
+  static const Entry table[] = {
+      E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror),
+      E("sigaction", s_sigaction), E("sigaction64", s_sigaction), E("signal", s_signal), E("bsd_signal", s_signal),
+      E("sigemptyset", s_sigemptyset), E("sigemptyset64", s_sigemptyset), E("sigfillset", s_sigfillset), E("sigfillset64", s_sigfillset),
+      E("sigaddset", s_sigaddset), E("sigaddset64", s_sigaddset), E("sigdelset", s_sigdelset), E("sigdelset64", s_sigdelset),
+      E("sigismember", s_sigismember), E("sigismember64", s_sigismember), E("sigpending", s_sigpending),
+      E("sigprocmask", s_sigprocmask), E("sigprocmask64", s_sigprocmask), E("pthread_sigmask", s_sigprocmask), E("pthread_sigmask64", s_sigprocmask),
+      E("kill", s_kill), E("raise", s_raise), E("pthread_kill", s_pthread_kill), E("tgkill", s_tgkill), E("strsignal", s_strsignal),
+  };
+  for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+    if (!strcmp(table[i].name, name)) return table[i].fn;
+  }
+  return NULL;
+}

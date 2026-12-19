@@ -77,9 +77,24 @@ void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) 
 void tlsdesc_resolver(void);
 void *tls_descriptor(Module *m, uint64_t offset);
 
+// Whether a device has this library for every app: 0 no, else whether the shim has any of its functions.
+enum { ELF_SYSTEM = 1, ELF_SYSTEM_UNIMPLEMENTED = 2 };
+int elf_system_lib(const char *basename);
+
 // bionic.c: the Android C library as seen by loaded code.
 void *bionic_lookup(const char *name);
+// bionic_common.c: what both hosts' shims share.
 void *missing_stub(const char *name);
+void *common_lookup(const char *name);
+void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
+void *wchar_lookup(const char *name);  // bionic_wchar.c
+#ifdef __APPLE__
+int bionic_errno_to_host(int android);
+int bionic_errno_to_android(int host);
+void *sys_lookup(const char *name);  // bionic_sys.c
+#else
+static inline int bionic_errno_to_android(int host) { return host; }
+#endif
 
 // jnigraphics.c: libjnigraphics (AndroidBitmap_*), through dev.apksim.NativeBitmaps. Init takes a JNIEnv *.
 void jnigraphics_init(void *env);

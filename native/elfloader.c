@@ -918,14 +918,29 @@ static int move_eh_frame(const Module *m, const uint8_t *file, size_t file_size,
 }
 #endif
 
+// The libraries a device has for every app (the NDK's): a DT_NEEDED on one loads, its symbols coming from the shim, the
+// host or a stub. scripts/so-imports.py reads this list.
 static int is_system_lib(const char *n) {
   static const char *sys[] = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv1_CM.so",
                               "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so", "libjnigraphics.so", "libz.so", "libstdc++.so",
-                              "libmediandk.so", "libaaudio.so", "libnativewindow.so", NULL};
+                              "libmediandk.so", "libaaudio.so", "libnativewindow.so", "libnativehelper.so", "libvulkan.so",
+                              "libOpenMAXAL.so", "libamidi.so", "libbinder_ndk.so", "libcamera2ndk.so", "libicu.so",
+                              "libneuralnetworks.so", "libsync.so", NULL};
   for (int i = 0; sys[i]; i++) {
     if (!strcmp(n, sys[i])) return 1;
   }
   return 0;
+}
+
+// Those nothing here implements a function of: dlopen answers as on a device without them (bionic_common.c).
+int elf_system_lib(const char *n) {
+  static const char *none[] = {"libvulkan.so", "libaaudio.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libcamera2ndk.so",
+                               "libneuralnetworks.so", "libnativewindow.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so"};
+  if (!is_system_lib(n)) return 0;
+  for (size_t i = 0; i < sizeof none / sizeof none[0]; i++) {
+    if (!strcmp(n, none[i])) return ELF_SYSTEM_UNIMPLEMENTED;
+  }
+  return ELF_SYSTEM;
 }
 
 static char search_dir[1024];
@@ -1158,9 +1173,11 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
       fprintf(stderr, "[apksim] %s\n", err);
     } else {
-      if (is_system_lib(dep) || elf_loaded(dep)) continue;
       char dep_path[1200];
       snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
+      int system = elf_system_lib(dep);
+      // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
+      if (system == ELF_SYSTEM || elf_loaded(dep) || (system && access(dep_path, F_OK))) continue;
       if (elf_load(dep_path, err, errlen)) continue;
     }
     // A required dependency failed. Leave err intact for the caller.

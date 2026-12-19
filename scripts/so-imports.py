@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def shim_symbols(mac):
     """The names the loader's shim tables answer (bionic_lookup and its helper tables), for the target OS."""
     names = {"glGetString"}  # jnigraphics_lookup handles it before the AndroidBitmap_ table.
-    files = ["native/bionic.c", "native/bionic_net.c", "native/bionic_events.c"] if mac else ["native/linux/bionic_linux.c"]
+    files = ["native/bionic_common.c", "native/bionic_wchar.c"] + (
+        ["native/bionic.c", "native/bionic_net.c", "native/bionic_events.c", "native/bionic_sys.c"] if mac else ["native/linux/bionic_linux.c"])
     for f in files:
         text = (ROOT / f).read_text()
         names.update(re.findall(r'\bE\("([^"]+)"', text))

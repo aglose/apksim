@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Imports nothing implements, called as ELF code calls them (native/bionic_common.c's missing_stub; by hand, no app).
+
+Loads the built loader library (default work/runtime/libelfloader.dylib, .so on Linux) and checks what the stubs of
+missing functions return, what they leave in the caller's variables, that each name has one slot, and that names past
+the last slot still get a stub that says so. Usage: scripts/native-stubs-check.py [LIBRARY]
+"""
+import ctypes as C
+import os, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MINUS_ONE = 2**64 - 1
+
+
+def checks(path):
+    lib = C.CDLL(path)
+    lib.missing_stub.restype = C.c_void_p
+    failed = 0
+
+    def call(name, *args, ret=C.c_uint64):
+        address = lib.missing_stub(name.encode())
+        return C.CFUNCTYPE(ret, *[C.c_void_p if not isinstance(a, int) else C.c_int64 for a in args])(address)(
+            *[C.cast(a, C.c_void_p) if not isinstance(a, int) else a for a in args])
+
+    def check(what, got, want):
+        nonlocal failed
+        if got != want:
+            failed += 1
+            print(f"FAILED: {what}: {got!r}, want {want!r}")
+        else:
+            print(f"ok: {what}")
+
+    # The failure each kind of function has.
+    check("glGetStringi is NULL", call("glGetStringi", 0x1F03, 0), 0)
+    check("glGetError is GL_NO_ERROR", call("glGetError"), 0)
+    check("glGetUniformLocation is -1", call("glGetUniformLocation", 1, 0), MINUS_ONE)
+    check("an undeclared gl function is 0", call("glSomethingNewEXT"), 0)
+    check("AMediaFormat_new is NULL", call("AMediaFormat_new"), 0)
+    check("slCreateEngine is not SL_RESULT_SUCCESS", call("slCreateEngine") != 0, True)
+    check("inotify_init1 is -1", call("inotify_init1", 0), MINUS_ONE)
+    check("pthread_mutexattr_setprotocol is ENOSYS", call("pthread_mutexattr_setprotocol", 0, 0), 38)
+    check("a name nobody knows is -1", call("no_such_function"), MINUS_ONE)
+    check("a double function is 0.0", call("no_such_double", ret=C.c_double), 0.0)
+    check("a missing variable reads as NULL", C.c_void_p.from_address(lib.missing_stub(b"SL_IID_ENGINE")).value, None)
+    # EGL: false, and an error that a loop until EGL_SUCCESS gets past.
+    major, minor, count = C.c_int32(-7), C.c_int32(-7), C.c_int32(-7)
+    check("eglInitialize is EGL_FALSE", call("eglInitialize", 0, C.byref(major), C.byref(minor)), 0)
+    check("eglInitialize clears the version", (major.value, minor.value), (0, 0))
+    check("eglChooseConfig is EGL_FALSE", call("eglChooseConfig", 0, 0, 0, 1, C.byref(count)), 0)
+    check("eglChooseConfig clears num_config", count.value, 0)
+    check("eglGetError is EGL_NOT_INITIALIZED", call("eglGetError"), 0x3001)
+    check("eglGetError is then EGL_SUCCESS", call("eglGetError"), 0x3000)
+    # What GL would have written, and nothing past it.
+    ints = (C.c_int32 * 4)(*[-7] * 4)
+    call("glGetIntegerv", 0x821D, ints)
+    check("glGetIntegerv clears one value", list(ints), [0, -7, -7, -7])
+    ints = (C.c_int32 * 4)(*[-7] * 4)
+    call("glGenTextures", 3, ints)
+    check("glGenTextures clears its three names", list(ints), [0, 0, 0, -7])
+    call("glGenTextures", -1, ints)
+    check("glGenTextures(-1) writes nothing", list(ints), [0, 0, 0, -7])
+    text, length = C.create_string_buffer(b"garbage"), C.c_int32(-7)
+    call("glGetShaderInfoLog", 1, 8, C.byref(length), text)
+    check("glGetShaderInfoLog is empty", (length.value, text.value), (0, b""))
+    call("glGetIntegerv", 0x821D, 0)  # NULL is not written through
+
+    # A slot per name, not per library that imports it, and stubs for every name past them.
+    check("a name has one stub", lib.missing_stub(b"inotify_init1"), lib.missing_stub(b"inotify_init1"))
+    many = [lib.missing_stub(b"filler_%d" % i) for i in range(600)]
+    check("every name has a stub", all(many), True)
+    check("a function past the last slot is -1", call("filler_599"), MINUS_ONE)
+    check("one that returns a pointer is still NULL", call("ANativeWindow_fromSurface", 0, 0), 0)
+    check("an error number is still one", call("pthread_mutexattr_getprotocol", 0, 0), 38)
+    return failed
+
+
+def main():
+    if len(sys.argv) > 2:  # the process that loads the library: a wrong stub can crash it
+        sys.exit(1 if checks(sys.argv[2]) else 0)
+    name = "libelfloader.dylib" if sys.platform == "darwin" else "libelfloader.so"
+    path = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "work/runtime" / name)
+    with tempfile.TemporaryFile("w+") as log:
+        status = subprocess.run([sys.executable, "-u", __file__, "--in-process", path], stderr=log).returncode
+        log.seek(0)
+        said = log.read()
+    for line in ("unsupported function: glGetStringi\n", "unsupported function: one of those past the first 512"):
+        if line not in said:
+            print(f"FAILED: no line with {line.strip()!r}")
+            status = status or 1
+    if status < 0:
+        print(f"FAILED: the process died with signal {-status}")
+    if status:
+        print(said[-1500:], file=sys.stderr)
+    sys.exit(1 if status else 0)
+
+
+if __name__ == "__main__":
+    main()
