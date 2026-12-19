@@ -62,6 +62,38 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 Density is 2 (xhdpi) unless given (the named phones and folds have their own). You can also switch devices while the app runs, from the Device menu or with the
 `device` command.
 
+## Check an APK before launch
+
+With Python 3 on PATH, scan a single local APK without starting Android, installing the app or running its code.
+
+```bash
+apksim compat app.apk
+apksim compat --json app.apk
+```
+
+The report lists the package, SDK levels, available native ABIs and the ABI apksim uses on this host.
+Read each finding as a prediction for the path that uses that feature.
+
+- **Supported** means that particular check passed. For example, the APK has libraries for this CPU.
+- **Partial** covers simulated hardware and limits such as network traffic the recorder cannot see. Camera,
+  BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
+  Bundled SQLite bypasses framework SQL recording.
+- **Likely blocker** means the feature may fail, for example a missing native import, Play Services or a
+  WebView screen. A split APK may need the complete set. For writable data sharing a 16 KB page with code on
+  Mac, rebuild the library for 16 KB pages or try the experimental `--move-shared-data` option.
+
+JSON includes `findings` with `status`, `check` and `message`, the exact framework method signatures in
+`frameworkDefaults` and a `libraries` row for each matching native library. Check `aligned16k` and
+`sharedCodeData16k` separately. The loader can accept a 4 KB library when only read-only data will share
+a code page. These checks concern ELF segments. They do not check the APK's ZIP alignment. `missingImports`
+lists unresolved strong imports, including native EGL, GLES and OpenSL ES calls. An unreadable library has
+an `error` instead.
+
+The scanner reads manifest declarations and DEX references, including unused dependencies. It can miss
+renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
+matching libraries are loaded together. A successful scan exits 0 even with likely blockers. Invalid input
+or usage exits 2. The separate `compat` control command reports compatibility gates hit by a running app.
+
 ## Launch options
 
 **What to launch:** an `.apk`, or an app delivered as splits: a bundletool `.apks` archive, an APKPure `.xapk`, an

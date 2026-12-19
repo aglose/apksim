@@ -26,6 +26,8 @@ brew install apksim
 apksim app-debug.apk
 ```
 
+To check an APK before launching it, run `apksim compat app-debug.apk` (requires Python 3). Add `--json` for per-library results and missing imports.
+
 Run your instrumented tests with the same build.
 
 ```bash

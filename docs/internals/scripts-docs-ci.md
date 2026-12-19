@@ -27,6 +27,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   method's instructions and are counted for the app's own classes, its libraries and the manifest separately; also
   manifest attributes by resource id, `lib/*/*.so` imports, `--json`; update the table when a stand-in lands;
   `subsystem-audit-check.py` in CI's quick checks, with `testapks/subsystem-audit-fixture`'s binary manifest),
+  `compat.py` (apksim compat, website/docs/devices-and-launch-options.md "Check an APK before launch"):
+  reuse subsystem-audit's binary manifest reader, subsystem rules and status, read DEX type and method IDs
+  instead of walking instructions, decode prototypes for candidate native methods and look up exact signatures.
+  `stub-census.sh --update` also writes `scripts/compat-stubs.tsv` (public Android natives returning defaults,
+  generated from unshadowed and registered-unbound rows, checked alongside the census). `so-imports.py` supplies
+  the loader checks (native.md). `compat-check.py` checks the packaged report on the test app including loader-
+  and bitmap-fixture, split hints, absent ABI, missing imports and method overloads in ci-smoke.sh's app leg
+  and the installed Mac release check. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
+  for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
   files; docs/coverage.md "Changed lines"),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /

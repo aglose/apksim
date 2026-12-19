@@ -4,6 +4,9 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## The launcher
+- `apksim compat [--json] APP.apk` runs scripts/compat.py under isolated Python 3 after handing off to a
+  pinned release and before standby or AOT work. It reads a local APK only. The running instance's `compat`
+  command is unrelated (control-commands.md).
 - `apksim use [X.Y.Z|latest|default]` (`scripts/use.sh`) pins an installed release to another one; `apksim inspect
   [optional|on|off]` sets the beam inspector and restarts the agent. Both are handled before the pin's hand-off
   (docs/beam.md "Versions"). `apksim avd ...` and `apksim emulator ...` (`scripts/avd.sh`, issue 878, adb.md

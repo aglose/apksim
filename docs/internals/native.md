@@ -228,6 +228,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   at EL0 (SIGILL after libffi writes a trampoline).
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
 
+## Checking an APK before launch
+
+`scripts/compat.py` checks the ABI from HostOs.apkAbi and uses `so-imports.py`'s ELF reader and the same import
+resolution as `corpus.py`. An APK library's definitions count even if it might load later. Weak imports may stay
+null. Strong imports need another library, a shim entry or a host export (an estimate using the Python process
+and system libraries). Never load the APK's libraries. Desktop GL exports cannot supply Android GL. The
+`glGetString` exception is jnigraphics_lookup's. The scanner checks PT_LOAD alignment and also mirrors
+`code_page_conflict` for a 16 KB host, including the GNU RELRO exception. Only overlapping writable data
+outside RELRO needs the move. The test app has both cases in loader-fixture. The scan cannot predict whether
+rewriting a particular reference will succeed or whether a missing import will be called.
+
 ## Rules
 - macOS (16 KB pages) never makes a page writable and executable at once: `mprotect`/`mmap` refuse RWX, and MAP_JIT
   memory is writable or executable per thread, never both (checked: a thread executing a MAP_JIT page it may write
