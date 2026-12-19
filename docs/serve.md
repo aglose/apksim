@@ -363,7 +363,10 @@ HTTP).
   The socket takes `/ws?app=APP&replay=ID.RID&until=N&replayNetwork=recorded`, with N in milliseconds
   from the checkpoint, inclusive. `recorded` keeps the HAR, `handoff` uses it until the cutoff and then
   switches to live requests, and `live` allows real requests from launch. Only recordings saved here work.
-  Input is ignored until `r replay complete, live input enabled`. A shared viewer key cannot start a replay.
+  The server ignores app input and refuses file pushes and inspector connections until
+  `r replay complete, live input enabled`. The `--idle` timer starts at that point. After launch the replay
+  has the selected duration plus `--launch-timeout` to reach the cutoff. Live requests still obey
+  `--no-network`. A shared viewer key cannot start a replay.
 - `GET /api/sessions/ID/log` (token required, like everything but health): the tail of that session's log as
   `text/plain`, at most 200 lines and 64 KB, each line cut at 400 characters and control characters replaced. `ID` is
   the session's id (the `i` message, the `id` in `/api/status`), which only its tab and whoever the tab tells know.

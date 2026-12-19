@@ -1841,6 +1841,26 @@ public final class Serve {
     else Http.json(out, 200, "{\"forgot\":" + n + "}");
   }
 
+  /** Hold the unpacked recording across servers sharing this state folder, including while importing its data. */
+  Path createReplayDir(String id) throws IOException {
+    String name = "replay-s" + id;
+    if (!holdSeed(name)) throw new IOException("could not reserve the replay folder");
+    try {
+      return Files.createDirectory(logs.resolve(name));
+    } catch (IOException | RuntimeException e) {
+      releaseSeed(name);
+      throw e;
+    }
+  }
+
+  void dropReplayDir(Path dir) {
+    try {
+      SlotPack.deleteTree(dir);
+    } finally {
+      releaseSeed(dir.getFileName().toString());
+    }
+  }
+
   /**
    * Serve's seed slots (`cache/data/<package>/ks<hex>-0`: kept or restored data) that no instance holds and no session
    * of this server names, untouched for an hour: left by a server that stopped between unpacking and its session's end.
@@ -1848,6 +1868,16 @@ public final class Serve {
    * ends (Session.keepData), so another server's sweep never takes one being packed.
    */
   private void dropUnusedSeeds() {
+    // A server killed during a takeover can leave the HAR and checkpoint here. Only the holder can
+    // create or remove this directory. A second server starting up must leave a live session alone.
+    try (var dirs = Files.newDirectoryStream(logs, "replay-s*")) {
+      for (Path dir : dirs) {
+        String name = dir.getFileName().toString();
+        if (name.matches("replay-s[0-9a-f]{12}") && holdSeed(name)) dropReplayDir(dir);
+      }
+    } catch (IOException e) {
+      System.err.println("[serve] could not sweep replays: " + e);
+    }
     try (var pkgs = Files.newDirectoryStream(state.resolve("cache/data"))) {
       for (Path pkg : pkgs) {
         try (var slots = Files.newDirectoryStream(pkg, "ks*-0")) {

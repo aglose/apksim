@@ -99,11 +99,15 @@ final class Session {
   record Takeover(Path file, long until, String network) {}
   private Takeover takeover;
   private volatile boolean replaying;
+  private volatile long replayDeadline;
+  private CompletableFuture<String> replayReply;  // guarded by this, released by stop()
   private volatile Path replayDir;
   private List<String> replayArgs;
 
   void takeOver(Takeover t) {
     takeover = t;
+    // Before the bundle validates the requested time, allow only the normal launch budget.
+    replayDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(serve.launchTimeoutSeconds);
     replaying = true;
   }
   /** `apksim beam`: the page's origin, and whether the data slot is kept when the session ends ("Keep on this Mac"). */
@@ -488,13 +492,21 @@ final class Session {
     launch(cmd, null, true);
   }
 
+  private boolean replayCommandAllowed(String cmd) {
+    if (check(cmd) != null) return true;
+    if (!cmd.startsWith("device ")) return false;
+    String device = cmd.substring(7);
+    // A size named with --device-size reaches the journal as its spec.
+    return deviceAllowed(serve, app, device) || serve.deviceSizes.containsValue(device);
+  }
+
   /** Runs after admission under --max. The copy and its private slot belong only to this new session. */
   private void prepareReplay(Path apk) throws Exception {
     ws.sendText("p Restoring the recording");
-    Path dir = Files.createTempDirectory(serve.logs, "replay-");
+    Path dir = serve.createReplayDir(id);
     try {
       replayArgs = dev.apksim.ReplayPlan.hosted(takeover.file(), apk, dir, takeover.until(), takeover.network(),
-          cmd -> check(cmd) != null || cmd.matches("device [0-9]+x[0-9]+@[0-9]+([.][0-9]+)?"));
+          this::replayCommandAllowed);
       int spec = replayArgs.indexOf("--device");
       if (spec >= 0) device = replayArgs.get(spec + 1);
       Path data = dir.resolve("checkpoint/data.zip");
@@ -510,19 +522,29 @@ final class Session {
         if (!ended) replayDir = dir;
       }
     } finally {
-      if (replayDir == null) SlotPack.deleteTree(dir);
+      if (replayDir == null) serve.dropReplayDir(dir);
     }
   }
 
   /** Do not show the trip to the selected frame or mix live input with the journal. */
   private void awaitReplay() throws Exception {
+    // The first command can wait for a cold Application.onCreate. tick() bounds the whole wait, even
+    // if the instance stops reading its control socket. Never queue a second poll behind a slow one.
+    replayDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(takeover.until() + serve.launchTimeoutSeconds * 1000L);
     ws.sendText("p Replaying to +" + takeover.until() + " ms");
     while (!ended) {
-      String status = ask("replay", 30000);
+      CompletableFuture<String> answer = new CompletableFuture<>();
+      synchronized (this) {
+        if (ended) return;
+        replayReply = answer;
+      }
+      send("replay", answer::complete);
+      String status = answer.get();
+      if (ended) return;
       if (status.startsWith("replay: matched;")) {
+        lastInput = System.currentTimeMillis();
         replaying = false;
         ws.sendText("r replay complete, live input enabled");
-        lastInput = System.currentTimeMillis();
         return;
       }
       if (!status.startsWith("replay: starting;") && !status.startsWith("replay: running;")) {
@@ -1131,6 +1153,7 @@ final class Session {
     String refusal = null;
     synchronized (this) {  // with stop()'s `ended`: a socket is either told by endInspectors or refused here
       if (ended) refusal = "x the session has ended";
+      else if (replaying) refusal = "x wait for replay to finish before inspecting";
       else if (!inspecting()) refusal = "r refused: inspect (this session runs without the network inspector)";
       else if (inspectors.size() >= MAX_INSPECTORS) refusal = "x too many inspector sockets on this session (" + MAX_INSPECTORS + ")";
       else inspectors.add(box);
@@ -3554,9 +3577,14 @@ final class Session {
     if (viewers != null) viewers.tick();
     // The idle deadline first, apart from stats: a stats request stuck behind an app that stopped reading commands
     // must not keep the session alive. Not for a detached session: input in the window never reaches the agent.
-    if (!detached && System.currentTimeMillis() - lastInput > serve.idleSeconds * 1000L) {
+    boolean replay = replaying;
+    if (replay ? System.nanoTime() - replayDeadline >= 0
+        : !detached && System.currentTimeMillis() - lastInput > serve.idleSeconds * 1000L) {
       if (idleStop.compareAndSet(false, true)) {
-        Thread.ofVirtual().name("serve-stop-" + id).start(() -> stop("idle", "stopped after " + serve.idleSeconds + " s without input"));
+        Thread.ofVirtual().name("serve-stop-" + id).start(() -> {
+          if (replay) stop("error", "replay did not reach the selected time before its deadline");
+          else stop("idle", "stopped after " + serve.idleSeconds + " s without input");
+        });
       }
       return;
     }
@@ -3587,7 +3615,7 @@ final class Session {
   private final java.util.concurrent.atomic.AtomicBoolean idleStop = new java.util.concurrent.atomic.AtomicBoolean();
 
   String json() {
-    long idle = (System.currentTimeMillis() - lastInput) / 1000;
+    long idle = replaying ? 0 : (System.currentTimeMillis() - lastInput) / 1000;
     return "{\"id\":" + Http.q(id) + ",\"app\":" + Http.q(app.name()) + ",\"device\":" + Http.q(device)
         + ",\"pid\":" + pid + ",\"rssMb\":" + rssMb + ",\"heapMb\":" + heapMb + ",\"firstFrameMs\":" + firstFrameMillis
         + ",\"ageS\":" + (System.currentTimeMillis() - started) / 1000 + ",\"idleS\":" + idle
@@ -3609,6 +3637,7 @@ final class Session {
     synchronized (this) {
       if (ended) return;
       ended = true;
+      if (replayReply != null) replayReply.complete("");
       notifyAll();
     }
     if (viewers != null) viewers.end(why == null ? "the session has ended" : "the session has ended: " + why);
@@ -4041,7 +4070,7 @@ final class Session {
 
   private void eraseData() {
     try {
-      if (replayDir != null) SlotPack.deleteTree(replayDir);
+      if (replayDir != null) serve.dropReplayDir(replayDir);
       eraseOrKeep();
     } finally {
       closeSavedLock();

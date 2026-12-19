@@ -147,10 +147,17 @@ The report's link opens `GET /trace?app=APP&session=ID&rec=RID`. On **Go live fr
 passes the ids, network choice and checkpoint offset to the server page once in this tab's sessionStorage.
 A copied address cannot repeat the replay. `Serve.upgraded` looks up the same file as a download and
 admits the session under `--max` before `Session.prepareReplay` extracts anything. `seedFrom` gives it
-a private ks slot. `awaitReplay` waits for the instance's `replay` answer before opening the frame stream,
-and the tab's commands and file pushes are gated meanwhile. The first connection uses JPEG so decoder
-fallback cannot start a second replay. Busy answers retry while the old session releases its place.
-Normal exit removes the unpacked plan and data. `Crash.sweep` ages out abandoned plans with the logs.
+a private ks slot. The journal accepts the tab's command list and the specs of named device sizes.
+`awaitReplay` waits for the instance's `replay` answer before opening the frame stream. Acks, clock samples,
+viewport updates and holds still work. App input, file pushes and inspector connections wait for handoff
+(the tab must retry refused requests). The first connection uses JPEG so decoder fallback cannot start a
+second replay. Busy answers retry while the old session releases its place.
+
+`Session.tick` allows the launch timeout for setup, then the selected offset plus the launch timeout
+for replay once control connects. Only one status request waits for the app at a time. Closing the tab
+releases that wait. The normal idle timer starts at handoff. Normal exit removes the unpacked plan and
+data. `Serve.dropUnusedSeeds` sweeps abandoned `logs/replay-sID` folders at startup and hourly, taking
+the same lock as `createReplayDir` so other servers sharing this state folder keep their active replays.
 
 The app's `android.util.Log` in a session's log (issue 554): a tab's `logcat on|off` (or `/ws?logcat=1`) is passed on as the control command, on `apksim beam` always and on serve with `--allow-logcat` (`Session.logcatAllowed`; the `i` message's `logcat`). `setprop log.tag.TAG LEVEL` (adb shell, a tab's full shell) sets the level `Log.isLoggable` answers for that tag (`LogTags.ShadowSimLog`, liblog's order: `log.tag.TAG`, `persist.log.tag.TAG`, `log.tag`, `persist.log.tag`; a value not starting with a level letter is passed over; S silences); only `isLoggable` changes, every line is still written (Robolectric's `ShadowLog.setLoggable` would also drop lines, so it is not used); native liblog's `__android_log_is_loggable` does not read them.
 A session's log and why it ended (issue 418, docs/serve.md "When a session ends badly"): `GET /beam/sessions/ID/log?key=KEY`

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record Home -> Trips -> rename on a token-protected serve, then take control before the rename.
 
-    scripts/takeover-check.py URL --token FILE [--chrome]
+    scripts/takeover-check.py URL --token FILE [--chrome] [--state DIR] [--short-idle]
 
 The first app must be the test app. Needs --allow-rec. The source session closes first, as it does when
 opening the trace in the same tab, so even --max 1 suffices.
@@ -11,6 +11,9 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
+import secrets
+import shutil
 import subprocess
 import tempfile
 import time
@@ -31,6 +34,8 @@ parser.add_argument("url")
 parser.add_argument("--token", required=True)
 parser.add_argument("--disabled-url", help="a second server with the same token and recording disabled")
 parser.add_argument("--chrome", action="store_true", help="also check the report and viewer in headless Chrome")
+parser.add_argument("--state", type=Path, help="local server state folder, for cleanup and rejected recording fixtures")
+parser.add_argument("--short-idle", action="store_true", help="with --idle 4, test a longer replay and idle after handoff")
 args = parser.parse_args()
 url = args.url.rstrip("/")
 token = Path(args.token).read_text().strip()
@@ -54,9 +59,16 @@ def tap(s, name):
     raise RuntimeError("did not find " + name)
 
 
-def wait_end(sid):
+def wait_end(sid, seeded=False):
     for _ in range(120):
         if not sc.session_state(url, token, sid):
+            if args.state:
+                logs = args.state / "serve/logs"
+                assert not (logs / ("replay-s" + sid)).exists()
+                assert not (args.state / f"serve/seeds/replay-s{sid}.lock").exists()
+                if seeded:
+                    slot = re.search(r"/(ks[0-9a-f]{12}-0) pid ", (logs / f"{sid}.log").read_text())
+                    assert slot and not list((args.state / "cache/data").glob("*/" + slot[1]))
             return
         time.sleep(0.25)
     raise RuntimeError("previous session did not exit")
@@ -73,6 +85,11 @@ def record():
         s.ws.send("touch down 300 1690")
         s.ws.send("touch up 300 1690")
         s.pump(1)
+        if args.short_idle:
+            # Keep only the source alive. The replay ignores tab input until it reaches the selection.
+            for _ in range(5):
+                reply(s, "rec on input", "r rec:")
+                s.pump(1)
         tap(s, "Italian vacation")
         s.pump(1)
         rid = reply(s, "rec save 60", "r rec: saved ").split()[-1]
@@ -94,6 +111,42 @@ def cutoff(data):
         return down[-1] - 1, man["checkpoint"]["wall"], "network.har" in z.namelist()
 
 
+def rejected(path, why):
+    s = sc.Session(url, token, app, None, path=path)
+    try:
+        s.pump(30)
+        assert not s.frames and any(why in t for t in s.texts), s.texts[-4:]
+    finally:
+        sc.close_ws(s)
+    for t in s.texts:
+        if t.startswith("i "):
+            wait_end(json.loads(t[2:])["id"])
+
+
+def bad_recordings(data, until):
+    # A fresh fixture directory for this run only, never change the server's original recording.
+    sid = secrets.token_hex(6)
+    folder = args.state / "serve/logs" / ("rec-" + sid)
+    folder.mkdir()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as source:
+            manifest = json.loads(source.read("manifest.json"))
+            entries = {name: source.read(name) for name in ("manifest.json", "input.jsonl", "checkpoint/state.bin")}
+        (folder / "meta.properties").write_text(f"rids={sid}\nexpires={int(time.time() + 300) * 1000}\n")
+        event = dict(t=manifest["checkpoint"]["uptime"], w=manifest["checkpoint"]["wall"])
+        for name, value, why in [
+            ("manifest.json", dict(manifest, apkSha256="0" * 64), "needs its original APK"),
+            ("input.jsonl", dict(event, cmd=["device", "100000x100000@1"]), "does not allow"),
+            ("input.jsonl", dict(event, cmd=["quit"]), "does not allow"),
+        ]:
+            with zipfile.ZipFile(folder / f"{sid}.apkrec", "w") as z:
+                for key, original in entries.items():
+                    z.writestr(key, json.dumps(value) if key == name else original)
+            rejected(f"/ws?app={app}&replay={sid}.{sid}&replayNetwork=recorded&until={until}", why)
+    finally:
+        shutil.rmtree(folder)
+
+
 def check():
     if args.disabled_url:
         assert sc.http(args.disabled_url, "/trace", token)[0] == 403
@@ -106,36 +159,42 @@ def check():
     selected, start, har = cutoff(data)
     assert har
     until = selected - start
+    if args.short_idle:
+        assert until > 6000, until
     path = f"/ws?app={app}&replay={sid}.{rid}&replayNetwork=recorded&until="
     wait_end(sid)
     refused = sc.Session(url, None, app, None, path=path + "0")
     assert refused.ws.status == 401
     refused.ws.s.close()
-    for value, why in [("-1", "invalid recording"), ("9999999999", "past the recording")]:
-        s = sc.Session(url, token, app, None, path=path + value)
-        try:
-            s.pump(30)
-            assert not s.frames and any(why in t for t in s.texts), s.texts[-4:]
-        finally:
-            sc.close_ws(s)
-        for t in s.texts:
-            if t.startswith("i "):
-                wait_end(json.loads(t[2:])["id"])
-    for network in ("recorded", "handoff"):
+    rejected(path + "-1", "invalid recording")
+    rejected(path + "9999999999", "past the recording")
+    if args.state:
+        bad_recordings(data, until)
+    single = json.loads(sc.http(url, "/api/status", token)[1])["max"] == 1
+    for network in ("recorded", "handoff", "live"):
         s = sc.Session(url, token, app, None, path=path.replace("recorded", network) + str(until))
         try:
             # Even a command sent before launch cannot navigate away from the recorded screen.
             s.ws.send("home")
+            assert s.pump(15, lambda: any(t.startswith("i ") for t in s.texts))
+            session = next(json.loads(t[2:])["id"] for t in s.texts if t.startswith("i "))
+            if network == "recorded":
+                rejected("/ws?inspect=" + session, "wait for replay to finish")
+                if single:
+                    rejected(path + "0", "all 1 sessions are in use")
             assert s.pump(90, lambda: len(s.frames) > 0), s.texts[-4:]
             assert "r replay complete, live input enabled" in s.texts, s.texts[-4:]
             net = reply(s, "rec on net", "r rec:")
             assert ("replaying" if network == "recorded" else "capturing") in net, net
             tap(s, "Italian vacation")
             tap(s, "Roman vacation")
+            if args.short_idle and network == "recorded":
+                s.pump(12)
+                assert any("stopped after 4 s without input" in t for t in s.texts), s.texts[-4:]
             print(f"ok ({network}): reached Trips before the recorded rename and renamed the trip with live input")
         finally:
             sc.close_ws(s)
-        wait_end(next(json.loads(t[2:])["id"] for t in s.texts if t.startswith("i ")))
+        wait_end(session, seeded=True)
 
 
 def page(profile):
