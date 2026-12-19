@@ -79,12 +79,13 @@ final class Store {
 
   /** A copy of [r] through its parcel form, as the other end of a binder call would get it. */
   static RecordInternal<?> copy(RecordInternal<?> r) {
-    return fromBytes(r.getRecordType(), toBytes(r));
+    return fromBytes(toBytes(r));
   }
 
   static byte[] toBytes(RecordInternal<?> r) {
     Parcel p = Parcel.obtain();
     try {
+      p.writeInt(r.getRecordType());
       r.writeToParcel(p);
       return p.marshall();
     } finally {
@@ -92,14 +93,12 @@ final class Store {
     }
   }
 
-  static RecordInternal<?> fromBytes(int type, byte[] b) {
+  static RecordInternal<?> fromBytes(byte[] b) {
     Parcel p = Parcel.obtain();
     try {
       p.unmarshall(b, 0, b.length);
       p.setDataPosition(0);
-      RecordInternal<?> r = InternalExternalRecordConverter.getInstance().newInternalRecord(type);
-      r.populateUsing(p);
-      return r;
+      return InternalExternalRecordConverter.getInstance().newInternalRecord(p);
     } finally {
       p.recycle();
     }
@@ -163,7 +162,7 @@ final class Store {
       byte[] b = new byte[in.readInt()];
       in.readFully(b);
       try {
-        RecordInternal<?> r = fromBytes(type, b);
+        RecordInternal<?> r = fromBytes(b);
         records.put(r.getUuid().toString(), new Entry(r, seed));
       } catch (RuntimeException e) {
         dropped++;

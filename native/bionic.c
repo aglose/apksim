@@ -1198,7 +1198,7 @@ static int s_system_property_read(const void *pi, char *name, char *value) {
   if (value) value[0] = 0;
   return 0;
 }
-static int s_api_level(void) { return 36; }
+static int s_api_level(void) { return 37; }
 // As liblog with no log.tag property set: the caller's default priority decides. Answering yes to everything made
 // native code format (and print) every verbose and debug line.
 static int s_log_is_loggable(int prio, const char *tag, int default_prio) { return prio >= default_prio; }

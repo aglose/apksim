@@ -44,7 +44,7 @@ See the [quick start](https://apksim.web.app/latest/quickstart/) and [installati
 | **To first frame** | ~0.2–0.5 s warm, ~1.1–1.6 s cold | 8–9 s from snapshot, ~18 s full boot |
 | **Idle memory** | ~70–245 MB | 3–4 GB |
 | **Device tests** | 4,107 tests in ~4.7 min (Mac) / 8.3 min (Linux) | ~19 min on two CI emulators |
-| **What runs** | AOSP Android 16 framework, translated DEX, and native libs in one process | Full virtual device (kernel, system server, ART, system apps) |
+| **What runs** | AOSP Android 17 framework, translated DEX, and native libs in one process | Full virtual device (kernel, system server, ART, system apps) |
 
 Measured on an M4 Pro. See [performance](https://apksim.web.app/latest/performance/) and the [full comparison](https://apksim.web.app/latest/features/).
 
@@ -63,7 +63,7 @@ Visit **[apksim.web.app](https://apksim.web.app)** for detailed guides and refer
 
 Three kinds of code share one address space:
 
-- **Android framework** — real AOSP Android 16 (API 36) with Skia, HWUI and SQLite, and Robolectric shadows standing in for system services.
+- **Android framework** — real AOSP Android 17 (API 37) with Skia, HWUI and SQLite, and Robolectric shadows standing in for system services.
 - **App code** — a lazy DEX-to-JVM bytecode translator paired with HotSpot JIT and a pre-booted standby JVM for warm launches.
 - **Native code & GPU** — direct arm64 ELF loading with a bionic-to-macOS shim, Metal for AGSL shaders and layer effects, and VideoToolbox for video decode.
 
@@ -73,7 +73,7 @@ Read [system design](https://apksim.web.app/latest/system-design/) and [how it w
 
 ## Limitations
 
-apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 36 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). An app runs as one process: activities, services and receivers declared with `android:process` run in it too (a content provider declared in another process is not created), sharing its statics and its one copy of each native library (see [limitations](https://apksim.web.app/latest/limitations/#one-process-per-app)). Apps delivered as splits run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs (isolated splits and on-demand delivery are not simulated). See [limitations](https://apksim.web.app/latest/limitations/) before relying on it for release verification.
+apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 37 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). An app runs as one process: activities, services and receivers declared with `android:process` run in it too (a content provider declared in another process is not created), sharing its statics and its one copy of each native library (see [limitations](https://apksim.web.app/latest/limitations/#one-process-per-app)). Apps delivered as splits run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs (isolated splits and on-demand delivery are not simulated). See [limitations](https://apksim.web.app/latest/limitations/) before relying on it for release verification.
 
 ## Building from source
 

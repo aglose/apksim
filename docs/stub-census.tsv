@@ -101,6 +101,7 @@ android.content.res.AssetManager	nativeGetParentThemeIdentifier	(JI)I	unshadowed
 android.content.res.AssetManager	nativeGetResourceArray	(JI[I)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceArraySize	(JI)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceBagValue	(JIILandroid/util/TypedValue;)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
+android.content.res.AssetManager	nativeGetResourceConfigurations	(J)[Landroid/content/res/Configuration;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceEntryName	(JI)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceIdentifier	(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceIntArray	(JI)[I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
@@ -110,8 +111,6 @@ android.content.res.AssetManager	nativeGetResourceStringArray	(JI)[Ljava/lang/St
 android.content.res.AssetManager	nativeGetResourceStringArrayInfo	(JI)[I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceTypeName	(JI)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetResourceValue	(JISLandroid/util/TypedValue;Z)I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
-android.content.res.AssetManager	nativeGetSizeAndUiModeConfigurations	(J)[Landroid/content/res/Configuration;	unshadowed	internal
-android.content.res.AssetManager	nativeGetSizeConfigurations	(J)[Landroid/content/res/Configuration;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetStyleAttributes	(JI)[I	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeGetThemeFreeFunction	()J	unshadowed	internal
 android.content.res.AssetManager	nativeList	(JLjava/lang/String;)[Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
@@ -124,7 +123,7 @@ android.content.res.AssetManager	nativeOpenXmlAssetFd	(JILjava/io/FileDescriptor
 android.content.res.AssetManager	nativeResolveAttrs	(JJII[I[I[I[I)Z	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeRetrieveAttributes	(JJ[I[I[I)Z	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
 android.content.res.AssetManager	nativeSetApkAssets	(J[Landroid/content/res/ApkAssets;ZZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager14	internal
-android.content.res.AssetManager	nativeSetConfiguration	(JIILjava/lang/String;[Ljava/lang/String;IIIIIIIIIIIIIIIIZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager14	internal
+android.content.res.AssetManager	nativeSetConfiguration	(JIILjava/lang/String;[Ljava/lang/String;IIIIIIIIIIIIIIIIIZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager14	internal
 android.content.res.AssetManager	nativeSetOverlayConstraints	(JII)V	unshadowed	internal
 android.content.res.AssetManager	nativeSetResourceResolutionLoggingEnabled	(JZ)V	unshadowed	internal
 android.content.res.AssetManager	nativeThemeApplyStyle	(JJIZ)V	shadowed-by org.robolectric.shadows.ShadowArscAssetManager10	internal
@@ -155,6 +154,7 @@ android.content.res.XmlBlock	nativeGetAttributeNamespace	(JI)I	shadowed-by org.r
 android.content.res.XmlBlock	nativeGetAttributeResource	(JI)I	shadowed-by org.robolectric.shadows.ShadowXmlBlock	internal
 android.content.res.XmlBlock	nativeGetAttributeStringValue	(JI)I	shadowed-by org.robolectric.shadows.ShadowXmlBlock	internal
 android.content.res.XmlBlock	nativeGetClassAttribute	(J)I	shadowed-by org.robolectric.shadows.ShadowXmlBlock	internal
+android.content.res.XmlBlock	nativeGetFlagInfo	(J)Landroid/content/res/XmlBlock$FlagInfo;	unshadowed	internal
 android.content.res.XmlBlock	nativeGetIdAttribute	(J)I	shadowed-by org.robolectric.shadows.ShadowXmlBlock	internal
 android.content.res.XmlBlock	nativeGetLineNumber	(J)I	shadowed-by org.robolectric.shadows.ShadowXmlBlock	internal
 android.content.res.XmlBlock	nativeGetName	(J)I	shadowed-by org.robolectric.shadows.ShadowXmlBlock	internal
@@ -203,6 +203,7 @@ android.database.sqlite.SQLiteConnection	nativeExecuteForString	(JJ)Ljava/lang/S
 android.database.sqlite.SQLiteConnection	nativeFinalizeStatement	(JJ)V	native-runtime	internal
 android.database.sqlite.SQLiteConnection	nativeGetColumnCount	(JJ)I	native-runtime	internal
 android.database.sqlite.SQLiteConnection	nativeGetColumnName	(JJI)Ljava/lang/String;	native-runtime	internal
+android.database.sqlite.SQLiteConnection	nativeGetDbConfig	(J)[Ljava/lang/String;	unshadowed	internal
 android.database.sqlite.SQLiteConnection	nativeGetDbLookaside	(J)I	native-runtime	internal
 android.database.sqlite.SQLiteConnection	nativeGetParameterCount	(JJ)I	native-runtime	internal
 android.database.sqlite.SQLiteConnection	nativeIsReadOnly	(JJ)Z	native-runtime	internal
@@ -371,6 +372,7 @@ android.graphics.BLASTBufferQueue	nativeGetSurface	(JZ)Landroid/view/Surface;	un
 android.graphics.BLASTBufferQueue	nativeIsSameSurfaceControl	(JJ)Z	unshadowed	internal
 android.graphics.BLASTBufferQueue	nativeMergeWithNextTransaction	(JJJ)V	unshadowed	internal
 android.graphics.BLASTBufferQueue	nativeSetApplyToken	(JLandroid/os/IBinder;)V	unshadowed	internal
+android.graphics.BLASTBufferQueue	nativeSetCornerRadiiCallback	(JLandroid/graphics/BLASTBufferQueue$CornerRadiiCallback;)V	unshadowed	internal
 android.graphics.BLASTBufferQueue	nativeSetTransactionHangCallback	(JLandroid/graphics/BLASTBufferQueue$TransactionHangCallback;)V	unshadowed	internal
 android.graphics.BLASTBufferQueue	nativeSetWaitForBufferReleaseCallback	(JLandroid/graphics/BLASTBufferQueue$WaitForBufferReleaseCallback;)V	unshadowed	internal
 android.graphics.BLASTBufferQueue	nativeStopContinuousSyncTransaction	(J)V	unshadowed	internal
@@ -450,6 +452,7 @@ android.graphics.Bitmap	nativeCopyPixelsFromBuffer	(JLjava/nio/Buffer;)V	native-
 android.graphics.Bitmap	nativeCopyPixelsToBuffer	(JLjava/nio/Buffer;)V	native-runtime	internal
 android.graphics.Bitmap	nativeCopyPreserveInternalConfig	(J)Landroid/graphics/Bitmap;	native-runtime	internal
 android.graphics.Bitmap	nativeCreate	([IIIIIIZJ)Landroid/graphics/Bitmap;	native-runtime	internal
+android.graphics.Bitmap	nativeCreateEmptyAshmemBitmap	(IIIJ)Landroid/graphics/Bitmap;	unshadowed	internal
 android.graphics.Bitmap	nativeCreateFromParcel	(Landroid/os/Parcel;)Landroid/graphics/Bitmap;	native-runtime	internal
 android.graphics.Bitmap	nativeErase	(JI)V	native-runtime	internal
 android.graphics.Bitmap	nativeErase	(JJJ)V	native-runtime	internal
@@ -461,8 +464,10 @@ android.graphics.Bitmap	nativeGetAshmemFD	(J)I	native-runtime	internal
 android.graphics.Bitmap	nativeGetColor	(JII)J	native-runtime	internal
 android.graphics.Bitmap	nativeGetHardwareBuffer	(J)Landroid/hardware/HardwareBuffer;	native-runtime	internal
 android.graphics.Bitmap	nativeGetNativeFinalizer	()J	native-runtime	internal
+android.graphics.Bitmap	nativeGetNativeNoop	()J	unshadowed	internal
 android.graphics.Bitmap	nativeGetPixel	(JII)I	native-runtime	internal
 android.graphics.Bitmap	nativeGetPixels	(J[IIIIIII)V	native-runtime	internal
+android.graphics.Bitmap	nativeGetSourceId	(J)J	unshadowed	internal
 android.graphics.Bitmap	nativeHasAlpha	(J)Z	native-runtime	internal
 android.graphics.Bitmap	nativeHasGainmap	(J)Z	native-runtime	internal
 android.graphics.Bitmap	nativeHasMipMap	(J)Z	native-runtime	internal
@@ -484,6 +489,7 @@ android.graphics.Bitmap	nativeSetImmutable	(J)V	native-runtime	internal
 android.graphics.Bitmap	nativeSetPixel	(JIII)V	native-runtime	internal
 android.graphics.Bitmap	nativeSetPixels	(J[IIIIIII)V	native-runtime	internal
 android.graphics.Bitmap	nativeSetPremultiplied	(JZ)V	native-runtime	internal
+android.graphics.Bitmap	nativeSetSourceId	(JJ)V	unshadowed	internal
 android.graphics.Bitmap	nativeWrapHardwareBufferBitmap	(Landroid/hardware/HardwareBuffer;J)Landroid/graphics/Bitmap;	native-runtime	internal
 android.graphics.Bitmap	nativeWriteToParcel	(JILandroid/os/Parcel;)Z	native-runtime	internal
 android.graphics.BitmapFactory	nativeDecodeAsset	(JLandroid/graphics/Rect;Landroid/graphics/BitmapFactory$Options;JJ)Landroid/graphics/Bitmap;	native-runtime	internal
@@ -626,12 +632,14 @@ android.graphics.HardwareRenderer	isWebViewOverlaysEnabled	()Z	native-runtime	pu
 android.graphics.HardwareRenderer	nAddObserver	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nAddRenderNode	(JJZ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nAllocateBuffers	(J)V	native-runtime	internal
+android.graphics.HardwareRenderer	nApplyPendingTransactions	(JJ)V	unshadowed	internal
 android.graphics.HardwareRenderer	nBuildLayer	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nCancelLayerUpdate	(JJ)V	native-runtime	internal
+android.graphics.HardwareRenderer	nClearSyncTransaction	(J)V	unshadowed	internal
 android.graphics.HardwareRenderer	nCopyLayerInto	(JJJ)Z	native-runtime	internal
 android.graphics.HardwareRenderer	nCopySurfaceInto	(Landroid/view/Surface;IIIILandroid/graphics/HardwareRenderer$CopyRequest;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nCreateHardwareBitmap	(JII)Landroid/graphics/Bitmap;	native-runtime	internal
-android.graphics.HardwareRenderer	nCreateProxy	(ZJ)J	native-runtime	internal
+android.graphics.HardwareRenderer	nCreateProxy	(ZJZ)J	shadowed-by org.robolectric.shadows.ShadowHardwareRenderer	internal
 android.graphics.HardwareRenderer	nCreateRootRenderNode	()J	native-runtime	internal
 android.graphics.HardwareRenderer	nCreateTextureLayer	(J)J	shadowed-by org.robolectric.shadows.ShadowHardwareRenderer	internal
 android.graphics.HardwareRenderer	nDeleteProxy	(J)V	native-runtime	internal
@@ -643,13 +651,16 @@ android.graphics.HardwareRenderer	nDumpGlobalProfileInfo	(Ljava/io/FileDescripto
 android.graphics.HardwareRenderer	nDumpProfileInfo	(JLjava/io/FileDescriptor;I)V	native-runtime	internal
 android.graphics.HardwareRenderer	nFence	(J)V	native-runtime	internal
 android.graphics.HardwareRenderer	nForceDrawNextFrame	(J)V	native-runtime	internal
+android.graphics.HardwareRenderer	nGatherPendingTransactions	(JJ)Landroid/view/SurfaceControl$Transaction;	unshadowed	internal
 android.graphics.HardwareRenderer	nGetRenderThreadTid	(J)I	native-runtime	internal
 android.graphics.HardwareRenderer	nInitDisplayInfo	(IIFIJJZZZ)V	native-runtime	internal
-android.graphics.HardwareRenderer	nIsDrawingEnabled	()Z	native-runtime	internal
+android.graphics.HardwareRenderer	nIsDrawingEnabledForProcess	()Z	unshadowed	internal
 android.graphics.HardwareRenderer	nLoadSystemProperties	(J)Z	native-runtime	internal
+android.graphics.HardwareRenderer	nMergeWithNextTransaction	(JJJ)V	unshadowed	internal
 android.graphics.HardwareRenderer	nNotifyCallbackPending	(J)V	native-runtime	internal
 android.graphics.HardwareRenderer	nNotifyExpensiveFrame	(J)V	native-runtime	internal
 android.graphics.HardwareRenderer	nNotifyFramePending	(J)V	native-runtime	internal
+android.graphics.HardwareRenderer	nNotifyGpuLoadUp	(J)V	unshadowed	internal
 android.graphics.HardwareRenderer	nOverrideProperty	(Ljava/lang/String;Ljava/lang/String;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nPause	(J)Z	native-runtime	internal
 android.graphics.HardwareRenderer	nPushLayerUpdate	(JJ)V	native-runtime	internal
@@ -659,17 +670,21 @@ android.graphics.HardwareRenderer	nRemoveObserver	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nRemoveRenderNode	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nRotateProcessStatsBuffer	()V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetASurfaceTransactionCallback	(JLandroid/graphics/HardwareRenderer$ASurfaceTransactionCallback;)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetBLASTBufferQueue	(JJ)V	unshadowed	internal
 android.graphics.HardwareRenderer	nSetColorMode	(JI)F	native-runtime	internal
 android.graphics.HardwareRenderer	nSetContentDrawBounds	(JIIII)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetContextPriority	(I)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetCornerRadiiCallback	(JLandroid/graphics/HardwareRenderer$CornerRadiiCallback;)V	unshadowed	internal
 android.graphics.HardwareRenderer	nSetDebuggingEnabled	(Z)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetDisplayDensityDpi	(I)V	native-runtime	internal
-android.graphics.HardwareRenderer	nSetDrawingEnabled	(Z)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetDrawingEnabledForProcess	(Z)V	unshadowed	internal
+android.graphics.HardwareRenderer	nSetDrawingEnabledForProxy	(JZ)V	unshadowed	internal
 android.graphics.HardwareRenderer	nSetForceDark	(JI)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetFrameCallback	(JLandroid/graphics/HardwareRenderer$FrameDrawingCallback;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetFrameCommitCallback	(JLandroid/graphics/HardwareRenderer$FrameCommitCallback;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetFrameCompleteCallback	(JLandroid/graphics/HardwareRenderer$FrameCompleteCallback;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetHighContrastText	(Z)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetHintSessionEnabled	(JZ)V	unshadowed	internal
 android.graphics.HardwareRenderer	nSetIsHighEndGfx	(Z)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetIsLowRam	(Z)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetIsSystemOrPersistent	(Z)V	native-runtime	internal
@@ -682,18 +697,22 @@ android.graphics.HardwareRenderer	nSetPictureCaptureCallback	(JLandroid/graphics
 android.graphics.HardwareRenderer	nSetPrepareSurfaceControlForWebviewCallback	(JLandroid/graphics/HardwareRenderer$PrepareSurfaceControlForWebviewCallback;)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetProcessStatsBuffer	(I)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetRtAnimationsEnabled	(Z)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetRtAnimationsEnabledForContext	(JZ)V	unshadowed	internal
 android.graphics.HardwareRenderer	nSetSdrWhitePoint	(JF)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetStopped	(JZ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetSurface	(JLandroid/view/Surface;Z)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetSurfaceControl	(JJ)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSetTargetSdrHdrRatio	(JF)V	native-runtime	internal
+android.graphics.HardwareRenderer	nSetWaitForBufferReleaseCallback	(JLandroid/graphics/HardwareRenderer$WaitForBufferReleaseCallback;)V	unshadowed	internal
 android.graphics.HardwareRenderer	nStopDrawing	(J)V	native-runtime	internal
 android.graphics.HardwareRenderer	nSyncAndDrawFrame	(J[JI)I	native-runtime	internal
+android.graphics.HardwareRenderer	nSyncNextTransaction	(JLjava/util/function/Consumer;Z)Z	unshadowed	internal
 android.graphics.HardwareRenderer	nTrimCaches	(I)V	native-runtime	internal
 android.graphics.HardwareRenderer	nTrimMemory	(I)V	native-runtime	internal
+android.graphics.HardwareRenderer	nUpdateRenderTargetSize	(JJJ)V	unshadowed	internal
 android.graphics.HardwareRenderer	preInitBufferAllocator	()V	native-runtime	public
-android.graphics.HardwareRenderer	preload	()V	native-runtime	public
-android.graphics.HardwareRenderer	setupShadersDiskCache	(Ljava/lang/String;Ljava/lang/String;)V	native-runtime	public
+android.graphics.HardwareRenderer	preload	()I	native-runtime	public
+android.graphics.HardwareRenderer	setupPersistentGraphicsCache	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
 android.graphics.HardwareRendererObserver	nCreateObserver	(Ljava/lang/ref/WeakReference;Z)J	native-runtime	internal
 android.graphics.HardwareRendererObserver	nGetNextBuffer	(J[J)I	native-runtime	internal
 android.graphics.ImageDecoder	nClose	(J)V	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
@@ -702,7 +721,7 @@ android.graphics.ImageDecoder	nCreate	(Ljava/io/FileDescriptor;JZLandroid/graphi
 android.graphics.ImageDecoder	nCreate	(Ljava/io/InputStream;[BZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nCreate	(Ljava/nio/ByteBuffer;IIZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nCreate	([BIIZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
-android.graphics.ImageDecoder	nDecodeBitmap	(JLandroid/graphics/ImageDecoder;ZIILandroid/graphics/Rect;ZIZZZJZ)Landroid/graphics/Bitmap;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
+android.graphics.ImageDecoder	nDecodeBitmap	(JLandroid/graphics/ImageDecoder;ZIILandroid/graphics/Rect;ZIZZZJZJ)Landroid/graphics/Bitmap;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nGetColorSpace	(J)Landroid/graphics/ColorSpace;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nGetMimeType	(J)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
 android.graphics.ImageDecoder	nGetPadding	(JLandroid/graphics/Rect;)V	shadowed-by org.robolectric.shadows.ShadowImageDecoder	internal
@@ -1103,7 +1122,8 @@ android.graphics.RuntimeShader	nativeUpdateUniforms	(JLjava/lang/String;[FZ)V	na
 android.graphics.RuntimeShader	nativeUpdateUniforms	(JLjava/lang/String;[I)V	native-runtime	internal
 android.graphics.RuntimeXfermode	nativeCreateBlenderBuilder	(Ljava/lang/String;)J	unshadowed	internal
 android.graphics.RuntimeXfermode	nativeCreateNativeInstance	(J)J	unshadowed	internal
-android.graphics.RuntimeXfermode	nativeGetFinalizer	()J	unshadowed	internal
+android.graphics.RuntimeXfermode	nativeGetBuilderFinalizer	()J	unshadowed	internal
+android.graphics.RuntimeXfermode	nativeGetXfermodeFinalizer	()J	unshadowed	internal
 android.graphics.RuntimeXfermode	nativeUpdateChild	(JLjava/lang/String;J)V	unshadowed	internal
 android.graphics.RuntimeXfermode	nativeUpdateColorFilter	(JLjava/lang/String;J)V	unshadowed	internal
 android.graphics.RuntimeXfermode	nativeUpdateUniforms	(JLjava/lang/String;FFFFI)V	unshadowed	internal
@@ -1144,11 +1164,11 @@ android.graphics.Typeface	nativeGetReleaseFunc	()J	native-runtime	internal
 android.graphics.Typeface	nativeGetStyle	(J)I	native-runtime	internal
 android.graphics.Typeface	nativeGetSupportedAxes	(J)[I	native-runtime	internal
 android.graphics.Typeface	nativeGetWeight	(J)I	native-runtime	internal
-android.graphics.Typeface	nativeIsVariationInstance	(J)Z	native-runtime	internal
 android.graphics.Typeface	nativeReadTypefaces	(Ljava/nio/ByteBuffer;I)[J	native-runtime	internal
 android.graphics.Typeface	nativeRegisterGenericFamily	(Ljava/lang/String;J)V	native-runtime	internal
 android.graphics.Typeface	nativeRegisterLocaleList	(Ljava/lang/String;)V	native-runtime	internal
 android.graphics.Typeface	nativeSetDefault	(J)V	native-runtime	internal
+android.graphics.Typeface	nativeSetFontRenderingBackend	(I)Z	unshadowed	internal
 android.graphics.Typeface	nativeWarmUpCache	(Ljava/lang/String;)V	native-runtime	internal
 android.graphics.Typeface	nativeWriteTypefaces	(Ljava/nio/ByteBuffer;I[J)I	native-runtime	internal
 android.graphics.YuvImage	nativeCompressToJpeg	([BIII[I[IILjava/io/OutputStream;[B)Z	registered-unbound	internal
@@ -1191,6 +1211,7 @@ android.graphics.drawable.AnimatedImageDrawable	nSetColorFilter	(JJ)V	native-run
 android.graphics.drawable.AnimatedImageDrawable	nSetFilterBitmap	(JZ)Z	native-runtime	internal
 android.graphics.drawable.AnimatedImageDrawable	nSetMirrored	(JZ)V	native-runtime	internal
 android.graphics.drawable.AnimatedImageDrawable	nSetOnAnimationEndListener	(JLjava/lang/ref/WeakReference;)V	native-runtime	internal
+android.graphics.drawable.AnimatedImageDrawable	nSetOnFrameRateHintListener	(JLjava/lang/ref/WeakReference;)V	unshadowed	internal
 android.graphics.drawable.AnimatedImageDrawable	nSetRepeatCount	(JI)V	native-runtime	internal
 android.graphics.drawable.AnimatedImageDrawable	nStart	(J)Z	native-runtime	internal
 android.graphics.drawable.AnimatedImageDrawable	nStop	(J)Z	native-runtime	internal
@@ -1315,6 +1336,7 @@ android.graphics.pdf.PdfDocumentProxy	getPageLinks	(I)Landroid/graphics/pdf/mode
 android.graphics.pdf.PdfDocumentProxy	getPageObjects	(I)Ljava/util/List;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageText	(I)Ljava/lang/String;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageWidth	(I)I	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	getTopPageObjectAtPosition	(ILandroid/graphics/PointF;[I)Landroid/util/Pair;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	isPdfLinearized	()Z	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	releasePage	(I)V	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	removePageAnnotation	(II)Z	unshadowed	public
@@ -1383,7 +1405,7 @@ android.graphics.text.TextRunShaper	nativeShapeTextRun	(Ljava/lang/String;IIIIZJ
 android.graphics.text.TextRunShaper	nativeShapeTextRun	([CIIIIZJ)J	native-runtime	internal
 android.hardware.Camera	_addCallbackBuffer	([BI)V	unshadowed	internal
 android.hardware.Camera	_enableShutterSound	(Z)Z	unshadowed	internal
-android.hardware.Camera	_getCameraInfo	(IILandroid/os/Parcel;ILandroid/hardware/Camera$CameraInfo;)V	unshadowed	internal
+android.hardware.Camera	_getCameraInfo	(ILandroid/content/res/CameraCompatibilityInfo;Landroid/os/Parcel;ILandroid/hardware/Camera$CameraInfo;)V	unshadowed	internal
 android.hardware.Camera	_getNumberOfCameras	(Landroid/os/Parcel;I)I	unshadowed	internal
 android.hardware.Camera	_startFaceDetection	(I)V	unshadowed	internal
 android.hardware.Camera	_stopFaceDetection	()V	unshadowed	internal
@@ -1396,7 +1418,7 @@ android.hardware.Camera	native_cancelAutoFocus	()V	unshadowed	internal
 android.hardware.Camera	native_getParameters	()Ljava/lang/String;	unshadowed	internal
 android.hardware.Camera	native_release	()V	unshadowed	internal
 android.hardware.Camera	native_setParameters	(Ljava/lang/String;)V	unshadowed	internal
-android.hardware.Camera	native_setup	(Ljava/lang/Object;IIZLandroid/os/Parcel;I)I	unshadowed	internal
+android.hardware.Camera	native_setup	(Ljava/lang/Object;ILandroid/content/res/CameraCompatibilityInfo;ZLandroid/os/Parcel;I)I	unshadowed	internal
 android.hardware.Camera	native_takePicture	(I)V	unshadowed	internal
 android.hardware.Camera	previewEnabled	()Z	unshadowed	public
 android.hardware.Camera	reconnect	()V	shadowed-by org.robolectric.shadows.ShadowCamera	public
@@ -1422,6 +1444,7 @@ android.hardware.HardwareBuffer	nGetUsage	(J)J	shadowed-by org.robolectric.shado
 android.hardware.HardwareBuffer	nGetWidth	(J)I	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
 android.hardware.HardwareBuffer	nIsSupported	(IIIIJ)Z	unshadowed	internal
 android.hardware.HardwareBuffer	nReadHardwareBufferFromParcel	(Landroid/os/Parcel;)J	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
+android.hardware.HardwareBuffer	nSetSmpte2094_50	(J[BII)V	unshadowed	internal
 android.hardware.HardwareBuffer	nWriteHardwareBufferToParcel	(JLandroid/os/Parcel;)V	shadowed-by org.robolectric.shadows.ShadowHardwareBuffer	internal
 android.hardware.OverlayProperties	nCreateDefault	()J	unshadowed	internal
 android.hardware.OverlayProperties	nGetDestructor	()J	unshadowed	internal
@@ -1456,6 +1479,7 @@ android.hardware.SystemSensorManager	nativeGetSensorAtIndex	(JLandroid/hardware/
 android.hardware.SystemSensorManager	nativeIsDataInjectionEnabled	(J)Z	unshadowed	internal
 android.hardware.SystemSensorManager	nativeIsHalBypassReplayDataInjectionEnabled	(J)Z	unshadowed	internal
 android.hardware.SystemSensorManager	nativeIsReplayDataInjectionEnabled	(J)Z	unshadowed	internal
+android.hardware.SystemSensorManager	nativeRegisterClientListener	(JLandroid/os/IBinder;)V	unshadowed	internal
 android.hardware.SystemSensorManager	nativeSetOperationParameter	(JII[F[I)I	unshadowed	internal
 android.hardware.SystemSensorManager$BaseEventQueue	nativeDestroySensorEventQueue	(J)V	unshadowed	internal
 android.hardware.SystemSensorManager$BaseEventQueue	nativeDisableSensor	(JI)I	unshadowed	internal
@@ -1501,6 +1525,27 @@ android.hardware.camera2.utils.SurfaceUtils	nativeDetectSurfaceDimens	(Landroid/
 android.hardware.camera2.utils.SurfaceUtils	nativeDetectSurfaceType	(Landroid/view/Surface;)I	unshadowed	internal
 android.hardware.camera2.utils.SurfaceUtils	nativeDetectSurfaceUsageFlags	(Landroid/view/Surface;)J	unshadowed	internal
 android.hardware.camera2.utils.SurfaceUtils	nativeGetSurfaceId	(Landroid/view/Surface;)J	unshadowed	internal
+android.hardware.camera2.utils.SurfaceUtils	nativeGetSurfaceUniqueId	(Landroid/view/Surface;)J	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_activateDataFlow	(JII)Z	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_addOffloadSink	(JIJJ)[I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_addOffloadSinkInPrimaryRegion	(JIJJIIZ)I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_createDataFlowInfo	(JIJIIIII)[I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_deinit	(J)V	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_enableHostSink	(JIJIJIJIIIIIJJ)[I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_getSharedDataSupportVersion	()[I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_init	(Landroid/os/MessageQueue;Landroid/hardware/contexthub/HubEndpoint$DataFlowJniCallback;JJ)J	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_mapOffloadSinkRegion	(JIIJJIJIIIZ)I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_removeHostSink	(JJI)V	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_removeHostSource	(JI)V	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_removeOffloadSink	(JIJJ)V	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sinkRequestData	(JJIIZ)[B	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sinkSize	(JJI)I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sinkSourceCanOverwriteReadPosition	(JJI)Z	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sinkSyncToSource	(JJII)Z	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sourceFull	(JI)Z	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sourcePush	(JI[BZ)I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_sourceSize	(JIZ)I	unshadowed	internal
+android.hardware.contexthub.HubEndpoint	native_updateSinkPolicy	(JIJJIIZ)V	unshadowed	internal
 android.hardware.display.DisplayManagerGlobal	nSignalNativeCallbacks	(F)V	unshadowed	internal
 android.hardware.location.ActivityRecognitionHardware	nativeClassInit	()V	unshadowed	internal
 android.hardware.location.ActivityRecognitionHardware	nativeDisableActivityEvent	(II)I	unshadowed	internal
@@ -1559,7 +1604,7 @@ android.media.AudioRecord	native_set_marker_pos	(I)I	unshadowed	internal
 android.media.AudioRecord	native_set_pos_update_period	(I)I	unshadowed	internal
 android.media.AudioRecord	native_set_preferred_microphone_direction	(I)I	unshadowed	internal
 android.media.AudioRecord	native_set_preferred_microphone_field_dimension	(F)I	unshadowed	internal
-android.media.AudioRecord	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[IIIII[ILandroid/os/Parcel;JII)I	unshadowed	internal
+android.media.AudioRecord	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[ILjava/lang/Object;II[ILandroid/os/Parcel;JII)I	unshadowed	internal
 android.media.AudioRecord	native_shareAudioHistory	(Ljava/lang/String;J)I	unshadowed	internal
 android.media.AudioRecord	native_start	(II)I	shadowed-by org.robolectric.shadows.ShadowAudioRecord	internal
 android.media.AudioRecord	native_stop	()V	unshadowed	internal
@@ -1572,11 +1617,11 @@ android.media.AudioSystem	clearPreferredMixerAttributes	(Landroid/media/AudioAtt
 android.media.AudioSystem	createAudioPatch	([Landroid/media/AudioPatch;[Landroid/media/AudioPortConfig;[Landroid/media/AudioPortConfig;)I	unshadowed	public
 android.media.AudioSystem	getAudioHwSyncForSession	(I)I	unshadowed	public
 android.media.AudioSystem	getDeviceConnectionState	(ILjava/lang/String;)I	unshadowed	public
-android.media.AudioSystem	getDevicesForAttributes	(Landroid/media/AudioAttributes;[Landroid/media/AudioDeviceAttributes;Z)I	unshadowed	internal
+android.media.AudioSystem	getDevicesForAttributes	(Landroid/media/AudioAttributes;IZ[Landroid/media/AudioDeviceAttributes;)I	unshadowed	internal
 android.media.AudioSystem	getDevicesForRoleAndCapturePreset	(IILjava/util/List;)I	unshadowed	public
 android.media.AudioSystem	getDevicesForRoleAndStrategy	(IILjava/util/List;)I	unshadowed	public
-android.media.AudioSystem	getDirectPlaybackSupport	(Landroid/media/AudioFormat;Landroid/media/AudioAttributes;)I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	public
-android.media.AudioSystem	getDirectProfilesForAttributes	(Landroid/media/AudioAttributes;Ljava/util/ArrayList;)I	unshadowed	public
+android.media.AudioSystem	getDirectPlaybackSupport	(Landroid/media/AudioFormat;Landroid/media/AudioAttributes;I)I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	public
+android.media.AudioSystem	getDirectProfilesForAttributes	(Landroid/media/AudioAttributes;ILjava/util/List;)I	unshadowed	public
 android.media.AudioSystem	getForceUse	(I)I	unshadowed	public
 android.media.AudioSystem	getHwOffloadFormatsSupportedForBluetoothMedia	(ILjava/util/ArrayList;)I	unshadowed	public
 android.media.AudioSystem	getMasterBalance	()F	unshadowed	public
@@ -1584,11 +1629,13 @@ android.media.AudioSystem	getMasterMono	()Z	unshadowed	public
 android.media.AudioSystem	getMasterMute	()Z	unshadowed	public
 android.media.AudioSystem	getMasterVolume	()F	unshadowed	public
 android.media.AudioSystem	getMaxVolumeIndexForAttributes	(Landroid/media/AudioAttributes;)I	unshadowed	public
+android.media.AudioSystem	getMaxVolumeIndexForGroup	(I)I	unshadowed	public
 android.media.AudioSystem	getMicrophones	(Ljava/util/ArrayList;)I	unshadowed	public
 android.media.AudioSystem	getMinVolumeIndexForAttributes	(Landroid/media/AudioAttributes;)I	unshadowed	public
+android.media.AudioSystem	getMinVolumeIndexForGroup	(I)I	unshadowed	public
 android.media.AudioSystem	getOutputLatency	(I)I	unshadowed	public
 android.media.AudioSystem	getParameters	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
-android.media.AudioSystem	getPreferredMixerAttributes	(Landroid/media/AudioAttributes;ILjava/util/List;)I	unshadowed	public
+android.media.AudioSystem	getPreferredMixerAttributes	(Landroid/media/AudioAttributes;IILjava/util/List;)I	unshadowed	public
 android.media.AudioSystem	getPrimaryOutputFrameCount	()I	unshadowed	public
 android.media.AudioSystem	getPrimaryOutputSamplingRate	()I	unshadowed	public
 android.media.AudioSystem	getRegisteredPolicyMixes	(Ljava/util/List;)I	unshadowed	public
@@ -1599,6 +1646,7 @@ android.media.AudioSystem	getSupportedDeviceTypes	(ILandroid/util/IntArray;)I	un
 android.media.AudioSystem	getSupportedMixerAttributes	(ILjava/util/List;)I	unshadowed	public
 android.media.AudioSystem	getSurroundFormats	(Ljava/util/Map;)I	unshadowed	public
 android.media.AudioSystem	getVolumeIndexForAttributes	(Landroid/media/AudioAttributes;I)I	unshadowed	public
+android.media.AudioSystem	getVolumeIndexForGroup	(II)I	unshadowed	public
 android.media.AudioSystem	handleDeviceConfigChange	(ILjava/lang/String;Ljava/lang/String;I)I	unshadowed	public
 android.media.AudioSystem	initStreamVolume	(III)I	unshadowed	public
 android.media.AudioSystem	isBluetoothVariableLatencyEnabled	()Z	unshadowed	public
@@ -1618,7 +1666,7 @@ android.media.AudioSystem	nativeGetSpatializer	(Landroid/media/INativeSpatialize
 android.media.AudioSystem	native_getMaxChannelCount	()I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
 android.media.AudioSystem	native_getMaxSampleRate	()I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
 android.media.AudioSystem	native_getMinSampleRate	()I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
-android.media.AudioSystem	native_get_offload_support	(IIIII)I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
+android.media.AudioSystem	native_get_offload_support	(IILjava/lang/Object;I)I	shadowed-by org.robolectric.shadows.ShadowAudioSystem	internal
 android.media.AudioSystem	native_register_dynamic_policy_callback	()V	unshadowed	internal
 android.media.AudioSystem	native_register_recording_callback	()V	unshadowed	internal
 android.media.AudioSystem	native_register_routing_callback	()V	unshadowed	internal
@@ -1633,6 +1681,7 @@ android.media.AudioSystem	removeDevicesRoleForCapturePreset	(II[I[Ljava/lang/Str
 android.media.AudioSystem	removeDevicesRoleForStrategy	(II[I[Ljava/lang/String;)I	unshadowed	public
 android.media.AudioSystem	removeUidDeviceAffinities	(I)I	unshadowed	public
 android.media.AudioSystem	removeUserIdDeviceAffinities	(I)I	unshadowed	public
+android.media.AudioSystem	resetProductStrategiesZoneIdForUserId	(I)I	unshadowed	public
 android.media.AudioSystem	setA11yServicesUids	([I)I	unshadowed	public
 android.media.AudioSystem	setActiveAssistantServicesUids	([I)I	unshadowed	public
 android.media.AudioSystem	setAllowedCapturePolicy	(II)I	unshadowed	public
@@ -1652,10 +1701,14 @@ android.media.AudioSystem	setMasterBalance	(F)I	unshadowed	public
 android.media.AudioSystem	setMasterMono	(Z)I	unshadowed	public
 android.media.AudioSystem	setMasterMute	(Z)I	unshadowed	public
 android.media.AudioSystem	setMasterVolume	(F)I	unshadowed	public
+android.media.AudioSystem	setMaxVolumeIndexForGroup	(II)I	unshadowed	public
+android.media.AudioSystem	setMinVolumeIndexForGroup	(II)I	unshadowed	public
 android.media.AudioSystem	setParameters	(Ljava/lang/String;)I	unshadowed	public
 android.media.AudioSystem	setPhoneState	(II)I	unshadowed	public
 android.media.AudioSystem	setPreferredMixerAttributes	(Landroid/media/AudioAttributes;IILandroid/media/AudioMixerAttributes;)I	unshadowed	public
+android.media.AudioSystem	setProductStrategiesZoneIdForUserId	(II)I	unshadowed	public
 android.media.AudioSystem	setRttEnabled	(Z)I	unshadowed	public
+android.media.AudioSystem	setSimulateDeviceConnections	(Z)I	unshadowed	public
 android.media.AudioSystem	setStreamVolumeIndex	(IIZI)I	unshadowed	internal
 android.media.AudioSystem	setSupportedSystemUsages	([I)I	unshadowed	public
 android.media.AudioSystem	setSurroundFormatEnabled	(IZ)I	unshadowed	public
@@ -1663,6 +1716,7 @@ android.media.AudioSystem	setUidDeviceAffinities	(I[I[Ljava/lang/String;)I	unsha
 android.media.AudioSystem	setUserIdDeviceAffinities	(I[I[Ljava/lang/String;)I	unshadowed	public
 android.media.AudioSystem	setVibratorInfos	(Ljava/util/List;)I	unshadowed	public
 android.media.AudioSystem	setVolumeIndexForAttributes	(Landroid/media/AudioAttributes;IZI)I	unshadowed	public
+android.media.AudioSystem	setVolumeIndexForGroup	(IIIZI)I	unshadowed	public
 android.media.AudioSystem	startAudioSource	(Landroid/media/AudioPortConfig;Landroid/media/AudioAttributes;)I	unshadowed	public
 android.media.AudioSystem	stopAudioSource	(I)I	unshadowed	public
 android.media.AudioSystem	supportsBluetoothVariableLatency	()Z	unshadowed	public
@@ -1676,6 +1730,8 @@ android.media.AudioTrack	native_disableDeviceCallback	()V	unshadowed	internal
 android.media.AudioTrack	native_enableDeviceCallback	()V	unshadowed	internal
 android.media.AudioTrack	native_finalize	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_flush	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
+android.media.AudioTrack	native_flushFromFrame	(IJ)J	unshadowed	internal
+android.media.AudioTrack	native_getFlushWrittenFramesFromPositionSupport	(IILandroid/media/AudioFormat$ChannelMasks;Landroid/media/AudioAttributes;)I	unshadowed	internal
 android.media.AudioTrack	native_getMetrics	()Landroid/os/PersistableBundle;	unshadowed	internal
 android.media.AudioTrack	native_getPortId	()I	unshadowed	internal
 android.media.AudioTrack	native_getRoutedDeviceIds	()[I	unshadowed	internal
@@ -1696,7 +1752,8 @@ android.media.AudioTrack	native_get_pos_update_period	()I	unshadowed	internal
 android.media.AudioTrack	native_get_position	()I	unshadowed	internal
 android.media.AudioTrack	native_get_timestamp	([J)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_get_underrun_count	()I	unshadowed	internal
-android.media.AudioTrack	native_is_direct_output_supported	(IIIIIII)Z	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
+android.media.AudioTrack	native_get_written_frames_count	()J	unshadowed	internal
+android.media.AudioTrack	native_is_direct_output_supported	(IILjava/lang/Object;III)Z	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_pause	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_release	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	public
 android.media.AudioTrack	native_reload_static	()I	unshadowed	internal
@@ -1717,7 +1774,7 @@ android.media.AudioTrack	native_set_playback_params	(Landroid/media/PlaybackPara
 android.media.AudioTrack	native_set_playback_rate	(I)I	unshadowed	internal
 android.media.AudioTrack	native_set_pos_update_period	(I)I	unshadowed	internal
 android.media.AudioTrack	native_set_position	(I)I	unshadowed	internal
-android.media.AudioTrack	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[IIIIII[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
+android.media.AudioTrack	native_setup	(Ljava/lang/Object;Ljava/lang/Object;[ILjava/lang/Object;III[ILandroid/os/Parcel;JZILjava/lang/Object;Ljava/lang/String;Ljava/lang/String;)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_start	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_stop	()V	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_write_byte	([BIIIZ)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
@@ -1845,11 +1902,40 @@ android.media.MediaCodec$LinearBlock	native_checkCompatible	([Ljava/lang/String;
 android.media.MediaCodec$LinearBlock	native_map	()Ljava/nio/ByteBuffer;	unshadowed	internal
 android.media.MediaCodec$LinearBlock	native_obtain	(I[Ljava/lang/String;)V	unshadowed	internal
 android.media.MediaCodec$LinearBlock	native_recycle	()V	unshadowed	internal
+android.media.MediaCodecInfo$AudioCapabilities$AudioCapsNativeImpl	native_getMaxInputChannelCount	()I	unshadowed	internal
+android.media.MediaCodecInfo$AudioCapabilities$AudioCapsNativeImpl	native_getMinInputChannelCount	()I	unshadowed	internal
+android.media.MediaCodecInfo$AudioCapabilities$AudioCapsNativeImpl	native_init	()V	unshadowed	internal
+android.media.MediaCodecInfo$AudioCapabilities$AudioCapsNativeImpl	native_isSampleRateSupported	(I)Z	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_createFromProfileLevel	(Ljava/lang/String;II)Landroid/media/MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl;	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_dup	()Landroid/media/MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl;	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_finalize	()V	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_getMaxSupportedInstances	()I	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_getMimeType	()Ljava/lang/String;	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_init	()V	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_isFeatureRequired	(Ljava/lang/String;)Z	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_isFeatureSupported	(Ljava/lang/String;)Z	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_isFormatSupported	([Ljava/lang/String;[Ljava/lang/Object;)Z	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_isRegular	()Z	unshadowed	internal
+android.media.MediaCodecInfo$CodecCapabilities$CodecCapsNativeImpl	native_validFeatures	()[Ljava/lang/String;	unshadowed	internal
+android.media.MediaCodecInfo$EncoderCapabilities$EncoderCapsNativeImpl	native_getSupportedLayeringSchemas	()[Ljava/lang/String;	unshadowed	internal
+android.media.MediaCodecInfo$EncoderCapabilities$EncoderCapsNativeImpl	native_init	()V	unshadowed	internal
+android.media.MediaCodecInfo$EncoderCapabilities$EncoderCapsNativeImpl	native_isBitrateModeSupported	(I)Z	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$PerformancePoint	native_covers	(Landroid/media/MediaCodecInfo$VideoCapabilities$PerformancePoint;)Z	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$PerformancePoint	native_equals	(Landroid/media/MediaCodecInfo$VideoCapabilities$PerformancePoint;)Z	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_areSizeAndRateSupported	(IID)Z	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_getAchievableFrameRatesFor	(II)Landroid/util/Range;	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_getSmallerDimensionUpperLimit	()I	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_getSupportedFrameRatesFor	(II)Landroid/util/Range;	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_getSupportedHeightsFor	(I)Landroid/util/Range;	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_getSupportedWidthsFor	(I)Landroid/util/Range;	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_init	()V	unshadowed	internal
+android.media.MediaCodecInfo$VideoCapabilities$VideoCapsNativeImpl	native_isSizeSupported	(II)Z	unshadowed	internal
 android.media.MediaCodecList	findCodecByName	(Ljava/lang/String;)I	unshadowed	internal
 android.media.MediaCodecList	getAttributes	(I)I	unshadowed	internal
 android.media.MediaCodecList	getCanonicalName	(I)Ljava/lang/String;	unshadowed	internal
 android.media.MediaCodecList	getCodecCapabilities	(ILjava/lang/String;)Landroid/media/MediaCodecInfo$CodecCapabilities;	unshadowed	internal
 android.media.MediaCodecList	getCodecName	(I)Ljava/lang/String;	unshadowed	internal
+android.media.MediaCodecList	getSecurityModel	(I)I	unshadowed	internal
 android.media.MediaCodecList	getSupportedTypes	(I)[Ljava/lang/String;	unshadowed	internal
 android.media.MediaCodecList	native_getCodecCount	()I	shadowed-by dev.apksim.video.ShadowSimMediaCodec$CodecList	internal
 android.media.MediaCodecList	native_getGlobalSettings	()Ljava/util/Map;	shadowed-by dev.apksim.video.ShadowSimMediaCodec$CodecList	internal
@@ -1880,9 +1966,9 @@ android.media.MediaDrm	getOpenSessionCount	()I	unshadowed	public
 android.media.MediaDrm	getPropertyByteArray	(Ljava/lang/String;)[B	unshadowed	public
 android.media.MediaDrm	getPropertyString	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 android.media.MediaDrm	getProvisionRequestNative	(ILjava/lang/String;)Landroid/media/MediaDrm$ProvisionRequest;	unshadowed	internal
-android.media.MediaDrm	getSecureStop	([B)[B	unshadowed	public
-android.media.MediaDrm	getSecureStopIds	()Ljava/util/List;	unshadowed	public
-android.media.MediaDrm	getSecureStops	()Ljava/util/List;	unshadowed	public
+android.media.MediaDrm	getSecureStopIdsNative	()Ljava/util/List;	unshadowed	internal
+android.media.MediaDrm	getSecureStopNative	([B)[B	unshadowed	internal
+android.media.MediaDrm	getSecureStopsNative	()Ljava/util/List;	unshadowed	internal
 android.media.MediaDrm	getSecurityLevel	([B)I	unshadowed	public
 android.media.MediaDrm	getSupportedCryptoSchemesNative	()[B	unshadowed	internal
 android.media.MediaDrm	isCryptoSchemeSupportedNative	([BLjava/lang/String;I)Z	unshadowed	internal
@@ -1893,11 +1979,11 @@ android.media.MediaDrm	openSessionNative	(I)[B	unshadowed	internal
 android.media.MediaDrm	provideKeyResponse	([B[B)[B	unshadowed	public
 android.media.MediaDrm	provideProvisionResponseNative	([B)Landroid/media/MediaDrm$Certificate;	unshadowed	internal
 android.media.MediaDrm	queryKeyStatus	([B)Ljava/util/HashMap;	unshadowed	public
-android.media.MediaDrm	releaseSecureStops	([B)V	unshadowed	public
-android.media.MediaDrm	removeAllSecureStops	()V	unshadowed	public
+android.media.MediaDrm	releaseSecureStopsNative	([B)V	unshadowed	internal
+android.media.MediaDrm	removeAllSecureStopsNative	()V	unshadowed	internal
 android.media.MediaDrm	removeKeys	([B)V	unshadowed	public
 android.media.MediaDrm	removeOfflineLicense	([B)V	unshadowed	public
-android.media.MediaDrm	removeSecureStop	([B)V	unshadowed	public
+android.media.MediaDrm	removeSecureStopNative	([B)V	unshadowed	internal
 android.media.MediaDrm	requiresSecureDecoder	(Ljava/lang/String;I)Z	unshadowed	public
 android.media.MediaDrm	restoreKeys	([B[B)V	unshadowed	public
 android.media.MediaDrm	setCipherAlgorithmNative	(Landroid/media/MediaDrm;[BLjava/lang/String;)V	unshadowed	internal
@@ -2024,6 +2110,7 @@ android.media.MediaRecorder	native_getMetrics	()Landroid/os/PersistableBundle;	u
 android.media.MediaRecorder	native_getPortId	()I	unshadowed	internal
 android.media.MediaRecorder	native_getRoutedDeviceIds	()[I	unshadowed	internal
 android.media.MediaRecorder	native_init	()V	unshadowed	internal
+android.media.MediaRecorder	native_release	()V	unshadowed	internal
 android.media.MediaRecorder	native_reset	()V	unshadowed	internal
 android.media.MediaRecorder	native_setInputDevice	(I)Z	unshadowed	internal
 android.media.MediaRecorder	native_setInputSurface	(Landroid/view/Surface;)V	unshadowed	internal
@@ -2031,7 +2118,6 @@ android.media.MediaRecorder	native_setPreferredMicrophoneDirection	(I)I	unshadow
 android.media.MediaRecorder	native_setPreferredMicrophoneFieldDimension	(F)I	unshadowed	internal
 android.media.MediaRecorder	native_setup	(Ljava/lang/Object;Ljava/lang/String;Landroid/os/Parcel;)V	unshadowed	internal
 android.media.MediaRecorder	pause	()V	unshadowed	public
-android.media.MediaRecorder	release	()V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
 android.media.MediaRecorder	resume	()V	unshadowed	public
 android.media.MediaRecorder	setAudioEncoder	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
 android.media.MediaRecorder	setAudioSource	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
@@ -2096,7 +2182,9 @@ android.media.audio.common.AidlConversion	aidl2legacy_AudioEncapsulationMode_aud
 android.media.audio.common.AidlConversion	aidl2legacy_AudioFormatDescription_Parcel_audio_format_t	(Landroid/os/Parcel;)I	unshadowed	internal
 android.media.audio.common.AidlConversion	aidl2legacy_AudioStreamType_audio_stream_type_t	(I)I	unshadowed	public
 android.media.audio.common.AidlConversion	aidl2legacy_AudioUsage_audio_usage_t	(I)I	unshadowed	public
+android.media.audio.common.AidlConversion	api2aidl_AudioFormat_AudioConfigBase_Parcel	(IILjava/lang/Object;Z)Landroid/os/Parcel;	unshadowed	internal
 android.media.audio.common.AidlConversion	legacy2aidl_audio_channel_mask_t_AudioChannelLayout_Parcel	(IZ)Landroid/os/Parcel;	unshadowed	internal
+android.media.audio.common.AidlConversion	legacy2aidl_audio_devices_t_AudioDeviceDescription_Parcel	(I)Landroid/os/Parcel;	unshadowed	internal
 android.media.audio.common.AidlConversion	legacy2aidl_audio_encapsulation_mode_t_AudioEncapsulationMode	(I)I	unshadowed	public
 android.media.audio.common.AidlConversion	legacy2aidl_audio_format_t_AudioFormatDescription_Parcel	(I)Landroid/os/Parcel;	unshadowed	internal
 android.media.audio.common.AidlConversion	legacy2aidl_audio_stream_type_t_AudioStreamType	(I)I	unshadowed	public
@@ -2136,7 +2224,9 @@ android.media.audiofx.Visualizer	native_setMeasurementMode	(I)I	unshadowed	inter
 android.media.audiofx.Visualizer	native_setPeriodicCapture	(IZZ)I	unshadowed	internal
 android.media.audiofx.Visualizer	native_setScalingMode	(I)I	unshadowed	internal
 android.media.audiofx.Visualizer	native_setup	(Ljava/lang/Object;I[ILandroid/os/Parcel;)I	unshadowed	internal
-android.media.audiopolicy.AudioProductStrategy	native_list_audio_product_strategies	(Ljava/util/ArrayList;)I	unshadowed	internal
+android.media.audiopolicy.AudioProductStrategy	native_get_audio_attributes_for_legacy_stream	(ILandroid/media/AudioAttributes$Builder;)I	unshadowed	internal
+android.media.audiopolicy.AudioProductStrategy	native_get_legacy_stream_for_audio_attributes	(Landroid/media/AudioAttributes;)I	shadowed-by org.robolectric.shadows.ShadowAudioProductStrategy	internal
+android.media.audiopolicy.AudioProductStrategy	native_list_audio_product_strategies	(Ljava/util/ArrayList;)I	unshadowed	public
 android.media.audiopolicy.AudioVolumeGroup	native_list_audio_volume_groups	(Ljava/util/ArrayList;)I	unshadowed	internal
 android.media.tv.tuner.Descrambler	nativeAddPid	(IILandroid/media/tv/tuner/filter/Filter;)I	unshadowed	internal
 android.media.tv.tuner.Descrambler	nativeClose	()I	unshadowed	internal
@@ -2301,164 +2391,13 @@ android.net.NetworkUtils	resNetworkSend	(J[BII)Ljava/io/FileDescriptor;	unshadow
 android.net.NetworkUtils	setsockoptBytes	(Ljava/io/FileDescriptor;II[B)V	unshadowed	public
 android.net.TrafficStats	native_tagSocketFd	(Ljava/io/FileDescriptor;II)I	unshadowed	internal
 android.net.TrafficStats	native_untagSocketFd	(Ljava/io/FileDescriptor;)I	unshadowed	internal
-android.net.connectivity.J.N	M00zN9h9	(J)V	unshadowed	public
-android.net.connectivity.J.N	M0RvGqaj	()Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	M0dSdOEw	(Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	M0flZQsx	(Ljava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	M10BXcwi_ForTesting	(Z)V	unshadowed	public
-android.net.connectivity.J.N	M19ulJHr	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	M1BeiK0T	(Ljava/lang/Object;JIIII)J	unshadowed	public
-android.net.connectivity.J.N	M25V0rgQ	(ILjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	M2KdtUrg	(JLjava/lang/Object;II)V	unshadowed	public
-android.net.connectivity.J.N	M2Uq19aD	(Ljava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	M2btokUl	()V	unshadowed	public
-android.net.connectivity.J.N	M3E_y9Z0	()V	unshadowed	public
-android.net.connectivity.J.N	M41oo8U_	(IIZZLjava/lang/Object;Ljava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	M4CBnF70	()J	unshadowed	public
-android.net.connectivity.J.N	M4XZFCk3	(JLjava/lang/Object;I)V	unshadowed	public
-android.net.connectivity.J.N	M4b2KkIz	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	M58U6lZz	()I	unshadowed	public
-android.net.connectivity.J.N	M5ID1qiR	(Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	M5yGJUDX	()V	unshadowed	public
-android.net.connectivity.J.N	M8G$3n3H	()V	unshadowed	public
-android.net.connectivity.J.N	M8maPXkg	(JJ)V	unshadowed	public
-android.net.connectivity.J.N	M8oCuMGH	()Z	unshadowed	public
-android.net.connectivity.J.N	M9MfP_AJ	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MA$0Atjo	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MAEQJXoB_ForTesting	(Ljava/lang/Object;J)I	unshadowed	public
-android.net.connectivity.J.N	MB198bG8	(JLjava/lang/Object;Ljava/lang/Object;ZJ)V	unshadowed	public
-android.net.connectivity.J.N	MCGdxnWU	()V	unshadowed	public
-android.net.connectivity.J.N	MD4WgWjP	(JJIZ)V	unshadowed	public
-android.net.connectivity.J.N	MEUFDkLn	(JLjava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MEqw2S0B	()Z	unshadowed	public
-android.net.connectivity.J.N	MEvjgs$z_ForTesting	()J	unshadowed	public
-android.net.connectivity.J.N	MFGBnxaV	(Ljava/lang/Object;JLjava/lang/Object;IZZZIZIILjava/lang/Object;Ljava/lang/Object;IILjava/lang/Object;J)J	unshadowed	public
-android.net.connectivity.J.N	MG7Fp_PX_ForTesting	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MH9vZUui_ForTesting	()Z	unshadowed	public
-android.net.connectivity.J.N	MHuj_tLF	(J)V	unshadowed	public
-android.net.connectivity.J.N	MI7UuZsh	(Ljava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	MJvw9Zwk	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MJyiCQCu	()V	unshadowed	public
-android.net.connectivity.J.N	MK_AUy1k_ForTesting	()Z	unshadowed	public
-android.net.connectivity.J.N	MK_v14VX_ForTesting	(Ljava/lang/Object;IJ)I	unshadowed	public
-android.net.connectivity.J.N	MKu5opmB_ForTesting	(Ljava/lang/Object;)J	unshadowed	public
-android.net.connectivity.J.N	MKvWH5iI	(JLjava/lang/Object;IJ)V	unshadowed	public
-android.net.connectivity.J.N	MLe5$ZGj	(JJZ)V	unshadowed	public
-android.net.connectivity.J.N	MLqDiN3g	()I	unshadowed	public
-android.net.connectivity.J.N	MM9GSMn8	(J)J	unshadowed	public
-android.net.connectivity.J.N	MMXDXWdW	(JJI)V	unshadowed	public
-android.net.connectivity.J.N	MMZmegZ6	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MMe9mIyq	(JLjava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	MMi3i5BF	(JLjava/lang/Object;Z)V	unshadowed	public
-android.net.connectivity.J.N	MNKGeq4d	(Ljava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MO6T8T2b	()Z	unshadowed	public
-android.net.connectivity.J.N	MOFU0znc	(JLjava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	MPWvQRWC	()Z	unshadowed	public
-android.net.connectivity.J.N	MPiiSiez	(Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	MQ6A3Yuy_ForTesting	(J)V	unshadowed	public
-android.net.connectivity.J.N	MQjWFQBa	(JLjava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	MQvsrB2i	(Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	MQxqWopQ	(JLjava/lang/Object;Ljava/lang/Object;ZI)V	unshadowed	public
-android.net.connectivity.J.N	MR6yK_wY	(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MRGgm0Xm	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MRxvUykw	(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Z)Z	unshadowed	public
-android.net.connectivity.J.N	MSA5B7ai	(Ljava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MSjljk0f	(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	MSplFy9$	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MT5tbLSv	(I)Z	unshadowed	public
-android.net.connectivity.J.N	MUwg0ylJ	(JJ)V	unshadowed	public
-android.net.connectivity.J.N	MVbDDTbK	(JLjava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MWQIBkUV	(III)V	unshadowed	public
-android.net.connectivity.J.N	MWTaR$k2	(Ljava/lang/Object;JJ)J	unshadowed	public
-android.net.connectivity.J.N	MW_d8G9n	(Ljava/lang/Object;Ljava/lang/Object;JJI)V	unshadowed	public
-android.net.connectivity.J.N	MWihnjab	(J)Z	unshadowed	public
-android.net.connectivity.J.N	MXRoygkr	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MXUVvXga	()J	unshadowed	public
-android.net.connectivity.J.N	MXovmqyB	(ZLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MYRqQsc8	(JJ)V	unshadowed	public
-android.net.connectivity.J.N	MYiWO19g	(J)V	unshadowed	public
-android.net.connectivity.J.N	MYouFkpm	()V	unshadowed	public
-android.net.connectivity.J.N	MYt28aIK	(Ljava/lang/Object;JI)J	unshadowed	public
-android.net.connectivity.J.N	MZQha2qJ	()V	unshadowed	public
-android.net.connectivity.J.N	MZfdBYbM	()V	unshadowed	public
-android.net.connectivity.J.N	M_DzpvzS	(Ljava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	M_Z7ceOr	(JJ)V	unshadowed	public
-android.net.connectivity.J.N	M_oXU5o3	(JLjava/lang/Object;Ljava/lang/Object;Z)Z	unshadowed	public
-android.net.connectivity.J.N	MaCWqii6_ForTesting	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MaQDSkvN	(Ljava/lang/Object;JIJ)V	unshadowed	public
-android.net.connectivity.J.N	Ma_PfM1B_ForTesting	()Z	unshadowed	public
-android.net.connectivity.J.N	MbUU7LW2	(JLjava/lang/Object;IZ)V	unshadowed	public
-android.net.connectivity.J.N	MbrYstV8	()Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MbvuHUnn	(JLjava/lang/Object;Ljava/lang/Object;D)D	unshadowed	public
-android.net.connectivity.J.N	Mc8kViRS	()Z	unshadowed	public
-android.net.connectivity.J.N	Mc9lzSch	(JLjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MdJIXtYk	(Ljava/lang/Object;)J	unshadowed	public
-android.net.connectivity.J.N	MdNofz7Z	(II)J	unshadowed	public
-android.net.connectivity.J.N	MdZpiqDR	(I)V	unshadowed	public
-android.net.connectivity.J.N	MdiVY7jZ	(Ljava/lang/Object;JIJ)V	unshadowed	public
-android.net.connectivity.J.N	MdjgNOi3	(JLjava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	MdtDn8B1	(JLjava/lang/Object;JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MeTMqUQM	(Ljava/lang/Object;I)V	unshadowed	public
-android.net.connectivity.J.N	MeY5ulzW	(I)V	unshadowed	public
-android.net.connectivity.J.N	MeYEuvyU	(Ljava/lang/Object;J)J	unshadowed	public
-android.net.connectivity.J.N	MeuypufV	(Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
-android.net.connectivity.J.N	MfKLon3Z	(JLjava/lang/Object;Z)V	unshadowed	public
-android.net.connectivity.J.N	MfLE3FDi	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MfPu4ddG	(JJJ)V	unshadowed	public
-android.net.connectivity.J.N	Mfotd4Ob	(JLjava/lang/Object;Z)V	unshadowed	public
-android.net.connectivity.J.N	Mfrpejoi	(I)V	unshadowed	public
-android.net.connectivity.J.N	MgDR$ZqU	(I)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	Mg_bd8Ro_ForTesting	(Ljava/lang/Object;JJ)J	unshadowed	public
-android.net.connectivity.J.N	Mh7vu_jl	(J)V	unshadowed	public
-android.net.connectivity.J.N	Mhdyh0WN	(Ljava/lang/Object;JJ)V	unshadowed	public
-android.net.connectivity.J.N	MhjkgOpF	()V	unshadowed	public
-android.net.connectivity.J.N	MiZ3fGIS	(Ljava/lang/Object;J)V	unshadowed	public
-android.net.connectivity.J.N	Mii781MA	(JLjava/lang/Object;Ljava/lang/Object;II)Z	unshadowed	public
-android.net.connectivity.J.N	Mj6B5jcc_ForTesting	(JLjava/lang/Object;ZZZ)V	unshadowed	public
-android.net.connectivity.J.N	MjPnG3OS	()V	unshadowed	public
-android.net.connectivity.J.N	MjZZaeHU	(JLjava/lang/Object;Ljava/lang/Object;II)Z	unshadowed	public
-android.net.connectivity.J.N	MjllYAze	(JLjava/lang/Object;Ljava/lang/Object;I)I	unshadowed	public
-android.net.connectivity.J.N	MjziZhxX	(JLjava/lang/Object;ILjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	Ml$I$FoI	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MlRxL19I	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MmH1F_vE	(JJ)V	unshadowed	public
-android.net.connectivity.J.N	MmcHPrML	(Ljava/lang/Object;JZZIZIJ)J	unshadowed	public
-android.net.connectivity.J.N	MmdqE1Yd	(JLjava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	Mn$QKtpN	()Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MnOihyIl	(J)V	unshadowed	public
-android.net.connectivity.J.N	MnbMPIwt	(JLjava/lang/Object;Ljava/lang/Object;Z)Z	unshadowed	public
-android.net.connectivity.J.N	MnsLrJNb	(I)V	unshadowed	public
-android.net.connectivity.J.N	Mo_Vqdle	()Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	MouNn1zW	(JLjava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	Mp2IXjpG_ForTesting	(Ljava/lang/Object;)J	unshadowed	public
-android.net.connectivity.J.N	MpKDqvJc	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
-android.net.connectivity.J.N	Mp_Bf7qr	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MpnFUGkW	(JLjava/lang/Object;Z)V	unshadowed	public
-android.net.connectivity.J.N	Mpv4ixjM	()V	unshadowed	public
-android.net.connectivity.J.N	MqtHu5YI	(JLjava/lang/Object;I)V	unshadowed	public
-android.net.connectivity.J.N	MrLIIZN_	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	Ms$kNROT_ForTesting	(J)V	unshadowed	public
-android.net.connectivity.J.N	MsBGsdrx	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MtAJxOnD	(Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MtMMqY08	(JLjava/lang/Object;Ljava/lang/Object;ILjava/lang/Object;Ljava/lang/Object;Z)I	unshadowed	public
-android.net.connectivity.J.N	MuJ4GoFy	(Ljava/lang/Object;JIIII)J	unshadowed	public
-android.net.connectivity.J.N	Mu_vv8fI	(JLjava/lang/Object;Ljava/lang/Object;ILjava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MubkdyjU	(Ljava/lang/Object;JIJ)V	unshadowed	public
-android.net.connectivity.J.N	MvkDa5Md_ForTesting	()Z	unshadowed	public
-android.net.connectivity.J.N	MvrncgGn	(Ljava/lang/Object;JIJ)V	unshadowed	public
-android.net.connectivity.J.N	Mvs8D0NM	(JLjava/lang/Object;Z)Z	unshadowed	public
-android.net.connectivity.J.N	Mw8upc4T	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	Mx6Z5XzS	(JLjava/lang/Object;)V	unshadowed	public
-android.net.connectivity.J.N	MxPcGW8_	(J)V	unshadowed	public
-android.net.connectivity.J.N	Mxmj6HmS	()V	unshadowed	public
-android.net.connectivity.J.N	MzCImUcu	(JLjava/lang/Object;JI)V	unshadowed	public
-android.net.connectivity.J.N	MzWzwuwB	(Ljava/lang/Object;JZ)J	unshadowed	public
-android.net.connectivity.J.N	MzjkTAnn	(JLjava/lang/Object;)V	unshadowed	public
+android.net.connectivity.com.android.net.module.util.BpfBitmap	nativeGet	(II)I	unshadowed	internal
+android.net.connectivity.com.android.net.module.util.BpfBitmap	nativeSet	(IIZ)I	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.BpfMap	nativeBpfFdGet	(Ljava/lang/String;III)I	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.BpfMap	nativeDeleteMapEntry	(I[B)Z	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.BpfMap	nativeFindMapEntry	(I[B[B)Z	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.BpfMap	nativeGetNextMapKey	(I[B[B)Z	unshadowed	internal
-android.net.connectivity.com.android.net.module.util.BpfMap	nativeSynchronizeKernelRCU	()V	unshadowed	internal
+android.net.connectivity.com.android.net.module.util.BpfMap	nativeSynchronizeKernelRCU	()I	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.BpfMap	nativeWriteToMapEntry	(I[B[BI)V	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.BpfUtils	native_getProgramIdFromCgroup	(ILjava/lang/String;)I	unshadowed	internal
 android.net.connectivity.com.android.net.module.util.TcUtils	isBpfProgramUsable	(Ljava/lang/String;)Z	unshadowed	public
@@ -2467,12 +2406,174 @@ android.net.connectivity.com.android.net.module.util.TcUtils	tcFilterAddDevBpf	(
 android.net.connectivity.com.android.net.module.util.TcUtils	tcFilterAddDevIngressPolice	(ISSILjava/lang/String;)V	unshadowed	public
 android.net.connectivity.com.android.net.module.util.TcUtils	tcFilterDelDev	(IZSS)V	unshadowed	public
 android.net.connectivity.com.android.net.module.util.TcUtils	tcQdiscAddDevClsact	(I)V	unshadowed	public
-android.net.connectivity.org.chromium.base.library_loader.LinkerJni	nativeFindMemoryRegionAtRandomAddress	(Landroid/net/connectivity/org/chromium/base/library_loader/Linker$LibInfo;)V	unshadowed	internal
-android.net.connectivity.org.chromium.base.library_loader.LinkerJni	nativeFindRegionReservedByWebViewZygote	(Landroid/net/connectivity/org/chromium/base/library_loader/Linker$LibInfo;)Z	unshadowed	internal
-android.net.connectivity.org.chromium.base.library_loader.LinkerJni	nativeGetRelroSharingResult	()I	unshadowed	internal
-android.net.connectivity.org.chromium.base.library_loader.LinkerJni	nativeLoadLibrary	(Ljava/lang/String;Landroid/net/connectivity/org/chromium/base/library_loader/Linker$LibInfo;Z)Z	unshadowed	internal
-android.net.connectivity.org.chromium.base.library_loader.LinkerJni	nativeReserveMemoryForLibrary	(Landroid/net/connectivity/org/chromium/base/library_loader/Linker$LibInfo;)V	unshadowed	internal
-android.net.connectivity.org.chromium.base.library_loader.LinkerJni	nativeUseRelros	(JLandroid/net/connectivity/org/chromium/base/library_loader/Linker$LibInfo;)Z	unshadowed	internal
+android.net.http.internal.J.N	M$oMD214	(Ljava/lang/Object;JIIII)J	unshadowed	public
+android.net.http.internal.J.N	M0s8NeYn	(JILjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	M135Cu0D	(J)J	unshadowed	public
+android.net.http.internal.J.N	M1cMYXGO	(Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	M22p8lu4	()Z	unshadowed	public
+android.net.http.internal.J.N	M2evocmp	(JLjava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	M4pgQGxC	(I)V	unshadowed	public
+android.net.http.internal.J.N	M4znfYdB	(JZ)V	unshadowed	public
+android.net.http.internal.J.N	M51RPBJe	(JLjava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	M5_IQXaH	(II)J	unshadowed	public
+android.net.http.internal.J.N	M6C2IQIc	()V	unshadowed	public
+android.net.http.internal.J.N	M6Dz0nZ5	(JLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	M6H_IiaF	(ILjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	M6mA2913	()V	unshadowed	public
+android.net.http.internal.J.N	M6sIJDgy_ForTesting	(JZZZ)V	unshadowed	public
+android.net.http.internal.J.N	M6xubM8G	()Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	M7JarlfB	()V	unshadowed	public
+android.net.http.internal.J.N	M7UXCmoq	(Ljava/lang/Object;JI)V	unshadowed	public
+android.net.http.internal.J.N	M81WqFvs	(I)Z	unshadowed	public
+android.net.http.internal.J.N	M8Pfmdoo	()V	unshadowed	public
+android.net.http.internal.J.N	M8R55Xut	(JLjava/lang/Object;Z)Z	unshadowed	public
+android.net.http.internal.J.N	M9XfPu17	(Ljava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	M9wfStLu	(JLjava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MA4X1aZa	(Ljava/lang/Object;JJ)J	unshadowed	public
+android.net.http.internal.J.N	MAuYp$hS	(Z)V	unshadowed	public
+android.net.http.internal.J.N	MB3ntV7V	(Ljava/lang/Object;)J	unshadowed	public
+android.net.http.internal.J.N	MBT1i5cd	(JJI)V	unshadowed	public
+android.net.http.internal.J.N	MBhUtRQR	()Z	unshadowed	public
+android.net.http.internal.J.N	MCEqyWQ0	(JI)V	unshadowed	public
+android.net.http.internal.J.N	MCIk73GZ	(J)V	unshadowed	public
+android.net.http.internal.J.N	MCImhGql	()V	unshadowed	public
+android.net.http.internal.J.N	MCS8G8B2	(JJJ)V	unshadowed	public
+android.net.http.internal.J.N	MDDrLK5r_ForTesting	()Z	unshadowed	public
+android.net.http.internal.J.N	MDkrKi31	(Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MDpuHJTB	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	MDr5ROsj_ForTesting	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MERCiIV8	(J)V	unshadowed	public
+android.net.http.internal.J.N	MEf0C$KO	()Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MEfoV$c9_ForTesting	(Ljava/lang/Object;)J	unshadowed	public
+android.net.http.internal.J.N	MFFzPOVw	()V	unshadowed	public
+android.net.http.internal.J.N	MFTJCvBh	()Z	unshadowed	public
+android.net.http.internal.J.N	MFWeJGQZ	(Ljava/lang/Object;ZZZZIZZ)V	unshadowed	public
+android.net.http.internal.J.N	MFpRjSMv	(J)V	unshadowed	public
+android.net.http.internal.J.N	MGLIR7Sc	(J)V	unshadowed	public
+android.net.http.internal.J.N	MGR2x4WJ	(JI)V	unshadowed	public
+android.net.http.internal.J.N	MGnQU$47	(JJI)V	unshadowed	public
+android.net.http.internal.J.N	MGqzwlIM	(Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	MHopMqLX	(Ljava/lang/Object;J)V	unshadowed	public
+android.net.http.internal.J.N	MHz6Fn06	()V	unshadowed	public
+android.net.http.internal.J.N	MILRV9Ch	(Ljava/lang/Object;JIIII)J	unshadowed	public
+android.net.http.internal.J.N	MJcct7gJ	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	MJdorYDE	()V	unshadowed	public
+android.net.http.internal.J.N	MKFm_qQ7	(J)V	unshadowed	public
+android.net.http.internal.J.N	ML0T8q1U	()J	unshadowed	public
+android.net.http.internal.J.N	ML1ZNMN3	(JLjava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	ML40H8ed	(Ljava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MLJecZJ9	()V	unshadowed	public
+android.net.http.internal.J.N	MLlibBXh	(ZLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MLpcvWs2	(J)V	unshadowed	public
+android.net.http.internal.J.N	MMW1G0N1	(J)V	unshadowed	public
+android.net.http.internal.J.N	MMxc_BIz_ForTesting	(J)V	unshadowed	public
+android.net.http.internal.J.N	MNL5_Cay_ForTesting	()I	unshadowed	public
+android.net.http.internal.J.N	MOXOasS5	()V	unshadowed	public
+android.net.http.internal.J.N	MOh5qbSu	(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;ZI)V	unshadowed	public
+android.net.http.internal.J.N	MOiBJ1qS	()I	unshadowed	public
+android.net.http.internal.J.N	MP$RSyC4_ForTesting	(Ljava/lang/Object;J)I	unshadowed	public
+android.net.http.internal.J.N	MPquHBNa	(Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MQ$6ljxU_ForTesting	()Z	unshadowed	public
+android.net.http.internal.J.N	MQNVaF2F	(I)V	unshadowed	public
+android.net.http.internal.J.N	MR5ZSvGM	(JLjava/lang/Object;Ljava/lang/Object;Z)Z	unshadowed	public
+android.net.http.internal.J.N	MROCxiBo	(I)V	unshadowed	public
+android.net.http.internal.J.N	MRiRQ_Ey	(J)Z	unshadowed	public
+android.net.http.internal.J.N	MRlw2LEn	(Ljava/lang/Object;JI)V	unshadowed	public
+android.net.http.internal.J.N	MS2l1kNx	(J)V	unshadowed	public
+android.net.http.internal.J.N	MSZPA7qE	(J)V	unshadowed	public
+android.net.http.internal.J.N	MSryNsDk	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	MTDsfZGe	(Ljava/lang/Object;J)V	unshadowed	public
+android.net.http.internal.J.N	MTGiZpkh	(Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MTULt02u	(JLjava/lang/Object;ZI)V	unshadowed	public
+android.net.http.internal.J.N	MTa3we5k	(ZJLjava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MU2h8swg	(JJZ)V	unshadowed	public
+android.net.http.internal.J.N	MUBbgum1_ForTesting	(J)V	unshadowed	public
+android.net.http.internal.J.N	MUOsQUSh_ForTesting	()Z	unshadowed	public
+android.net.http.internal.J.N	MUoYiNbY	(Ljava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MVPjCt$S	(JLjava/lang/Object;Ljava/lang/Object;D)D	unshadowed	public
+android.net.http.internal.J.N	MV_QqWU4	(JLjava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MWck3aif	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MYc8mtnY	(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;IZLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MYwg$x8E	(J)V	unshadowed	public
+android.net.http.internal.J.N	MZJ2lrZY	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MZJzyjAa	(I)V	unshadowed	public
+android.net.http.internal.J.N	MZWMOP4I	(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	M_1WxmXI_ForTesting	(Ljava/lang/Object;IJ)I	unshadowed	public
+android.net.http.internal.J.N	M_Gv8TwM	(Ljava/lang/Object;JJ)V	unshadowed	public
+android.net.http.internal.J.N	M_y76mct	(Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MaQ9HvMU	()Z	unshadowed	public
+android.net.http.internal.J.N	MabZ5m6r	(J)V	unshadowed	public
+android.net.http.internal.J.N	MbPIImnU	(JIJ)V	unshadowed	public
+android.net.http.internal.J.N	MbWHcONC	(JJI)V	unshadowed	public
+android.net.http.internal.J.N	McDUim_I	(JLjava/lang/Object;ILjava/lang/Object;Ljava/lang/Object;Z)I	unshadowed	public
+android.net.http.internal.J.N	MczIGOvj_ForTesting	()Z	unshadowed	public
+android.net.http.internal.J.N	MdC43qwX	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	Md_rPmgC	(JLjava/lang/Object;II)Z	unshadowed	public
+android.net.http.internal.J.N	Me$URWJx	(JLjava/lang/Object;Ljava/lang/Object;I)I	unshadowed	public
+android.net.http.internal.J.N	MeBvNXm5	(J)V	unshadowed	public
+android.net.http.internal.J.N	MfCxA8r3	(JLjava/lang/Object;II)Z	unshadowed	public
+android.net.http.internal.J.N	MffNhCLU	(J)V	unshadowed	public
+android.net.http.internal.J.N	MfhnQOAI	(JJILjava/lang/Object;Ljava/lang/Object;I)V	unshadowed	public
+android.net.http.internal.J.N	MfyKGfoR	(Ljava/lang/Object;I)V	unshadowed	public
+android.net.http.internal.J.N	Mg0W7eRL	(JI)V	unshadowed	public
+android.net.http.internal.J.N	MgIIMpT9	(JLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MgOW0Igo	(Ljava/lang/Object;J)V	unshadowed	public
+android.net.http.internal.J.N	MgwJQAH1	(JLjava/lang/Object;Z)Z	unshadowed	public
+android.net.http.internal.J.N	MhNry1OP	(JJIII)V	unshadowed	public
+android.net.http.internal.J.N	MhkobVIJ	(J)V	unshadowed	public
+android.net.http.internal.J.N	Mhp54Oqs	(J)V	unshadowed	public
+android.net.http.internal.J.N	MiAkQ_SU	(I)V	unshadowed	public
+android.net.http.internal.J.N	MiJIMrTb	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	Mk1ai9mx	(Ljava/lang/Object;JI)J	unshadowed	public
+android.net.http.internal.J.N	MkEZDArf	(JLjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MkM80XCq	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	Ml5G_GLY	(JLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MlZcyPle_ForTesting	()J	unshadowed	public
+android.net.http.internal.J.N	MmS4zlEt	(Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MmnP6i1r	(IIZZLjava/lang/Object;Ljava/lang/Object;J)V	unshadowed	public
+android.net.http.internal.J.N	Mmqqda9c	(Ljava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	MmyrhqXB	(Ljava/lang/Object;JIJ)V	unshadowed	public
+android.net.http.internal.J.N	MnDEFloP_ForTesting	(Ljava/lang/Object;)J	unshadowed	public
+android.net.http.internal.J.N	MnPUhNKP	(JZ)V	unshadowed	public
+android.net.http.internal.J.N	MnfJQqTB	()Z	unshadowed	public
+android.net.http.internal.J.N	MnpYy_DE	()Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MorcXgQd	(Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	MpCt7siL	(Ljava/lang/Object;)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MpF$179U	(JLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MpWH3VIr	(JIZ)V	unshadowed	public
+android.net.http.internal.J.N	MpnFLFF2	(JZ)V	unshadowed	public
+android.net.http.internal.J.N	MqHgOQAN_ForTesting	(J)V	unshadowed	public
+android.net.http.internal.J.N	MqTDYvZd	(Ljava/lang/Object;JZZIZIJ)J	unshadowed	public
+android.net.http.internal.J.N	MrKsqeCD	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	MrWG2uUW	(Ljava/lang/Object;JIJ)V	unshadowed	public
+android.net.http.internal.J.N	Mrxu2pQS	(I)V	unshadowed	public
+android.net.http.internal.J.N	MsCvypjU	(Ljava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	MsOKBrZ5	(Ljava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	MsUcOjxl	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	MsfzhsO7	(ZJ)V	unshadowed	public
+android.net.http.internal.J.N	MshdYEWu	()J	unshadowed	public
+android.net.http.internal.J.N	MtKTTHie	(Ljava/lang/Object;JZ)J	unshadowed	public
+android.net.http.internal.J.N	MtNxwUj9_ForTesting	(Z)V	unshadowed	public
+android.net.http.internal.J.N	MtoXPJsu	(III)V	unshadowed	public
+android.net.http.internal.J.N	MuOIsMvf	(Ljava/lang/Object;JLjava/lang/Object;IZZZIZIILjava/lang/Object;Ljava/lang/Object;IILjava/lang/Object;J)J	unshadowed	public
+android.net.http.internal.J.N	Muq3ic6p	(JLjava/lang/Object;Ljava/lang/Object;ZJ)V	unshadowed	public
+android.net.http.internal.J.N	Mv1m4r87	(ZJLjava/lang/Object;)V	unshadowed	public
+android.net.http.internal.J.N	MvHusd1J	(JLjava/lang/Object;Ljava/lang/Object;)Z	unshadowed	public
+android.net.http.internal.J.N	MvO$oy3r	(I)Ljava/lang/Object;	unshadowed	public
+android.net.http.internal.J.N	MvcVeOsg	(JJ)V	unshadowed	public
+android.net.http.internal.J.N	Mw73xTww	(Ljava/lang/Object;J)V	unshadowed	public
+android.net.http.internal.J.N	MwJCBTMQ	(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Z)Z	unshadowed	public
+android.net.http.internal.J.N	MwX2YEhL	(Ljava/lang/Object;J)J	unshadowed	public
+android.net.http.internal.J.N	MwfavhFV	()V	unshadowed	public
+android.net.http.internal.J.N	MyRIv1Ij	(JLjava/lang/Object;II)V	unshadowed	public
+android.net.http.internal.J.N	MymnNC4__ForTesting	(Ljava/lang/Object;JJ)J	unshadowed	public
+android.net.http.internal.J.N	MyoFZt$2	(JLjava/lang/Object;ILjava/lang/Object;Ljava/lang/Object;)V	unshadowed	public
+android.net.http.internal.org.chromium.base.library_loader.LinkerJni	nativeFindMemoryRegionAtRandomAddress	(Landroid/net/http/internal/org/chromium/base/library_loader/Linker$LibInfo;)V	unshadowed	internal
+android.net.http.internal.org.chromium.base.library_loader.LinkerJni	nativeFindRegionReservedByWebViewZygote	(Landroid/net/http/internal/org/chromium/base/library_loader/Linker$LibInfo;)Z	unshadowed	internal
+android.net.http.internal.org.chromium.base.library_loader.LinkerJni	nativeGetRelroSharingResult	()I	unshadowed	internal
+android.net.http.internal.org.chromium.base.library_loader.LinkerJni	nativeLoadLibrary	(Ljava/lang/String;Landroid/net/http/internal/org/chromium/base/library_loader/Linker$LibInfo;Z)Z	unshadowed	internal
+android.net.http.internal.org.chromium.base.library_loader.LinkerJni	nativeReserveMemoryForLibrary	(Landroid/net/http/internal/org/chromium/base/library_loader/Linker$LibInfo;)V	unshadowed	internal
+android.net.http.internal.org.chromium.base.library_loader.LinkerJni	nativeUseRelros	(JLandroid/net/http/internal/org/chromium/base/library_loader/Linker$LibInfo;)Z	unshadowed	internal
 android.opengl.EGL14	_eglCreateWindowSurface	(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLConfig;Ljava/lang/Object;[II)Landroid/opengl/EGLSurface;	unshadowed	internal
 android.opengl.EGL14	_eglCreateWindowSurfaceTexture	(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLConfig;Ljava/lang/Object;[II)Landroid/opengl/EGLSurface;	unshadowed	internal
 android.opengl.EGL14	_nativeClassInit	()V	unshadowed	internal
@@ -2523,6 +2624,7 @@ android.opengl.EGL15	eglGetSyncAttrib	(Landroid/opengl/EGLDisplay;Landroid/openg
 android.opengl.EGL15	eglWaitSync	(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSync;I)Z	unshadowed	public
 android.opengl.EGLExt	_nativeClassInit	()V	unshadowed	internal
 android.opengl.EGLExt	eglDupNativeFenceFDANDROIDImpl	(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSync;)I	unshadowed	internal
+android.opengl.EGLExt	eglGetNativeClientBufferANDROID	(Landroid/hardware/HardwareBuffer;)J	unshadowed	public
 android.opengl.EGLExt	eglPresentationTimeANDROID	(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;J)Z	unshadowed	public
 android.opengl.ETC1	decodeBlock	(Ljava/nio/Buffer;Ljava/nio/Buffer;)V	unshadowed	public
 android.opengl.ETC1	decodeImage	(Ljava/nio/Buffer;Ljava/nio/Buffer;IIII)V	unshadowed	public
@@ -3444,6 +3546,8 @@ android.os.Binder	restoreCallingIdentity	(J)V	unshadowed	public
 android.os.Binder	restoreCallingWorkSource	(J)V	unshadowed	public
 android.os.Binder	setCallingWorkSourceUid	(I)J	unshadowed	public
 android.os.Binder	setExtensionNative	(Landroid/os/IBinder;)V	unshadowed	internal
+android.os.Binder	setGlobalInheritRt	(Z)V	unshadowed	public
+android.os.Binder	setInheritRt	(Z)V	unshadowed	public
 android.os.Binder	setThreadStrictModePolicy	(I)V	unshadowed	public
 android.os.BinderProxy	addFrozenStateChangeCallbackNative	(Landroid/os/IBinder$FrozenStateChangeCallback;)V	unshadowed	internal
 android.os.BinderProxy	getExtension	()Landroid/os/IBinder;	unshadowed	public
@@ -3469,10 +3573,9 @@ android.os.Debug	getDmabufHeapPoolsSizeKb	()J	unshadowed	public
 android.os.Debug	getDmabufHeapTotalExportedKb	()J	unshadowed	public
 android.os.Debug	getDmabufMappedSizeKb	()J	unshadowed	public
 android.os.Debug	getDmabufTotalExportedKb	()J	unshadowed	public
+android.os.Debug	getDmabufUserspaceKb	()J	unshadowed	public
 android.os.Debug	getGpuPrivateMemoryKb	()J	unshadowed	public
 android.os.Debug	getGpuTotalUsageKb	()J	unshadowed	public
-android.os.Debug	getIonHeapsSizeKb	()J	unshadowed	public
-android.os.Debug	getIonPoolsSizeKb	()J	unshadowed	public
 android.os.Debug	getKernelCmaUsageKb	()J	unshadowed	public
 android.os.Debug	getMemInfo	([J)V	unshadowed	public
 android.os.Debug	getMemoryInfo	(ILandroid/os/Debug$MemoryInfo;)Z	unshadowed	public
@@ -3494,6 +3597,7 @@ android.os.FileObserver$ObserverThread	startWatching	(I[Ljava/lang/String;I[I)V	
 android.os.FileObserver$ObserverThread	stopWatching	(I[I)V	unshadowed	internal
 android.os.GraphicsEnvironment	hintActivityLaunch	()V	unshadowed	public
 android.os.GraphicsEnvironment	isDebuggable	()Z	unshadowed	internal
+android.os.GraphicsEnvironment	nativeGetPersistGraphicsEgl	()Ljava/lang/String;	unshadowed	internal
 android.os.GraphicsEnvironment	nativeSetAngleInfo	(Ljava/lang/String;ZLjava/lang/String;[Ljava/lang/String;)V	unshadowed	internal
 android.os.GraphicsEnvironment	nativeToggleAngleAsSystemDriver	(Z)V	unshadowed	internal
 android.os.GraphicsEnvironment	setDebugLayers	(Ljava/lang/String;)V	unshadowed	internal
@@ -3618,7 +3722,12 @@ android.os.MessageQueue	nativeInit	()J	unshadowed	internal
 android.os.MessageQueue	nativeIsPolling	(J)Z	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
 android.os.MessageQueue	nativePollOnce	(JI)V	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
 android.os.MessageQueue	nativeSetFileDescriptorEvents	(JII)V	unshadowed	internal
+android.os.MessageQueue	nativeSetSkipEpollWaitForZeroTimeout	(J)V	unshadowed	internal
 android.os.MessageQueue	nativeWake	(J)V	shadowed-by org.robolectric.shadows.ShadowPausedMessageQueue	internal
+android.os.NativeZygoteProcess	nativeEnsureNativeZygoteReadyBlocking	()Z	unshadowed	internal
+android.os.NativeZygoteProcess	nativePrewarmNativeZygote	()V	unshadowed	internal
+android.os.NativeZygoteProcess	nativeStartNativeChildZygote	(Ljava/io/FileDescriptor;IILjava/lang/String;Ljava/lang/String;IILjava/lang/String;IILjava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I	unshadowed	internal
+android.os.NativeZygoteProcess	nativeStartNativeProcess	(Ljava/io/FileDescriptor;IIJLjava/lang/String;Ljava/lang/String;IZILjava/lang/String;Z)I	unshadowed	internal
 android.os.Parcel	getGlobalAllocCount	()J	unshadowed	public
 android.os.Parcel	getGlobalAllocSize	()J	unshadowed	public
 android.os.Parcel	nativeAppendFrom	(JJII)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
@@ -3675,80 +3784,6 @@ android.os.Parcel	nativeWriteLong	(JJ)I	shadowed-by org.robolectric.shadows.Shad
 android.os.Parcel	nativeWriteString16	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
 android.os.Parcel	nativeWriteString8	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
 android.os.Parcel	nativeWriteStrongBinder	(JLandroid/os/IBinder;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.PerfettoTrace	native_activate_trigger	(Ljava/lang/String;I)V	unshadowed	internal
-android.os.PerfettoTrace	native_get_process_track_uuid	()J	unshadowed	internal
-android.os.PerfettoTrace	native_get_thread_track_uuid	(J)J	unshadowed	internal
-android.os.PerfettoTrace	native_register	(Z)V	unshadowed	internal
-android.os.PerfettoTrace	native_start_session	(Z[B)J	unshadowed	internal
-android.os.PerfettoTrace	native_stop_session	(J)[B	unshadowed	internal
-android.os.PerfettoTrace$Category	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrace$Category	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrace$Category	native_init	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)J	unshadowed	internal
-android.os.PerfettoTrace$Category	native_is_enabled	(J)Z	unshadowed	internal
-android.os.PerfettoTrace$Category	native_register	(J)V	unshadowed	internal
-android.os.PerfettoTrace$Category	native_unregister	(J)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra	native_add_arg	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra	native_clear_args	(J)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra	native_emit	(IJLjava/lang/String;J)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgBool	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgBool	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgBool	native_init	(Ljava/lang/String;)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgBool	native_set_value	(JZ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgDouble	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgDouble	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgDouble	native_init	(Ljava/lang/String;)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgDouble	native_set_value	(JD)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgInt64	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgInt64	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgInt64	native_init	(Ljava/lang/String;)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgInt64	native_set_value	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgString	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgString	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgString	native_init	(Ljava/lang/String;)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$ArgString	native_set_value	(JLjava/lang/String;)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterDouble	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterDouble	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterDouble	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterDouble	native_set_value	(JD)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterInt64	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterInt64	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterInt64	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterInt64	native_set_value	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterTrack	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterTrack	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$CounterTrack	native_init	(Ljava/lang/String;J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldDouble	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldDouble	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldDouble	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldDouble	native_set_value	(JJD)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldInt64	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldInt64	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldInt64	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldInt64	native_set_value	(JJJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldNested	native_add_field	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldNested	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldNested	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldNested	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldNested	native_set_id	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldString	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldString	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldString	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$FieldString	native_set_value	(JJLjava/lang/String;)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Flow	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Flow	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Flow	native_init	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Flow	native_set_process_flow	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Flow	native_set_process_terminating_flow	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$NamedTrack	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$NamedTrack	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$NamedTrack	native_init	(JLjava/lang/String;J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Proto	native_add_field	(JJ)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Proto	native_clear_fields	(J)V	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Proto	native_delete	()J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Proto	native_get_extra_ptr	(J)J	unshadowed	internal
-android.os.PerfettoTrackEventExtra$Proto	native_init	()J	unshadowed	internal
 android.os.PerformanceHintManager	nativeAcquireManager	()J	unshadowed	internal
 android.os.PerformanceHintManager	nativeCloseSession	(J)V	unshadowed	internal
 android.os.PerformanceHintManager	nativeCreateSession	(J[IJ)J	unshadowed	internal
@@ -3766,6 +3801,8 @@ android.os.Process	getElapsedCpuTime	()J	unshadowed	public
 android.os.Process	getExclusiveCores	()[I	unshadowed	public
 android.os.Process	getFreeMemory	()J	unshadowed	public
 android.os.Process	getGidForName	(Ljava/lang/String;)I	unshadowed	public
+android.os.Process	getMemAvailable	()J	unshadowed	public
+android.os.Process	getMemFree	()J	unshadowed	public
 android.os.Process	getPids	(Ljava/lang/String;[I)[I	unshadowed	public
 android.os.Process	getPidsForCommands	([Ljava/lang/String;)[I	unshadowed	public
 android.os.Process	getProcessGroup	(I)I	unshadowed	public
@@ -3776,7 +3813,8 @@ android.os.Process	getThreadPriority	(I)I	shadowed-by dev.apksim.Exits$ShadowKil
 android.os.Process	getThreadScheduler	(I)I	unshadowed	public
 android.os.Process	getTotalMemory	()J	unshadowed	public
 android.os.Process	getUidForName	(Ljava/lang/String;)I	unshadowed	public
-android.os.Process	killProcessGroup	(II)I	unshadowed	public
+android.os.Process	isProcessFrozen	(II)Z	unshadowed	public
+android.os.Process	killProcessGroup	(II)Z	unshadowed	public
 android.os.Process	nativePidFdOpen	(II)I	unshadowed	internal
 android.os.Process	parseProcLine	([BII[I[Ljava/lang/String;[J[F)Z	unshadowed	public
 android.os.Process	readProcFile	(Ljava/lang/String;[I[Ljava/lang/String;[J[F)Z	unshadowed	public
@@ -3788,14 +3826,12 @@ android.os.Process	sendSignalThrows	(II)V	unshadowed	internal
 android.os.Process	sendSignalToProcessGroup	(III)Z	unshadowed	public
 android.os.Process	sendTgSignalThrows	(III)V	unshadowed	internal
 android.os.Process	setArgV0Native	(Ljava/lang/String;)V	unshadowed	internal
-android.os.Process	setCanSelfBackground	(Z)V	unshadowed	public
 android.os.Process	setGid	(I)I	unshadowed	public
 android.os.Process	setProcessFrozen	(IIZ)V	unshadowed	public
 android.os.Process	setProcessGroup	(II)V	unshadowed	public
 android.os.Process	setThreadGroup	(II)V	unshadowed	public
 android.os.Process	setThreadGroupAndCpuset	(II)V	unshadowed	public
-android.os.Process	setThreadPriority	(I)V	shadowed-by dev.apksim.Exits$ShadowKillableProcess	public
-android.os.Process	setThreadPriority	(II)V	shadowed-by dev.apksim.Exits$ShadowKillableProcess	public
+android.os.Process	setThreadPriorityNative	(II)V	unshadowed	internal
 android.os.Process	setThreadScheduler	(III)V	unshadowed	public
 android.os.Process	setUid	(I)I	unshadowed	public
 android.os.SELinux	checkSELinuxAccess	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z	unshadowed	public
@@ -3874,8 +3910,6 @@ android.os.incremental.IncrementalManager	nativeIsIncrementalPath	(Ljava/lang/St
 android.os.incremental.IncrementalManager	nativeIsV2Available	()Z	unshadowed	internal
 android.os.incremental.IncrementalManager	nativeUnsafeGetFileSignature	(Ljava/lang/String;)[B	unshadowed	internal
 android.os.storage.StorageManager	setQuotaProjectId	(Ljava/lang/String;J)Z	unshadowed	internal
-android.provider.internal.aconfig.storage.com.android.internal.util.configinfrastructure.ArrayUtils	zeroize	([B)V	unshadowed	public
-android.provider.internal.aconfig.storage.com.android.internal.util.configinfrastructure.ArrayUtils	zeroize	([C)V	unshadowed	public
 android.renderscript.RenderScript	_nInit	()V	unshadowed	internal
 android.renderscript.RenderScript	nContextDeinitToClient	(J)V	unshadowed	internal
 android.renderscript.RenderScript	nContextGetErrorMessage	(J)Ljava/lang/String;	unshadowed	internal
@@ -4011,7 +4045,7 @@ android.service.dataloader.DataLoaderService	nativePrepareImage	(I[Landroid/cont
 android.service.dataloader.DataLoaderService	nativeStartDataLoader	(I)Z	unshadowed	internal
 android.service.dataloader.DataLoaderService	nativeStopDataLoader	(I)Z	unshadowed	internal
 android.service.dataloader.DataLoaderService	nativeWriteData	(JLjava/lang/String;JJLandroid/os/ParcelFileDescriptor;)V	unshadowed	internal
-android.system.OsConstants	initConstants	()V	unshadowed	internal
+android.system.OsConstantsHolder	initConstants	()V	unshadowed	internal
 android.system.virtualmachine.VirtualMachine	nativeBinderFromPreconnectedClient	(Landroid/system/virtualmachine/VirtualMachine$NativeProviderWrapper;)Landroid/os/IBinder;	unshadowed	internal
 android.system.virtualmachine.VirtualMachine	nativeOpenPtyRawNonblock	(Landroid/system/virtualmachine/VirtualMachine$OpenPtyCallback;)V	unshadowed	internal
 android.system.virtualmachine.VirtualizationService	nativeConnect	(I)Landroid/os/IBinder;	unshadowed	internal
@@ -4031,8 +4065,9 @@ android.tracing.perfetto.DataSource	nativeGetPerfettoInstanceLocked	(JI)Landroid
 android.tracing.perfetto.DataSource	nativePerfettoDsTraceIterateBegin	(J)Z	unshadowed	internal
 android.tracing.perfetto.DataSource	nativePerfettoDsTraceIterateBreak	(J)V	unshadowed	internal
 android.tracing.perfetto.DataSource	nativePerfettoDsTraceIterateNext	(J)Z	unshadowed	internal
-android.tracing.perfetto.DataSource	nativeRegisterDataSource	(JIZZ)V	unshadowed	internal
+android.tracing.perfetto.DataSource	nativeRegisterDataSource	(JIZZZ)V	unshadowed	internal
 android.tracing.perfetto.DataSource	nativeReleasePerfettoInstanceLocked	(JI)V	unshadowed	internal
+android.tracing.perfetto.DataSource	nativeStopDonePerfettoInstanceLocked	(JI)V	unshadowed	internal
 android.tracing.perfetto.DataSource	nativeWritePackets	(J[[B)V	unshadowed	internal
 android.tracing.perfetto.Producer	nativePerfettoProducerInit	(II)V	unshadowed	internal
 android.tracing.perfetto.TracingContext	nativeGetCustomTls	(J)Ljava/lang/Object;	unshadowed	internal
@@ -4051,11 +4086,11 @@ android.util.EventLog	writeEvent	(I[Ljava/lang/Object;)I	shadowed-by org.robolec
 android.util.Log	isLoggable	(Ljava/lang/String;I)Z	shadowed-by dev.apksim.LogTags$ShadowSimLog	public
 android.util.Log	logger_entry_max_payload_native	()I	unshadowed	internal
 android.util.Log	println_native	(IILjava/lang/String;Ljava/lang/String;)I	shadowed-by dev.apksim.LogTags$ShadowSimLog	public
-android.util.MemoryIntArray	nativeClose	(IJZ)V	unshadowed	internal
+android.util.MemoryIntArray	nativeClose	(IJ)V	unshadowed	internal
 android.util.MemoryIntArray	nativeCreate	(Ljava/lang/String;I)I	unshadowed	internal
-android.util.MemoryIntArray	nativeGet	(IJI)I	unshadowed	internal
+android.util.MemoryIntArray	nativeGet	(JI)I	unshadowed	internal
 android.util.MemoryIntArray	nativeOpen	(IZ)J	unshadowed	internal
-android.util.MemoryIntArray	nativeSet	(IJII)V	unshadowed	internal
+android.util.MemoryIntArray	nativeSet	(JII)V	unshadowed	internal
 android.util.MemoryIntArray	nativeSize	(I)I	unshadowed	internal
 android.util.PathParser	nCanMorph	(JJ)Z	shadowed-by org.robolectric.shadows.ShadowPathParser	internal
 android.util.PathParser	nCreateEmptyPathData	()J	shadowed-by org.robolectric.shadows.ShadowPathParser	internal
@@ -4078,7 +4113,7 @@ android.view.CompositionSamplingListener	nativeRegister	(JJIIII)V	unshadowed	int
 android.view.CompositionSamplingListener	nativeUnregister	(J)V	unshadowed	internal
 android.view.DisplayEventReceiver	nativeGetDisplayEventReceiverFinalizer	()J	unshadowed	internal
 android.view.DisplayEventReceiver	nativeGetLatestVsyncEventData	(J)Landroid/view/DisplayEventReceiver$VsyncEventData;	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver	internal
-android.view.DisplayEventReceiver	nativeInit	(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IIJ)J	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver	internal
+android.view.DisplayEventReceiver	nativeInit	(Ljava/lang/ref/WeakReference;Ljava/lang/ref/WeakReference;Landroid/os/MessageQueue;IJ)J	unshadowed	internal
 android.view.DisplayEventReceiver	nativeScheduleVsync	(J)V	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver	internal
 android.view.InputApplicationHandle	nativeDispose	()V	unshadowed	internal
 android.view.InputChannel	nativeDispose	(J)V	unshadowed	internal
@@ -4086,6 +4121,7 @@ android.view.InputChannel	nativeDup	(J)J	unshadowed	internal
 android.view.InputChannel	nativeGetFinalizer	()J	unshadowed	internal
 android.view.InputChannel	nativeGetName	(J)Ljava/lang/String;	unshadowed	internal
 android.view.InputChannel	nativeGetToken	(J)Landroid/os/IBinder;	unshadowed	internal
+android.view.InputChannel	nativeIsValid	(J)Z	unshadowed	internal
 android.view.InputChannel	nativeOpenInputChannelPair	(Ljava/lang/String;)[J	unshadowed	internal
 android.view.InputChannel	nativeReadFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
 android.view.InputChannel	nativeWriteToParcel	(Landroid/os/Parcel;J)V	unshadowed	internal
@@ -4093,10 +4129,12 @@ android.view.InputEventReceiver	nativeConsumeBatchedInputEvents	(JJ)Z	unshadowed
 android.view.InputEventReceiver	nativeDispose	(J)V	unshadowed	internal
 android.view.InputEventReceiver	nativeDump	(JLjava/lang/String;)Ljava/lang/String;	unshadowed	internal
 android.view.InputEventReceiver	nativeFinishInputEvent	(JIZ)V	unshadowed	internal
+android.view.InputEventReceiver	nativeGetFrameMetricsObserver	(J)J	unshadowed	internal
+android.view.InputEventReceiver	nativeGetToken	(J)Landroid/os/IBinder;	unshadowed	internal
 android.view.InputEventReceiver	nativeInit	(Ljava/lang/ref/WeakReference;Landroid/view/InputChannel;Landroid/os/MessageQueue;)J	unshadowed	internal
 android.view.InputEventReceiver	nativeProbablyHasInput	(J)Z	unshadowed	internal
-android.view.InputEventReceiver	nativeReportTimeline	(JIJJ)V	unshadowed	internal
 android.view.InputEventSender	nativeDispose	(J)V	unshadowed	internal
+android.view.InputEventSender	nativeGetToken	(J)Landroid/os/IBinder;	unshadowed	internal
 android.view.InputEventSender	nativeInit	(Ljava/lang/ref/WeakReference;Landroid/view/InputChannel;Landroid/os/MessageQueue;)J	unshadowed	internal
 android.view.InputEventSender	nativeSendKeyEvent	(JILandroid/view/KeyEvent;)Z	unshadowed	internal
 android.view.InputEventSender	nativeSendMotionEvent	(JILandroid/view/MotionEvent;)Z	unshadowed	internal
@@ -4105,7 +4143,6 @@ android.view.InputQueue	nativeInit	(Ljava/lang/ref/WeakReference;Landroid/os/Mes
 android.view.InputQueue	nativeSendKeyEvent	(JLandroid/view/KeyEvent;Z)J	unshadowed	internal
 android.view.InputQueue	nativeSendMotionEvent	(JLandroid/view/MotionEvent;)J	unshadowed	internal
 android.view.InputWindowHandle	nativeDispose	()V	unshadowed	internal
-android.view.KeyCharacterMap	nativeApplyOverlay	(JLjava/lang/String;Ljava/lang/String;)V	unshadowed	internal
 android.view.KeyCharacterMap	nativeDispose	(J)V	unshadowed	internal
 android.view.KeyCharacterMap	nativeEquals	(JJ)Z	unshadowed	internal
 android.view.KeyCharacterMap	nativeGetCharacter	(JII)C	shadowed-by dev.apksim.ShadowDeviceKeyCharacterMap	internal
@@ -4117,6 +4154,7 @@ android.view.KeyCharacterMap	nativeGetMappedKey	(JI)I	unshadowed	internal
 android.view.KeyCharacterMap	nativeGetMatch	(JI[CI)C	shadowed-by dev.apksim.ShadowDeviceKeyCharacterMap	internal
 android.view.KeyCharacterMap	nativeGetNumber	(JI)C	shadowed-by dev.apksim.ShadowDeviceKeyCharacterMap	internal
 android.view.KeyCharacterMap	nativeObtainEmptyKeyCharacterMap	(I)Landroid/view/KeyCharacterMap;	unshadowed	internal
+android.view.KeyCharacterMap	nativeObtainMapWithOverlay	(JLjava/lang/String;Ljava/lang/String;)Landroid/view/KeyCharacterMap;	unshadowed	internal
 android.view.KeyCharacterMap	nativeReadFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
 android.view.KeyCharacterMap	nativeWriteToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
 android.view.KeyEvent	nativeKeyCodeFromString	(Ljava/lang/String;)I	shadowed-by org.robolectric.shadows.ShadowKeyEvent	internal
@@ -4153,9 +4191,9 @@ android.view.MotionEvent	nativeGetRawYOffset	(J)F	shadowed-by org.robolectric.sh
 android.view.MotionEvent	nativeGetSource	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeGetSurfaceRotation	(J)I	unshadowed	internal
 android.view.MotionEvent	nativeGetToolType	(JI)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetXCursorPosition	(J)F	unshadowed	internal
+android.view.MotionEvent	nativeGetXCursorPosition	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeGetXPrecision	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetYCursorPosition	(J)F	unshadowed	internal
+android.view.MotionEvent	nativeGetYCursorPosition	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeGetYPrecision	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeInitialize	(JIIIIIIIIIFFFFJJI[Landroid/view/MotionEvent$PointerProperties;[Landroid/view/MotionEvent$PointerCoords;)J	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeIsTouchEvent	(J)Z	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
@@ -4165,7 +4203,7 @@ android.view.MotionEvent	nativeScale	(JF)V	shadowed-by org.robolectric.shadows.S
 android.view.MotionEvent	nativeSetAction	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeSetActionButton	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeSetButtonState	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetCursorPosition	(JFF)V	unshadowed	internal
+android.view.MotionEvent	nativeSetCursorPosition	(JFF)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeSetDisplayId	(JI)V	unshadowed	internal
 android.view.MotionEvent	nativeSetDownTimeNanos	(JJ)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
 android.view.MotionEvent	nativeSetEdgeFlags	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
@@ -4191,18 +4229,21 @@ android.view.Surface	nativeGetHeight	(J)I	shadowed-by dev.apksim.video.ShadowSim
 android.view.Surface	nativeGetNextFrameNumber	(J)J	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeGetWidth	(J)I	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeIsConsumerRunningBehind	(J)Z	shadowed-by dev.apksim.video.ShadowSimSurface	internal
+android.view.Surface	nativeIsProducerThrottlingEnabled	(J)I	unshadowed	internal
 android.view.Surface	nativeIsValid	(J)Z	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeLockCanvas	(JLandroid/graphics/Canvas;Landroid/graphics/Rect;)J	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeReadFromParcel	(JLandroid/os/Parcel;)J	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeRelease	(J)V	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeSetAutoRefreshEnabled	(JZ)I	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeSetFrameRate	(JFII)I	shadowed-by dev.apksim.video.ShadowSimSurface	internal
+android.view.Surface	nativeSetProducerThrottlingEnabled	(JZ)I	unshadowed	internal
 android.view.Surface	nativeSetScalingMode	(JI)I	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeSetSharedBufferModeEnabled	(JZ)I	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeUnlockCanvasAndPost	(JLandroid/graphics/Canvas;)V	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.Surface	nativeWriteToParcel	(JLandroid/os/Parcel;)V	shadowed-by dev.apksim.video.ShadowSimSurface	internal
 android.view.SurfaceControl	getNativeTrustedPresentationCallbackFinalizer	()J	unshadowed	internal
 android.view.SurfaceControl	nativeAddJankDataListener	(J)V	unshadowed	internal
+android.view.SurfaceControl	nativeAddTransactionBarrier	(JLandroid/os/Parcel;)V	unshadowed	internal
 android.view.SurfaceControl	nativeAddTransactionCommittedListener	(JLandroid/view/SurfaceControl$TransactionCommittedListener;)V	unshadowed	internal
 android.view.SurfaceControl	nativeAddTransactionCompletedListener	(JLjava/util/function/Consumer;)V	unshadowed	internal
 android.view.SurfaceControl	nativeAddWindowInfosReportedListener	(JLjava/lang/Runnable;)V	unshadowed	internal
@@ -4238,6 +4279,7 @@ android.view.SurfaceControl	nativeGetHandle	(J)J	unshadowed	internal
 android.view.SurfaceControl	nativeGetJankDataListenerWrapperFinalizer	()J	unshadowed	internal
 android.view.SurfaceControl	nativeGetLayerId	(J)I	unshadowed	internal
 android.view.SurfaceControl	nativeGetMaxPictureProfiles	()I	unshadowed	internal
+android.view.SurfaceControl	nativeGetName	(J)Ljava/lang/String;	unshadowed	internal
 android.view.SurfaceControl	nativeGetNativeSurfaceControlFinalizer	()J	unshadowed	internal
 android.view.SurfaceControl	nativeGetNativeTransactionFinalizer	()J	unshadowed	internal
 android.view.SurfaceControl	nativeGetOverlaySupport	()Landroid/hardware/OverlayProperties;	unshadowed	internal
@@ -4247,10 +4289,12 @@ android.view.SurfaceControl	nativeGetStaticDisplayInfo	(J)Landroid/view/SurfaceC
 android.view.SurfaceControl	nativeGetTransactionId	(J)J	unshadowed	internal
 android.view.SurfaceControl	nativeGetTransformHint	(J)I	unshadowed	internal
 android.view.SurfaceControl	nativeMergeTransaction	(JJ)V	unshadowed	internal
-android.view.SurfaceControl	nativeMirrorSurface	(J)J	unshadowed	internal
+android.view.SurfaceControl	nativeMirrorSurface	(JJ)J	unshadowed	internal
+android.view.SurfaceControl	nativeMirrorSurfaceWithCrop	(JJJ)J	unshadowed	internal
 android.view.SurfaceControl	nativeNotifyShutdown	()V	unshadowed	internal
 android.view.SurfaceControl	nativeReadFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
 android.view.SurfaceControl	nativeReadTransactionFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
+android.view.SurfaceControl	nativeRegisterShader	(Ljava/lang/String;Ljava/lang/String;)Landroid/os/IBinder;	unshadowed	internal
 android.view.SurfaceControl	nativeRemoveCurrentInputFocus	(JI)V	unshadowed	internal
 android.view.SurfaceControl	nativeRemoveJankDataListener	(JJ)V	unshadowed	internal
 android.view.SurfaceControl	nativeReparent	(JJJ)V	unshadowed	internal
@@ -4260,26 +4304,31 @@ android.view.SurfaceControl	nativeSetAlpha	(JJF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetAnimationTransaction	(J)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetAutoLowLatencyMode	(Landroid/os/IBinder;Z)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetBackgroundBlurRadius	(JJI)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetBackgroundBlurScale	(JJF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetBlurRegions	(JJ[[FI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetBootDisplayMode	(Landroid/os/IBinder;I)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetBorderSettings	(JJLandroid/os/Parcel;)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetBoxShadowSettings	(JJLandroid/os/Parcel;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetBuffer	(JJLandroid/hardware/HardwareBuffer;JLjava/util/function/Consumer;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetBufferTransform	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetCachingHint	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetCanOccludePresentation	(JJZ)V	unshadowed	internal
-android.view.SurfaceControl	nativeSetClientDrawnCornerRadius	(JJF)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetClientDrawnCornerRadius	(JJFFFFFFFF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetColor	(JJ[F)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetColorSpaceAgnostic	(JJZ)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetColorTransform	(JJ[F[F)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetCompositionFilterFlag	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetContentPriority	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetCornerRadius	(JJF)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetCornerRadius	(JJFFFF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetCrop	(JJFFFF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDamageRegion	(JJLandroid/graphics/Region;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDataSpace	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDefaultApplyToken	(Landroid/os/IBinder;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDefaultFrameRateCompatibility	(JJI)V	unshadowed	internal
-android.view.SurfaceControl	nativeSetDesiredDisplayModeSpecs	(Landroid/os/IBinder;Landroid/view/SurfaceControl$DesiredDisplayModeSpecs;)Z	unshadowed	internal
+android.view.SurfaceControl	nativeSetDesiredDisplayModeSpecs	(Landroid/os/IBinder;[Landroid/view/SurfaceControl$DesiredDisplayModeSpecs;)Z	unshadowed	internal
 android.view.SurfaceControl	nativeSetDesiredHdrHeadroom	(JJF)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetDesiredMaxHdrHeadroom	(JJF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDesiredPresentTimeNanos	(JJ)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDestinationFrame	(JJIIII)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDimmingEnabled	(JJZ)V	unshadowed	internal
@@ -4292,8 +4341,8 @@ android.view.SurfaceControl	nativeSetDisplaySize	(JLandroid/os/IBinder;II)V	unsh
 android.view.SurfaceControl	nativeSetDisplaySurface	(JLandroid/os/IBinder;J)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetDisplayedContentSamplingEnabled	(Landroid/os/IBinder;ZII)Z	unshadowed	internal
 android.view.SurfaceControl	nativeSetDropInputMode	(JJI)V	unshadowed	internal
-android.view.SurfaceControl	nativeSetEarlyWakeupEnd	(J)V	unshadowed	internal
-android.view.SurfaceControl	nativeSetEarlyWakeupStart	(J)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetEarlyWakeupEnd	(JLandroid/os/Parcel;)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetEarlyWakeupStart	(JLandroid/os/Parcel;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetEdgeExtensionEffect	(JJZZZZ)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetExtendedRangeBrightness	(JJFF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetFixedTransformHint	(JJI)V	unshadowed	internal
@@ -4315,16 +4364,20 @@ android.view.SurfaceControl	nativeSetMatrix	(JJFFFF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetMetadata	(JJILandroid/os/Parcel;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetPictureProfileId	(JJJ)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetPosition	(JJFF)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetPostProcess	(JJLandroid/os/IBinder;[BI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetRelativeLayer	(JJJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetScale	(JJFF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetShadowRadius	(JJF)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetStretchEffect	(JJFFFFFFFFFF)V	unshadowed	internal
+android.view.SurfaceControl	nativeSetSystemContentPriority	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetTransformHint	(JI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetTransparentRegionHint	(JJLandroid/graphics/Region;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetTrustedOverlay	(JJI)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetTrustedPresentationCallback	(JJJLandroid/view/SurfaceControl$TrustedPresentationThresholds;)V	unshadowed	internal
 android.view.SurfaceControl	nativeSetWindowCrop	(JJIIII)V	unshadowed	internal
 android.view.SurfaceControl	nativeSurfaceFlushJankData	(J)V	unshadowed	internal
+android.view.SurfaceControl	nativeToggleRoundedCornerOpt	(JJZ)V	unshadowed	internal
+android.view.SurfaceControl	nativeUnregisterShader	(Landroid/os/IBinder;)V	unshadowed	internal
 android.view.SurfaceControl	nativeUnsetBuffer	(JJ)V	unshadowed	internal
 android.view.SurfaceControl	nativeUpdateDefaultBufferSize	(JII)V	unshadowed	internal
 android.view.SurfaceControl	nativeWriteToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
@@ -4361,16 +4414,19 @@ android.window.InputTransferToken	nativeGetBinderTokenRef	(J)J	unshadowed	intern
 android.window.InputTransferToken	nativeGetNativeInputTransferTokenFinalizer	()J	unshadowed	internal
 android.window.InputTransferToken	nativeReadFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
 android.window.InputTransferToken	nativeWriteToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
-android.window.ScreenCapture	getNativeListenerFinalizer	()J	unshadowed	internal
-android.window.ScreenCapture	nativeCaptureDisplay	(Landroid/window/ScreenCapture$DisplayCaptureArgs;J)I	unshadowed	internal
-android.window.ScreenCapture	nativeCaptureLayers	(Landroid/window/ScreenCapture$LayerCaptureArgs;JZ)I	unshadowed	internal
-android.window.ScreenCapture	nativeCreateScreenCaptureListener	(Ljava/util/function/ObjIntConsumer;)J	unshadowed	internal
-android.window.ScreenCapture	nativeReadListenerFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
-android.window.ScreenCapture	nativeWriteListenerToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
+android.window.ScreenCaptureInternal	getNativeListenerFinalizer	()J	unshadowed	internal
+android.window.ScreenCaptureInternal	nativeCaptureDisplay	(Landroid/window/ScreenCaptureInternal$DisplayCaptureArgs;J)I	unshadowed	internal
+android.window.ScreenCaptureInternal	nativeCaptureLayers	(Landroid/window/ScreenCaptureInternal$LayerCaptureArgs;JZ)I	unshadowed	internal
+android.window.ScreenCaptureInternal	nativeCreateScreenCaptureListener	(Ljava/util/function/ObjIntConsumer;)J	unshadowed	internal
+android.window.ScreenCaptureInternal	nativeListenerOnError	(JI)V	unshadowed	internal
+android.window.ScreenCaptureInternal	nativeReadListenerFromParcel	(Landroid/os/Parcel;)J	unshadowed	internal
+android.window.ScreenCaptureInternal	nativeWriteListenerToParcel	(JLandroid/os/Parcel;)V	unshadowed	internal
 android.window.WindowInfosListener	nativeCreate	(Landroid/window/WindowInfosListener;)J	unshadowed	internal
 android.window.WindowInfosListener	nativeGetFinalizer	()J	unshadowed	internal
 android.window.WindowInfosListener	nativeRegister	(J)Landroid/util/Pair;	unshadowed	internal
 android.window.WindowInfosListener	nativeUnregister	(J)V	unshadowed	internal
+com.android.car.internal.LargeParcelableBase	nativeMarshallParcelToBuffer	(JLjava/nio/ByteBuffer;I)V	unshadowed	internal
+com.android.car.internal.LargeParcelableBase	nativeUnmarshallBufferToParcel	(Ljava/nio/ByteBuffer;IJ)V	unshadowed	internal
 com.android.i18n.timezone.internal.Memory	peekByte	(J)B	unshadowed	public
 com.android.i18n.timezone.internal.Memory	peekByteArray	(J[BII)V	unshadowed	public
 com.android.i18n.timezone.internal.Memory	peekCharArray	(J[CIIZ)V	unshadowed	public
@@ -4442,7 +4498,7 @@ com.android.icu.util.regex.PatternNative	getNativeFinalizer	()J	unshadowed	inter
 com.android.icu.util.regex.PatternNative	openMatcherImpl	(J)J	unshadowed	internal
 com.android.internal.content.F2fsUtils	nativeReleaseCompressedBlocks	(Ljava/lang/String;)J	unshadowed	internal
 com.android.internal.content.NativeLibraryHelper	hasRenderscriptBitcode	(J)I	unshadowed	internal
-com.android.internal.content.NativeLibraryHelper	nativeCheckAlignment	(JLjava/lang/String;Ljava/lang/String;ZZ)I	unshadowed	internal
+com.android.internal.content.NativeLibraryHelper	nativeCheckAlignment	(JLjava/lang/String;Ljava/lang/String;ZZ)Lcom/android/internal/content/NativeLibraryHelper$AlignmentResult;	unshadowed	internal
 com.android.internal.content.NativeLibraryHelper	nativeClose	(J)V	unshadowed	internal
 com.android.internal.content.NativeLibraryHelper	nativeCopyNativeBinaries	(JLjava/lang/String;Ljava/lang/String;ZZZ)I	unshadowed	internal
 com.android.internal.content.NativeLibraryHelper	nativeFindSupportedAbi	(J[Ljava/lang/String;)I	unshadowed	internal
@@ -4453,16 +4509,77 @@ com.android.internal.content.om.OverlayConfig	createIdmap	(Ljava/lang/String;[Lj
 com.android.internal.content.om.OverlayManagerImpl	createFrroFile	(Ljava/lang/String;Landroid/os/FabricatedOverlayInternal;)V	unshadowed	internal
 com.android.internal.content.om.OverlayManagerImpl	createIdmapFile	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZZ)V	unshadowed	internal
 com.android.internal.content.om.OverlayManagerImpl	getFabricatedOverlayInfo	(Ljava/lang/String;)Landroid/os/FabricatedOverlayInfo;	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoNativeMemoryCleaner	applyNativeFunction	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_activate_trigger	(Ljava/lang/String;I)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_get_process_track_uuid	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_get_thread_track_uuid	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_register	(Z)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_start_session	(Z[B)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_stop_session	(J)[B	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_init	(Ljava/lang/String;[Ljava/lang/String;)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_is_enabled	(J)Z	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_register	(J)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_unregister	(J)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_add_arg	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_clear_args	(J)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_emit	(IJLjava/lang/String;J)V	unshadowed	public
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_init	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_init	(Ljava/lang/String;)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_bool	(JZ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_double	(JD)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_int64	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_string	(JLjava/lang/String;)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_init	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_set_value_double	(JD)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_set_value_int64	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_init	(Ljava/lang/String;J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_init	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_set_value_double	(JJD)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_set_value_int64	(JJJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_set_value_string	(JJLjava/lang/String;)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_set_value_with_interning	(JJLjava/lang/String;J)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_add_field	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_init	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_set_id	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_init	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_set_process_flow	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_set_process_terminating_flow	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_init	(JLjava/lang/String;J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_add_field	(JJ)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_clear_fields	(J)V	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_delete	()J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_get_extra_ptr	(J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_init	()J	unshadowed	internal
 com.android.internal.net.NetworkUtilsInternal	protectFromVpn	(I)Z	unshadowed	public
 com.android.internal.net.NetworkUtilsInternal	protectFromVpn	(Ljava/io/FileDescriptor;)Z	unshadowed	public
 com.android.internal.net.NetworkUtilsInternal	setAllowNetworkingForProcess	(Z)V	unshadowed	public
 com.android.internal.os.ApplicationSharedMemory	nativeCreate	()I	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeDupAsReadOnly	(I)I	unshadowed	internal
+com.android.internal.os.ApplicationSharedMemory	nativeGetCurrentAnimatorScale	(J)F	unshadowed	internal
+com.android.internal.os.ApplicationSharedMemory	nativeGetIsDeviceUpgrading	(J)I	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeGetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis	(J)J	unshadowed	public
 com.android.internal.os.ApplicationSharedMemory	nativeGetSystemNonceBlock	(J)J	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeInit	(J)V	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeMap	(IZ)J	shadowed-by org.robolectric.shadows.ShadowApplicationSharedMemory	internal
 com.android.internal.os.ApplicationSharedMemory	nativeReadSystemFeaturesCache	(J)[I	unshadowed	internal
+com.android.internal.os.ApplicationSharedMemory	nativeSetCurrentAnimatorScale	(JF)V	unshadowed	internal
+com.android.internal.os.ApplicationSharedMemory	nativeSetIsDeviceUpgrading	(JZ)V	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeSetLatestNetworkTimeUnixEpochMillisAtZeroElapsedRealtimeMillis	(JJ)V	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeUnmap	(J)V	unshadowed	internal
 com.android.internal.os.ApplicationSharedMemory	nativeWriteSystemFeaturesCache	(J[I)V	unshadowed	internal
@@ -4489,11 +4606,21 @@ com.android.internal.os.FuseAppLoop	native_replySimple	(JJI)V	unshadowed	interna
 com.android.internal.os.FuseAppLoop	native_replyWrite	(JJI)V	unshadowed	internal
 com.android.internal.os.FuseAppLoop	native_start	(J)V	unshadowed	internal
 com.android.internal.os.KernelAllocationStats	getDmabufAllocations	()[Lcom/android/internal/os/KernelAllocationStats$ProcessDmabuf;	unshadowed	public
+com.android.internal.os.KernelAllocationStats	getDmabufSizeForProcessKb	(I)I	unshadowed	public
 com.android.internal.os.KernelAllocationStats	getGpuAllocations	()[Lcom/android/internal/os/KernelAllocationStats$ProcessGpuMem;	unshadowed	public
+com.android.internal.os.KernelAllocationStats	getSlabInfoStats	()[Lcom/android/internal/os/KernelAllocationStats$SlabCacheStats;	unshadowed	public
 com.android.internal.os.KernelCpuBpfTracking	getFreqsClustersInternal	()[I	unshadowed	internal
 com.android.internal.os.KernelCpuBpfTracking	getFreqsInternal	()[J	unshadowed	internal
 com.android.internal.os.KernelCpuBpfTracking	isSupported	()Z	unshadowed	public
 com.android.internal.os.KernelCpuBpfTracking	startTrackingInternal	()Z	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	isSupportedInternal	()Z	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	readDesyncCountInternal	()J	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	readLastRecordedCycleInternal	()J	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	readPackagePowerInternal	()J	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	readUidCpuCyclesInternal	()[J	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	readUidPowerDeltaInternal	()[J	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	startTrackingInternal	()Z	unshadowed	internal
+com.android.internal.os.KernelCpuCyclePerUidBpf	stopTrackingInternal	()V	unshadowed	internal
 com.android.internal.os.KernelCpuTotalBpfMapReader	readInternal	()[J	unshadowed	internal
 com.android.internal.os.KernelCpuUidBpfMapReader$KernelCpuUidActiveTimeBpfMapReader	getDataDimensions	()[J	unshadowed	public
 com.android.internal.os.KernelCpuUidBpfMapReader$KernelCpuUidActiveTimeBpfMapReader	readBpfData	()Z	unshadowed	public
@@ -4547,7 +4674,7 @@ com.android.internal.os.Zygote	nativeBlockSigTerm	()V	unshadowed	internal
 com.android.internal.os.Zygote	nativeBoostUsapPriority	()V	unshadowed	internal
 com.android.internal.os.Zygote	nativeCurrentTaggingLevel	()I	unshadowed	public
 com.android.internal.os.Zygote	nativeEmptyUsapPool	()V	unshadowed	internal
-com.android.internal.os.Zygote	nativeForkAndSpecialize	(II[II[[IILjava/lang/String;Ljava/lang/String;[I[IZLjava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;ZZZ)I	unshadowed	internal
+com.android.internal.os.Zygote	nativeForkAndSpecialize	(II[II[[IILjava/lang/String;Ljava/lang/String;[I[IZLjava/lang/String;Ljava/lang/String;ZZ[Ljava/lang/String;[Ljava/lang/String;ZZZ)I	unshadowed	internal
 com.android.internal.os.Zygote	nativeForkApp	(II[IZZ)I	unshadowed	internal
 com.android.internal.os.Zygote	nativeForkSystemServer	(II[II[[IJJ)I	unshadowed	internal
 com.android.internal.os.Zygote	nativeGetUsapPipeFDs	()[I	unshadowed	internal
@@ -4566,13 +4693,16 @@ com.android.internal.os.Zygote	nativeUnblockSigTerm	()V	unshadowed	internal
 com.android.internal.os.ZygoteCommandBuffer	freeNativeBuffer	(J)V	unshadowed	internal
 com.android.internal.os.ZygoteCommandBuffer	getNativeBuffer	(I)J	unshadowed	internal
 com.android.internal.os.ZygoteCommandBuffer	insert	(JLjava/lang/String;)V	unshadowed	internal
-com.android.internal.os.ZygoteCommandBuffer	nativeForkRepeatedly	(JIIILjava/lang/String;)Z	unshadowed	internal
+com.android.internal.os.ZygoteCommandBuffer	nativeForkRepeatedly	(JIIILjava/lang/String;ZZ)Z	unshadowed	internal
 com.android.internal.os.ZygoteCommandBuffer	nativeGetCount	(J)I	unshadowed	internal
 com.android.internal.os.ZygoteCommandBuffer	nativeNextArg	(J)Ljava/lang/String;	unshadowed	internal
 com.android.internal.os.ZygoteCommandBuffer	nativeReadFullyAndReset	(J)V	unshadowed	internal
 com.android.internal.os.ZygoteInit	nativePreloadAppProcessHALs	()V	unshadowed	internal
 com.android.internal.os.ZygoteInit	nativePreloadGraphicsDriver	()V	unshadowed	internal
 com.android.internal.os.ZygoteInit	nativeZygoteInit	()V	unshadowed	internal
+com.android.internal.protolog.ProtoLogNative	init	()V	unshadowed	public
+com.android.internal.protolog.ProtoLogNative	log	(ILjava/lang/String;JJI[J[Ljava/lang/Object;)V	unshadowed	internal
+com.android.internal.protolog.ProtoLogNative	log	(ILjava/lang/String;Ljava/lang/String;JI[J[Ljava/lang/Object;)V	unshadowed	internal
 com.android.internal.security.VerityUtils	enableFsverityForFdNative	(I)I	unshadowed	internal
 com.android.internal.security.VerityUtils	enableFsverityNative	(Ljava/lang/String;)I	unshadowed	internal
 com.android.internal.security.VerityUtils	measureFsverityNative	(Ljava/lang/String;[B)I	unshadowed	internal
@@ -4597,9 +4727,9 @@ com.android.org.conscrypt.NativeCrypto	CMAC_Reset	(Lcom/android/org/conscrypt/Na
 com.android.org.conscrypt.NativeCrypto	CMAC_Update	(Lcom/android/org/conscrypt/NativeRef$CMAC_CTX;[BII)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	CMAC_UpdateDirect	(Lcom/android/org/conscrypt/NativeRef$CMAC_CTX;JI)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	ECDH_compute_key	([BILcom/android/org/conscrypt/NativeRef$EVP_PKEY;Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	ECDSA_sign	([B[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	ECDSA_sign	([BI[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	ECDSA_size	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	ECDSA_verify	([B[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	ECDSA_verify	([BI[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EC_GROUP_clear_free	(J)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EC_GROUP_get_cofactor	(Lcom/android/org/conscrypt/NativeRef$EC_GROUP;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EC_GROUP_get_curve	(Lcom/android/org/conscrypt/NativeRef$EC_GROUP;)[[B	unshadowed	internal
@@ -4680,6 +4810,14 @@ com.android.org.conscrypt.NativeCrypto	EVP_PKEY_decrypt_init	(Lcom/android/org/c
 com.android.org.conscrypt.NativeCrypto	EVP_PKEY_encrypt	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY_CTX;[BI[BII)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EVP_PKEY_encrypt_init	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EVP_PKEY_free	(J)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_from_private_key_info	([B[I)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_from_private_seed	(I[B)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_from_raw_private_key	(I[B)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_from_raw_public_key	(I[B)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_from_subject_public_key_info	([B[I)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_get_private_seed	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_get_raw_private_key	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	EVP_PKEY_get_raw_public_key	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EVP_PKEY_new_EC_KEY	(Lcom/android/org/conscrypt/NativeRef$EC_GROUP;Lcom/android/org/conscrypt/NativeRef$EC_POINT;[B)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EVP_PKEY_new_RSA	([B[B[B[B[B[B[B[B)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	EVP_PKEY_print_params	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)Ljava/lang/String;	unshadowed	internal
@@ -4705,6 +4843,8 @@ com.android.org.conscrypt.NativeCrypto	HMAC_Init_ex	(Lcom/android/org/conscrypt/
 com.android.org.conscrypt.NativeCrypto	HMAC_Reset	(Lcom/android/org/conscrypt/NativeRef$HMAC_CTX;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	HMAC_Update	(Lcom/android/org/conscrypt/NativeRef$HMAC_CTX;[BII)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	HMAC_UpdateDirect	(Lcom/android/org/conscrypt/NativeRef$HMAC_CTX;JI)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	MLDSA65_public_key_from_seed	([B)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	MLDSA87_public_key_from_seed	([B)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	PEM_read_bio_PKCS7	(JI)[J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	PEM_read_bio_PUBKEY	(J)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	PEM_read_bio_PrivateKey	(J)J	unshadowed	internal
@@ -4717,13 +4857,21 @@ com.android.org.conscrypt.NativeCrypto	RSA_private_encrypt	(I[B[BLcom/android/or
 com.android.org.conscrypt.NativeCrypto	RSA_public_decrypt	(I[B[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;I)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	RSA_public_encrypt	(I[B[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;I)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	RSA_size	(Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)I	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SLHDSA_SHA2_128S_generate_key	([B[B)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SLHDSA_SHA2_128S_sign	([BI[B)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SLHDSA_SHA2_128S_verify	([BI[B[B)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_BIO_new	(JLcom/android/org/conscrypt/NativeSsl;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_CIPHER_get_kx_name	(J)Ljava/lang/String;	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_CTX_ech_enable_server	(JLcom/android/org/conscrypt/AbstractSessionContext;[B[B)Z	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_CTX_free	(JLcom/android/org/conscrypt/AbstractSessionContext;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_CTX_new	()J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_CTX_set_session_id_context	(JLcom/android/org/conscrypt/AbstractSessionContext;[B)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_CTX_set_spake_credential	([B[B[B[BZIJLcom/android/org/conscrypt/AbstractSessionContext;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_CTX_set_timeout	(JLcom/android/org/conscrypt/AbstractSessionContext;J)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_ECH_KEYS_free	(J)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_ECH_KEYS_marshal_retry_configs	([B)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_ECH_KEYS_new	()J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_ECH_KEYS_up_ref	(J)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_SESSION_cipher	(J)Ljava/lang/String;	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_SESSION_free	(J)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_SESSION_get_time	(J)J	unshadowed	internal
@@ -4737,15 +4885,19 @@ com.android.org.conscrypt.NativeCrypto	SSL_clear_error	()V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_clear_mode	(JLcom/android/org/conscrypt/NativeSsl;J)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_clear_options	(JLcom/android/org/conscrypt/NativeSsl;J)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_do_handshake	(JLcom/android/org/conscrypt/NativeSsl;Ljava/io/FileDescriptor;Lcom/android/org/conscrypt/NativeCrypto$SSLHandshakeCallbacks;I)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_ech_accepted	(JLcom/android/org/conscrypt/NativeSsl;)Z	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_enable_ocsp_stapling	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_enable_signed_cert_timestamps	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_enable_tls_channel_id	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_export_keying_material	(JLcom/android/org/conscrypt/NativeSsl;[B[BI)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_free	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_get0_ech_name_override	(JLcom/android/org/conscrypt/NativeSsl;)Ljava/lang/String;	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_get0_ech_retry_configs	(JLcom/android/org/conscrypt/NativeSsl;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get0_peer_certificates	(JLcom/android/org/conscrypt/NativeSsl;)[[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get1_session	(JLcom/android/org/conscrypt/NativeSsl;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get_ciphers	(JLcom/android/org/conscrypt/NativeSsl;)[J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get_current_cipher	(JLcom/android/org/conscrypt/NativeSsl;)Ljava/lang/String;	unshadowed	public
+com.android.org.conscrypt.NativeCrypto	SSL_get_curve_name	(JLcom/android/org/conscrypt/NativeSsl;)Ljava/lang/String;	unshadowed	public
 com.android.org.conscrypt.NativeCrypto	SSL_get_error	(JLcom/android/org/conscrypt/NativeSsl;I)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get_mode	(JLcom/android/org/conscrypt/NativeSsl;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get_ocsp_response	(JLcom/android/org/conscrypt/NativeSsl;)[B	unshadowed	internal
@@ -4760,6 +4912,7 @@ com.android.org.conscrypt.NativeCrypto	SSL_get_tls_channel_id	(JLcom/android/org
 com.android.org.conscrypt.NativeCrypto	SSL_get_tls_unique	(JLcom/android/org/conscrypt/NativeSsl;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_get_version	(JLcom/android/org/conscrypt/NativeSsl;)Ljava/lang/String;	unshadowed	public
 com.android.org.conscrypt.NativeCrypto	SSL_interrupt	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_marshal_ech_config	(S[BLjava/lang/String;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_max_seal_overhead	(JLcom/android/org/conscrypt/NativeSsl;)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_new	(JLcom/android/org/conscrypt/AbstractSessionContext;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_pending_readable_bytes	(JLcom/android/org/conscrypt/NativeSsl;)I	unshadowed	internal
@@ -4767,11 +4920,14 @@ com.android.org.conscrypt.NativeCrypto	SSL_pending_written_bytes_in_BIO	(J)I	uns
 com.android.org.conscrypt.NativeCrypto	SSL_read	(JLcom/android/org/conscrypt/NativeSsl;Ljava/io/FileDescriptor;Lcom/android/org/conscrypt/NativeCrypto$SSLHandshakeCallbacks;[BIII)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_session_id	(JLcom/android/org/conscrypt/NativeSsl;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_session_reused	(JLcom/android/org/conscrypt/NativeSsl;)Z	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_set1_ech_config_list	(JLcom/android/org/conscrypt/NativeSsl;[B)Z	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_set1_groups	(JLcom/android/org/conscrypt/NativeSsl;[I)V	unshadowed	public
 com.android.org.conscrypt.NativeCrypto	SSL_set1_tls_channel_id	(JLcom/android/org/conscrypt/NativeSsl;Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_accept_state	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_cipher_lists	(JLcom/android/org/conscrypt/NativeSsl;[Ljava/lang/String;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_client_CA_list	(JLcom/android/org/conscrypt/NativeSsl;[[B)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_connect_state	(JLcom/android/org/conscrypt/NativeSsl;)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	SSL_set_enable_ech_grease	(JLcom/android/org/conscrypt/NativeSsl;Z)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_mode	(JLcom/android/org/conscrypt/NativeSsl;J)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_ocsp_response	(JLcom/android/org/conscrypt/NativeSsl;[B)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	SSL_set_options	(JLcom/android/org/conscrypt/NativeSsl;J)J	unshadowed	internal
@@ -4801,10 +4957,11 @@ com.android.org.conscrypt.NativeCrypto	X509_CRL_get_version	(JLcom/android/org/c
 com.android.org.conscrypt.NativeCrypto	X509_CRL_print	(JJLcom/android/org/conscrypt/OpenSSLX509CRL;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_CRL_verify	(JLcom/android/org/conscrypt/OpenSSLX509CRL;Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_REVOKED_dup	(J)J	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	X509_REVOKED_get_ext	(JLjava/lang/String;)J	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	X509_REVOKED_get_ext_oid	(JLjava/lang/String;)[B	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	X509_REVOKED_get_serialNumber	(J)[B	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	X509_REVOKED_print	(JJ)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	X509_REVOKED_free	(JLcom/android/org/conscrypt/OpenSSLX509CRLEntry;)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	X509_REVOKED_get_ext	(JLjava/lang/String;Lcom/android/org/conscrypt/OpenSSLX509CRLEntry;)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	X509_REVOKED_get_ext_oid	(JLjava/lang/String;Lcom/android/org/conscrypt/OpenSSLX509CRLEntry;)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	X509_REVOKED_get_serialNumber	(JLcom/android/org/conscrypt/OpenSSLX509CRLEntry;)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	X509_REVOKED_print	(JJLcom/android/org/conscrypt/OpenSSLX509CRLEntry;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_check_issued	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;JLcom/android/org/conscrypt/OpenSSLX509Certificate;)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_cmp	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;JLcom/android/org/conscrypt/OpenSSLX509Certificate;)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_free	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;)V	unshadowed	internal
@@ -4819,6 +4976,7 @@ com.android.org.conscrypt.NativeCrypto	X509_get_version	(JLcom/android/org/consc
 com.android.org.conscrypt.NativeCrypto	X509_print_ex	(JJLcom/android/org/conscrypt/OpenSSLX509Certificate;JJ)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_supported_extension	(J)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	X509_verify	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;Lcom/android/org/conscrypt/NativeRef$EVP_PKEY;)V	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	XWING_public_key_from_seed	([B)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	asn1_read_free	(J)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	asn1_read_init	([B)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	asn1_read_is_empty	(J)Z	unshadowed	internal
@@ -4841,7 +4999,6 @@ com.android.org.conscrypt.NativeCrypto	asn1_write_sequence	(J)J	unshadowed	inter
 com.android.org.conscrypt.NativeCrypto	asn1_write_tag	(JI)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	asn1_write_uint64	(JJ)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	chacha20_encrypt_decrypt	([BI[BII[B[BI)V	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	clinit	()V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	create_BIO_InputStream	(Lcom/android/org/conscrypt/OpenSSLBIOInputStream;Z)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	create_BIO_OutputStream	(Ljava/io/OutputStream;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	d2i_PKCS7_bio	(JI)[J	unshadowed	internal
@@ -4863,8 +5020,8 @@ com.android.org.conscrypt.NativeCrypto	get_X509_CRL_sig_alg_oid	(JLcom/android/o
 com.android.org.conscrypt.NativeCrypto	get_X509_CRL_sig_alg_parameter	(JLcom/android/org/conscrypt/OpenSSLX509CRL;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	get_X509_CRL_signature	(JLcom/android/org/conscrypt/OpenSSLX509CRL;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	get_X509_GENERAL_NAME_stack	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;I)[[Ljava/lang/Object;	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	get_X509_REVOKED_ext_oids	(JI)[Ljava/lang/String;	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	get_X509_REVOKED_revocationDate	(J)J	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	get_X509_REVOKED_ext_oids	(JILcom/android/org/conscrypt/OpenSSLX509CRLEntry;)[Ljava/lang/String;	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	get_X509_REVOKED_revocationDate	(JLcom/android/org/conscrypt/OpenSSLX509CRLEntry;)J	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	get_X509_ex_flags	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;)I	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	get_X509_ex_kusage	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;)[Z	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	get_X509_ex_pathlen	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;)I	unshadowed	internal
@@ -4885,16 +5042,13 @@ com.android.org.conscrypt.NativeCrypto	i2d_SSL_SESSION	(J)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	i2d_X509	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	i2d_X509_CRL	(JLcom/android/org/conscrypt/OpenSSLX509CRL;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	i2d_X509_PUBKEY	(JLcom/android/org/conscrypt/OpenSSLX509Certificate;)[B	unshadowed	internal
-com.android.org.conscrypt.NativeCrypto	i2d_X509_REVOKED	(J)[B	unshadowed	internal
+com.android.org.conscrypt.NativeCrypto	i2d_X509_REVOKED	(JLcom/android/org/conscrypt/OpenSSLX509CRLEntry;)[B	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	setApplicationProtocols	(JLcom/android/org/conscrypt/NativeSsl;Z[B)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	setHasApplicationProtocolSelector	(JLcom/android/org/conscrypt/NativeSsl;Z)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	setLocalCertsAndPrivateKey	(JLcom/android/org/conscrypt/NativeSsl;[[BLcom/android/org/conscrypt/NativeRef$EVP_PKEY;)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	set_SSL_psk_client_callback_enabled	(JLcom/android/org/conscrypt/NativeSsl;Z)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	set_SSL_psk_server_callback_enabled	(JLcom/android/org/conscrypt/NativeSsl;Z)V	unshadowed	internal
 com.android.org.conscrypt.NativeCrypto	usesBoringSsl_FIPS_mode	()Z	unshadowed	internal
-com.android.server.ConsumerIrService	getHidlHalService	()Z	unshadowed	internal
-com.android.server.ConsumerIrService	halGetCarrierFrequencies	()[I	unshadowed	internal
-com.android.server.ConsumerIrService	halTransmit	(I[I)I	unshadowed	internal
 com.android.server.HardwarePropertiesManagerService	nativeGetCpuUsages	()[Landroid/os/CpuUsageInfo;	unshadowed	internal
 com.android.server.HardwarePropertiesManagerService	nativeGetDeviceTemperatures	(II)[F	unshadowed	internal
 com.android.server.HardwarePropertiesManagerService	nativeGetFanSpeeds	()[F	unshadowed	internal
@@ -4914,9 +5068,11 @@ com.android.server.accessibility.BrailleDisplayConnection	nativeGetHidrawDesc	(I
 com.android.server.accessibility.BrailleDisplayConnection	nativeGetHidrawDescSize	(I)I	unshadowed	internal
 com.android.server.accessibility.BrailleDisplayConnection	nativeGetHidrawName	(I)Ljava/lang/String;	unshadowed	internal
 com.android.server.accessibility.BrailleDisplayConnection	nativeGetHidrawUniq	(I)Ljava/lang/String;	unshadowed	internal
-com.android.server.adb.AdbDebuggingManager$PairingThread	native_pairing_cancel	()V	unshadowed	internal
-com.android.server.adb.AdbDebuggingManager$PairingThread	native_pairing_start	(Ljava/lang/String;Ljava/lang/String;)I	unshadowed	internal
-com.android.server.adb.AdbDebuggingManager$PairingThread	native_pairing_wait	()Z	unshadowed	internal
+com.android.server.adb.AdbPairingThread	native_pairing_cancel	(J)V	unshadowed	internal
+com.android.server.adb.AdbPairingThread	native_pairing_destroy	(J)V	unshadowed	internal
+com.android.server.adb.AdbPairingThread	native_pairing_get_port	(J)I	unshadowed	internal
+com.android.server.adb.AdbPairingThread	native_pairing_start	(Ljava/lang/String;Ljava/lang/String;)J	unshadowed	internal
+com.android.server.adb.AdbPairingThread	native_pairing_wait	(J)Ljava/lang/String;	unshadowed	internal
 com.android.server.alarm.AlarmManagerService	close	(J)V	unshadowed	internal
 com.android.server.alarm.AlarmManagerService	getNextAlarm	(JI)J	unshadowed	internal
 com.android.server.alarm.AlarmManagerService	init	()J	unshadowed	internal
@@ -4925,21 +5081,35 @@ com.android.server.alarm.AlarmManagerService	waitForAlarm	(J)I	unshadowed	intern
 com.android.server.am.BatteryStatsService	getRailEnergyPowerStats	(Lcom/android/internal/os/RailStats;)V	unshadowed	internal
 com.android.server.am.BatteryStatsService	nativeWaitWakeup	(Ljava/nio/ByteBuffer;)I	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	cancelCompaction	()V	unshadowed	internal
+com.android.server.am.CachedAppOptimizer	compactNativeProcess	(II)V	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	compactProcess	(II)V	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	compactSystem	()V	unshadowed	internal
+com.android.server.am.CachedAppOptimizer	compactSystemWithMemcg	()V	unshadowed	internal
+com.android.server.am.CachedAppOptimizer	compactionFlagsValidForMemcg	(I)Z	unshadowed	internal
+com.android.server.am.CachedAppOptimizer	enableBinderReport	()Z	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	getFreeSwapPercent	()D	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	getMemoryFreedCompaction	()J	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	getUsedZramMemory	()J	unshadowed	internal
+com.android.server.am.CachedAppOptimizer	handleBinderReport	()V	unshadowed	internal
+com.android.server.am.CachedAppOptimizer	performNativeMemcgCompaction	(III)V	unshadowed	internal
 com.android.server.am.CachedAppOptimizer	threadCpuTimeNs	()J	unshadowed	internal
 com.android.server.am.Freezer	nativeFreezeBinder	(IZI)I	unshadowed	internal
 com.android.server.am.Freezer	nativeGetBinderFreezeInfo	(I)I	unshadowed	internal
 com.android.server.am.Freezer	nativeIsFreezerSupported	()Z	unshadowed	internal
 com.android.server.am.LowMemDetector	init	()I	unshadowed	internal
 com.android.server.am.LowMemDetector	waitForPressure	()I	unshadowed	internal
+com.android.server.am.MemoryLimiter	closeLimiter	(J)V	unshadowed	internal
+com.android.server.am.MemoryLimiter	configureLimit	(JIIJJ)V	unshadowed	internal
+com.android.server.am.MemoryLimiter	getStatistics	(J)Ljava/lang/String;	unshadowed	internal
+com.android.server.am.MemoryLimiter	initLimiter	(Lcom/android/server/am/MemoryLimiter$Controller;ZZZZ)J	unshadowed	internal
+com.android.server.am.MemoryLimiter	onProcessStarted	(JII)V	unshadowed	internal
+com.android.server.am.MemoryLimiter	testParseCgroup	(Ljava/lang/String;Ljava/lang/String;)[J	unshadowed	internal
 com.android.server.am.OomConnection	waitOom	()[Landroid/os/OomKillRecord;	unshadowed	internal
 com.android.server.am.PhantomProcessList	nativeGetCgroupProcsPath	(II)Ljava/lang/String;	unshadowed	internal
 com.android.server.app.GameManagerService	nativeSetGameDefaultFrameRateOverride	(IF)V	unshadowed	internal
 com.android.server.app.GameManagerService	nativeSetGameModeFrameRateOverride	(IF)V	unshadowed	internal
+com.android.server.attention.NativeInteractionProvider	getSourceInteractions	(J)Ljava/util/List;	unshadowed	internal
+com.android.server.attention.NativeInteractionProvider	requestWakeupCallback	(JLcom/android/server/attention/InteractionWakeupCallback;)V	unshadowed	internal
 com.android.server.biometrics.sensors.face.FaceService	acquireSurfaceHandle	(Landroid/view/Surface;)Landroid/os/NativeHandle;	unshadowed	public
 com.android.server.biometrics.sensors.face.FaceService	releaseSurfaceHandle	(Landroid/os/NativeHandle;)V	unshadowed	public
 com.android.server.broadcastradio.hal1.BroadcastRadioService	nativeFinalize	(J)V	unshadowed	internal
@@ -4964,22 +5134,6 @@ com.android.server.broadcastradio.hal1.Tuner	nativeTune	(JLandroid/hardware/radi
 com.android.server.broadcastradio.hal1.TunerCallback	nativeDetach	(J)V	unshadowed	internal
 com.android.server.broadcastradio.hal1.TunerCallback	nativeFinalize	(J)V	unshadowed	internal
 com.android.server.broadcastradio.hal1.TunerCallback	nativeInit	(Lcom/android/server/broadcastradio/hal1/Tuner;I)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeCloseUinput	(J)V	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeOpenUinputDpad	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeOpenUinputKeyboard	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeOpenUinputMouse	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeOpenUinputRotaryEncoder	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeOpenUinputStylus	(Ljava/lang/String;IILjava/lang/String;II)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeOpenUinputTouchscreen	(Ljava/lang/String;IILjava/lang/String;II)J	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteButtonEvent	(JIIJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteDpadKeyEvent	(JIIJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteKeyEvent	(JIIJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteRelativeEvent	(JFFJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteRotaryEncoderScrollEvent	(JFJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteScrollEvent	(JFFJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteStylusButtonEvent	(JIIJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteStylusMotionEvent	(JIIIIIIIJ)Z	unshadowed	internal
-com.android.server.companion.virtual.InputController	nativeWriteTouchEvent	(JIIIFFFFJ)Z	unshadowed	internal
 com.android.server.companion.virtual.VirtualDeviceImpl	nativeVirtualCameraServiceBuildFlagEnabled	()Z	unshadowed	internal
 com.android.server.connectivity.Vpn	jniAddAddress	(Ljava/lang/String;Ljava/lang/String;I)Z	unshadowed	internal
 com.android.server.connectivity.Vpn	jniCheck	(Ljava/lang/String;)I	unshadowed	internal
@@ -4989,7 +5143,7 @@ com.android.server.connectivity.Vpn	jniGetName	(I)Ljava/lang/String;	unshadowed	
 com.android.server.connectivity.Vpn	jniReset	(Ljava/lang/String;)V	unshadowed	internal
 com.android.server.connectivity.Vpn	jniSetAddresses	(Ljava/lang/String;Ljava/lang/String;)I	unshadowed	internal
 com.android.server.devicepolicy.CryptoTestHelper	runSelfTest	()I	unshadowed	internal
-com.android.server.display.DisplayControl	nativeCreateVirtualDisplay	(Ljava/lang/String;ZZLjava/lang/String;F)Landroid/os/IBinder;	unshadowed	internal
+com.android.server.display.DisplayControl	nativeCreateVirtualDisplay	(Ljava/lang/String;ZZLjava/lang/String;IF)Landroid/os/IBinder;	unshadowed	internal
 com.android.server.display.DisplayControl	nativeDestroyVirtualDisplay	(Landroid/os/IBinder;)V	unshadowed	internal
 com.android.server.display.DisplayControl	nativeGetHdrOutputConversionSupport	()Z	unshadowed	internal
 com.android.server.display.DisplayControl	nativeGetHdrOutputTypesWithLatency	()[I	unshadowed	internal
@@ -5004,11 +5158,12 @@ com.android.server.gpu.GpuService	nSetUpdatableDriverPath	(Ljava/lang/String;)V	
 com.android.server.input.NativeInputManagerService$NativeImpl	canDispatchToDisplay	(II)Z	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	cancelCurrentTouch	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	cancelVibrate	(II)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	changeConfigurationOverrides	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	changeKeyboardLayoutAssociation	()V	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	changeTypeAssociation	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	changeUniqueIdAssociation	()V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	changeVirtualDevices	()V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	createFocusInputMonitor	(ILjava/lang/String;I)Landroid/view/InputChannel;	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	createInputChannel	(Ljava/lang/String;)Landroid/view/InputChannel;	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	createInputMonitor	(ILjava/lang/String;I)Landroid/view/InputChannel;	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	disableInputDevice	(I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	disableSensor	(II)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	displayRemoved	(I)V	unshadowed	public
@@ -5026,8 +5181,10 @@ com.android.server.input.NativeInputManagerService$NativeImpl	getLastUsedInputDe
 com.android.server.input.NativeInputManagerService$NativeImpl	getLightColor	(II)I	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getLightPlayerId	(II)I	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getLights	(I)Ljava/util/List;	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	getMouseCursorPosition	(I)[F	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	getMouseCursorPositionInLogicalDisplay	(I)[F	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	getMouseCursorPositionInPhysicalDisplay	(I)[F	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getMousePointerSpeed	()I	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	getPhysicalLocationPath	(I)Ljava/lang/String;	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getScanCodeState	(III)I	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getSensorList	(I)[Landroid/hardware/input/InputSensorInfo;	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getSwitchState	(III)I	unshadowed	public
@@ -5035,7 +5192,7 @@ com.android.server.input.NativeInputManagerService$NativeImpl	getSysfsRootPath	(
 com.android.server.input.NativeInputManagerService$NativeImpl	getTouchpadHardwareProperties	(I)Lcom/android/server/input/TouchpadHardwareProperties;	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	getVibratorIds	(I)[I	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	hasKeys	(II[I[Z)Z	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	init	(Lcom/android/server/input/InputManagerService;Landroid/os/MessageQueue;)J	unshadowed	internal
+com.android.server.input.NativeInputManagerService$NativeImpl	init	(Lcom/android/server/input/InputManagerService;Landroid/os/MessageQueue;Z)J	unshadowed	internal
 com.android.server.input.NativeInputManagerService$NativeImpl	injectInputEvent	(Landroid/view/InputEvent;ZIIII)I	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	isVibrating	(I)Z	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	monitor	()V	unshadowed	public
@@ -5046,24 +5203,29 @@ com.android.server.input.NativeInputManagerService$NativeImpl	reloadDeviceAliase
 com.android.server.input.NativeInputManagerService$NativeImpl	reloadKeyboardLayouts	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	reloadPointerIcons	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	removeInputChannel	(Landroid/os/IBinder;)V	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	requestPointerCapture	(Landroid/os/IBinder;Z)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	requestPointerCapture	(Landroid/os/IBinder;I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	resetLockedModifierState	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setAccessibilityBounceKeysThreshold	(I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setAccessibilityPointerMotionFilterEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setAccessibilitySlowKeysThreshold	(I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setAccessibilityStickyKeysEnabled	(Z)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setAxisRemappingForDevice	(I[I[I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setDisplayEligibilityForPointerCapture	(IZ)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setDisplayTopology	(Landroid/hardware/display/DisplayTopologyGraph;)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setDisplayViewports	([Landroid/hardware/display/DisplayViewport;)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setFocusedApplication	(ILandroid/view/InputApplicationHandle;)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setFocusedDisplay	(I)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setForceShowTouchesOnDisplay	(IZ)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setInTouchMode	(ZIIZI)Z	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setInputDispatchMode	(ZZ)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setInputFilterEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setInputMethodConnectionIsActive	(Z)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setInteractionProviderService	(Lcom/android/server/attention/InteractionProviderInternal;)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setKernelWakeEnabled	(IZ)Z	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setKeyRemapping	([I[I)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setKeyRemappingForDevice	(I[I[I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setKeyRepeatConfiguration	(IIZ)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setKeyToAxisRemappingForDevice	(I[I[I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setLightColor	(III)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setLightPlayerId	(III)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setMaximumObscuringOpacityForTouch	(F)V	unshadowed	public
@@ -5076,12 +5238,11 @@ com.android.server.input.NativeInputManagerService$NativeImpl	setMouseScrollingA
 com.android.server.input.NativeInputManagerService$NativeImpl	setMouseScrollingSpeed	(I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setMouseSwapPrimaryButtonEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setNonInteractiveDisplays	([I)V	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	setPointerDisplayId	(I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setPointerIcon	(Landroid/view/PointerIcon;IIILandroid/os/IBinder;)Z	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setPointerIconVisibility	(IZ)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setPointerSpeed	(I)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setShouldNotifyTouchpadHardwareState	(Z)V	unshadowed	public
-com.android.server.input.NativeInputManagerService$NativeImpl	setShowTouches	(Z)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setShowTouchesEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setStylusButtonMotionEventsEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setStylusPointerIconEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setSystemUiLightsOut	(Z)V	unshadowed	public
@@ -5093,6 +5254,7 @@ com.android.server.input.NativeInputManagerService$NativeImpl	setTouchpadSystemG
 com.android.server.input.NativeInputManagerService$NativeImpl	setTouchpadTapDraggingEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setTouchpadTapToClickEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	setTouchpadThreeFingerTapShortcutEnabled	(Z)V	unshadowed	public
+com.android.server.input.NativeInputManagerService$NativeImpl	setTouchpadsEnabled	(Z)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	start	()V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	sysfsNodeChanged	(Ljava/lang/String;)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	toggleCapsLock	(I)V	unshadowed	public
@@ -5101,7 +5263,25 @@ com.android.server.input.NativeInputManagerService$NativeImpl	transferTouchGestu
 com.android.server.input.NativeInputManagerService$NativeImpl	verifyInputEvent	(Landroid/view/InputEvent;)Landroid/view/VerifiedInputEvent;	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	vibrate	(I[J[III)V	unshadowed	public
 com.android.server.input.NativeInputManagerService$NativeImpl	vibrateCombined	(I[JLandroid/util/SparseArray;II)V	unshadowed	public
-com.android.server.lights.LightsService	setLight_native	(IIIIII)V	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeCloseUinput	(J)V	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputDpad	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputGamepad	(Ljava/lang/String;IILjava/lang/String;Z)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputKeyboard	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputMouse	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputRotaryEncoder	(Ljava/lang/String;IILjava/lang/String;)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputStylus	(Ljava/lang/String;IILjava/lang/String;II)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeOpenUinputTouchscreen	(Ljava/lang/String;IILjava/lang/String;II)J	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteButtonEvent	(JIIJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteDpadKeyEvent	(JIIJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteGamepadKeyEvent	(JIIJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteGamepadMotionEvent	(JFFFFFFFFJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteKeyEvent	(JIIJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteRelativeEvent	(JFFJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteRotaryEncoderScrollEvent	(JFJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteScrollEvent	(JFFJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteStylusButtonEvent	(JIIJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteStylusMotionEvent	(JIIIIIIIJ)Z	unshadowed	internal
+com.android.server.input.VirtualInputDeviceController	nativeWriteTouchEvent	(JIIIFFFFJ)Z	unshadowed	internal
 com.android.server.location.gnss.GnssConfiguration	native_get_gnss_configuration_version	()Lcom/android/server/location/gnss/GnssConfiguration$HalInterfaceVersion;	unshadowed	internal
 com.android.server.location.gnss.GnssConfiguration	native_set_emergency_supl_pdn	(I)Z	unshadowed	internal
 com.android.server.location.gnss.GnssConfiguration	native_set_es_extension_sec	(I)Z	unshadowed	internal
@@ -5191,8 +5371,8 @@ com.android.server.power.hint.HintManagerService$NativeWrapper	nativeSendHint	(J
 com.android.server.power.hint.HintManagerService$NativeWrapper	nativeSetMode	(JIZ)V	unshadowed	internal
 com.android.server.power.hint.HintManagerService$NativeWrapper	nativeSetThreads	(J[I)V	unshadowed	internal
 com.android.server.power.hint.HintManagerService$NativeWrapper	nativeUpdateTargetWorkDuration	(JJ)V	unshadowed	internal
-com.android.server.power.stats.CpuPowerStatsCollector$KernelCpuStatsReader	nativeIsSupportedFeature	()Z	unshadowed	public
-com.android.server.power.stats.CpuPowerStatsCollector$KernelCpuStatsReader	nativeReadCpuStats	(Lcom/android/server/power/stats/CpuPowerStatsCollector$KernelCpuStatsCallback;[IJ[J[J)J	unshadowed	public
+com.android.server.power.stats.CpuTimeInStateCollector$KernelCpuStatsReader	nativeIsSupportedFeature	()Z	unshadowed	public
+com.android.server.power.stats.CpuTimeInStateCollector$KernelCpuStatsReader	nativeReadCpuStats	(Lcom/android/server/power/stats/CpuTimeInStateCollector$KernelCpuStatsCallback;[IJ[J[J)J	unshadowed	public
 com.android.server.powerstats.PowerStatsHALWrapper$PowerStatsHAL10WrapperImpl	nativeGetEnergyMeterInfo	()[Landroid/hardware/power/stats/Channel;	unshadowed	internal
 com.android.server.powerstats.PowerStatsHALWrapper$PowerStatsHAL10WrapperImpl	nativeGetPowerEntityInfo	()[Landroid/hardware/power/stats/PowerEntity;	unshadowed	internal
 com.android.server.powerstats.PowerStatsHALWrapper$PowerStatsHAL10WrapperImpl	nativeGetStateResidency	([I)[Landroid/hardware/power/stats/StateResidencyResult;	unshadowed	internal
@@ -5232,6 +5412,11 @@ com.android.server.tv.UinputBridge	nativeSendKey	(JIZ)V	unshadowed	internal
 com.android.server.tv.UinputBridge	nativeSendPointerDown	(JIII)V	unshadowed	internal
 com.android.server.tv.UinputBridge	nativeSendPointerSync	(J)V	unshadowed	internal
 com.android.server.tv.UinputBridge	nativeSendPointerUp	(JI)V	unshadowed	internal
+com.android.server.usb.Usb4Manager	checkPciTunnelsSupported	()Z	unshadowed	internal
+com.android.server.usb.Usb4Manager	enablePciTunnels	(Z)V	unshadowed	internal
+com.android.server.usb.Usb4Manager	nativeInit	()V	unshadowed	internal
+com.android.server.usb.Usb4Manager	updateLockState	(Z)V	unshadowed	internal
+com.android.server.usb.Usb4Manager	updateLoggedInState	(ZJ)V	unshadowed	internal
 com.android.server.usb.UsbAlsaDevice	nativeSetVolume	(IF)V	unshadowed	internal
 com.android.server.usb.UsbAlsaJackDetector	nativeHasJackDetect	(I)Z	unshadowed	internal
 com.android.server.usb.UsbAlsaJackDetector	nativeInputJackConnected	(I)Z	unshadowed	internal
@@ -5253,43 +5438,53 @@ com.android.server.usb.descriptors.UsbDescriptorParser	getRawDescriptors_native	
 com.android.server.utils.AnrTimer	nativeAnrTimerAccept	(JI)Z	unshadowed	internal
 com.android.server.utils.AnrTimer	nativeAnrTimerCancel	(JI)Z	unshadowed	internal
 com.android.server.utils.AnrTimer	nativeAnrTimerClose	(J)I	unshadowed	internal
-com.android.server.utils.AnrTimer	nativeAnrTimerCreate	(Ljava/lang/String;ZZ)J	unshadowed	internal
+com.android.server.utils.AnrTimer	nativeAnrTimerCreate	(Ljava/lang/String;Z[I[IZ)J	unshadowed	internal
 com.android.server.utils.AnrTimer	nativeAnrTimerDiscard	(JI)Z	unshadowed	internal
 com.android.server.utils.AnrTimer	nativeAnrTimerDump	(J)[Ljava/lang/String;	unshadowed	internal
-com.android.server.utils.AnrTimer	nativeAnrTimerRelease	(JI)Z	unshadowed	internal
+com.android.server.utils.AnrTimer	nativeAnrTimerSetTime	(JJ)Z	unshadowed	internal
 com.android.server.utils.AnrTimer	nativeAnrTimerStart	(JIIJ)I	unshadowed	internal
 com.android.server.utils.AnrTimer	nativeAnrTimerSupported	()Z	unshadowed	internal
-com.android.server.utils.AnrTimer	nativeAnrTimerTrace	([Ljava/lang/String;)Ljava/lang/String;	unshadowed	internal
-com.android.server.utils.LazyJniRegistrar	registerConsumerIrService	()V	unshadowed	public
 com.android.server.utils.LazyJniRegistrar	registerGameManagerService	()V	unshadowed	public
-com.android.server.utils.LazyJniRegistrar	registerVrManagerService	()V	unshadowed	public
+com.android.server.utils.LazyJniRegistrar	registerTvUinputBridge	()V	unshadowed	public
+com.android.server.utils.LazyJniRegistrar	registerVpn	()V	unshadowed	public
+com.android.server.utils.LongMethodTracer	nativeTrigger	(II)Z	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	alwaysOnDisable	(JJ)V	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	alwaysOnEnable	(JJJJ)V	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	getInfo	(JLandroid/os/VibratorInfo$Builder;)Z	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	getNativeFinalizer	()J	unshadowed	internal
-com.android.server.vibrator.VibratorController$NativeWrapper	isAvailable	(J)Z	unshadowed	internal
-com.android.server.vibrator.VibratorController$NativeWrapper	nativeInit	(ILcom/android/server/vibrator/VibratorController$OnVibrationCompleteListener;)J	unshadowed	internal
+com.android.server.vibrator.VibratorController$NativeWrapper	nativeInit	(ILcom/android/server/vibrator/HalVibrator$Callbacks;)J	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	off	(J)V	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	on	(JJJJ)J	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	performComposedEffect	(J[Landroid/os/vibrator/PrimitiveSegment;JJ)J	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	performEffect	(JJJJJ)J	unshadowed	internal
-com.android.server.vibrator.VibratorController$NativeWrapper	performPwleEffect	(J[Landroid/os/vibrator/RampSegment;IJJ)J	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	performPwleV2Effect	(J[Landroid/os/vibrator/PwlePoint;JJ)J	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	performVendorEffect	(JLandroid/os/Parcel;JFFJJ)J	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	setAmplitude	(JF)V	unshadowed	internal
 com.android.server.vibrator.VibratorController$NativeWrapper	setExternalControl	(JZ)V	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeCancelSynced	(J)V	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeClearHapticGeneratorSession	(JJ)V	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeClearSessions	(J)V	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeCloseHapticGeneratorSession	(JJ)Z	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeEndSession	(JJZ)V	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeGetCapabilities	(J)J	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeGetFinalizer	()J	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeGetVibratorIds	(J)[I	unshadowed	internal
-com.android.server.vibrator.VibratorManagerService	nativeInit	(Lcom/android/server/vibrator/VibratorManagerService$VibratorManagerNativeCallbacks;)J	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeInit	(Lcom/android/server/vibrator/HalVibratorManager$Callbacks;)J	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeNewInit	(Lcom/android/server/vibrator/HalVibratorManager$Callbacks;Lcom/android/server/vibrator/HalVibrator$Callbacks;)J	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativePrepareSynced	(J[I)Z	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeReadHapticGeneratorStream	(JJI[B)I	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeStartHapticGeneratorSessionWithCallback	(JJILandroid/os/Parcel;)Z	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeStartHapticGeneratorStream	(JJILandroid/os/Parcel;)Z	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeStartSession	(JJ[I)Z	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeStartSessionWithCallback	(JJ[I)Landroid/os/IBinder;	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeStopHapticGeneratorStream	(JJI)Z	unshadowed	internal
 com.android.server.vibrator.VibratorManagerService	nativeTriggerSynced	(JJ)Z	unshadowed	internal
-com.android.server.vr.VrManagerService	initializeNative	()V	unshadowed	internal
-com.android.server.vr.VrManagerService	setVrModeNative	(Z)V	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeTriggerSyncedWithCallback	(JJ)Z	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeVibratorComposeEffectWithCallback	(JIJJLandroid/os/Parcel;)I	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeVibratorComposePwleV2EffectWithCallback	(JIJJLandroid/os/Parcel;)I	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeVibratorOnWithCallback	(JIJJI)I	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeVibratorPerformEffectWithCallback	(JIJJII)I	unshadowed	internal
+com.android.server.vibrator.VibratorManagerService	nativeVibratorPerformVendorEffectWithCallback	(JIJJLandroid/os/Parcel;)I	unshadowed	internal
 com.android.server.wm.TaskFpsCallbackController	nativeRegister	(Landroid/window/ITaskFpsCallback;I)J	unshadowed	internal
 com.android.server.wm.TaskFpsCallbackController	nativeUnregister	(J)V	unshadowed	internal
 com.google.android.gles_jni.EGLImpl	_eglCreateContext	(Ljavax/microedition/khronos/egl/EGLDisplay;Ljavax/microedition/khronos/egl/EGLConfig;Ljavax/microedition/khronos/egl/EGLContext;[I)J	unshadowed	internal
@@ -5570,6 +5765,54 @@ com.google.android.gles_jni.GLImpl	glVertexPointerBounds	(IIILjava/nio/Buffer;I)
 com.google.android.gles_jni.GLImpl	glViewport	(IIII)V	unshadowed	public
 com.google.android.gles_jni.GLImpl	glWeightPointerOES	(IIII)V	unshadowed	public
 com.google.android.gles_jni.GLImpl	glWeightPointerOESBounds	(IIILjava/nio/Buffer;I)V	unshadowed	internal
+com.google.android.security.trusttoken.TrustAnchor	native_init	(Ljava/util/List;Ljava/util/List;)J	unshadowed	internal
+com.google.android.security.trusttoken.TrustAnchor	native_release	(J)V	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_get_expiration_time_millis	(J)J	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_get_issued_at_millis	(J)J	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_get_policy	(J)Lcom/google/android/security/trusttoken/TrustTokenPolicy;	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_get_public_key	(J)[B	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_init	(J[B)J	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_release	(J)V	unshadowed	internal
+com.google.android.security.trusttoken.TrustToken	native_verify_challenge	(J[B[B)Z	unshadowed	internal
+com.google.android.submerge.DataStore	nativeCalculateDelta	(JLjava/lang/String;J)[B	unshadowed	internal
+com.google.android.submerge.DataStore	nativeClose	(J)V	unshadowed	internal
+com.google.android.submerge.DataStore	nativeCommitNetworkUpdate	(JLjava/lang/String;[B)V	unshadowed	internal
+com.google.android.submerge.DataStore	nativeGetDocumentVersion	(JLjava/lang/String;)J	unshadowed	internal
+com.google.android.submerge.DataStore	nativeGetFullUpdateMessage	(JLjava/lang/String;)[B	unshadowed	internal
+com.google.android.submerge.DataStore	nativeInit	(Ljava/lang/String;Lcom/google/android/submerge/NetworkInterface;Lcom/google/android/submerge/StorageInterface;Lcom/google/android/submerge/TimestampProvider;)J	unshadowed	internal
+com.google.android.submerge.DataStore	nativeNewDocumentTransaction	(JLjava/lang/String;)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeClose	(J)V	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeCommit	(J)V	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeGetRoot	(J)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeMergeNetworkUpdate	(J[B)V	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeNewMap	(J)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeNewRegister	(J)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeNewSet	(J)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeNewVectorData	(J)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeSetRoot	(JJ)J	unshadowed	internal
+com.google.android.submerge.DocumentTransaction	nativeToString	(J)Ljava/lang/String;	unshadowed	internal
+com.google.android.submerge.SubmergeDataType	nativeClose	(J)V	unshadowed	internal
+com.google.android.submerge.SubmergeDataType	nativeGetCrdtType	(J)I	unshadowed	internal
+com.google.android.submerge.SubmergeDataType	nativeToString	(J)Ljava/lang/String;	unshadowed	internal
+com.google.android.submerge.SubmergeMap	nativeGetChild	(JLjava/lang/String;)J	unshadowed	internal
+com.google.android.submerge.SubmergeMap	nativeKeySet	(J)[Ljava/lang/String;	unshadowed	internal
+com.google.android.submerge.SubmergeMap	nativeRemoveChild	(JLjava/lang/String;)V	unshadowed	internal
+com.google.android.submerge.SubmergeMap	nativeSetChild	(JLjava/lang/String;J)J	unshadowed	internal
+com.google.android.submerge.SubmergeRegister	nativeGet	(J)[B	unshadowed	internal
+com.google.android.submerge.SubmergeRegister	nativeGetAll	(J)[[B	unshadowed	internal
+com.google.android.submerge.SubmergeRegister	nativeSet	(J[B)V	unshadowed	internal
+com.google.android.submerge.SubmergeSet	nativeAdd	(J[B)Z	unshadowed	internal
+com.google.android.submerge.SubmergeSet	nativeBumpGenerationNumberForTesting	(J[BI)V	unshadowed	internal
+com.google.android.submerge.SubmergeSet	nativeContains	(J[B)Z	unshadowed	internal
+com.google.android.submerge.SubmergeSet	nativeEntries	(J)[[B	unshadowed	internal
+com.google.android.submerge.SubmergeSet	nativeRemove	(J[B)Z	unshadowed	internal
+com.google.android.submerge.SubmergeVectorData	nativeBumpVersionNumberForTesting	(JI)V	unshadowed	internal
+com.google.android.submerge.SubmergeVectorData	nativeEntries	(J)Ljava/util/Map;	unshadowed	internal
+com.google.android.submerge.SubmergeVectorData	nativeSet	(J[B)Z	unshadowed	internal
+com.google.android.submerge.VersionVector	nativeClose	(J)V	unshadowed	internal
+com.google.android.submerge.VersionVector	nativeCompare	(JJ)I	unshadowed	internal
+com.google.android.submerge.VersionVector	nativeFromByteArray	([B)J	unshadowed	internal
+com.google.android.submerge.VersionVector	nativeToByteArray	(J)[B	unshadowed	internal
 com.google.security.cryptauth.lib.securegcm.ukey2.D2DConnectionContextV1	decode_message_from_peer	(J[B[B)[B	unshadowed	internal
 com.google.security.cryptauth.lib.securegcm.ukey2.D2DConnectionContextV1	encode_message_to_peer	(J[B[B)[B	unshadowed	internal
 com.google.security.cryptauth.lib.securegcm.ukey2.D2DConnectionContextV1	from_saved_session	([B)J	unshadowed	internal
@@ -5657,12 +5900,16 @@ dalvik.system.VMRuntime	getFullGcCount	()J	unshadowed	public
 dalvik.system.VMRuntime	getIntSystemProperty	(Ljava/lang/String;I)I	unshadowed	internal
 dalvik.system.VMRuntime	getNotifyNativeInterval	()I	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	internal
 dalvik.system.VMRuntime	getSdkVersionNative	(I)I	unshadowed	internal
+dalvik.system.VMRuntime	getSystemDaemonNiceness	()I	unshadowed	public
 dalvik.system.VMRuntime	getTargetHeapUtilization	()F	unshadowed	public
 dalvik.system.VMRuntime	is64Bit	()Z	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
+dalvik.system.VMRuntime	isArtTestRwFlagEnabled	()Z	unshadowed	public
 dalvik.system.VMRuntime	isBootClassPathOnDisk	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.VMRuntime	isCheckJniEnabled	()Z	unshadowed	public
 dalvik.system.VMRuntime	isJavaDebuggable	()Z	unshadowed	public
 dalvik.system.VMRuntime	isNativeDebuggable	()Z	unshadowed	public
+dalvik.system.VMRuntime	isReadOnlyDynamicCodeLoadThrowExceptionEnabled	()Z	unshadowed	public
+dalvik.system.VMRuntime	isReadOnlyDynamicCodeLoadWwLogEnabled	()Z	unshadowed	public
 dalvik.system.VMRuntime	isValidClassLoaderContext	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.VMRuntime	nativeSetTargetHeapUtilization	(F)V	unshadowed	internal
 dalvik.system.VMRuntime	newNonMovableArray	(Ljava/lang/Class;I)Ljava/lang/Object;	shadowed-by dev.apksim.NativeMemory$ShadowNativeCountingVMRuntime	public
@@ -5685,7 +5932,6 @@ dalvik.system.VMRuntime	setHiddenApiAccessLogSamplingRate	(I)V	unshadowed	public
 dalvik.system.VMRuntime	setHiddenApiExemptions	([Ljava/lang/String;)V	unshadowed	public
 dalvik.system.VMRuntime	setProcessDataDirectory	(Ljava/lang/String;)V	unshadowed	public
 dalvik.system.VMRuntime	setProcessPackageName	(Ljava/lang/String;)V	unshadowed	public
-dalvik.system.VMRuntime	setSystemDaemonThreadPriority	()V	unshadowed	public
 dalvik.system.VMRuntime	setTargetSdkVersionNative	(I)V	unshadowed	internal
 dalvik.system.VMRuntime	startHeapTaskProcessor	()V	unshadowed	public
 dalvik.system.VMRuntime	stopHeapTaskProcessor	()V	unshadowed	public
@@ -5743,6 +5989,7 @@ libcore.io.Linux	chown	(Ljava/lang/String;II)V	unshadowed	public
 libcore.io.Linux	close	(Ljava/io/FileDescriptor;)V	unshadowed	public
 libcore.io.Linux	connect	(Ljava/io/FileDescriptor;Ljava/net/InetAddress;I)V	unshadowed	public
 libcore.io.Linux	connect	(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;)V	unshadowed	public
+libcore.io.Linux	dladdr	(J)Landroid/system/StructDlInfo;	unshadowed	public
 libcore.io.Linux	dup	(Ljava/io/FileDescriptor;)Ljava/io/FileDescriptor;	unshadowed	public
 libcore.io.Linux	dup2	(Ljava/io/FileDescriptor;I)Ljava/io/FileDescriptor;	unshadowed	public
 libcore.io.Linux	environ	()[Ljava/lang/String;	unshadowed	public
@@ -5781,6 +6028,7 @@ libcore.io.Linux	ioctlFlags	(Ljava/io/FileDescriptor;Ljava/lang/String;)I	unshad
 libcore.io.Linux	ioctlInetAddress	(Ljava/io/FileDescriptor;ILjava/lang/String;)Ljava/net/InetAddress;	unshadowed	public
 libcore.io.Linux	ioctlInt	(Ljava/io/FileDescriptor;I)I	unshadowed	public
 libcore.io.Linux	ioctlMTU	(Ljava/io/FileDescriptor;Ljava/lang/String;)I	unshadowed	public
+libcore.io.Linux	ioctlRet	(Ljava/io/FileDescriptor;I)I	unshadowed	public
 libcore.io.Linux	isatty	(Ljava/io/FileDescriptor;)Z	unshadowed	public
 libcore.io.Linux	kill	(II)V	unshadowed	public
 libcore.io.Linux	lchown	(Ljava/lang/String;II)V	unshadowed	public
@@ -5814,11 +6062,14 @@ libcore.io.Linux	prctl	(IJJJJ)I	unshadowed	public
 libcore.io.Linux	preadBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	unshadowed	internal
 libcore.io.Linux	pwriteBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	unshadowed	internal
 libcore.io.Linux	readBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;II)I	unshadowed	internal
+libcore.io.Linux	readNoThrow	(Ljava/io/FileDescriptor;[BII)I	unshadowed	public
 libcore.io.Linux	readlink	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	readv	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	unshadowed	public
 libcore.io.Linux	realpath	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	recvfromBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetSocketAddress;)I	unshadowed	internal
+libcore.io.Linux	recvfromNoThrow	(Ljava/io/FileDescriptor;[BIIILjava/net/InetSocketAddress;)I	unshadowed	public
 libcore.io.Linux	recvmsg	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
+libcore.io.Linux	recvmsgNoThrow	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
 libcore.io.Linux	remove	(Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	removexattr	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	rename	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
@@ -5925,11 +6176,15 @@ org.apache.harmony.xml.ExpatParser	release	(J)V	unshadowed	internal
 org.apache.harmony.xml.ExpatParser	releaseParser	(J)V	unshadowed	internal
 org.apache.harmony.xml.ExpatParser	staticInitialize	(Ljava/lang/String;)V	unshadowed	internal
 org.brotli.wrapper.common.CommonJNI	nativeSetDictionaryData	(Ljava/nio/ByteBuffer;)Z	unshadowed	internal
+org.brotli.wrapper.dec.DecoderJNI	nativeAttachDictionary	([JLjava/nio/ByteBuffer;)Z	unshadowed	internal
 org.brotli.wrapper.dec.DecoderJNI	nativeCreate	([J)Ljava/nio/ByteBuffer;	unshadowed	internal
 org.brotli.wrapper.dec.DecoderJNI	nativeDestroy	([J)V	unshadowed	internal
 org.brotli.wrapper.dec.DecoderJNI	nativePull	([J)Ljava/nio/ByteBuffer;	unshadowed	internal
 org.brotli.wrapper.dec.DecoderJNI	nativePush	([JI)V	unshadowed	internal
+org.brotli.wrapper.enc.EncoderJNI	nativeAttachDictionary	([JLjava/nio/ByteBuffer;)Z	unshadowed	internal
 org.brotli.wrapper.enc.EncoderJNI	nativeCreate	([J)Ljava/nio/ByteBuffer;	unshadowed	internal
 org.brotli.wrapper.enc.EncoderJNI	nativeDestroy	([J)V	unshadowed	internal
+org.brotli.wrapper.enc.EncoderJNI	nativeDestroyDictionary	(Ljava/nio/ByteBuffer;)V	unshadowed	internal
+org.brotli.wrapper.enc.EncoderJNI	nativePrepareDictionary	(Ljava/nio/ByteBuffer;J)Ljava/nio/ByteBuffer;	unshadowed	internal
 org.brotli.wrapper.enc.EncoderJNI	nativePull	([J)Ljava/nio/ByteBuffer;	unshadowed	internal
 org.brotli.wrapper.enc.EncoderJNI	nativePush	([JI)V	unshadowed	internal

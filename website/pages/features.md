@@ -31,9 +31,9 @@ Warm launches put the first frame on screen in 0.2–0.5 s and open the window i
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Runtime</div>
-**Real Android 16 framework**
+**Real Android 17 framework**
 
-Runs AOSP Android 16 (API 36), Skia/HWUI rendering, SQLite, your app's DEX code (translated lazily to JVM bytecode), and arm64 native libraries.
+Runs AOSP Android 17 (API 37), Skia/HWUI rendering, SQLite, your app's DEX code (translated lazily to JVM bytecode), and arm64 native libraries.
 
 <div class="sim-card-link" markdown>[System design →](system-design.md)</div>
 </div>
@@ -236,14 +236,14 @@ An emulator boots a full virtual device. apksim runs your app and Android's fram
 
 | | apksim | Android emulator |
 |---|---|---|
-| **Runtime** | Single process: AOSP Android 16 framework, lazily translated DEX, native libs loaded directly | Full VM: Linux kernel, system server, ART, system apps |
+| **Runtime** | Single process: AOSP Android 17 framework, lazily translated DEX, native libs loaded directly | Full VM: Linux kernel, system server, ART, system apps |
 | **First frame** | 0.2–0.5 s warm, 1.1–1.6 s cold (~10 ms window) | 8–9 s Quick Boot snapshot, ~18 s full boot |
 | **Memory** | ~70–245 MB idle (350–500 MB on heavy bitmap/video screens) | 3–4 GB per instance |
 | **Install step** | None (`apksim app.apk`) | `adb install` onto booted device |
 | **Density** | 32 headless instances in ~7 GB on a 12-core Mac | A few multi-GB VMs |
 | **Frame rate** | Up to 120 fps paced to display vsync | Depends on host GPU emulation |
 | **CI device tests** | 4,107 tests in 4.7 min on Mac, 8.3 min in Linux container (~55% fewer CI minutes, no KVM) | ~19 min on two CI emulators (requires KVM or macOS runners) |
-| **API levels** | Runs on Android 16 (API 36); apps targeting API 1–36 run with `targetSdk` compat gates | Any system image and API level |
+| **API levels** | Runs on Android 17 (API 37); apps targeting API 1–37 run with `targetSdk` compat gates | Any system image and API level |
 | **System services** | Stand-ins (no Play Services; simulated camera, sensors, BLE, Health Connect) | Real system services & Google Play images |
 | **Native libraries** | `arm64-v8a` on Mac & arm64 Linux (16 KB-aligned on macOS); `x86_64` on x86_64 Linux | Matches system image ABI (4 KB or 16 KB pages) |
 

@@ -50,7 +50,7 @@ final class Splits {
    */
   static final String UNPACKED = "splits-1";
   /** The device's API level (Robolectric's SDK, SimRunner.buildGlobalConfig), for bundletool's variants. */
-  private static final int SDK = 36;
+  private static final int SDK = 37;
 
   private Splits() {}
 

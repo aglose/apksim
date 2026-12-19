@@ -64,7 +64,7 @@ public final class Ble {
 
   // ---- state, guarded by LOCK ----
   private static final Map<String, Peripheral> peripherals = new LinkedHashMap<>();
-  private static final Map<Integer, Client> clients = new LinkedHashMap<>();
+  private static final Map<android.os.IBinder, Client> clients = new LinkedHashMap<>();
   private static final Map<Integer, Scanner> scanners = new LinkedHashMap<>();
   /** CCC values per peripheral link (address → descriptor handle → value), as a peripheral keeps them per link. */
   private static final Map<String, Map<Integer, byte[]>> linkCcc = new HashMap<>();
@@ -185,7 +185,7 @@ public final class Ble {
           c.connected = false;
           c.epoch++;
           c.pending = !c.direct;
-          if (wasConnected || c.direct) answer(null, c, cb -> cb.onClientConnectionState(GATT_CONN_TERMINATE_LOCAL_HOST, c.id, false, c.address));
+          if (wasConnected || c.direct) answer(null, c, cb -> cb.onClientConnectionState(GATT_CONN_TERMINATE_LOCAL_HOST, false, Devices.device(c.address)));
         }
       }
       linkCcc.keySet().removeIf(a -> !bonded.contains(a));
@@ -247,7 +247,7 @@ public final class Ble {
       int epoch = c.epoch;
       // An answer from a link that has since ended (or a client unregistered) is never delivered.
       later(p.latencyMs, () -> {
-        if (c.epoch == epoch && clients.get(c.id) == c) send.run();
+        if (c.epoch == epoch && clients.get(c.cb.asBinder()) == c) send.run();
       });
     }
   }
@@ -360,7 +360,7 @@ public final class Ble {
       c.connected = false;
       c.epoch++;
       c.pending = !c.direct;  // a background (autoConnect) connection waits for it to come back
-      answer(null, c, cb -> cb.onClientConnectionState(status, c.id, false, c.address));
+      answer(null, c, cb -> cb.onClientConnectionState(status, false, Devices.device(c.address)));
     }
     if (!bonded.contains(p.address)) linkCcc.remove(p.address);
     for (Scanner s : scanners.values()) {
@@ -436,7 +436,7 @@ public final class Ble {
     for (Client cl : clients.values()) {
       if (cl.connected && p.address.equals(cl.address) && cl.notify.contains(c.handle)) {
         byte[] own = value.clone();  // each client its own copy, as each gets its own parcel
-        answer(null, cl, cb -> cb.onNotify(p.address, c.handle, own));
+        answer(null, cl, cb -> cb.onNotify(Devices.device(p.address), c.handle, own));
       }
     }
   }
@@ -569,23 +569,33 @@ public final class Ble {
   /** The system side of BluetoothLeScanner (IBluetoothScan). */
   static final class ScanService extends IBluetoothScan.Default {
     @Override
-    public void registerScanner(IScannerCallback callback, WorkSource ws, AttributionSource source) {
-      enforceScan("ScanController registerScanner", source);
+    public void registerAndStartScan(IScannerCallback callback, ScanSettings settings, List<ScanFilter> filters,
+        WorkSource ws, AttributionSource source) {
+      enforceScan("ScanController registerAndStartScan", source);
       synchronized (LOCK) {
         int id = nextId++;
         boolean tooOften = scanningTooFrequently();
+        Scanner s = null;
         if (!tooOften) {
-          Scanner s = new Scanner();
+          s = new Scanner();
           s.id = id;
           s.cb = callback;
+          s.settings = settings;
+          s.filters = filters;
           scanners.put(id, s);
         }
-        // From another thread: the caller waits for it (BleScanCallbackWrapper.startRegistration).
+        Scanner started = s;
+        // From another thread: the caller may wait for it, and startScanner delivers matches after registration.
         deliverOn(registrar, () -> {
           try {
             callback.onScannerRegistered(tooOften ? ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY : GATT_SUCCESS, tooOften ? -1 : id);
           } catch (RemoteException e) {
             throw e.rethrowAsRuntimeException();
+          }
+          if (started != null) {
+            synchronized (LOCK) {
+              if (scanners.get(id) == started && !started.started) startScanner(started);
+            }
           }
         });
       }
@@ -599,20 +609,8 @@ public final class Ble {
     }
 
     @Override
-    public void startScan(int scannerId, ScanSettings settings, List<ScanFilter> filters, AttributionSource source) {
-      enforceScan("ScanController startScan", source);
-      synchronized (LOCK) {
-        Scanner s = scanners.get(scannerId);
-        if (s == null || s.started) return;
-        s.settings = settings;
-        s.filters = filters;
-        startScanner(s);
-      }
-    }
-
-    @Override
-    public void startScanForIntent(PendingIntent intent, ScanSettings settings, List<ScanFilter> filters, AttributionSource source) {
-      enforceScan("ScanController startScanForIntent", source);
+    public void registerPiAndStartScan(PendingIntent intent, ScanSettings settings, List<ScanFilter> filters, AttributionSource source) {
+      enforceScan("ScanController registerPiAndStartScan", source);
       synchronized (LOCK) {
         stopScanForIntent(intent, source);
         if (scanningTooFrequently()) return;  // as a callback scan: nothing starts and nothing is sent
@@ -670,11 +668,13 @@ public final class Ble {
     c.txPhy = joined != null ? joined.txPhy : BluetoothDevice.PHY_LE_1M;
     c.rxPhy = joined != null ? joined.rxPhy : BluetoothDevice.PHY_LE_1M;
     timelines(p);  // a bonded link's CCC survives a reconnect
-    answer(p, c, cb -> cb.onClientConnectionState(GATT_SUCCESS, c.id, true, c.address));
+    answer(p, c, cb -> cb.onClientConnectionState(GATT_SUCCESS, true, Devices.device(c.address)));
   }
 
-  private static Client client(int clientIf, String address) {
-    Client c = clients.get(clientIf);
+  private static Client client(IBluetoothGattCallback callback, BluetoothDevice device) {
+    if (callback == null || device == null) return null;
+    Client c = clients.get(callback.asBinder());
+    String address = device.getAddress();
     return c != null && c.connected && c.address != null && c.address.equals(address) ? c : null;
   }
 
@@ -695,21 +695,22 @@ public final class Ble {
     }
 
     @Override
-    public void registerClient(ParcelUuid uuid, IBluetoothGattCallback callback, boolean eatt, AttributionSource source) {
+    public void registerClient(ParcelUuid uuid, IBluetoothGattCallback callback, boolean eatt, int transport, AttributionSource source) {
       enforceConnect("GattService registerClient", source);
       synchronized (LOCK) {
         Client c = new Client();
         c.id = nextId++;
         c.cb = callback;
-        clients.put(c.id, c);
-        answer(null, c, cb -> cb.onClientRegistered(GATT_SUCCESS, c.id));
+        clients.put(callback.asBinder(), c);
+        answer(null, c, cb -> cb.onClientRegistered(GATT_SUCCESS));
       }
     }
 
     @Override
-    public void unregisterClient(int clientIf, AttributionSource source) {
+    public void unregisterClient(IBluetoothGattCallback callback, AttributionSource source) {
+      if (callback == null) return;
       synchronized (LOCK) {
-        Client c = clients.remove(clientIf);
+        Client c = clients.remove(callback.asBinder());
         if (c != null) c.epoch++;
         // close() without disconnect(): the link goes with the last client on it, and nobody is told.
         if (c != null && c.connected && !linked(c.address) && !bonded.contains(c.address)) linkCcc.remove(c.address);
@@ -717,11 +718,14 @@ public final class Ble {
     }
 
     @Override
-    public void clientConnect(int clientIf, String address, int addressType, boolean isDirect, int transport,
-        boolean opportunistic, int phy, AttributionSource source) {
+    public void clientConnect(IBluetoothGattCallback callback, BluetoothDevice device, int addressType, boolean isDirect,
+        int transport, boolean opportunistic, boolean waitForRegister, AttributionSource source) {
       enforceConnect("GattService clientConnect", source);
+      if (callback == null || device == null) return;
+      String address = device.getAddress();
+      android.os.IBinder key = callback.asBinder();
       synchronized (LOCK) {
-        Client c = clients.get(clientIf);
+        Client c = clients.get(key);
         if (c == null) return;
         c.address = address;
         c.direct = isDirect;
@@ -731,9 +735,9 @@ public final class Ble {
         if (c.pending && isDirect) {
           // A direct connection to nothing in range fails after ~30 s with GATT_ERROR (133).
           later(DIRECT_CONNECT_TIMEOUT_MS, () -> {
-            if (clients.get(clientIf) == c && c.attempt == attempt && c.direct && c.pending) {
+            if (clients.get(key) == c && c.attempt == attempt && c.direct && c.pending) {
               c.pending = false;
-              answer(null, c, cb -> cb.onClientConnectionState(GATT_ERROR, clientIf, false, address));
+              answer(null, c, cb -> cb.onClientConnectionState(GATT_ERROR, false, device));
             }
           });
         }
@@ -741,25 +745,29 @@ public final class Ble {
     }
 
     @Override
-    public void clientDisconnect(int clientIf, String address, AttributionSource source) {
+    public void clientDisconnect(IBluetoothGattCallback callback, BluetoothDevice device, AttributionSource source) {
       enforceConnect("GattService clientDisconnect", source);
+      if (callback == null || device == null) return;
+      String address = device.getAddress();
       synchronized (LOCK) {
-        Client c = clients.get(clientIf);
+        Client c = clients.get(callback.asBinder());
         if (c == null || !(c.connected || c.pending)) return;
         c.connected = false;
         c.pending = false;
         c.epoch++;
         if (!linked(address) && !bonded.contains(address)) linkCcc.remove(address);
-        answer(peripherals.get(address), c, cb -> cb.onClientConnectionState(GATT_SUCCESS, clientIf, false, address));
+        answer(peripherals.get(address), c, cb -> cb.onClientConnectionState(GATT_SUCCESS, false, device));
       }
     }
 
     @Override
-    public void clientSetPreferredPhy(int clientIf, String address, int txPhy, int rxPhy, int phyOptions, AttributionSource source) {
+    public void clientSetPreferredPhy(IBluetoothGattCallback callback, BluetoothDevice device, int txPhy, int rxPhy,
+        int phyOptions, AttributionSource source) {
       enforceConnect("GattService clientSetPreferredPhy", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
+        Client c = client(callback, device);
         if (c == null) return;
+        String address = device.getAddress();
         int tx = lowestPhy(txPhy), rx = lowestPhy(rxPhy);
         for (Client o : clients.values()) {
           if (o.connected && address.equals(o.address)) {  // one link
@@ -767,7 +775,7 @@ public final class Ble {
             o.rxPhy = rx;
           }
         }
-        answer(peripherals.get(address), c, cb -> cb.onPhyUpdate(address, tx, rx, GATT_SUCCESS));
+        answer(peripherals.get(address), c, cb -> cb.onPhyUpdate(device, tx, rx, GATT_SUCCESS));
       }
     }
 
@@ -778,82 +786,83 @@ public final class Ble {
     }
 
     @Override
-    public void clientReadPhy(int clientIf, String address, AttributionSource source) {
+    public void clientReadPhy(IBluetoothGattCallback callback, BluetoothDevice device, AttributionSource source) {
       enforceConnect("GattService clientReadPhy", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
+        Client c = client(callback, device);
         if (c == null) return;
+        String address = device.getAddress();
         int tx = c.txPhy, rx = c.rxPhy;
-        answer(peripherals.get(address), c, cb -> cb.onPhyRead(address, tx, rx, GATT_SUCCESS));
+        answer(peripherals.get(address), c, cb -> cb.onPhyRead(device, tx, rx, GATT_SUCCESS));
       }
     }
 
     @Override
-    public void discoverServices(int clientIf, String address, AttributionSource source) {
-      discover(clientIf, address, null, source);
+    public void discoverServices(IBluetoothGattCallback callback, BluetoothDevice device, AttributionSource source) {
+      discover(callback, device, null, source);
     }
 
     @Override
-    public void discoverServiceByUuid(int clientIf, String address, ParcelUuid uuid, AttributionSource source) {
-      discover(clientIf, address, uuid.getUuid(), source);
+    public void discoverServiceByUuid(IBluetoothGattCallback callback, BluetoothDevice device, ParcelUuid uuid, AttributionSource source) {
+      discover(callback, device, uuid.getUuid(), source);
     }
 
-    private void discover(int clientIf, String address, UUID only, AttributionSource source) {
+    private void discover(IBluetoothGattCallback callback, BluetoothDevice device, UUID only, AttributionSource source) {
       enforceConnect("GattService discoverServices", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return;  // no connection: the stack logs it and answers nothing
         var services = p.gattServices();
         if (only != null) services.removeIf(s -> !s.getUuid().equals(only));
-        answer(p, c, cb -> cb.onSearchComplete(address, services, GATT_SUCCESS));
+        answer(p, c, cb -> cb.onSearchComplete(device, services, GATT_SUCCESS));
       }
     }
 
     @Override
-    public void readCharacteristic(int clientIf, String address, int handle, int authReq, AttributionSource source) {
+    public void readCharacteristic(IBluetoothGattCallback callback, BluetoothDevice device, int handle, int authReq, AttributionSource source) {
       enforceConnect("GattService readCharacteristic", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return;
         Peripheral.Characteristic ch = p.characteristic(handle);
         if (ch == null) {
-          answer(p, c, cb -> cb.onCharacteristicRead(address, GATT_INVALID_HANDLE, handle, new byte[0]));
+          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_INVALID_HANDLE, handle, new byte[0]));
         } else if ((ch.properties & BluetoothGattCharacteristic.PROPERTY_READ) == 0) {
-          answer(p, c, cb -> cb.onCharacteristicRead(address, GATT_READ_NOT_PERMITTED, handle, new byte[0]));
+          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_READ_NOT_PERMITTED, handle, new byte[0]));
         } else {
           byte[] v = current(ch).clone();
-          answer(p, c, cb -> cb.onCharacteristicRead(address, GATT_SUCCESS, handle, v));
+          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_SUCCESS, handle, v));
         }
       }
     }
 
     @Override
-    public void readUsingCharacteristicUuid(int clientIf, String address, ParcelUuid uuid, int startHandle, int endHandle,
-        int authReq, AttributionSource source) {
+    public void readUsingCharacteristicUuid(IBluetoothGattCallback callback, BluetoothDevice device, ParcelUuid uuid,
+        int startHandle, int endHandle, int authReq, AttributionSource source) {
       enforceConnect("GattService readUsingCharacteristicUuid", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return;
         Peripheral.Characteristic ch = p.characteristic(uuid.getUuid());
         if (ch == null || ch.handle < startHandle || ch.handle > endHandle) {
-          answer(p, c, cb -> cb.onCharacteristicRead(address, GATT_INVALID_HANDLE, 0, new byte[0]));
+          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_INVALID_HANDLE, 0, new byte[0]));
         } else {
           byte[] v = current(ch).clone();
-          answer(p, c, cb -> cb.onCharacteristicRead(address, GATT_SUCCESS, ch.handle, v));
+          answer(p, c, cb -> cb.onCharacteristicRead(device, GATT_SUCCESS, ch.handle, v));
         }
       }
     }
 
     @Override
-    public int writeCharacteristic(int clientIf, String address, int handle, int writeType, int authReq, byte[] value,
-        AttributionSource source) {
+    public int writeCharacteristic(IBluetoothGattCallback callback, BluetoothDevice device, int handle, int writeType,
+        int authReq, byte[] value, AttributionSource source) {
       enforceConnect("GattService writeCharacteristic", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED;
         Peripheral.Characteristic ch = p.characteristic(handle);
         int status;
@@ -873,38 +882,41 @@ public final class Ble {
         }
         byte[] v = value.clone();
         // Write without response is answered too, once the packet is sent (Android's flow control).
-        answer(p, c, cb -> cb.onCharacteristicWrite(address, status, handle, v));
+        answer(p, c, cb -> cb.onCharacteristicWrite(device, status, handle, v));
         return BluetoothStatusCodes.SUCCESS;
       }
     }
 
     @Override
-    public void readDescriptor(int clientIf, String address, int handle, int authReq, AttributionSource source) {
+    public void readDescriptor(IBluetoothGattCallback callback, BluetoothDevice device, int handle, int authReq, AttributionSource source) {
       enforceConnect("GattService readDescriptor", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return;
+        String address = device.getAddress();
         Object[] cd = p.descriptor(handle);
         if (cd == null) {
-          answer(p, c, cb -> cb.onDescriptorRead(address, GATT_INVALID_HANDLE, handle, new byte[0]));
+          answer(p, c, cb -> cb.onDescriptorRead(device, GATT_INVALID_HANDLE, handle, new byte[0]));
           return;
         }
         Peripheral.Descriptor d = (Peripheral.Descriptor) cd[1];
         byte[] v = d.uuid.equals(Peripheral.CCC)
             ? linkCcc.getOrDefault(address, Map.of()).getOrDefault(handle, new byte[] {0, 0}).clone()
             : d.value.clone();
-        answer(p, c, cb -> cb.onDescriptorRead(address, GATT_SUCCESS, handle, v));
+        answer(p, c, cb -> cb.onDescriptorRead(device, GATT_SUCCESS, handle, v));
       }
     }
 
     @Override
-    public int writeDescriptor(int clientIf, String address, int handle, int authReq, byte[] value, AttributionSource source) {
+    public int writeDescriptor(IBluetoothGattCallback callback, BluetoothDevice device, int handle, int authReq,
+        byte[] value, AttributionSource source) {
       enforceConnect("GattService writeDescriptor", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return BluetoothStatusCodes.ERROR_DEVICE_NOT_CONNECTED;
+        String address = device.getAddress();
         Object[] cd = p.descriptor(handle);
         int status = GATT_SUCCESS;
         if (cd == null) {
@@ -924,16 +936,18 @@ public final class Ble {
         }
         int st = status;
         byte[] v = value.clone();
-        answer(p, c, cb -> cb.onDescriptorWrite(address, st, handle, v));
+        answer(p, c, cb -> cb.onDescriptorWrite(device, st, handle, v));
         return BluetoothStatusCodes.SUCCESS;
       }
     }
 
     @Override
-    public void registerForNotification(int clientIf, String address, int handle, boolean enable, AttributionSource source) {
+    public void registerForNotification(IBluetoothGattCallback callback, BluetoothDevice device, int handle,
+        boolean enable, AttributionSource source) {
       enforceConnect("GattService registerForNotification", source);
+      if (callback == null) return;
       synchronized (LOCK) {
-        Client c = clients.get(clientIf);
+        Client c = clients.get(callback.asBinder());
         if (c == null) return;
         if (enable) {
           c.notify.add(handle);
@@ -946,54 +960,57 @@ public final class Ble {
     }
 
     @Override
-    public void beginReliableWrite(int clientIf, String address, AttributionSource source) {
+    public void beginReliableWrite(BluetoothDevice device, AttributionSource source) {
       enforceConnect("GattService beginReliableWrite", source);
     }
 
     @Override
-    public void endReliableWrite(int clientIf, String address, boolean execute, AttributionSource source) {
+    public void endReliableWrite(IBluetoothGattCallback callback, BluetoothDevice device, boolean execute, AttributionSource source) {
       enforceConnect("GattService endReliableWrite", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        if (c != null && execute) answer(peripherals.get(address), c, cb -> cb.onExecuteWrite(address, GATT_SUCCESS));
+        Client c = client(callback, device);
+        if (c != null && execute) answer(peripherals.get(device.getAddress()), c, cb -> cb.onExecuteWrite(device, GATT_SUCCESS));
       }
     }
 
     @Override
-    public void readRemoteRssi(int clientIf, String address, AttributionSource source) {
+    public boolean readRemoteRssi(IBluetoothGattCallback callback, BluetoothDevice device, AttributionSource source) {
       enforceConnect("GattService readRemoteRssi", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
-        if (c == null || p == null) return;
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
+        if (c == null || p == null) return false;
         int rssi = p.rssi;
-        answer(p, c, cb -> cb.onReadRemoteRssi(address, rssi, GATT_SUCCESS));
+        answer(p, c, cb -> cb.onReadRemoteRssi(device, rssi, GATT_SUCCESS));
+        return true;
       }
     }
 
     @Override
-    public void configureMTU(int clientIf, String address, int mtu, AttributionSource source) {
+    public void configureMTU(IBluetoothGattCallback callback, BluetoothDevice device, int mtu, AttributionSource source) {
       enforceConnect("GattService configureMTU", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
-        Peripheral p = peripherals.get(address);
+        Client c = client(callback, device);
+        Peripheral p = device == null ? null : peripherals.get(device.getAddress());
         if (c == null || p == null) return;
+        String address = device.getAddress();
         int agreed = Math.max(23, Math.min(Math.min(mtu, 517), p.mtu));
         for (Client o : clients.values()) if (o.connected && address.equals(o.address)) o.mtu = agreed;  // one link
-        answer(p, c, cb -> cb.onConfigureMTU(address, agreed, GATT_SUCCESS));
+        answer(p, c, cb -> cb.onConfigureMTU(device, agreed, GATT_SUCCESS));
       }
     }
 
     @Override
-    public void connectionParameterUpdate(int clientIf, String address, int priority, AttributionSource source) {
+    public void connectionParameterUpdate(IBluetoothGattCallback callback, BluetoothDevice device, int priority, AttributionSource source) {
       enforceConnect("GattService connectionParameterUpdate", source);
       synchronized (LOCK) {
-        Client c = client(clientIf, address);
+        Client c = client(callback, device);
         if (c == null) return;
+        String address = device.getAddress();
         // AOSP's defaults per priority (interval in 1.25 ms units): high 6-8, balanced 24-40, low power 80-100.
         int interval = priority == BluetoothGatt.CONNECTION_PRIORITY_HIGH ? 6 : priority == BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER ? 80 : 36;
         int latency = priority == BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER ? 2 : 0;
-        answer(peripherals.get(address), c, cb -> cb.onConnectionUpdated(address, interval, latency, 500, GATT_SUCCESS));
+        answer(peripherals.get(address), c, cb -> cb.onConnectionUpdated(device, interval, latency, 500, GATT_SUCCESS));
       }
     }
   }
@@ -1114,7 +1131,7 @@ public final class Ble {
               c.connected = false;
               c.epoch++;
               c.pending = !c.direct;
-              answer(null, c, cb -> cb.onClientConnectionState(GATT_CONN_TERMINATE_PEER_USER, c.id, false, c.address));
+              answer(null, c, cb -> cb.onClientConnectionState(GATT_CONN_TERMINATE_PEER_USER, false, Devices.device(c.address)));
             }
             if (!bonded.contains(p.address)) linkCcc.remove(p.address);
             // A background connection comes back once the peripheral advertises again.

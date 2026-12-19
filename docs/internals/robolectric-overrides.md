@@ -24,10 +24,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   "Class.method(desc)"); every other site is bound as before. `gaps` (control, `adb shell apksim gaps`, `executeShellCommand("apksim gaps")`)
   lists them, most called first, one per line (joined `; `); `Exits.log` (every exit, crashes too) adds `[apksim] gaps: N unshadowed
   framework natives called: A xN, ... (apksim gaps)` when N > 0; `AppInfo.load` resets the counts per launch.
-  The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 49 natives
+  The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 69 natives
   that are harmless as defaults (Trace, Binder, Parcel fds, Perfetto, VMRuntime (`setHiddenApiExemptions` among them: Media3's
-  player calls it at startup; `CompatChangeTest.hiddenApiExemptionsIsNotAGap`), SurfaceControl, MotionEvent, input
-  channels, finalizers), taken from the test app's session over the bottom tabs and ~30 `apksim://` screens
+  player calls it at startup; `CompatChangeTest.hiddenApiExemptionsIsNotAGap`), SurfaceControl, BLASTBufferQueue,
+  MotionEvent, input channels, XmlBlock flag info, OsConstantsHolder, finalizers), taken from the test app's session
+  over the bottom tabs and ~30 `apksim://` screens
   (`--camera fake`, warm and cold: the same set). They are bound as if not gaps, with no counter (`Trace.nativeIsTagEnabled`
   was ~5,000 counted calls), parsed by `Gaps.preload` (standby warm-up, Main's ahead thread). `gaps` lists the others and
   ends "(N baseline natives not counted)"; the exit line shows only those. Each entry was looked at: a getter whose default
@@ -62,7 +63,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a call a stand-in answers with a default by design is not told apart from one it answers by lack of work; a void
   method's answer is not judged.
 - `Gaps`, `gaps-baseline.txt`: the gap tripwire, framework natives no shadow covers that were called (described under `InvokeDynamicSupport` below; `gaps` command, exit line).
-- `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.17's, ahead of it on the
+- `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
   class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()` in a running
   instance. Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
@@ -80,18 +81,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   created via `AppComponentFactory` constructor injection (no default no-arg constructor) survive window resize,
   configuration changes and `ActivityScenario.recreate()` (issue 867; `InjectedActivity`, `ActivityConformanceTest`
   and `ci-smoke.sh`).
-- `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.17's, ahead of it on the class
+- `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path) and `ResourceHits`: two hook lines (`GetResource`, and `GetBag(int, List)` before its cache) record every
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless
   `-Dapksim.deps=true` in a running instance (read at start and again by `Probes.reload` as a standby takes the launch, so `--record-deps --standby` is warm; test runs never). Re-copy the file and put the two
   lines back at every Robolectric upgrade.
-  The copy's `Theme.SetTo` and `Theme.ApplyStyle` also allocate only what they copy (marked `apksim:` in the file;
-  re-apply with the hooks). Robolectric's `SetTo` made a `ThemePackage` (a 256-slot array) for each of the 256 package
-  ids the source theme lacks and an entry object for every unset attribute slot, ~270 KB a copy, and every
-  `ContextThemeWrapper` an app makes copies its parent's theme: 15 of 326 main-thread samples of a Material Views
-  app's launch, which went from 605 to 521 ms (launch.md "Apps the cache was not trained on"). A null package,
-  type or entry reads as unset, as before; a type the source lacks is now cleared in the copy, as in AOSP's code
-  (the port skipped it).
+  Robolectric 4.18.1 adopted the sparse `Theme.SetTo` and reverse-loop `Theme.ApplyStyle` optimizations upstream;
+  apksim's copy keeps only clearing absent types (`packages_[p].types[t] = null`) in `Theme.SetTo`.
 - The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
   Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
   `com.google.common` imports must be changed the same way, or it compiles against nothing.

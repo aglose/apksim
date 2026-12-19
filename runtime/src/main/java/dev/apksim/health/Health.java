@@ -191,7 +191,7 @@ public final class Health {
       }
     }
     List<RecordInternal<?>> out = new ArrayList<>(bytes.size());
-    for (int i = 0; i < bytes.size(); i++) out.add(Store.fromBytes(types.get(i), bytes.get(i)));
+    for (int i = 0; i < bytes.size(); i++) out.add(Store.fromBytes(bytes.get(i)));
     return out;
   }
 

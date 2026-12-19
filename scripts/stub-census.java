@@ -50,7 +50,7 @@ import org.objectweb.asm.Type;
  * Last column: public when the member is public or protected in a public class, else internal.
  */
 public class StubCensus {
-  static final int SDK = 36;
+  static final int SDK = 37;
   static final String HEADER = "class\tmethod\tdescriptor\tstatus\taccess";
 
   record Native(String cls, String name, String desc, boolean visible) {}

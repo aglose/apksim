@@ -38,7 +38,7 @@ class UiContextTest {
     try {
       StrictMode.setVmPolicy(
         StrictMode.VmPolicy.Builder().detectIncorrectContextUse().penaltyListener({ it.run() }) { seen.incrementAndGet() }.build())
-      ViewConfiguration.get(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext)
+      InstrumentationRegistry.getInstrumentation().targetContext.applicationContext.getSystemService(android.view.WindowManager::class.java)
     } finally {
       StrictMode.setVmPolicy(old)
     }

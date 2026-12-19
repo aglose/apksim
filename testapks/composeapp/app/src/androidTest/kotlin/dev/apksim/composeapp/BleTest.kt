@@ -431,6 +431,23 @@ class BleTest {
   }
 
   @Test
+  fun c_abAnswerDelayedByLatencyArrivesWhenTheLinkStaysUp() {
+    val file = java.io.File(context.cacheDir, "slow-ok-peripheral.json")
+    file.writeText("""[{"address": "C0:FF:EE:00:00:52", "name": "slow-ok", "latencyMs": 1000,
+      "advertisement": {"serviceUuids": ["180D"]},
+      "services": [{"uuid": "180D", "characteristics": [{"uuid": "2A38", "properties": ["read"], "value": "02"}]}]}]""")
+    shell("apksim ble add ${file.absolutePath}")
+    val cb = Recorder()
+    val gatt = connect("C0:FF:EE:00:00:52", cb)
+    waitFor("delayed connect", 3_000) { cb.has("state 0 2") }
+    assertTrue(gatt.discoverServices())
+    waitFor("delayed discover", 3_000) { cb.has("discovered 0 1") }
+    val ch = gatt.getService(uuid16(0x180D))!!.getCharacteristic(uuid16(0x2A38))!!
+    assertTrue(gatt.readCharacteristic(ch))
+    waitFor("delayed read", 3_000) { cb.has("read 02 0") }
+  }
+
+  @Test
   fun c_bADirectConnectionToNothingFailsAfterThirtySeconds() {
     // Measured on the uptime clock the timeout runs on, not by counting pass() steps: with --realtime-clock the clock
     // follows real time, and each step's own work moves it on as well.

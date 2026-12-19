@@ -48,7 +48,7 @@ import org.robolectric.util.ReflectionHelpers;
 
 /** The Android "main thread": launches the APK's start activity (launcher or --activity) and pumps looper, input and frames. */
 @RunWith(SimRunner.class)
-@Config(sdk = 36) // Fixed, whatever the APK targets: it is the framework this runtime ships.
+@Config(sdk = 37) // Fixed, whatever the APK targets: it is the framework this runtime ships.
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
