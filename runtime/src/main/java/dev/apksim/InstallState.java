@@ -352,16 +352,17 @@ final class InstallState {
 
   /**
    * A provider made by the app's AppComponentFactory, as ActivityThread.installProvider makes it (the framework's own
-   * factory calls the no-argument constructor): a factory that injects one has no such constructor to call.
+   * factory calls the no-argument constructor): a factory that injects one has no such constructor to call. What the
+   * constructor throws comes wrapped, so that installProviders can tell it from an onCreate that refuses a second install.
    */
   private static android.content.ContentProvider newProvider(Application app, String name) throws ReflectiveOperationException {
     android.app.LoadedApk apk = ((android.app.ActivityThread) org.robolectric.RuntimeEnvironment.getActivityThread())
         .getPackageInfo(app.getApplicationInfo(), null, android.content.Context.CONTEXT_INCLUDE_CODE);
     try {
       return apk.getAppFactory().instantiateProvider(app.getClassLoader(), name);
-    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+    } catch (ReflectiveOperationException | LinkageError e) {
       throw e;
-    } catch (Throwable e) {  // whatever else a constructor throws: Class.newInstance does not wrap it
+    } catch (Throwable e) {  // Class.newInstance does not wrap it, as Constructor.newInstance does
       throw new java.lang.reflect.InvocationTargetException(e);
     }
   }
@@ -433,10 +434,10 @@ final class InstallState {
           }
           continue;
         }
+        Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ite && ite.getCause() != null ? ite.getCause() : e;
         if ("log".equals(failures)) {
-          System.err.println("[apksim] content provider " + info.name + ": " + e);
+          System.err.println("[apksim] content provider " + info.name + ": " + cause);
         } else {
-          Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ite && ite.getCause() != null ? ite.getCause() : e;
           throw new IllegalStateException("content provider " + info.name + " failed at the app's start (install " + installs.get()
               + " in this process), as it would crash it on a device (-Dapksim.providerFailures=log to go on)", cause);
         }

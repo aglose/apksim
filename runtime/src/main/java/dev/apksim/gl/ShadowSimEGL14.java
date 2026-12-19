@@ -97,8 +97,11 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   protected static boolean eglChooseConfig(EGLDisplay dpy, int[] attribList, int attribOffset, EGLConfig[] configs,
       int configsOffset, int configSize, int[] numConfig, int numConfigOffset) {
     if (!on()) {
-      boolean r = ShadowEGL14.eglChooseConfig(dpy, attribList, attribOffset, configs, configsOffset, configSize, numConfig, numConfigOffset);
-      if (configs != null) configs[configsOffset] = handle(EGLConfig.class, standInConfig(attribList, attribOffset));
+      // Robolectric's counts one config, and writes it whatever room there is: none may be asked for with an empty array.
+      boolean r = ShadowEGL14.eglChooseConfig(dpy, attribList, attribOffset, null, 0, configSize, numConfig, numConfigOffset);
+      if (configs == null) return r;
+      if (configSize > 0) configs[configsOffset] = handle(EGLConfig.class, standInConfig(attribList, attribOffset));
+      else numConfig[numConfigOffset] = 0;
       return r;
     }
     try (Arena a = Arena.ofConfined()) {
@@ -166,6 +169,25 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     }
   }
 
+  /**
+   * An attribute of stand-in config [id]: what was asked for, and for the rest what a device's config says, since an app
+   * may check that its choice draws into windows or with ES 2 before it uses it. A size nobody asked for is 0.
+   */
+  private static int standInAttribute(java.util.Map<Integer, Integer> asked, int id, int attribute) {
+    int value = asked.getOrDefault(attribute, 0);
+    return switch (attribute) {  // by number: the runtime's EGL14 has no compile-time constants
+      case 0x3028 /* EGL_CONFIG_ID */ -> id;
+      case EGL_SURFACE_TYPE -> value | EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
+      case 0x3040 /* EGL_RENDERABLE_TYPE */, 0x3042 /* EGL_CONFORMANT */ ->
+          value | EGL14.EGL_OPENGL_ES_BIT | EGL14.EGL_OPENGL_ES2_BIT | 0x0040 /* EGL_OPENGL_ES3_BIT_KHR */;
+      case 0x3020 /* EGL_BUFFER_SIZE */ -> asked.getOrDefault(EGL14.EGL_RED_SIZE, 0) + asked.getOrDefault(EGL14.EGL_GREEN_SIZE, 0)
+          + asked.getOrDefault(EGL14.EGL_BLUE_SIZE, 0) + asked.getOrDefault(EGL14.EGL_ALPHA_SIZE, 0);
+      case 0x303F /* EGL_COLOR_BUFFER_TYPE */ -> EGL14.EGL_RGB_BUFFER;
+      case 0x3027 /* EGL_CONFIG_CAVEAT */, 0x3034 /* EGL_TRANSPARENT_TYPE */ -> EGL14.EGL_NONE;
+      default -> value;
+    };
+  }
+
   private static final int EGL_SURFACE_TYPE = 0x3033;
   private static final int EGL_WINDOW_BIT = 0x0004;
   private static final int EGL_PBUFFER_BIT = 0x0001;
@@ -206,7 +228,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
       synchronized (STAND_IN_CONFIGS) {
         long at = config == null ? 0 : config.getNativeHandle();
         if (at < 1 || at > STAND_IN_CONFIGS.size()) return false;
-        value[offset] = STAND_IN_CONFIGS.get((int) at - 1).getOrDefault(attribute, 0);
+        value[offset] = standInAttribute(STAND_IN_CONFIGS.get((int) at - 1), (int) at, attribute);
         return true;
       }
     }
@@ -218,6 +240,8 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
         java.util.Set<Long> noAlpha = NO_ALPHA.get();
         if (noAlpha != null && noAlpha.contains(config.getNativeHandle())) value[offset] = 0;
       }
+      // A window surface here is a pbuffer, so what draws into these draws into windows (Mesa's surfaceless have no such bit).
+      if (r && attribute == EGL_SURFACE_TYPE && (value[offset] & EGL_PBUFFER_BIT) != 0) value[offset] |= EGL_WINDOW_BIT;
       return r;
     }
   }
@@ -265,22 +289,30 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     }
   }
 
-  /** Window surfaces of a running instance, by handle: the System.nanoTime() each one's last swap counts as. */
+  /** Window surfaces a view of a running instance shows, by handle: the System.nanoTime() each one's last swap counts as. */
   private static final java.util.concurrent.ConcurrentHashMap<Long, Long> SWAPPED = new java.util.concurrent.ConcurrentHashMap<>();
   private static final java.util.concurrent.atomic.AtomicLong STAND_IN_WINDOWS = new java.util.concurrent.atomic.AtomicLong(1000);
 
-  /** A window surface, whose swaps wait for the display ({@link #awaitDisplay}); test runs draw as fast as they can. */
+  /** A window surface. A view's swaps wait for the display ({@link #awaitDisplay}); test runs draw as fast as they can. */
   @Implementation
   protected static EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, Object win, int[] attribList, int offset) {
     EGLSurface s = on() ? windowPbuffer(dpy, config, win) : handle(EGLSurface.class, STAND_IN_WINDOWS.incrementAndGet());
-    if (s.getNativeHandle() != 0 && System.getProperty("apksim.instrument") == null) {
+    if (s.getNativeHandle() != 0 && System.getProperty("apksim.instrument") == null && shown(win)) {
       SWAPPED.put(s.getNativeHandle(), System.nanoTime());
     }
     return s;
   }
 
+  /** Whether the display takes a window's frames: not a video encoder's, an ImageReader's or a lone SurfaceTexture's. */
+  private static boolean shown(Object win) {
+    if (win instanceof android.view.SurfaceView || win instanceof android.view.SurfaceHolder) return true;
+    android.graphics.SurfaceTexture texture = win instanceof android.graphics.SurfaceTexture t ? t
+        : win instanceof android.view.Surface s ? dev.apksim.video.VideoSurfaces.textureOf(s) : null;
+    return dev.apksim.video.VideoSurfaces.viewOf(texture) != null;
+  }
+
   /**
-   * On a device a window's eglSwapBuffers waits until the display has taken an earlier frame. A pbuffer's returns at once,
+   * On a device a shown window's eglSwapBuffers waits until the display has taken an earlier frame. A pbuffer's returns at once,
    * so a render thread that draws all the time (GLSurfaceView's default) kept a core busy with thousands of unseen
    * frames a second. The rate is the instance's (120, --max-fps).
    */

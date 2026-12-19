@@ -22,6 +22,7 @@ public class TabsActivity extends TabActivity {
     host.addTab(host.newTabSpec("one").setIndicator("One").setContent(text));
     host.addTab(host.newTabSpec("two").setIndicator("Two").setContent(text));
     host.addTab(host.newTabSpec("child").setIndicator("Child").setContent(new Intent(this, Child.class)));
+    if (getIntent().getBooleanExtra("stay", false)) return;  // the test APK, which looks at the tabs itself
     Handler main = new Handler(getMainLooper());
     main.postDelayed(() -> {
       Say.line("TabActivity's tabs " + getTabWidget().getTabCount() + ", in the window " + host.isAttachedToWindow()

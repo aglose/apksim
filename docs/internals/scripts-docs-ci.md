@@ -179,9 +179,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines
   and the crash with its first stack lines; translator-and-caches.md "Split APKs"),
   `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 36 install, process and component facts of
-  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, and three in a test run),
+  `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, three in a test run, and a
+  provider's constructor that fails the second time failing the run),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
-  shadow apksim replaces, GLSurfaceView with and without `--gles on`; robolectric-overrides.md "Replaced shadows"),
+  shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
+  `--max-fps 10`, and a test run; robolectric-overrides.md "Replaced shadows"),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the

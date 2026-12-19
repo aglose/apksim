@@ -74,7 +74,8 @@ debug signing key: the only build here whose Compose classes are renamed (`scrip
   whose application names its process and a test APK (one class, on the runtime's JUnit); all three are committed.
   `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
   `scripts/manifest-fixture-check.sh`.
-- `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity.
+- `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
+  with its own EGL code on a SurfaceView, and a test APK that uses three of them in a test run; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 
