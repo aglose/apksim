@@ -223,6 +223,17 @@ def unit_checks(pe):
     return ok and walk_comment_ok(pe)
 
 
+def error_ok(pe):
+    """Why a run ended is its exit line, not the gaps and native details printed around it."""
+    known = "[apksim] known gaps in this run: manifest: sharedUserId is ignored\n"
+    crash = "[apksim] exit 134: native crash: SIGSEGV in lib/arm64-v8a/libx.so+0x10"
+    return (pe.error_of(f"[apksim] first-frame 9 ms\n{crash}\n[apksim]   lib/arm64-v8a/libx.so imports 1 function\n{known}") == crash
+            and pe.error_of(f"[apksim] exit 2: bad replay\n[apksim] gaps: 2 unshadowed framework natives called: x\n{known}") == "[apksim] exit 2: bad replay"
+            and pe.error_of("[apksim] replay: cannot start: no such bundle\n[apksim] known gaps: the app called X.y\n")
+            == "[apksim] replay: cannot start: no such bundle"
+            and pe.error_of("java: not found\n") == "java: not found" and pe.error_of("") == "no output")
+
+
 def walk_comment_ok(pe):
     """A cut walk's comment: the incomplete banner, a note on "no longer reached" and removed transitions, reproduction
     paths without query strings, and a crash; a complete walk has no banner."""
@@ -362,6 +373,7 @@ def inside(apk, out):
     check(pe.replay_options(["--data-slots", "map", "--fresh", "--network-trust", "c.pem"]) == ["--network-trust", "c.pem"],
           "the walks' --data-slots and --fresh do not reach a replay")
     check(unit_checks(pe), "unanswered requests are counted once each, without query strings")
+    check(error_ok(pe), "a run's error is its exit line, not the known gaps after it")
     check(pe.code("app/src/main/java/com/example/ui/FeatureViewModelImpl.kt") == "`app/src/main/java/com/example/ui/FeatureViewModelImpl.kt`",
           "a long file name in the comment is left whole (only request URLs are redacted)")
     red = pe.redact("GET https://u:pw@a.test/v1/users/3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b/notes?token=SECRET")

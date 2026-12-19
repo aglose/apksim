@@ -130,7 +130,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   names the address `lib/arm64-v8a/NAME.so+0xOFFSET` (checked by a library whose JNI function writes through NULL).
   With an APK library in the crash it also prints the last missing functions native code called (three at most, the
   last one first) and the imports nothing implements of the crashing library and of the one that imports the last one called, from
-  `elf-called` and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
+  `elf-called` (mapped memory, so a call costs no file write) and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
   (`known-gaps`, written by `KnownGaps`). A call before the crash is a lead, not proof: another thread may have made it.
   SIGSYS, which HotSpot does not handle, ended the process with no line (issue 914: a library's own `svc #0`, as Go's
   runtime makes; macOS takes the call's number from x16, where Linux code leaves anything). `crashnotes.c` handles it on

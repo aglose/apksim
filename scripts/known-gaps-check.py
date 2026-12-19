@@ -70,8 +70,8 @@ def launches():
     image = os.environ.get("APKSIM")
     mac = sys.platform == "darwin" and platform.machine() == "arm64" and not image
 
-    def launch(name, *features, apk="gaps-fixture.apk"):
-        args = ["--exit-after-first-frame"] + [a for f in features for a in ("--feature", "gapsfixture." + f)]
+    def launch(name, *features, apk="gaps-fixture.apk", jvm=None):
+        args = ["--exit-after-first-frame"] + (["--jvm", jvm] if jvm else []) + [a for f in features for a in ("--feature", "gapsfixture." + f)]
         cmd = [*shlex.split(image), *args, apk] if image else [str(ROOT / "apksim"), "--headless", *args, str(out / apk)]
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
         (out / (name + ".log")).write_text(r.stdout)
@@ -106,7 +106,13 @@ def launches():
     mine, last = said(lines), said(lines, "[apksim] known gaps in this run: ")
     check("three subsystems used: a line each, the second page silent", code == 0 and len(mine) == 3
           and all(sum(v in l for l in mine) == 1 for v in USES.values()), f"exit {code}\n" + "\n".join(mine or lines[-15:]))
+    check("the recorder left no file, as its line says", any("recorded no file" in l for l in lines)
+          and any("writes no file" in l for l in mine), "\n".join(l for l in lines if "recorded" in l or "MediaRecorder" in l))
     check("and all three after the exit line", len(last) == 1 and all(v in last[0] for v in USES.values()), "\n".join(last))
+
+    code, lines = launch("hushed", "web-url", jvm="-Dapksim.quiet=true")
+    check("-Dapksim.quiet=true: neither line during the run, both after the exit line", code == 0 and not said(lines)
+          and len(said(lines, "[apksim] known gaps in this run: ")) == 1, f"exit {code}\n" + "\n".join(said(lines) or lines[-15:]))
 
     code, lines = launch("throw", "web-url", "throw")
     last = said(lines, "[apksim] known gaps in this run: ")

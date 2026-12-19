@@ -61,7 +61,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     component with `enabled="false"`, and a process name that is the app's own, do not count. `AppInfo.load` collects
     them in the parse of the manifest every launch makes anyway, so nothing is stored in the APK's cache entry and an
     old entry needs nothing. `apksim compat` words the same finding (`compat.py` `declared`); `-Dapksim.quiet=true`
-    leaves the launch line out.
+    leaves this line and the next kind's out, not the one after the exit line.
   - The first real use in a run of a subsystem with only a silent stand-in, one line (`KnownGaps.used`): a WebView page
     (`loadUrl`, `loadData`, `loadDataWithBaseURL`, `postUrl`; not `about:` or `javascript:`, nor creating the view),
     `SmsManager.sendTextMessage`/`sendMultipartTextMessage`, `MediaRecorder.start`. Each was first seen to do nothing

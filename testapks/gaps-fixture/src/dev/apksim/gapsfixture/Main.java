@@ -132,7 +132,7 @@ public final class Main extends Activity {
     r.start();
     r.stop();
     r.release();
-    say("recorded " + f.length() + " bytes");
+    say("recorded " + (f.exists() ? f.length() + " bytes" : "no file"));
   }
 
   /** Loaded on its first use, so the other cases run without the library. */

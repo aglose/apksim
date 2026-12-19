@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #ifdef __aarch64__
@@ -45,33 +46,46 @@ void crash_note_missing(const Module *m, const char *name) {
   free(line);
 }
 
-// The last three different functions, so that one called in a loop costs a comparison and a file of one line.
+// The last three different functions, the last one first. The file is mapped, as a library may go round between two of
+// them in a loop: a call costs a copy in memory, and the pages outlive the process that crashes.
 #define CALLED 3
+#define CALLED_SIZE 1024
 static const char *called[CALLED];
+static char *called_file;
 static pthread_mutex_t called_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static char *map_called(void) {
+  static const char blank[CALLED_SIZE];
+  char path[1100];
+  if (!scratch(path, sizeof path, "elf-called")) return NULL;
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return NULL;
+  // Written, not only extended: on a full disk this fails here, not with a SIGBUS at the copy.
+  void *p = write(fd, blank, sizeof blank) == (ssize_t)sizeof blank
+                ? mmap(NULL, CALLED_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+  close(fd);
+  return p == MAP_FAILED ? NULL : p;
+}
 
 void crash_note_called(const char *name) {
   int saved = errno;
   pthread_mutex_lock(&called_lock);
   if (!called[0] || strcmp(called[0], name)) {
+    if (!called[0]) called_file = map_called();
     int at = 0;
     while (at < CALLED - 1 && called[at] && strcmp(called[at], name)) at++;
     for (; at > 0; at--) called[at] = called[at - 1];
     called[0] = name;
-    char path[1100], line[1024];
-    if (scratch(path, sizeof path, "elf-called")) {
+    if (called_file) {
+      char line[CALLED_SIZE];
       int n = 0;
       for (int i = 0; i < CALLED && called[i]; i++) {
         int more = snprintf(line + n, sizeof line - n, "%s%s", i ? " " : "", called[i]);
         if (more >= (int)sizeof line - n - 1) break;
         n += more;
       }
-      line[n++] = '\n';
-      int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-      if (fd >= 0) {
-        (void)!write(fd, line, n);
-        close(fd);
-      }
+      line[n++] = '\n';  // the reader takes the first line: what an earlier, longer one left follows it
+      memcpy(called_file, line, n);
     }
   }
   pthread_mutex_unlock(&called_lock);

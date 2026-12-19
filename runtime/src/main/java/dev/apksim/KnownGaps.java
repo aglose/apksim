@@ -34,7 +34,7 @@ public final class KnownGaps {
   private static final Map<String, String> USES = Map.of(
       "webview", "WebView pages do not load: the view stays blank and WebViewClient hears nothing",
       "telephony-sms", "SMS are not sent: there is no radio, and no sent or delivered intent follows",
-      "microphone", "MediaRecorder records nothing: there is no microphone, and the file stays empty");
+      "microphone", "MediaRecorder records nothing: there is no microphone, and it writes no file");
 
   /** The manifest's declarations apksim ignores, collected from AppInfo's parse: its tags in order. */
   static final class Declared {
@@ -147,7 +147,9 @@ public final class KnownGaps {
     String before = System.getProperty(USED, "");
     if ((";" + before).contains(";" + key + "=")) return;
     System.setProperty(USED, before + key + "=" + call + ";");
-    System.err.println("[apksim] known gaps: the app called " + call + ". " + USES.get(key) + ". " + page(key));
+    if (!Boolean.getBoolean("apksim.quiet")) {
+      System.err.println("[apksim] known gaps: the app called " + call + ". " + USES.get(key) + ". " + page(key));
+    }
     forCrashSummary();
   }
 

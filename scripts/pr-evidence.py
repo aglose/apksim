@@ -321,6 +321,15 @@ def replay_options(sim):
     return without_option(without_option(sim, "--data-slots"), "--fresh", takes_value=False)
 
 
+def error_of(log_text):
+    """Why a run ended before its result: the last `[apksim] exit N: ...` line (what the run lacked is printed after it),
+    else the last line apksim printed that is not about known gaps, else the last line."""
+    lines = re.findall(r"\[apksim\][^\n]*", log_text)
+    return ([l for l in lines if re.match(r"\[apksim\] exit \d+: ", l)]
+            or [l for l in lines if not re.match(r"\[apksim\] (known )?gaps", l)]
+            or log_text.strip().splitlines() or ["no output"])[-1][:400]
+
+
 def unanswered_of(log_text):
     """The requests a replay's log says the recording could not answer, one entry each, without query strings. Read from
     the line Net logs per request (NetEngine), not from the report's note, whose entries carry "closest:" parts."""
@@ -390,7 +399,7 @@ def replay_one(name, bundle, apk, opts, out, timeout, result):
     if r["result"] == "crashed":
         r["crash"] = next((n for n in r["notes"] if n.startswith("crashed after")), "crashed")
     if r["result"] not in ("matched", "diverged", "crashed"):
-        r["error"] = (re.findall(r"\[apksim\][^\n]*", text) or text.strip().splitlines() or ["no output"])[-1][:400]
+        r["error"] = error_of(text)
     result[name] = r
 
 
