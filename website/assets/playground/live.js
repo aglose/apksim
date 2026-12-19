@@ -4,6 +4,7 @@
   const $ = id => document.getElementById(id);
   const studio = document.querySelector(".studio"), preview = studio.querySelector(".glass");
   const canvas = $("stream"), ctx = canvas.getContext("2d"), status = $("connection");
+  const unavailable = $("unavailable");
   const local = studio.querySelectorAll(".tools [data-action]:not(.expand)");
   const remote = [$("previous"), $("turn"), $("night")];
   let active, clearStatus, pointer, move, scroll, wheel = 0;
@@ -13,7 +14,7 @@
     if (active?.socket?.readyState === WebSocket.OPEN) active.socket.send(cmd);
   }
 
-  function finish(message) {
+  function finish(message, usePreview = false) {
     const session = active;
     if (!session) return;
     active = null;
@@ -22,7 +23,7 @@
     cancelAnimationFrame(scroll);
     wheel = 0;
     clearTimeout(session.timer);
-    if (session.socket?.readyState === WebSocket.OPEN) {
+    if (session.socket?.readyState === 1) {
       // Let the instance release the app before Cloud Run suspends its CPU.
       released = new Promise(resolve => {
         const timeout = setTimeout(() => { session.socket.close(); resolve(); }, 15000);
@@ -38,7 +39,13 @@
     for (const el of remote) el.hidden = true;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     status.textContent = message;
-    clearStatus = setTimeout(() => { status.hidden = true; $("hint").hidden = false; }, 6000);
+    if (usePreview && unavailable) {
+      // Cloud Run may reject the handshake before any budget or capacity reason reaches the browser.
+      status.hidden = true;
+      unavailable.hidden = false;
+    } else {
+      clearStatus = setTimeout(() => { status.hidden = true; $("hint").hidden = false; }, 6000);
+    }
     if (document.activeElement === document.body || studio.contains(document.activeElement))
       $("live").focus({preventScroll:true});
   }
@@ -70,6 +77,7 @@
     if (active) return;
     const session = active = {jpeg:Promise.resolve()};
     clearTimeout(clearStatus);
+    if (unavailable) unavailable.hidden = true;
     studio.classList.add("connecting");
     preview.inert = $("hint").hidden = $("live").hidden = true;
     status.hidden = $("end").hidden = false;
@@ -78,11 +86,12 @@
     for (const el of local) el.hidden = true;
     $("end").focus({preventScroll:true});
     const failed = () => {
-      if (active === session) finish("Couldn’t connect. Retry or use the preview.");
+      if (active === session) finish("Live unavailable. Web preview active.", true);
     };
+    if (typeof WebSocket !== "function" || globalThis.navigator?.onLine === false) return failed();
     await released;
     if (active !== session) return;
-    session.timer = setTimeout(failed, 45000);
+    session.timer = setTimeout(failed, 20000);
     const fallback = () => {
       if (active !== session) return;
       finish("Switching video formats…");
@@ -93,10 +102,10 @@
     try { socket = session.socket = new WebSocket(endpoint + (video ? "/vp9" : "/jpeg")); }
     catch { return failed(); }
     socket.binaryType = "arraybuffer";
+    socket.onerror = failed;
     socket.onclose = event => {
       if (active !== session) return;
-      if (event.code === 1013) finish("Simulator busy. Try again shortly.");
-      else if (canvas.hidden) failed();
+      if (canvas.hidden || event.code !== 1000) failed();
       else finish("Session ended. Start again anytime.");
     };
     socket.onmessage = ({data}) => {

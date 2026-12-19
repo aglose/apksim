@@ -164,9 +164,15 @@ A browser from apksim.dev can request /vp9 or /jpeg. The gateway selects the app
 interactions and sends frames and codec changes back. No client URLs, shell, uploads or log access.
 The origin check limits browser embedding. The service is anonymous. Use a dedicated runtime identity with
 no project roles. One request per instance, scale to zero, three instances maximum, 60 s idle, 300 s total
-and 48 MiB of frame payload per connection. These limits bound a session, not the monthly spend.
-Set a project billing alert before raising these limits. Hosting and the demo share a project, so a project-wide
-billing shutdown can affect both. Set `DEMO_ORIGIN` for a different site. Keep the service URL in
+and 48 MiB of frame payload per connection.
+
+The monthly project demo budget uses a Pub/Sub guard to pause public ingress on Cloud Run services
+labelled `cost-guard=pause` when reported spend reaches the threshold and restore it below the threshold.
+A separate, lower Cloud Billing spend cap for Cloud Run pauses new usage based on gross costs
+before credits and resets monthly. This covers other Cloud Run services in the same project too. The
+difference leaves room for delayed enforcement and in-flight requests. Neither mechanism guarantees the
+invoice total. Keep the preview and install guide on Firebase Hosting, independent of Cloud Run.
+Set `DEMO_ORIGIN` for a different site. Keep the service URL in
 `website/assets/playground/live.js` in sync. The docs workflow deploys only the website.
 
 Deploy the public **gateway image only**. With PROJECT, IMAGE and ACCOUNT set to the project, image and
@@ -174,7 +180,7 @@ runtime service account respectively, use:
 
 ```bash
 gcloud run deploy apksim-demo --project="$PROJECT" --region=us-central1 --image="$IMAGE" \
-  --service-account="$ACCOUNT" --execution-environment=gen2 --no-invoker-iam-check \
+  --service-account="$ACCOUNT" --update-labels=cost-guard=pause --execution-environment=gen2 --no-invoker-iam-check \
   --port=8080 --startup-probe=httpGet.path=/ready,httpGet.port=8080,periodSeconds=3,timeoutSeconds=2,failureThreshold=10 \
   --concurrency=1 --cpu=1 --memory=512Mi --min=0 --max=3 --timeout=320 --cpu-throttling --no-cpu-boost
 ```

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Playground · apksim</title>
 <link rel="icon" href="../logo.svg">
-<link rel="stylesheet" href="playground.css?v=2">
+<link rel="stylesheet" href="playground.css?v=3">
 <script>
   const root = document.documentElement;
   if (new URLSearchParams(location.search).has("embed")) root.classList.add("embed");
@@ -21,7 +21,7 @@
   else preference.addEventListener("change", syncPalette);
 </script>
 <script defer src="demo.js?v=2"></script>
-<script defer src="live.js?v=2"></script>
+<script defer src="live.js?v=3"></script>
 <script defer src="launch.js?v=2"></script>
 </head>
 <body>
@@ -46,6 +46,10 @@
     </div>
     <div class="caption" id="hint"></div>
     <div class="caption" id="connection" role="status" hidden></div>
+    <div class="caption" id="unavailable" hidden>
+      <span role="status">Live unavailable · Web preview</span>
+      <a href="../../quickstart/" target="_top">Install locally ↗</a>
+    </div>
     <div class="phone">
       <canvas id="stream" tabindex="0" hidden aria-label="Live ComposeApp. Use touch, mouse or keyboard."></canvas>
       <div class="glass">
@@ -68,7 +72,7 @@
   <section class="launcher">
     <div class="kicker">LOCAL SIMULATOR</div>
     <h1>Launch the simulator.</h1>
-    <p>Choose <strong>Run live APK</strong> to stream ComposeApp from Cloud Run for up to five minutes. No install required. Input goes to the remote simulator. Skip personal data.</p>
+    <p>Choose <strong>Run live APK</strong> to stream ComposeApp from Cloud Run for up to five minutes. No install required. Use sample data only. If the monthly limit is reached, the preview still works in your browser.</p>
     <h2>Run locally on your Mac</h2>
     <form id="launch">
       <fieldset>

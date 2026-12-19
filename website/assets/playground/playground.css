@@ -219,3 +219,15 @@ textarea { resize:none }
   #connection { display:block; top:59px }
   .connected .phone { top:39px }
 }
+#unavailable {
+  display:flex; align-items:center; justify-content:center; gap:12px;
+  color:var(--sub); font-size:13px; line-height:20px;
+}
+#unavailable a { font-weight:650; padding:5px 0; margin:-5px 0 }
+@container (max-width:350px) {
+  #unavailable { font-size:11px; gap:7px }
+}
+@container (max-height:540px) {
+  #unavailable { top:57px }
+  #unavailable:not([hidden]) + .phone { top:39px; height:calc(100cqh - 88px) }
+}

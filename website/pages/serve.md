@@ -67,7 +67,7 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 
 [Open the playground](site-assets/playground/index.html) to try ComposeApp. The preview runs in your browser. **Run live APK** starts the real Android sample in a dedicated Cloud Run session, with no local installation. Tap, drag, type with a physical keyboard, change the theme or rotate the device. Stop returns to the preview. Input goes to the remote app, so use sample data only.
 
-A session ends after a minute without input, five minutes total or 48 MiB of streamed frames. If all sessions are busy, use the preview and try again later. Only the bundled sample runs on this service.
+A session ends after a minute without input, five minutes total or 48 MiB of streamed frames. If the monthly budget is exhausted, all sessions are busy or the connection fails, the interactive preview stays available. Choose **Install locally** to run the APK on your Mac. Only the bundled sample runs on this service.
 
 For a session on your Mac, choose **Sample APK**, **Play device** or **Play Console**. Copy the launch command and paste it in Terminal on a Mac with Python 3.9+ and apksim 0.89.0 or later. It downloads the helper to a temporary file and checks its SHA-256 before running it. You can also download the Python file separately for inspection. Running it starts the app with network access in a local browser tab through `apksim serve`.
 

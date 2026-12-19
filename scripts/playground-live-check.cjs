@@ -13,7 +13,8 @@ function element(id) {
 global.document = {getElementById:element, querySelector:element};
 global.window = {addEventListener(){}};
 global.cancelAnimationFrame = () => {};
-global.setTimeout = () => {};
+let timeout;
+global.setTimeout = (fn, ms) => { if (ms === 20000) timeout = fn; };
 global.VideoDecoder = class { configure(){throw Error("unsupported")} close(){} };
 global.WebSocket = class {
   static OPEN = 1;
@@ -46,6 +47,35 @@ require("../website/assets/playground/live.js");
   second.close();
   await restart;
   assert.equal(sockets.length, 3);
-  sockets[2].close();
-  assert(!element("live").hidden);
+  function previewActive() {
+    assert(!element("live").hidden && element("end").hidden);
+    assert(!element(".glass").hidden && !element(".glass").inert);
+    assert(element("stream").hidden && !element("unavailable").hidden);
+  }
+
+  // A disabled service can only signal a failed handshake. No automatic reconnect.
+  sockets[2].readyState = 3;
+  sockets[2].onerror();
+  sockets[2].onclose({code:1006});
+  previewActive();
+  await Promise.resolve();
+  assert.equal(sockets.length, 3);
+
+  await element("live").onclick();
+  assert(element("unavailable").hidden);
+  sockets[3].readyState = 0;
+  timeout();
+  previewActive();
+
+  await element("live").onclick();
+  element("stream").hidden = false;
+  element(".glass").hidden = true;
+  sockets[4].readyState = 3;
+  sockets[4].onclose({code:1006});
+  previewActive();
+
+  delete global.WebSocket;
+  await element("live").onclick();
+  previewActive();
+  assert.equal(sockets.length, 5);
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -279,11 +279,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   keeps its usual caches. `scripts/playground-check.py` tests both Play sources, sample download, local launch
   and the form and helper’s argument checks offline in docs CI (Python and Node). Check the real sample by
   running the helper with `sample` and rotating the app.
-  Revalidate playground HTML, JS and CSS together. The v=2 query drops script copies cached before
+  Revalidate playground HTML, JS and CSS together. Versioned queries drop script copies cached before
   revalidation was enabled. The first demo script expects the old markup and leaves the new preview empty.
   **Live sample.** Only an explicit click opens the Cloud Run socket in `live.js`. The preview remains in
-  memory so Stop or a failed connection can restore it. The service streams only the bundled sample. Play builds
-  stay local. `scripts/playground-live-check.cjs` exercises decoder fallback, Stop and restart offline.
+  memory so Stop or a failed connection can restore it. A rejected socket, interrupted stream or 20 s wait
+  for a first frame restores the preview and a local install link. There is no automatic retry on denial.
+  The service streams only the bundled sample. Play builds stay local. `scripts/playground-live-check.cjs` exercises decoder fallback, Stop and restart offline.
   `docker/playground/build.sh` builds the gateway and `docker/playground/check.py` checks its
   stream, immediate restart and idle expiry. See releases-and-linux.md "Cloud Run sample" for measurements.
   The workflow builds on pull requests that touch a source, and deploys every version on a push to `main` that
