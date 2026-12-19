@@ -1161,9 +1161,17 @@ public final class FrameworkFlattener {
       }
       org.objectweb.asm.tree.MethodNode init = null;
       for (org.objectweb.asm.tree.MethodNode m : cn.methods) {
-        if ("__staticInitializer__".equals(m.name) && "()V".equals(m.desc)) {
+        if (m.name.endsWith("$registerServices") && "()V".equals(m.desc)) {
           init = m;
           break;
+        }
+      }
+      if (init == null) {
+        for (org.objectweb.asm.tree.MethodNode m : cn.methods) {
+          if ("__staticInitializer__".equals(m.name) && "()V".equals(m.desc)) {
+            init = m;
+            break;
+          }
         }
       }
       if (init == null) return null;

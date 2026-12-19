@@ -24,10 +24,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   "Class.method(desc)"); every other site is bound as before. `gaps` (control, `adb shell apksim gaps`, `executeShellCommand("apksim gaps")`)
   lists them, most called first, one per line (joined `; `); `Exits.log` (every exit, crashes too) adds `[apksim] gaps: N unshadowed
   framework natives called: A xN, ... (apksim gaps)` when N > 0; `AppInfo.load` resets the counts per launch.
-  The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 49 natives
+  The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 69 natives
   that are harmless as defaults (Trace, Binder, Parcel fds, Perfetto, VMRuntime (`setHiddenApiExemptions` among them: Media3's
-  player calls it at startup; `CompatChangeTest.hiddenApiExemptionsIsNotAGap`), SurfaceControl, MotionEvent, input
-  channels, finalizers), taken from the test app's session over the bottom tabs and ~30 `apksim://` screens
+  player calls it at startup; `CompatChangeTest.hiddenApiExemptionsIsNotAGap`), SurfaceControl, BLASTBufferQueue,
+  MotionEvent, input channels, XmlBlock flag info, OsConstantsHolder, finalizers), taken from the test app's session
+  over the bottom tabs and ~30 `apksim://` screens
   (`--camera fake`, warm and cold: the same set). They are bound as if not gaps, with no counter (`Trace.nativeIsTagEnabled`
   was ~5,000 counted calls), parsed by `Gaps.preload` (standby warm-up, Main's ahead thread). `gaps` lists the others and
   ends "(N baseline natives not counted)"; the exit line shows only those. Each entry was looked at: a getter whose default
@@ -62,7 +63,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a call a stand-in answers with a default by design is not told apart from one it answers by lack of work; a void
   method's answer is not judged.
 - `Gaps`, `gaps-baseline.txt`: the gap tripwire, framework natives no shadow covers that were called (described under `InvokeDynamicSupport` below; `gaps` command, exit line).
-- `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.17's, ahead of it on the
+- `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
   class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()` in a running
   instance. Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
@@ -80,7 +81,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   created via `AppComponentFactory` constructor injection (no default no-arg constructor) survive window resize,
   configuration changes and `ActivityScenario.recreate()` (issue 867; `InjectedActivity`, `ActivityConformanceTest`
   and `ci-smoke.sh`).
-- `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.17's, ahead of it on the class
+- `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path) and `ResourceHits`: two hook lines (`GetResource`, and `GetBag(int, List)` before its cache) record every
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless
   `-Dapksim.deps=true` in a running instance (read at start and again by `Probes.reload` as a standby takes the launch, so `--record-deps --standby` is warm; test runs never). Re-copy the file and put the two

@@ -25,7 +25,7 @@ public final class CompatTable {
   /** Answer codes of {@link #answer}. */
   public static final int OFF = 0, ON = 1, UNKNOWN = -1;
   /** The platform's own SDK level: what a package other than the running app counts as (system apps target it). */
-  public static final int PLATFORM_SDK = 36;
+  public static final int PLATFORM_SDK = 37;
   /** Robolectric forces CALL_ACTIVITY_RESULT_BEFORE_RESUME off (its activity controller delivers results itself). */
   public static final long CALL_ACTIVITY_RESULT_BEFORE_RESUME = 78294732L;
 

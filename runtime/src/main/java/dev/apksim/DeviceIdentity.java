@@ -132,7 +132,7 @@ final class DeviceIdentity {
       field = name.substring("VERSION.".length());
     }
     if (owner == Build.VERSION.class && (field.equals("SDK_INT") || field.equals("SDK"))) {
-      throw new IllegalArgumentException("the API level is the framework's (36): it cannot be changed");
+      throw new IllegalArgumentException("the API level is the framework's (37): it cannot be changed");
     }
     if (owner == Build.class && field.equals("SERIAL")) {
       throw new IllegalArgumentException("use --serial");

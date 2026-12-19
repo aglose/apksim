@@ -85,6 +85,7 @@ final class Store {
   static byte[] toBytes(RecordInternal<?> r) {
     Parcel p = Parcel.obtain();
     try {
+      p.writeInt(r.getRecordType());
       r.writeToParcel(p);
       return p.marshall();
     } finally {
@@ -97,9 +98,7 @@ final class Store {
     try {
       p.unmarshall(b, 0, b.length);
       p.setDataPosition(0);
-      RecordInternal<?> r = InternalExternalRecordConverter.getInstance().newInternalRecord(type);
-      r.populateUsing(p);
-      return r;
+      return InternalExternalRecordConverter.getInstance().newInternalRecord(p);
     } finally {
       p.recycle();
     }

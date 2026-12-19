@@ -210,12 +210,14 @@ public final class HealthService {
   /** The permission that reads records of [type]: the one of its permission category (heart rate's for HeartRateRecord). */
   private static String readPermission(int type) {
     HealthConnectMappings m = HealthConnectMappings.getInstance();
-    return m.getHealthReadPermission(m.getHealthPermissionCategoryForRecordType(type));
+    int category = m.getHealthPermissionCategoriesForRecordType(type).iterator().next();
+    return m.getHealthReadPermission(category);
   }
 
   private static String writePermission(int type) {
     HealthConnectMappings m = HealthConnectMappings.getInstance();
-    return m.getHealthWritePermission(m.getHealthPermissionCategoryForRecordType(type));
+    int category = m.getHealthPermissionCategoriesForRecordType(type).iterator().next();
+    return m.getHealthWritePermission(category);
   }
 
   /** The platform's message for a missing permission, as an ERROR_SECURITY (HealthConnectClient throws SecurityException). */
@@ -541,8 +543,8 @@ public final class HealthService {
   // ---------------------------------------------------------------- changes
 
   public void getChangeLogToken(AttributionSource source, ChangeLogTokenRequest req, IGetChangeLogTokenCallback cb) {
-    List<Integer> types = req.getRecordTypesList();
-    if (types == null || types.isEmpty()) {
+    List<Integer> types = req.getRecordTypeIds() == null ? List.of() : new ArrayList<>(req.getRecordTypeIds());
+    if (types.isEmpty()) {
       health.answer(() -> cb.onError(exception(HealthConnectException.ERROR_INVALID_ARGUMENT, "Requested record types must not be empty")));
       return;
     }
@@ -554,7 +556,8 @@ public final class HealthService {
     }
     String token;
     synchronized (health.lock) {
-      token = Token.encode(health.store().seq, types, req.getPackageNamesToFilter());
+      List<String> origins = req.getPackageNamesToFilter() == null ? List.of() : new ArrayList<>(req.getPackageNamesToFilter());
+      token = Token.encode(health.store().seq, types, origins);
     }
     health.answer(() -> cb.onResult(new ChangeLogTokenResponse(token)));
   }
@@ -604,7 +607,7 @@ public final class HealthService {
           deleted.add(new ChangeLogsResponse.DeletedLog(c.uuid(), c.time()));
         }
       }
-      out = new ChangeLogsResponse(new RecordsParcel(upserted), deleted, Token.encode(last, t.types(), t.origins()), more);
+      out = new ChangeLogsResponse(upserted, deleted, List.of(), List.of(), Token.encode(last, t.types(), t.origins()), more);
     }
     ChangeLogsResponse answer = out;
     health.answer(() -> cb.onResult(answer));
