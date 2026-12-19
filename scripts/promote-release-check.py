@@ -15,8 +15,10 @@ run with `promote`) reaches ghcr.io and GitHub's API, so what would break there 
   digest (no tag moves) and then tagged, the same digests a second time, and the refusals.
 - The same from candidates in a repository of their own, as release.yml has them: the token also asks to pull there,
   each layer is mounted (no big layer read or sent) and the image is the one a candidate beside the target gives; with a
-  registry that does not mount, each layer is copied and arrives whole; a layer that comes back wrong refuses, pushes
-  no manifest and deletes the upload it opened.
+  registry that does not mount, or answers the mount with an error, each layer is copied and arrives whole; a read
+  that ends early is read again, and a PATCH that is stored and answered with an error goes whole to a new upload;
+  a layer that comes back wrong refuses, pushes no manifest and deletes the upload it opened; a candidate from any
+  other repository is refused.
 - cmd_promote end to end (the GitHub side faked): the outputs release.yml reads, and no tag moved.
 - gh: a failed call is tried again.
 
@@ -238,6 +240,9 @@ REPOS = {"aglose/apksim": MAIN, "aglose/apksim-candidate": CAND}
 BLOBS, MANIFESTS, TAGS, LOG, BAD = MAIN.blobs, MAIN.manifests, MAIN.tags, [], []
 TOKENS, OPEN, COPIES = {}, {}, []  # each token's scopes; uploads begun and not ended; big layers read or sent
 MOUNTS, COPYING, CORRUPT = [True], [False], [False]  # what the registry does, and what a check expects of it
+# MOUNTS[0] is True, False (an upload is opened instead) or a status the mount is refused with. SHORT: how many reads
+# of a big layer end early. LOST: how many PATCHes are stored and then answered 502, as when the answer is lost.
+SHORT, LOST = [0], [0]
 
 
 def store(data, repo=MAIN):
@@ -311,9 +316,11 @@ odd_image = seed_image("amd64", pr.DOCKER_MANIFEST, aot="0.0.0-ci.fffffff")  # a
 own_amd = seed_image("amd64", pr.DOCKER_MANIFEST, repo=CAND, salt=b"own")
 own_arm = seed_image("arm64", pr.OCI_MANIFEST, plain=True, repo=CAND, salt=b"own")
 own_bad = seed_image("amd64", pr.DOCKER_MANIFEST, repo=CAND, salt=b"bad")  # the one whose big layer reads wrong
+own_403 = seed_image("amd64", pr.DOCKER_MANIFEST, repo=CAND, salt=b"refused")  # the one whose mount is refused
+own_lost = seed_image("amd64", pr.DOCKER_MANIFEST, repo=CAND, salt=b"lost")  # the one sent over a bad connection
 CAND.tags.update(amd64=own_amd, arm64=seed_index(own_arm, CAND))
 BIG = [layer["digest"] for repo, d in ((MAIN, amd_image), (MAIN, arm_image), (MAIN, odd_image), (CAND, own_amd),
-                                       (CAND, own_arm), (CAND, own_bad))
+                                       (CAND, own_arm), (CAND, own_bad), (CAND, own_403), (CAND, own_lost))
        for layer in json.loads(repo.manifests[d][1])["layers"] if layer["size"] > pr.STAMP_LAYER_MAX]
 
 
@@ -344,6 +351,9 @@ class Registry(BaseHTTPRequestHandler):
             if d in BIG:
                 self.big(path)
             data = next(repo.blobs[d] for repo in REPOS.values() if d in repo.blobs)
+            if SHORT[0] and d in BIG:
+                SHORT[0] -= 1
+                return self.send(200, data[:len(data) // 2])
             return self.send(200, data[:-1] + bytes([data[-1] ^ 1]) if CORRUPT[0] and d in BIG else data)
         if host.startswith("127.0.0.1"):
             BAD.append(f"{self.command} {path} went to the storage host")
@@ -396,15 +406,20 @@ class Registry(BaseHTTPRequestHandler):
             d, source = query.get("mount", [""])[0], query.get("from", [""])[0]
             if d and f"repository:{source}:pull" not in [x.removesuffix(",push") for x in TOKENS[token]]:
                 BAD.append(f"mount from {source} with a token for {TOKENS[token]}")
-            elif d and MOUNTS[0] and d in REPOS[source].blobs:
+            elif d and MOUNTS[0] is True and d in REPOS[source].blobs:
                 repo.blobs[d] = REPOS[source].blobs[d]
                 return self.send(201, b"", [("Location", f"/v2/{name}/blobs/{d}"), ("Docker-Content-Digest", d)])
+            elif d and MOUNTS[0]:
+                return self.send(MOUNTS[0])
             session = str(uuid.uuid4())
             OPEN[session] = b""
             return self.send(202, b"", [("Location", f"/v2/{name}/blobs/uploads/{session}?_state=x")])
         if ref.startswith("uploads/") and ref[8:] in OPEN:
             if self.command == "PATCH":
                 OPEN[ref[8:]] += data
+                if LOST[0]:
+                    LOST[0] -= 1
+                    return self.send(502)
                 return self.send(202, b"", [("Location", f"/v2/{name}/blobs/uploads/{ref[8:]}?_state=y")])
             if self.command == "DELETE":
                 del OPEN[ref[8:]]
@@ -529,6 +544,33 @@ MOUNTS[0], COPYING[0], CORRUPT[0] = True, False, False
 check(len(MANIFESTS) == manifests and layers_of(own_bad)[0] not in BLOBS and not OPEN
       and sum(1 for c, _, _ in LOG[seen:] if c == "DELETE") == 1 and not BAD,
       "and then no layer and no manifest is pushed, and the upload it opened is deleted")
+# A registry that refuses the mount outright (a token that may not mount from there): copied all the same.
+MOUNTS[0], COPYING[0], seen, copies = 403, True, len(LOG), len(COPIES)
+refused = pr.promote_image(f"{RC}@{own_403}", "1.2.3", R, "linux/amd64", True, CV)
+MOUNTS[0], COPYING[0] = True, False
+check(promoted_as_candidate(refused, own_403, CAND) and all(BLOBS.get(d) == CAND.blobs[d] for d in layers_of(own_403))
+      and len(mounts_since(seen)) == 1 and sum(1 for c, _, _ in LOG[seen:] if c == "PATCH") == 1
+      and len(COPIES) == copies + 2 and not OPEN and not BAD,
+      "promote_image where the registry answers the mount with 403: the layer copied through an upload of its own"
+      + (f"; but {BAD[:3]}" if BAD else ""))
+# A read that ends early is read again; a PATCH the registry stored and answered with an error is not sent to that
+# upload again (it would be there twice): the upload is deleted and the layer sent whole to a new one.
+MOUNTS[0], COPYING[0], SHORT[0], LOST[0], seen, sleep = False, True, 1, 1, len(LOG), pr.time.sleep
+pr.time.sleep = lambda s: None
+try:
+    lost = pr.promote_image(f"{RC}@{own_lost}", "1.2.3", R, "linux/amd64", True, CV)
+finally:
+    pr.time.sleep = sleep
+MOUNTS[0], COPYING[0] = True, False
+since = [c for c, _, _ in LOG[seen:]]
+check(promoted_as_candidate(lost, own_lost, CAND) and all(BLOBS.get(d) == CAND.blobs[d] for d in layers_of(own_lost))
+      and since.count("PATCH") == 2 and since.count("DELETE") == 1 and not SHORT[0] and not LOST[0]
+      and sum(1 for c, _, p in LOG[seen:] if c == "GET" and p.startswith("/storage/") and p.split("/")[2] in BIG) == 2
+      and not OPEN and not BAD,
+      "a layer whose read ends early is read again, and one whose PATCH is answered 502 goes whole to a new upload"
+      + (f"; but {BAD[:3]}" if BAD else ""))
+refuses("a candidate from some other repository", lambda: pr.promote_image(
+    f"{HOST}/aglose/other@{own_amd}", "1.2.3", R, "linux/amd64", True, CV), "-candidate")
 refuses("a candidate of another version", lambda: pr.promote_image(
     amd_candidate, "1.2.4", R, "linux/amd64", True, "0.0.0-ci.fffffff"), "is version")
 refuses("a stamp file saying another version", lambda: pr.promote_image(

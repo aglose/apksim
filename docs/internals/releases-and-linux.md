@@ -126,16 +126,21 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   5 s after the push began, its runner 5 s later, the guard 1.2 s, the promotion 45 s, the draft with its three files
   12.6 s, the three image tags 4.1 s), against 20.6. All 12 legs then passed on the released images, 12 min after
   the draft.
-- **The candidates' own package** (`ghcr.io/aglose/apksim-candidate`, tags `amd64` and `arm64`; until 0.96.0 they
-  were `ghcr.io/aglose/apksim:candidate-ARCH`). The package's page on GitHub offers its newest pushed tag to pull, so
+- **The candidates' own package** (`ghcr.io/aglose/apksim-candidate`, tags `amd64` and `arm64`; through release
+  0.96.0 they were `ghcr.io/aglose/apksim:candidate-ARCH`). The package's page on GitHub offers its newest pushed tag to pull, so
   after every merge it said `docker pull ghcr.io/aglose/apksim:candidate-amd64`, not a release. Now the released
   image's package gets pushes from releases only (and a dry run's untagged ones). The first push from `main` makes the
   new package with the workflow's token, which gives this repository's workflows access to it; it is private until
   made public in its settings, which nothing needs (only `promote` reads it). Checked: `promote-release-check.py`
-  (a fake registry with two repositories: mounted, not mounted and copied, a layer that reads back wrong), and by hand
-  against `registry:2` with a released arm64 image as the candidate: 14 layers mounted in 0.1 s, the same digest as
-  promoting within one repository, and with every mount refused 14 layers copied in 4.6 s (50 MB peak memory), the
-  result pulled and run. `promote-check` does the mounted case in CI. Not checked before it ran on `main`: that
+  (a fake registry with two repositories: mounted, not mounted and copied, a mount answered 403, a read that ends
+  early, a `PATCH` stored and answered 502, a layer that reads back wrong), and by hand against `registry:2` with a
+  released arm64 image as the candidate: 14 layers mounted in 0.1 s, the same digest as promoting within one
+  repository; with an upload opened instead, and with the mount answered 403, 14 layers copied in 3.3 s (under
+  50 MB peak memory); with one `PATCH`'s answer lost, that upload deleted and the layer sent again; the same digest
+  each time and the result pulled and run. A copied layer's `PATCH` and `PUT` are never sent twice to one upload
+  (registry:2 appends: the layer would be there twice and fail its digest): a failed upload is deleted and a new
+  one opened, three times at most. A candidate is taken from the target's repository or from `TARGET-candidate`
+  and no other. `promote-check` does the mounted case in CI. Not checked before it ran on `main`: that
   ghcr.io lets the workflow's token create the package, and that it honours the mount (else the copy runs, ~1 GB an
   image); `promote` failing either way builds the release from the tag, as before. The two old `candidate-ARCH` tags
   stay in the released image's package, on the last build pushed to them, until deleted by hand (its page, "Manage

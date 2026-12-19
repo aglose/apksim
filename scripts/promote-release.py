@@ -25,7 +25,7 @@ page on GitHub offers to pull). A release gives them its version, and nothing el
       push by digest only): the candidate's layers, then one layer that writes the version files the candidate's own
       last stamp wrote (work/release and app.aot.release, Dockerfile's last RUN) with VERSION, and the version label.
       Only manifests, the config and that layer are fetched or sent: the candidate's other layers stay in the
-      registry, so it takes seconds. TARGET may be another repository on the candidate's registry (as a release's
+      registry, so it takes seconds. TARGET may be REPO where the candidate is in REPO-candidate (as a release's
       is): each layer it lacks is mounted from the candidate's (no bytes move), or, where the registry does not
       mount, copied through a temporary file.
   promote-release.py index TARGET REF...
@@ -89,6 +89,10 @@ LAYER_TYPE = {OCI_MANIFEST: "application/vnd.oci.image.layer.v1.tar+gzip",
 # promote-check's arm64 one, loaded on an amd64 runner, did). The added layer is gzip whatever the others are.
 GZIP_LAYERS = tuple(LAYER_TYPE.values())
 TAR_LAYERS = ("application/vnd.oci.image.layer.v1.tar", "application/vnd.docker.image.rootfs.diff.tar")
+# Where main's candidates are: the released image's repository with this after its name (release.yml's `image` job).
+# A candidate from any other repository is refused.
+CANDIDATE_SUFFIX = "-candidate"
+UPLOAD_TIMEOUT = 900  # seconds for the registry to answer a copied layer's PATCH or PUT: over 1 GB to store
 
 
 def fail(msg):
@@ -244,9 +248,12 @@ class Registry:
             body = json.load(r)
         self.token = body.get("token") or body.get("access_token")
 
-    def request(self, method, path, data=None, headers=None, retry=True, stream=False):
+    def request(self, method, path, data=None, headers=None, retry=True, stream=False, accept=(), retries=4,
+                timeout=120):
         """(status, headers, body). data is bytes, or an open file (sent from its start, with a Content-Length in
-        headers). With stream, the body is the open response, for the caller to read and close."""
+        headers). With stream, the body is the open response, for the caller to read and close. An error status in
+        accept is returned, not fatal. retries is how often a request the registry failed or never answered is sent
+        again: 0 for one that is not safe to send twice (an upload's PATCH appends)."""
         url = path if path.startswith("http") else f"{self.base}/v2/{self.repo}/{path}"
         for attempt in range(5):
             if hasattr(data, "seek"):
@@ -255,7 +262,7 @@ class Registry:
             if self.token and urllib.parse.urlsplit(url).netloc == self.host:
                 req.add_header("Authorization", f"Bearer {self.token}")
             try:
-                r = self.opener.open(req, timeout=120)
+                r = self.opener.open(req, timeout=timeout)
                 if stream:
                     return r.status, {k.lower(): v for k, v in r.headers.items()}, r
                 with r:
@@ -267,12 +274,14 @@ class Registry:
                 if e.code in (301, 302, 303, 307, 308) and method in ("GET", "HEAD"):
                     url = urllib.parse.urljoin(url, e.headers["Location"])
                     continue
-                if e.code in (429, 500, 502, 503, 504) and attempt < 4:
+                if e.code in (429, 500, 502, 503, 504) and attempt < retries:
                     time.sleep(2 * (attempt + 1))
                     continue
+                if e.code in accept:
+                    return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
                 fail(f"{method} {url}: HTTP {e.code} {e.read()[:300]!r}")
             except urllib.error.URLError as e:
-                if attempt < 4:
+                if attempt < retries:
                     time.sleep(2 * (attempt + 1))
                     continue
                 fail(f"{method} {url}: {e}")
@@ -331,15 +340,24 @@ class Registry:
         if self.has_blob(d):
             return "there"
         q = urllib.parse.urlencode({"mount": d, "from": src.repo})
-        status, h, _ = self.request("POST", f"blobs/uploads/?{q}", data=b"", headers={"Content-Length": "0"})
+        # 201: mounted. 202: not mounted (the registry does not mount), and an upload is open. An error (the token
+        # may not mount from src, say) is no reason to give up either: the copy opens an upload of its own.
+        status, h, _ = self.request("POST", f"blobs/uploads/?{q}", data=b"", headers={"Content-Length": "0"},
+                                    accept=(400, 401, 403, 404, 405))
         if status == 201:
             return "mounted"
-        # 202: not mounted (the registry does not mount, or the token cannot read src), and an upload is open.
         uploads = f"{self.base}/v2/{self.repo}/blobs/uploads/"
-        loc = urllib.parse.urljoin(uploads, h["location"])
+        loc = urllib.parse.urljoin(uploads, h["location"]) if status == 202 else None
+
+        def drop():
+            try:  # the upload it opened, which the registry would else keep for a while
+                self.request("DELETE", loc, retries=0, accept=range(400, 600))
+            except BaseException:
+                pass
+
         try:
             with tempfile.TemporaryFile() as f:
-                for attempt in range(3):  # a read that breaks off is started again; a wrong blob is not
+                for attempt in range(3):  # a read that breaks off or ends early is started again; a wrong blob is not
                     f.seek(0)
                     f.truncate()
                     sha, n = hashlib.sha256(), 0
@@ -350,6 +368,8 @@ class Registry:
                                 sha.update(chunk)
                                 f.write(chunk)
                                 n += len(chunk)
+                        if n < size:
+                            raise OSError(f"ended after {n} of {size} bytes")
                         break
                     except (OSError, http.client.HTTPException) as e:
                         if attempt == 2:
@@ -357,18 +377,34 @@ class Registry:
                         time.sleep(2 * (attempt + 1))
                 if (f"sha256:{sha.hexdigest()}", n) != (d, size):
                     fail(f"blob {d} ({size} bytes) of {src.repo} came back as sha256:{sha.hexdigest()} ({n} bytes)")
-                # As `docker push` sends a layer: the bytes in one PATCH, then a PUT that names the digest.
-                _, h, _ = self.request("PATCH", loc, data=f, headers={
-                    "Content-Type": "application/octet-stream", "Content-Length": str(size)})
-                loc = urllib.parse.urljoin(uploads, h["location"])
-                sep = "&" if "?" in loc else "?"
-                self.request("PUT", f"{loc}{sep}digest={urllib.parse.quote(d)}", data=b"",
-                             headers={"Content-Length": "0"})
+                # As `docker push` sends a layer: the bytes in one PATCH, then a PUT that names the digest. Neither
+                # is sent twice to one upload (a PATCH that arrived and was not answered would be there twice):
+                # an upload that fails is dropped and another one opened.
+                for attempt in range(3):
+                    try:
+                        if attempt and self.has_blob(d):
+                            break  # the PUT arrived, and its answer did not
+                        if loc is None:
+                            _, h, _ = self.request("POST", "blobs/uploads/", data=b"", headers={"Content-Length": "0"})
+                            loc = urllib.parse.urljoin(uploads, h["location"])
+                        _, h, _ = self.request("PATCH", loc, data=f, retries=0, timeout=UPLOAD_TIMEOUT, headers={
+                            "Content-Type": "application/octet-stream", "Content-Length": str(size)})
+                        loc = urllib.parse.urljoin(uploads, h["location"])
+                        sep = "&" if "?" in loc else "?"
+                        self.request("PUT", f"{loc}{sep}digest={urllib.parse.quote(d)}", data=b"", retries=0,
+                                     timeout=UPLOAD_TIMEOUT, headers={"Content-Length": "0"})
+                        loc = None
+                        break
+                    except (SystemExit, OSError, http.client.HTTPException):
+                        if loc:
+                            drop()
+                            loc = None
+                        if attempt == 2:
+                            raise
+                        time.sleep(2 * (attempt + 1))
         except BaseException:
-            try:
-                self.request("DELETE", loc)  # the upload it opened, which the registry would else keep for a while
-            except BaseException:
-                pass
+            if loc:
+                drop()
             raise
         return "copied"
 
@@ -412,6 +448,8 @@ def promote_image(candidate, version, target, platform, insecure=False, from_ver
     if dst.host != src.host:
         fail("the target must be on the candidate's registry (its layers are mounted, not sent)")
     across = dst.repo != src.repo
+    if across and src.repo != dst.repo + CANDIDATE_SUFFIX:
+        fail(f"the candidate must be in the target's repository or in {dst.repo}{CANDIDATE_SUFFIX}")
     if across:
         dst.reads.append(src.repo)
     if tag and tag.startswith("sha256:"):
