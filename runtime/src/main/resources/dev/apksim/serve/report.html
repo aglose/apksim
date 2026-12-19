@@ -36,6 +36,7 @@ body.embed #reportCard, body.embed #inspectCard, body.embed #insp { display: non
     files, which may hold sign-in state) from a checkpoint. Share the zip only where that may go; untick to leave it out.</div>
   <div class="row"><button id="reportBtn" title="Saves the last minutes of this session (input and log), a screenshot, the device's settings and your note into one download">Download report</button></div>
   <div class="hint" id="reportHint"></div>
+  <a id="reportTrace" hidden>Open recording and take control</a>
 </div>
 <div class="card" id="inspectCard">
   <h2>Network</h2>
@@ -82,9 +83,11 @@ onText = t => {
   else if (t.startsWith("r rec: saved ")) { const w = saved; saved = null; if (w) w(t.slice(13).trim()); }
   // Only an error answers the save: the answer to the `rec on` at the session's start (or any other rec line) may come late.
   else if (t.startsWith("r rec: error") && saved) { const w = saved; saved = null; w(null, t.slice(7)); }
+  if (t === "r replay complete, live input enabled" && info && info.rec && params.get("report") !== "0") send("rec on input logcat");
   baseOnText(t);
 };
 function sessionInfo(i) {
+  $r("reportTrace").hidden = true;
   info = i; sid = i.id; exchanges.length = 0; selected = 0; saved = null;
   $r("reportCard").classList.toggle("on", i.rec === true && params.get("report") !== "0");
   $r("inspectCard").classList.toggle("on", i.inspect === true);
@@ -132,7 +135,16 @@ async function recording(mine) {
   if (!id) return null;
   for (let i = 0; i < 20; i++) {  // 404 until the instance has written it
     const r = await fetch(base + withToken("api/sessions/" + mine.sid + "/recordings/" + id));
-    if (r.ok) { const b = new Uint8Array(await r.arrayBuffer()); live(); return b; }
+    if (r.ok) {
+      const b = new Uint8Array(await r.arrayBuffer());
+      live();
+      if (!mine.ws.onMac && !embed && !viewer) {
+        const link = $r("reportTrace");
+        link.href = base + "trace?" + new URLSearchParams({app: startedApp, session: mine.sid, rec: id});
+        link.hidden = false;
+      }
+      return b;
+    }
     await new Promise(r => setTimeout(r, 500));
     live();
   }
@@ -145,6 +157,7 @@ function settings() {
     page: location.origin + base + (q.toString() ? "?" + q : "") };
 }
 $r("reportBtn").onclick = async () => {
+  $r("reportTrace").hidden = true;
   const btn = $r("reportBtn");
   btn.disabled = true;
   // Everything the report holds is taken from this session now, and the work stops if the session is replaced meanwhile

@@ -357,6 +357,13 @@ HTTP).
   `rec checkpoint now` and `rec save [SECONDS]` (never a file name). `rec save` is answered `r rec: saved RID` and the
   server writes `STATE/serve/logs/rec-ID/RID.apkrec`; `GET /api/sessions/ID/recordings/RID` streams it (`404` until it
   is written) and it is kept with the logs, a week, after the session ends. Redaction is the recorder's own.
+- **Take control of a recording** with `--allow-rec`. Follow the link after **Download report** or open
+  `/trace?app=APP&session=ID&rec=RID` with the server's token cookie. Select a time and choose **Go live from here**
+  (docs/trace-viewer.md). The new session counts towards `--max` and has its own copy of the checkpoint data.
+  The socket takes `/ws?app=APP&replay=ID.RID&until=N&replayNetwork=recorded`, with N in milliseconds
+  from the checkpoint, inclusive. `recorded` keeps the HAR, `handoff` uses it until the cutoff and then
+  switches to live requests, and `live` allows real requests from launch. Only recordings saved here work.
+  Input is ignored until `r replay complete, live input enabled`. A shared viewer key cannot start a replay.
 - `GET /api/sessions/ID/log` (token required, like everything but health): the tail of that session's log as
   `text/plain`, at most 200 lines and 64 KB, each line cut at 400 characters and control characters replaced. `ID` is
   the session's id (the `i` message, the `id` in `/api/status`), which only its tab and whoever the tab tells know.

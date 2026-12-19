@@ -107,6 +107,11 @@ the browser:
 | `recording.apkrec` | `rec save 300`: the last five minutes of input and log and a checkpoint, which is **a copy of the app's data** (databases, preferences, files: sign-in state too) (docs/flight-recorder.md), served by `GET /api/sessions/ID/recordings/RID` as before. The card says so and has a box to leave it out |
 | `network.json` | the exchanges the inspector listed, when it is on |
 
+After the report downloads, **Open recording and take control** opens the hosted recording in the same tab
+and ends the original session. Select a time and choose **Go live from here** to start a new copy. When the
+report has no recorded network responses, this requires choosing live requests, which can repeat real actions.
+See docs/trace-viewer.md. The link is for server sessions outside an embed.
+
 With `--issue-url 'https://github.com/OWNER/REPO/issues/new?title={title}&body={body}'` the page then opens that address in
 a new tab of the reviewer's own browser (opened at the click and pointed at the address once the report is made; a blocked tab leaves a link), with `{title}` the note's first line and `{body}` the note and the settings in a few
 lines, URL-encoded (at most 4,000 characters), and says to attach the zip there. The template is checked at the server's start: https,

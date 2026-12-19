@@ -278,6 +278,9 @@ final class Crash {
         String n = p.getFileName().toString();
         boolean crash = n.startsWith("core") || n.startsWith("hs_err_pid");
         boolean log = (n.endsWith(".log") || n.endsWith(".access")) && !n.startsWith("hs_err_pid");
+        // Unpacked takeover data left by a server that was killed. Session normally removes it on exit.
+        if (n.matches("replay-[0-9]+") && Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            && Files.getLastModifiedTime(p).toMillis() < logCutoff) SlotPack.deleteTree(p);
         if (!Files.isRegularFile(p)) continue;
         long m = Files.getLastModifiedTime(p).toMillis();
         if (crash && m < dayAgo || log && m < logCutoff) Files.deleteIfExists(p);

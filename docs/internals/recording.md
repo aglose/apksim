@@ -48,4 +48,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the chosen moment. The option belongs to the replay subcommand, outside the launcher's option table.
 - `serve/TraceView`, `resources/dev/apksim/serve/trace-viewer.html`: `apksim rec view [FILE]`, the static trace viewer for
   `.apkrec` and zipped failure bundles (docs/trace-viewer.md; `scripts/trace-viewer-check.py`, `--update-csp` after editing its script).
+- `ReplayPlan.hosted` shares the CLI's clock, device and cutoff calculation. It takes the catalog APK
+  only after matching the package and SHA-256, extracts just the named inputs with size limits and
+  checks journal commands against the tab's allowed commands. It skips the password store, autofill,
+  AVI and pixel comparisons. `liveAtCutoff` switches the network after collecting the replay report.
 - `--coverage DIR` (`dex/Coverage`, `CoverageDump`, `scripts/coverage.py`): hits per method and line of `--instrument` runs, JaCoCo XML, LCOV and HTML. `coverage-diff.py` compares the merged report with a PR (scripts-docs-ci.md, docs/coverage.md).

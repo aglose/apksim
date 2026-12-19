@@ -702,6 +702,7 @@ final class Replay {
       // not replaying the network
     }
     String asked = requests();
+    if ("true".equals(plan.getProperty("liveAtCutoff"))) dev.apksim.net.Net.leaveReplay();
     if (journey != null) {
       try {
         System.err.println("[apksim] replay: journey " + journey.finish());

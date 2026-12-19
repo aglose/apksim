@@ -1,7 +1,7 @@
 # Trace viewer: a flight recording or a failure bundle in a browser tab
 
 One static page, `runtime/src/main/resources/dev/apksim/serve/trace-viewer.html` (inside `apksim.jar`, beside
-`serve.html`). It has no server, no external script, font or request. It opens a `.apkrec` flight recording
+`serve.html`). It can run offline and needs no external script or font. It opens a `.apkrec` flight recording
 (docs/flight-recorder.md) or a zipped failure bundle from a test run (`--bundles`, docs/plan.md phase 5) by file
 picker or drag and drop, and reads the zip in the browser (central directory, then each entry on demand;
 `DecompressionStream` for deflate).
@@ -15,9 +15,23 @@ apksim rec view --no-open FILE     # prints the URL only
 `rec view` is `serve/TraceView`, a plain-JVM class (like `serve` and `skin`): it binds 127.0.0.1 on a random port,
 answers only a `Host` of its own address (DNS rebinding), hands the page one file under an unguessable path, and exits
 once the page has been quiet for 2 minutes (`--linger`). The page also works from `file://`, or from any static host.
-**Where it lives:** inside the jar because releases already ship the jar and `serve` serves its siblings from there
-(the serve lane can add a route with `getResourceAsStream("trace-viewer.html")`); a `tools/` folder would have needed
-a change in `package-release.sh` and the Homebrew cask.
+
+## Go live from here
+
+On an `apksim serve --allow-rec` page, choose **Download report** with the recording included, then
+**Open recording and take control**. This leaves the original session. Select a moment on the timeline
+at or after the checkpoint and choose **Go live from here**. The same tab shows a new, interactive
+session once the app has replayed the input through that moment. An unfinished touch is cancelled.
+Replaying takes roughly the time from the checkpoint to the selection. App timers keep running afterwards.
+
+**Recorded responses** keeps using the recording's HTTP archive (HAR). Choose **Live after replay**
+to switch to real requests at the selected point. The default report records input and logs. If the
+recording has no HAR, the button stays disabled until you choose **Live from the start**. This can
+repeat real actions such as submitting a form. The server's network restrictions still apply.
+
+The server needs the original build and recording. Redacted input stays masked, so a sign-in may
+give a different result. This handoff skips screen comparison. A file opened locally or dropped
+into the viewer stays local and has no takeover button.
 
 ## What it shows
 
@@ -46,7 +60,7 @@ same as 50.
 A recording can hold the app's network calls, its logs, its screen and what was typed (docs/flight-recorder.md
 "Privacy"), and the page says so at the top. Everything read from the file reaches the DOM through `textContent` or a
 blob URL; there is no `innerHTML`, `eval`, or handler built from data. A `<meta>` CSP allows only the page's own script and
-style by SHA-256 hash (`default-src 'none'`; images from `blob:`; `connect-src 'self'` for `rec view`). After editing
+style by SHA-256 hash (`default-src 'none'`; images from `blob:`; `connect-src 'self'` for `rec view` and hosted recordings). After editing
 the script or style run `scripts/trace-viewer-check.py --update-csp`; the check (and CI's smoke job, `--csp-only`)
 fails if the hashes are stale. Limits: zip64 is refused; the log's zone is a guess; one entry may unpack to at most 512 MB (a zip bomb is refused with a message); the page reads the whole `.avi`
 and `network.har` into memory (a full 64 MB screen ring is the largest part).
@@ -72,8 +86,5 @@ Not measured: a recording near its rings' budgets (64 MB of frames and bodies).
 
 ## Hooks for other lanes
 
-- `serve/`: a route that returns the page needs `Http` to send `getResourceAsStream("trace-viewer.html")` as
-  `text/html` (the way `serve.html` is sent); a recording's download link can then open `…/trace-viewer.html?src=URL`
-  if the page's `connect-src` is widened to that origin (today `'self'`, and `src` must be `/rec/<token>`).
 - `scripts/instrument.py`'s `index.html` of bundles: zip each bundle's folder and link it, or give the viewer the folder
   zipped; the one-line change is writing `<bundle>.zip` beside the folder and linking it with "open in the trace viewer".

@@ -949,7 +949,7 @@ SERVE2_NAME=apksim-serve-slow-$$ SERVE2_PORT=7403
 # It also hands out a fixture skin (--skins, docs/serve.md "Skins"): /api/skins and its images, checked below.
 rm -rf "$OUT/skins" && python3 "$ROOT/scripts/serve-skin-check.py" --write-fixture "$OUT/skins"
 docker run -d --name "$SERVE2_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE2_PORT:8080" -v "$OUT:/work" "$IMAGE" \
-  serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --in-flight 4 --skins /work/skins >/dev/null
+  serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --in-flight 4 --skins /work/skins --allow-rec >/dev/null
 # One trap for every container: both servers' logs are copied before either is removed.
 trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker logs "$SERVE_NAME" > "$OUT/serve.log" 2>&1 || true
@@ -959,6 +959,8 @@ trap 'docker logs "$NAME" > "$OUT/run.log" 2>&1 || true; docker rm -f "$NAME" >/
   docker rm -f "$SERVE_NAME" "$SERVE2_NAME" >/dev/null 2>&1 || true' EXIT
 for _ in $(seq 1 60); do curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.token")" "http://127.0.0.1:$SERVE2_PORT/api/health" >/dev/null && break; sleep 1; done
 python3 "$ROOT/scripts/serve-skin-check.py" --api "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" | tee "$OUT/serve-skin-check.log"
+python3 "$ROOT/scripts/takeover-check.py" "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" \
+  --disabled-url "http://127.0.0.1:$SERVE_PORT" | tee "$OUT/takeover-check.log"
 python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" --ack-delay 200 --in-flight 4 \
   | tee "$OUT/serve-check-slow.log"
 # The same link against the first serve, at the default --in-flight: during a drag the window covers the link and the

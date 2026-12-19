@@ -135,7 +135,7 @@ public final class ReplayPlan {
       if (!pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) throw new Refused("bad package in the manifest: " + pkg);
 
       if (until != null && input.equals("none")) throw new Refused("--until-ms needs the input journal enabled");
-      long cutoff = until == null ? -1 : cutoffUptime(z, cp, map(m.get("window")), until);
+      long cutoff = until == null ? -1 : cutoffUptime(z, cp, map(m.get("window")), until, null);
       Path apk = apk(m, bundle, apkArg);
 
       // The bundle's parts, where the instance reads them; the data into a slot of its own.
@@ -182,71 +182,17 @@ public final class ReplayPlan {
       Files.createDirectories(out);
       boolean har = !live && Files.isRegularFile(dir.resolve("network.har"));
 
-      Map<String, Object> device = map(cp.get("device"));
-      // The app's wall clock at the checkpoint: the simulated one when recorded (SimClock), else the real one. At launch,
-      // so the Application and its providers see that date; Replay sets it again once the stack is rebuilt. A --clock
-      // given to the replay comes after and wins.
-      long clock = device != null && device.get("clock") instanceof Number n ? n.longValue() : Math.round(dnum(cp.get("wall")));
-
-      Properties p = new Properties();
-      if (clock > 0) p.setProperty("clock", String.valueOf(clock));
-      p.setProperty("bundle", bundle.toString());
-      p.setProperty("apk", apk.toString());
-      p.setProperty("out", out.toString());
+      Properties p = properties(bundle, apk, out, until, cutoff, data != null, har ? "har" : live ? "live" : "live (the recording has no net channel)");
       p.setProperty("compare", compare);
       if (threshold != null) p.setProperty("threshold", threshold);
       if (journey) p.setProperty("journey", "true");
       p.setProperty("input", input);
-      if (until != null) {
-        p.setProperty("untilMs", until.toString());
-        p.setProperty("cutoffUptime", Long.toString(cutoff));
-      }
-      p.setProperty("network", har ? "har" : live ? "live" : "live (the recording has no net channel)");
-      p.setProperty("data", data != null ? "restored" : "none in the bundle");
-      java.io.ByteArrayOutputStream planned = new java.io.ByteArrayOutputStream();
-      p.store(planned, "apksim replay");
-      Files.write(dir.resolve("plan.properties"), planned.toByteArray());
-      digests.put("plan.properties", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(planned.toByteArray())));
-      Files.writeString(dir.resolve("started"), String.valueOf(System.currentTimeMillis()));
-
-      List<String> launch = new ArrayList<>();
-      launch.add("--replay-dir");
-      launch.add(dir.toString());
-      launch.add("--replay-out");
-      launch.add(out.toString());
-      launch.add("--data-slots");
-      launch.add(id);
-      launch.add("--no-autofill");  // a replay never signs anyone in with the owner's saved sign-ins
-      launch.addAll(deviceOptions(device));
-      // The device's kind as recorded, where its size alone would give another (a custom-size watch or TV skin); not
-      // when the replay names its own --device, which wins with its own kind.
-      if (device != null && device.get("kind") instanceof String kind && kind.matches("[a-z]+") && !pass.contains("--device")) {
-        launch.add("--jvm");
-        launch.add("-Dapksim.deviceKind=" + kind);
-      }
-      // A skin's shape (cutout, corners), before the app starts: Skinning.launch reads it, with or without that skin
-      // stored here.
-      if (device != null && device.get("skin") instanceof Map<?, ?> shape) {
-        @SuppressWarnings("unchecked") Map<String, Object> skinShape = (Map<String, Object>) shape;
-        launch.add("--jvm");
-        launch.add("-Dapksim.skinShape=" + Skinning.encodeShape(skinShape));
-      }
-      if (clock > 0) {
-        launch.add("--clock");
-        launch.add(String.valueOf(clock));
-      }
+      List<String> launch = launchPlan(dir, cp, p, pass.contains("--device"), digests);
       if (har) {
-        // The recorded answers, as slow as they came, without replay's marker header: as the app got them.
-        launch.add("--network");
-        launch.add("replay");
-        launch.add(dir.resolve("network.har").toString());
-        launch.add("--network-replay-timing");
-        launch.add("recorded");
-        launch.add("--network-replay-mark");
-        launch.add("off");
-        // --loose: a request that differs from a recorded one only in query values (made at run time) gets its answer.
+        launch.addAll(recordedNetwork(dir));
         if (loose) launch.add("--network-loose");
       }
+      launch.addAll(List.of("--data-slots", id, "--no-autofill"));
       passwords(secrets, m, pkg, apk, state, live || !har, input, pass);
       if (!typed.isEmpty()) {
         typed.putAll(digests);
@@ -259,10 +205,117 @@ public final class ReplayPlan {
     }
   }
 
+  /**
+   * A serve session has already chosen its APK and reserved capacity. Only a recording saved on this server, only
+   * that exact build, and no password lookup or argument supplied by the tab. Serve imports data.zip into a fresh
+   * session slot with its usual package check and owns the lifetime of both the slot and dir.
+   */
+  public static List<String> hosted(Path bundle, Path apk, Path dir, long until, String network,
+      java.util.function.Predicate<String> allowed) throws Exception {
+    boolean live = network.equals("live");
+    try (ZipFile z = new ZipFile(bundle.toFile())) {
+      Files.createDirectory(dir.resolve("checkpoint"));
+      extract(z, "manifest.json", dir, 4 << 20);
+      Map<String, Object> m = map(Json.parse(Files.readString(dir.resolve("manifest.json"))));
+      if (m == null || !String.valueOf(m.get("format")).startsWith("apksim-flight-recording/")) throw new Refused("bad recording");
+      Map<String, Object> cp = map(m.get("checkpoint"));
+      if (cp == null) throw new Refused("the recording has no checkpoint");
+      if (!sha256(apk).equals(m.get("apkSha256")) || !ApkCache.manifestPackage(apk).equals(m.get("package"))) {
+        throw new Refused("the recording needs its original APK");
+      }
+      extract(z, "checkpoint/state.bin", dir, 64 << 20);
+      extract(z, "input.jsonl", dir, 64 << 20);
+      long cutoff = cutoffUptime(z, cp, map(m.get("window")), until, allowed);
+      if (!live) extract(z, "network.har", dir, 512 << 20);
+      boolean data = z.getEntry("checkpoint/data.zip") != null;
+      if (data) extract(z, "checkpoint/data.zip", dir, 1100 << 20);
+      Properties p = properties(bundle, apk, dir, until, cutoff, data, live ? "live" : "har");
+      if (network.equals("handoff")) p.setProperty("liveAtCutoff", "true");
+      p.setProperty("compare", "none");
+      p.setProperty("input", "all");
+      return launchPlan(dir, cp, p, false, null);
+    }
+  }
+
+  private static void extract(ZipFile z, String name, Path dir, int limit) throws IOException, Refused {
+    ZipEntry e = z.getEntry(name);
+    if (e == null) throw new Refused("the recording has no " + name);
+    if (e.getSize() > limit) throw new Refused("recording too large: " + name);
+    try (InputStream in = z.getInputStream(e); OutputStream out = Files.newOutputStream(dir.resolve(name), StandardOpenOption.CREATE_NEW)) {
+      byte[] buf = new byte[65536];
+      for (int n; (n = in.read(buf)) != -1; ) {
+        if ((limit -= n) < 0) throw new Refused("recording too large: " + name);
+        out.write(buf, 0, n);
+      }
+    }
+  }
+
+  /** The recorded answers, as slow as they came, without replay's marker header. */
+  public static List<String> recordedNetwork(Path dir) {
+    return List.of("--network", "replay", dir.resolve("network.har").toString(), "--network-replay-timing", "recorded",
+        "--network-replay-mark", "off");
+  }
+
+  private static Properties properties(Path bundle, Path apk, Path out, Long until, long cutoff, boolean data, String network) {
+    Properties p = new Properties();
+    p.setProperty("bundle", bundle.toString());
+    p.setProperty("apk", apk.toString());
+    p.setProperty("out", out.toString());
+    if (until != null) {
+      p.setProperty("untilMs", until.toString());
+      p.setProperty("cutoffUptime", Long.toString(cutoff));
+    }
+    p.setProperty("network", network);
+    p.setProperty("data", data ? "restored" : "none in the bundle");
+    return p;
+  }
+
+  /** The CLI and the hosted viewer start with the same clock and device. */
+  private static List<String> launchPlan(Path dir, Map<String, Object> cp, Properties p, boolean overrideDevice,
+      Map<String, String> digests) throws Exception {
+    Map<String, Object> device = map(cp.get("device"));
+    // The app's wall clock at the checkpoint: the simulated one when recorded (SimClock), else the real one. At launch,
+    // so the Application and its providers see that date; Replay sets it again once the stack is rebuilt. A --clock
+    // given to the replay comes after and wins.
+    long clock = device != null && device.get("clock") instanceof Number n ? n.longValue() : Math.round(dnum(cp.get("wall")));
+
+    if (clock > 0) p.setProperty("clock", String.valueOf(clock));
+    java.io.ByteArrayOutputStream planned = new java.io.ByteArrayOutputStream();
+    p.store(planned, "apksim replay");
+    Files.write(dir.resolve("plan.properties"), planned.toByteArray());
+    if (digests != null) digests.put("plan.properties", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(planned.toByteArray())));
+    Files.writeString(dir.resolve("started"), String.valueOf(System.currentTimeMillis()));
+
+    List<String> launch = new ArrayList<>();
+    launch.add("--replay-dir");
+    launch.add(dir.toString());
+    launch.add("--replay-out");
+    launch.add(p.getProperty("out"));
+    launch.addAll(deviceOptions(device));
+    // The device's kind as recorded, where its size alone would give another (a custom-size watch or TV skin); not
+    // when the replay names its own --device, which wins with its own kind.
+    if (device != null && device.get("kind") instanceof String kind && kind.matches("[a-z]+") && !overrideDevice) {
+      launch.add("--jvm");
+      launch.add("-Dapksim.deviceKind=" + kind);
+    }
+    // A skin's shape (cutout, corners), before the app starts: Skinning.launch reads it, with or without that skin
+    // stored here.
+    if (device != null && device.get("skin") instanceof Map<?, ?> shape) {
+      @SuppressWarnings("unchecked") Map<String, Object> skinShape = (Map<String, Object>) shape;
+      launch.add("--jvm");
+      launch.add("-Dapksim.skinShape=" + Skinning.encodeShape(skinShape));
+    }
+    if (clock > 0) {
+      launch.add("--clock");
+      launch.add(String.valueOf(clock));
+    }
+    return launch;
+  }
+
   /** The viewer scrubs by wall time (w), the Host dispatches by uptime (t). Interpolate between
    * the two surrounding samples, including the checkpoint and save at the ends of the journal. */
-  private static long cutoffUptime(ZipFile z, Map<String, Object> cp, Map<String, Object> window, long until)
-      throws IOException, Refused {
+  private static long cutoffUptime(ZipFile z, Map<String, Object> cp, Map<String, Object> window, long until,
+      java.util.function.Predicate<String> allowed) throws IOException, Refused {
     long start = (long) dnum(cp.get("wall"));
     long end = window == null ? 0 : (long) dnum(window.get("to"));
     if (start <= 0 || end < start) throw new Refused("--until-ms needs a dated checkpoint and window");
@@ -281,6 +334,11 @@ public final class ReplayPlan {
               || wall.longValue() <= 0) throw new Refused("--until-ms needs dated input events");
           long w = wall.longValue(), t = time.longValue();
           if (t < base) continue;
+          // A hosted journal must not give the tab a control command it could not send itself.
+          if (allowed != null && w <= selected && event.get("cmd") instanceof List<?> cmd) {
+            String lineText = String.join(" ", cmd.stream().map(String::valueOf).toList());
+            if (!allowed.test(lineText)) throw new Refused("the journal contains a command this server does not allow");
+          }
           if (w <= selected && w >= before) {
             before = w;
             lo = t;

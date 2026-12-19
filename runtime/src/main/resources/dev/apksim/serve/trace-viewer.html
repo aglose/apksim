@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BGUFQKA5ws4c6SWteOdPrNonff8ORJTTCGQK4p2Vo5M='; style-src 'sha256-eE1Qqm4s5Qfi864htGDbfEOwtBGQngXutIhQ3djQ7ws='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HFqF+XDHv9+gXvR7RcBpJhpDYgFpO5ClG4K3dH/bC5Q='; style-src 'sha256-8QL2cgxsoc87p4yLjCzo4KvP0ywLcZsOzbZ5hkpqFtk='; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>apksim trace viewer</title>
 <style>
 :root{--bg:#fff;--fg:#1b1f23;--dim:#6a737d;--line:#d8dee4;--panel:#f6f8fa;--acc:#0969da;--in:#0969da;--net:#1a7f37;--err:#cf222e;--warn:#9a6700;--db:#8250df;--cp:#bc4c00;--cur:#fff8c5}
@@ -31,6 +31,9 @@ body.loaded #app{display:flex}body.loaded #drop{display:none}
 #info dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:2px 10px}
 #info dt{color:var(--dim)}#info dd{margin:0;word-break:break-all}
 #bar{padding:0 12px 6px}
+#takeover{padding:4px 12px 8px}
+#goLive:enabled{background:var(--acc);color:var(--bg)}
+#goLive:disabled{opacity:.6;cursor:default}
 #tl{width:100%;height:78px;display:block;cursor:col-resize;border:1px solid var(--line);background:var(--panel);touch-action:none}
 #ctl{display:flex;gap:8px;align-items:center;margin-top:4px}
 #clock{min-width:150px}
@@ -63,7 +66,7 @@ pre.txt{flex:1;overflow:auto;margin:0;padding:6px;border:1px solid var(--line);w
 <body>
 <header><h1>apksim trace viewer</h1><span id="name" class="mono"></span>
 <label>Open a recording or failure bundle: <input type="file" id="file" accept=".apkrec,.zip"></label></header>
-<div id="notice">A recording can hold the app's network calls (URLs, headers, bodies), its logs, its screen and what was typed. Treat it like the device. This page reads the file in your browser and sends nothing anywhere.</div>
+<div id="notice">A recording can hold the app's network calls (URLs, headers, bodies), its logs, its screen and what was typed. Treat it like the device. Local files stay in your browser. Going live asks this server to replay its own recording.</div>
 <div id="err"></div>
 <div id="drop">Drop a <b>.apkrec</b> flight recording or a zipped <b>failure bundle</b> here, or use the file picker above.<br><span id="prog"></span></div>
 <div id="app">
@@ -71,6 +74,11 @@ pre.txt{flex:1;overflow:auto;margin:0;padding:6px;border:1px solid var(--line);w
  <div id="bar"><canvas id="tl"></canvas>
   <div id="ctl"><button id="prev" title="previous frame (Left)">&#9664;</button><button id="next" title="next frame (Right)">&#9654;</button>
    <span id="clock" class="mono"></span><span id="legend"></span></div></div>
+ <div id="takeover" hidden>
+  <label>Network <select id="replayNet"><option value="recorded">Recorded responses</option>
+   <option value="live">Live from the start (may repeat real requests)</option></select></label>
+  <button id="goLive" disabled>Go live from here</button> <span id="liveHint"></span>
+ </div>
  <div id="tabs"></div>
  <div id="panes"></div>
 </div>
@@ -210,6 +218,9 @@ var LEVELS = 'VDIWEF', TOUCH = { down: 1, move: 1, up: 1, cancel: 1 }, TOUCH2 = 
 
 var allLists = [], fileGen = 0, shotUrl = null, netTab = 'req', netCur = null, detailUrl = null, loadQ = Promise.resolve();
 function reset() {
+  $('takeover').hidden = true;
+  $('goLive').disabled = true;
+  $('replayNet').value = 'recorded';
   disposeLists();
   if (S && S.imgCache) Object.keys(S.imgCache).forEach(function (k) { URL.revokeObjectURL(S.imgCache[k]); });
   if (detailUrl) { URL.revokeObjectURL(detailUrl); detailUrl = null; }
@@ -249,7 +260,14 @@ async function loadNow(file) {
     else await loadBundle(zip, t0);
     document.body.classList.add('loaded');
     S.loadMs = Math.round(performance.now() - t0);
-    drawTimeline(); setTime(S.t0, true);
+    if (file === hostedFile && S.man) {
+      S.hosted = true;
+      S.hasHar = !!zip.entries['network.har'];
+      $('replayNet').options[1].textContent = S.hasHar ? 'Live after replay (may send real requests)' : 'Live from the start (may repeat real requests)';
+      S.checkpoint = zip.entries['checkpoint/state.bin'] && S.man.checkpoint && S.man.checkpoint.wall;
+      $('takeover').hidden = false;
+    }
+    drawTimeline(); setTime(S.hosted && S.checkpoint || S.t0, true);
   } catch (e) { fail('Could not read ' + file.name + ': ' + (e && e.message || e)); }
 }
 
@@ -598,6 +616,7 @@ function geomTime() { // the last input that changed the display's geometry: tou
 function setTime(t, quiet) {
   if (S.kind !== 'recording') return;
   S.t = Math.max(S.t0, Math.min(S.t1, t));
+  if (S.hosted) liveTime();
   $('clock').textContent = fmtT(S.t - S.t0) + ' / ' + fmtT(S.t1 - S.t0);
   drawCursor(); syncLists(true);
   var marks = $('marks'); marks.textContent = '';
@@ -638,9 +657,40 @@ $('file').addEventListener('change', function (e) { if (e.target.files[0]) load(
 ['dragenter', 'dragover'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); document.body.classList.add('over'); }); });
 ['dragleave', 'drop'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); document.body.classList.remove('over'); }); });
 document.addEventListener('drop', function (e) { var f = e.dataTransfer && e.dataTransfer.files[0]; if (f) load(f); });
-// `apksim rec view FILE` serves the file on a loopback address and names it here
-var q = new URLSearchParams(location.search).get('src');
-if (q && /^\/rec\/[A-Za-z0-9_-]+$/.test(q)) {
+// Only the file fetched from serve can be taken over. Dropping another file resets the controls.
+var hostedFile, params = new URLSearchParams(location.search);
+var sid = params.get('session'), rid = params.get('rec'), app = params.get('app');
+function liveTime() {
+  var reason = !S.checkpoint ? 'This recording has no checkpoint.'
+      : S.t < S.checkpoint ? 'Choose a time at or after the checkpoint.'
+      : S.t > S.man.window.to ? 'Choose a time within the recording.'
+      : !S.hasHar && $('replayNet').value === 'recorded' ? 'No network recording. Select live to allow real requests.' : '';
+  $('goLive').disabled = !!reason;
+  $('liveHint').textContent = reason || 'New session at +' + (Math.floor(S.t) - S.checkpoint) + ' ms from the checkpoint.';
+}
+$('replayNet').onchange = liveTime;
+$('goLive').onclick = function () {
+  if (!S.hosted || this.disabled) return;
+  // A one-use handoff within this tab. Opening a copied URL must never repeat a live replay.
+  try {
+    sessionStorage.setItem('apksim.takeover', JSON.stringify({app: app, replay: sid + '.' + rid,
+        until: Math.floor(S.t) - S.checkpoint, replayNetwork: S.hasHar && $('replayNet').value === 'live' ? 'handoff' : $('replayNet').value}));
+  } catch (e) { fail('Allow session storage in this tab to take control.'); return; }
+  location.assign('./?app=' + app + '&takeover=1');
+};
+var q = params.get('src');
+if (/\/trace$/.test(location.pathname) && /^[0-9a-f]{12}$/.test(sid) && /^[0-9a-f]{12}$/.test(rid)
+    && app && /^[A-Za-z0-9]{1,40}$/.test(app)) {
+  var beforeFetch = fileGen;
+  fetch('api/sessions/' + sid + '/recordings/' + rid).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.blob();
+  }).then(function (b) {
+    if (fileGen !== beforeFetch) return;
+    hostedFile = new File([b], rid + '.apkrec');
+    load(hostedFile);
+  }).catch(function (e) { fail('Could not fetch the recording: ' + e.message); });
+} else if (q && /^\/rec\/[A-Za-z0-9_-]+$/.test(q)) {
   fetch(q).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
     .then(function (b) { b.name = new URLSearchParams(location.search).get('name') || 'recording.apkrec'; load(new File([b], b.name)); })
     .catch(function (e) { fail('Could not fetch the recording: ' + e.message); });

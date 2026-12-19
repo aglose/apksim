@@ -391,6 +391,20 @@ public final class Net {
     return r != null && mode == Mode.REPLAY ? r.report() : null;
   }
 
+  /** A hosted replay explicitly handed back with live networking. Drop the replay connections and cached
+   * placeholder addresses. A new in-memory recording keeps late readers safe and the source HAR read-only. */
+  public static synchronized void leaveReplay() {
+    if (mode != Mode.REPLAY) return;
+    reconnect();
+    Recording live = new Recording(null, recording.match);
+    live.keep = dev.apksim.rec.Rec.NET.isOn();
+    recording = live;
+    mode = Mode.LIVE;
+    flushDnsCache();
+    retap();
+    log("network: live after replay");
+  }
+
   /**
    * A connect that failed before any request (a mapped host with nothing listening, a host the sandbox refuses): kept
    * as an entry of its own, `CONNECT host:port` with the failure, so a replay fails that connect again instead of

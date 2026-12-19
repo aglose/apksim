@@ -156,6 +156,11 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   (`-e networkReplay true` with `--network replay testapks/composeapp/app/src/androidTest/network/greeting.har`).
   By hand, with a network: `--rec net`, `open apksim://network?url=https://SERVER/`, "Get" must show `200 h2`.
 
+For a hosted recording only, `replayNetwork=handoff` calls `Net.leaveReplay` at the cutoff. It closes
+replay connections, replaces the HAR with an in-memory recording, returns to live routing and clears
+cached DNS placeholders. Capture stays off unless the recorder or inspector needs it. A session
+restarted later keeps recorded networking only for `replayNetwork=recorded`.
+
 ## Code notes
 - `net/`: the app's network observed (`Tap`, `TapHttp1`, `TapHttp2`, `Hpack`, `TapWebSocket`, `TapSslSocket`:
   the app's own connections read as they pass) and changed (`NetEngine`, `FakeTlsSocket`: replay, conditions,
