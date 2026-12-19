@@ -205,8 +205,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   not in CI yet),
   `hooks/` (`pre-push`: no direct pushes to main; `pre-commit`/`pre-push` run `check-private`, see "Git and pull
   requests").
-- `docs/`: `architecture.svg` (the README's system design diagram, a hand-edited SVG with light and dark colours:
-  update its boxes when what they describe changes), `ios-simulator-parity.md` (feature gaps and status), `flight-recorder.md` (`--rec`, checkpoints, `.apkrec` bundles, the replay plan), `serve.md` (APKs in a browser tab), `beam.md` (a tab's app run on the visitor's own Mac), `skins.md` (device skins: format and `apksim skin`), `linux-docker.md`, `crawl.md` (the crawler and screen map: what a screen is, budgets, safety, `--base`), `bug-to-pr.md` (a recording of a bug to a pull request that shows it fixed and what else it touched: `scripts/pr-evidence.py`, with a "before you start" list; `skills/apksim-bug-to-pr/` is the skill for users' repositories), `ci-testbed.md` (a large app's
+- `docs/`: `architecture.svg` (the README’s hand-edited diagram of an interactive launch from APK to first frame).
+  When the launch path changes, update the diagram and its text walkthrough in `website/pages/system-design.md`.
+  `overlay_ui` copies both into every published version alongside the shared home page.
+- Other guides in `docs/` include `ios-simulator-parity.md` (feature gaps and status), `flight-recorder.md` (`--rec`, checkpoints, `.apkrec` bundles, the replay plan), `serve.md` (APKs in a browser tab), `beam.md` (a tab's app run on the visitor's own Mac), `skins.md` (device skins: format and `apksim skin`), `linux-docker.md`, `crawl.md` (the crawler and screen map: what a screen is, budgets, safety, `--base`), `bug-to-pr.md` (a recording of a bug to a pull request that shows it fixed and what else it touched: `scripts/pr-evidence.py`, with a "before you start" list; `skills/apksim-bug-to-pr/` is the skill for users' repositories), `ci-testbed.md` (a large app's
   device tests here: results, CI cost, commands), `parallel.md` (many instances and test processes at once: shards,
   suites side by side, fleets, what limits them), `affected-tests.md` (running only the tests a change reaches, and
   shards balanced by measured time), `network.md` (record, replay and network conditions: the spec, where it hooks
@@ -245,10 +247,28 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the newest. Needs Zensical on the PATH or in `work/site-venv` (`python3 -m venv work/site-venv && work/site-venv/bin/pip install -r
   website/requirements.txt`; nothing else of apksim needs it).
   In a table, a code span's `\|` becomes `|` with a break allowed after it. `website/assets/site.css` holds the
-  site's colours (light and a blue-grey dark), type and table styling; `app-light.png`/`app-dark.png` there are the
-  test app's `shot` output (Home and Trips, both with `--appearance dark`: the app is shown dark in the docs, as
-  Greenroom opens its bundled copy), shown on the landing page; the simulator window page's `win-*.png` are dark too:
-  retake them when the test app's look changes.
+  site's colours, type and table styling. The README, home page and Features share the 2× WebP images in
+  `website/assets/showcase/`. The banner is 2304×896, the transparent phone pair 1200×1148, and the six feature
+  images 1320×824. They use the sample APK, never a personal build. Capture Home and Trips with `shot --skin`
+  (Galaxy S25, dark and light) and the expanded layout on Pixel 10 Pro Fold. The bounds comparison uses
+  `app-light.png` (Home in dark mode despite the filename) and `win-layout-bounds.png`. The other panels show a
+  Chrome session with `serve --allow-share`, the output of `wm size` and `apksim tap-text Trips` in adb shell,
+  a summary of the sample's `HomeScreenTest` run and a local trace viewer timeline from `--rec all`. Use
+  `rec save 10` after opening Item 2. Retake the affected images when the sample, simulator window or web UI
+  changes. Keep the README's paths relative to the repo and the site's relative to `site-assets/`.
+  **Playground.** The home page embeds `website/assets/playground/index.html?embed=1`. The same document
+  without the query adds the local launch form. It lives in site-assets, outside the indexed docs. `demo.js`
+  implements a browser version of the Compose sample with in-memory state. Keep the main interactions and
+  places in sync with the test app. Check search, saving, trips, reset, theme, keyboard navigation and reduced
+  motion in both layouts. The phone pair is the fallback with scripts disabled.
+  `launch.js` accepts a Play details link or package name and formats arguments for `apksim-play.py`, a local
+  helper downloaded by the visitor. No remote simulator is provisioned. For the sample it fetches the latest
+  release APK from GitHub. For a connected device it checks the recorded installer and copies the APKs named
+  by `pm path` (a filter, no guarantee of safety). For a publisher it uses Application Default Credentials
+  locally to download the first available universal APK for a specific bundle from the Play Developer API.
+  It starts a loopback `apksim serve` on an OS-assigned port and opens its one catalog app. Ctrl+C cleans up
+  the temporary downloads. The runtime has its usual caches. `scripts/playground-check.py` tests both Play
+  sources offline in docs CI. Check the real sample by running the helper with `sample` and rotating the app.
   The workflow builds on pull requests that touch a source, and deploys every version on a push to `main` that
   touches one and whenever a release is published (which is what moves `/latest/`). Its `build` job is not a required
   check (ci.yml skips its jobs for these paths), so look at it before merging a docs change.

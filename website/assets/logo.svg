@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="apksim">
-  <rect x="14" y="3" width="36" height="58" rx="8" fill="#6451a6"/>
-  <rect x="18" y="9" width="28" height="46" rx="3" fill="#1a1230"/>
-  <path d="M24 24l8 8-8 8" fill="none" stroke="#c6fe9e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M34 41h7" stroke="#c6fe9e" stroke-width="4" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="apksim">
+  <!-- Keep the inline mark in the self-contained serve.html (#app-mark) in sync. -->
+  <rect x="11" y="4" width="24" height="33" rx="6" fill="#9575ff" transform="rotate(12 23 20)"/>
+  <rect x="3" y="2" width="25" height="36" rx="6" fill="#241849" stroke="#c5b6ff" stroke-width="2"/>
+  <path d="m10 14 5 5-5 5m7 1h4" fill="none" stroke="#c6fe9e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

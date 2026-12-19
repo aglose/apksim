@@ -1,84 +1,148 @@
-# apksim
+# [![apksim — Run Android APKs on your Mac. The sample app in dark and light mode.](website/assets/showcase/apksim.webp)](https://apksim.dev/latest/)
 
-[![ci](https://github.com/aglose/apksim/actions/workflows/ci.yml/badge.svg)](https://github.com/aglose/apksim/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/aglose/apksim)](https://github.com/aglose/apksim/releases)
-[![license](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
-[![docs](https://img.shields.io/badge/docs-apksim.dev-6750a4)](https://apksim.dev/latest/)
+<p align="center">
+  <a href="https://github.com/aglose/apksim/actions/workflows/ci.yml"><img src="https://github.com/aglose/apksim/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/aglose/apksim/releases"><img src="https://img.shields.io/github/v/release/aglose/apksim" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 license"></a>
+  <a href="https://apksim.dev/latest/"><img src="https://img.shields.io/badge/docs-apksim.dev-6750a4" alt="Documentation"></a>
+</p>
 
 **apksim is an open-source (Apache 2.0) Android simulator: it runs unmodified Android APKs on an Apple Silicon Mac as one ordinary process, with no emulator, no virtual machine and no install step.**
 
 Your app is on screen ~0.2–0.5 s after you press Enter, renders at up to 120 fps in a resizable native window, and can be driven by hand, from scripts, or with standard `adb` tooling. The same runtime runs Compose, Espresso and UiAutomator test suites on macOS, or headless in a Docker image on Linux (x86_64 and arm64, no KVM), several times faster than an emulator.
 
-**Documentation, guides and reference: [the apksim documentation at apksim.dev](https://apksim.dev/latest/)**
-
-## apksim vs. Google's droidsim
-
-Google's [Android CLI](https://developer.android.com/tools/agents/android-cli) ships a preview Mac simulator, droidsim (`ANDROID_CLI_APKSIM=1 android apksim`). Same APK, same Mac, both headless, launches interleaved:
-
-| | apksim 0.92.1 | droidsim 0.1.0 (Android CLI 1.1.17205650) |
-|---|---|---|
-| **APK to first frame, warm** | **0.29 s** (3.4x faster) | 1.00 s |
-| **APK to first frame, cold** | **0.69 s** (1.4x faster) | 0.98 s |
-| **Memory 10 s after first frame** | **72–88 MB** (~130 MB with the warm-launch standby) | 283–290 MB |
-
-That's a quarter to a third of droidsim's memory, or under half when apksim's standby is counted. Medians of 8 warm and 6 cold runs of the test app on an M4 Pro at load ~2, measured with [`scripts/compare.py`](scripts/compare.py) on 2026-12-16: wall time from running the command to each tool's own first-frame log line, and macOS physical footprint (warm and cold runs give the ends of each memory range). droidsim showed no warm-launch speed-up: its repeat launches took as long as its first. The standby figure is from the 0.92.0 release measurements.
+[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
 
 ## Quick start
 
+[Play with the sample in your browser](https://apksim.dev/latest/site-assets/playground/) or [launch a Google Play build on your Mac](https://apksim.dev/latest/site-assets/playground/#play). The web demo runs without setup. For a real Play build, use an app installed through Play on your Android device or a universal APK from your own Play Console account. Only run apps you trust and have permission to use.
+
+Install with Homebrew, then point apksim at your APK.
+
 ```bash
-brew tap aglose/apksim && brew trust aglose/apksim && brew install apksim
+brew tap aglose/apksim
+brew trust aglose/apksim
+brew install apksim
 apksim app-debug.apk
 ```
 
-Run an instrumented test suite:
+Run your instrumented tests with the same build.
 
 ```bash
 apksim --instrument app-debug-androidTest.apk app-debug.apk
 ```
 
-See the [quick start](https://apksim.dev/latest/quickstart/) and [installation guide](https://apksim.dev/latest/installation/) for the install script, the headless Linux Docker image (`ghcr.io/aglose/apksim`), and startup cache details.
+The first launch builds a startup cache in the background. See the [quick start](https://apksim.dev/latest/quickstart/), [installation options](https://apksim.dev/latest/installation/) and [Linux image](https://apksim.dev/latest/linux-and-docker/) for CI.
 
-## At a glance
+## Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="website/assets/showcase/devices.webp"><img src="website/assets/showcase/devices.webp" alt="A two-column layout on a foldable and the Trips screen on a phone"></a>
+<h3>Device profiles</h3>
+Resize a native window, unfold a phone or try a watch. Change the theme, locale and font size while the app runs.
+<p><a href="https://apksim.dev/latest/simulator-window/">Simulator window</a> · <a href="https://apksim.dev/latest/devices-and-launch-options/">Devices</a> · <a href="https://apksim.dev/latest/using-skins/">Skins</a></p>
+</td>
+<td width="50%" valign="top">
+<a href="website/assets/showcase/browser.webp"><img src="website/assets/showcase/browser.webp" alt="A running APK in apksim serve with device controls and a view-only sharing option"></a>
+<h3>Browser previews</h3>
+Share an interactive build with <code>apksim serve</code>, compare two versions side by side or run locally on a visitor’s Mac with Beam.
+<p><a href="https://apksim.dev/latest/serve/">Browser sessions</a> · <a href="https://apksim.dev/latest/pr-preview/">PR previews</a> · <a href="https://apksim.dev/latest/beam/">Beam</a></p>
+</td>
+</tr>
+<tr>
+<td valign="top">
+<a href="website/assets/showcase/automation.webp"><img src="website/assets/showcase/automation.webp" alt="An adb shell taps Trips by label and opens the trip list"></a>
+<h3>Scripts and agents</h3>
+Drive the app from a script, connect Android Studio with <code>apksim avd install</code> or give an agent control through <code>apksim mcp</code>.
+<p><a href="https://apksim.dev/latest/automation/">Control port</a> · <a href="https://apksim.dev/latest/adb-device/">adb device</a> · <a href="https://apksim.dev/latest/mcp/">MCP server</a></p>
+</td>
+<td valign="top">
+<a href="website/assets/showcase/tests.webp"><img src="website/assets/showcase/tests.webp" alt="All four HomeScreenTest tests passed in the sample Compose app"></a>
+<h3>Device tests and CI</h3>
+Run Compose, Espresso and UiAutomator suites on macOS or headless Linux. Split tests across workers and export JUnit XML.
+<p><a href="https://apksim.dev/latest/instrumented-tests/">Test runner</a> · <a href="https://apksim.dev/latest/affected-tests/">Sharding</a> · <a href="https://apksim.dev/latest/coverage/">Coverage</a></p>
+</td>
+</tr>
+<tr>
+<td valign="top">
+<a href="website/assets/showcase/inspect.webp"><img src="website/assets/showcase/inspect.webp" alt="Home with and without layout bounds around individual UI elements"></a>
+<h3>UI inspection</h3>
+Inspect Views and Compose nodes with <code>ui tree</code>, step through Kotlin or Java and check screenshots across devices and locales.
+<p><a href="https://apksim.dev/latest/ui-inspection/">UI tree</a> · <a href="https://apksim.dev/latest/debugging/">Debugging</a> · <a href="https://apksim.dev/latest/screenshot-tests/">Screenshot tests</a></p>
+</td>
+<td valign="top">
+<a href="website/assets/showcase/replay.webp"><img src="website/assets/showcase/replay.webp" alt="A tap on the Kyoto detail screen selected in a recording’s input timeline"></a>
+<h3>Record and replay</h3>
+Save the moments before a bug in an <code>.apkrec</code> file. Inspect taps, logs and SQLite calls, then replay offline with recorded HTTP responses.
+<p><a href="https://apksim.dev/latest/flight-recorder/">Flight recorder</a> · <a href="https://apksim.dev/latest/replay/">Replay</a> · <a href="https://apksim.dev/latest/trace-viewer/">Trace viewer</a></p>
+</td>
+</tr>
+</table>
+
+### More workflows
+
+- Run [several apps in one window](https://apksim.dev/latest/multi-app/) with `apksim os`. Test activities, services, broadcasts and content providers across processes.
+- [Record HTTP traffic](https://apksim.dev/latest/network/) to HAR, replay it offline or simulate latency and packet loss.
+- [Crawl an APK](https://apksim.dev/latest/crawl/) to map screens, compare builds and find regressions.
+- Script [BLE peripherals, Health Connect data and multi-device scenes](https://apksim.dev/latest/agents-ble-scenes/) or embed [shared display surfaces](https://apksim.dev/latest/shared-surfaces/) in a Mac app.
+
+See the [full feature list](https://apksim.dev/latest/features/) and [configuration reference](https://apksim.dev/latest/configuration-reference/).
+
+## Benchmarks
+
+### Android emulator
 
 | | apksim | Android emulator |
 |---|---|---|
-| **To first frame** | ~0.2–0.5 s warm, ~1.1–1.6 s cold | 8–9 s from snapshot, ~18 s full boot |
+| **First frame** | ~0.2–0.5 s warm, ~1.1–1.6 s cold | 8–9 s from snapshot, ~18 s full boot |
 | **Idle memory** | ~70–245 MB | 3–4 GB |
-| **Device tests** | 4,107 tests in ~4.7 min (Mac) / 8.3 min (Linux) | ~19 min on two CI emulators |
-| **What runs** | AOSP Android 16 framework, translated DEX, and native libs in one process | Full virtual device (kernel, system server, ART, system apps) |
+| **4,107 device tests** | ~4.7 min on Mac, ~8.3 min on Linux | ~19 min on two CI emulators |
 
-Measured on an M4 Pro. See [performance](https://apksim.dev/latest/performance/) and the [full comparison](https://apksim.dev/latest/features/).
+Mac measurements used an M4 Pro. See [performance](https://apksim.dev/latest/performance/) for the apps, hardware and methodology.
 
-## Documentation and use cases
+### apksim vs. Google's droidsim
 
-The **[documentation](https://apksim.dev/latest/)** has detailed guides and reference:
+The same test APK ran headless on an M4 Pro with launches interleaved between apksim and droidsim, the preview Mac simulator in [Google’s Android CLI](https://developer.android.com/tools/agents/android-cli).
 
-- **Interactive simulator** — phone, foldable (with 3D fold animations), tablet, desktop, TV and Wear OS profiles, custom device skins, live resizing, rotation, dark mode, locale, location, biometrics, notifications and deep links; `apksim os` runs several apps in one window, each in its own process, on a Pixel-style home screen (icons you can move, the weather) with recents, a notification shade with quick settings, and gesture (with predictive back) or three-button navigation, and apps that work together across processes: activities (a result comes back to the caller), bound services over AIDL, broadcasts, content providers and URI grants ([simulator window](https://apksim.dev/latest/simulator-window/), [devices & options](https://apksim.dev/latest/devices-and-launch-options/), [skins](https://apksim.dev/latest/using-skins/), [several apps](https://apksim.dev/latest/multi-app/)).
-- **Instrumented tests & CI** — Compose, Espresso, ActivityScenario and UiAutomator suites with JUnit XML, sharding, affected-test selection, failure bundles, code coverage, flake hunting and a headless Linux image ([instrumented tests](https://apksim.dev/latest/instrumented-tests/), [Linux & Docker](https://apksim.dev/latest/linux-and-docker/)).
-- **Automation, `adb` & AI agents** — line-based control channel, standard `adb` device support, an AVD in Android Studio's Device Manager whose Start and Stop run apksim (`apksim avd install`), and an MCP server (`apksim mcp`); a host app on the same Mac can take the screen as shared IOSurfaces, with no encode ([automation](https://apksim.dev/latest/automation/), [adb device](https://apksim.dev/latest/adb-device/), [MCP server](https://apksim.dev/latest/mcp/), [shared surfaces](https://apksim.dev/latest/shared-surfaces/)).
-- **Browser previews & Beam** — `apksim serve` streams builds in a browser tab with VP9 on Linux, adaptive H.264, live audio, side-by-side compare, view-only sharing, network inspection and PR preview comments. Beam runs builds locally at 120 Hz on a visitor's Mac ([apksim serve](https://apksim.dev/latest/serve/), [Beam](https://apksim.dev/latest/beam/), [PR previews](https://apksim.dev/latest/pr-preview/)).
-- **Network, snapshots & replay** — HAR [network record/replay and throttling](https://apksim.dev/latest/network/), deterministic [screenshot tests](https://apksim.dev/latest/screenshot-tests/), [flight recorder](https://apksim.dev/latest/flight-recorder/), [replay](https://apksim.dev/latest/replay/), [trace viewer](https://apksim.dev/latest/trace-viewer/), [crawler](https://apksim.dev/latest/crawl/), and scripted [BLE peripherals, Health Connect & multi-device scenes](https://apksim.dev/latest/agents-ble-scenes/).
-- **Debugging & configuration** — JDWP breakpoints in app Kotlin/Java sources, logcat, layout bounds and frame profiling; the whole UI hierarchy as a tool reads it (`ui tree`: views and Compose layout nodes, composables' names and file:line, recomposition counts, hit test) ([debugging](https://apksim.dev/latest/debugging/), [UI inspection](https://apksim.dev/latest/ui-inspection/), [configuration reference](https://apksim.dev/latest/configuration-reference/)).
+| | apksim 0.92.1 | droidsim 0.1.0 (Android CLI 1.1.17205650) |
+|---|---|---|
+| **APK to first frame, warm** | **0.29 s** (3.4× faster) | 1.00 s |
+| **APK to first frame, cold** | **0.69 s** (1.4× faster) | 0.98 s |
+| **Memory 10 s after first frame** | **72–88 MB** (~130 MB with the warm-launch standby) | 283–290 MB |
+
+<details>
+<summary>How the droidsim comparison was measured</summary>
+
+On 2026-12-16, [`scripts/compare.py`](scripts/compare.py) timed 8 warm and 6 cold runs at a system load of about 2. The table gives median wall time from running the command to each tool’s first-frame log line. The droidsim command was `ANDROID_CLI_APKSIM=1 android apksim`. Repeat launches took about as long as the first.
+
+The ends of each memory range are the macOS physical footprints for warm and cold runs. The estimate including apksim’s standby comes from the 0.92.0 release measurements.
+
+</details>
 
 ## How it works
 
-Three kinds of code share one address space:
+- **Android framework** — AOSP Android 16 (API 36) supplies Skia, HWUI and SQLite. Robolectric shadows stand in for system services.
+- **App code** — apksim translates DEX classes to JVM bytecode as they load. HotSpot compiles them, and a pre-booted JVM handles warm launches.
+- **Native code and graphics** — an ELF loader runs arm64 libraries with a bionic shim on macOS. Metal handles AGSL shaders and layer effects, and VideoToolbox decodes video.
 
-- **Android framework** — real AOSP Android 16 (API 36) with Skia, HWUI and SQLite, and Robolectric shadows standing in for system services.
-- **App code** — a lazy DEX-to-JVM bytecode translator paired with HotSpot JIT and a pre-booted standby JVM for warm launches.
-- **Native code & GPU** — direct arm64 ELF loading with a bionic-to-macOS shim, Metal for AGSL shaders and layer effects, and VideoToolbox for video decode.
+[![How apksim launches an APK, runs Android in one process and draws the first frame](docs/architecture.svg)](docs/architecture.svg)
 
-[![apksim system design](docs/architecture.svg)](https://apksim.dev/latest/system-design/)
-
-Read [system design](https://apksim.dev/latest/system-design/) and [how it was built](https://apksim.dev/latest/how-it-was-built/) for the architecture and engineering details.
+Read [system design](https://apksim.dev/latest/system-design/) and [how it was built](https://apksim.dev/latest/how-it-was-built/) for the engineering details.
 
 ## Limitations
 
-apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 36 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). An app runs as one process: activities, services and receivers declared with `android:process` run in it too (a content provider declared in another process is not created), sharing its statics and its one copy of each native library (see [limitations](https://apksim.dev/latest/limitations/#one-process-per-app)). Apps delivered as splits run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs (isolated splits and on-demand delivery are not simulated). See [limitations](https://apksim.dev/latest/limitations/) before relying on it for release verification.
+Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
+
+- All apps run on Android 16. Play Services are absent, and apksim simulates the camera and sensors. Flutter apps are currently unsupported.
+- Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
+- Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
+- Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
 
 ## Building from source
 
-Needs an Apple Silicon Mac and the Xcode command-line tools (`xcode-select --install`):
+Use an Apple Silicon Mac with the Xcode command-line tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/aglose/apksim && cd apksim

@@ -21,12 +21,14 @@ on:
       - 'docs/**'
       - 'website/**'
       - 'scripts/docs-site.py'
+      - 'scripts/playground-check.py'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'docs/**'
       - 'website/**'
       - 'scripts/docs-site.py'
+      - 'scripts/playground-check.py'
       - '.github/workflows/docs.yml'
   release:
     types: [published]
@@ -58,6 +60,8 @@ jobs:
           cache: pip
           cache-dependency-path: website/requirements.txt
       - run: pip install -r website/requirements.txt
+      - name: Check playground downloads with local fixtures
+        run: python3 scripts/playground-check.py
       # Every copy is built on a pull request too, so that the per-release path is exercised before a merge.
       # GitHub's release list is needed on main (it says which tags are released); a pull request builds without it
       # when it cannot be read.

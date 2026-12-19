@@ -1,213 +1,125 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1444" width="1200" height="1444" role="img" aria-labelledby="title desc">
-<title id="title">apksim system design</title>
-<desc id="desc">Six ways in (Mac window, control channel, adb device, browser tab, MCP server, test runs) lead to the launcher, which hands the launch to a pre-booted standby JVM or starts a cold one. Inside the one process, three columns: the APK's DEX code and the translator that turns it into JVM bytecode; the real AOSP Android 16 framework over apksim's system-server stand-ins; the APK's arm64 native libraries over an ELF loader and bionic shim. Below them the Host main thread, and a frame's path: record, rasterise with HWUI and Skia, present, screen. Out come test results, coverage, screenshots, flight recordings, network recordings and screen maps. It runs on macOS on Apple Silicon and in a Linux container.</desc>
-<style>
-svg{--bg:#ffffff;--border:#d5dbe1;--ink:#1b2430;--body:#36414d;--muted:#5a6673;--line:#6b7682;
---card-f:#f5f7f9;--card-s:#c2cad3;--app-f:#fff1d6;--app-s:#b56f00;--and-f:#ddf4e4;--and-s:#1c8444;
---sim-f:#e4edff;--sim-s:#2c66d6;--host-f:#e9ecf0;--host-s:#6f7b8a;--proc-f:#fbfcfd;}
-@media (prefers-color-scheme:dark){svg{--bg:#161c23;--border:#2c3642;--ink:#e6edf3;--body:#c8d1da;--muted:#98a3ae;--line:#8a95a1;
---card-f:#1d242d;--card-s:#3e4955;--app-f:#3a2a0b;--app-s:#e3a442;--and-f:#10301d;--and-s:#4bc479;
---sim-f:#14294f;--sim-s:#77a8ff;--host-f:#252c35;--host-s:#8e99a8;--proc-f:#12171d;}}
-.bgr{fill:var(--bg);stroke:var(--border)}
-text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--body);font-size:15px}
-.h1{font-size:30px;font-weight:700;fill:var(--ink)}
-.sub{font-size:17px;fill:var(--muted)}
-.s{font-size:20px;font-weight:700;fill:var(--ink)}
-.numt{font-size:14px;font-weight:700;fill:var(--bg)}
-.num{fill:var(--ink)}
-.c{font-size:15px;font-weight:700;fill:var(--muted)}
-.note{font-size:15px;fill:var(--muted)}
-.t{font-size:18px;font-weight:650;fill:var(--ink)}
-.tc{font-size:16.5px;font-weight:650;fill:var(--ink)}
-.p{font-size:15px}
-.tag{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;font-size:13.5px;fill:var(--sim-s);font-weight:600}
-.stat{font-size:15px;font-weight:650;fill:var(--sim-s)}
-.b{stroke-width:1.5}
-.card{fill:var(--card-f);stroke:var(--card-s)}
-.app{fill:var(--app-f);stroke:var(--app-s)}
-.and{fill:var(--and-f);stroke:var(--and-s)}
-.sim{fill:var(--sim-f);stroke:var(--sim-s)}
-.host{fill:var(--host-f);stroke:var(--host-s)}
-.k-card{fill:var(--card-s)}.k-app{fill:var(--app-s)}.k-and{fill:var(--and-s)}.k-sim{fill:var(--sim-s)}.k-host{fill:var(--host-s)}
-.proc{fill:var(--proc-f);stroke:var(--line);stroke-width:1.5;stroke-dasharray:7 5}
-.a{fill:none;stroke:var(--line);stroke-width:2}
-.ah{fill:var(--line)}
-</style>
-<defs>
-<marker id="ah" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="1" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path class="ah" d="M0,0 L10,5 L0,10 Z"/></marker>
-</defs>
-<rect x="0.5" y="0.5" width="1199" height="1443" rx="14" class="bgr"/>
-<text x="40" y="54" class="h1">apksim: system design</text>
-<text x="40" y="84" class="sub">An unmodified APK runs as one ordinary process on the host’s CPU: no emulator, no virtual machine.</text>
-<text x="40" y="119" class="note">Whose code:</text>
-<rect x="136" y="104" width="22" height="22" rx="5" class="b app"/>
-<text x="166" y="120" class="p">the app’s own</text>
-<rect x="296" y="104" width="22" height="22" rx="5" class="b and"/>
-<text x="326" y="120" class="p">Android’s own (AOSP)</text>
-<rect x="516" y="104" width="22" height="22" rx="5" class="b sim"/>
-<text x="546" y="120" class="p">apksim’s</text>
-<rect x="642" y="104" width="22" height="22" rx="5" class="b host"/>
-<text x="672" y="120" class="p">the host’s</text>
-<circle cx="53" cy="170" r="13" class="num"/>
-<text x="53" y="175" class="numt" text-anchor="middle">1</text>
-<text x="76" y="176" class="s">Ways in</text>
-<text x="1160" y="176" class="note" text-anchor="end">every one ends as the same commands on the Android main thread</text>
-<rect x="40.0" y="194" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="48.0" y="206" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="64.0" y="225" class="tc">Mac window</text>
-<text x="64.0" y="248" class="tag">apksim app.apk</text>
-<rect x="229.0" y="194" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="237.0" y="206" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="253.0" y="225" class="tc">Control channel</text>
-<text x="253.0" y="248" class="tag">--control</text>
-<rect x="418.0" y="194" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="426.0" y="206" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="442.0" y="225" class="tc">adb device</text>
-<text x="442.0" y="248" class="tag">--adb</text>
-<rect x="607.0" y="194" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="615.0" y="206" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="631.0" y="225" class="tc">Browser tab</text>
-<text x="631.0" y="248" class="tag">apksim serve</text>
-<rect x="796.0" y="194" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="804.0" y="206" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="820.0" y="225" class="tc">AI agents</text>
-<text x="820.0" y="248" class="tag">apksim mcp</text>
-<rect x="985.0" y="194" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="993.0" y="206" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="1009.0" y="225" class="tc">Test runs</text>
-<text x="1009.0" y="248" class="tag">--instrument</text>
-<path d="M600,280 L600,306" class="a" marker-end="url(#ah)"/>
-<circle cx="53" cy="332" r="13" class="num"/>
-<text x="53" y="337" class="numt" text-anchor="middle">2</text>
-<text x="76" y="338" class="s">Launch</text>
-<rect x="40" y="356" width="300" height="100" rx="10" class="b sim"/>
-<rect x="48" y="368" width="5" height="76" rx="2.5" class="k-sim"/>
-<text x="64" y="387" class="t">The launcher</text>
-<text x="64" y="410" class="p">starts the app inside a</text>
-<text x="64" y="430" class="p">sandbox on macOS</text>
-<path d="M346,406.0 L380,406.0" class="a" marker-end="url(#ah)"/>
-<rect x="388" y="356" width="368.0" height="100" rx="10" class="b sim"/>
-<rect x="396" y="368" width="5" height="76" rx="2.5" class="k-sim"/>
-<text x="412" y="387" class="t">Warm launch</text>
-<text x="412" y="410" class="p">handed to a standby JVM that has</text>
-<text x="412" y="430" class="p">already booted the framework</text>
-<text x="740.0" y="387" class="stat" text-anchor="end">first frame 0.2-0.5 s</text>
-<text x="774.0" y="411.0" class="note" text-anchor="middle">or</text>
-<rect x="792.0" y="356" width="368.0" height="100" rx="10" class="b sim"/>
-<rect x="800.0" y="368" width="5" height="76" rx="2.5" class="k-sim"/>
-<text x="816.0" y="387" class="t">Cold launch</text>
-<text x="816.0" y="410" class="p">a new JVM starts from a cache</text>
-<text x="816.0" y="430" class="p">of the framework’s classes</text>
-<text x="1144.0" y="387" class="stat" text-anchor="end">first frame 1.1-1.6 s</text>
-<path d="M600,464 L600,490" class="a" marker-end="url(#ah)"/>
-<circle cx="53" cy="516" r="13" class="num"/>
-<text x="53" y="521" class="numt" text-anchor="middle">3</text>
-<text x="76" y="522" class="s">The process</text>
-<text x="1160" y="522" class="note" text-anchor="end">one JVM: the Android main thread, a raster thread and the app’s own threads</text>
-<rect x="40" y="540" width="1120" height="538" rx="14" class="proc"/>
-<text x="60.0" y="570" class="c">App code</text>
-<text x="426.6666666666667" y="570" class="c">Android framework</text>
-<text x="793.3333333333334" y="570" class="c">Native code</text>
-<rect x="60.0" y="584" width="346.7" height="98" rx="10" class="b app"/>
-<rect x="68.0" y="596" width="5" height="74" rx="2.5" class="k-app"/>
-<text x="84.0" y="615" class="t">The APK’s DEX code</text>
-<text x="84.0" y="638" class="p">mapped from the APK, each class</text>
-<text x="84.0" y="658" class="p">read when the app first needs it</text>
-<rect x="60.0" y="712" width="346.7" height="98" rx="10" class="b sim"/>
-<rect x="68.0" y="724" width="5" height="74" rx="2.5" class="k-sim"/>
-<text x="84.0" y="743" class="t">DEX to JVM translator</text>
-<text x="84.0" y="766" class="p">turns it into JVM bytecode, which</text>
-<text x="84.0" y="786" class="p">HotSpot compiles like any Java</text>
-<path d="M233.3,687 L233.3,701" class="a" marker-end="url(#ah)"/>
-<rect x="426.7" y="584" width="346.7" height="98" rx="10" class="b and"/>
-<rect x="434.7" y="596" width="5" height="74" rx="2.5" class="k-and"/>
-<text x="450.7" y="615" class="t">Android 16 framework (AOSP)</text>
-<text x="450.7" y="638" class="p">the real classes: Activity, View,</text>
-<text x="450.7" y="658" class="p">Canvas, resources, SQLite</text>
-<rect x="426.7" y="712" width="346.7" height="98" rx="10" class="b sim"/>
-<rect x="434.7" y="724" width="5" height="74" rx="2.5" class="k-sim"/>
-<text x="450.7" y="743" class="t">System-server stand-ins</text>
-<text x="450.7" y="766" class="p">activity stack, windows, network,</text>
-<text x="450.7" y="786" class="p">services, permissions, sensors</text>
-<path d="M600.0,687 L600.0,701" class="a" marker-end="url(#ah)"/>
-<rect x="793.3" y="584" width="346.7" height="98" rx="10" class="b app"/>
-<rect x="801.3" y="596" width="5" height="74" rx="2.5" class="k-app"/>
-<text x="817.3" y="615" class="t">The APK’s arm64 libraries</text>
-<text x="817.3" y="638" class="p">run on the CPU as they are:</text>
-<text x="817.3" y="658" class="p">nothing is emulated</text>
-<rect x="793.3" y="712" width="346.7" height="98" rx="10" class="b sim"/>
-<rect x="801.3" y="724" width="5" height="74" rx="2.5" class="k-sim"/>
-<text x="817.3" y="743" class="t">ELF loader and bionic shim</text>
-<text x="817.3" y="766" class="p">map the libraries in and answer</text>
-<text x="817.3" y="786" class="p">their libc calls with the host’s</text>
-<path d="M966.7,687 L966.7,701" class="a" marker-end="url(#ah)"/>
-<rect x="60" y="832" width="1080" height="80" rx="10" class="b sim"/>
-<rect x="68" y="844" width="5" height="56" rx="2.5" class="k-sim"/>
-<text x="84" y="863" class="t">Host: the Android main thread</text>
-<text x="84" y="886" class="p">keeps the activity stack, dispatches input and device controls, and draws one frame for each display vsync, up to 120 Hz</text>
-<text x="60" y="946" class="c">A frame</text>
-<rect x="60.0" y="960" width="240.0" height="98" rx="10" class="b and"/>
-<rect x="68.0" y="972" width="5" height="74" rx="2.5" class="k-and"/>
-<text x="84.0" y="991" class="t">Record</text>
-<text x="84.0" y="1014" class="p">Views and Compose record</text>
-<text x="84.0" y="1034" class="p">display lists</text>
-<path d="M306.0,1009.0 L329.0,1009.0" class="a" marker-end="url(#ah)"/>
-<rect x="340.0" y="960" width="240.0" height="98" rx="10" class="b and"/>
-<rect x="348.0" y="972" width="5" height="74" rx="2.5" class="k-and"/>
-<text x="364.0" y="991" class="t">Rasterise</text>
-<text x="364.0" y="1014" class="p">Android’s own HWUI and</text>
-<text x="364.0" y="1034" class="p">Skia, on a thread of theirs</text>
-<path d="M586.0,1009.0 L609.0,1009.0" class="a" marker-end="url(#ah)"/>
-<rect x="620.0" y="960" width="240.0" height="98" rx="10" class="b sim"/>
-<rect x="628.0" y="972" width="5" height="74" rx="2.5" class="k-sim"/>
-<text x="644.0" y="991" class="t">Present</text>
-<text x="644.0" y="1014" class="p">straight into the window’s</text>
-<text x="644.0" y="1034" class="p">surface: ~0.5 ms a frame</text>
-<path d="M866.0,1009.0 L889.0,1009.0" class="a" marker-end="url(#ah)"/>
-<rect x="900.0" y="960" width="240.0" height="98" rx="10" class="b host"/>
-<rect x="908.0" y="972" width="5" height="74" rx="2.5" class="k-host"/>
-<text x="924.0" y="991" class="t">Screen</text>
-<text x="924.0" y="1014" class="p">a native window, or a</text>
-<text x="924.0" y="1034" class="p">stream to a browser tab</text>
-<path d="M600,1086 L600,1112" class="a" marker-end="url(#ah)"/>
-<circle cx="53" cy="1138" r="13" class="num"/>
-<text x="53" y="1143" class="numt" text-anchor="middle">4</text>
-<text x="76" y="1144" class="s">What comes out</text>
-<text x="1160" y="1144" class="note" text-anchor="end">most of it is input to another apksim command</text>
-<rect x="40.0" y="1162" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="48.0" y="1174" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="64.0" y="1193" class="tc">Test results</text>
-<text x="64.0" y="1216" class="p">JUnit XML, bundles</text>
-<rect x="229.0" y="1162" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="237.0" y="1174" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="253.0" y="1193" class="tc">Coverage</text>
-<text x="253.0" y="1216" class="p">JaCoCo and LCOV</text>
-<rect x="418.0" y="1162" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="426.0" y="1174" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="442.0" y="1193" class="tc">Screenshots</text>
-<text x="442.0" y="1216" class="p">goldens and diffs</text>
-<rect x="607.0" y="1162" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="615.0" y="1174" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="631.0" y="1193" class="tc">Flight recordings</text>
-<text x="631.0" y="1216" class="p">replay, bisect, view</text>
-<rect x="796.0" y="1162" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="804.0" y="1174" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="820.0" y="1193" class="tc">Network (HAR)</text>
-<text x="820.0" y="1216" class="p">replays, no backend</text>
-<rect x="985.0" y="1162" width="175.0" height="78" rx="10" class="b card"/>
-<rect x="993.0" y="1174" width="5" height="54" rx="2.5" class="k-card"/>
-<text x="1009.0" y="1193" class="tc">Screen maps</text>
-<text x="1009.0" y="1216" class="p">the crawler’s graph</text>
-<circle cx="53" cy="1284" r="13" class="num"/>
-<text x="53" y="1289" class="numt" text-anchor="middle">5</text>
-<text x="76" y="1290" class="s">Runs on</text>
-<rect x="40" y="1308" width="550.0" height="80" rx="10" class="b host"/>
-<rect x="48" y="1320" width="5" height="56" rx="2.5" class="k-host"/>
-<text x="64" y="1339" class="t">macOS on Apple Silicon</text>
-<text x="64" y="1362" class="p">a native window, Metal and VideoToolbox; warm launches</text>
-<rect x="610.0" y="1308" width="550.0" height="80" rx="10" class="b host"/>
-<rect x="618.0" y="1320" width="5" height="56" rx="2.5" class="k-host"/>
-<text x="634.0" y="1339" class="t">Linux container, x86_64 or arm64</text>
-<text x="634.0" y="1362" class="p">headless, drawn on the CPU; needs no KVM, so any CI runner</text>
-<text x="40" y="1418" class="note">Timings: an M4 Pro, the median of 5 launches of a small Compose app and of a large R8 app.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="912" viewBox="0 0 1080 912" role="img" aria-labelledby="title desc">
+  <title id="title">How apksim runs an APK</title>
+  <desc id="desc">The launcher selects a standby or fresh JVM. In that process, HotSpot runs translated DEX bytecode alongside the Android 16 framework and the APK’s native arm64 libraries. Host handles input and activities on the main thread. Views and Compose record display lists for HWUI and Skia to draw. The frame goes to the Mac window or a browser stream.</desc>
+  <defs>
+    <linearGradient id="canvas" x2=".92" y2="1">
+      <stop stop-color="#f3f0ff"/><stop offset="1" stop-color="#e6e2fa"/>
+    </linearGradient>
+    <linearGradient id="process" x2="1" y2=".6">
+      <stop stop-color="#38256c"/><stop offset=".53" stop-color="#25194d"/><stop offset="1" stop-color="#191634"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".2" y2="1">
+      <stop stop-color="#fff" stop-opacity=".11"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.3" fill="#b7a6fa" opacity=".3"/>
+    </pattern>
+    <style>
+      text { font: 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: var(--ink) }
+      svg { --ink: #241943; --sub: #514967; --accent: #5d3ac1; --wire: #8069bd; --edge: #d2c9f2 }
+      .edge { stroke: var(--edge) }
+      .accent { fill: var(--accent) }
+      @media (prefers-color-scheme: dark) {
+        .background { fill: #17132c }
+        svg { --ink: #f7f5ff; --sub: #cdc7ec; --accent: #bca9ff; --wire: #a48bee; --edge: #554688 }
+      }
+      .label { font-size: 27px; font-weight: 700; letter-spacing: -.65px }
+      .note { fill: var(--sub) }
+      .code { font: bold 24px ui-monospace, Menlo, Consolas, monospace }
+      .white { fill: #fff }
+      .inside { fill: #ddd6fb }
+      .wire, .link, .icon { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round }
+      .wire { stroke: var(--wire) }
+      .link { stroke: #b09ae8 }
+      .icon { stroke: var(--accent) }
+    </style>
+    <g id="next" class="wire"><path d="M0 0h52m-9-9 9 9-9 9"/></g>
+    <rect id="module" width="302" height="228" rx="19" fill="url(#glass)" stroke="#c4b6fa" stroke-opacity=".38" stroke-width="1.5"/>
+  </defs>
+  <rect x="1" y="1" width="1078" height="910" rx="32" class="background edge" fill="url(#canvas)" stroke-width="2"/>
+
+  <!-- The launcher chooses one of two paths to an app process. -->
+  <g transform="translate(56 48)" class="icon">
+    <path d="M0 6Q0 0 6 0H36L55 19V63Q55 69 49 69H6Q0 69 0 63Z M36 1V19H54"/>
+    <path d="m11 35 15-8 15 8v17l-15 8-15-8zm0 0 15 8 15-8M26 43v17"/>
+  </g>
+  <text x="134" y="91" class="code">app.apk</text>
+  <use href="#next" x="265" y="83"/>
+  <rect x="340" y="35" width="340" height="96" rx="18" fill="#5f3ac4"/>
+  <path d="m372 70 13 13-13 13m20 0h14" fill="none" stroke="#c6fe9e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="430" y="92" class="label white">apksim launcher</text>
+  <path class="wire" d="M680 83h34q12 0 12-12V62q0-12 12-12h17M714 83q12 0 12 12v9q0 12 12 12h17"/>
+  <g class="accent"><circle cx="755" cy="50" r="5"/><circle cx="755" cy="116" r="5"/></g>
+  <text x="778" y="58" class="note">Reuse a standby JVM</text>
+  <text x="778" y="124" class="note">Start a fresh JVM</text>
+  <path class="wire" d="M510 132v40m-9-9 9 9 9-9"/>
+
+  <!-- The three columns are peers inside one address space. -->
+  <rect x="30" y="184" width="1020" height="518" rx="26" fill="url(#process)" class="edge" stroke-width="2"/>
+  <rect x="30" y="184" width="1020" height="86" rx="26" fill="url(#grid)"/>
+  <g transform="translate(64 210)" stroke="#c6fe9e" stroke-width="3" fill="none">
+    <rect width="36" height="32" rx="6"/><path d="M0 11h36m-27-6h3"/>
+  </g>
+  <text x="119" y="236" class="white" style="font-size:32px;font-weight:700;letter-spacing:-.8px">One app process</text>
+  <text x="1015" y="234" class="inside" text-anchor="end">HotSpot JVM on the host CPU</text>
+
+  <use href="#module" x="63" y="265"/>
+  <use href="#module" x="389" y="265"/>
+  <use href="#module" x="715" y="265"/>
+  <g transform="translate(214 321)" stroke="#c7b3ff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="-39" y="-31" width="78" height="61" rx="9" fill="#9971ff" fill-opacity=".25"/>
+    <path d="M-39-14h78m-66-8h1m8 0h1M-14-2l-10 10 10 10M14-2 24 8 14 18M4-4-4 20" fill="none"/>
+  </g>
+  <g transform="translate(540 321)" stroke="#c6fe9e" stroke-width="3" stroke-linejoin="round">
+    <path d="M-42 15 0 35 42 15 0-5Z" fill="#496259"/>
+    <path d="M-42 0 0 20 42 0 0-20Z" fill="#557c60"/>
+    <path d="M-42-15 0 5 42-15 0-35Z" fill="#83bc7d"/>
+  </g>
+  <g transform="translate(866 321)" stroke="#8cdeff" stroke-width="3" stroke-linecap="round">
+    <path d="M-18-37v74M0-37v74M18-37v74M-37-18h74M-37 0h74M-37 18h74"/>
+    <rect x="-28" y="-28" width="56" height="56" rx="7" fill="#2a476a"/>
+    <rect x="-14" y="-14" width="28" height="28" rx="3" fill="#3d7799"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="214" y="399" class="label white">App code</text>
+    <text x="214" y="439" class="inside">DEX to JVM bytecode</text>
+    <text x="214" y="469" class="inside">as classes load</text>
+    <text x="540" y="399" class="label white">Android 16</text>
+    <text x="540" y="439" class="inside">AOSP framework with</text>
+    <text x="540" y="469" class="inside">service stand-ins</text>
+    <text x="866" y="399" class="label white">Native libraries</text>
+    <text x="866" y="439" class="inside">arm64 ELF loader</text>
+    <text x="866" y="469" class="inside">and bionic shim</text>
+  </g>
+  <path class="link" d="M214 494v18q0 14 14 14h624q14 0 14-14v-18M540 494v63"/>
+  <circle cx="540" cy="526" r="6" fill="#d1c1ff"/>
+  <rect x="63" y="557" width="954" height="109" rx="18" fill="#c6fe9e"/>
+  <path d="M96 612h14l10-23 16 44 11-21h15" stroke="#34592d" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="190" y="620" class="label" style="fill:#1c3322">Android main thread</text>
+  <path d="M493 582v59" stroke="#8ac575" stroke-width="2"/>
+  <text x="529" y="604" style="fill:#213c29">Host dispatches input, manages</text>
+  <text x="529" y="636" style="fill:#213c29">activities and schedules frames.</text>
+
+  <!-- Frame path for an interactive launch. -->
+  <path class="wire" d="M214 666v36" style="stroke:#baa1ff"/>
+  <path class="wire" d="M214 703v40m-9-9 9 9 9-9"/>
+  <g transform="translate(214 786)" class="icon">
+    <rect x="-24" y="-20" width="48" height="40" rx="5"/><path d="M-24-7h48M-7-7v27M2 2h13M2 10h7"/>
+  </g>
+  <use href="#next" x="350" y="786"/>
+  <g transform="translate(540 786)" class="accent">
+    <path d="M-22-22h12v12h-12zM-6-22H6v12H-6zM12-24h12v12H12zM-22-6h12V6h-12zM-6-6H6V6H-6zM10-6h12V6H10zM-22 10h12v12h-12zM-6 10H6v12H-6zM10 10h12v12H10z"/>
+  </g>
+  <use href="#next" x="676" y="786"/>
+  <g transform="translate(866 786)" class="icon">
+    <rect x="-28" y="-22" width="56" height="37" rx="5"/><path d="M0 15v8m-13 0h26"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="214" y="848" class="label">Record display lists</text>
+    <text x="214" y="880" class="note">Views and Compose</text>
+    <text x="540" y="848" class="label">Draw pixels</text>
+    <text x="540" y="880" class="note">HWUI and Skia</text>
+    <text x="866" y="848" class="label">Present a frame</text>
+    <text x="866" y="880" class="note">Mac window or browser</text>
+  </g>
 </svg>

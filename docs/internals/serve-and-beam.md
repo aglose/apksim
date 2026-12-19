@@ -4,6 +4,12 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## apksim serve (APKs in a browser tab)
+The browser UI lives in `serve.html` in the runtime resources. It stays self-contained, including the inline
+copy of `website/assets/logo.svg`. Its device controls sit next to the screen on wide displays and below it
+at 760 px and narrower. Keep the Start and Stop buttons together when the header wraps. Check normal, view-only
+and embedded pages when changing the layout, including `controls=0`. The image in the README and on the site
+comes from the running page (scripts-docs-ci.md).
+
 `./apksim serve [--port 8080] [--bind ADDR] [--token FILE] [--max 4] [--idle 600] [--apps DIR|FILE]... [--max-upload MB] [--allow-share]`:
 an HTTP server whose page (one self-contained file) runs a listed or uploaded APK per tab and streams it; docs/serve.md
 is the spec, the security model and the measurements. Each tab is an ordinary launch (`--headless --fresh --control

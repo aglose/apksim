@@ -6,34 +6,49 @@
 <title>apksim</title>
 <style>
 :root {
-  --bg: #f4f4f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #dcdcd8; --accent: #2f6fde;
-  --accent-ink: #ffffff; --bezel: #111214; --warn: #b3261e; --ok: #1e7b34;
+  --bg: #f5f4fb; --panel: #fff; --ink: #211b36; --muted: #666079; --line: #dedbe9; --dots: #dedbeb;
+  --accent: #5e3cc0; --accent-ink: #fff; --bezel: #171424; --warn: #b3261e; --ok: #1e7b34;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161618; --panel: #202023; --ink: #ececee; --muted: #9a9aa0; --line: #34343a; --accent: #6b9cff;
-    --accent-ink: #0b0b0c; --bezel: #000000; --warn: #ff8a80; --ok: #7bd88f; }
+  :root {
+    --bg: #15131e; --panel: #201e2c; --ink: #f1eefb; --muted: #b4afc8; --line: #403c51; --dots: #312e40;
+    --accent: #c2b1ff; --accent-ink: #24134e; --bezel: #08070d; --warn: #ff998e; --ok: #aeed98;
+  }
 }
 * { box-sizing: border-box; }
 /* The attribute wins over a rule's display (a .card or .row is flex): without this, cards and rows the page hides
    (the app's link, Show in Simulator, Fit to tab, the view-only link, the adb shell) were shown anyway. */
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
-body { background: var(--bg); color: var(--ink); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  display: flex; flex-direction: column; }
-header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 16px; background: var(--panel);
+body { background: var(--bg); color: var(--ink); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  display: flex; flex-direction: column; accent-color: var(--accent); }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 20px; background: var(--panel);
   border-bottom: 1px solid var(--line); }
-header h1 { font-size: 14px; margin: 0 8px 0 0; letter-spacing: .02em; }
-select, input[type=text], button { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
-  border-radius: 6px; padding: 5px 8px; min-height: 30px; }
-button { cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--muted); }
-button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
-.spacer { flex: 1; }
-main { flex: 1; display: flex; min-height: 0; gap: 16px; padding: 16px; }
-#stage { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
-#bezel { background: var(--bezel); padding: 10px; border-radius: 22px; box-shadow: 0 6px 30px rgba(0,0,0,.25); position: relative;
+header h1 { display: flex; align-items: center; gap: 7px; font-size: 20px; margin: 0 8px 0 0; letter-spacing: -.025em; }
+header label { display: flex; align-items: center; gap: 5px; padding: 6px 4px; cursor: pointer; }
+header input { margin: 0; width: 15px; height: 15px; }
+select, input[type=text], button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 9px; min-height: 34px; max-width: 100%; }
+input::placeholder { color: var(--muted); }
+select { cursor: pointer; text-overflow: ellipsis; }
+header select { max-width: 170px; background: var(--bg); }
+@media (min-width: 761px) and (max-width: 1060px) {
+  header { gap: 6px; padding: 10px 12px; }
+  header select { max-width: 122px; }
+}
+button { cursor: pointer; font-weight: 550; display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
+button:hover:not(:disabled), select:hover { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary, button.primary:hover:not(:disabled) { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+button.primary:hover:not(:disabled) { filter: brightness(1.12); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.run-actions { display: flex; gap: 8px; margin-left: auto; }
+#start, #stop { min-width: 76px; }
+#stop:not(:disabled) { color: var(--warn); }
+main { flex: 1; display: flex; min-height: 0; background: radial-gradient(var(--dots) .9px, transparent 1px) center / 18px 18px; }
+#stage { flex: 1; margin: 20px; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; position: relative; }
+#bezel { background: var(--bezel); padding: 10px; border-radius: 22px; box-shadow: 0 18px 38px -12px #1b11364d, 0 4px 10px #17113124; position: relative;
   line-height: 0; }
 #screen { display: block; border-radius: 12px; background: #000; touch-action: none; outline: none; cursor: default; }
 #bezel.typing { box-shadow: 0 0 0 2px var(--accent), 0 6px 30px rgba(0,0,0,.25); }
@@ -58,21 +73,28 @@ body.fill #overlay { inset: 0; border-radius: 0; }
   justify-content: center; text-align: center; padding: 24px; background: rgba(0,0,0,.62); color: #fff; line-height: 1.4; font-size: 14px; }
 #overlay[hidden] { display: none; }
 #overlay button { background: #fff; color: #111; border: 0; }
-#empty { color: var(--muted); max-width: 360px; text-align: center; line-height: 1.5; }
-aside { width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-.card h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
-.row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#empty { color: var(--muted); max-width: 350px; text-align: center; font-size: 15px; line-height: 1.55; text-wrap: balance; }
+#empty h2 { font-size: 26px; letter-spacing: -.025em; line-height: 1.2; color: var(--ink); margin: 16px 0 10px; }
+#empty p { margin: 0; }
+aside { width: 296px; flex-shrink: 0; display: flex; flex-direction: column; background: var(--panel);
+  border-left: 1px solid var(--line); overflow-y: auto; }
+.card { padding: 18px 20px; display: flex; flex-direction: column; gap: 9px; border-bottom: 1px solid var(--line); }
+.card h2 { margin: 0 0 3px; font-size: 15px; letter-spacing: -.02em; font-weight: 650; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .row > * { flex: 1; }
-.row > input[type=text] { min-width: 0; }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-variant-numeric: tabular-nums; }
+.row > input[type=text] { min-width: 0; background: var(--bg); }
+aside > .hint { padding: 16px 20px; }
+button svg { flex-shrink: 0; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#copy, #share { color: var(--accent); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; margin: 0; font-variant-numeric: tabular-nums; }
 dt { color: var(--muted); }
-dd { margin: 0; text-align: right; }
+dd { font-weight: 550; margin: 0; text-align: right; }
 #log { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); max-height: 140px; overflow-y: auto;
   white-space: pre-wrap; word-break: break-all; }
 #shellOut { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 180px; overflow-y: auto; white-space: pre-wrap;
   word-break: break-all; margin: 6px 0 0; }
-#permission { border-color: var(--accent); }
+#permission { box-shadow: inset 4px 0 var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+#permText { overflow-wrap: anywhere; }
 /* serve --offer-install: how a Mac visitor without apksim gets it, to go on with this session there. */
 #getMacCmd { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; padding: 6px 8px; background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
@@ -86,10 +108,12 @@ dd { margin: 0; text-align: right; }
 .hint { color: var(--muted); font-size: 12px; }
 /* Embedded in another page (?embed=1): only the screen and the device controls; controls=0 leaves the screen alone. */
 body.embed header, body.embed .stats, body.embed .hint, body.embed #copyRow, body.embed #linkbox { display: none; }
-body.embed main { padding: 8px; gap: 8px; }
+body.embed main { padding: 8px; gap: 8px; background: var(--bg); }
+body.embed #stage { margin: 0; }
+body.embed .card { padding: 10px; }
 body.embed aside { width: 200px; }
 body.embed.bare aside > .card:not(#permission):not(#applink) { display: none; }
-body.embed.bare aside { width: auto; }
+body.embed.bare aside { width: auto; border: 0; }
 /* A share link (?join=ID&key=KEY, docs/serve.md "Shared sessions"): the screen and the stream's figures, nothing to press. */
 body.viewer header > :not(h1):not(#watching), body.viewer aside > .card:not(.stats), body.viewer aside > .hint, body.viewer #keys { display: none; }
 body.viewer #screen { cursor: default; }
@@ -97,16 +121,35 @@ body.viewer #screen { cursor: default; }
 @media (max-width: 760px) {
   /* The page scrolls instead: the screen keeps most of the viewport, the controls come below it. */
   html, body { height: auto; }
-  main { flex-direction: column; padding: 16px; flex: none; }
+  main { flex-direction: column; flex: none; }
   #stage { flex: none; height: 78vh; min-height: 320px; }
-  aside { width: auto; overflow: visible; }
-  header { padding: 8px 16px; }
+  aside { width: auto; overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
+  header { padding: 12px; }
+  header h1 { width: 100%; }
+  header select { flex: 1 1 40%; max-width: 100%; min-width: 0; }
+  #app { flex-basis: 50%; }
+  #skin { flex-basis: 45%; }
+  #start, #stop { min-width: 70px; }
+  #stage { margin: 14px; }
+  body:not(.embed) #stage:has(#empty:not([hidden])) { height: auto; }
+}
+@media (max-height: 480px) and (min-width: 761px) {
+  #empty svg { display: none; }
 }
 </style>
 </head>
 <body>
 <header>
-  <h1>apksim</h1>
+  <h1>
+    <svg viewBox="0 0 40 40" aria-hidden="true" width="32" height="32">
+      <g id="app-mark">
+        <rect x="11" y="4" width="24" height="33" rx="6" fill="#9575ff" transform="rotate(12 23 20)"/>
+        <rect x="3" y="2" width="25" height="36" rx="6" fill="#241849" stroke="#c5b6ff" stroke-width="2"/>
+        <path d="m10 14 5 5-5 5m7 1h4" fill="none" stroke="#c6fe9e" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </svg>
+    apksim
+  </h1>
   <select id="app" aria-label="App"><option value="">Choose an app…</option></select>
   <button id="uploadBtn" title="Upload an APK">Upload APK…</button>
   <input id="file" type="file" accept=".apk,application/vnd.android.package-archive" hidden>
@@ -124,14 +167,18 @@ body.viewer #screen { cursor: default; }
   <label id="moveDataBox" hidden title="Moving this session to this Mac takes the app's data with it (what it saved: files, databases, settings, /sdcard; not the screen it is on): the app quits on the server first, so its last frame stays still for a moment"><input id="moveData" type="checkbox" checked> With its data</label>
   <label id="soundBox" title="Hear the app's sound in this tab (docs/serve.md, Sound). Browsers start sound only after a click or tap on the page; this box is that gesture"><input id="sound" type="checkbox"> Sound</label>
   <label id="keepBox" hidden title="When this session ends, keep the app and its data on this Mac (its sign-ins too) instead of erasing them; apksim beam saved lists what is kept, apksim beam run ID opens it"><input id="keep" type="checkbox"> Keep on this Mac</label>
-  <span class="spacer"></span>
-  <button id="start" class="primary" disabled>Start</button>
-  <button id="stop" disabled>Stop</button>
+  <div class="run-actions">
+    <button id="start" class="primary" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4v16l13-8z"/></svg>Start</button>
+    <button id="stop" disabled><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M5 5h14v14H5z"/></svg>Stop</button>
+  </div>
 </header>
 <main>
   <div id="stage">
-    <div id="empty">Choose an app or upload an APK, then Start. The app runs on this server; this page shows its screen and sends
-      your clicks, drags, scrolls and typing.</div>
+    <div id="empty">
+      <svg aria-hidden="true" width="88" height="88" viewBox="0 0 40 40"><use href="#app-mark"/></svg>
+      <h2>Run an Android app</h2>
+      <p>Choose an app or upload an APK to the server, then press <strong>Start</strong>. Click, scroll and type directly on the device.</p>
+    </div>
     <div id="moveChip" hidden></div>
     <div id="bezel" hidden>
       <div id="skinHole" hidden></div>
@@ -168,8 +215,14 @@ apksim beam install</pre>
     </div>
     <div class="card">
       <h2>Device</h2>
-      <div class="row"><button id="back" title="Back (Esc)">◁ Back</button><button id="home" title="Home">○ Home</button></div>
-      <div class="row"><button id="rotl" title="Rotate left">⟲ Rotate</button><button id="rotr" title="Rotate right">Rotate ⟳</button></div>
+      <div class="row">
+        <button id="back" title="Back (Esc)"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M18 4 5 12l13 8z"/></svg>Back</button>
+        <button id="home" title="Home"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0"/></svg>Home</button>
+      </div>
+      <div class="row">
+        <button id="rotl" title="Rotate left"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></svg>Rotate left</button>
+        <button id="rotr" title="Rotate right"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M21 4v6h-6m6 0a9 9 0 1 0-2 8"/></svg>Rotate right</button>
+      </div>
       <div class="row">
         <select id="fontscale" aria-label="Text size">
           <option value="0.85">Text 85%</option><option value="1" selected>Text 100%</option><option value="1.15">Text 115%</option>
@@ -177,7 +230,7 @@ apksim beam install</pre>
         </select>
         <input id="locale" type="text" placeholder="Locale, e.g. fr-FR" aria-label="Locale">
       </div>
-      <div class="row"><input id="url" type="text" placeholder="Deep link, e.g. myapp://screen" aria-label="Deep link"><button id="go" style="flex:0">Open</button></div>
+      <div class="row"><input id="url" type="text" placeholder="Deep link URL" aria-label="Deep link"><button id="go" style="flex:0">Open</button></div>
       <div class="row" id="macRow" hidden title="On this Mac (docs/beam.md): the display at the device's size, or the page's own, one pixel per screen pixel; the same display in apksim's own window">
         <select id="fitMode" aria-label="Display size"><option value="device">Device size</option><option value="fill">Fill the page</option></select>
         <button id="showSim" title="Show this session in apksim's window on this Mac">Show in Simulator</button>

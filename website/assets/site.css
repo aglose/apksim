@@ -1,8 +1,6 @@
 /* apksim's site: colours, type and tables tuned for long reference pages. The theme does the rest.
    Light is white paper with blue-grey ink; dark is a blue-grey slate, not black, so long pages do not glare.
-   One accent, the violet of the test app's Material 3 Expressive theme (its primary colour, testapks/composeapp
-   ui/theme/Color.kt), marks links and the current place and nothing else; buttons and cards take that theme's round
-   shapes. */
+   The accent and the terminal prompt pick up the violet and green of the sample APK. */
 
 :root {
   --apk-prose: 46rem;          /* the longest line of running text: ~80 characters */
@@ -15,9 +13,9 @@
   --md-default-fg-color--lighter: #8a95a1;
   --md-default-fg-color--lightest: #dde3e8;
   --md-typeset-color: #1d2733;
-  --md-typeset-a-color: #6451a6;
-  --md-accent-fg-color: #6451a6;
-  --md-accent-fg-color--transparent: #6451a614;
+  --md-typeset-a-color: #5e3cc0;
+  --md-accent-fg-color: #5e3cc0;
+  --md-accent-fg-color--transparent: #5e3cc014;
   --md-code-bg-color: #f1f4f6;
   --md-code-fg-color: #24313f;
   --md-primary-fg-color: #ffffff;
@@ -36,9 +34,9 @@
   --md-default-fg-color--lighter: #74808d;
   --md-default-fg-color--lightest: #2c3642;
   --md-typeset-color: #dbe2e9;
-  --md-typeset-a-color: #ccbdff;
-  --md-accent-fg-color: #ccbdff;
-  --md-accent-fg-color--transparent: #ccbdff1f;
+  --md-typeset-a-color: #c6b6ff;
+  --md-accent-fg-color: #c6b6ff;
+  --md-accent-fg-color--transparent: #c6b6ff1f;
   --md-code-bg-color: #1f2730;
   --md-code-fg-color: #d3dbe3;
   --md-primary-fg-color: #161c23;
@@ -59,6 +57,15 @@
 .md-header {
   box-shadow: none;
   border-bottom: 0.05rem solid var(--md-default-fg-color--lightest);
+}
+.md-header__button.md-logo img {
+  height: 1.6rem;
+  width: 1.6rem;
+}
+.md-header__topic:first-child {
+  font-size: 1.12rem;
+  letter-spacing: -.025em;
+  font-weight: 700;
 }
 .md-header--shadow {
   box-shadow: none;
@@ -133,8 +140,7 @@
   text-decoration-color: currentColor;
 }
 .md-typeset .md-button,
-.md-typeset .headerlink,
-.md-typeset .grid.cards a {
+.md-typeset .headerlink {
   text-decoration: none;
 }
 
@@ -224,114 +230,203 @@
   font-weight: 700;
 }
 
-/* ---- Landing page ---- */
+/* Home. The playground runs in its own document so its controls, styles and
+   motion preferences also work on a direct visit or an instant navigation. */
+body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; margin-inline: auto; }
+.landing {
+  max-width: 60rem;
+  margin-inline: auto;
+}
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 36rem) 13rem;
-  gap: 5rem;
+  grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr);
   align-items: center;
-  justify-content: center;
-  margin: 2.5rem 0 3.5rem;
+  gap: 1.5rem;
+  margin: 0 0 2rem;
+  position: relative;
+}
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: -2rem 0 0 35%;
+  background: radial-gradient(ellipse, var(--md-accent-fg-color--transparent), transparent 70%);
+  pointer-events: none;
+}
+.hero > * { position: relative; }
+.hero .hero-label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0 0 1.1rem;
+  font-size: .77rem;
+  color: var(--md-default-fg-color--light);
+}
+.hero-label span { color: var(--md-accent-fg-color); font-size: 1.1rem; }
+.hero h1,
+.landing h2,
+.showcase h3 {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-weight: 730;
+  letter-spacing: -.034em;
+  line-height: 1.12;
 }
 .hero h1 {
-  font-size: 2.7rem;
-  line-height: 1.1;
-  letter-spacing: -0.025em;
   margin: 0 0 1.1rem;
+  font-size: clamp(2.1rem, 5vw, 3.4rem);
+  letter-spacing: -.04em;
+  line-height: 1.04;
+  text-wrap: initial;
 }
-.hero p.lead {
-  font-size: 1rem;
-  line-height: 1.65;
-  color: var(--md-default-fg-color--light);
-  max-width: 34rem;
-  margin: 0 0 1.4rem;
-}
-.hero .highlight {
-  max-width: 34rem;
-  margin: 0 0 1.4rem;
-}
-.hero .md-button {
-  margin: 0 0.5rem 0.5rem 0;
-  border-radius: 999px;
-  padding-left: 1.4em;
-  padding-right: 1.4em;
-}
-.md-typeset .md-button--primary {
-  background-color: var(--md-accent-fg-color);
-  border-color: var(--md-accent-fg-color);
-  color: var(--md-default-bg-color);
-}
-.md-typeset .md-button:not(.md-button--primary) {
-  color: var(--md-default-fg-color);
-  border-color: var(--md-default-fg-color--lighter);
-}
-/* The app's own pixels, in a plain device outline. */
-.hero .device {
-  margin: 0;
-  padding: 0.45rem;
-  border-radius: 1.9rem;
-  background: #10151b;
-  box-shadow: 0 1.2rem 2.5rem -1rem #10151b66;
-}
-.hero .device img {
+.hero h1 span { color: var(--md-accent-fg-color); display: block; }
+.try-demo {
   display: block;
   width: 100%;
-  border-radius: 1.5rem;
+  height: clamp(28rem, 46vw, 33rem);
+  border: none;
 }
-.hero .device p {
-  margin: 0;
-}
-[data-md-color-scheme="default"] .only-dark,
-[data-md-color-scheme="slate"] .only-light {
-  display: none !important;
-}
-.hero-release {
-  font-size: 0.74rem;
+[data-md-color-scheme="default"] .try-demo { color-scheme: light; }
+[data-md-color-scheme="slate"] .try-demo { color-scheme: dark; }
+.landing .headerlink { display: none; }
+.hero .lead {
   color: var(--md-default-fg-color--light);
-  margin: 0.4rem 0 0;
+  font-size: 1.04rem;
+  line-height: 1.5;
+  max-width: 25rem;
+  margin: 0 0 1.6rem;
 }
-.hero-note {
-  font-size: 0.7rem;
-  color: var(--md-default-fg-color--light);
-  text-align: center;
-  margin: 0.8rem 0 0;
+.hero .md-button {
+  padding: .83rem 1.15rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: .78rem;
+  font-weight: 650;
+  line-height: 1.25;
+  margin: 0 .35rem .35rem 0;
+  color: var(--md-default-fg-color);
+  transition: transform .2s, box-shadow .2s, background .2s;
 }
-.md-typeset .grid.cards > ul > li {
-  border-color: var(--md-default-fg-color--lightest);
-  border-radius: 1rem;
-  box-shadow: none;
-}
-.md-typeset .grid.cards > ul > li:hover {
+.hero .md-button--primary {
+  background: var(--md-accent-fg-color);
   border-color: var(--md-accent-fg-color);
-  box-shadow: none;
+  color: var(--md-default-bg-color);
+  box-shadow: 0 6px 14px var(--md-accent-fg-color--transparent);
 }
-.md-typeset .grid.cards > ul > li > hr {
-  display: none;
+.hero .md-button:hover { transform: translateY(-2px); box-shadow: 0 8px 18px var(--md-accent-fg-color--transparent); }
+.hero .md-button:not(.md-button--primary):is(:hover, :focus-visible) {
+  color: var(--md-accent-fg-color);
+  background: var(--md-accent-fg-color--transparent);
 }
-.md-typeset .grid.cards > ul > li > p:first-child {
-  font-size: 0.86rem;
-  margin-bottom: 0.3em;
+.hero .hero-release { font-size: .81rem; margin: .45rem 0 0; }
+.benchline {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr) auto;
+  align-items: center;
+  margin-bottom: 2.4rem;
+  padding: 1.4rem 0;
+  border-block: 1px solid var(--md-default-fg-color--lightest);
+  color: var(--md-default-fg-color--light);
+  font-size: .84rem;
 }
-.md-typeset .grid.cards > ul > li + li {
-  margin-top: 0;
+.benchline strong {
+  display: block;
+  color: var(--md-default-fg-color);
+  font-size: clamp(1.5rem, 2.7vw, 2.15rem);
+  line-height: 1.15;
+  letter-spacing: -.045em;
+}
+.benchline p { margin: .2rem 0; text-align: right; }
+.showcase img { display: block; width: 100%; height: auto; }
+@media (prefers-reduced-motion: no-preference) {
+  .hero > div { animation: enter-copy .55s cubic-bezier(.18,.85,.35,1) both; }
+  @keyframes enter-copy { from { transform: translateY(15px); opacity: 0; } }
+  .showcase a:has(img) { overflow: hidden; }
+  .showcase img { transition: transform .45s cubic-bezier(.18,.8,.32,1); }
+  .showcase a:is(:hover, :focus-visible) img { transform: scale(1.025); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero .md-button:hover { transform: none; }
+  .hero .md-button { transition: none; }
 }
 
-@media screen and (max-width: 59.9375em) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2rem;
-  }
-  .hero .device-wrap {
-    max-width: 13rem;
-    margin: 0 auto;
-  }
-  .hero h1 {
-    font-size: 2rem;
-  }
-  .md-typeset table:not([class]) td:last-child {
-    min-width: 12rem;
-  }
+.landing h2 {
+  font-size: clamp(1.4rem, 2.8vw, 1.9rem);
+  margin: 2.8rem 0 1.2rem;
 }
+.gallery-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+.gallery-title h2, .gallery-title p {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.showcase {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.4rem 2rem;
+}
+.showcase img { border-radius: .9rem; }
+.showcase a:has(img) { display: block; border-radius: .9rem; }
+.showcase a:has(img):hover { outline: 2px solid var(--md-accent-fg-color); outline-offset: 3px; }
+.landing a:focus-visible { outline: 3px solid var(--md-accent-fg-color); outline-offset: 3px; }
+.showcase h3 {
+  font-size: 1.25rem;
+  margin: 1rem 0 .5rem;
+  letter-spacing: -.025em;
+}
+.showcase p {
+  margin: 0 0 .55rem;
+  color: var(--md-default-fg-color--light);
+  line-height: 1.55;
+  font-size: .9rem;
+}
+.showcase p:last-child, .gallery-title p {
+  margin: 0;
+  font-size: .82rem;
+  font-weight: 600;
+}
+.landing > p { max-width: var(--apk-prose); }
+.landing > p:has(img) { max-width: none; }
+
+@media screen and (max-width: 59.9375em) {
+  .md-typeset table:not([class]) td:last-child { min-width: 12rem; }
+  .showcase { gap: 1.6rem 1.2rem; }
+  .hero { gap: 1rem; }
+}
+@media screen and (max-width: 47.9375em) {
+  .landing { max-width: 30rem; }
+  .hero, .showcase { grid-template-columns: minmax(0, 1fr); }
+  .hero { margin: 0 0 1.2rem; }
+  .hero .lead { font-size: .94rem; }
+  .hero h1 { font-size: clamp(1.65rem, 10vw, 2.7rem); }
+  .try-demo { height: clamp(24rem, 140vw, 31rem); }
+  .hero::before { inset: 35% 0 0; }
+  .benchline { grid-template-columns: 1fr 1fr; gap: 1rem; font-size: .74rem; }
+  .benchline p { text-align: left; }
+  .hero .md-button { padding: .6rem .76rem; margin-right: .15rem; }
+  .gallery-title { padding-top: 1.3rem; margin-bottom: 1rem; }
+}
+
+/* The four feature groups sit between the docs navigation and the table of contents. */
+.feature-guide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1.25rem;
+  align-items: center;
+}
+.feature-guide > p, .feature-guide > ul { margin: 0; }
+.feature-guide > p { max-width: 28rem; }
+.feature-guide img {
+  display: block;
+  height: auto;
+  width: 100%;
+  border-radius: .65rem;
+}
+.feature-guide li { line-height: 1.5; }
 
 /* ---- The simulator window page ---- */
 .sim-hero {
@@ -897,7 +992,7 @@
   color: var(--md-accent-fg-color);
 }
 
-/* Key-metric stat strip (Home, Features, Performance, Instrumented Tests) */
+/* Key-metric stat strip (Performance, Instrumented Tests) */
 .stat-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -979,3 +1074,27 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The diagram scales down in the article and opens at its original size. */
+[data-md-color-scheme="default"] img[src$="architecture.svg"] { color-scheme: light; }
+[data-md-color-scheme="slate"] img[src$="architecture.svg"] { color-scheme: dark; }
+.architecture {
+  max-width: 54rem;
+  text-align: center;
+  font-size: .79rem;
+}
+.architecture img { display: block; width: 100%; height: auto; cursor: zoom-in; }
+.architecture p { margin: .6rem 0; }
+.launch-paths {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1.3rem;
+  max-width: var(--apk-prose);
+  margin: 1.5rem 0;
+}
+.launch-paths > div {
+  padding-left: 1rem;
+  border-left: .16rem solid var(--md-accent-fg-color);
+}
+.launch-paths h3 { margin: 0 0 .4rem; }
+.launch-paths p { margin: 0; }

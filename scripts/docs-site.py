@@ -532,6 +532,9 @@ def overlay_ui(dest):
     keeps its own version-specific docs (README.md, docs/, and remaining nav)."""
     shutil.copytree(os.path.join(ROOT, "website", "assets"),
                     os.path.join(dest, "website", "assets"), dirs_exist_ok=True)
+    # The shared home and System design pages reference the same SVG as the README.
+    shutil.copyfile(os.path.join(ROOT, "docs", "architecture.svg"),
+                    os.path.join(dest, "docs", "architecture.svg"))
     main_cfg_path = os.path.join(ROOT, "website", "mkdocs.yml")
     tag_cfg_path = os.path.join(dest, "website", "mkdocs.yml")
     with open(main_cfg_path, encoding="utf-8") as f:
