@@ -73,7 +73,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   registrations. As before, signatures with more than 48 stack arguments bypass adaptation. For the app loader's
   `ClassLoader.loadClass(String)`, ELF `CallObjectMethod` and its V form use `ElfLoader.loadFromNative` to accept
   slash-separated names and array descriptors without initializing the class. Custom loaders keep their own lookup.
-  Linux and the A form use the JDK's naming rules. `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
+  `jnibridge_linux.c` does the same with those two slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
+  any Java `VideoEncoder`, and aborts without it); the A form uses the JDK's naming rules. `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
   fixture ends in `br x4`) and `nativeEntryRebuildsStackArguments` cover both entry paths.
 - Stack overflows in ELF code (issue 876; Mac only). ELF code called from Java runs on the calling thread's own stack,
   not one apksim maps: a Java thread's (2 MB, the launcher's `-Xss2m`, unless the app's `Thread` asked for another

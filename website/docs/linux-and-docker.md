@@ -113,6 +113,7 @@ On Linux there is no window, Metal or VideoToolbox: rendering and shaders run on
 | AGSL shaders | Metal | CPU (correct, slower) |
 | Offscreen GLES in test runs | ANGLE on Metal | Mesa, in software |
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec: H.264. The published image has no HEVC or VP9 decoder; an image you build can add them |
+| WebRTC's H.264 (`org.webrtc`) | VideoToolbox | libavcodec |
 | MediaCodec audio | AudioToolbox | libavcodec: AAC and MP3 |
 | Sound | Played | Nothing is played aloud, but an app's sound reaches an `apksim serve` tab (as Opus, encoded with libopus, where the browser decodes it) |
 | App native code | `lib/arm64-v8a` | The host's: `lib/x86_64` or `lib/arm64-v8a` |

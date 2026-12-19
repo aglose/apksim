@@ -10,7 +10,7 @@ import org.webrtc.VideoDecoder;
 import org.webrtc.VideoDecoderFactory;
 
 /**
- * libwebrtc's decoder factory, plus H.264 on VideoToolbox. On a device H.264 comes from MediaCodec, and
+ * libwebrtc's decoder factory, plus H.264 ({@link VtH264Decoder}). On a device H.264 comes from MediaCodec, and
  * libwebrtc has no software decoder for it, so here an offer would list only VP8, VP9 and AV1, and a
  * server whose cameras send H.264 had nothing to answer with. Apps get this class wherever they create
  * a DefaultVideoDecoderFactory (see MethodTranslator).

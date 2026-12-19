@@ -17,7 +17,7 @@ RUN for i in 1 2 3 4 5 6; do \
       sleep 5; \
     done && \
     rm -rf /var/lib/apt/lists/*
-# H.264 decoding for MediaCodec (native/linux/avdecoder_linux.c): FFmpeg's libavcodec with only the decoders named in
+# H.264 decoding for MediaCodec and libwebrtc (native/linux/avdecoder_linux.c): FFmpeg's libavcodec with only the decoders named in
 # VIDEO_DECODERS and libswscale, built from the pinned release's source and linked statically into libvtdecoder.so below
 # (LGPL 2.1+, see THIRD-PARTY-NOTICES.md). Before COPY native so a change to apksim's own code does not rebuild it.
 # nasm is for x86_64's assembly (arm64's is assembled by gcc); pthreads is the C library's.
@@ -108,9 +108,9 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libh264enc.so && \
     ! ldd $O | grep -E 'libopus' && \
     ! nm -D --defined-only $O | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_OpusEncoder_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
     rm /tmp/opusenc_check
-# MediaCodec's video decoders: libvtdecoder.so (dev.apksim.video.VideoToolbox's natives on libavcodec). FFmpeg's archives
+# MediaCodec's and libwebrtc's video decoders: libvtdecoder.so (dev.apksim.video.VideoToolbox's natives on libavcodec). FFmpeg's archives
 # are linked in with their symbols private (an APK may bring its own FFmpeg), so only the JNI functions are exported.
-# The decoder is checked here on a clip per codec (B-frames and reordering, pts, size, colours, a reset), which is not
+# The decoder is checked here on a clip per codec (B-frames and reordering, pts, size, colours, I420, a reset), which is not
 # shipped; a codec left out of VIDEO_DECODERS must not open.
 COPY media /tmp/media
 RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libvtdecoder.so && \

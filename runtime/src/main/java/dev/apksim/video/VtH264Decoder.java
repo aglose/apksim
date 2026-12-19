@@ -7,11 +7,15 @@ import org.webrtc.VideoCodecStatus;
 import org.webrtc.VideoDecoder;
 import org.webrtc.VideoFrame;
 
-/** libwebrtc's H.264 decoder here: {@link VideoToolbox}, handing libwebrtc I420 frames as MediaCodec would. */
+/**
+ * libwebrtc's H.264 decoder here: {@link VideoToolbox} (libavcodec on Linux), handing libwebrtc I420 frames as
+ * MediaCodec would.
+ */
 public final class VtH264Decoder implements VideoDecoder {
   private long handle;
   private Callback callback;
   private final int[] size = new int[2];
+  private final long[] time = new long[1];
   private ByteBuffer input;
 
   @Override
@@ -40,6 +44,7 @@ public final class VtH264Decoder implements VideoDecoder {
       input.put(data.duplicate()).flip();
       data = input;
     }
+    if (VideoToolbox.REORDERS) return decodeReordered(data, length, frame);
     int r = VideoToolbox.nativeDecode(handle, data, data.position(), length, size);
     if (r < 0) {
       VideoToolbox.failed.incrementAndGet();
@@ -48,15 +53,46 @@ public final class VtH264Decoder implements VideoDecoder {
     if (r == 0) return VideoCodecStatus.OK;
     JavaI420Buffer out = JavaI420Buffer.allocate(size[0], size[1]);
     VideoToolbox.nativeCopyI420(handle, out.getDataY(), out.getStrideY(), out.getDataU(), out.getStrideU(), out.getDataV(), out.getStrideV());
-    VideoFrame decoded = new VideoFrame(out, frame.rotation, frame.captureTimeNs);
+    deliver(out, frame.rotation, frame.captureTimeNs);
+    return VideoCodecStatus.OK;
+  }
+
+  /**
+   * libavcodec: none, one or several pictures per input, each under the capture time of the input it came from, which
+   * libwebrtc matches frames by. A stream without B-frames gives its picture at once.
+   */
+  private VideoCodecStatus decodeReordered(ByteBuffer data, int length, EncodedImage frame) {
+    int sent = VideoToolbox.nativeSend(handle, data, data.position(), length, frame.captureTimeNs);
+    boolean failed = sent < 0;
+    for (long picture; (picture = VideoToolbox.nativeReceive(handle, time)) != 0; ) {
+      JavaI420Buffer out;
+      try {
+        out = JavaI420Buffer.allocate(VideoToolbox.nativePictureWidth(picture), VideoToolbox.nativePictureHeight(picture));
+        if (!VideoToolbox.nativePictureToI420(picture, out.getDataY(), out.getStrideY(), out.getDataU(), out.getStrideU(),
+            out.getDataV(), out.getStrideV())) {
+          out.release();
+          failed = true;
+          continue;
+        }
+      } finally {
+        VideoToolbox.nativeReleasePicture(picture);
+      }
+      deliver(out, frame.rotation, time[0]);
+    }
+    if (!failed) return VideoCodecStatus.OK;
+    VideoToolbox.failed.incrementAndGet();
+    return VideoCodecStatus.ERROR;
+  }
+
+  private void deliver(JavaI420Buffer picture, int rotation, long captureTimeNs) {
+    VideoFrame decoded = new VideoFrame(picture, rotation, captureTimeNs);
     VideoToolbox.decoded.incrementAndGet();
     callback.onDecodedFrame(decoded, null, null);
     decoded.release();
-    return VideoCodecStatus.OK;
   }
 
   @Override
   public String getImplementationName() {
-    return "apksim VideoToolbox";
+    return VideoToolbox.REORDERS ? "apksim libavcodec" : "apksim VideoToolbox";
   }
 }

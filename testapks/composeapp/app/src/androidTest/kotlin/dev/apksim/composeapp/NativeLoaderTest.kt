@@ -88,12 +88,9 @@ class NativeLoaderTest {
         if (name == "my/alias") app else super.loadClass(name, resolve)
     }
     assertEquals(app, LoaderFixture.load(custom, "my/alias"))
-    // Linux uses HotSpot's class loader directly, which only accepts binary names.
-    if (mac) {
-      assertEquals(String::class.java, LoaderFixture.load(loader, "java/lang/String"))
-      assertEquals(ByteArray::class.java, LoaderFixture.load(loader, "[B"))
-      assertEquals(Array<String>::class.java, LoaderFixture.load(loader, "[Ljava/lang/String;"))
-    }
+    assertEquals(String::class.java, LoaderFixture.load(loader, "java/lang/String"))
+    assertEquals(ByteArray::class.java, LoaderFixture.load(loader, "[B"))
+    assertEquals(Array<String>::class.java, LoaderFixture.load(loader, "[Ljava/lang/String;"))
   }
 
   @Test fun relocatedStringsOnNativeThread() = assertEquals("ok", LoaderFixture.check("table"))

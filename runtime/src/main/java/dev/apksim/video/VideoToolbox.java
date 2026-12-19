@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * H.264, HEVC and VP9 decoding and picture conversion on VideoToolbox (native/videotoolbox.m), and on Linux on libavcodec
- * (native/linux/avdecoder_linux.c, the same library name) for MediaCodec only. Kept free of any library an APK brings,
+ * (native/linux/avdecoder_linux.c, the same library name). Kept free of any library an APK brings,
  * so that every app can load it: libwebrtc's adapter is {@link VtH264Decoder}, MediaCodec's is
  * {@link ShadowSimMediaCodec}.
  */
@@ -64,9 +64,9 @@ public final class VideoToolbox {
     return AVAILABLE && (dev.apksim.HostOs.MAC || Vp9.PRESENT);
   }
 
-  /** Whether libwebrtc's H.264 decoder ({@link VtH264Decoder}) can run here: VideoToolbox only. */
+  /** Whether libwebrtc's H.264 decoder ({@link VtH264Decoder}) can run here. */
   static boolean webrtcAvailable() {
-    return dev.apksim.HostOs.MAC && AVAILABLE;
+    return AVAILABLE;
   }
 
   private static boolean load() {
@@ -116,7 +116,7 @@ public final class VideoToolbox {
 
   static native void nativeRelease(long handle);
 
-  /** Decodes one access unit (Annex B; parameter sets update the session) from a direct buffer. Returns 1 with [size] set when a picture came out, 0 when none, -1 on error. */
+  /** Mac only. Decodes one access unit (Annex B; parameter sets update the session) from a direct buffer. Returns 1 with [size] set when a picture came out, 0 when none, -1 on error. */
   static native int nativeDecode(long handle, ByteBuffer data, int offset, int length, int[] size);
 
   /**
@@ -131,6 +131,10 @@ public final class VideoToolbox {
   /** Linux only. A seek: drops everything inside the decoder. */
   static native void nativeReset(long handle);
 
+  /** Linux only. A picture from {@link #nativeReceive} as limited-range I420 at its own size; false when a buffer does not fit it. */
+  static native boolean nativePictureToI420(long picture, ByteBuffer y, int strideY, ByteBuffer u, int strideU, ByteBuffer v, int strideV);
+
+  /** Mac only, as {@link #nativeDecode}. The latest decoded picture as I420. */
   static native void nativeCopyI420(long handle, ByteBuffer y, int strideY, ByteBuffer u, int strideU, ByteBuffer v, int strideV);
 
   /** A reference to the latest decoded picture (0 if none), kept until {@link #nativeReleasePicture}. */

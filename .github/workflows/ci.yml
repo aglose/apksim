@@ -145,6 +145,7 @@ jobs:
             testapks/composeapp/app/build-t28/outputs/apk
             testapks/composeapp/uiserver/build/outputs/apk
             testapks/composeapp/peer/build/outputs/apk
+            testapks/composeapp/webrtc/build/outputs/apk
           retention-days: 1
       - uses: docker/setup-buildx-action@v3
         with:
@@ -226,6 +227,7 @@ jobs:
           SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           SMOKE_MINIFIED: required  # the app leg's ui-inspect-check --minified: the build job's :app:assembleMinified
           GAPS_CHECK: strict  # the app leg: a framework native nobody answers, neither in the baseline nor a known open gap
+          SMOKE_WEBRTC: required  # the app leg's webrtc-check.py: linux-build's :webrtc:assembleDebug
         run: |
           # The runner's Android SDK has adb, for the adb device check (adb-check.py).
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -701,6 +703,7 @@ jobs:
         env:
           SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve-tests":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           GAPS_CHECK: strict  # as the x86_64 app leg
+          SMOKE_WEBRTC: required
         run: scripts/ci-smoke.sh apksim:ci testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk smoke
       - name: Test run (androidTest suite, GLES on Mesa, 2 shards)
         if: matrix.leg == 'serve-tests'

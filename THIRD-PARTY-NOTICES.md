@@ -24,12 +24,13 @@ good-faith summary, not legal advice.
 | [libvpx](https://chromium.googlesource.com/webm/libvpx/) (Linux image, loaded at run time from the distribution's package) | VP9 encoding for `apksim serve` | BSD 3-Clause |
 | [Opus](https://opus-codec.org/) `libopus` (Linux image, loaded at run time from the distribution's package; macOS uses AudioToolbox's own encoder) | Opus encoding of the app's sound for `apksim serve` tabs that ask for it | BSD 3-Clause |
 | [x264](https://www.videolan.org/developers/x264.html) (Linux image built with `--build-arg ENABLE_X264=1` only; not in the published image; loaded at run time) | Optional High Profile H.264 encoding for `apksim serve` | GPL-2.0 or later |
-| [FFmpeg](https://ffmpeg.org/) 7.1.5 (Linux image: libavcodec's H.264, AAC and MP3 decoders, libswscale and libavutil only; the HEVC decoder too in an image built with `VIDEO_DECODERS=h264,hevc`; built from the release tarball at https://ffmpeg.org/releases/ and linked statically into `libvtdecoder.so` and `libsimaudio.so`) | H.264, AAC and MP3 decoding for MediaCodec on Linux | LGPL 2.1 or later (no GPL parts, no external libraries; its source is the tarball named in `docker/Dockerfile`, and the object files can be relinked with a modified FFmpeg by rebuilding the image) |
+| [FFmpeg](https://ffmpeg.org/) 7.1.5 (Linux image: libavcodec's H.264, AAC and MP3 decoders, libswscale and libavutil only; the HEVC decoder too in an image built with `VIDEO_DECODERS=h264,hevc`; built from the release tarball at https://ffmpeg.org/releases/ and linked statically into `libvtdecoder.so` and `libsimaudio.so`) | H.264, AAC and MP3 decoding for MediaCodec, and H.264 for libwebrtc, on Linux | LGPL 2.1 or later (no GPL parts, no external libraries; its source is the tarball named in `docker/Dockerfile`, and the object files can be relinked with a modified FFmpeg by rebuilding the image) |
 | Mesa (Linux image) | Software GLES/EGL | MIT and others |
 | [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (`website/assets/fonts`: the documentation site only, not in a release) | The site's text and code fonts | SIL Open Font License 1.1 (the two license files are beside the fonts) |
 
 The Compose test app in `testapks/composeapp` depends on AndroidX, Compose, Kotlin, ExoPlayer/Media3, OkHttp and
-other libraries (Apache 2.0) that Gradle resolves when it is built.
+other libraries (Apache 2.0) that Gradle resolves when it is built; its `webrtc` module on
+`io.getstream:stream-webrtc-android` (Apache 2.0, with libwebrtc, BSD 3-Clause). Neither ships in a release or the image.
 
 Running an APK does not change the APK's own license, and apksim's license does not apply to it.
 

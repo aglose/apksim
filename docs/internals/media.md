@@ -6,7 +6,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Video
 WebRTC (libwebrtc in the APK) works end to end: `bionic_net.c` translates sockets and emulates the netlink
 interface dump; `HostNetworks` shows the host's interfaces to ConnectivityManager (libwebrtc ignores unnamed ones);
-`SimVideoDecoderFactory` adds H.264 on VideoToolbox (`VtH264Decoder`, `native/videotoolbox.m`); `SimEglRenderer`
+`SimVideoDecoderFactory` adds H.264 (`VtH264Decoder`: VideoToolbox, `native/videotoolbox.m`; on Linux libavcodec, below); `SimEglRenderer`
 draws frames without GL into TextureViews via `ShadowSimTextureView` and `VideoSurfaces`. The translator substitutes
 these for `DefaultVideoDecoderFactory` and `EglRenderer` (`MethodTranslator.SUBSTITUTES`). `runtime/stubs/` holds
 compile-only org.webrtc signatures: never give a stub field an initializer, javac inlines constants. Code that runs
@@ -123,9 +123,16 @@ depth 0, counts pictures still inside the decoder in `held()` so an input buffer
 of stream and resets on flush (`nativeReset`). Every such branch is behind that flag: the Mac path is as before. One
 decoding thread (frame threads would add pictures of delay the 4 reserved buffers cannot carry); 1080p60 plays at 60
 with no drops in both images (docs/linux-docker.md "Video" has the numbers). `selftest`'s order check there is that
-every pts leaves once (it labels inputs in decode order). libwebrtc's H.264 stays Mac-only
-(`VideoToolbox.webrtcAvailable()`), and Linux has AAC/MP3 decoders (libavcodec, docs/linux-docker.md "Audio") but no audio output. The build stage runs
-`native/linux/avdecoder_check.c` on `testapks/media-fixture/clip.h264` (B-frames, pts, size, colours, a reset; `.h265`
+every pts leaves once (it labels inputs in decode order). Linux has AAC/MP3 decoders (libavcodec, docs/linux-docker.md "Audio") but no audio output.
+libwebrtc's H.264 on Linux is the same library: `VtH264Decoder` sends each access unit with its capture time as the pts
+and delivers every finished picture under the time it came back with, as limited-range I420 (`nativePictureToI420`: a
+copy, or swscale for the full range many cameras send). Without B-frames a picture comes out of the call that sent it;
+with them libwebrtc drops those that arrive out of capture order (two B-frames: ~9 of 25 a second drawn, the picture
+right). `SimEglRenderer` converts with `i420ToRgba`, which Linux also lacked, so no codec's frames could be drawn there.
+`native/linux/avdecoder_linux.c` keeps up to 8 idle scalers, one taken per conversion, so streams of different sizes
+neither wait for each other nor rebuild theirs. Checked by `scripts/webrtc-check.py` on `testapks/composeapp/webrtc`
+(test-app.md), in ci-smoke's app leg. The build stage runs
+`native/linux/avdecoder_check.c` on `testapks/media-fixture/clip.h264` (B-frames, pts, size, colours, the I420 conversions, a reset; `.h265`
 too when HEVC is built, else it checks HEVC does not open).
 Control commands: `video` (decoded/drawn counts, surfaces, `codecsConfigured` (all video codecs so far), each view's own `pictures=N` and `no codec attached` until a codec (configured with it or moved to it) or a publisher reaches it; MediaCodec counters with decode/draw ms, the video decoders
 MediaCodecList lists (`listed`), and each live

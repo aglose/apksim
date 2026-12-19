@@ -125,7 +125,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 |---|---|---|
 | Window | Cocoa window | Headless only (`shot`, control channel) |
 | AGSL shaders | Metal | CPU (correct, slower) |
-| H.264 (WebRTC) | VideoToolbox | None yet (libwebrtc's own software codecs only) |
+| H.264 (WebRTC) | VideoToolbox | libavcodec, software (see "Video" below) |
 | `apksim serve`'s stream | VideoToolbox H.264 (High), JPEG | VP9 (`libvpx`, BSD, Profile 0, `VP9E_CONTENT_SCREEN`, ~2.5 ms a phone frame on arm64, +13-15 dB over OpenH264) when the browser decodes VP9, OpenH264 (Constrained Baseline) fallback (~2-3 ms), optional `libx264` High Profile (`--build-arg ENABLE_X264=1`, GPL, off in the published image; `APKSIM_H264_ENCODER=auto|x264|openh264`), JPEG. A video stream on either sends a settled screen once more as a lossless PNG to a page that asks (`still=1`, docs/serve.md "Stream"): 31-45 ms to encode on its own thread at nice 10 in the arm64 image, 91-128 KB for the test app's screens |
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec, software, one thread per codec: H.264; HEVC only in an image built with it (see "Video" below) |
 | MediaCodec audio (AAC, MP3), AudioTrack | AudioToolbox, CoreAudio | Decoders: libavcodec's AAC (LC; HE-AAC untested) and MP3, software (`libsimaudio.so`, see "Audio" below). AudioTrack: a virtual clock (`VirtualOut`) that times writes and feeds serve's sound tap, nothing played |
@@ -203,9 +203,13 @@ Not measured: a Linux host, 4K. The image is about 3 to 4 MB bigger for it (`lib
 (`VIDEO_CHECK_ARGS=--hevc` for `ci-smoke.sh`, for an image built with HEVC) it checks the HEVC clip too and that
 ExoPlayer plays the Settings tab's HEVC clip to its end.
 
+WebRTC: an app's libwebrtc (`org.webrtc`) is offered H.264 as on the Mac, decoded by the same libavcodec, so a live
+camera stream from a WHEP server (go2rtc and the like) shows. `scripts/webrtc-check.py` (`ci-smoke.sh`) receives one
+over a peer connection and checks the picture's colours and that it moves. Of a stream with B-frames libwebrtc drops
+most pictures, as it wants them in capture order.
+
 Limits: a stream whose decoder holds back more than five pictures loses the ones past that at its very end (the Mac
-has the same limit); no local sound (no audio output; an AudioTrack's PCM still reaches a serve tab, AAC and MP3 are decoded: see "Audio"); libwebrtc's H.264 is not hooked up, so WebRTC
-video uses whatever software codecs the APK's libwebrtc has; VP9 only in an image built with `VIDEO_DECODERS=h264,vp9` (the published one logs `no decoder here` at start), no AV1. `--video blank|off` work as on the Mac.
+has the same limit); no local sound (no audio output; an AudioTrack's PCM still reaches a serve tab, AAC and MP3 are decoded: see "Audio"); MediaCodec's VP9 only in an image built with `VIDEO_DECODERS=h264,vp9` (the published one logs `no decoder here` at start), no AV1. `--video blank|off` work as on the Mac.
 
 ## Audio
 

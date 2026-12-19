@@ -8,6 +8,8 @@
 //  2. After avd_reset, pts in presentation order (as the first pass found it): pictures must come out with strictly
 //     increasing pts, the size must be right, and after avd_picture_to_rgba (RGBA and BGRA, at full size and halved,
 //     from another thread) the pixel at (w/16, h/2), testsrc2's leftmost bar, must be red.
+//  3. libwebrtc's way: the same pixel red after avd_picture_to_i420 (rows wider than the picture, untouched past it)
+//     and avd_i420_to_rgba, and a full-range picture coming out as limited range.
 // Exits 0 when all hold, 1 on a failed check, 2 on bad arguments or input.
 #define AVDEC_NO_JNI 1
 #include "avdecoder_linux.c"
@@ -62,6 +64,58 @@ static int pixel(AVFrame *pic, int w, int h, int bgra, int x, int y, int rgb[3])
 
 static int isRed(const int rgb[3]) { return rgb[0] > 180 && rgb[1] < 70 && rgb[2] < 70; }
 
+// avd_picture_to_i420 into rows 24 and 12 bytes wider than the picture's, 0xEE before.
+typedef struct {
+  uint8_t *plane[3];
+  int stride[3];
+} I420;
+
+static I420 to_i420(const AVFrame *pic) {
+  I420 o = {.stride = {pic->width + 24, (pic->width + 1) / 2 + 12, (pic->width + 1) / 2 + 12}};
+  for (int p = 0; p < 3; p++) {
+    size_t size = (size_t)o.stride[p] * (p ? (pic->height + 1) / 2 : pic->height);
+    o.plane[p] = malloc(size);
+    memset(o.plane[p], 0xEE, size);
+  }
+  CHECK(avd_picture_to_i420(pic, o.plane, o.stride), "conversion to I420 failed");
+  for (int p = 0; p < 3; p++)
+    CHECK(o.plane[p][p ? (pic->width + 1) / 2 + 8 : pic->width + 16] == 0xEE, "plane %d written past its width", p);
+  return o;
+}
+
+static void free_i420(I420 o) {
+  for (int p = 0; p < 3; p++) free(o.plane[p]);
+}
+
+static void check_webrtc(const AVFrame *pic, int w, int h) {
+  I420 o = to_i420(pic);
+  uint8_t *out = malloc((size_t)w * h * 4);
+  for (int bgra = 0; bgra < 2; bgra++) {
+    CHECK(avd_i420_to_rgba((const uint8_t *const *)o.plane, o.stride, w, h, out, bgra), "I420 to RGBA failed");
+    const uint8_t *px = out + ((size_t)(h / 2) * w + w / 16) * 4;
+    const int rgb[3] = {px[bgra ? 2 : 0], px[1], px[bgra ? 0 : 2]};
+    CHECK(isRed(rgb) && px[3] == 255, "I420 as %s is %d,%d,%d,%d, not red", bgra ? "BGRA" : "RGBA", rgb[0], rgb[1], rgb[2], px[3]);
+  }
+  free(out);
+  free_i420(o);
+
+  // Full range, as cameras often send: white on the left half, black on the right.
+  AVFrame *full = av_frame_alloc();
+  full->width = 320, full->height = 180, full->format = AV_PIX_FMT_YUVJ420P;
+  CHECK(av_frame_get_buffer(full, 0) >= 0, "no full-range frame");
+  for (int y = 0; y < 180; y++) {
+    memset(full->data[0] + y * full->linesize[0], 255, 160);
+    memset(full->data[0] + y * full->linesize[0] + 160, 0, 160);
+  }
+  for (int p = 1; p < 3; p++) memset(full->data[p], 128, (size_t)full->linesize[p] * 90);
+  o = to_i420(full);
+  int white = o.plane[0][90 * o.stride[0] + 40], black = o.plane[0][90 * o.stride[0] + 280], grey = o.plane[1][45 * o.stride[1] + 40];
+  CHECK(abs(white - 235) <= 1 && abs(black - 16) <= 1 && abs(grey - 128) <= 1, "full range came out as %d..%d, chroma %d, not 16..235, 128",
+        black, white, grey);
+  free_i420(o);
+  av_frame_free(&full);
+}
+
 // Decodes the units with pts[i] each; the output pts in order of arrival go to outPts. Returns how many pictures came.
 static int decode(AvDec *d, const uint8_t *all, int (*units)[2], int n, const int64_t *pts, int64_t *outPts, int w,
                   int h, int checkPixels) {
@@ -97,6 +151,7 @@ static int decode(AvDec *d, const uint8_t *all, int (*units)[2], int n, const in
       CHECK(pixel(first, w / 2, h / 2, bgra, w / 32, h / 4, rgb2), "scaled conversion failed");
       CHECK(isRed(rgb2), "scaled %s pixel is %d,%d,%d, not red", bgra ? "BGRA" : "RGBA", rgb2[0], rgb2[1], rgb2[2]);
     }
+    check_webrtc(first, w, h);
     avd_release_picture(first);
   }
   return got;

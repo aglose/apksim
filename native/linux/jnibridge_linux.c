@@ -1,7 +1,9 @@
 // JNI for loaded ELF code on Linux (x86_64 or arm64). Android and the host JVM share the calling convention (SysV on
 // x86_64, AAPCS64 on arm64, varargs included), so unlike ../jnibridge.c (macOS) nothing needs translating: the JVM's
-// own JNI table and function pointers work.
+// own JNI table and function pointers work, but for class lookups (install_class_lookup).
 #include <jni.h>
+#include <jvmti.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,8 +17,49 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
   native_fallthrough = on;
 }
 
+// Native code asks the app's class loader for classes by JNI name: libwebrtc for "[I" before any call to a Java
+// VideoEncoder. ART's loadClass takes slashes and array descriptors, the JDK's throws, so as on the Mac
+// ClassLoader.loadClass(String) goes through ElfLoader.loadFromNative, which changes only the app loader's lookup.
+static jclass elf_loader;
+static jmethodID load_class, load_from_native;
+static jobject(JNICALL *call_object_method_v)(JNIEnv *, jobject, jmethodID, va_list);
+
+static jobject JNICALL s_call_object_method_v(JNIEnv *env, jobject o, jmethodID m, va_list args) {
+  if (m == load_class) return (*env)->CallStaticObjectMethod(env, elf_loader, load_from_native, o, va_arg(args, jobject));
+  return call_object_method_v(env, o, m, args);
+}
+
+static jobject JNICALL s_call_object_method(JNIEnv *env, jobject o, jmethodID m, ...) {
+  va_list args;
+  va_start(args, m);
+  jobject r = s_call_object_method_v(env, o, m, args);
+  va_end(args);
+  return r;
+}
+
+static void install_class_lookup(JNIEnv *env, jclass cls) {
+  jvmtiEnv *jvmti;
+  jniNativeInterface *table;
+  if ((*vm)->GetEnv(vm, (void **)&jvmti, JVMTI_VERSION_1_2) != JNI_OK) return;
+  jclass loader = (*env)->FindClass(env, "java/lang/ClassLoader");
+  elf_loader = (*env)->NewGlobalRef(env, cls);
+  load_from_native = (*env)->GetStaticMethodID(env, cls, "loadFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
+  load_class = (*env)->GetMethodID(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+  if (load_from_native && load_class && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+    call_object_method_v = table->CallObjectMethodV;
+    table->CallObjectMethod = s_call_object_method;
+    table->CallObjectMethodV = s_call_object_method_v;
+    (*jvmti)->SetJNIFunctionTable(jvmti, table);
+    (*jvmti)->Deallocate(jvmti, (unsigned char *)table);
+  }
+  (*jvmti)->DisposeEnvironment(jvmti);
+}
+
 JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir) {
-  if (!vm) (*env)->GetJavaVM(env, &vm);
+  if (!vm) {
+    (*env)->GetJavaVM(env, &vm);
+    install_class_lookup(env, c);
+  }
   jnigraphics_init(env);
   assets_init(env);
   alooper_init(env);

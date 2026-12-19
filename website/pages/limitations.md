@@ -82,7 +82,7 @@ Libraries must match the host CPU (`arm64-v8a` on Apple Silicon & arm64 Linux; `
 <div class="sim-card-label">Native graphics &amp; C shim</div>
 **JNI class names**
 
-On macOS, native code calling the app loader's `loadClass` through `CallObjectMethod` or `CallObjectMethodV` can pass slash-separated names such as `java/lang/String` and array descriptors such as `[B`. Use binary names such as `java.lang.String` with `loadClass` on Linux or with `CallObjectMethodA`. JNI's `FindClass` accepts slash-separated names and array descriptors on both hosts.
+Native code calling the app loader's `loadClass` through `CallObjectMethod` or `CallObjectMethodV` can pass slash-separated names such as `java/lang/String` and array descriptors such as `[B`. Use binary names such as `java.lang.String` with `CallObjectMethodA`. JNI's `FindClass` accepts slash-separated names and array descriptors.
 
 **Partial bionic &amp; native stubs**
 

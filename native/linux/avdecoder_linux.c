@@ -1,14 +1,16 @@
-// H.264, HEVC and VP9 decoding for MediaCodec on Linux (dev.apksim.video.VideoToolbox's natives, the Mac's being
-// native/videotoolbox.m), on libavcodec with only the decoders built in (docker/Dockerfile's VIDEO_DECODERS), linked statically (docker/Dockerfile builds
-// FFmpeg and this file into libvtdecoder.so; its symbols stay private, an APK may bring its own FFmpeg).
+// H.264, HEVC and VP9 decoding for MediaCodec, and H.264 for libwebrtc, on Linux (dev.apksim.video.VideoToolbox's
+// natives, the Mac's being native/videotoolbox.m), on libavcodec with only the decoders built in (docker/Dockerfile's
+// VIDEO_DECODERS), linked statically (docker/Dockerfile builds FFmpeg and this file into libvtdecoder.so; its symbols
+// stay private, an APK may bring its own FFmpeg).
 //
 // Unlike VideoToolbox, libavcodec returns pictures in presentation order and later than the input that carried them,
 // so the interface is send / receive: nativeSend gives it an access unit (Annex B) with its pts, nativeReceive returns
 // the next finished picture with the pts of the input it came from (0 when none), nativeSend with length 0 starts
 // draining at end of stream, nativeReset is a seek. A picture is an AVFrame* (av_frame_clone), released with
 // nativeReleasePicture. nativePictureToRgba scales and converts to RGBA or BGRA in one sws_scale; it may run on another
-// thread than the decoding one. One decoding thread per codec (thread_count 1): frame threading would add pictures of
-// delay that MediaCodec's few spare input buffers cannot carry.
+// thread than the decoding one. nativePictureToI420 and i420ToRgba are libwebrtc's (VtH264Decoder, SimEglRenderer).
+// One decoding thread per codec (thread_count 1): frame threading would add pictures of delay that MediaCodec's few
+// spare input buffers cannot carry.
 //
 // The decoding logic is plain C (avd_*), which native/linux/avdecoder_check.c includes with AVDEC_NO_JNI to test
 // without a JVM.
@@ -134,13 +136,64 @@ static void avd_reset(AvDec *d) {
 
 static void avd_release_picture(AVFrame *f) { av_frame_free(&f); }
 
-// The scaler is kept between calls (one for the size and format last used), under a lock: a SwsContext is not
-// thread safe, and the picture's thread is not the decoder's.
-static pthread_mutex_t sws_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct SwsContext *sws_ctx;
-static struct {
+// Scalers are kept between calls: a thread takes the idle one made for its conversion, or makes one, and puts it back
+// after (a SwsContext is not thread safe, and several pictures are converted at once when an app shows several streams).
+typedef struct {
   int sw, sh, sfmt, dw, dh, dfmt, cs, range;
-} sws_key;
+} ScalerKey;
+#define SCALERS 8
+static pthread_mutex_t sws_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+  ScalerKey key;
+  struct SwsContext *ctx;
+} sws_idle[SCALERS];  // most recently used first
+
+static struct SwsContext *scaler_take(const ScalerKey *k) {
+  struct SwsContext *ctx = NULL;
+  pthread_mutex_lock(&sws_lock);
+  for (int i = 0; i < SCALERS && sws_idle[i].ctx; i++) {
+    if (memcmp(&sws_idle[i].key, k, sizeof *k)) continue;
+    ctx = sws_idle[i].ctx;
+    memmove(&sws_idle[i], &sws_idle[i + 1], (size_t)(SCALERS - 1 - i) * sizeof *sws_idle);
+    sws_idle[SCALERS - 1].ctx = NULL;
+    break;
+  }
+  pthread_mutex_unlock(&sws_lock);
+  if (ctx) return ctx;
+  av_log_set_level(AV_LOG_ERROR);  // swscale warns about the C conversion it sets before the NEON one replaces it
+  ctx = sws_getContext(k->sw, k->sh, k->sfmt, k->dw, k->dh, k->dfmt, SWS_BILINEAR, NULL, NULL, NULL);
+  // Full-range RGB or limited-range YUV out; the matrix only matters for RGB.
+  if (ctx) {
+    sws_setColorspaceDetails(ctx, sws_getCoefficients(k->cs), k->range, sws_getCoefficients(SWS_CS_DEFAULT),
+                             k->dfmt != AV_PIX_FMT_YUV420P, 0, 1 << 16, 1 << 16);
+  }
+  return ctx;
+}
+
+static void scaler_put(const ScalerKey *k, struct SwsContext *ctx) {
+  pthread_mutex_lock(&sws_lock);
+  struct SwsContext *oldest = sws_idle[SCALERS - 1].ctx;
+  memmove(&sws_idle[1], &sws_idle[0], (SCALERS - 1) * sizeof *sws_idle);
+  sws_idle[0].key = *k;
+  sws_idle[0].ctx = ctx;
+  pthread_mutex_unlock(&sws_lock);
+  sws_freeContext(oldest);
+}
+
+static int scale(const ScalerKey *k, const uint8_t *const *src, const int *srcStride, uint8_t *const *dst,
+                 const int *dstStride) {
+  struct SwsContext *ctx = scaler_take(k);
+  if (!ctx) return 0;
+  int ok = sws_scale(ctx, src, srcStride, 0, k->sh, dst, dstStride) == k->dh;
+  scaler_put(k, ctx);
+  return ok;
+}
+
+static int avd_full_range(const AVFrame *f) {
+  // yuvj formats are full range whatever the tag says
+  return f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_YUVJ422P ||
+         f->format == AV_PIX_FMT_YUVJ444P;
+}
 
 // Scales a picture to w x h and converts it to RGBA or BGRA bytes (alpha 255) at out, w * 4 bytes a row.
 // The matrix and range come from the picture; when unspecified, BT.709 limited from 720 lines up, else BT.601 limited.
@@ -149,30 +202,31 @@ static int avd_picture_to_rgba(const AVFrame *f, int w, int h, uint8_t *out, int
   int cs = f->colorspace;
   if (cs == AVCOL_SPC_UNSPECIFIED || cs == AVCOL_SPC_RESERVED || cs == AVCOL_SPC_RGB)
     cs = f->height >= 720 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
-  int full = f->color_range == AVCOL_RANGE_JPEG;
-  // yuvj formats are full range whatever the tag says
-  if (f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_YUVJ422P || f->format == AV_PIX_FMT_YUVJ444P) full = 1;
-  int dfmt = bgra ? AV_PIX_FMT_BGRA : AV_PIX_FMT_RGBA;
-  int ok = 0;
-  pthread_mutex_lock(&sws_lock);
-  if (!sws_ctx || sws_key.sw != f->width || sws_key.sh != f->height || sws_key.sfmt != f->format || sws_key.dw != w ||
-      sws_key.dh != h || sws_key.dfmt != dfmt || sws_key.cs != cs || sws_key.range != full) {
-    sws_freeContext(sws_ctx);
-    sws_ctx = sws_getContext(f->width, f->height, f->format, w, h, dfmt, SWS_BILINEAR, NULL, NULL, NULL);
-    if (sws_ctx) {
-      const int *table = sws_getCoefficients(cs);
-      sws_setColorspaceDetails(sws_ctx, table, full, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
-      sws_key.sw = f->width; sws_key.sh = f->height; sws_key.sfmt = f->format;
-      sws_key.dw = w; sws_key.dh = h; sws_key.dfmt = dfmt; sws_key.cs = cs; sws_key.range = full;
+  ScalerKey k = {f->width, f->height, f->format, w, h, bgra ? AV_PIX_FMT_BGRA : AV_PIX_FMT_RGBA, cs, avd_full_range(f)};
+  return scale(&k, (const uint8_t *const *)f->data, f->linesize, (uint8_t *const[4]){out}, (const int[4]){w * 4});
+}
+
+// A picture as limited-range I420 at its own size, which is what the Mac's decoder gives libwebrtc.
+static int avd_picture_to_i420(const AVFrame *f, uint8_t *const dst[3], const int stride[3]) {
+  if (!f || !dst[0] || !dst[1] || !dst[2]) return 0;
+  if (f->format == AV_PIX_FMT_YUV420P && !avd_full_range(f)) {
+    for (int p = 0; p < 3; p++) {
+      int w = p ? (f->width + 1) / 2 : f->width, h = p ? (f->height + 1) / 2 : f->height;
+      av_image_copy_plane(dst[p], stride[p], f->data[p], f->linesize[p], w, h);
     }
+    return 1;
   }
-  if (sws_ctx) {
-    uint8_t *dst[4] = {out, NULL, NULL, NULL};
-    int dstStride[4] = {w * 4, 0, 0, 0};
-    ok = sws_scale(sws_ctx, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, dstStride) == h;
-  }
-  pthread_mutex_unlock(&sws_lock);
-  return ok;
+  ScalerKey k = {f->width, f->height, f->format, f->width, f->height, AV_PIX_FMT_YUV420P, SWS_CS_DEFAULT, avd_full_range(f)};
+  return scale(&k, (const uint8_t *const *)f->data, f->linesize, (uint8_t *const[4]){dst[0], dst[1], dst[2]},
+               (const int[4]){stride[0], stride[1], stride[2]});
+}
+
+// Limited-range BT.709 I420 to RGBA or BGRA at the same size, as the Mac's i420ToRgba.
+static int avd_i420_to_rgba(const uint8_t *const src[3], const int stride[3], int w, int h, uint8_t *out, int bgra) {
+  if (!src[0] || !src[1] || !src[2] || w <= 0 || h <= 0 || !out) return 0;
+  ScalerKey k = {w, h, AV_PIX_FMT_YUV420P, w, h, bgra ? AV_PIX_FMT_BGRA : AV_PIX_FMT_RGBA, SWS_CS_ITU709, 0};
+  return scale(&k, (const uint8_t *const[4]){src[0], src[1], src[2]}, (const int[4]){stride[0], stride[1], stride[2]},
+               (uint8_t *const[4]){out}, (const int[4]){w * 4});
 }
 
 #ifndef AVDEC_NO_JNI
@@ -228,6 +282,37 @@ JNIEXPORT jboolean JNICALL VT(nativePictureToRgba)(JNIEnv *env, jclass c, jlong 
   jlong cap = (*env)->GetDirectBufferCapacity(env, rgba);
   if (!out || cap < (jlong)w * h * 4) return JNI_FALSE;
   return avd_picture_to_rgba((AVFrame *)(intptr_t)picture, w, h, out, bgra ? 1 : 0) ? JNI_TRUE : JNI_FALSE;
+}
+
+// libwebrtc's planes (JavaI420Buffer): 0 unless each is a direct buffer holding its rows.
+static int planes(JNIEnv *env, const jobject buffers[3], const int stride[3], int w, int h, uint8_t *out[3]) {
+  for (int p = 0; p < 3; p++) {
+    int pw = p ? (w + 1) / 2 : w, ph = p ? (h + 1) / 2 : h;
+    out[p] = buffers[p] ? (*env)->GetDirectBufferAddress(env, buffers[p]) : NULL;
+    if (!out[p] || pw <= 0 || ph <= 0 || stride[p] < pw ||
+        (*env)->GetDirectBufferCapacity(env, buffers[p]) < (jlong)stride[p] * (ph - 1) + pw)
+      return 0;
+  }
+  return 1;
+}
+
+JNIEXPORT jboolean JNICALL VT(nativePictureToI420)(JNIEnv *env, jclass c, jlong picture, jobject y, jint sy, jobject u,
+                                                   jint su, jobject v, jint sv) {
+  AVFrame *f = (AVFrame *)(intptr_t)picture;
+  const int stride[3] = {sy, su, sv};
+  uint8_t *dst[3];
+  if (!f || !planes(env, (const jobject[3]){y, u, v}, stride, f->width, f->height, dst)) return JNI_FALSE;
+  return avd_picture_to_i420(f, dst, stride) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL VT(i420ToRgba)(JNIEnv *env, jclass c, jobject y, jint sy, jobject u, jint su, jobject v, jint sv,
+                                      jint w, jint h, jobject rgba, jboolean bgra) {
+  const int stride[3] = {sy, su, sv};
+  uint8_t *src[3];
+  uint8_t *out = rgba ? (*env)->GetDirectBufferAddress(env, rgba) : NULL;
+  if (!out || !planes(env, (const jobject[3]){y, u, v}, stride, w, h, src)) return;
+  if ((*env)->GetDirectBufferCapacity(env, rgba) < (jlong)w * h * 4) return;
+  avd_i420_to_rgba((const uint8_t *const *)src, stride, w, h, out, bgra ? 1 : 0);
 }
 
 #endif
