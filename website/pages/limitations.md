@@ -76,7 +76,7 @@ On macOS, native code calling the app loader's `loadClass` through `CallObjectMe
 <div class="sim-card-label">Rendering &amp; test threading</div>
 **CPU rasterisation &amp; main-thread tests**
 
-AGSL shaders, layer effects, and scaled bitmaps run on Metal, while HWUI rasterises on one CPU core (busy full-screen frames can take 6–7 ms); a Metal pipeline for HWUI was measured on replayed frames and not adopted: raster time on effect screens fell to about 1 ms, but the process held 112–132 MB more and its first frame came 36–90 ms later. Instrumented tests run Robolectric-style on the main thread; `Thread.sleep` and `runBlocking` pump the main looper while waiting, and `--realtime-clock` switches from simulated to wall-clock time.
+AGSL shaders and layer effects run on Metal compute (with scaled bitmaps cached via native CPU bilinear resampling), while HWUI rasterises on one CPU core (busy full-screen frames can take 6–7 ms); a Metal pipeline for HWUI was measured on replayed frames and not adopted: raster time on effect screens fell to about 1 ms, but the process held 112–132 MB more and its first frame came 36–90 ms later. Instrumented tests run Robolectric-style on the main thread; `Thread.sleep` and `runBlocking` pump the main looper while waiting, and `--realtime-clock` switches from simulated to wall-clock time.
 </div>
 </div>
 

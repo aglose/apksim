@@ -68,13 +68,13 @@ The JVM AOT cache stores the Android framework ahead of time, framework calls bi
 <div class="sim-card-label">Rendering</div>
 **120 Hz Metal &amp; VideoToolbox**
 
-Frames pace to the display's vsync. AGSL shaders, Compose layer effects, and bitmap scaling run on Metal, while H.264/HEVC/VP9 decode on VideoToolbox. HWUI rasterises on one CPU core (~6–7 ms on heavy full-screen frames; occasional misses land at 9–12 ms rather than dropping).
+Frames pace to the display's vsync. AGSL shaders and Compose layer effects run on Metal compute, scaled bitmaps are cached via native CPU bilinear resampling (avoiding Metal initialisation for bitmap-only screens), and H.264/HEVC/VP9 decode on VideoToolbox. HWUI rasterises on one CPU core (~6–7 ms on heavy full-screen frames; occasional misses land at 9–12 ms rather than dropping).
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Memory</div>
 **Shared pages &amp; idle heap trim**
 
-The AOT cache maps at a fixed address so ~60 MB of read-only metadata stays shared across processes, resource tables are memory-mapped, framework services load on first use, and unused Java heap pages return to the OS after 3 seconds idle.
+The AOT cache maps at a fixed address so ~60 MB of read-only metadata stays shared across processes, resource tables are memory-mapped, framework services load on first use, unused Java heap pages return to the OS after 3 seconds idle (and freed Tenured tail pages after full collections during active use), and Metal shader pools release on idle.
 </div>
 </div>
 

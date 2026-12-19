@@ -107,7 +107,7 @@ An emulator boots a full virtual device. apksim runs your app and the Android fr
 |---|---|---|
 | **Runtime** | One process with the Android 16 framework, translated DEX and native libraries | Full VM: Linux kernel, system server, ART, system apps |
 | **First frame** | 0.2–0.5 s warm, 1.1–1.6 s cold (~10 ms window) | 8–9 s Quick Boot snapshot, ~18 s full boot |
-| **Memory** | ~70–245 MB idle (350–500 MB on heavy bitmap/video screens) | 3–4 GB per instance |
+| **Memory** | ~70–245 MB idle (~130–190 MB on sample app bitmap, video & shader screens) | 3–4 GB per instance |
 | **Install step** | None (`apksim app.apk`) | `adb install` onto booted device |
 | **Density** | 32 headless instances in ~7 GB on a 12-core Mac | A few multi-GB VMs |
 | **Frame rate** | Up to 120 fps paced to display vsync | Depends on host GPU emulation |
