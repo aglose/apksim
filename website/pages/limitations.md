@@ -1,5 +1,6 @@
 ---
-title: Limitations
+description: "What apksim simulates and what it lacks: no Google Play Services, one Android version (API 36), one process per app, native library rules and sandbox limits."
+title: "Limitations: what is real and what is simulated"
 ---
 
 <div class="page-hero" markdown>

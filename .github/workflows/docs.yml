@@ -1,7 +1,9 @@
-# The documentation site: https://apksim.web.app (Firebase Hosting, Google Cloud project "apksim").
+# The documentation site: https://apksim.dev (Firebase Hosting, Google Cloud project "apksim").
 # scripts/docs-site.py assembles the pages from website/pages/*.md, website/docs/*.md and docs/*.md, and Zensical
 # builds them.
-# - A pull request that touches a source only builds, failing on a link between pages with no target.
+# - A pull request that touches a source only builds, failing on a link between pages with no target, on a page
+#   with no description or one of the wrong length, and when /latest/'s canonical addresses, the sitemap or
+#   robots.txt are not as search engines need them (docs/internals/scripts-docs-ci.md "Search engines").
 # - A push to main that touches a source, and every published release, deploys the whole site: a copy of the docs per
 #   release tag (/X.Y.Z/, built from the tag by the tag's own script), /dev/ from main, /latest/ (the newest
 #   release's copy) and the version picker's list. Nothing is stored between runs: each deploy builds every copy

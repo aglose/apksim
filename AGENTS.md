@@ -38,7 +38,7 @@ area, read its file; to find a class, option, command or issue number, `grep -rn
   `relaunch.sh`), runners (`instrument.py`, `snapshot.py`, `crawl.py`, `fleet.py`, `bench.py`), and a `*-check.*`
   script per feature; `ci-smoke.sh` is what CI runs in the Linux image (scripts-docs-ci.md lists them all).
 - `docs/`: user-facing specs (one per feature) and `docs/internals/` (these notes). `website/` plus
-  `scripts/docs-site.py`: the documentation site, https://apksim.web.app.
+  `scripts/docs-site.py`: the documentation site, https://apksim.dev.
 - `testapks/composeapp`: the test app (and its `src/androidTest` suite), with an `apksim://...` screen per feature;
   `translator-fixture`, `loader-fixture`, `bitmap-fixture`, `media-fixture`: regression fixtures (test-app.md).
 - `.github/workflows/`: `ci.yml` (`linux-smoke`, `startup-gate`), `release.yml`, `docs.yml`, `corpus.yml`.

@@ -1,3 +1,8 @@
+---
+description: "Run an Android APK in a browser tab with apksim serve: each tab streams its own instance, with sound and device controls, for people who have no Android tools."
+title: "Run an Android app in a browser tab"
+---
+
 # In a browser tab
 
 ```bash

@@ -1,5 +1,6 @@
 ---
-title: Record, Replay, Conditions
+description: "Record an Android app's HTTP(S) traffic to a HAR 1.2 file, replay it offline for hermetic tests in CI, and simulate offline, 3G, lossy and Wi-Fi conditions."
+title: "Network record and replay for Android apps"
 ---
 
 <div class="page-hero" markdown>

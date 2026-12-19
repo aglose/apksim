@@ -1,5 +1,6 @@
 ---
-title: Trace Viewer
+description: "Open an .apkrec recording or a CI failure bundle in a static browser page: screen frames, touches, network calls, logcat and SQLite on one timeline."
+title: "Trace viewer for recordings and test failures"
 ---
 
 <div class="page-hero" markdown>

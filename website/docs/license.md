@@ -1,3 +1,8 @@
+---
+description: "apksim is released under the Apache License 2.0: free to use, change and redistribute, with no warranty, and not affiliated with Google or Apple."
+title: "License (Apache 2.0)"
+---
+
 # License
 
 Apache License 2.0: see [LICENSE](https://github.com/aglose/apksim/blob/main/LICENSE) and [NOTICE](https://github.com/aglose/apksim/blob/main/NOTICE). Running an APK doesn't change its own license.

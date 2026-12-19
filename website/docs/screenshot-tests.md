@@ -1,3 +1,8 @@
+---
+description: "Screenshot test a real Android APK: snapshot.py captures screens across devices, dark mode, locales and font scales and compares each with a golden image."
+title: "Android screenshot tests for real APKs"
+---
+
 # Screenshot tests
 
 ```bash

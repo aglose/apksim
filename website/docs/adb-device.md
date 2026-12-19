@@ -1,3 +1,8 @@
+---
+description: "Launch an APK with --adb and it appears in adb devices: input, screencap, uiautomator dump, logcat, am, pm, dumpsys and file sync work with standard adb tools."
+title: "adb device: use adb tools without an emulator"
+---
+
 # adb device
 
 ```bash

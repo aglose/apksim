@@ -1,5 +1,6 @@
 ---
-title: Features
+description: "What apksim does: run Android APKs on a Mac, share builds in a browser, run instrumented tests in CI, record and replay, and how it compares with an emulator."
+title: "Features and comparison with the Android emulator"
 ---
 
 <div class="page-hero" markdown>

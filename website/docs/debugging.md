@@ -1,3 +1,8 @@
+---
+description: "Debug an Android app in apksim: Android Studio breakpoints over JDWP, logcat, crash stacks, startup and frame timing, layout bounds and accessibility checks."
+title: "Debug Android apps: breakpoints, logcat, layout"
+---
+
 # Debugging
 
 - **Breakpoints in app code.** Launch with `--debug 5005`, then attach Android Studio or IntelliJ ("Remote JVM Debug", localhost:5005). Breakpoints in the app's Kotlin and Java sources stop, step and show locals. R8-minified apps have no locals, and their line numbers need retracing with the mapping file.

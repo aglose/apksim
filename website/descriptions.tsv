@@ -1,0 +1,28 @@
+# Search metadata for the site's pages that come from docs/*.md, and for the generated changelog.md.
+# Those files are read on github.com, so they carry no front matter of their own: scripts/docs-site.py turns each
+# row here into the page's front matter (description, and title when given) as it assembles the site.
+# Format: three tab-separated fields per row, page.md<TAB>title<TAB>description. The title may be empty (two tabs in
+# a row): the page then keeps its nav label as its title. Descriptions are 50 to 160 characters, each one unique,
+# with no double quotes, backslashes or tabs. Lines that start with # and blank lines are ignored.
+# Pages under website/pages and website/docs carry the same two keys in their own front matter instead.
+restart.md	Apps that restart their own process	How apksim handles an Android app that restarts its own process, as ProcessPhoenix does: what counts as a restart and what the new launch keeps.
+exit-statuses.md		The exit status apksim gives for each way a run ends (finished, crashed, hung, timed out, native crash), with --timeout and the ANR watchdog for scripts and CI.
+multi-app.md	Run several Android apps at once on a Mac	apksim os runs several Android APKs together in one Mac window, each in its own process, with a home screen and intents, services and broadcasts across apps.
+skins.md	Device skin format and commands	The skin format (skin.json, frame and mask images), the apksim skin commands, built-in skins for folding devices and Samsung phones, and how a skin is drawn.
+ble.md	Simulate Bluetooth LE peripherals for Android apps	Test an Android app's Bluetooth LE code without hardware: apksim plays scripted peripherals the app can scan, connect to, read, write and subscribe to.
+health-connect.md	Simulate Health Connect data for Android apps	Give an Android app Health Connect data without a device: apksim stands in for the platform service with steps, heart rate, sleep and workout records.
+scenes.md	Scenes: multi-device scripts for Android apps	A scene runs several linked Android app instances from one ordered script, such as two users of one backend or a phone and its watch, against a shared server.
+linux-docker.md	Run Android apps and tests in Docker on Linux	Run Android apps and instrumented tests headless in Docker on x86_64 or arm64 Linux: the prebuilt image, building your own, GitHub Actions and measurements.
+parallel.md	Run Android tests and instances in parallel	Run many Android test processes and app instances at once: suites side by side, sharded suites, class groups and fleets, with measurements and the limits found.
+test-pool.md	Pre-warmed processes for isolated Android tests	How instrument.py --isolate pre-warms test processes: each Android test still gets a fresh process while the boot happens ahead, with what it costs and saves.
+affected-tests.md	Affected Android tests and time-balanced shards	Record which classes each Android device test reaches, run only the tests a pull request's changes affect, and split a suite into shards balanced by time.
+coverage.md	Code coverage for Android device tests	Measure method and line coverage of Android device tests with --coverage, with no rebuild of the app and no JaCoCo agent, and export JaCoCo XML, LCOV and HTML.
+flake-hunt.md	Flake hunter: find flaky Android tests	flake-hunt.py reruns chosen Android tests under perturbations and tells order-dependent flaky tests from timing-dependent ones, with a command to reproduce.
+ci-bundles.md	Link failed tests to diagnostics in CI dashboards	Link each failed Android test to its screenshot, UI tree, log and repro command from a CI dashboard: the bundle index, a GitHub Actions workflow and redaction.
+snapshots.md	Screenshot test spec, determinism and CI	The spec format for snapshot.py golden screenshot tests of Android APKs, how captures are made deterministic, where to make goldens, and how to run them in CI.
+visual-diff.md	Visual diffs of Android screens on pull requests	A GitHub Actions workflow that draws an app's screens on the default branch and on the pull request and publishes baseline, candidate and difference images.
+bug-to-pr.md	Recorded bug to a pull request that shows the fix	pr-evidence.py replays a recorded bug on the old build and on the fix, walks the screens the change can reach, and writes the Markdown for the pull request.
+ci-network-replay.md	Verify a network-dependent bug fix in CI	A CI recipe: replay one recording, with its recorded server responses, on the base APK and on the pull request's APK, and check the bug shows only on the base.
+shared-surfaces.md	Shared surfaces: a screen in another Mac process	Show a running instance's screen in another Mac process straight from its IOSurfaces, with no encoding or copy: the C client API, the protocol and measurements.
+ui-inspection.md	UI inspection: view and Compose hierarchy as JSON	The ui control commands return every window, view and Compose layout node as one JSON tree, with composable names, recomposition counts and hit tests.
+changelog.md		The apksim changelog: the release notes of every version, newest first, as published with each release on GitHub.

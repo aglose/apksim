@@ -1,5 +1,6 @@
 ---
-title: apksim serve
+description: "apksim serve streams a live Android app to a browser tab, so QA, designers and reviewers can open a link and use a build with no Android tools installed."
+title: "apksim serve: stream an Android app to a browser"
 ---
 
 <div class="page-hero" markdown>

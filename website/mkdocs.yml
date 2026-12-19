@@ -1,4 +1,4 @@
-# The apksim documentation site (https://apksim.web.app/), built by Zensical with the Material theme.
+# The apksim documentation site (https://apksim.dev/), built by Zensical with the Material theme.
 # Do not run zensical here: scripts/docs-site.py assembles the pages (website/pages/*.md, website/docs/*.md
 # and docs/*.md) into work/site/docs, copies this file beside them and builds there.
 #   scripts/docs-site.py            build into work/site/out
@@ -6,10 +6,14 @@
 #   scripts/docs-site.py --all-versions --deploy   build a copy per release, dev and latest, then publish them to
 #                                   Firebase Hosting (project apksim, website/firebase.json)
 # site_url and extra.version are set per copy by the script: keep the site_url line and the extra: block as they are.
+# site_url is the script's SITE (it stops when they differ): every canonical address, the sitemap and robots.txt
+# are made from that constant. site_description is what a page with no description of its own gets, and how the
+# script tells that a page has none; a page's own is in its front matter or in website/descriptions.tsv.
+# Everything above nav: is laid over each release's copy at every deploy; the nav is each release's own.
 
 site_name: apksim
-site_url: https://apksim.web.app/
-site_description: "Run unmodified Android APKs on an Apple Silicon Mac as one ordinary process: no emulator, no VM."
+site_url: https://apksim.dev/
+site_description: "apksim is an open-source tool that runs unmodified Android APKs on an Apple Silicon Mac, and headless on Linux in Docker, with no emulator or VM."
 repo_name: aglose/apksim
 repo_url: https://github.com/aglose/apksim
 docs_dir: docs
@@ -105,6 +109,7 @@ nav:
       - 'Devices and Launch Options': devices-and-launch-options.md
       - 'The Simulator Window': simulator-window.md
       - 'Limitations': limitations.md
+      - 'apksim vs. Google''s droidsim': apksim-vs-droidsim.md
   - 'Guides':
       - 'Automation': automation.md
       - 'adb Device': adb-device.md

@@ -1,3 +1,8 @@
+---
+description: "How apksim was built, goal by goal: fast launches, a DEX to JVM translator written from scratch, an ELF loader for native libraries, 120 fps and the hard parts."
+title: "How apksim was built"
+---
+
 # How it was built
 
 apksim came together one goal at a time, each measured before the next was started:

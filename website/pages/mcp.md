@@ -1,5 +1,6 @@
 ---
-title: MCP Server
+description: "apksim mcp is an MCP server that lets AI coding agents launch an Android APK, tap and type by element ref or text, read screen diffs and take screenshots."
+title: "MCP server for Android apps"
 ---
 
 <div class="page-hero" markdown>

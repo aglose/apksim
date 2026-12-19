@@ -1,10 +1,11 @@
 ---
-title: Pull Request Previews
+description: "Post a live Android app preview link on every pull request with a GitHub Action, and compare the PR build with the base build side by side with pixel diffs."
+title: "Android app previews on pull requests"
 ---
 
 <div class="page-hero" markdown>
 
-# PR previews &amp; compare mode
+# Android app previews on pull requests, and compare mode
 
 <p class="sim-lead">Comment live browser links on every pull request so reviewers can try the new APK, drive it side by side against <code>main</code> with real-time pixel diffs, inspect network requests, and file bug reports in one click.</p>
 

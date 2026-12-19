@@ -3,12 +3,13 @@
 [![ci](https://github.com/aglose/apksim/actions/workflows/ci.yml/badge.svg)](https://github.com/aglose/apksim/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/aglose/apksim)](https://github.com/aglose/apksim/releases)
 [![license](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+[![docs](https://img.shields.io/badge/docs-apksim.dev-6750a4)](https://apksim.dev/latest/)
 
-**Run unmodified Android APKs on an Apple Silicon Mac as one ordinary process: no emulator, no virtual machine, no install step.**
+**apksim is an open-source (Apache 2.0) Android simulator: it runs unmodified Android APKs on an Apple Silicon Mac as one ordinary process, with no emulator, no virtual machine and no install step.**
 
-Your app is on screen ~0.2–0.5 s after you press Enter, renders at up to 120 fps in a resizable native window, and can be driven by hand, from scripts, or with standard `adb` tooling. The same runtime executes instrumented test suites on macOS or headless in a Linux container several times faster than an emulator.
+Your app is on screen ~0.2–0.5 s after you press Enter, renders at up to 120 fps in a resizable native window, and can be driven by hand, from scripts, or with standard `adb` tooling. The same runtime runs Compose, Espresso and UiAutomator test suites on macOS, or headless in a Docker image on Linux (x86_64 and arm64, no KVM), several times faster than an emulator.
 
-**Full documentation, features, guides and reference: [apksim.web.app](https://apksim.web.app)**
+**Documentation, guides and reference: [the apksim documentation at apksim.dev](https://apksim.dev/latest/)**
 
 ## apksim vs. Google's droidsim
 
@@ -35,7 +36,7 @@ Run an instrumented test suite:
 apksim --instrument app-debug-androidTest.apk app-debug.apk
 ```
 
-See the [quick start](https://apksim.web.app/latest/quickstart/) and [installation guide](https://apksim.web.app/latest/installation/) for the install script, the headless Linux Docker image (`ghcr.io/aglose/apksim`), and startup cache details.
+See the [quick start](https://apksim.dev/latest/quickstart/) and [installation guide](https://apksim.dev/latest/installation/) for the install script, the headless Linux Docker image (`ghcr.io/aglose/apksim`), and startup cache details.
 
 ## At a glance
 
@@ -46,18 +47,18 @@ See the [quick start](https://apksim.web.app/latest/quickstart/) and [installati
 | **Device tests** | 4,107 tests in ~4.7 min (Mac) / 8.3 min (Linux) | ~19 min on two CI emulators |
 | **What runs** | AOSP Android 16 framework, translated DEX, and native libs in one process | Full virtual device (kernel, system server, ART, system apps) |
 
-Measured on an M4 Pro. See [performance](https://apksim.web.app/latest/performance/) and the [full comparison](https://apksim.web.app/latest/features/).
+Measured on an M4 Pro. See [performance](https://apksim.dev/latest/performance/) and the [full comparison](https://apksim.dev/latest/features/).
 
 ## Documentation and use cases
 
-Visit **[apksim.web.app](https://apksim.web.app)** for detailed guides and reference:
+The **[documentation](https://apksim.dev/latest/)** has detailed guides and reference:
 
-- **Interactive simulator** — phone, foldable (with 3D fold animations), tablet, desktop, TV and Wear OS profiles, custom device skins, live resizing, rotation, dark mode, locale, location, biometrics, notifications and deep links; `apksim os` runs several apps in one window, each in its own process, on a Pixel-style home screen (icons you can move, the weather) with recents, a notification shade with quick settings, and gesture (with predictive back) or three-button navigation, and apps that work together across processes: activities (a result comes back to the caller), bound services over AIDL, broadcasts, content providers and URI grants ([simulator window](https://apksim.web.app/latest/simulator-window/), [devices & options](https://apksim.web.app/latest/devices-and-launch-options/), [skins](https://apksim.web.app/latest/using-skins/), [several apps](https://apksim.web.app/latest/multi-app/)).
-- **Instrumented tests & CI** — Compose, Espresso, ActivityScenario and UiAutomator suites with JUnit XML, sharding, affected-test selection, failure bundles, code coverage, flake hunting and a headless Linux image ([instrumented tests](https://apksim.web.app/latest/instrumented-tests/), [Linux & Docker](https://apksim.web.app/latest/linux-and-docker/)).
-- **Automation, `adb` & AI agents** — line-based control channel, standard `adb` device support, an AVD in Android Studio's Device Manager whose Start and Stop run apksim (`apksim avd install`), and an MCP server (`apksim mcp`); a host app on the same Mac can take the screen as shared IOSurfaces, with no encode ([automation](https://apksim.web.app/latest/automation/), [adb device](https://apksim.web.app/latest/adb-device/), [MCP server](https://apksim.web.app/latest/mcp/), [shared surfaces](https://apksim.web.app/latest/shared-surfaces/)).
-- **Browser previews & Beam** — `apksim serve` streams builds in a browser tab with VP9 on Linux, adaptive H.264, live audio, side-by-side compare, view-only sharing, network inspection and PR preview comments. Beam runs builds locally at 120 Hz on a visitor's Mac ([apksim serve](https://apksim.web.app/latest/serve/), [Beam](https://apksim.web.app/latest/beam/), [PR previews](https://apksim.web.app/latest/pr-preview/)).
-- **Network, snapshots & replay** — HAR [network record/replay and throttling](https://apksim.web.app/latest/network/), deterministic [screenshot tests](https://apksim.web.app/latest/screenshot-tests/), [flight recorder](https://apksim.web.app/latest/flight-recorder/), [replay](https://apksim.web.app/latest/replay/), [trace viewer](https://apksim.web.app/latest/trace-viewer/), [crawler](https://apksim.web.app/latest/crawl/), and scripted [BLE peripherals, Health Connect & multi-device scenes](https://apksim.web.app/latest/agents-ble-scenes/).
-- **Debugging & configuration** — JDWP breakpoints in app Kotlin/Java sources, logcat, layout bounds and frame profiling; the whole UI hierarchy as a tool reads it (`ui tree`: views and Compose layout nodes, composables' names and file:line, recomposition counts, hit test) ([debugging](https://apksim.web.app/latest/debugging/), [UI inspection](https://apksim.web.app/latest/ui-inspection/), [configuration reference](https://apksim.web.app/latest/configuration-reference/)).
+- **Interactive simulator** — phone, foldable (with 3D fold animations), tablet, desktop, TV and Wear OS profiles, custom device skins, live resizing, rotation, dark mode, locale, location, biometrics, notifications and deep links; `apksim os` runs several apps in one window, each in its own process, on a Pixel-style home screen (icons you can move, the weather) with recents, a notification shade with quick settings, and gesture (with predictive back) or three-button navigation, and apps that work together across processes: activities (a result comes back to the caller), bound services over AIDL, broadcasts, content providers and URI grants ([simulator window](https://apksim.dev/latest/simulator-window/), [devices & options](https://apksim.dev/latest/devices-and-launch-options/), [skins](https://apksim.dev/latest/using-skins/), [several apps](https://apksim.dev/latest/multi-app/)).
+- **Instrumented tests & CI** — Compose, Espresso, ActivityScenario and UiAutomator suites with JUnit XML, sharding, affected-test selection, failure bundles, code coverage, flake hunting and a headless Linux image ([instrumented tests](https://apksim.dev/latest/instrumented-tests/), [Linux & Docker](https://apksim.dev/latest/linux-and-docker/)).
+- **Automation, `adb` & AI agents** — line-based control channel, standard `adb` device support, an AVD in Android Studio's Device Manager whose Start and Stop run apksim (`apksim avd install`), and an MCP server (`apksim mcp`); a host app on the same Mac can take the screen as shared IOSurfaces, with no encode ([automation](https://apksim.dev/latest/automation/), [adb device](https://apksim.dev/latest/adb-device/), [MCP server](https://apksim.dev/latest/mcp/), [shared surfaces](https://apksim.dev/latest/shared-surfaces/)).
+- **Browser previews & Beam** — `apksim serve` streams builds in a browser tab with VP9 on Linux, adaptive H.264, live audio, side-by-side compare, view-only sharing, network inspection and PR preview comments. Beam runs builds locally at 120 Hz on a visitor's Mac ([apksim serve](https://apksim.dev/latest/serve/), [Beam](https://apksim.dev/latest/beam/), [PR previews](https://apksim.dev/latest/pr-preview/)).
+- **Network, snapshots & replay** — HAR [network record/replay and throttling](https://apksim.dev/latest/network/), deterministic [screenshot tests](https://apksim.dev/latest/screenshot-tests/), [flight recorder](https://apksim.dev/latest/flight-recorder/), [replay](https://apksim.dev/latest/replay/), [trace viewer](https://apksim.dev/latest/trace-viewer/), [crawler](https://apksim.dev/latest/crawl/), and scripted [BLE peripherals, Health Connect & multi-device scenes](https://apksim.dev/latest/agents-ble-scenes/).
+- **Debugging & configuration** — JDWP breakpoints in app Kotlin/Java sources, logcat, layout bounds and frame profiling; the whole UI hierarchy as a tool reads it (`ui tree`: views and Compose layout nodes, composables' names and file:line, recomposition counts, hit test) ([debugging](https://apksim.dev/latest/debugging/), [UI inspection](https://apksim.dev/latest/ui-inspection/), [configuration reference](https://apksim.dev/latest/configuration-reference/)).
 
 ## How it works
 
@@ -67,13 +68,13 @@ Three kinds of code share one address space:
 - **App code** — a lazy DEX-to-JVM bytecode translator paired with HotSpot JIT and a pre-booted standby JVM for warm launches.
 - **Native code & GPU** — direct arm64 ELF loading with a bionic-to-macOS shim, Metal for AGSL shaders and layer effects, and VideoToolbox for video decode.
 
-[![apksim system design](docs/architecture.svg)](https://apksim.web.app/latest/system-design/)
+[![apksim system design](docs/architecture.svg)](https://apksim.dev/latest/system-design/)
 
-Read [system design](https://apksim.web.app/latest/system-design/) and [how it was built](https://apksim.web.app/latest/how-it-was-built/) for the architecture and engineering details.
+Read [system design](https://apksim.dev/latest/system-design/) and [how it was built](https://apksim.dev/latest/how-it-was-built/) for the architecture and engineering details.
 
 ## Limitations
 
-apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 36 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). An app runs as one process: activities, services and receivers declared with `android:process` run in it too (a content provider declared in another process is not created), sharing its statics and its one copy of each native library (see [limitations](https://apksim.web.app/latest/limitations/#one-process-per-app)). Apps delivered as splits run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs (isolated splits and on-demand delivery are not simulated). See [limitations](https://apksim.web.app/latest/limitations/) before relying on it for release verification.
+apksim is a fast UI and logic simulator, not a replacement for a real device. Everything runs as API 36 with stand-in system services (no Play Services, simulated camera and sensors, no other installed apps), and native libraries must match the host ABI (arm64-v8a on macOS, generally 16 KB page-aligned). An app runs as one process: activities, services and receivers declared with `android:process` run in it too (a content provider declared in another process is not created), sharing its statics and its one copy of each native library (see [limitations](https://apksim.dev/latest/limitations/#one-process-per-app)). Apps delivered as splits run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs (isolated splits and on-demand delivery are not simulated). See [limitations](https://apksim.dev/latest/limitations/) before relying on it for release verification.
 
 ## Building from source
 
@@ -85,7 +86,7 @@ scripts/setup.sh
 ./apksim app.apk
 ```
 
-See [building and contributing](https://apksim.web.app/latest/building-and-contributing/) and [AGENTS.md](AGENTS.md) for rebuild commands and rules, with per-subsystem architecture notes in [docs/internals](docs/internals).
+See [building and contributing](https://apksim.dev/latest/building-and-contributing/) and [AGENTS.md](AGENTS.md) for rebuild commands and rules, with per-subsystem architecture notes in [docs/internals](docs/internals).
 
 ## License
 

@@ -1,5 +1,6 @@
 ---
-title: The simulator window
+description: "The Android simulator window on a Mac: resize it like a freeform window, switch devices, skins and foldables, and set dark mode, locale, location and network."
+title: "The Android simulator window on a Mac"
 ---
 
 <div class="sim-hero" markdown>

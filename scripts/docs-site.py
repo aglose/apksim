@@ -13,15 +13,22 @@ docs/*.md files are written for github.com, so on the way in:
   - lists get what Python-Markdown needs and GitHub does not: a blank line before a list that follows a paragraph,
     and each nesting level four spaces in, whether the source nests by two or by four.
 
+A page's <title> and meta description come from its front matter (`title:`, `description:`). website/pages/*.md
+and website/docs/*.md carry their own; docs/*.md are read on github.com, which would show front matter as a table,
+so theirs is in website/descriptions.tsv (`page.md<TAB>title<TAB>description`, the title may be empty, # starts a
+comment; changelog.md, which is generated, has a row too) and is put into the assembled copy.
+
 Usage:
   scripts/docs-site.py [--serve] [--strict] [--out DIR]
     --serve    live preview (zensical serve); pages are assembled once, so run again after editing a source
-    --strict   exit 1 when a link between pages has no target (CI)
+    --strict   exit 1 when a link between pages has no target, when a page in the nav has no description or one
+               outside 50-160 characters, and, with --all-versions, when the checks under "Search engines" fail (CI)
     --no-build only assemble work/site/docs and check links
     --version V   build the copy that is served under /V/ (a release's number, or "dev"), with the version picker
     --all-versions  build the whole published tree into work/site/tree: one copy per release tag, "dev" from this
-                  checkout, "latest" (the newest release's copy), versions.json and the root redirect
-    --deploy   build, then publish to Firebase Hosting (https://apksim.web.app); with --all-versions the tree
+                  checkout, "latest" (the newest release's copy), versions.json, the root redirect, sitemap.xml,
+                  robots.txt and the files of website/root/
+    --deploy   build, then publish to Firebase Hosting (https://apksim.dev); with --all-versions the tree
     --deploy-only  publish the tree a --all-versions run left
 
 Versions. The site keeps a snapshot of the docs for each release, as mike does for MkDocs sites, but without a branch
@@ -31,10 +38,29 @@ tag's OWN copy of this script, run as `docs-site.py --version X.Y.Z --out DIR` w
 APKSIM_RELEASES_JSON naming a file of GitHub's release list. Keep that command line working: future versions of this
 script call past ones with it.
 
+Search engines. The tree holds the same page many times (/latest/, each release, /dev/), and a tag's script knows
+nothing of the other copies, so `finish_tree` goes over the built tree once every copy is there (`finish_copy` for
+each; a plain build gets the same pass with itself as the only copy):
+  - canonical: a page that /latest/ has names /latest/'s copy, in every copy, so the address search engines keep
+    does not change at a release. A page /latest/ lacks keeps its own address and is marked noindex, as 404.html is.
+    Every canonical is absolute and on SITE's host: a second host serving the same files points at SITE's.
+  - title and description: where a page still has the site's description, the one this checkout has for it (front
+    matter, descriptions.tsv) is set, and its title; that is how a release built before they were written gets them.
+  - Open Graph and Twitter card tags, and JSON-LD: SoftwareApplication and WebSite on the home page, a
+    BreadcrumbList from the copy's nav on the others.
+  - sitemap.xml at the root lists /latest/'s pages and robots.txt names it. A copy's own sitemap.xml stays, because
+    the theme's script reads it (instant navigation, and the version picker's "same page in the other version"),
+    but lists /latest/ addresses: the script rebases them onto the copy it runs in.
+  - website/root/* is copied to the root as it is: a search engine's site-verification file goes there.
+Everything the pass adds is in the page's <head>, between two comments, and a second run changes nothing. A page's
+address is always made from SITE: moving the site to another host is that constant and website/mkdocs.yml's
+site_url (docs/internals/scripts-docs-ci.md has the list).
+
 Needs Zensical, on the PATH or in work/site-venv (once):
   python3 -m venv work/site-venv && work/site-venv/bin/pip install -r website/requirements.txt
 """
 import argparse
+import html
 import json
 import os
 import re
@@ -45,8 +71,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "https://github.com/aglose/apksim"
-FIREBASE_PROJECT = "apksim"   # its Hosting site is https://apksim.web.app
-SITE = "https://apksim.web.app/"
+FIREBASE_PROJECT = "apksim"   # its Hosting sites: apksim-docs (SITE's domain) and apksim (the old address)
+SITE = "https://apksim.dev/"
 API_RELEASES = "https://api.github.com/repos/aglose/apksim/releases?per_page=100"
 RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -85,6 +111,69 @@ FENCE = re.compile(r"^(\s*)(```+|~~~+)")
 LIST_ITEM = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+\S")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LINK = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
+
+
+def scalar(text):
+    """A YAML scalar's text: quotes and a trailing comment off."""
+    text = text.strip()
+    if text[:1] == '"':
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text.strip('"')
+    if text[:1] == "'":
+        return text[1:text.rfind("'")].replace("''", "'") if text.rfind("'") > 0 else text[1:]
+    return re.sub(r"\s+#.*$", "", text)
+
+
+def front_matter(lines):
+    """A page's lines as (meta, front, body): its YAML front matter's top-level scalars as {key: text} (a nested
+    value is ""), the front matter's lines without the two --- lines, and the rest. No YAML library: the script
+    runs with whatever Python has Zensical on its PATH."""
+    if not lines or lines[0].rstrip() != "---":
+        return {}, [], lines
+    end = next((k for k in range(1, len(lines)) if lines[k].rstrip() == "---"), None)
+    if end is None:
+        return {}, [], lines
+    front, meta, k = lines[1:end], {}, 0
+    while k < len(front):
+        m = re.match(r"^([A-Za-z_][\w-]*):(?:\s+(.*))?$", front[k])
+        k += 1
+        if not m:
+            continue
+        value, more = (m.group(2) or "").strip(), []
+        while k < len(front) and (not front[k].strip() or front[k][0] in " \t"):
+            more.append(front[k].strip())
+            k += 1
+        if value[:1] in (">", "|"):                    # a block scalar: folded, or kept line by line
+            value = ("\n" if value[0] == "|" else " ").join(l for l in more if l or value[0] == "|").strip()
+        elif value and value[0] not in "[{":
+            value = scalar(" ".join([value] + [l for l in more if l]))
+        else:
+            value = ""
+        meta[m.group(1)] = value
+    return meta, front, lines[end + 1:]
+
+
+def descriptions(problems):
+    """website/descriptions.tsv as {page: {"title": ..., "description": ...}}: the metadata of pages whose source
+    cannot carry front matter (docs/*.md, the generated changelog)."""
+    path = os.path.join(ROOT, "website", "descriptions.tsv")
+    rows = {}
+    if not os.path.exists(path):
+        return rows
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f.read().split("\n"), 1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            cells = [c.strip() for c in line.split("\t")]
+            if len(cells) != 3 or not cells[0].endswith(".md"):
+                problems.append("website/descriptions.tsv line %d: not page.md<TAB>title<TAB>description" % n)
+            elif cells[0] in rows:
+                problems.append("website/descriptions.tsv line %d: a second row for %s" % (n, cells[0]))
+            else:
+                rows[cells[0]] = {"title": cells[1], "description": cells[2]}
+    return rows
 
 
 def slug(text):
@@ -260,7 +349,9 @@ def format_table_pipes(line):
 
 class Site:
     def __init__(self):
-        self.pages = {}      # name -> lines
+        self.pages = {}      # name -> lines, without the front matter
+        self.front = {}      # name -> the front matter's lines
+        self.meta = {}       # name -> the front matter's top-level scalars
         self.anchors = {}    # name -> set of anchors
         self.origin = {}     # name -> source folder (or "generated")
         self.problems = []
@@ -278,13 +369,33 @@ class Site:
                     if name in self.pages and not (folder == pages_dir and os.environ.get("APKSIM_UI_OVERLAY")):
                         sys.exit("docs-site: two sources for the page " + name)
                     with open(os.path.join(folder_path, name), encoding="utf-8") as f:
-                        self.pages[name] = f.read().split("\n")
+                        # the front matter is kept apart: a # comment in it is no heading, and it is no Markdown
+                        # for convert() to rewrite
+                        self.meta[name], self.front[name], self.pages[name] = front_matter(f.read().split("\n"))
                     self.origin[name] = folder
         self.repeated = {}   # name -> anchors of a heading whose text an earlier heading of the page has
         for name, lines in self.pages.items():
             heads = headings(lines)
             self.anchors[name] = {h[3] for h in heads}
             self.repeated[name] = {h[3] for h in heads if h[3] != slug(h[2])}
+
+    def describe(self, table):
+        """Each page's title and description, {page: {"title": ..., "description": ...}}: its own front matter's,
+        else its row's in `table` (descriptions.tsv)."""
+        out = {}
+        for page in set(self.pages) | set(table):         # a generated page (the changelog) has a row only
+            own, row = self.meta.get(page, {}), table.get(page, {})
+            out[page] = {k: own.get(k) or row.get(k) or "" for k in ("title", "description")}
+        return out
+
+    def assembled(self, page, lines, described):
+        """The page as the site generator reads it: front matter, with the title and description the source's own
+        front matter lacks, then `lines`."""
+        own = self.meta.get(page, {})
+        extra = ["%s: %s" % (k, json.dumps(described[page][k], ensure_ascii=False))     # JSON's string is YAML's
+                 for k in ("title", "description") if described[page][k] and not own.get(k)]
+        front = self.front.get(page, []) + extra
+        return ["---"] + front + ["---"] + lines if front else lines
 
     def target(self, page, url):
         """Where a link written in `page`'s source goes on the site."""
@@ -470,6 +581,9 @@ def overlay_ui(dest):
                     '                        sys.exit("docs-site: two sources for the page " + name)')
         if old_coll in code:
             code = code.replace(old_coll, new_coll, 1)
+        # 3. The tag's copy is built for this checkout's address: the tag's script insists that mkdocs.yml's
+        #    site_url, which is this checkout's now, is its own SITE, and writes its canonicals from it.
+        code = re.sub(r'^SITE = "[^"\n]*"', lambda m: "SITE = %r" % SITE, code, count=1, flags=re.M)
         old_target = 'if full.endswith(".md") or full.endswith(".svg"):'
         new_target = 'if (full.endswith(".md") and os.path.basename(full) not in OVERLAY_HIDDEN) or full.endswith(".svg"):'
         if old_target in code:
@@ -498,6 +612,310 @@ def export(tag, dest):
     return True
 
 
+# What finish_copy adds to a page's <head> sits between these two comments, so that a later run, or a later version
+# of this script going over a copy an earlier one finished, takes it out and writes it again. Keep them as they are.
+HEAD_OPEN, HEAD_CLOSE = "<!-- docs-site.py: search engines and link previews -->", "<!-- /docs-site.py -->"
+HEAD_BLOCK = re.compile(re.escape(HEAD_OPEN) + ".*?" + re.escape(HEAD_CLOSE) + "\n", re.S)
+# the generator's own tags, as Zensical 0.1.2 writes them
+HEAD_CANONICAL = re.compile(r'<link rel="canonical" href="[^"]*">')
+HEAD_DESCRIPTION = re.compile(r'<meta name="description" content="([^"]*)">')
+HEAD_TITLE = re.compile(r"<title>(.*?)</title>", re.S)
+ANY_CANONICAL = re.compile(r"""<link\b[^>]*\brel=["']?canonical["']?[^>]*>""", re.I)
+SOCIAL_CARD = os.path.join("site-assets", "social-card.png")      # website/assets/social-card.png, when there is one
+NAV_ITEM = re.compile(r"""^(\s*)-\s+(?:'((?:[^']|'')*)'|"([^"]*)"|([^:'"][^:]*?))\s*:(?:\s+(.*?))?\s*$""")
+
+
+def site_setting(config, key):
+    m = re.search(r"^%s:\s*(.+)$" % key, config, re.M)
+    return scalar(m.group(1)) if m else ""
+
+
+def nav_trails(config):
+    """A mkdocs.yml's nav as (trails, titles): trails[page] is the sections the page is under, outermost first,
+    each (title, the section's first page: where the theme's tab for it goes); titles[page] is its nav title."""
+    entries = []
+    for line in ("\n" + config).partition("\nnav:\n")[2].split("\n"):
+        m = NAV_ITEM.match(line)
+        if m:
+            title = m.group(2).replace("''", "'") if m.group(2) is not None else m.group(3) or m.group(4) or ""
+            entries.append((len(m.group(1)), title, scalar(m.group(5) or "")))
+        elif line.strip() and not line[0].isspace() and not line.startswith(("#", "-")):
+            break                                         # the next top-level key
+    trails, titles, open_sections = {}, {}, []
+    for k, (indent, title, to) in enumerate(entries):
+        while open_sections and open_sections[-1][0] >= indent:
+            open_sections.pop()
+        if not to:
+            first = None
+            for indent2, _, to2 in entries[k + 1:]:
+                if indent2 <= indent:
+                    break
+                if to2.endswith(".md"):
+                    first = to2
+                    break
+            open_sections.append((indent, title, first))
+        elif to.endswith(".md") and to not in trails:
+            trails[to] = [(t, first) for _, t, first in open_sections]
+            titles[to] = title
+    return trails, titles
+
+
+def page_files(folder):
+    """The pages of a built copy, as paths under it ("index.html", "quickstart/index.html", "404.html"), sorted.
+    The theme's and the site's asset folders hold no pages."""
+    out = []
+    for where, dirs, files in os.walk(folder):
+        if where == folder:
+            dirs[:] = [d for d in dirs if d not in ("assets", "site-assets")]
+        out += [os.path.relpath(os.path.join(where, f), folder) for f in files if f.endswith(".html")]
+    return sorted(p.replace(os.sep, "/") for p in out)
+
+
+def page_path(rel):
+    """A page's address under its copy: "quickstart/" for "quickstart/index.html", "" for the home page."""
+    return rel[:-len("index.html")] if rel == "index.html" or rel.endswith("/index.html") else rel
+
+
+def page_source(rel):
+    """The source's name for a built page: "quickstart.md" for "quickstart/index.html"."""
+    if rel == "index.html":
+        return "index.md"
+    return rel[:-len("/index.html")] + ".md" if rel.endswith("/index.html") else None
+
+
+def built_page(source):
+    """page_source's inverse."""
+    return "index.html" if source == "index.md" else source[:-len(".md")] + "/index.html"
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def write_if_changed(path, text):
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def sitemap(urls):
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "".join("  <url><loc>%s</loc></url>\n" % html.escape(u, quote=False) for u in urls) + "</urlset>\n")
+
+
+def json_ld(data):
+    # "<" as an escape: nothing in the JSON can then end the script element
+    return '<script type="application/ld+json">%s</script>' % json.dumps(
+        data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+
+
+def finish_copy(folder, own, canon, canon_dir, about):
+    """The search-engine pass over one built copy (this file's header says what it does and why). `own` is the
+    copy's address, `canon` and `canon_dir` the address and folder of the copy that search engines are sent to
+    (the same copy for /latest/ itself and for a plain build). `about` has the site's name and description, the
+    newest release, {page: title and description} and the copy's mkdocs.yml (for its nav)."""
+    name, default = about["site_name"], about["site_description"]
+    trails, nav_titles = nav_trails(about.get("config", ""))
+    card = os.path.join(canon_dir, SOCIAL_CARD)
+    card_size = png_size(card) if os.path.exists(card) else None
+
+    def address(rel):
+        """Where search engines are sent for the page at `rel` in this copy."""
+        return (canon if os.path.exists(os.path.join(canon_dir, rel)) else own) + page_path(rel)
+
+    pages = page_files(folder)
+    for rel in pages:
+        path = os.path.join(folder, rel)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        start, end = text.find("<head>"), text.find("</head>")
+        if start < 0 or end < start:
+            continue
+        head = HEAD_BLOCK.sub("", text[start:end])
+        lost = os.path.basename(rel) == "404.html"
+        source = page_source(rel)
+        mine = about["pages"].get(source, {})
+        add = []
+
+        if mine.get("title") and HEAD_TITLE.search(head):
+            # as the theme writes a front matter title, but for one that names the site already
+            title = mine["title"] if re.search(r"\b%s\b" % re.escape(name), mine["title"], re.I) \
+                else "%s - %s" % (mine["title"], name)
+            head = HEAD_TITLE.sub(lambda m: "<title>%s</title>" % html.escape(title, quote=False), head, count=1)
+        m = HEAD_TITLE.search(head)
+        title = html.unescape(" ".join(m.group(1).split())) if m else name
+        if title.endswith(" - " + name):
+            title = title[:-len(" - " + name)]
+
+        m = HEAD_DESCRIPTION.search(head)
+        description = html.unescape(m.group(1)) if m else default
+        if mine.get("description") and (not m or description == default) and not lost:
+            description = mine["description"]
+            tag = '<meta name="description" content="%s">' % html.escape(description)
+            if m:
+                head = head[:m.start()] + tag + head[m.end():]
+            else:
+                add.append(tag)
+
+        url = address(rel)
+        if lost:
+            head = HEAD_CANONICAL.sub("", head)
+        elif HEAD_CANONICAL.search(head):
+            head = HEAD_CANONICAL.sub(lambda m: '<link rel="canonical" href="%s">' % html.escape(url), head)
+        else:
+            add.append('<link rel="canonical" href="%s">' % html.escape(url))
+        if lost or not url.startswith(canon):
+            add.append('<meta name="robots" content="noindex, follow">')
+
+        if not lost:
+            properties = [("og:type", "website"), ("og:site_name", name), ("og:title", title),
+                          ("og:description", description), ("og:url", url)]
+            if card_size:
+                properties += [("og:image", canon + SOCIAL_CARD.replace(os.sep, "/")), ("og:image:type", "image/png"),
+                               ("og:image:width", str(card_size[0])), ("og:image:height", str(card_size[1])),
+                               ("og:image:alt", "%s: %s" % (name, default))]
+            add += ['<meta property="%s" content="%s">' % (k, html.escape(v)) for k, v in properties]
+            add.append('<meta name="twitter:card" content="%s">' % ("summary_large_image" if card_size else "summary"))
+            if rel == "index.html":
+                software = {
+                    "@type": "SoftwareApplication", "@id": canon + "#software", "name": name, "description": default,
+                    "url": canon, "applicationCategory": "DeveloperApplication",
+                    "operatingSystem": "macOS (Apple Silicon), Linux (Docker)",
+                    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+                    "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": [REPO],
+                    "downloadUrl": REPO + "/releases/latest"}
+                if about.get("release"):
+                    software["softwareVersion"] = about["release"]
+                if card_size:
+                    software["image"] = canon + SOCIAL_CARD.replace(os.sep, "/")
+                add.append(json_ld({"@context": "https://schema.org", "@graph": [
+                    {"@type": "WebSite", "@id": SITE + "#website", "name": name,
+                     "alternateName": name + " documentation", "url": canon,
+                     "description": default}, software]}))
+            elif source in trails:
+                # a section has no page of its own: its entry goes where the theme's tab for it goes
+                crumbs = [(nav_titles["index.md"], "index.html")] if "index.md" in nav_titles else []
+                crumbs += [(t, built_page(first)) for t, first in trails[source] if first]
+                crumbs = [c for c in crumbs if os.path.exists(os.path.join(folder, c[1]))] + [(nav_titles[source], rel)]
+                add.append(json_ld({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+                    {"@type": "ListItem", "position": k + 1, "name": t, "item": address(to)}
+                    for k, (t, to) in enumerate(crumbs)]}))
+
+        block = HEAD_OPEN + "\n" + "".join("    %s\n" % line for line in add) + "    " + HEAD_CLOSE + "\n"
+        write_if_changed(path, text[:start] + head + block + text[end:])
+
+    # The theme's script reads the copy's sitemap.xml: it follows a link without a page load only when the list
+    # has it, and the version picker stays on the same page when the other version's list has it. It rebases the
+    # addresses onto the copy it runs in (the shortest one is taken for the copy's root), so every page of the copy
+    # is listed, under the address of the copy search engines are sent to: no list names a release's address.
+    listed = sorted(canon + page_path(rel) for rel in pages if os.path.basename(rel) != "404.html")
+    write_if_changed(os.path.join(folder, "sitemap.xml"), sitemap(listed))
+    if os.path.exists(os.path.join(folder, "sitemap.xml.gz")):
+        os.remove(os.path.join(folder, "sitemap.xml.gz"))
+
+
+def finish_tree(tree, copies, newest, about, configs):
+    """The search-engine pass over the published tree, and its root's sitemap.xml, robots.txt and website/root/
+    files. `copies` are the tree's folders but latest, `configs` their mkdocs.yml. Returns the problems found."""
+    latest = os.path.join(tree, "latest")
+    configs = dict(configs, latest=configs.get(newest, ""))
+    for copy in copies + ["latest"]:
+        finish_copy(os.path.join(tree, copy), "%s%s/" % (SITE, copy), SITE + "latest/", latest,
+                    dict(about, config=configs.get(copy, "")))
+
+    # 404.html is the one page whose links are absolute, so /latest/'s names the release it was copied from: it is
+    # also the tree's (Firebase serves the root's for any missing path), and its links should not move a reader
+    # to a numbered copy
+    page404 = os.path.join(latest, "404.html")
+    if os.path.exists(page404):
+        with open(page404, encoding="utf-8") as f:
+            text = f.read()
+        if newest != "latest":
+            text = text.replace('"/%s/' % newest, '"/latest/').replace('"/%s"' % newest, '"/latest"')
+            write_if_changed(page404, text)
+        write_if_changed(os.path.join(tree, "404.html"), text)
+
+    pages = [p for p in page_files(latest) if os.path.basename(p) != "404.html"]
+    write_if_changed(os.path.join(tree, "sitemap.xml"),
+                     sitemap(sorted(SITE + "latest/" + page_path(p) for p in pages)))
+    # every copy may be crawled: an older copy's pages say where their current one is, which a crawler must read
+    write_if_changed(os.path.join(tree, "robots.txt"), "User-agent: *\nAllow: /\n\nSitemap: %ssitemap.xml\n" % SITE)
+
+    # website/root/: files served from the site's root as they are, such as the file a search engine asks for to
+    # show who owns the site. Nothing in it may take the place of what the build makes.
+    problems = []
+    made = set(copies) | {"latest", "index.html", "404.html", "versions.json", "sitemap.xml", "robots.txt"}
+    extras = os.path.join(ROOT, "website", "root")
+    for entry in sorted(os.listdir(extras)) if os.path.isdir(extras) else []:
+        if entry.startswith("."):
+            continue
+        if entry in made:
+            problems.append("website/root/%s: the build makes a %s of its own" % (entry, entry))
+        elif os.path.isdir(os.path.join(extras, entry)):
+            shutil.copytree(os.path.join(extras, entry), os.path.join(tree, entry), dirs_exist_ok=True)
+        else:
+            shutil.copy(os.path.join(extras, entry), os.path.join(tree, entry))
+    return problems + check_tree(tree, newest)
+
+
+def check_tree(tree, newest):
+    """What must hold for search engines to keep one address per page, as a list of problems."""
+    problems = []
+    latest = os.path.join(tree, "latest")
+    pages = page_files(latest)
+    for rel in pages:
+        with open(os.path.join(latest, rel), encoding="utf-8") as f:
+            text = f.read()
+        head = text[:text.find("</head>")]
+        found = [html.unescape(m) for m in re.findall(r'href="([^"]*)"', " ".join(ANY_CANONICAL.findall(head)))]
+        if os.path.basename(rel) == "404.html":
+            if found or 'name="robots" content="noindex' not in head:
+                problems.append("latest/%s: a canonical address, or no noindex" % rel)
+        elif found != [SITE + "latest/" + page_path(rel)]:
+            problems.append("latest/%s: canonical is %s, not its own /latest/ address alone"
+                            % (rel, found or "missing"))
+        if newest != "latest" and "/%s/" % newest in head:
+            problems.append("latest/%s: its <head> names /%s/" % (rel, newest))
+    try:
+        with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
+            listed = re.findall(r"<loc>([^<]*)</loc>", f.read())
+    except OSError:
+        listed = None
+    wanted = [SITE + "latest/" + page_path(p) for p in pages if os.path.basename(p) != "404.html"]
+    if listed is None:
+        problems.append("sitemap.xml is missing")
+    elif sorted(listed) != sorted(wanted):
+        problems.append("sitemap.xml lists %d addresses, /latest/ has %d pages" % (len(listed), len(wanted)))
+    for copy in sorted(os.listdir(tree)):
+        own = os.path.join(tree, copy, "sitemap.xml")
+        if os.path.isfile(own):
+            with open(own, encoding="utf-8") as f:
+                if any(not u.startswith(SITE + "latest/") for u in re.findall(r"<loc>([^<]*)</loc>", f.read())):
+                    problems.append("%s/sitemap.xml lists an address outside /latest/" % copy)
+    try:
+        with open(os.path.join(tree, "robots.txt"), encoding="utf-8") as f:
+            if "Sitemap: %ssitemap.xml" % SITE not in f.read():
+                problems.append("robots.txt does not name %ssitemap.xml" % SITE)
+    except OSError:
+        problems.append("robots.txt is missing")
+    return problems
+
+
+def page_about(described, config, release):
+    """What finish_copy needs to know that is the same for every copy."""
+    return {"site_name": site_setting(config, "site_name"),
+            "site_description": site_setting(config, "site_description"), "pages": described, "release": release}
+
+
 def build_tree(args, work, tool, publishing):
     """Every published copy of the site under one folder, as Firebase serves it."""
     tree = os.path.join(work, "tree")
@@ -517,7 +935,7 @@ def build_tree(args, work, tool, publishing):
         with open(env["APKSIM_RELEASES_JSON"], "w", encoding="utf-8") as f:
             json.dump(rels, f)
 
-    built, failed = [], []
+    built, failed, configs = [], [], {}
     tags = snapshot_tags(rels)
     tag_env = dict(env, APKSIM_UI_OVERLAY="1")
     for tag in tags:
@@ -527,6 +945,9 @@ def build_tree(args, work, tool, publishing):
             [sys.executable, os.path.join(src, "scripts", "docs-site.py"), "--version", version,
              "--out", os.path.join(tree, version)], env=tag_env) == 0
         (built if ok else failed).append(version)
+        if ok:
+            with open(os.path.join(src, "website", "mkdocs.yml"), encoding="utf-8") as f:
+                configs[version] = f.read()               # its nav, for finish_tree
         shutil.rmtree(src, ignore_errors=True)
     status = subprocess.call([sys.executable, os.path.abspath(__file__), "--version", "dev",
                               "--out", os.path.join(tree, "dev")] + (["--strict"] if args.strict else []), env=env)
@@ -547,27 +968,77 @@ def build_tree(args, work, tool, publishing):
     versions.append({"version": "dev", "title": "dev (main)", "aliases": ["latest"] if newest == "dev" else []})
     with open(os.path.join(tree, "versions.json"), "w", encoding="utf-8") as f:
         json.dump(versions, f, indent=1)
+    # Firebase answers / with a redirect to /latest/ (website/firebase.json) before it looks for this file, which
+    # is for a host with no redirects and for a preview of the tree
     with open(os.path.join(tree, "index.html"), "w", encoding="utf-8") as f:
         f.write('<!doctype html>\n<meta charset="utf-8">\n<title>apksim</title>\n'
                 '<link rel="canonical" href="%slatest/">\n<meta http-equiv="refresh" content="0; url=latest/">\n'
                 '<p><a href="latest/">apksim documentation</a></p>\n' % SITE)
-    page404 = os.path.join(tree, "latest", "404.html")
-    if os.path.exists(page404):
-        shutil.copy(page404, os.path.join(tree, "404.html"))
+    with open(os.path.join(ROOT, "website", "mkdocs.yml"), encoding="utf-8") as f:
+        configs["dev"] = f.read()
+    site = Site()
+    site.load()
+    release = built[0] if built else rels[0]["tag_name"].lstrip("v") if rels else None
+    problems = finish_tree(tree, built + ["dev"], newest,
+                           page_about(site.describe(descriptions([])), configs["dev"], release), configs)
+    for p in problems:
+        print("docs-site: " + p, file=sys.stderr)
+    if problems and (publishing or args.strict):
+        return 1
     print("docs-site: tree in %s: %s; latest is %s" % (os.path.relpath(tree, ROOT), ", ".join(built + ["dev"]), newest))
     return 0
 
 
 def deploy(work, public):
+    """Publishes to the project's two Hosting sites (website/firebase.json): the docs site, which SITE's domain is
+    connected to, gets `public`; the project's default site, where the docs were first published
+    (apksim.web.app), gets website/old-host and the 301s that send each of its old addresses to SITE."""
     firebase = shutil.which("firebase")
     if not firebase:
         sys.exit("docs-site: the firebase CLI is not installed: npm install -g firebase-tools")
     with open(os.path.join(ROOT, "website", "firebase.json"), encoding="utf-8") as f:
         config = json.load(f)
-    config["hosting"]["public"] = public
+    docs, old = config["hosting"]
+    docs["public"] = public
+    only = "hosting"
+    if public != "tree":
+        docs.pop("redirects", None)          # / goes to /latest/, which only the tree has
+        only = "hosting:" + docs["site"]     # one copy is not the site: the old addresses keep their redirects
+    old_public = os.path.join(work, old["public"])
+    shutil.rmtree(old_public, ignore_errors=True)
+    shutil.copytree(os.path.join(ROOT, "website", "old-host"), old_public)
     with open(os.path.join(work, "firebase.json"), "w", encoding="utf-8") as f:
         json.dump(config, f, indent=2)
-    return subprocess.call([firebase, "deploy", "--only", "hosting", "--project", FIREBASE_PROJECT], cwd=work)
+    status = subprocess.call([firebase, "deploy", "--only", only, "--project", FIREBASE_PROJECT], cwd=work)
+    if status == 0 and public == "tree":
+        announce(os.path.join(work, public))
+    return status
+
+
+def announce(tree):
+    """Tells the search engines that take IndexNow (Bing and others; not Google, which reads the sitemap) that the
+    sitemap's pages changed. The key is public: website/root/KEY.txt, a file whose content is its own name, which
+    the site serves at its root as proof that the sender publishes the site. A failure is only reported: the
+    deploy is done, and the engines find the pages by the sitemap anyway."""
+    root = os.path.join(ROOT, "website", "root")
+    key = None
+    for name in sorted(os.listdir(root)):
+        if re.fullmatch(r"[0-9a-f]{32}\.txt", name):
+            with open(os.path.join(root, name), encoding="utf-8") as f:
+                if f.read().strip() == name[:-4]:
+                    key = name[:-4]
+    if not key:
+        return
+    with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
+        urls = re.findall(r"<loc>([^<]+)</loc>", f.read())
+    body = json.dumps({"host": SITE.split("/")[2], "key": key, "keyLocation": SITE + key + ".txt", "urlList": urls})
+    req = urllib.request.Request("https://api.indexnow.org/indexnow", data=body.encode("utf-8"),
+                                 headers={"Content-Type": "application/json; charset=utf-8"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            print("docs-site: IndexNow took %d addresses (HTTP %d)" % (len(urls), r.status))
+    except OSError as e:           # URLError and HTTPError are OSErrors
+        print("docs-site: IndexNow did not take the sitemap's addresses: %s" % e, file=sys.stderr)
 
 
 def main():
@@ -618,11 +1089,15 @@ def main():
             site.pages[page] = [l.replace("@VERSION@", shown or "") for l in site.pages[page]
                                 if shown or "@VERSION@" not in l]
 
+    table = descriptions(site.problems)
+    for page in sorted(set(table) - set(site.pages)):
+        site.problems.append("website/descriptions.tsv: a row for %s, which is no page of the site" % page)
+    described = site.describe(table)
     for page in sorted(site.pages):
         lines = site.convert(page)
         site.check(page, lines)
         with open(os.path.join(src, page), "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+            f.write("\n".join(site.assembled(page, lines, described)))
     for name in os.listdir(os.path.join(ROOT, "docs")):
         if name.endswith((".svg", ".png", ".jpg")):
             shutil.copy(os.path.join(ROOT, "docs", name), src)
@@ -643,6 +1118,14 @@ def main():
         site.problems.append("%s: not in website/mkdocs.yml's nav" % page)
     for page in sorted(listed - set(site.pages)):
         site.problems.append("website/mkdocs.yml: nav names %s, which no source gives" % page)
+    for page in sorted(listed & set(site.pages)):
+        # a search result shows about 160 characters of it; a shorter one than 50 says too little to be chosen
+        text = described[page]["description"]
+        if not text:
+            site.problems.append("%s: no description (front matter in its source, or a row in "
+                                 "website/descriptions.tsv for a docs/ page)" % page)
+        elif not 50 <= len(text) <= 160:
+            site.problems.append("%s: its description has %d characters, not 50 to 160" % (page, len(text)))
 
     for p in site.problems:
         print("docs-site: " + p, file=sys.stderr)
@@ -657,6 +1140,10 @@ def main():
     if args.serve:
         return subprocess.call([tool, "serve"], cwd=work)
     status = subprocess.call([tool, "build", "--clean"], cwd=work)
+    if status == 0 and not args.version:
+        # a copy of the tree gets this from finish_tree, which knows what /latest/ has
+        out = os.path.join(work, "out")
+        finish_copy(out, SITE, SITE, out, dict(page_about(described, config, shown), config=config))
     if status == 0 and args.out:
         shutil.rmtree(args.out, ignore_errors=True)
         shutil.copytree(os.path.join(work, "out"), args.out)

@@ -1,5 +1,6 @@
 ---
-title: Flight Recorder
+description: "The flight recorder keeps the last minutes of an Android app's input, screen, logcat, HTTP traffic and SQLite queries and saves them as one .apkrec bundle."
+title: "Flight recorder: record Android app sessions"
 ---
 
 <div class="page-hero" markdown>

@@ -1,5 +1,6 @@
 ---
-title: Automation
+description: "Drive a running Android app from scripts over a line-based control port: taps, text, screenshots, the accessibility tree, device settings and parallel fleets."
+title: "Script and automate Android apps: control commands"
 ---
 
 <div class="page-hero" markdown>

@@ -1,5 +1,6 @@
 ---
-title: apksim
+description: "apksim is an open-source tool that runs unmodified Android APKs on an Apple Silicon Mac, and headless in Docker on Linux, as one process with no emulator or VM."
+title: "Run Android APKs on a Mac without an emulator"
 hide:
   - navigation
   - toc
@@ -10,8 +11,10 @@ hide:
 
 # Run Android APKs on a Mac without an emulator
 
-<p class="lead">apksim runs an unmodified APK as one ordinary macOS process: no virtual machine and no install
-step. Your app is on screen in about a quarter of a second, and device tests run several times faster than on an emulator.</p>
+<p class="lead">apksim is an open-source (Apache 2.0) Android simulator for Apple Silicon Macs. It runs an unmodified
+APK as one ordinary macOS process: no emulator, no virtual machine and no install step. Your app is on screen in about
+a quarter of a second, and device tests run several times faster than on an emulator. For CI, the same runtime runs
+headless in a Docker image on Linux, x86_64 and arm64.</p>
 
 ```bash
 brew tap aglose/apksim && brew trust aglose/apksim && brew install apksim
@@ -21,12 +24,12 @@ apksim app-debug.apk
 [Quick start](quickstart.md){ .md-button .md-button--primary }
 [Explore features](features.md){ .md-button }
 
-<p class="hero-release">Release <a href="https://github.com/aglose/apksim/releases/tag/v@VERSION@">@VERSION@</a> · <a href="changelog/">Changelog</a></p>
+<p class="hero-release">Release <a href="https://github.com/aglose/apksim/releases/tag/v@VERSION@">@VERSION@</a> · <a href="changelog/">Changelog</a> · <a href="https://github.com/aglose/apksim/blob/main/LICENSE">Apache License 2.0</a></p>
 
 </div>
 <div class="device-wrap" markdown>
 <figure class="device" markdown>
-![The apksim test app's home screen in Material 3 Expressive, dark appearance: a search field, a counter card, a list of places and a navigation bar with Home, Trips, Settings and Shader](site-assets/app-light.png){ .only-light }
+![The apksim test app's home screen in Material 3 Expressive, dark appearance: a counter card, a search field, a list of places and a navigation bar with Home, Trips, Settings and Shader](site-assets/app-light.png){ .only-light }
 ![The apksim test app's Trips screen in dark mode: three trip cards and a note field](site-assets/app-dark.png){ .only-dark }
 </figure>
 <p class="hero-note">Captured directly by apksim, headless.</p>
@@ -57,6 +60,11 @@ apksim app-debug.apk
 </div>
 
 ## What you can do with it
+
+Use apksim to iterate on an Android app's UI on a Mac without waiting for an emulator, to
+[run instrumented tests](instrumented-tests.md) and [screenshot tests](screenshot-tests.md) in CI,
+to [preview a pull request's build in a browser](pr-preview.md), and to drive an app from scripts, `adb` or
+[AI agents over MCP](mcp.md).
 
 <div class="grid cards" markdown>
 

@@ -1,3 +1,8 @@
+---
+description: "Device profiles for phones, foldables, tablets, TV, Wear OS and Android Automotive, and the launch options for display, locale, network, testing and recording."
+title: "Android device profiles and launch options"
+---
+
 # Devices and launch options
 
 ## Devices

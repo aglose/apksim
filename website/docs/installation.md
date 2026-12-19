@@ -1,3 +1,8 @@
+---
+description: "Install apksim on an Apple Silicon Mac with Homebrew or the install script, switch between releases, and see what a release puts on your machine."
+title: "Install apksim on an Apple Silicon Mac"
+---
+
 # Installation
 
 **Requirements:** an Apple Silicon Mac. For CI, a Linux host with Docker, x86_64 or arm64 (see [Linux and Docker](linux-and-docker.md)).

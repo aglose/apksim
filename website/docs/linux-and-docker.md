@@ -1,3 +1,8 @@
+---
+description: "The headless apksim Docker image for x86_64 and arm64 Linux: what it holds, how it differs from the Mac, and why to pin a version in CI."
+title: "Headless Linux Docker image for Android CI"
+---
+
 # Linux and Docker
 
 Each release publishes a headless Linux image, `ghcr.io/aglose/apksim:VERSION`, for x86_64 and arm64 under the

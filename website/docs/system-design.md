@@ -1,3 +1,8 @@
+---
+description: "How apksim runs an Android APK in one process: DEX code translated to JVM bytecode, AOSP's Android 16 framework, and arm64 native libraries loaded directly."
+title: "System design: how an APK runs in one process"
+---
+
 # System design
 
 [![apksim system design: ways in, the launch, what runs inside the one process, what comes out, and the hosts it runs on](architecture.svg)](architecture.svg)

@@ -1,5 +1,6 @@
 ---
-title: Performance
+description: "Measured launch times, idle memory and frame rates for apksim on an Apple Silicon Mac beside the stock Android emulator, and how to profile your own app."
+title: "Performance: launch time, memory, frame rate"
 ---
 
 <div class="page-hero" markdown>

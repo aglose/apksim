@@ -1,5 +1,6 @@
 ---
-title: "Beam: On the Visitor's Mac"
+description: "Beam runs the Android app behind an apksim serve link on the visitor's own Apple Silicon Mac, inside the same browser tab, at 120 Hz with no server session."
+title: "Beam: run a browser session's app on your Mac"
 ---
 
 <div class="beam-hero" markdown>
@@ -28,7 +29,7 @@ You get your Mac's CPU, Metal GPU shaders, VideoToolbox video decode, 120 Hz ref
 </div>
 <div class="beam-stage" markdown>
 <figure class="beam-stage-shot" markdown>
-![ComposeApp streaming inside a browser tab via Beam](site-assets/win-skin.png)
+![The ComposeApp test app in a Galaxy S25 device frame, as Beam shows it inside a browser tab](site-assets/win-skin.png)
 </figure>
 <div class="beam-stage-side">
 <div class="beam-node beam-node--active">

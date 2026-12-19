@@ -1,3 +1,8 @@
+---
+description: "Add a device frame image as a skin, draw it around the app's screen and save framed screenshots; the app sees the frame's cutout and rounded corners."
+title: "Device skins: add and use device frames"
+---
+
 # Skins
 
 A skin is a device frame image plus the device it frames, kept on your machine and added from the command line.

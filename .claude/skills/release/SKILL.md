@@ -106,6 +106,9 @@ then delete and re-push the tag.
 ## 6. Release notes and publish
 1. Write notes from the merged PRs since the last tag: a short headline paragraph, then grouped bullets (Added,
    Changed, Fixed), each with a PR link `[owner/repo#N](url)`. Same privacy and no-attribution rules.
+   End the notes with one line of links into the documentation, which is where a reader of the releases page
+   (the project's most visible page in search results) goes next:
+   `Documentation: [apksim.dev](https://apksim.dev/latest/) · [install](https://apksim.dev/latest/installation/) · [changelog](https://apksim.dev/latest/changelog/)`.
 2. The legs on the released images (step 5) run on after the draft, and publishing does not wait for them, but do not
    publish over a leg that already failed:
    `gh run view RUN --json jobs --jq '.jobs[] | select(.conclusion == "failure") | .name'` must print nothing (else
@@ -118,13 +121,13 @@ then delete and re-push the tag.
    `gh api repos/aglose/homebrew-apksim/contents/Casks/apksim.rb --jq .content | base64 -d | grep version`.
 4. Publishing also runs the `docs` workflow, which builds the documentation site with a copy for this release and
    moves `/latest/` to it (`gh run list --workflow docs.yml --limit 3`, the run whose event is `release`). Confirm:
-   `curl -s https://apksim.web.app/versions.json` lists VERSION first with the alias `latest`, and
-   `curl -sI https://apksim.web.app/VERSION/` answers 200. If the run failed, `gh run rerun RUN_ID` once the cause is
+   `curl -s https://apksim.dev/versions.json` lists VERSION first with the alias `latest`, and
+   `curl -sI https://apksim.dev/VERSION/` answers 200. If the run failed, `gh run rerun RUN_ID` once the cause is
    fixed; nothing else depends on it.
 
 ## 7. Report
 Reply with: version and release URL, PRs merged (links), PRs left open and why, docs changed, whether the tap, the
-`:latest` image and the documentation site (https://apksim.web.app/VERSION/) updated, whether the release was promoted
+`:latest` image and the documentation site (https://apksim.dev/VERSION/) updated, whether the release was promoted
 from main's candidate (and how long tag to draft took) or built from the tag, the state of the legs on the released
 images (`gh run view RUN --json status,conclusion`: passed, failed with the leg and link, or still running with the
 link; a failure there is a bug in the published release, for a patch release), and anything not verified (the

@@ -193,6 +193,8 @@ RUN cd /opt/apksim/work/runtime && \
 FROM eclipse-temurin:24-jre
 ARG ENABLE_X264=0
 LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
+      org.opencontainers.image.url=https://apksim.dev/ \
+      org.opencontainers.image.documentation=https://apksim.dev/latest/linux-and-docker/ \
       org.opencontainers.image.description="apksim: run Android APKs and their instrumented tests headless, no emulator" \
       org.opencontainers.image.licenses=Apache-2.0
 # GLES for test runs that render offscreen (dev.apksim.gl): Mesa's software EGL and GLES, on EGL's surfaceless platform

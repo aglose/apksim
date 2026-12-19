@@ -1,5 +1,6 @@
 ---
-title: Replay
+description: "Replay a recorded Android app session deterministically, bisect a folder of APKs to find the build that broke, export a journey test or replay on a device."
+title: "Replay recorded Android sessions and bisect builds"
 ---
 
 <div class="page-hero" markdown>

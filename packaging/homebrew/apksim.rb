@@ -11,7 +11,7 @@ cask "apksim" do
   url "https://github.com/aglose/apksim/releases/download/v#{version}/apksim-#{version}-macos-arm64.tar.gz"
   name "apksim"
   desc "Run unmodified Android APKs on an Apple Silicon Mac as one process, no VM"
-  homepage "https://github.com/aglose/apksim"
+  homepage "https://apksim.dev/"
 
   depends_on arch: :arm64
 

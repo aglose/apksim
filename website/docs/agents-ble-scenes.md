@@ -1,3 +1,8 @@
+---
+description: "Overview of apksim's MCP server for AI agents, scripted Bluetooth LE peripherals, Health Connect records, and scenes that run several linked app instances."
+title: "AI agents, Bluetooth LE, Health Connect and scenes"
+---
+
 # Agents, Bluetooth LE and scenes
 
 ```bash

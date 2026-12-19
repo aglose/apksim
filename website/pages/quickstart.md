@@ -1,3 +1,8 @@
+---
+description: "Install apksim on an Apple Silicon Mac, run an Android APK in a window, drive it from scripts or adb, and run its instrumented tests without an emulator."
+title: "Quick start: run an Android APK on a Mac"
+---
+
 # Quick Start
 
 Go from zero to running an Android APK on your Apple Silicon Mac, driving it from scripts, and running its instrumented tests. All you need is an APK — a debug build of your own app is the easiest (`./gradlew :app:assembleDebug`).

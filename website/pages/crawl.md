@@ -1,5 +1,6 @@
 ---
-title: Crawler
+description: "crawl.py walks an Android APK's screens with no test code: a screen map, captures across devices and themes, diffs between two builds and resilience sweeps."
+title: "Crawler: map and diff an Android app's screens"
 ---
 
 <div class="page-hero" markdown>

@@ -8,7 +8,7 @@ description: Take an Android bug from an apksim flight recording (.apkrec) to a 
 You have: a recording of the bug (`bug.apkrec`), the build it was recorded on (`BASE.apk`), and a build with the fix
 (`NEW.apk`, same signing key). `pr-evidence.py` ships with apksim beside `crawl.py` (a checkout: `scripts/`; Homebrew:
 `$(brew --prefix)/Caskroom/apksim/*/apksim-*/scripts/`; the Linux image: on the `PATH`). Full guide:
-https://apksim.web.app/latest/bug-to-pr/
+https://apksim.dev/latest/bug-to-pr/
 
 ## Before running anything, check
 

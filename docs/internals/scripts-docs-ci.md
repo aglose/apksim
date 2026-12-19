@@ -217,7 +217,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   which are real), `stub-census.tsv` and `stub-census-registered.txt` (generated: every framework native and what
   covers it; `scripts/stub-census.sh`).
 - `website/`, `scripts/docs-site.py`, `.github/workflows/docs.yml`: the documentation site
-  (https://apksim.web.app, Zensical with the Material theme, on Firebase Hosting in the Google Cloud project
+  (https://apksim.dev, Zensical with the Material theme, on Firebase Hosting in the Google Cloud project
   `apksim`: `website/firebase.json`). `README.md` is a concise summary pointing to the site; the site's pages come
   from `website/pages/*.md` (shared visual pages overlaid onto every published version), `website/docs/*.md`
   (version-specific site pages snapshotted per release) and `docs/*.md` (deep-dive docs, excluding `DOCS_HIDDEN` and
@@ -233,7 +233,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`/X.Y.Z/`, the tag's README, docs and website exported and built by the tag's own `docs-site.py --version X.Y.Z
   --out DIR`: keep that command line working, later versions of the script call earlier ones with it), `/dev/` from
   the checkout, `/latest/` (a copy of the newest release's, or of dev while no tag has the script), `versions.json`
-  for the theme's version picker and a root redirect to `/latest/`. Each deploy builds every copy again, so the
+  for the theme's version picker, a root redirect to `/latest/`, and the root's `sitemap.xml` and `robots.txt`
+  ("Search engines" below). Each deploy builds every copy again, so the
   tags are the only record; a copy that fails to build is left out with a `::warning::`, except the newest, which stops the deploy, as
   an unreadable release list does. CI builds with no credentials and publishes with `--deploy-only`. `changelog.md` is
   generated from GitHub's release notes (`fetch`: the API, with CI's token; no notes offline, and the page says
@@ -248,6 +249,100 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The workflow builds on pull requests that touch a source, and deploys every version on a push to `main` that
   touches one and whenever a release is published (which is what moves `/latest/`). Its `build` job is not a required
   check (ci.yml skips its jobs for these paths), so look at it before merging a docs change.
+  **Titles and descriptions.** A page's `<title>` and meta description are its front matter's `title:` and
+  `description:`. `website/pages/*.md` and `website/docs/*.md` carry front matter; `docs/*.md` cannot (github.com
+  shows it as a table above the text), so theirs is in `website/descriptions.tsv` (`page.md<TAB>title<TAB>description`,
+  an empty title keeps the nav label, `#` starts a comment; the generated `changelog.md` has a row), which the
+  script writes into the assembled copy's front matter. `front_matter` reads the top-level scalars itself (plain,
+  quoted, `>` and `|` blocks; no YAML library, the script runs under any Python), and `Site.load` keeps a page's
+  front matter apart from its lines, so the heading, anchor and link checks and the list rewriting never see it.
+  `--strict` also fails on a page of the nav with no description, on one shorter than 50 or longer than 160
+  characters, and on a row that is malformed, repeated or names no page. Zensical 0.1.2 writes a front matter
+  title into `<title>` and the header's title slot as it is, unescaped: keep `<` out of titles.
+  **Search engines** (`finish_tree`, `finish_copy`, `check_tree`). The tree holds every page once per copy (54
+  releases, `/dev/`, `/latest/` when this was written), each copy named itself as the canonical address, and
+  `/latest/`, being a copy of the newest release's folder, named `/X.Y.Z/`: the address a search engine kept for a
+  page changed at every release and was split over the copies. A tag's script knows nothing of the other copies,
+  and a change to page assembly reaches `/latest/` only a release later, so this is a pass over the built tree,
+  run when every copy is there (a plain build gets the same pass, with itself as the only copy; a `--version`
+  build does not, the tree's pass does it). In each page's `<head>`, and nowhere else:
+    - `<link rel="canonical">` is `SITE` + `latest/` + the page's path when `/latest/` has that page, in every
+      copy. A page `/latest/` lacks (new on main, or removed since) keeps its own address and gets
+      `<meta name="robots" content="noindex, follow">`; so does every `404.html`, with no canonical.
+    - Where the meta description is still `site_description`, the description this checkout has for the page
+      (front matter, `descriptions.tsv`) replaces it, and the checkout's title, when it has one, is the `<title>`
+      (`TITLE - apksim`, or the title alone when it names apksim already). A release's own pages
+      (`website/docs/*.md`, `docs/*.md`) were built without them: 37 of `/latest/`'s 54 pages got theirs this way.
+    - Open Graph tags (`og:title`, `og:description`, `og:url` = the canonical, `og:type`, `og:site_name`), and
+      `og:image` with its size and alt text plus `twitter:card` = `summary_large_image` when
+      `website/assets/social-card.png` is in `/latest/` (the size is read from the file; without it the card is
+      `summary`). JSON-LD: on a home page a `WebSite` and a `SoftwareApplication` (free, Apache-2.0, the newest
+      release as `softwareVersion`, the repository as `sameAs`), elsewhere a `BreadcrumbList` from the copy's own
+      nav (`nav_trails`; a section's entry points where the theme's tab for it goes, its first page).
+    - What the pass adds sits between `<!-- docs-site.py: ... -->` and `<!-- /docs-site.py -->` and is taken out
+      and written again by the next run, so a second run changes nothing: keep the two comments' text.
+  The root's `sitemap.xml` lists `/latest/`'s pages and nothing else, and `robots.txt` allows everything and names
+  it: old copies are not disallowed, because a crawler has to read a page to see its canonical. Each copy keeps a
+  `sitemap.xml` of its own, because the theme's script reads it (`navigation.instant` follows a link without a
+  page load only when the list has it, and the version picker stays on the same page when the chosen version's
+  list has it); it is rewritten to list the copy's pages under `/latest/`, which the script rebases onto the copy
+  it runs in, so no list names a release's address. Nothing names those lists to a crawler; `/dev/`'s can hold a
+  `/latest/` address that does not exist until the next release. `/latest/404.html`, the one page with absolute
+  links, has its `/X.Y.Z/` rewritten to `/latest/` and is also the root's `404.html`. With `--strict` or a deploy
+  the build fails when a `/latest/` page has no canonical, more than one, or one that is not its own `/latest/`
+  address, when a `/latest/` `<head>` names `/X.Y.Z/`, when the root sitemap's addresses are not `/latest/`'s pages,
+  when a copy's sitemap names an address outside `/latest/`, or when `robots.txt` is missing.
+  Checked on the tree of 54 releases and dev (2,763 pages): 2,706 canonicals to `/latest/`, one own address with
+  noindex (a page new on main), 56 `404.html` with noindex; outside `<head>` no page changed but
+  `/latest/404.html`; `versions.json` and each copy's `search.json` are untouched; a second run of the pass
+  changed none of 3,888 files; every JSON-LD block parses. Not done: `lastmod` in the sitemap (every deploy
+  builds every copy again, so there is no date to give), a title rewritten in the header's title slot of a copy
+  built before the title existed (only its `<title>` is), and structured data beyond the three types.
+  `website/root/` is copied to the tree's root as it is (dot files left out; a name the build makes itself is a
+  problem): a search engine's ownership file (`googleXXXX.html`, `BingSiteAuth.xml`) goes there, with no change
+  to the script. Do not put a README in it: it would be published.
+  The 32-hex-digit `.txt` file there is the site's IndexNow key (public by design: a file whose content is its
+  own name): after a deploy of the tree, `announce` posts the sitemap's addresses to api.indexnow.org, which Bing
+  and the other engines that take it share; Google does not, and reads the sitemap. A failed post is reported and
+  nothing more. Not checked before the first deploy to the domain: the engines fetch the key from the live site.
+  **Hosting** (`website/firebase.json`, the `apksim-docs` entry). `/` is a 301 to `/latest/`: Firebase applies configured redirects before
+  it looks for a file, so the tree's `index.html` (a meta refresh, for another host or a preview) is no longer what
+  `/` answers with. `deploy` drops the redirect when it publishes a plain build, which has no `/latest/`. Of the
+  header rules that match a path the last one wins (seen on the live site: the theme's fingerprinted CSS got the
+  five-minute rule that followed the year-long one), so the short rule (`html`, `svg`, `png`, `css`, `json`,
+  `xml`, `txt`: `sitemap.xml` and `robots.txt` with it) comes first and `**/assets/**` after it. A page asked
+  for by its folder address (`/latest/quickstart/`) matches neither and keeps Firebase's one hour. An `.html`
+  file under `site-assets/` is no page and is served with `X-Robots-Tag: noindex`. `cleanUrls` and
+  `trailingSlash` are left unset: a folder address without its slash already redirects to the one with it.
+  Checked with `firebase emulators:start --only hosting --project demo-apksim` on the built tree (no sign-in):
+  `/` and `/?x=1` redirect, every other address answers as before.
+  **The domain and the old address.** The site is https://apksim.dev: the domain is registered with Cloud Domains
+  in the Google Cloud project `apksim`, its records are in the Cloud DNS zone `apksim-dev` there, and it is
+  connected to the Hosting site `apksim-docs` (`www.apksim.dev` redirects to it). The site was first published at
+  apksim.web.app, the project's default Hosting site `apksim`, which cannot be deleted or given another host's
+  name; a `firebase.json` redirect is matched against the path only, never the host, so one site cannot send one
+  of its hosts to another. Hence two entries in `website/firebase.json`, both published by every deploy:
+  `apksim-docs` serves the tree, and `apksim` serves `website/old-host/` (a search engine's ownership file for
+  the old address) behind 301s to the same path on the new host for `/`, `/latest/...`, `/dev/...`, `/X.Y.Z/...`,
+  `sitemap.xml`, `robots.txt` and `versions.json`; any other old address is a 404. `apksim.firebaseapp.com`
+  answers as apksim.web.app does. A plain build's `--deploy` publishes to `apksim-docs` only. The new Hosting
+  site has default hosts of its own (`apksim-docs.web.app`, `apksim-docs.firebaseapp.com`) that serve the same
+  files: their pages' canonicals, absolute and on `SITE`'s host, are what points them at the domain.
+  Checked with the Hosting emulator on both entries (the redirects keep nested paths, trailing slashes and query
+  strings; an ownership file answers 200). Search Console has the domain as a property verified by a DNS record
+  (the `google-site-verification` TXT record in the zone), owned by the service account
+  `search-console@apksim.iam.gserviceaccount.com`, which also submits the sitemap.
+  **Moving the site again.** Every address the build writes (canonicals, `og:url`, `og:image`, the JSON-LD, both
+  kinds of sitemap, `robots.txt`'s `Sitemap:` line, the root `index.html`) is made from `SITE` in `docs-site.py`,
+  and `overlay_ui` sets the same `SITE` in each tag's script, so old releases' copies are built for the new host
+  too. In the repository: (1) `SITE` in `scripts/docs-site.py`; (2) `site_url` in `website/mkdocs.yml` (the script
+  stops when the two differ); (3) the old site's redirect destinations in `website/firebase.json`; (4) the prose
+  that names the site (`grep -rn "apksim.dev" . --exclude-dir=work`; most of it is `README.md`'s links). Not from
+  the repository: connecting the domain to the Hosting site and its DNS records; the new host's property and
+  sitemap in each search engine's console; and whatever names the site elsewhere (the repository's website field
+  on GitHub, release notes already published, which the changelog page repeats). In a built copy the host is
+  otherwise only in the changelog page (GitHub's release notes link to the site) and its entry in `search.json`;
+  the version picker, `versions.json` and every link between pages are relative.
 - `.github/workflows/ci.yml`: `build` (the runtime, the test app and the Linux image, once, plus the quick checks),
   then five `linux` legs side by side on that image (`app`, `data`, `replay`, `crawl`, `tests`: `scripts/ci-smoke.sh`
   split by `SMOKE_PARTS`, the androidTest runs, affected-check, the observer gate on a subset of UI-heavy classes), and `linux-smoke`, the check every pull request must

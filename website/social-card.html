@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- The source of social-card.png, the 1200x630 image link previews show for the site's pages (og:image).
+     It is not a page of the site and is kept outside website/assets, which is published whole. To regenerate
+     the PNG after an edit, from website/ (needs Chrome and a network connection for the two fonts):
+       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+         --force-device-scale-factor=1 --window-size=1200,630 --virtual-time-budget=10000 \
+         --user-data-dir="$(mktemp -d)" --screenshot="$PWD/assets/social-card.png" "file://$PWD/social-card.html"
+     Then check it is 1200x630 (sips -g pixelWidth -g pixelHeight assets/social-card.png) and look at it: with the fonts
+     missing the text falls back to a system font (the same command with --dump-dom in place of --screenshot
+     prints the loaded fonts in the html element's data-fonts). Colours are site.css's light scheme; the
+     screenshot is the home page's (app-light.png). Every claim on the card is from the home page's first
+     paragraph. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>apksim social card</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700;800&family=JetBrains+Mono:wght@500&display=block">
+<style>
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1200px; height: 630px; overflow: hidden; position: relative;
+    background: #ffffff; color: #1d2733;
+    font-family: "Atkinson Hyperlegible Next", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .text { position: absolute; left: 60px; top: 60px; width: 660px; height: 510px; }
+  .brand { display: flex; align-items: center; gap: 4px; height: 72px; }
+  .brand img { width: 72px; height: 72px; margin-left: -16px; }
+  .brand span { font-size: 54px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
+  h1 {
+    margin: 34px 0 0; font-size: 68px; line-height: 1.06; font-weight: 800; letter-spacing: -0.022em;
+  }
+  h1 em { font-style: normal; color: #6451a6; }
+  .sub { margin: 26px 0 0; font-size: 29px; line-height: 1.32; color: #55616f; width: 660px; }
+  .repo {
+    position: absolute; left: 0; bottom: 0; margin: 0;
+    font-family: "JetBrains Mono", Menlo, monospace; font-weight: 500; font-size: 26px; line-height: 1;
+    color: #6451a6;
+  }
+  .panel { position: absolute; left: 760px; top: 0; width: 440px; height: 630px; background: #6451a6; }
+  .phone {
+    position: absolute; left: 40px; top: 62px; width: 360px; box-sizing: border-box;
+    padding: 10px; border-radius: 50px; background: #10151b;
+    box-shadow: 0 30px 60px -20px #10151b99;
+  }
+  .phone img { display: block; width: 100%; border-radius: 40px; }
+</style>
+</head>
+<body>
+<div class="text">
+  <div class="brand"><img src="assets/logo.svg" alt=""><span>apksim</span></div>
+  <h1>Run Android APKs<br>on a Mac <em>without<br>an emulator</em></h1>
+  <p class="sub">One ordinary process. No virtual machine.<br>On screen in about a quarter of a second.</p>
+  <p class="repo">github.com/aglose/apksim</p>
+</div>
+<div class="panel"><div class="phone"><img src="assets/app-light.png" alt=""></div></div>
+<script>
+  // For checking a render: which fonts loaded (read it with --dump-dom).
+  document.fonts.ready.then(() => {
+    document.documentElement.dataset.fonts =
+      [...document.fonts].filter(f => f.status === "loaded").map(f => f.family + " " + f.weight).join(", ");
+  });
+</script>
+</body>
+</html>

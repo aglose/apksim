@@ -1,3 +1,8 @@
+---
+description: "Reference for apksim's environment variables, the JVM switches passed with --jvm, and the files and folders it keeps under its state folder."
+title: "Environment variables, JVM switches and files"
+---
+
 # Configuration reference
 
 ## Environment variables
