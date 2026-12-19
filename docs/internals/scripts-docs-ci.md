@@ -43,6 +43,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   generated `native/native_census.h` agree with it, and no variadic or `va_list` function is taken from macOS; `--update`,
   `--compare`; native.md "The native census"), `gen-ndk-returns.py` (makes that file and `native/ndk_returns.h` from an NDK), `native-stubs-check.py` (in
   `native-loader-check.sh`, so in `mac-native`; or by hand after `build-native.sh`: what the stubs of missing imports return, and which of the host's names are bound; native.md "missing_stub"),
+  `baseline-profile.py` (Baseline Profiles in ART's text form: `check` against an APK's DEX files with a DEX reader of its own, `merge`, `compare`; ships
+  with the release and the image) / `baseline-profile-check.py APP [--image I]` (`--record-profile` on the test app: rules against the DEX files, where the start
+  ends, the same screens with and without recording, a restart and a System.exit, files that cannot be written, bad options, and the SDK's `profgen` when it is installed; `ci-smoke.sh`'s replay leg),
   `check-launch-options.py` (CI quick check: every option the launcher parses has a row in `launch-options.tsv`, yes /
   server-only (the server adds it itself; a page cannot name it) / `no: REASON` for serve, beam (a surface of its own:
   its few `serve.beam` branches are named in the script) and mcp, matched by line against `Catalog.LAUNCH_OPTIONS`, what Session/Serve add and

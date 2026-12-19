@@ -728,6 +728,10 @@ final class DeviceControls {
         // deps [reset|read|mark]: app classes whose code ran since the last reset (dex.Probes; -Dapksim.deps=true).
         return dev.apksim.dex.Probes.command(a);
       }
+      case "profile" -> {
+        // profile [save|startup|counts FILE]: the Baseline Profile being recorded (ProfileRecorder; --record-profile).
+        return ProfileRecorder.command(a);
+      }
       case "gaps" -> {
         // gaps: framework natives with no shadow that this process called (Gaps), most called first.
         return Gaps.command(a);

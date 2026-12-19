@@ -114,6 +114,7 @@ final class ClassCache {
     this.keys = keys;
     content = Boolean.parseBoolean(System.getProperty("apksim.classContent", "true"))
         && !Boolean.getBoolean("apksim.debugInfo") && dev.apksim.dex.Coverage.cacheKey().isEmpty()
+        && !dev.apksim.dex.MethodCounts.ON
         && pkg != null && !pkg.isEmpty();
     indexFile = pkg == null || pkg.isEmpty() ? null : dir.resolve(pkg + ".index");
     hintFile = pkg == null || pkg.isEmpty() ? null : dir.resolve(pkg + ".classes");
@@ -211,6 +212,7 @@ final class ClassCache {
     if (stripKotlinMetadata) runtime += "-nokm";
     runtime += dev.apksim.dex.Probes.cacheKey();  // test-impact recording: probed classes
     runtime += dev.apksim.dex.Coverage.cacheKey();  // coverage: classes with counters
+    runtime += dev.apksim.dex.MethodCounts.cacheKey(keys);  // --record-profile: methods with counters
     Path root = BeamSandbox.ON ? BeamSandbox.classCacheRoot() : Path.of(System.getProperty("apksim.cacheRoot"), "classes");
     Path seed = BeamSandbox.ON ? BeamSandbox.classCacheSeed() : null;
     List<Path> siblings = new java.util.ArrayList<>();

@@ -53,4 +53,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   predicate as journal commands before unpacking state. `deviceSpec` uses the actual size when it differs
   from the preset name. Extraction is limited by entry name and size. Hosted replay skips the password store, autofill,
   AVI and pixel comparisons. `liveAtCutoff` switches the network after collecting the replay report.
+- `--record-profile FILE` (`dex/MethodCounts`, `ProfileRecorder`, docs/baseline-profile.md): a Baseline Profile of
+  what ran. `ClassTranslator.addCount` starts each method that has code with an increment of
+  `MethodCounts.counts[DexFile.countBase + method index]`, one array for all DEX files in lookup order: no field,
+  table or call per class, so classes keep their members, and the names written come from the DEX file by that index.
+  The start's end is a copy of the array (`mark`, at the first frame and at `Activity.reportFullyDrawn`, or
+  at `profile startup`, after which reportFullyDrawn changes nothing). The slots
+  hold for one set of DEX files, hence the class cache's key part (`cacheKey`, a hash of the DEX keys) and no reuse by
+  content. `AppClasses.translate` notes each class the app asks for; load-ahead and the per-APK AOT cache are off
+  while recording, or classes nobody asked for would count. Files are written on every way out (`Standby.halt`,
+  `haltNow`, `relaunch`, a shutdown hook for `System.exit`); after the app's own restart the next process merges what
+  is there. The last save gives the exit status (`exiting`: 1 for 0 if it failed); whether the files can be written is
+  tried by the launcher, before anything starts, and again in `launch`, inside the sandbox. A launch that never got to
+  the app writes nothing, so the files of the one before stay. Launches cold (the launcher's warm list does not have it; the
+  sandbox opens the two files and FILE.apksim-tmp). Test APKs get no counters (`countBase` -1), and `--instrument` is refused.
+  `scripts/baseline-profile-check.py` (CI).
 - `--coverage DIR` (`dex/Coverage`, `CoverageDump`, `scripts/coverage.py`): hits per method and line of `--instrument` runs, JaCoCo XML, LCOV and HTML. `coverage-diff.py` compares the merged report with a PR (scripts-docs-ci.md, docs/coverage.md).

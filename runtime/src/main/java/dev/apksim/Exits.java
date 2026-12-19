@@ -121,6 +121,7 @@ public final class Exits {
     } catch (Throwable ignored) {
       // Best-effort, as on the way out of Host.
     }
+    if (graceful) Standby.exitCode = code = ProfileRecorder.exiting(code);
     return code;
   }
 

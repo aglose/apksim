@@ -141,6 +141,7 @@ nav:
       - 'Pre-warmed Test Processes': test-pool.md
       - 'Affected Tests and Shards': affected-tests.md
       - 'Code Coverage': coverage.md
+      - 'Baseline Profiles': baseline-profile.md
       - 'Flake Hunter': flake-hunt.md
       - 'CI Failure Dashboards': ci-bundles.md
       - 'Screenshot Tests':

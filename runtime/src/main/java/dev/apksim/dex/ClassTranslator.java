@@ -282,6 +282,20 @@ public final class ClassTranslator implements Opcodes {
     node.maxStack = Math.max(node.maxStack, 2);
   }
 
+  /** A Baseline Profile's recording: the method first counts itself ({@link MethodCounts}). */
+  private static void addCount(org.objectweb.asm.tree.MethodNode node, int slot) {
+    org.objectweb.asm.tree.InsnList l = new org.objectweb.asm.tree.InsnList();
+    l.add(new org.objectweb.asm.tree.FieldInsnNode(GETSTATIC, "dev/apksim/dex/MethodCounts", "counts", "[I"));
+    l.add(new org.objectweb.asm.tree.LdcInsnNode(slot));
+    l.add(new org.objectweb.asm.tree.InsnNode(DUP2));
+    l.add(new org.objectweb.asm.tree.InsnNode(IALOAD));
+    l.add(new org.objectweb.asm.tree.InsnNode(ICONST_1));
+    l.add(new org.objectweb.asm.tree.InsnNode(IADD));
+    l.add(new org.objectweb.asm.tree.InsnNode(IASTORE));
+    node.instructions.insert(l);
+    node.maxStack = Math.max(node.maxStack, 4);
+  }
+
   /**
    * Coverage: each method counts itself on entry (the first to run makes the class's counters), once the number of slots
    * is known; the table of slots goes into the class as constants.
@@ -341,8 +355,9 @@ public final class ClassTranslator implements Opcodes {
         sig = signatureFrom(annots);
         exceptions = throwsFrom(annots);
       }
-      // Direct peephole runs inside MethodTranslator without allocating an ASM MethodNode; only probe/coverage buffer.
-      org.objectweb.asm.tree.MethodNode node = probe || cov != null
+      // Direct peephole runs inside MethodTranslator without allocating an ASM MethodNode; only probes and counters buffer.
+      boolean counted = MethodCounts.ON && code != 0 && dex.countBase >= 0;
+      org.objectweb.asm.tree.MethodNode node = probe || cov != null || counted
           ? new org.objectweb.asm.tree.MethodNode(org.objectweb.asm.Opcodes.ASM9, access, m.name(), m.descriptor(), sig, exceptions)
           : null;
       MethodVisitor mv = node != null ? node : cw.visitMethod(access, m.name(), m.descriptor(), sig, exceptions);
@@ -378,6 +393,7 @@ public final class ClassTranslator implements Opcodes {
       if (node != null) {
         if (PEEPHOLE) Peephole.optimize(node);
         if (probe && code != 0) addProbe(node);
+        if (counted) addCount(node, dex.countBase + idx);
         if (cov != null && code != 0) covPending.add(new Object[] {node, covSlot});
         else node.accept(cw);
       }

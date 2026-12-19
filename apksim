@@ -211,6 +211,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
   --ui-inspect names,recompositions,attributes   the `ui` inspection's switches on from the first screen (docs/ui-inspection.md)
+  --record-profile FILE, --record-startup-profile FILE   a Baseline Profile of what this run executes (docs/baseline-profile.md)
   --rec CHANNELS                flight recorder: input,logcat,net,db,screen or all (docs/flight-recorder.md)
   --rec-window S, --rec-checkpoint S   seconds it keeps (120), between checkpoints (30; 0: when asked)
   rec view [FILE]               open a .apkrec or zipped failure bundle in the trace viewer (docs/trace-viewer.md)
@@ -635,12 +636,12 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # Screenshot tests (docs/snapshots.md): CPU-only drawing and carets that do not blink, for the same pixels each run.
     --snapshot) EXTRA+=("-Dapksim.snapshot=true"); shift ;;
     # Made here, as --bundles is: under the sandbox only the folder itself is writable, not a missing parent.
-    --test-outputs) mkdir -p "$2" && TEST_OUTPUTS="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.testOutputs=$TEST_OUTPUTS"); shift 2 ;;
+    --test-outputs) mkdir -p "$2" && TEST_OUTPUTS="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.testOutputs=$TEST_OUTPUTS"); shift 2 ;;
     # Test runs: a movie of each test (TestRecorder), kept for failed tests (--record failed) or all. The folder is
     # made here, as --bundles' is; --record-size caps the frame size, --record-fps the frame rate.
     --record) [[ "$2" == failed || "$2" == all ]] || { echo "--record takes failed or all" >&2; exit 2; }
       RECORD_MODE="$2"; EXTRA+=("-Dapksim.record=$2"); shift 2 ;;
-    --record-dir) mkdir -p "$2" && RECORD_DIR="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.record.dir=$RECORD_DIR"); shift 2 ;;
+    --record-dir) mkdir -p "$2" && RECORD_DIR="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.record.dir=$RECORD_DIR"); shift 2 ;;
     --record-size) EXTRA+=("-Dapksim.record.size=$2"); shift 2 ;;
     --record-fps) EXTRA+=("-Dapksim.record.fps=$2"); shift 2 ;;
     --record-format) [[ "$2" == avi || "$2" == mp4 ]] || { echo "--record-format takes avi or mp4" >&2; exit 2; }
@@ -783,7 +784,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --replay-secrets) [[ "$2" =~ ^[0-9]+$ ]] || { echo "--replay-secrets takes a descriptor" >&2; exit 2; }
       EXTRA+=("-Dapksim.replay.secrets=$2"); shift 2 ;;
     --replay-dir) EXTRA+=("-Dapksim.replay=$2"); shift 2 ;;
-    --replay-out) mkdir -p "$2" && REPLAY_OUT="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.replay.out=$REPLAY_OUT"); shift 2 ;;
+    --replay-out) mkdir -p "$2" && REPLAY_OUT="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.replay.out=$REPLAY_OUT"); shift 2 ;;
     # Run a test APK (androidTest build) against the app, as `am instrument -w -r [-e KEY VALUE]...` would.
     --instrument) EXTRA+=("-Dapksim.instrument=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"); TEST_RUN=1; shift 2 ;;
     -e) EXTRA+=("-Dapksim.instrument.$2=$3"); shift 3 ;;
@@ -795,9 +796,19 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --precise-waits) case "$2" in on) V=true ;; off) V=false ;; auto) V=auto ;; *) echo "--precise-waits on|off|auto" >&2; exit 2 ;; esac
                      EXTRA+=("-Dapksim.preciseWaits=$V"); shift 2 ;;
     # Failure bundles (test runs): what each failing test left, in DIR/<class>/<method>-<hash>/ (docs/plan.md phase 5).
-    --bundles) mkdir -p "$2" && BUNDLES="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.bundles=$BUNDLES"); shift 2 ;;
+    --bundles) mkdir -p "$2" && BUNDLES="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.bundles=$BUNDLES"); shift 2 ;;
     # Coverage (test runs): hit counts per method and line, one file per process in DIR (docs/coverage.md).
-    --coverage) mkdir -p "$2" && COVERAGE_DIR="$(cd "$2" && pwd)"; EXTRA+=("-Dapksim.coverage=true" "-Dapksim.coverage.dir=$COVERAGE_DIR"); APK_AOT_OFF=1; shift 2 ;;
+    --coverage) mkdir -p "$2" && COVERAGE_DIR="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.coverage=true" "-Dapksim.coverage.dir=$COVERAGE_DIR"); APK_AOT_OFF=1; shift 2 ;;
+    # A Baseline Profile of what this run of the app executes, for the Android Gradle plugin (docs/baseline-profile.md).
+    --record-profile|--record-startup-profile)
+      PROF_DIR="$(cd "$(dirname "$2")" 2>/dev/null && pwd -P)" || { echo "no folder $(dirname "$2") for $2" >&2; exit 2; }  # (-P: the sandbox matches real paths)
+      PROF_FILE="$PROF_DIR/$(basename "$2")"
+      [[ "$PROF_FILE" == *'"'* || "$PROF_FILE" == *'\'* || -d "$PROF_FILE" ]] && { echo "$1: cannot write $2" >&2; exit 2; }
+      if [[ "$1" == --record-profile ]]; then PROFILE_FILE="$PROF_FILE"; EXTRA+=("-Dapksim.recordProfile=$PROF_FILE")
+      else PROFILE_STARTUP_FILE="$PROF_FILE"; EXTRA+=("-Dapksim.recordStartupProfile=$PROF_FILE"); fi
+      APK_AOT_OFF=1; shift 2 ;;
+    --profile-hot) [[ "$2" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "--profile-hot takes a number from 1" >&2; exit 2; }
+      EXTRA+=("-Dapksim.profileHot=$2"); PROFILE_HOT=1; shift 2 ;;
     --bundles-on) EXTRA+=("-Dapksim.bundles.on=$2"); shift 2 ;;
     --bundles-max) EXTRA+=("-Dapksim.bundles.max=$2"); shift 2 ;;
     --bundles-redact) EXTRA+=("-Dapksim.bundles.redact.${REDACT_N:-0}=$2"); REDACT_N=$((${REDACT_N:-0} + 1)); shift 2 ;;
@@ -810,7 +821,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --network)
       [[ "$2" == record || "$2" == replay ]] || { echo "--network takes record FILE or replay FILE" >&2; exit 2; }
       # The folder is resolved on its own: a missing one must stop here, not become "/" (and a sandbox rule for it).
-      NET_DIR="$(cd "$(dirname "$3")" 2>/dev/null && pwd)" || { echo "no folder $(dirname "$3") for $3" >&2; exit 2; }
+      NET_DIR="$(cd "$(dirname "$3")" 2>/dev/null && pwd -P)" || { echo "no folder $(dirname "$3") for $3" >&2; exit 2; }
       NET_FILE="$NET_DIR/$(basename "$3")"
       [[ "$2" == replay && ! -f "$NET_FILE" ]] && { echo "no recording at $3" >&2; exit 2; }
       # Recording, the sandbox lets the app write the recording and its temporary file, nothing else beside them.
@@ -843,7 +854,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       if [[ "$2" == fetch:* ]]; then
         NET_OUT="${2#fetch:}"
         [[ -n "$NET_OUT" ]] || { echo "--network-unmatched fetch: needs a file (fetch:OUT.har)" >&2; exit 2; }
-        NET_DIR="$(cd "$(dirname "$NET_OUT")" 2>/dev/null && pwd)" || { echo "no folder $(dirname "$NET_OUT") for $NET_OUT" >&2; exit 2; }
+        NET_DIR="$(cd "$(dirname "$NET_OUT")" 2>/dev/null && pwd -P)" || { echo "no folder $(dirname "$NET_OUT") for $NET_OUT" >&2; exit 2; }
         NET_FETCH_FILE="$NET_DIR/$(basename "$NET_OUT")"
         [[ "$NET_FETCH_FILE" == *'"'* || "$NET_FETCH_FILE" == *'\'* ]] && { echo "a fetch file's path cannot hold \" or \\" >&2; exit 2; }
         EXTRA+=("-Dapksim.networkUnmatched=fetch:$NET_FETCH_FILE")
@@ -875,6 +886,24 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+if [[ -n "${PROFILE_STARTUP_FILE:-}${PROFILE_HOT:-}" && -z "${PROFILE_FILE:-}" ]]; then
+  echo "--record-startup-profile and --profile-hot go with --record-profile FILE" >&2; exit 2
+fi
+if [[ -n "${PROFILE_FILE:-}" && -n "${TEST_RUN:-}" ]]; then
+  echo "--record-profile records a run of the app, not --instrument (docs/baseline-profile.md)" >&2; exit 2
+fi
+# A profile that cannot be written stops the launch, not the journey's end. Both temporary files at once tell whether the
+# two names are one file, on a disk that ignores case too.
+if [[ -n "${PROFILE_FILE:-}" ]]; then
+  PROF_BAD=""
+  for P in "$PROFILE_FILE" "${PROFILE_STARTUP_FILE:-$PROFILE_FILE}"; do
+    [[ ! -e "$P" || -f "$P" && -w "$P" ]] && { : > "$P.apksim-tmp"; } 2>/dev/null || PROF_BAD="cannot write $P"
+  done
+  [[ -z "$PROF_BAD" && -n "${PROFILE_STARTUP_FILE:-}" && "$PROFILE_FILE.apksim-tmp" -ef "$PROFILE_STARTUP_FILE.apksim-tmp" ]] \
+    && PROF_BAD="--record-profile and --record-startup-profile name the same file"
+  rm -f "$PROFILE_FILE.apksim-tmp" "${PROFILE_STARTUP_FILE:-$PROFILE_FILE}.apksim-tmp"
+  if [[ -n "$PROF_BAD" ]]; then echo "$PROF_BAD" >&2; exit 2; fi
+fi
 # An app that restarts its own process (a start of one of its activities, then System.exit or killProcess) is launched
 # again, as a device does (Restarts.java, issue 658). --no-relaunch-on-exit: the exit ends the instance. A serve or
 # beam session launches it again itself (APKSIM_RELAUNCH=session). APKSIM_RESTART is what such a launch keeps of the
@@ -1197,7 +1226,9 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (subpath \"$COVERAGE_DIR\"))}${RECORD_DIR:+
 (allow file-write* (subpath \"$RECORD_DIR\"))}${REPLAY_OUT:+
 (allow file-write* (subpath \"$REPLAY_OUT\"))}${NET_RECORD_FILE:+
-(allow file-write* (literal \"$NET_RECORD_FILE\") (literal \"$NET_RECORD_FILE.apksim-tmp\"))}${NET_FETCH_FILE:+
+(allow file-write* (literal \"$NET_RECORD_FILE\") (literal \"$NET_RECORD_FILE.apksim-tmp\"))}${PROFILE_FILE:+
+(allow file-write* (literal \"$PROFILE_FILE\") (literal \"$PROFILE_FILE.apksim-tmp\"))}${PROFILE_STARTUP_FILE:+
+(allow file-write* (literal \"$PROFILE_STARTUP_FILE\") (literal \"$PROFILE_STARTUP_FILE.apksim-tmp\"))}${NET_FETCH_FILE:+
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
 (deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")

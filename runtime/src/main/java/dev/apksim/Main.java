@@ -88,6 +88,10 @@ public final class Main {
     dev.apksim.net.ForwardLink.load();
     dev.apksim.net.Net.configure();  // --network options: before any app code makes a connection
     dev.apksim.rec.Rec.launch();  // --rec: its net and db channels are on before the app's first connection or query
+    if (!ProfileRecorder.launch()) {  // --record-profile
+      Standby.halt(2);
+      return;
+    }
     String zone = System.getProperty("apksim.timezone");
     if (zone != null) TimeZones.parse(zone);  // an unknown zone stops the launch here (TimeZones applies it)
     // --skin: its device unless --device names one; an unknown skin stops the launch as a bad --device does.

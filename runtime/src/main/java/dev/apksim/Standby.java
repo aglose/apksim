@@ -235,7 +235,8 @@ final class Standby {
    * As {@link #halt}, for a crash: every step best-effort (an OutOfMemoryError may be why it ends), and whatever fails,
    * the client still gets the exit code and the process halts with it.
    */
-  static void haltNow(int code) {
+  static void haltNow(int status) {
+    int code = ProfileRecorder.exiting(status);
     try {
       dev.apksim.net.Net.flush();
     } catch (Throwable ignored) {
@@ -269,6 +270,7 @@ final class Standby {
    * {@code -Dapksim.restart}). Returns only when that failed, with why.
    */
   static String relaunch(String state) {
+    ProfileRecorder.flush();
     try {
       dev.apksim.net.Net.flush();
     } catch (Throwable ignored) {
@@ -308,9 +310,10 @@ final class Standby {
   }
 
   /** Ends the process, passing the exit code to the launcher's client when this instance came from a standby. */
-  static void halt(int code) {
+  static void halt(int status) {
     long t0 = System.nanoTime();
     dev.apksim.net.Net.flush();  // a recording in progress
+    int code = ProfileRecorder.exiting(status);
     spawnNext();
     System.err.flush();
     System.out.flush();

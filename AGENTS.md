@@ -76,7 +76,7 @@ comment that sends you to AGENTS.md for something not in this file means these n
 - `adb.md`: "adb device": `--adb`, the shell's commands, sync, install, live instrumentations, forwards.
 - `serve-and-beam.md`: "apksim serve", `apksim beam`, `FrameStream`, shared and kept sessions, tab shell and files,
   the tab relay, "MCP server".
-- `recording.md`: `FlightRecorder`, `apksim replay`, journeys, the trace viewer, `--coverage`.
+- `recording.md`: `FlightRecorder`, `apksim replay`, journeys, the trace viewer, `--coverage`, `--record-profile`.
 - `fold-and-skins.md`: `Fold` (devices, postures, WindowManager extensions, the SceneKit animation), `skin/`,
   `Skinning`.
 - `native.md`: the ELF loader and bionic shim, `alooper.c`, timerfd, 4 KB-aligned libraries and
@@ -122,7 +122,7 @@ line; the main ones, with arguments and behaviour in control-commands.md): input
 `timezone`, `clock`, `device`, `size`, `rotate`, `fold`, `skin`, `bars`, `keyboard`, `touchmode`, `screenreader`, `animscale`,
 `maxfps`, `window`, `zoom`; simulated hardware and services `network`, `location`, `sensor`, `camera`, `bluetooth`,
 `ble`, `health`, `thermal`, `biometrics`, `permission`, `notifications`, `push`, `clipboard`, `pick`, `sysfs`,
-`jobs`, `services`, `alarms`; tools `record`, `rec`, `diff`, `a11y`, `debug layout`, `autofill`, `selftest`.
+`jobs`, `services`, `alarms`; tools `record`, `rec`, `diff`, `a11y`, `debug layout`, `autofill`, `selftest`, `profile`.
 
 ## Git and pull requests
 The repo is public (https://github.com/aglose/apksim, Apache 2.0). `main` takes changes only through pull requests: a

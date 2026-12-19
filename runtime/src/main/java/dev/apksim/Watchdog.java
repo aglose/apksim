@@ -87,7 +87,7 @@ final class Watchdog {
   /** Control commands Host answers with work of its own (a save, a capture, a collection), not the app's code. */
   static boolean hostOwned(String command) {
     switch (command) {
-      case "shot": case "wshot": case "record": case "rec": case "memory": case "selftest": case "diff": case "debug":
+      case "shot": case "wshot": case "record": case "rec": case "memory": case "selftest": case "diff": case "debug": case "profile":
         return true;
       default:
         return false;

@@ -166,6 +166,8 @@ ViewDragHelper's Scroller (`DrawerSettleTest`, opt-in, see `--realtime-clock`).
 (touch-modal) one, a small FLAG_NOT_TOUCH_MODAL one or a Compose Dialog over it; under all but the third accessibility
 reports only the dialog. Each counts taps on its "Count" button, for clicks at a centred dialog's node bounds
 (`CoveredWindowsTest`, `adb-check.py`).
+`apksim://fullydrawn` opens `FullyDrawnActivity`: its content comes 700 ms after it opens, then androidx's `ReportDrawnWhen` reports it fully drawn (logged), and 1.5 s later it
+shows "After the start" (`baseline-profile-check.py`).
 `apksim://settings-intent` starts general Android Settings without catching an exception. For an unresolved,
 implicit ACTION_SETTINGS with no package or result requested, Host shows a notice on the current activity.
 Back dismisses it. The simulator's language can be changed with `locale fr-FR` or at launch with `--locale fr-FR`.

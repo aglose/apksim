@@ -115,3 +115,6 @@ option	value	cli	serve	beam	mcp	note
 --window-x	value	yes	no: positions the Mac window	no: positions the Mac window	no: positions the Mac window	
 -e	pair	yes	no: test runs only	no: test runs only	no: test runs only	
 # Cells: yes | server-only | no: REASON (`no: undecided` only for the cells in launch-options-undecided.txt). See scripts/check-launch-options.py.
+--record-profile	value	yes	no: writes files	no: writes files	no: writes files	
+--record-startup-profile	value	yes	no: writes files	no: writes files	no: writes files	
+--profile-hot	value	yes	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	

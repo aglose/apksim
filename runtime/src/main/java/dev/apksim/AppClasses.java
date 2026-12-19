@@ -2,6 +2,7 @@ package dev.apksim;
 
 import dev.apksim.dex.ClassTranslator;
 import dev.apksim.dex.DexFile;
+import dev.apksim.dex.MethodCounts;
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -341,6 +342,7 @@ final class AppClasses {
         dexes.add(loadedDex[i]);
         defsByType.add(loadedDefs[i]);
       }
+      if (MethodCounts.ON && "/app/".equals(root)) MethodCounts.layOut(dexes);
       stripKotlinMetadata = shouldStripKotlinMetadata();
       cache = hintName == null ? null : ClassCache.open(keys, hintName, stripKotlinMetadata);
     } else {
@@ -467,6 +469,7 @@ final class AppClasses {
       dexes.add(dex);
       defsByType.add(dex.classDefsByType());
     }
+    if (MethodCounts.ON && "/app/".equals(root)) MethodCounts.layOut(dexes);
     stripKotlinMetadata = shouldStripKotlinMetadata();
     cache = hintName == null ? null : ClassCache.open(keys, hintName, stripKotlinMetadata);
   }
@@ -713,6 +716,10 @@ final class AppClasses {
     return out;
   }
 
+  static AppClasses active() {
+    return activeApp;
+  }
+
   /** What identifies the classes' content, cheaply: each DEX file's own checksum and size. */
   String fingerprint() {
     ensureReady();
@@ -746,6 +753,7 @@ final class AppClasses {
   byte[] translate(String internalName) {
     int[] at = find(internalName);
     if (at == null) return null;
+    if (MethodCounts.ON && "/app/".equals(root)) MethodCounts.loaded(internalName);
     if (!firstFrame) asked.add(internalName);
     if (profileSet != null) profileAsk(internalName);
     if (cache != null) {
@@ -1169,7 +1177,8 @@ final class AppClasses {
   private volatile boolean loadAheadStarted;
 
   private void startLoadAhead() {
-    if (loadAheadStarted || cache == null || !Boolean.parseBoolean(System.getProperty("apksim.loadAhead", "true"))) return;
+    // (--record-profile lists the classes the app asks for: one loaded ahead would look as if it had.)
+    if (loadAheadStarted || cache == null || MethodCounts.ON || !Boolean.parseBoolean(System.getProperty("apksim.loadAhead", "true"))) return;
     synchronized (this) {
       if (loadAheadStarted) return;
       loadAheadStarted = true;

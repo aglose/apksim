@@ -512,6 +512,14 @@ public final class TestActivities {
       org.robolectric.util.reflector.Reflector.reflector(ActivityReflector.class, realActivity).onBackPressed();
     }
 
+    /** The app says its screen is complete, which ends the start of a Baseline Profile being recorded. */
+    @Implementation
+    @Override
+    protected void reportFullyDrawn() {
+      super.reportFullyDrawn();
+      ProfileRecorder.fullyDrawn();
+    }
+
     @Implementation
     @Override
     protected void finish() {

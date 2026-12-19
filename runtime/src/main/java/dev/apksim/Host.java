@@ -476,6 +476,7 @@ public class Host {
             firstFrame = false;
             Watchdog.firstFrameDrawn();
             AppClasses.onFirstFrame();
+            ProfileRecorder.firstFrame();
             applyFrameDelay(false);
             Timing.mark("first-frame");
             Standby.spawnNextSoon();
@@ -2583,6 +2584,7 @@ public class Host {
   private void render(List<View> roots) {
     settledTreeFrame = -1;
     lastRenderMs = SystemClock.uptimeMillis();
+    dispatchOnDraw(roots);
     lastDrawn = roots.stream().filter(HwRenderer::drawn).toList();
     if (deferRaster()) {
       hw.recordOnly(roots);
@@ -2594,6 +2596,17 @@ public class Host {
     frames++;
     Inspect.frame(frames, roots);  // `ui rev`
     if (postInputFrames > 0) postInputFrames--;
+  }
+
+  /**
+   * Tells each window about to be drawn so (ViewTreeObserver.OnDrawListener), as ViewRootImpl.draw does before the
+   * renderer records it. ViewRootImpl's own call never comes here, since its surface is not valid. androidx's
+   * ComponentActivity waits for it to call reportFullyDrawn, performance libraries to time the first draw.
+   */
+  private void dispatchOnDraw(List<View> roots) {
+    for (View r : roots) {
+      if (HwRenderer.drawn(r) && (r.isDirty() || !lastDrawn.contains(r))) r.getViewTreeObserver().dispatchOnDraw();
+    }
   }
 
   /** The display changed size (rotation, resizing, another device): the renderer, the window and screenshots follow. */

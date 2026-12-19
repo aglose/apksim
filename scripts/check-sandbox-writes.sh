@@ -2,7 +2,8 @@
 # What an app in apksim's ordinary sandbox may write (macOS only: the launcher's sandbox-exec profile, through
 # APKSIM_SANDBOX_TEST): its state folder and the temp folder, never what runs outside the sandbox: an installed
 # release's folder (Homebrew's is outside the home folder), Homebrew's prefix, /usr/local, /Applications, the link to
-# apksim's libraries, the startup cache and the test app training builds it from, a checkout's build outputs.
+# apksim's libraries, the startup cache and the test app training builds it from, a checkout's build outputs. And the
+# folder or file an option names, through a link too.
 # Stand-ins for an install and a checkout in a temporary folder outside the home folder, and a temporary HOME.
 set -euo pipefail
 [[ "$(uname -s)" == Darwin ]] || { echo "check-sandbox-writes: macOS only, skipped"; exit 0; }
@@ -94,5 +95,17 @@ check "a checkout: work/runtime is not" "$out" "runtime: refused"
 check "a checkout: work/jdk.path is not" "$out" "jdkpath: refused"
 check "a checkout: work/release is not" "$out" "release: refused"
 check "a checkout: its launcher is not" "$out" "source: refused"
+# An option's own folder or file, named through a link to a folder of the home folder (the sandbox matches real paths).
+mkdir "$HOME/real"; ln -s real "$HOME/link"; echo '{}' > "$HOME/real/replay.har"
+for O in "--bundles D" "--coverage D" "--record-dir D" "--replay-out D" "--test-outputs D" "--network record F" \
+    "--network replay $HOME/link/replay.har --network-unmatched fetch:F" "--record-profile F"; do
+  W="$HOME/link/f"; [[ "$O" == *D ]] && W="$HOME/link/d/f"
+  ARGS="${O/ D/ $HOME/link/d}"; ARGS="${ARGS/%F/$HOME/link/f}"
+  # shellcheck disable=SC2086  # (split into options; the temporary folder has no spaces)
+  out="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST="if ( : > \"$W\" ) 2>/dev/null; then echo wrote; else echo refused; fi
+    if ( : > \"$HOME/link/other\" ) 2>/dev/null; then echo other wrote; else echo other refused; fi" "$CO/apksim" $ARGS "$T/app.apk" 2>&1 || true)"
+  check "${O%% [DF]} through a link is written, nothing beside it" "$out" "wrote
+other refused"
+done
 rm -f "$(dirname "$LINK")/apksim-0123456789ab"
 exit "$fails"

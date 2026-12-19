@@ -23,7 +23,8 @@ denied before 0.71.0, so an app could rewrite its launcher), Homebrew's prefix, 
 every `$TMPDIR/apksim-rt-<12 hex>` link to a `work/runtime/lib` (and the older `apksim-<12 hex>` ones) (training's launches load the jars it names; the launcher also
 replaces one that points anywhere else), in `STATE` the startup cache (`app.aot*`), `testapp-*` and training's logs
 and pid file, and in a checkout `work/`'s build outputs (`apksim.jar`, `lib`, `runtime`, the JDK and `jdk.path`,
-`release`). Training's stages run outside the sandbox, so on macOS they work in a folder of their own in the home
+`release`). The folder or file an option names (`--bundles`, `--network record`, `--record-profile`...) is opened by its
+real path (`pwd -P`): the sandbox does not match one that goes through a link. Training's stages run outside the sandbox, so on macOS they work in a folder of their own in the home
 folder (`~/.apksim-train.XXXXXX`, removed after), on a copy of the test app checked against the release's hash, with
 a class cache, extracted libraries and resource table made there rather than read from `STATE/cache`, which apps may
 write; the files of the class cache and table that `STATE` lacks are then put there, each by rename (a running

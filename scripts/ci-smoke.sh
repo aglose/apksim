@@ -17,7 +17,7 @@ cp "$APK" "$OUT/app.apk"
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
 # over the control channel, the adb device, --activity, the camera, crashes and exits), device (network, data slot, APK
-# cache, standby pool and spawn race, memory pressure), replay (replay, bisect, journeys, coverage, screenshot tests), crawl
+# cache, standby pool and spawn race, memory pressure), replay (replay, bisect, journeys, coverage, Baseline Profiles, screenshot tests), crawl
 # and serve (with its standby at --max and a read-only cache folder).
 part() { [[ " ${SMOKE_PARTS:-all} " == *" all "* || " ${SMOKE_PARTS:-all} " == *" $1 "* ]]; }
 
@@ -911,6 +911,8 @@ fi  # device
 if part replay; then
 replay_lane_main() {
   REPLAYCHECK_PORT=7495 python3 "$ROOT/scripts/replay-check.py" "$APK" "$OUT/replay" --image "$IMAGE"  # docs/replay.md
+  # A Baseline Profile recorded from a run: its rules against the APK's DEX files, the start's end, restarts (docs/baseline-profile.md).
+  PROFILECHECK_PORT=7498 python3 "$ROOT/scripts/baseline-profile-check.py" "$APK" "$OUT/profile" --image "$IMAGE"
 }
 replay_lane_journey_cov() {
   JOURNEYCHECK_PORT=7497 python3 "$ROOT/scripts/journey-check.py" "$APK" "$OUT/journey" --image "$IMAGE"  # docs/replay.md

@@ -75,6 +75,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
+- `Host.dispatchOnDraw`: each window about to be drawn gets `ViewTreeObserver.dispatchOnDraw`, as from
+  ViewRootImpl.draw, which never reaches its own call here (its surface is not valid). Without it `OnDrawListener`s
+  never ran, and androidx's ComponentActivity, whose `FullyDrawnReporter` (`ReportDrawnWhen`) waits for one, never
+  called `reportFullyDrawn`. Running instances only: a test run does not draw frames through Host. Checked by
+  `apksim://fullydrawn` (`baseline-profile-check.py`).
 - `TestActivities.ShadowSimActivity.recreate` (running instances only; test runs keep Robolectric's):
   `Activity.recreate()` relaunches the activity as the `recreate` command does, through a configuration change on
   that one activity (`Host.recreate`, `DeviceControls.recreate`), then `Host.arrange`. Robolectric's own

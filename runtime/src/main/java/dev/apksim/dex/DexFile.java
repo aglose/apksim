@@ -15,6 +15,10 @@ public final class DexFile {
   private final int fieldIds;
   private final int methodIds;
   private final int methodHandles;
+  /** How many methods the file names (its own and those it calls): the range of {@link MethodCounts}' slots. */
+  public final int methodIdsSize;
+  /** Where this file's slots start in {@link MethodCounts#counts}; -1: no counters (recording is off, a test APK's). */
+  public int countBase = -1;
   public final int classDefs;
   public final int classDefsSize;
   // Decoded strings and references by DEX index, filled as they are asked for and shared by every view of the same
@@ -44,6 +48,7 @@ public final class DexFile {
     typeIds = i32(0x44);
     protoIds = i32(0x4c);
     fieldIds = i32(0x54);
+    methodIdsSize = i32(0x58);
     methodIds = i32(0x5c);
     classDefsSize = i32(0x60);
     classDefs = i32(0x64);
@@ -53,7 +58,9 @@ public final class DexFile {
 
   /** Another reader of the same bytes, for use on another thread; it shares this one's decoded strings and references. */
   public DexFile view() {
-    return new DexFile(d.duplicate(), shared);
+    DexFile v = new DexFile(d.duplicate(), shared);
+    v.countBase = countBase;
+    return v;
   }
 
   /** Drops decoded string/type/member caches to free heap when idle; repopulated lazily if needed later. */
@@ -253,6 +260,26 @@ public final class DexFile {
 
   public String className(int classDefIdx) {
     return type(i32(classDefOffset(classDefIdx)));
+  }
+
+  /** The indices of the methods a class defines with code of their own (neither abstract nor native). */
+  public int[] methodsWithCode(int classDefIdx) {
+    int data = i32(classDefOffset(classDefIdx) + 24);
+    if (data == 0) return new int[0];
+    Cursor cur = new Cursor(data);
+    int fields = cur.uleb() + cur.uleb(), direct = cur.uleb(), virtual = cur.uleb();
+    for (int i = 0; i < fields; i++) {
+      cur.uleb();
+      cur.uleb();
+    }
+    int[] out = new int[direct + virtual];
+    int n = 0, idx = 0;
+    for (int i = 0; i < out.length; i++) {
+      idx = (i == direct ? 0 : idx) + cur.uleb();
+      cur.uleb();
+      if (cur.uleb() != 0) out[n++] = idx;
+    }
+    return java.util.Arrays.copyOf(out, n);
   }
 
   public int classAccess(int classDefIdx) {

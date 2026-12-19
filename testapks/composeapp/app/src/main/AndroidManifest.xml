@@ -368,6 +368,15 @@
                 <data android:scheme="apksim" android:host="exit" />
             </intent-filter>
         </activity>
+        <!-- apksim://fullydrawn: content after the first frame, then reportFullyDrawn (scripts/baseline-profile-check.py). -->
+        <activity android:name=".FullyDrawnActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="fullydrawn" />
+            </intent-filter>
+        </activity>
         <!-- apksim://settings-intent: Wi-Fi settings throws, general Settings shows a notice (issue 504). -->
         <activity android:name=".SettingsIntentActivity" android:exported="true">
             <intent-filter>
