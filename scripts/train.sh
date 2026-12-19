@@ -143,7 +143,7 @@ if [[ "$TS" != "$STATE" ]]; then
     fi
   done
 fi
-stage prewarm --jvm -XX:TieredStopAtLevel=1 --jvm -Dapksim.mappedClassPath=false "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
+stage prewarm --jvm -XX:TieredStopAtLevel=1 --jvm -Dapksim.mappedClassPath=false --jvm -Dapksim.exitAfterSettleMs=700 "${HEADLESS[@]+"${HEADLESS[@]}"}" "$APK"
 stage record --jvm -XX:AOTMode=record --jvm "-XX:AOTConfiguration=$CONF" --jvm -XX:TieredStopAtLevel=1 --jvm -Dapksim.mappedClassPath=false "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
 stage create --jvm -XX:AOTMode=create --jvm "-XX:AOTConfiguration=$CONF" --jvm "-XX:AOTCache=$NEW" --jvm -Dapksim.mappedClassPath=false ${AOT_BASE:+--jvm "-XX:SharedBaseAddress=$AOT_BASE"} "${HEADLESS[@]+"${HEADLESS[@]}"}" --exit-after-first-frame "$APK"
 # Into place by rename, so running instances keep the cache they mapped; the root last, as launches check it. From the

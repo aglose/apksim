@@ -1003,7 +1003,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.networkUnmatched=fetch:*) [[ "${e#*=fetch:}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="--network-unmatched fetch: (its file is outside the state folder)"; } ;;
       -Dapksim.networkIgnoreQuery=*|-Dapksim.networkIgnoreHeader=*|-Dapksim.networkUnmatched=*|-Dapksim.networkLoose=*) ;;
       # Class probes and resource hits (crawl.py --record-deps): Probes.reload reads them as the standby takes the launch.
-      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbyRefill=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.prewarmShaders=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
+      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbyRefill=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.prewarmShaders=*|-Dapksim.agslCpu=*|-Dapksim.agslCpu.log=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
       -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*|-Dapksim.uiInspect=*) ;;
       *) WARM_OK=""; COLD_OPT="the option ${e%%=*}" ;;
     esac
@@ -1416,9 +1416,12 @@ if [[ "$OS" == Linux ]]; then MALLOC_TRIM=(-XX:TrimNativeHeapInterval=5000); fi
 # flag and 1.7 s with it on a simulated 128 GB Mac, 2.3 s and 1.2 s in the Linux image at 256 GB. Asked for, it caps
 # that default heap at ~30 GB instead; on smaller machines the heap is what it was (docs/perf-plan.md, "Memory in the
 # Linux image"). An --jvm -Xmx of 32 GB or more still turns them off, with a warning, and loses the cache.
-HEAP_FLAGS=(-Xmn64m -Xms80m -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
-if [[ -n "${APKSIM_CRAWL_MEM:-}" ]]; then
-  HEAP_FLAGS=(-Xmn64m -Xms80m -Xmx512m -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -XX:MaxHeapFreeRatio=30 -XX:MinHeapFreeRatio=10 -Xss2m)
+if [[ -n "${TEST_RUN:-}" ]]; then
+  HEAP_FLAGS=(-Xmn64m -Xms80m -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
+elif [[ -n "${APKSIM_CRAWL_MEM:-}" ]]; then
+  HEAP_FLAGS=(-Xmn16m -Xms32m -Xmx512m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
+else
+  HEAP_FLAGS=(-Xmn16m -Xms32m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
 fi
 if [[ -z "${TEST_RUN:-}" ]]; then EXTRA+=("-Dapksim.singleShadowMap=true"); fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \

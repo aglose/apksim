@@ -34,6 +34,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-Dapksim.cachedFontMap=false` | Rebuild Android's system font map from `fonts.xml` instead of mapping the cached serialized map |
 | `-XX:TieredStopAtLevel=4` | Re-enable C2 compilation on cold launches (cold launches default to C1 after B2 flattening; warm standbys keep C2) |
 | `-XX:ReservedCodeCacheSize=N` | Code cache reservation for C1-only launches (default 64m: C1's own 48 MB default forced a full collection every ~7 MB of new code) |
+| `-Dapksim.agslCpu=true` | Compile AGSL shaders to 4-wide NEON CPU code instead of Metal (macOS arm64; ~95 MB less active shader memory, slower first shader draw) |
 | `-Dapksim.cpuLayerEffects=true` | Run layer shader effects on the CPU, as HWUI does (for comparisons) |
 | `-Dapksim.gpuBitmaps=false` | Resample scaled bitmaps on the CPU |
 | `-Dapksim.gpuBitmapsSnap=false` | Leave big scaled bitmap draws that land off whole pixels to the CPU, not snapped |
@@ -46,7 +47,7 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 
 A launch is warm when it's handed to a pre-booted standby. `--debug`, test runs and most JVM options launch cold,
 because the standby read them when it booted. Of the switches above, only `timing`, `vsync`, `classCache`, `baselineProfile`,
-`crashes` and `providerFailures` still launch warm.
+`agslCpu`, `crashes` and `providerFailures` still launch warm.
 
 ## Files and folders
 

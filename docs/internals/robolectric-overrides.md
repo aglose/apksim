@@ -176,3 +176,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   static fields in `HTMLScanner$ApksimStatics` in `android-all-flat.jar`, and every `getstatic`/`putstatic` of them
   is redirected (launch.md "Static initializers that loop over their own fields" for why). Nothing may read those
   fields by name; `APKSIM_FLAT_FRAMEWORK=0` runs the class as Robolectric ships it.
+- `org.robolectric.util.reflector.Reflector` (apksim's copy ahead of Robolectric's on the class path): checks for a
+  pre-generated `<Interface>$$ApksimReflector` class emitted into `android-all-flat.jar` by `FrameworkFlattener`
+  (`b2-v15`, 359 `@ForType` interfaces, framed at Java 8 so JDK 24 CDS archives all 51 startup reflectors into shared
+  RO pages) and isolates `ReflectorClassWriter`/ASM inside `Reflector$RuntimeGen` so ASM is never loaded on the fast
+  path. `FrameworkFlattener` also prunes duplicate `__robo_data__` / `$$robo$init()` / `$$robo$getData()` on unshadowed
+  subclasses (`roboDupPruned=12742`), and `scripts/relocate-libs.java` upgrades pre-Java-6 library classes (`< 50`) to
+  `V1_8` with `JSRInlinerAdapter` + `COMPUTE_FRAMES` so JDK 24 CDS archives `javax.inject`, `junit`, `hamcrest`,
+  `sqlite4java`, and `asm`. Re-copy and re-apply at every Robolectric upgrade.

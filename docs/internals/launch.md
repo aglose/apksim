@@ -42,11 +42,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   48 MB; the launcher reserves more (`-XX:ReservedCodeCacheSize=64m`, address space only; 240m, tiered's size, until
   0.92.0) and runs one C1 compiler thread (`-XX:CICompilerCount=1`): at 48 MB every ~7 MB of new code started a full
   collection ("CodeCache GC Threshold"), 35-60 ms on the test app and up to 226 ms on a large app, dropping video
-  frames (issue 492). The heap flags since 0.92.0 (PR 830, for memory): `-Xms80m -XX:MetaspaceSize=32m
-  -XX:MarkSweepAlwaysCompactCount=1 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m` (were `-Xms512m -XX:MetaspaceSize=256m
-  -Xss4m`), and `-Dapksim.singleShadowMap=true` outside test runs (`InvokeDynamicSupport`: one ShadowMap for the
-  process's life, so call sites other than managers' bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; managers'
-  stay rebindable for `gaps services`). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
+  frames (issue 492). The heap flags for running apps: `-Xmn16m -Xms32m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25
+  -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:-ResizeTLAB -XX:TLABSize=64k
+  -Xss2m` (shrunk from `-Xmn64m -Xms80m`, which `--instrument` test runs keep), and `-Dapksim.singleShadowMap=true`
+  outside test runs (`InvokeDynamicSupport`: one ShadowMap for the process's life, so call sites other than managers'
+  bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; `HeapTrim` also clears `InstallState.frameworkProtection` on
+  idle full trims, and `Host.Memory` runs full trims on subsequent idles when footprint exceeds baseline by >16 MB).
+  `ApkAot` records with `-Dapksim.exitAfterSettleMs=700` so post-first-frame startup classes (Room, WorkManager,
+  OkHttp, Compose) also land in the per-APK AOT cache (`7,251` vs `4,902` classes on the test app, cutting Metaspace
+  from `9.5` to `4.2 MB`). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
   standbys for A/B checks. `-XX:SoftRefLRUPolicyMSPerMB=0` clears dead `SoftReference`s (such as `Class$ReflectionData`
   from Robolectric's boot) on full collections instead of retaining them across idle trims.
 
@@ -445,8 +449,15 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   native side; while armed, JVMTI's GarbageCollectionFinish callback, which runs inside the collection's pause with
   every Java thread stopped, replaces the free part of eden, both survivor spaces and the old generation with fresh
   pages (`mmap` MAP_FIXED over the range, what HotSpot's own commit does; `madvise` MADV_DONTNEED on Linux), only
-  above each space's top and only whole pages. `busy()` (Host's next frame or input, a standby's hand-off) disarms
-  it, so a running app's collections cost what they did. The spaces are found through libjvm's own structure table
+  above each space's top and only whole pages. Even when disarmed (`busy()`), if a full GC shrinks the old generation
+  by more than 1 MB below its prior high-water mark, `gc_finish` immediately discards the freed Tenured tail pages
+  without touching Eden/survivors (keeping active video/bitmap/shader footprints flat after bursts). The launcher also
+  sets `-XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10` (with `-Xmn16m`) so short-lived video
+  and bitmap buffers stay in the survivor spaces rather than overflowing into Tenured, and `scripts/relocate-libs.java`
+  strips the dead `finalize()` methods on Robolectric's `Asset$_FileAsset` and `Asset$_CompressedAsset` (which
+  otherwise pinned multi-megabyte media `byte[]` buffers on `Finalizer` during video playback). `busy()` (Host's next
+  frame or input, a standby's hand-off) disarms full/young-space trimming, so a running app's young collections cost
+  what they did. The spaces are found through libjvm's own structure table
   (`gHotSpotVMStructs`, by name: Universe::_collectedHeap, SerialHeap's generations, their ContiguousSpaces' bottom,
   end and top), and Java arms only if what was read adds up to `Runtime.totalMemory()` and UseSerialGC is on: any
   other JDK layout or collector leaves it off. Never discard at any other time: outside a collection's pause a
@@ -480,7 +491,7 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   kern.memorystatus_vm_pressure_level` above 1) standbys quit and instances collect at once. Compare interleaved runs
   (`bench.py --mem`), and read an idle footprint after the 3 s idle trim, not at the first frame. CI's footprint gate
   holds the test app's idle footprint and its standby's to 5% over a fixed release (docs/startup-gate.md "Memory").
-- Keep the young generation small (`-Xmn64m` in the launcher). 256 MB gave 12-50 ms GC pauses mid-scroll; 32-64 MB
+- Keep the young generation small (`-Xmn16m` for running apps, `-Xmn64m` for `--instrument` test runs). 256 MB gave 12-50 ms GC pauses mid-scroll; 16-64 MB
   gives about 1 ms. Measured with `--jvm -Xlog:gc:file=...` while flinging and on the Shader tab.
 - The path has no spaces now, but Robolectric breaks on spaces in its dependency dir, so the launcher links
   `work/runtime/lib` (the runtime's class path, translator-and-caches.md "The runtime's libraries") through

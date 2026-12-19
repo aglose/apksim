@@ -249,17 +249,25 @@ public class GpuRenderNode extends RenderNode {
       return;
     }
     long handle = GpuNative.submitEffect(p.pipeline(), p.uniforms(), p.uniformBytes(), IDENTITY, w, h, r.input);
-    ByteBuffer pixels = scratchFor(w, h);
-    if (!GpuNative.collect(handle, pixels)) {
+    if (handle == 0) {
       fallBack(Reason.layerMetal, "Metal could not run the shader");
       return;
     }
-    long t2 = System.nanoTime();
-    shaderNanos += t2 - t1;
-    if (r.out == null) r.out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-    pixels.position(0).limit(w * h * 4);
-    r.out.copyPixelsFromBuffer(pixels);
-    pixels.clear();
+    long t2;
+    try {
+      ByteBuffer pixels = GpuNative.collectView(handle);
+      if (pixels == null) {
+        fallBack(Reason.layerMetal, "Metal could not run the shader");
+        return;
+      }
+      t2 = System.nanoTime();
+      shaderNanos += t2 - t1;
+      if (r.out == null) r.out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+      pixels.position(0).limit(w * h * 4);
+      r.out.copyPixelsFromBuffer(pixels);
+    } finally {
+      GpuNative.releaseHandle(handle);
+    }
     RecordingCanvas c = super.beginRecording(w, h);
     c.drawBitmap(r.out, 0, 0, FILTER);
     super.endRecording();
@@ -269,12 +277,6 @@ public class GpuRenderNode extends RenderNode {
     p.uses()[0]++;
     frames++;
     publishNanos += System.nanoTime() - t2;
-  }
-
-  private static ByteBuffer scratchFor(int w, int h) {
-    int bytes = w * h * 4;
-    if (scratch == null || scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(Math.max(bytes, 1 << 20)).order(ByteOrder.nativeOrder());
-    return scratch;
   }
 
   static void trimIdle() {

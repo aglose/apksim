@@ -12,6 +12,7 @@ import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.commons.ClassRemapper;
+import org.objectweb.asm.commons.JSRInlinerAdapter;
 import org.objectweb.asm.commons.Remapper;
 
 /**
@@ -79,7 +80,12 @@ public class RelocateLibs {
 
   static byte[] bytesOf(String s) { return s.getBytes(StandardCharsets.ISO_8859_1); }
 
-  /** Whether the jar defines or names a relocated package, or has a bloated per-entry MANIFEST.MF (e.g. bcprov's 7,214 leftover signature digests). */
+  /** Classfile major version below Java 6 (50): JDK 24 CDS skips pre-Java-6 classes lacking StackMapTable frames. */
+  static boolean isPreJava6(byte[] b) {
+    return b.length >= 8 && (((b[6] & 0xff) << 8) | (b[7] & 0xff)) < 50;
+  }
+
+  /** Whether the jar defines or names a relocated package, has pre-Java-6 bytecode (skipped by CDS), or has a bloated MANIFEST.MF. */
   static boolean touches(Path jar) throws IOException {
     byte[][] needles = new byte[FROM.length * 2][];
     for (int i = 0; i < FROM.length; i++) {
@@ -99,6 +105,7 @@ public class RelocateLibs {
         if (!n.endsWith(".class") && !n.startsWith("META-INF/services/")) continue;
         byte[] b;
         try (InputStream in = z.getInputStream(e)) { b = in.readAllBytes(); }
+        if (n.endsWith(".class") && isPreJava6(b)) return true;
         for (byte[] nd : needles) if (indexOf(b, nd) >= 0) return true;
       }
     }
@@ -520,7 +527,145 @@ public class RelocateLibs {
     };
   }
 
-  static void relocate(Path in, Path out) throws IOException {
+  /**
+   * Strips the dead/throwing {@code finalize()} method from Robolectric's {@code Asset$_FileAsset} and
+   * {@code Asset$_CompressedAsset}. {@code Asset.unregisterAsset} is a no-op, {@code _FileAsset.close()} throws
+   * {@code UnsupportedOperationException}, and {@code _CompressedAsset.close()} only nulls Java fields on an
+   * already-dead object. Keeping {@code finalize()} forces every asset read (including multi-MB media raw resources)
+   * onto {@code java.lang.ref.Finalizer}, promoting ~7+ MB of dead {@code byte[]} into Tenured across multiple GCs.
+   */
+  static ClassVisitor patchAssetDropFinalize(ClassVisitor next) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        if ("finalize".equals(name) && "()V".equals(desc)) return null;
+        return super.visitMethod(access, name, desc, sig, ex);
+      }
+    };
+  }
+
+  /** Minimal superclass/interface index across input jars for {@code COMPUTE_FRAMES} when upgrading pre-Java-6 bytecode. */
+  static final class Hierarchy {
+    final Map<String, String> superOf = new HashMap<>();
+    final Map<String, String[]> ifacesOf = new HashMap<>();
+    final Set<String> interfaces = new HashSet<>();
+
+    Hierarchy(List<Path> jars) throws IOException {
+      for (Path j : jars) {
+        if (keep(j.getFileName().toString())) continue;
+        try (ZipFile z = new ZipFile(j.toFile())) {
+          for (var e : Collections.list(z.entries())) {
+            String n = e.getName();
+            if (!n.endsWith(".class") || n.equals("module-info.class")) continue;
+            byte[] b;
+            try (InputStream in = z.getInputStream(e)) { b = in.readAllBytes(); }
+            ClassReader r = new ClassReader(b);
+            String cls = mapName(r.getClassName());
+            String sup = mapName(r.getSuperName());
+            if (sup != null) superOf.put(cls, sup);
+            String[] ifs = r.getInterfaces();
+            if (ifs != null && ifs.length > 0) {
+              String[] mapped = new String[ifs.length];
+              for (int i = 0; i < ifs.length; i++) mapped[i] = mapName(ifs[i]);
+              ifacesOf.put(cls, mapped);
+            }
+            if ((r.getAccess() & Opcodes.ACC_INTERFACE) != 0) interfaces.add(cls);
+          }
+        }
+      }
+    }
+
+    private String superName(String t) {
+      if ("java/lang/Object".equals(t)) return null;
+      String s = superOf.get(t);
+      if (s != null) return s;
+      try {
+        Class<?> c = Class.forName(t.replace('/', '.'), false, ClassLoader.getPlatformClassLoader());
+        Class<?> sc = c.getSuperclass();
+        return sc == null ? null : sc.getName().replace('.', '/');
+      } catch (Throwable ignored) {
+        return "java/lang/Object";
+      }
+    }
+
+    private boolean isInterface(String t) {
+      if (interfaces.contains(t)) return true;
+      if (superOf.containsKey(t)) return false;
+      try {
+        return Class.forName(t.replace('/', '.'), false, ClassLoader.getPlatformClassLoader()).isInterface();
+      } catch (Throwable ignored) {
+        return false;
+      }
+    }
+
+    private boolean isAssignableFrom(String target, String sub) {
+      if (target.equals(sub) || "java/lang/Object".equals(target)) return true;
+      Deque<String> q = new ArrayDeque<>();
+      Set<String> seen = new HashSet<>();
+      q.add(sub);
+      seen.add(sub);
+      while (!q.isEmpty()) {
+        String cur = q.poll();
+        if (target.equals(cur)) return true;
+        String sup = superName(cur);
+        if (sup != null && seen.add(sup)) q.add(sup);
+        String[] ifs = ifacesOf.get(cur);
+        if (ifs != null) {
+          for (String i : ifs) if (seen.add(i)) q.add(i);
+        } else if (!superOf.containsKey(cur)) {
+          try {
+            for (Class<?> ic : Class.forName(cur.replace('/', '.'), false, ClassLoader.getPlatformClassLoader()).getInterfaces()) {
+              String in = ic.getName().replace('.', '/');
+              if (seen.add(in)) q.add(in);
+            }
+          } catch (Throwable ignored) {}
+        }
+      }
+      return false;
+    }
+
+    String commonSuper(String t1, String t2) {
+      if (t1.equals(t2)) return t1;
+      if (isAssignableFrom(t1, t2)) return t1;
+      if (isAssignableFrom(t2, t1)) return t2;
+      if (isInterface(t1) || isInterface(t2)) return "java/lang/Object";
+      String cur = t1;
+      while (cur != null) {
+        cur = superName(cur);
+        if (cur == null) return "java/lang/Object";
+        if (isAssignableFrom(cur, t2)) return cur;
+      }
+      return "java/lang/Object";
+    }
+  }
+
+  /** Upgrades pre-Java-6 classfile bytes to V1_8 with JSR inlining and StackMapTable frames so JDK 24 CDS archives them. */
+  static byte[] upgradeToJava8(byte[] b, Hierarchy h) {
+    try {
+      ClassReader r = new ClassReader(b);
+      ClassWriter w = new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
+        @Override protected String getCommonSuperClass(String type1, String type2) {
+          return h.commonSuper(type1, type2);
+        }
+      };
+      ClassVisitor cv = new ClassVisitor(Opcodes.ASM9, w) {
+        @Override public void visit(int version, int access, String name, String sig, String superName, String[] ifs) {
+          super.visit(Opcodes.V1_8, access, name, sig, superName, ifs);
+        }
+
+        @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+          MethodVisitor mv = super.visitMethod(access, name, desc, sig, ex);
+          return new JSRInlinerAdapter(mv, access, name, desc, sig, ex);
+        }
+      };
+      r.accept(cv, ClassReader.EXPAND_FRAMES);
+      return w.toByteArray();
+    } catch (Throwable ignored) {
+      return b;
+    }
+  }
+
+  static void relocate(Path in, Path out, Hierarchy hierarchy) throws IOException {
     try (ZipFile z = new ZipFile(in.toFile());
          ZipOutputStream zo = new ZipOutputStream(new BufferedOutputStream(Files.newOutputStream(out)))) {
       Set<String> written = new HashSet<>();
@@ -541,6 +686,9 @@ public class RelocateLibs {
             cv = patchResStringPool(cv);
           } else if (n.equals("org/robolectric/res/android/LoadedArsc$LoadedPackage.class")) {
             cv = patchLoadedPackage(cv);
+          } else if (n.equals("org/robolectric/res/android/Asset$_FileAsset.class")
+              || n.equals("org/robolectric/res/android/Asset$_CompressedAsset.class")) {
+            cv = patchAssetDropFinalize(cv);
           } else if (n.equals("org/robolectric/shadows/ShadowServiceManager.class")) {
             cv = patchShadowServiceManager(cv);
           } else if (n.equals("org/robolectric/shadows/ShadowServiceManager$BinderService.class")) {
@@ -554,6 +702,9 @@ public class RelocateLibs {
           }
           r.accept(cv, 0);
           b = w.toByteArray();
+          if (isPreJava6(b) && hierarchy != null) {
+            b = upgradeToJava8(b, hierarchy);
+          }
         } else if (n.equals("META-INF/MANIFEST.MF") && !e.isDirectory()) {
           b = stripManifestEntries(b);
         } else if (n.startsWith("META-INF/services/") && !e.isDirectory()) {
@@ -599,13 +750,15 @@ public class RelocateLibs {
     Set<String> names = new HashSet<>();
     int relocated = 0;
     long t0 = System.nanoTime();
+    Hierarchy hierarchy = null;
     for (Path j : jars) {
       String name = j.getFileName().toString();
       names.add(name);
       Path dst = out.resolve(name), tmp = out.resolve(name + ".new");
       Files.deleteIfExists(tmp);
       if (!keep(name) && touches(j)) {
-        relocate(j, tmp);
+        if (hierarchy == null) hierarchy = new Hierarchy(jars);
+        relocate(j, tmp, hierarchy);
         Files.setLastModifiedTime(tmp, Files.getLastModifiedTime(j));
         relocated++;
       } else {

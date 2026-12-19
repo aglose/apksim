@@ -83,7 +83,7 @@ public final class FrameworkFlattener {
   private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
   private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
   private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
-  private static final String VERSION = "b2-v13";
+  private static final String VERSION = "b2-v15";
   /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
   private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
   private static final String STATICS_SUFFIX = "$ApksimStatics";
@@ -127,11 +127,12 @@ public final class FrameworkFlattener {
     Stats stats = flatten(frameworkJar, outJar, shadows);
     Files.writeString(stampFile, stamp + "\n");
     long ms = (System.nanoTime() - t0) / 1_000_000;
-    System.err.printf("[apksim] flattened %s -> %s in %d ms (classes=%d shadowedTargets=%d indyFlat=%d indyKept=%d roboInlined=%d clinitFlat=%d clinitInlined=%d ctorPruned=%d ctorInlined=%d initFlat=%d)%n",
+    System.err.printf("[apksim] flattened %s -> %s in %d ms (classes=%d shadowedTargets=%d indyFlat=%d indyKept=%d roboInlined=%d clinitFlat=%d clinitInlined=%d ctorPruned=%d ctorInlined=%d initFlat=%d roboDupPruned=%d reflectors=%d)%n",
         frameworkJar.getFileName(), outJar.getFileName(), ms,
         stats.classes.get(), shadows.shadowedTargets.size(),
         stats.indyFlat.get(), stats.indyKept.get(), stats.roboInlined.get(),
-        stats.clinitFlat.get(), stats.clinitInlined.get(), stats.ctorPruned.get(), stats.ctorInlined.get(), stats.initFlat.get());
+        stats.clinitFlat.get(), stats.clinitInlined.get(), stats.ctorPruned.get(), stats.ctorInlined.get(), stats.initFlat.get(),
+        stats.roboDupPruned.get(), stats.reflectorsPregen.get());
   }
 
   private static final class ShadowIndex {
@@ -145,6 +146,8 @@ public final class FrameworkFlattener {
     final Set<String> reflectorTargets = new HashSet<>();
     /** Internal names of classes whose __staticInitializer__ is invoked explicitly (DefaultNativeRuntimeLoader). */
     final Set<String> deferredStaticInits = new HashSet<>();
+    /** Internal names of all @ForType reflector interfaces discovered across runtime + Robolectric jars. */
+    final Set<String> forTypeInterfaces = new TreeSet<>();
 
     boolean isShadowed(String internalName) {
       String dot = internalName.replace('/', '.');
@@ -258,6 +261,9 @@ public final class FrameworkFlattener {
     ShadowIndex index = new ShadowIndex();
     // Collect @ForType + @Direct reflector targets so $$robo$$ bodies they invoke stay intact.
     for (ShadowClassMeta meta : allClasses.values()) {
+      if (!meta.forTypeTargets.isEmpty()) {
+        index.forTypeInterfaces.add(meta.internalName);
+      }
       for (String target : meta.forTypeTargets) {
         String dot = target.replace('/', '.');
         String canon = dot.replace('$', '.');
@@ -492,6 +498,8 @@ public final class FrameworkFlattener {
     final AtomicInteger ctorPruned = new AtomicInteger();
     final AtomicInteger ctorInlined = new AtomicInteger();
     final AtomicInteger initFlat = new AtomicInteger();
+    final AtomicInteger roboDupPruned = new AtomicInteger();
+    final AtomicInteger reflectorsPregen = new AtomicInteger();
   }
 
   private static boolean skipEntry(String name) {
@@ -527,9 +535,10 @@ public final class FrameworkFlattener {
     int threads = Math.max(2, Math.min(12, Runtime.getRuntime().availableProcessors()));
     ExecutorService pool = Executors.newFixedThreadPool(threads);
     try {
-      // Pass 1: read superclass links and __staticInitializer__ presence in parallel.
+      // Pass 1: read superclass links, __staticInitializer__ presence, and __robo_data__/$$robo$init/getData in parallel.
       ConcurrentHashMap<String, String> superOf = new ConcurrentHashMap<>(classEntries.size() * 2);
       Set<String> hasStaticInit = ConcurrentHashMap.newKeySet();
+      Set<String> hasRoboData = ConcurrentHashMap.newKeySet();
       // "owner.name" of each static field that moves to its class's X$ApksimStatics, with its descriptor.
       ConcurrentHashMap<String, String> movedStatics = new ConcurrentHashMap<>();
       int chunk = Math.max(1, (classEntries.size() + threads - 1) / threads);
@@ -546,13 +555,19 @@ public final class FrameworkFlattener {
               ClassReader cr = new ClassReader(bytes);
               String cls = cr.getClassName();
               String sup = cr.getSuperName();
+              boolean isIface = (cr.getAccess() & Opcodes.ACC_INTERFACE) != 0;
               if (sup != null) superOf.put(cls, sup);
+              boolean[] roboFlags = new boolean[3]; // 0: __robo_data__, 1: $$robo$init, 2: $$robo$getData
               cr.accept(new ClassVisitor(ASM) {
                 @Override
                 public org.objectweb.asm.FieldVisitor visitField(int access, String fName, String desc, String sig, Object value) {
                   // A field with a ConstantValue is set by the VM before any code runs: it stays.
                   if (STATICS_APART.contains(cls) && (access & Opcodes.ACC_STATIC) != 0 && value == null) {
                     movedStatics.put(cls + "." + fName, desc);
+                  }
+                  if (!isIface && "__robo_data__".equals(fName) && "Ljava/lang/Object;".equals(desc)
+                      && (access & Opcodes.ACC_PUBLIC) != 0 && (access & Opcodes.ACC_STATIC) == 0) {
+                    roboFlags[0] = true;
                   }
                   return null;
                 }
@@ -561,10 +576,17 @@ public final class FrameworkFlattener {
                 public MethodVisitor visitMethod(int access, String mName, String desc, String sig, String[] ex) {
                   if ("__staticInitializer__".equals(mName) && "()V".equals(desc) && (access & Opcodes.ACC_STATIC) != 0) {
                     hasStaticInit.add(cls);
+                  } else if (!isIface && "$$robo$init".equals(mName) && "()V".equals(desc)
+                      && (access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) == 0) {
+                    roboFlags[1] = true;
+                  } else if (!isIface && "$$robo$getData".equals(mName) && "()Ljava/lang/Object;".equals(desc)
+                      && (access & Opcodes.ACC_PUBLIC) != 0 && (access & Opcodes.ACC_STATIC) == 0) {
+                    roboFlags[2] = true;
                   }
                   return null;
                 }
               }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+              if (roboFlags[0] && roboFlags[1] && roboFlags[2]) hasRoboData.add(cls);
             }
           } catch (IOException ex) {
             throw new java.io.UncheckedIOException(ex);
@@ -602,7 +624,7 @@ public final class FrameworkFlattener {
               try (InputStream in = zf.getInputStream(zf.getEntry(name))) {
                 bytes = in.readAllBytes();
               }
-              byte[] rewritten = rewriteClass(bytes, shadows, hasStaticInit, noShadowInHierarchy, movedStatics, stats);
+              byte[] rewritten = rewriteClass(bytes, shadows, hasStaticInit, noShadowInHierarchy, hasRoboData, superOf, movedStatics, stats);
               if (name.equals("android/app/SystemServiceRegistry.class") && lazyRegistry != null) {
                 rewritten = rewriteSystemServiceRegistry(rewritten, lazyRegistry.cacheSize);
               } else if (name.equals("android/graphics/Typeface.class")) {
@@ -637,6 +659,12 @@ public final class FrameworkFlattener {
           zos.putNextEntry(new ZipEntry("META-INF/apksim-system-services.tsv"));
           zos.write(lazyRegistry.tsvBytes);
           zos.closeEntry();
+        }
+        for (Map.Entry<String, byte[]> ref : pregenerateReflectors(shadows.forTypeInterfaces).entrySet()) {
+          zos.putNextEntry(new ZipEntry(ref.getKey()));
+          zos.write(ref.getValue());
+          zos.closeEntry();
+          stats.reflectorsPregen.incrementAndGet();
         }
         try (ZipFile zf = new ZipFile(frameworkJar.toFile())) {
           for (String name : otherEntries) {
@@ -697,7 +725,8 @@ public final class FrameworkFlattener {
   }
 
   private static byte[] rewriteClass(byte[] bytes, ShadowIndex shadows, Set<String> hasStaticInit,
-      Set<String> noShadowInHierarchy, Map<String, String> movedStatics, Stats stats) {
+      Set<String> noShadowInHierarchy, Set<String> hasRoboData, Map<String, String> superOf,
+      Map<String, String> movedStatics, Stats stats) {
     ClassReader cr = new ClassReader(bytes);
     String cls = cr.getClassName();
     stats.classes.incrementAndGet();
@@ -706,6 +735,9 @@ public final class FrameworkFlattener {
     boolean canFlatClinit = hasStaticInit.contains(cls)
         && (!classShadowed || (shadowedMethodNames != OPAQUE && !shadowedMethodNames.contains("__staticInitializer__")));
     boolean canFlatInit = noShadowInHierarchy.contains(cls);
+    String sup = superOf.get(cls);
+    boolean canPruneDupRobo = canFlatInit && !classShadowed && hasRoboData.contains(cls)
+        && sup != null && noShadowInHierarchy.contains(sup) && hasRoboData.contains(sup);
 
     boolean[] modified = {false};
     org.objectweb.asm.tree.ClassNode cn = new org.objectweb.asm.tree.ClassNode(ASM);
@@ -780,7 +812,7 @@ public final class FrameworkFlattener {
       }
     }, 0);
 
-    if (inlineAndPruneMethods(cn, cls, shadows, classShadowed, canFlatClinit, canFlatInit, stats)) {
+    if (inlineAndPruneMethods(cn, cls, shadows, classShadowed, canFlatClinit, canFlatInit, canPruneDupRobo, stats)) {
       modified[0] = true;
     }
     if (!modified[0]) return bytes;
@@ -796,7 +828,7 @@ public final class FrameworkFlattener {
    * hierarchies.
    */
   private static boolean inlineAndPruneMethods(org.objectweb.asm.tree.ClassNode cn, String cls, ShadowIndex shadows,
-      boolean classShadowed, boolean canFlatClinit, boolean canFlatInit, Stats stats) {
+      boolean classShadowed, boolean canFlatClinit, boolean canFlatInit, boolean canPruneDupRobo, Stats stats) {
     if (cn.methods == null || cn.methods.isEmpty()) return false;
     Map<String, org.objectweb.asm.tree.MethodNode> byKey = new HashMap<>(cn.methods.size() * 2);
     for (var m : cn.methods) byKey.put(m.name + m.desc, m);
@@ -925,10 +957,89 @@ public final class FrameworkFlattener {
       }
     }
 
+    if (canPruneDupRobo) {
+      // Safe when no method invokespecial's cls.$$robo$init or cls.$$robo$getData directly (Robolectric uses
+      // invokevirtual $$robo$init, which inherits the unshadowed superclass's identical NO_SHADOW implementation
+      // and its public __robo_data__ field).
+      boolean hasSpecial = false;
+      for (var m : cn.methods) {
+        if ("$$robo$init".equals(m.name) || "$$robo$getData".equals(m.name) || m.instructions == null) continue;
+        for (var insn = m.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+          if (insn instanceof org.objectweb.asm.tree.MethodInsnNode mi && mi.getOpcode() == Opcodes.INVOKESPECIAL
+              && cls.equals(mi.owner) && ("$$robo$init".equals(mi.name) || "$$robo$getData".equals(mi.name))) {
+            hasSpecial = true;
+            break;
+          }
+        }
+        if (hasSpecial) break;
+      }
+      if (!hasSpecial) {
+        var initM = byKey.get("$$robo$init()V");
+        var getM = byKey.get("$$robo$getData()Ljava/lang/Object;");
+        if (initM != null && getM != null && cn.fields != null) {
+          boolean removedField = cn.fields.removeIf(
+              f -> "__robo_data__".equals(f.name) && "Ljava/lang/Object;".equals(f.desc)
+                  && (f.access & Opcodes.ACC_STATIC) == 0);
+          if (removedField) {
+            toRemove.add(initM);
+            toRemove.add(getM);
+            if (cn.interfaces != null) {
+              cn.interfaces.remove("org/robolectric/internal/bytecode/ShadowedObject");
+            }
+            stats.roboDupPruned.addAndGet(2);
+            changed = true;
+          }
+        }
+      }
+    }
+
     if (!toRemove.isEmpty()) {
       cn.methods.removeAll(toRemove);
     }
     return changed;
+  }
+
+  /**
+   * Pre-generates concrete {@code $$ApksimReflector} classes for every {@code @ForType} reflector interface on the
+   * runtime classpath, upgraded to Java 8 with StackMapTable frames so JDK 24 CDS archives them into clean shared RO
+   * pages and runtime never loads {@code org.objectweb.asm} for Robolectric reflectors.
+   */
+  private static Map<String, byte[]> pregenerateReflectors(Set<String> forTypeInterfaces) {
+    Map<String, byte[]> out = new TreeMap<>();
+    ClassLoader cl = FrameworkFlattener.class.getClassLoader();
+    for (String internalName : forTypeInterfaces) {
+      String dotName = internalName.replace('/', '.');
+      try {
+        Class<?> iClass = Class.forName(dotName, false, cl);
+        if (!iClass.isInterface()) continue;
+        Class<?> targetClass = org.robolectric.util.reflector.Reflector.determineTargetClass(iClass);
+        String genName = dotName + org.robolectric.util.reflector.Reflector.PREGEN_SUFFIX;
+        byte[] raw = org.robolectric.util.reflector.Reflector.pregenerate(iClass, targetClass, genName);
+        byte[] framed = upgradeToV8WithFrames(raw);
+        out.put(genName.replace('.', '/') + ".class", framed);
+      } catch (Throwable ignored) {
+        // Optional/older-API target class not present in API 36: falls back to runtime generation if ever used.
+      }
+    }
+    return out;
+  }
+
+  private static byte[] upgradeToV8WithFrames(byte[] raw) {
+    ClassReader cr = new ClassReader(raw);
+    // Do NOT pass `cr` to ClassWriter: the copy constructor short-circuits method copying and skips COMPUTE_FRAMES!
+    ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES) {
+      @Override
+      protected ClassLoader getClassLoader() {
+        return FrameworkFlattener.class.getClassLoader();
+      }
+    };
+    cr.accept(new ClassVisitor(ASM, cw) {
+      @Override
+      public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+        super.visit(Math.max(version, Opcodes.V1_8), access, name, signature, superName, interfaces);
+      }
+    }, ClassReader.SKIP_FRAMES);
+    return cw.toByteArray();
   }
 
   private record InitCtorTail(org.objectweb.asm.tree.AbstractInsnNode tailStart, String targetName) {}

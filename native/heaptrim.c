@@ -1,7 +1,8 @@
 // dev.apksim.HeapTrim: the Java heap's unused pages given back to the system while an instance is idle.
 //
-// HotSpot's serial collector never returns memory it has touched: the young generation (-Xmn64m) is written once and
-// stays dirty for good, empty or not, and so does whatever the old generation held before a full collection shrank it.
+// HotSpot's serial collector never returns memory it has touched: the young generation (-Xmn16m for apps, -Xmn64m for
+// test runs) is written once and stays dirty for good, empty or not, and so does whatever the old generation held before
+// a full collection shrank it.
 // An idle instance or standby keeps ~60 MB of pages that hold nothing. While armed (the instance is idle), the end of
 // each collection replaces the free part of every space with fresh zero pages, as HotSpot itself does when it uncommits
 // and commits a range (mmap MAP_FIXED over it; madvise MADV_DONTNEED on Linux). It runs in JVMTI's
@@ -117,7 +118,15 @@ static void JNICALL gc_finish(jvmtiEnv *jvmti) {
   if (reached > old_mark) old_mark = reached;
   if (*old.top > old_mark) old_mark = *old.top;
   if (*eden.top > eden_mark) eden_mark = *eden.top;
-  if (!atomic_load(&armed)) return;
+  if (!atomic_load(&armed)) {
+    // Even while busy (video, bitmaps, shaders), if a full GC just compacted Tenured and freed >1 MB, return those
+    // pages at once (~0.2 ms) rather than holding 20-40 MB of empty dirty pages for the duration of an animation.
+    if (*old.top + (1u << 20) < old_mark) {
+      discard(*old.top, written_end(old_mark, *old.end));
+      old_mark = *old.top;
+    }
+    return;
+  }
   discard(*eden.top, written_end(eden_mark, *eden.end));
   eden_mark = *eden.top;
   discard(*from.top, *from.end);  // the survivor spaces are small and change roles: their whole free part

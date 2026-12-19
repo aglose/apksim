@@ -111,8 +111,9 @@ public final class ApkAot {
       List<String> hints = classes.startupHints();
       if (hints.isEmpty()) {
         int rc = runLauncher(root, state, null, false, List.of(
-            "--no-network", "--headless", "--exit-after-first-frame", "--fresh", "--no-autofill",
+            "--no-network", "--headless", "--fresh", "--no-autofill",
             "--data-slots", tempSlot, "--timeout", "45", "--anr-timeout", "30",
+            "--jvm", "-Dapksim.exitAfterSettleMs=700",
             apk.toString()), tmpDir.resolve("prewarm.log"));
         if (rc != 0) {
           System.err.println("[apksim] apk-aot: prewarm launch failed (rc=" + rc + ")");
@@ -185,10 +186,13 @@ public final class ApkAot {
       long frameMs = (System.nanoTime() - tFrame0) / 1_000_000;
 
       // Step 4: sandboxed AOT record (runs inside normal sandbox with --no-network and isolated temp data slot).
+      // Wait 700 ms after first frame so async post-frame startup classes (Room, WorkManager, OkHttp, Compose) are
+      // also archived into clean shared CDS pages instead of landing in private Metaspace on every launch.
       long tRec0 = System.nanoTime();
       int recRc = runLauncher(root, state, jarPath, false, List.of(
-          "--no-network", "--headless", "--exit-after-first-frame", "--fresh", "--no-autofill",
+          "--no-network", "--headless", "--fresh", "--no-autofill",
           "--data-slots", tempSlot, "--timeout", "45", "--anr-timeout", "30",
+          "--jvm", "-Dapksim.exitAfterSettleMs=700",
           "--jvm", "-XX:AOTMode=record",
           "--jvm", "-XX:AOTConfiguration=" + confFile,
           "--jvm", "-Dapksim.mappedClassPath=false",

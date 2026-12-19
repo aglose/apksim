@@ -231,6 +231,8 @@ public class Host {
     firstFrame = true;
     boolean closed = false;
     long emptySince = 0;
+    long exitAfterSettleMs = Long.getLong("apksim.exitAfterSettleMs", 0L);
+    long exitAfterSettleAt = 0L;
     while (!closed) {
       try {
         turnWakes = wakeCount.get();  // a wake from here on cuts this turn's idleWait short
@@ -484,7 +486,14 @@ public class Host {
               Timing.done();
               exit(0, "--exit-after-first-frame");
             }
+            if (exitAfterSettleMs > 0) {
+              exitAfterSettleAt = System.nanoTime() + exitAfterSettleMs * 1_000_000L;
+            }
           }
+        }
+        if (exitAfterSettleAt != 0L && System.nanoTime() >= exitAfterSettleAt) {
+          Timing.done();
+          exit(0, "apksim.exitAfterSettleMs");
         }
         // A `ui tree` asked for from the control channel is captured here, after this turn's frame: the main thread has
         // the rest of the frame interval for it (Inspect).
@@ -507,7 +516,7 @@ public class Host {
             && (controls.hidden() || !needsFrame(roots));
         // A replay's journal has its next event due at a time of its own, which idleWait does not know: no idle sleep
         // until it is done (a sleep of up to IDLE_SLEEP_MAX_MS would delay events recorded closer together than that).
-        boolean quiet = idleSleep && still && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
+        boolean quiet = idleSleep && still && exitAfterSettleAt == 0L && (replay == null || replay.done());  // -Dapksim.idleSleep=false: the 2 ms poll, but Host.Memory still sees stillness
         // Not a turn that drew or has a frame coming: render() has cleared the dirty flags quiet reads, so a screen that
         // animates without input would otherwise count as still.
         memory.tick(still && frames == framesAtTurnStart && ShadowChoreographer.getNextVsyncTimeNanos() == 0, firstFrame, hw);
@@ -1054,7 +1063,9 @@ public class Host {
         trimAt = now;
         trimFloor = -1;
         if (IDLE_GPU_TRIM) trimGpuAndHwui(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, hw);
-        boolean full = !firstIdleDone && !"false".equals(System.getProperty("apksim.idleFullTrim"));
+        long idleFp = firstIdleDone && baseline > 0 ? Footprint.bytes() : -1;
+        boolean grew = idleFp > 0 && idleFp - baseline > (16L << 20);
+        boolean full = (!firstIdleDone || grew) && !"false".equals(System.getProperty("apksim.idleFullTrim"));
         firstIdleDone = true;
         HeapTrim.idle(full);
       } else if (trimmed && IDLE_GPU_TRIM && hw != null && !hw.isSurfaceTrimmed()

@@ -52,7 +52,7 @@ public final class HeapTrim {
     if (!ON) return false;
     try {
       if (!isSerialGc()) return false;
-      System.load(HostOs.runtimeLib("libheaptrim").toString());
+      if (!ensureLibLoaded()) return false;
       Runtime rt = Runtime.getRuntime();
       // What the native side read must be what the JVM says its heap is (eden, a survivor space and the old
       // generation): the proof that it read the right structures. The old generation may grow between the two reads.
@@ -105,6 +105,7 @@ public final class HeapTrim {
               ClassCache.saveBeforeTrim();
               MappedClassPath.trimIdle();
               AppClasses.trimIdle();
+              InstallState.trimIdle();
               org.robolectric.res.android.ZipArchiveHandle.trimIdle();
               System.gc();
               Thread.sleep(20);
@@ -198,7 +199,7 @@ public final class HeapTrim {
     if (!delayedMallocScheduled.compareAndSet(false, true)) return;
     Thread t = new Thread(() -> {
       try {
-        Thread.sleep(1500);
+        Thread.sleep(2600);
         if (wanted) {
           org.robolectric.res.android.ZipArchiveHandle.trimIdle();
           trim(true);

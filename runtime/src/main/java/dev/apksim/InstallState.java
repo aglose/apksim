@@ -72,7 +72,9 @@ final class InstallState {
     for (String p : new String[] {"android.permission.INTERNET", "android.permission.CAMERA", "dev.apksim.warm.PERMISSION"}) {
       eligible(pm, app.getPackageName(), p, false);
     }
-    org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.INTERNET");
+    // Replaces org.robolectric.Shadows.shadowOf(app) so waiting standbys do not eagerly initialize Shadows.<clinit>.
+    ((org.robolectric.shadows.ShadowApplication) org.robolectric.shadow.api.Shadow.extract(app))
+        .grantPermissions("android.permission.INTERNET");
     standInWebView(app);  // loads ShadowWebView and the addPackage path before the hand-off; reset before the launch
   }
 
@@ -253,6 +255,11 @@ final class InstallState {
   }
 
   private static java.util.Map<String, Integer> frameworkProtection;
+
+  /** Drops the cached framework permission table (~1,000 entries) on idle trim; re-parsed lazily if needed. */
+  static synchronized void trimIdle() {
+    if (!TestActivities.testRun()) frameworkProtection = null;
+  }
 
   /**
    * The framework's permissions and their android:protectionLevel, from the framework's own AndroidManifest.xml (in

@@ -248,10 +248,13 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     int size = 8 << 20;
     if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE) && format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) > 0) {
       size = format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE);
+    } else if (format.containsKey(MediaFormat.KEY_WIDTH) && format.containsKey(MediaFormat.KEY_HEIGHT)) {
+      long px = (long) format.getInteger(MediaFormat.KEY_WIDTH) * format.getInteger(MediaFormat.KEY_HEIGHT);
+      if (px > 0) size = (int) Math.max(1L << 20, Math.min(8L << 20, px));
     }
     ByteBuffer[] inputs = ReflectionHelpers.getField(this, "inputBuffers");
     for (int i = 0; i < inputs.length; i++) {
-      if (inputs[i].capacity() != size) inputs[i] = ByteBuffer.allocateDirect(size);
+      if (inputs[i] == null || inputs[i].capacity() != size) inputs[i] = ByteBuffer.allocateDirect(size);
     }
   }
   /**
@@ -429,6 +432,8 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       LIVE.remove(decoder);
     }
     if (audio != null) audio.close();
+    ByteBuffer[] inputs = ReflectionHelpers.getField(this, "inputBuffers");
+    if (inputs != null) java.util.Arrays.fill(inputs, null);
   }
 
   private ByteBuffer outputBuffer(int index) {
@@ -445,7 +450,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     private final int[] size = new int[2];
     private ByteBuffer input;
     private ByteBuffer rgba;
-    private final Bitmap[] pool = new Bitmap[3];
+    private final Bitmap[] pool = new Bitmap[2];
     private static final boolean AT_VIEW_SIZE = !"false".equals(System.getProperty("apksim.videoAtViewSize"));
     private static final int STEADY_PICTURES = 10;
     private int outW;
@@ -475,6 +480,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       this.surface = surface;
       VideoSurfaces.codecConfigured(surface);
       close();
+      closed = false;
       blank = dev.apksim.Features.video() == dev.apksim.Features.Video.BLANK;
       // A native decoder that reorders leaves nothing to hold back; blank has none and orders as the Mac does.
       if (VideoToolbox.REORDERS) depth = blank ? 2 : 0;
@@ -644,22 +650,37 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       nextPicture = 0;
     }
 
+    private final Object inputLock = new Object();
+    private final Object rgbaLock = new Object();
+    private volatile boolean closed;
+
     private int decode(ByteBuffer data) {
-      int n = stage(data);
-      return VideoToolbox.nativeDecode(handle, input, 0, n, size);
+      synchronized (inputLock) {
+        if (closed || handle == 0) return -1;
+        int n = stage(data);
+        return VideoToolbox.nativeDecode(handle, input, 0, n, size);
+      }
     }
 
     /** Linux: [data] to libavcodec with [pts]. Negative: error. */
     private int send(ByteBuffer data, long pts) {
-      int n = stage(data);
-      if (n == 0) return 0;
-      return VideoToolbox.nativeSend(handle, input, 0, n, pts);
+      synchronized (inputLock) {
+        if (closed || handle == 0) return -1;
+        int n = stage(data);
+        if (n == 0) return 0;
+        return VideoToolbox.nativeSend(handle, input, 0, n, pts);
+      }
     }
 
-    /** Copies [data] into the direct buffer the natives read; returns its length. */
+    /** Copies [data] into the direct buffer the natives read; returns its length. Caller holds {@link #inputLock}. */
     private int stage(ByteBuffer data) {
       int n = data.remaining();
-      if (input == null || input.capacity() < n) input = ByteBuffer.allocateDirect(Math.max(n, 1 << 20));
+      if (input == null || input.capacity() < n) {
+        ByteBuffer old = input;
+        input = null;
+        dev.apksim.DirectBuffers.free(old);
+        input = ByteBuffer.allocateDirect(Math.max(n, 1 << 20));
+      }
       input.clear();
       input.put(data).flip();
       return n;
@@ -719,14 +740,26 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
         h = Math.min(h, view[1]);
       }
       if (w <= 0 || h <= 0) return;
-      if (rgba == null || rgba.capacity() < w * h * 4) rgba = ByteBuffer.allocateDirect(w * h * 4);
-      rgba.clear();
-      if (!VideoToolbox.nativePictureToRgba(picture, w, h, rgba, VideoToolbox.BITMAP_BGRA)) return;
-      rgba.limit(w * h * 4);
-      Bitmap b = pool[next];
-      if (b == null || b.getWidth() != w || b.getHeight() != h) pool[next] = b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-      next = (next + 1) % pool.length;
-      b.copyPixelsFromBuffer(rgba);
+      Bitmap b;
+      synchronized (rgbaLock) {
+        if (closed) return;
+        if (rgba == null || rgba.capacity() < w * h * 4) {
+          ByteBuffer old = rgba;
+          rgba = null;
+          dev.apksim.DirectBuffers.free(old);
+          rgba = ByteBuffer.allocateDirect(w * h * 4);
+        }
+        rgba.clear();
+        if (!VideoToolbox.nativePictureToRgba(picture, w, h, rgba, VideoToolbox.BITMAP_BGRA)) return;
+        rgba.limit(w * h * 4);
+        b = pool[next];
+        if (b == null || b.getWidth() != w || b.getHeight() != h) {
+          // Do not recycle the replaced bitmap: VideoSurfaces or a recorded display list may still reference it.
+          pool[next] = b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        }
+        next = (next + 1) % pool.length;
+        b.copyPixelsFromBuffer(rgba);
+      }
       VideoSurfaces.publish(target, b);
       if (!drewOne) {
         drewOne = true;
@@ -752,9 +785,23 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     }
 
     void close() {
+      closed = true;
       dropPictures();
-      VideoToolbox.destroy(handle);
-      handle = 0;
+      synchronized (inputLock) {
+        VideoToolbox.destroy(handle);
+        handle = 0;
+        ByteBuffer old = input;
+        input = null;
+        dev.apksim.DirectBuffers.free(old);
+      }
+      synchronized (rgbaLock) {
+        // Drop references without recycling: VideoSurfaces.Entry.picture may still hold the last published frame for an
+        // attached TextureView/SurfaceView, and recycling would throw in Canvas.throwIfCannotDraw.
+        java.util.Arrays.fill(pool, null);
+        ByteBuffer old = rgba;
+        rgba = null;
+        dev.apksim.DirectBuffers.free(old);
+      }
     }
   }
 

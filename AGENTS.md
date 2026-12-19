@@ -199,7 +199,7 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   but Host's loop may move the clock in a running instance. The Choreographer is paused with a 1 ms frame delay, and
   vsync grid lines come from `lineAtOrBefore`/`lineAfter` (an inexact inverse once spun a core). host.md "Rules".
 - Some apps step their shader clocks at 30 Hz on purpose (the owner's does): measure 120 fps on interactions or the
-  test app's Shader tab. Keep the young generation small (`-Xmn64m`): 256 MB gave 12-50 ms GC pauses mid-scroll.
+  test app's Shader tab. Keep the young generation small (`-Xmn16m` for apps, `-Xmn64m` for test runs): 256 MB gave 12-50 ms GC pauses mid-scroll.
 - **Code that runs for every app** (startup, shadows) must reference only JDK and framework types, never a class
   that references a library an APK may lack (org.webrtc, OkHttp): such APKs then fail to start with
   NoClassDefFoundError. `train.sh` trains on the test app, where that shows as a failed stage.

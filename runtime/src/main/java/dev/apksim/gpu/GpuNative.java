@@ -16,9 +16,21 @@ final class GpuNative {
 
   static native long compile(String source, String[] errorOut);
 
+  /** Loads a compiled native NEON SIMD shader dylib (returned handle has LSB set; 0 on failure). */
+  static native long loadCpuPipeline(String dylibPath);
+
   static native long submit(long pipeline, ByteBuffer uniforms, int uniformBytes, float[] transform, int w, int h);
 
   static native boolean collect(long handle, ByteBuffer out);
+
+  /**
+   * Waits for a submitted compute pass and returns a direct ByteBuffer view of its packed BGRA output buffer (zero
+   * copy), or null on failure. Caller MUST invoke {@link #releaseHandle(long)} in a {@code finally} block after reading.
+   */
+  static native ByteBuffer collectView(long handle);
+
+  /** Releases a handle after {@link #collectView(long)} (returns its Metal buffer to the pool). */
+  static native void releaseHandle(long handle);
 
   /** A w x h BGRA texture for an effect's input image, or 0. */
   static native long newInput(int w, int h);
@@ -40,6 +52,10 @@ final class GpuNative {
    * (u0, v0) + (x + 0.5, y + 0.5) * (du, dv).
    */
   static native boolean resample(long input, float u0, float v0, float du, float dv, int w, int h, ByteBuffer out);
+
+  /** CPU bilinear resample of [src] into w x h packed pixels in [out] without initializing Metal. */
+  static native boolean resampleCpu(ByteBuffer src, int srcW, int srcH, int srcRowBytes, float u0, float v0, float du, float dv,
+      int w, int h, ByteBuffer out);
 
   static native boolean render(long pipeline, ByteBuffer uniforms, int uniformBytes, float[] transform, int w, int h, ByteBuffer out);
 

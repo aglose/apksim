@@ -377,7 +377,7 @@ public class SimRunner extends RobolectricTestRunner {
      * reads android.os.Build, whose class must initialize inside the sandbox (from Main it broke the launch).
      */
     private static synchronized void conscryptAhead() {
-      if (conscryptStarted || !Boolean.parseBoolean(System.getProperty("apksim.initAhead", "true"))) return;
+      if (conscryptStarted || Standby.requested() || !Boolean.parseBoolean(System.getProperty("apksim.initAhead", "true"))) return;
       conscryptStarted = true;
       Thread t = new Thread(() -> {
         try {

@@ -30,7 +30,6 @@ public class TrackedRuntimeShader extends RuntimeShader {
   private record Compiled(AgslTranslator.Program program, long pipeline, String why, Reason fallback, long[] uses) {}
 
   private static final Map<String, Compiled> PROGRAMS = new HashMap<>();
-  private static ByteBuffer scratch;
 
   /** Debug summary: for each shader program, whether it runs on the GPU and how much it was used. */
   public static synchronized String report() {
@@ -90,6 +89,8 @@ public class TrackedRuntimeShader extends RuntimeShader {
   private static final int MAX_SLOTS = 32;
   /** Frame counter incremented once per rendered frame in {@link #sweep()}. */
   private static long currentFrame;
+  /** Set by {@code HwRenderer} while the raster thread is reading the previous frame's bitmaps. */
+  public static volatile boolean rasterBusy;
 
   /**
    * Per-draw-site state. One RuntimeShader instance may be shared by many cards/draws in the same frame,
@@ -100,7 +101,7 @@ public class TrackedRuntimeShader extends RuntimeShader {
   private static final class Slot {
     final WeakReference<Object> owner;
     final Bitmap[] bitmaps = new Bitmap[2];
-    int nextBuf;
+    int activeBuf = -1;
     BitmapShader output;
     long lastFrame = -1;
     long lastDrawn;
@@ -139,19 +140,32 @@ public class TrackedRuntimeShader extends RuntimeShader {
       hasUniforms = true;
     }
 
-    /** Turns the pixels in scratch into the bitmap shader drawn in place of this shader. */
-    void publish(int x, int y, int w, int h) {
+    /** Turns the pixels in {@code pixels} into the bitmap shader drawn in place of this shader. */
+    void publish(ByteBuffer pixels, int x, int y, int w, int h) {
       int bytes = w * h * 4;
-      int idx = nextBuf;
-      nextBuf ^= 1;
+      int idx;
+      if (!rasterBusy) {
+        idx = 0;
+        bitmaps[1] = null;
+      } else {
+        idx = activeBuf == 0 ? 1 : 0;
+      }
+      activeBuf = idx;
       Bitmap b = bitmaps[idx];
       if (b == null || b.getWidth() != w || b.getHeight() != h) {
         b = bitmaps[idx] = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
       }
-      scratch.position(0).limit(bytes);
-      b.copyPixelsFromBuffer(scratch);
-      scratch.clear();
+      pixels.position(0).limit(bytes);
+      b.copyPixelsFromBuffer(pixels);
       output = makeOutput(b, x, y);
+    }
+
+    void dropBitmaps() {
+      // Drop references without recycling: a retained display list or BitmapShader may still reference these bitmaps.
+      java.util.Arrays.fill(bitmaps, null);
+      activeBuf = -1;
+      output = null;
+      hasUniforms = false;
     }
   }
 
@@ -207,10 +221,13 @@ public class TrackedRuntimeShader extends RuntimeShader {
       try {
         GpuNative.ensureLoaded();
         AgslTranslator.Program p = AgslTranslator.translate(source);
+        long pipeline = AgslCpuCompiler.compile(source);
         String[] error = new String[1];
-        long pipeline = GpuNative.compile(p.msl(), error);
         if (pipeline == 0) {
-          System.err.println("[apksim] shader stays on the CPU, Metal rejected it: " + firstLine(error[0]));
+          pipeline = GpuNative.compile(p.msl(), error);
+          if (pipeline == 0) {
+            System.err.println("[apksim] shader stays on the CPU, Metal rejected it: " + firstLine(error[0]));
+          }
         }
         c = new Compiled(p, pipeline, pipeline == 0 ? firstLine(error[0]) : null, Reason.shaderCompile, new long[3]);
       } catch (AgslTranslator.Unsupported e) {
@@ -448,13 +465,18 @@ public class TrackedRuntimeShader extends RuntimeShader {
         // per canvas would fill the slots with canvases an app makes per draw.
         if (!buildTransform(x, y)) return Reason.shaderMatrix.reject();
         long handle = submit(inputTextures, w, h);
-        if (handle == 0 || !GpuNative.collect(handle, scratchFor(w, h))) return Reason.shaderMetal.reject();
-        if (immediate == null || immediate.getWidth() != w || immediate.getHeight() != h) {
-          immediate = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        if (handle == 0) return Reason.shaderMetal.reject();
+        try {
+          ByteBuffer pixels = GpuNative.collectView(handle);
+          if (pixels == null) return Reason.shaderMetal.reject();
+          if (immediate == null || immediate.getWidth() != w || immediate.getHeight() != h) {
+            immediate = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+          }
+          pixels.position(0).limit(w * h * 4);
+          immediate.copyPixelsFromBuffer(pixels);
+        } finally {
+          GpuNative.releaseHandle(handle);
         }
-        scratch.position(0).limit(w * h * 4);
-        immediate.copyPixelsFromBuffer(scratch);
-        scratch.clear();
         renders++;
         compiled.uses()[0]++;
         return makeOutput(immediate, x, y);
@@ -471,13 +493,24 @@ public class TrackedRuntimeShader extends RuntimeShader {
       if (sameArea && slot.uniformsMatch(uniforms, uniformBytes) && inputSig == slot.lastInputSignature) {
         if (slot.pending != 0) {
           // Animation just stopped on the previous frame: publish its pending result now.
-          long c0 = System.nanoTime();
-          boolean ok = GpuNative.collect(slot.pending, slot.pendingFits(w, h) ? scratchFor(w, h) : null);
-          collectNanos += System.nanoTime() - c0;
+          long pending = slot.pending;
           slot.pending = 0;
-          long p0 = System.nanoTime();
-          if (ok && slot.pendingFits(w, h)) slot.publish(x, y, w, h);
-          publishNanos += System.nanoTime() - p0;
+          boolean fits = slot.pendingFits(w, h);
+          try {
+            long c0 = System.nanoTime();
+            ByteBuffer pixels = fits ? GpuNative.collectView(pending) : null;
+            collectNanos += System.nanoTime() - c0;
+            if (pixels != null) {
+              long p0 = System.nanoTime();
+              slot.publish(pixels, x, y, w, h);
+              publishNanos += System.nanoTime() - p0;
+            } else if (!fits) {
+              GpuNative.collect(pending, null);
+              pending = 0;
+            }
+          } finally {
+            if (pending != 0) GpuNative.releaseHandle(pending);
+          }
         }
         slot.lastDrawn = System.nanoTime();
         reuses++;
@@ -488,15 +521,23 @@ public class TrackedRuntimeShader extends RuntimeShader {
       boolean pipeline = allowPipeline && sameArea;
       if (slot.pending != 0) {
         // Last frame's GPU work: normally done by now. Only read back if we will publish it.
-        boolean keep = pipeline && slot.pendingFits(w, h);
-        long c0 = System.nanoTime();
-        boolean ok = GpuNative.collect(slot.pending, keep ? scratchFor(w, h) : null);
-        collectNanos += System.nanoTime() - c0;
+        long pending = slot.pending;
         slot.pending = 0;
-        if (ok && keep) {
-          long p0 = System.nanoTime();
-          slot.publish(x, y, w, h);
-          publishNanos += System.nanoTime() - p0;
+        boolean keep = pipeline && slot.pendingFits(w, h);
+        try {
+          long c0 = System.nanoTime();
+          ByteBuffer pixels = keep ? GpuNative.collectView(pending) : null;
+          collectNanos += System.nanoTime() - c0;
+          if (pixels != null) {
+            long p0 = System.nanoTime();
+            slot.publish(pixels, x, y, w, h);
+            publishNanos += System.nanoTime() - p0;
+          } else if (!keep) {
+            GpuNative.collect(pending, null);
+            pending = 0;
+          }
+        } finally {
+          if (pending != 0) GpuNative.releaseHandle(pending);
         }
       }
       slot.lastDrawn = System.nanoTime();
@@ -511,8 +552,14 @@ public class TrackedRuntimeShader extends RuntimeShader {
       } else {
         // First appearance, move/resize, or offscreen Canvas: wait for exact pixels for this draw.
         long handle = submit(inputTextures, w, h);
-        if (!GpuNative.collect(handle, scratchFor(w, h))) return Reason.shaderMetal.reject();
-        slot.publish(x, y, w, h);
+        if (handle == 0) return Reason.shaderMetal.reject();
+        try {
+          ByteBuffer pixels = GpuNative.collectView(handle);
+          if (pixels == null) return Reason.shaderMetal.reject();
+          slot.publish(pixels, x, y, w, h);
+        } finally {
+          GpuNative.releaseHandle(handle);
+        }
       }
       renderNanos += System.nanoTime() - t0;
       renders++;
@@ -568,10 +615,20 @@ public class TrackedRuntimeShader extends RuntimeShader {
           boolean dead = slot.owner.get() == null;
           boolean idle = slot.lastDrawn - stale <= 0;
           if (dead || idle) {
-            boolean keep = !dead && slot.pendingFits(slot.lastW, slot.lastH);
-            boolean ok = GpuNative.collect(slot.pending, keep ? scratchFor(slot.pendingW, slot.pendingH) : null);
+            long pending = slot.pending;
             slot.pending = 0;
-            if (ok && keep) slot.publish(slot.lastX, slot.lastY, slot.lastW, slot.lastH);
+            boolean keep = !dead && slot.pendingFits(slot.lastW, slot.lastH);
+            try {
+              ByteBuffer pixels = keep ? GpuNative.collectView(pending) : null;
+              if (pixels != null) {
+                slot.publish(pixels, slot.lastX, slot.lastY, slot.lastW, slot.lastH);
+              } else if (!keep) {
+                GpuNative.collect(pending, null);
+                pending = 0;
+              }
+            } finally {
+              if (pending != 0) GpuNative.releaseHandle(pending);
+            }
           } else {
             anyPending = true;
           }
@@ -585,20 +642,40 @@ public class TrackedRuntimeShader extends RuntimeShader {
           if (slot.pending != 0) continue;
           boolean dead = slot.owner.get() == null;
           boolean idle = slot.lastDrawn - stale <= 0;
-          if (dead || (idle && shader.slots.size() > 1)) si.remove();
+          if (dead || (idle && shader.slots.size() > 1)) {
+            slot.dropBitmaps();
+            si.remove();
+          }
         }
         if (shader.slots.isEmpty()) it.remove();
       }
     }
   }
 
-  private static ByteBuffer scratchFor(int w, int h) {
-    int bytes = w * h * 4;
-    if (scratch == null || scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(Math.max(bytes, 1 << 20)).order(ByteOrder.nativeOrder());
-    return scratch;
-  }
-
+  /**
+   * Releases cached shader output bitmaps and collects any stale pending GPU work when the instance is idle or under
+   * memory pressure. Without this, leaving an animated shader screen keeps its double-buffered ~9 MB output bitmaps
+   * pinned indefinitely.
+   */
   static void trimIdle() {
-    scratch = null;
+    synchronized (TrackedRuntimeShader.class) {
+      for (Iterator<TrackedRuntimeShader> it = IN_FLIGHT.iterator(); it.hasNext(); ) {
+        TrackedRuntimeShader shader = it.next();
+        for (Slot slot : shader.slots) {
+          if (slot.pending != 0) {
+            GpuNative.collect(slot.pending, null);
+            slot.pending = 0;
+          }
+        }
+        it.remove();
+      }
+      for (Iterator<TrackedRuntimeShader> it = WITH_SLOTS.iterator(); it.hasNext(); ) {
+        TrackedRuntimeShader shader = it.next();
+        shader.immediate = null;
+        for (Slot slot : shader.slots) slot.dropBitmaps();
+        shader.slots.clear();
+        it.remove();
+      }
+    }
   }
 }
