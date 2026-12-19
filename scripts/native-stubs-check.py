@@ -6,7 +6,7 @@ missing functions return, what they leave in the caller's variables, that each n
 the last slot still get a stub that says so. Usage: scripts/native-stubs-check.py [LIBRARY]
 """
 import ctypes as C
-import os, subprocess, sys, tempfile
+import os, signal, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,7 +15,7 @@ MINUS_ONE = 2**64 - 1
 
 def checks(path):
     lib = C.CDLL(path)
-    lib.missing_stub.restype = C.c_void_p
+    lib.missing_stub.restype = lib.bionic_lookup.restype = C.c_void_p
     failed = 0
 
     def call(name, *args, ret=C.c_uint64):
@@ -64,6 +64,32 @@ def checks(path):
     call("glGetShaderInfoLog", 1, 8, C.byref(length), text)
     check("glGetShaderInfoLog is empty", (length.value, text.value), (0, b""))
     call("glGetIntegerv", 0x821D, 0)  # NULL is not written through
+    # The seventh argument, which x86_64 passes on the stack.
+    size, kind, text = C.c_int32(-7), C.c_int32(-7), C.create_string_buffer(b"garbage")
+    call("glGetActiveUniform", 1, 0, 8, C.byref(length), C.byref(size), C.byref(kind), text)
+    check("glGetActiveUniform has no name", (length.value, size.value, kind.value, text.value), (0, 0, 0, b""))
+    # An error number leaves errno alone.
+    lib.common_lookup.restype = C.c_void_p
+    call("inotify_init1", 0)
+    errno = C.CFUNCTYPE(C.POINTER(C.c_int))(lib.bionic_lookup(b"__errno"))()
+    check("a failed call's errno is ENOSYS", errno[0], 38)
+    errno[0] = 0
+    call("pthread_mutexattr_setprotocol", 0, 0)
+    check("an error number sets no errno", errno[0], 0)
+
+    # tgkill: a bad signal, none, one the app handles (dropped), and abort's, which ends the process on Linux.
+    tgkill = C.CFUNCTYPE(C.c_int, C.c_int, C.c_int, C.c_int)(lib.common_lookup(b"tgkill"))
+    me = os.getpid(), threading.get_native_id()
+    check("tgkill with signal 99 is -1", tgkill(*me, 99), -1)
+    check("tgkill with signal 0 is 0", tgkill(*me, 0), 0)
+    C.CFUNCTYPE(C.c_void_p, C.c_int, C.c_void_p)(lib.common_lookup(b"signal"))(10, 4096)
+    check("tgkill of a handled SIGUSR1 is dropped", tgkill(*me, 10), 0)
+    child = os.fork()
+    if not child:
+        tgkill(os.getpid(), threading.get_native_id() if sys.platform == "darwin" else os.getpid(), 6)
+        os._exit(0)
+    status = os.waitpid(child, 0)[1]
+    check("tgkill with SIGABRT", os.WTERMSIG(status), 0 if sys.platform == "darwin" else signal.SIGABRT)
 
     # A slot per name, not per library that imports it, and stubs for every name past them.
     check("a name has one stub", lib.missing_stub(b"inotify_init1"), lib.missing_stub(b"inotify_init1"))

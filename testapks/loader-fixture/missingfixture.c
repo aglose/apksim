@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 static char err[256];
@@ -22,6 +23,12 @@ static const char *check(void) {
   if (BAD(name)) FAIL("glGetStringi returned -1");
   if (name) FAIL("glGetStringi returned %p with no context", (const void *)name);
   for (GLint i = 0; i < count; i++) if (!glGetStringi(GL_EXTENSIONS, (GLuint)i)) FAIL("%d extensions, number %d is NULL", count, i);
+  // Shader introspection, whose name buffer is the seventh argument (on the stack on x86_64).
+  struct { GLsizei length; GLint size; GLenum type; char name[8]; char after[8]; } u = {-7, -7, 7, "garbage", "garbage"};
+  glGetActiveUniform(1, 0, sizeof u.name, &u.length, &u.size, &u.type, u.name);
+  if (memcmp(u.after, "garbage", 8)) FAIL("glGetActiveUniform wrote past the name");
+  glGetActiveAttrib(1, 0, sizeof u.name, &u.length, &u.size, &u.type, u.name);
+  if (memcmp(u.after, "garbage", 8)) FAIL("glGetActiveAttrib wrote past the name");
   int errors = 0;
   while (glGetError() != GL_NO_ERROR) if (++errors > 100) FAIL("glGetError never ends");
   if (glMapBufferRange(GL_ARRAY_BUFFER, 0, 4, GL_MAP_READ_BIT)) FAIL("glMapBufferRange returned a pointer with no context");

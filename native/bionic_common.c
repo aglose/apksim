@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 
 #include "elfloader.h"
 #include "ndk_returns.h"
@@ -33,6 +36,7 @@ static const char kinds[KINDS] = {'-', '0', 'E'};
 // What a failing call leaves in variables a caller reads without looking at the result first (GL calls return
 // nothing): zeros, as a GL without objects, extensions or a compiled shader would answer. count: 0 is one element, N
 // the number in argument N - 1, -N one element if argument N - 1 (a buffer's size) is above 0.
+// Each name's entries are together.
 typedef struct { const char *name; signed char arg, size, count; } Out;
 static const Out outs[] = {
     {"eglChooseConfig", 4, 4, 0}, {"eglGetConfigAttrib", 3, 4, 0}, {"eglGetConfigs", 3, 4, 0}, {"eglInitialize", 1, 4, 0},
@@ -51,12 +55,23 @@ static const Out outs[] = {
     {"glGenTextures", 1, 4, 1}, {"glGenTransformFeedbacks", 1, 4, 1}, {"glGenVertexArrays", 1, 4, 1}, {"glGenVertexArraysOES", 1, 4, 1},
 };
 
-typedef struct { const char *name; char kind; _Atomic int calls; } Stub;
+enum { OUTS = sizeof outs / sizeof outs[0] };
+
+typedef struct { const char *name; char kind; unsigned char out, out_end; _Atomic int calls; } Stub;  // its entries in outs
+_Static_assert(OUTS < 256, "Stub's out");
 static Stub stubs[STUBS + KINDS];
 static int stub_count;
 
 // eglGetError is a loop's condition (until EGL_SUCCESS), and the reason for the call that failed before it.
 static __thread int egl_failed;
+
+// Where stub_common (below) leaves the arguments: the registers' first, and on x86_64 the caller's stack, with the
+// seventh and on, behind the saved rbp and the return address.
+#ifdef __x86_64__
+enum { REGISTERS = 6, STACK_GAP = 2 };
+#else
+enum { REGISTERS = 8, STACK_GAP = 0 };  // nothing in outs has a ninth
+#endif
 
 uint64_t stub_hit(int i, const uint64_t *args) {
   Stub *s = &stubs[i];
@@ -67,11 +82,10 @@ uint64_t stub_hit(int i, const uint64_t *args) {
             calls == 19 ? " (further calls are not logged)" : "");
   }
   if (s->name) {
-    for (size_t o = 0; o < sizeof outs / sizeof outs[0]; o++) {
-      const Out *out = &outs[o];
-      if (strcmp(out->name, s->name)) continue;
+    for (const Out *out = &outs[s->out]; out < &outs[s->out_end]; out++) {
       int n = out->count > 0 ? (int)args[out->count - 1] : out->count < 0 ? (int)args[-out->count - 1] > 0 : 1;
-      if (args[out->arg] && n > 0) memset((void *)args[out->arg], 0, (size_t)n * (size_t)out->size);
+      uint64_t to = args[out->arg + (out->arg >= REGISTERS ? STACK_GAP : 0)];
+      if (to && n > 0) memset((void *)to, 0, (size_t)n * (size_t)out->size);
     }
     if (!strcmp(s->name, "eglGetError")) {
       int failed = egl_failed;
@@ -80,8 +94,9 @@ uint64_t stub_hit(int i, const uint64_t *args) {
     }
     if (!strncmp(s->name, "egl", 3)) egl_failed = 1;
   }
+  if (s->kind == 'E') return A_ENOSYS;
   fail(ENOSYS);
-  return s->kind == '0' ? 0 : s->kind == 'E' ? A_ENOSYS : (uint64_t)-1;
+  return s->kind == '0' ? 0 : (uint64_t)-1;
 }
 
 // The stubs: each loads its number and jumps to stub_common, which hands stub_hit the six or eight integer argument
@@ -128,6 +143,10 @@ void *missing_stub(const char *name) {
     if (copy) {
       stubs[stub_count].name = copy;
       stubs[stub_count].kind = kind;
+      int out = 0;
+      while (out < OUTS && strcmp(outs[out].name, name)) out++;
+      stubs[stub_count].out = stubs[stub_count].out_end = (unsigned char)out;
+      while (out < OUTS && !strcmp(outs[out].name, name)) stubs[stub_count].out_end = (unsigned char)++out;
       return stub_table + STUB_SIZE * stub_count++;
     }
   }
@@ -183,7 +202,7 @@ static int signal_a2d(int s) {
 #endif
 }
 // A signal sent to this process that the app has a handler for would meet the default action here, which ends the
-// process for most: it is dropped, as tgkill's are. One that ends the process on purpose still does.
+// process for most: it is dropped. One that ends the process on purpose still does.
 static int dropped(int s) {
   int fatal = s == 4 || s == 5 || s == 6 || s == 7 || s == 8 || s == 9 || s == 11 || s == 15;  // ILL TRAP ABRT BUS FPE KILL SEGV TERM
   return s > 0 && s <= 64 && handled[s] && !fatal;
@@ -206,7 +225,14 @@ static int s_pthread_kill(pthread_t t, int s) {
   int h = signal_a2d(s);
   return h < 0 ? EINVAL : bionic_errno_to_android(pthread_kill(t, h));
 }
-static int s_tgkill(int tgid, int tid, int sig) { return 0; }
+// macOS has no tgkill, and no thread for a Linux tid: nothing is sent there.
+static int s_tgkill(int tgid, int tid, int s) {
+  if (s < 0 || s > 64) return fail(EINVAL);
+#ifdef __linux__
+  if (tgid != getpid() || !dropped(s)) return result((int)syscall(SYS_tgkill, tgid, tid, s));
+#endif
+  return 0;
+}
 static char *s_strsignal(int s) {
   int h = signal_a2d(s);
   static __thread char text[32];

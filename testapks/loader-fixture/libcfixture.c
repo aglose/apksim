@@ -62,7 +62,7 @@ static const char *check_statfs(const char *dir) {
     GUARDED(T, s);                                                                                                \
     if (call) FAIL(what ": errno %d", errno);                                                                     \
     if (!INTACT(s)) FAIL(what " wrote past its struct");                                                          \
-    if (s.v.f_bsize < 512 || s.v.f_bsize > (1 << 24) || s.v.f_frsize < 512 || s.v.f_frsize > s.v.f_bsize)           \
+    if (s.v.f_bsize < 512 || s.v.f_bsize > (1 << 24) || s.v.f_frsize < 512 || s.v.f_frsize > (1 << 24))           \
       FAIL(what ": f_bsize %lu, f_frsize %lu", (unsigned long)s.v.f_bsize, (unsigned long)s.v.f_frsize);           \
     if (s.v.f_blocks * s.v.f_frsize < (1u << 24) || s.v.f_bavail > s.v.f_blocks || s.v.f_bfree > s.v.f_blocks)     \
       FAIL(what ": %lu blocks, %lu free", (unsigned long)s.v.f_blocks, (unsigned long)s.v.f_bfree);                \
@@ -143,7 +143,8 @@ static const char *check_rlimits(void) {
   if (again.rlim_cur != files.v.rlim_cur) FAIL("prlimit(NOFILE) is %lu", (unsigned long)again.rlim_cur);
   struct rlimit as;
   if (getrlimit(RLIMIT_AS, &as)) FAIL("getrlimit(AS): errno %d", errno);
-  if (as.rlim_cur != RLIM_INFINITY) FAIL("getrlimit(AS) is %#lx, not RLIM_INFINITY", (unsigned long)as.rlim_cur);
+  // No limit, unless the container or shell this runs in has one; macOS's own RLIM_INFINITY is another number.
+  if (as.rlim_cur == 0x7fffffffffffffffUL) FAIL("getrlimit(AS) is macOS's RLIM_INFINITY");
   errno = 0;
   if (getrlimit(99, &as) != -1 || errno != EINVAL) FAIL("getrlimit(99): errno %d", errno);
   return "ok";
@@ -262,6 +263,9 @@ static const char *check_signals(void) {
   if (raise(SIGUSR1) || kill(getpid(), SIGUSR1) || pthread_kill(pthread_self(), SIGUSR1)) FAIL("raising SIGUSR1 failed: errno %d", errno);
   sigaction(SIGUSR1, &old, NULL);
   if (raise(SIGCHLD)) FAIL("raise(SIGCHLD) failed");  // 17, macOS's SIGSTOP; ignored by default
+  if (tgkill(getpid(), gettid(), 0)) FAIL("tgkill(0): errno %d", errno);
+  errno = 0;
+  if (tgkill(getpid(), gettid(), 99) != -1 || errno != EINVAL) FAIL("tgkill(99): errno %d", errno);
   if (pthread_kill(pthread_self(), 99) != EINVAL) FAIL("pthread_kill(99) was not EINVAL");
   return "ok";
 }

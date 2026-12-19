@@ -232,7 +232,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   other flags, UTIME_NOW and UTIME_OMIT); `sysconf`'s `_SC_PAGE_SIZE`, `_SC_OPEN_MAX`, `_SC_CHILD_MAX`. The multibyte functions (`mbrtowc` and the rest, also `<uchar.h>`) are apksim's own
   on both hosts, always UTF-8: macOS's mbstate_t is 128 bytes against 8, and both hosts convert by the process's locale.
   `kill`, `raise` and `pthread_kill` translate signal numbers (SIGUSR1 was SIGBUS); one the app has a handler for is
-  dropped, since handlers are never installed, unless it is a fatal one. `sigaltstack` keeps what the library sets and
+  dropped, since handlers are never installed, unless it is a fatal one. `tgkill` does the same on Linux; on the Mac,
+  which has no thread for a Linux tid, it checks the number and sends nothing, so a library that ends the process this
+  way runs on. `sigaltstack` keeps what the library sets and
   changes nothing: the thread's stack is the JVM's (issue 876). Not done: `getpwuid`'s struct passwd, `localeconv`'s
   order, `sigwait`, `isatty` of 0 to 2, and `android.system.Os.uname()` (null: no shadow).
 - Variadic functions on the Mac: every one the NDK declares, and every one taking a `va_list`, has an entry in
