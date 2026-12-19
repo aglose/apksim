@@ -279,7 +279,7 @@ def silence_inside(mine, pcm, ch):
     loud = [i for i, r in enumerate(rms) if r > 10 ** (-40 / 20)]
     if not loud or not per:
         return 0, 0, 0
-    excused = set()
+    excused, breaks = set(), []
     for i in range(len(mine) - 1):
         if abs(mine[i + 1][1] - mine[i][1] - 20000) <= 1:
             continue
@@ -292,19 +292,22 @@ def silence_inside(mine, pcm, ch):
         amp = 32768 * 10 ** (-40 / 20)
         j = max((s for s in range(last * w, (last + 1) * w) if abs(left[s]) > amp), default=last * w)
         sound_end = mine[j // per][1] + (j % per + 1) * 1000 / 48
-        if os.environ.get("SAC_DEBUG"):
-            print("     break after packet %d (window %d): step %.1f ms, sound ends at window %d, the next stream %.1f ms after it; rms dB %s" % (i, end, (mine[i + 1][1] - mine[i][1]) / 1000, last, (mine[i + 1][1] + 6500 - sound_end) / 1000,
-                  " ".join("%.0f" % (20 * math.log10(r + 1e-9)) for r in rms[end - 6:end + 4])))
+        gap = mine[i + 1][1] + 6500 - sound_end
+        breaks.append("     break after packet %d: the next stream starts at %.3f s, %.1f ms after the last packet's time and %.1f ms after the last sound (%.3f s)%s; dB from %.3f s: %s" % (
+            i, (end - loud[0]) * w / 48000, (mine[i + 1][1] - mine[i][1]) / 1000, gap / 1000, (last - loud[0]) * w / 48000, ", excused" if gap > 30000 else "",
+            (max(end - 6, 0) - loud[0]) * w / 48000, " ".join("%.0f" % (20 * math.log10(r + 1e-9)) for r in rms[max(end - 6, 0):end + 4])))
         # The next stream's sound starts a lookahead (6.5 ms, 1.3 windows) after its first packet's time: the decoder
         # gives the encoder's held samples first, so both window `end` (0-5 ms) and `end + 1` (5-10 ms) can be quiet.
-        if mine[i + 1][1] + 6500 - sound_end > 30000:
+        if gap > 30000:
             excused.update(range(last + 1, end + 2))
     quiet = [i for i in range(loud[0], loud[-1] + 1) if rms[i] < 10 ** (-50 / 20)]
     counted = [i for i in quiet if i not in excused]
     if counted:
         print("     silent windows at (s): " + " ".join("%.3f" % ((i - loud[0]) * w / 48000) for i in counted))
-        if os.environ.get("SAC_DEBUG"):
-            print("     (windows %s, first loud %d)" % (counted, loud[0]))
+    # Each place a stream ended, on a failure: a silent window beside none of them was inside a stream (the encoder's or
+    # the server's), one beside a gap of 30 ms or less was a short underrun.
+    if breaks and (counted or os.environ.get("SAC_DEBUG")):
+        print("\n".join(breaks))
     return len(counted), (loud[-1] - loud[0] + 1) * w / 48000, len(quiet) - len(counted)
 
 
