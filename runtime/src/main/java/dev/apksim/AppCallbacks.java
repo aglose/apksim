@@ -2,6 +2,7 @@ package dev.apksim;
 
 import android.app.Application;
 import android.content.ComponentCallbacks;
+import android.content.Context;
 import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -231,10 +232,28 @@ final class AppCallbacks {
     return path != null && path.contains("/cache/cds/");
   }
 
-  /** Records who registers Application callbacks (test runs only; otherwise the framework's calls, unchanged). */
+  /**
+   * Records who registers Application callbacks (test runs only; otherwise the framework's calls, unchanged), and names
+   * the process before the Application has its context.
+   */
   @Implements(Application.class)
   public static class ShadowSimApplication extends ShadowApplication {
     @RealObject private Application self;
+
+    /**
+     * The process is the one the application names ({@code <application android:process>}) and by default the package:
+     * Robolectric always binds the package's name, which Application.getProcessName() then answers, and leaves
+     * Process.myProcessName() empty.
+     */
+    @Override
+    public void callAttach(Context context) {
+      String process = context.getApplicationInfo() == null ? null : context.getApplicationInfo().processName;
+      if (process != null && !"android".equals(context.getPackageName())) {
+        ShadowApplication.setProcessName(process);
+        org.robolectric.shadows.ShadowProcess.setProcessName(process);
+      }
+      super.callAttach(context);
+    }
 
     @Implementation
     protected void registerActivityLifecycleCallbacks(Application.ActivityLifecycleCallbacks callback) {

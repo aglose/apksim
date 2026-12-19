@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The manifest fixture's test APK: the same install facts in a test run (apksim's instrument option). Only the test
+     class: JUnit and androidx.test's InstrumentationRegistry are the runtime's, so it runs on apksim alone. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.manifestfixture.test">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <instrumentation android:name="androidx.test.runner.AndroidJUnitRunner" android:targetPackage="dev.apksim.manifestfixture" />
+    <application />
+</manifest>

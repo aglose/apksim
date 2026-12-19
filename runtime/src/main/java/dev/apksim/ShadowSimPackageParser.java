@@ -2,6 +2,8 @@ package dev.apksim;
 
 import static org.robolectric.util.reflector.Reflector.reflector;
 
+import android.content.pm.ApplicationInfo;
+import android.content.pm.ComponentInfo;
 import android.content.pm.PackageParser;
 import java.io.File;
 import java.nio.file.Path;
@@ -26,9 +28,32 @@ public class ShadowSimPackageParser {
   @Implementation
   protected PackageParser.Package parsePackage(File packageFile, int flags) throws PackageParser.PackageParserException {
     PackageParser.Package pkg = reflector(Parser.class, real).parsePackage(packageFile, flags);
+    if (pkg != null) addInstalled(pkg);
     if (pkg != null) addSplits(pkg, packageFile);
     if (pkg != null) addNativeLibraryDir(pkg, packageFile);
     return pkg;
+  }
+
+  /**
+   * What PackageManagerService fills in when it installs a parsed package, here before anything makes a copy of it:
+   * the process names (the parser leaves the application's null without an {@code android:process}, and with it those of
+   * the components that name none) and FLAG_INSTALLED. Robolectric sets them on the ApplicationInfo it registers with
+   * the package manager, which is the app's own object unless the framework had a reason to copy it: with
+   * {@code <meta-data>} on the application, the app's getApplicationInfo() had neither (issue 896).
+   */
+  private static void addInstalled(PackageParser.Package pkg) {
+    ApplicationInfo app = pkg.applicationInfo;
+    if (app == null) return;
+    app.flags |= ApplicationInfo.FLAG_INSTALLED;
+    if (app.processName == null) app.processName = pkg.packageName;
+    for (PackageParser.Activity a : pkg.activities) inProcess(a.info, app);
+    for (PackageParser.Activity r : pkg.receivers) inProcess(r.info, app);
+    for (PackageParser.Service s : pkg.services) inProcess(s.info, app);
+    for (PackageParser.Provider p : pkg.providers) inProcess(p.info, app);
+  }
+
+  private static void inProcess(ComponentInfo component, ApplicationInfo app) {
+    if (component.processName == null) component.processName = app.processName;
   }
 
   /**

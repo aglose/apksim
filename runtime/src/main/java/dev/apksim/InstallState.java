@@ -22,16 +22,33 @@ final class InstallState {
     // The install time apps show (PackageInfo.firstInstallTime/lastUpdateTime): the launch (the app's clock, so --clock moves it), as apksim installs at launch.
     try {
       dev.apksim.health.ShadowSimPackageManager.stampInstallTime(app, SimClock.currentTimeMillis());
+      dev.apksim.health.ShadowSimPackageManager.shareStorage(app);
     } catch (Exception | Error e) {
       System.err.println("[apksim] install time: " + e);
     }
     grantInstallPermissions(app);
+    nameRunningProcess(app);
     launchPeers(app);
     if (TestActivities.testRun() || dev.apksim.net.Net.offline() || Radios.custom()) hostNetworks(app);
     else HostNetworks.arm(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
     standInWebView(app);  // and for the WebView's version (crash reporters, device info)
     installProviders(app);
+  }
+
+  /**
+   * ActivityManager.getRunningAppProcesses() names the app's process; Robolectric's entry has the package's name, which
+   * is right but for an application with an {@code android:process} of its own. Only for one: asking makes the service.
+   */
+  private static void nameRunningProcess(Application app) {
+    String process = app.getApplicationInfo().processName;
+    if (process == null || process.equals(app.getPackageName())) return;
+    java.util.List<android.app.ActivityManager.RunningAppProcessInfo> running =
+        app.getSystemService(android.app.ActivityManager.class).getRunningAppProcesses();
+    if (running == null) return;
+    for (android.app.ActivityManager.RunningAppProcessInfo p : running) {
+      if (p.pid == android.os.Process.myPid()) p.processName = process;
+    }
   }
 
   /**
@@ -333,6 +350,22 @@ final class InstallState {
     }
   }
 
+  /**
+   * A provider made by the app's AppComponentFactory, as ActivityThread.installProvider makes it (the framework's own
+   * factory calls the no-argument constructor): a factory that injects one has no such constructor to call.
+   */
+  private static android.content.ContentProvider newProvider(Application app, String name) throws ReflectiveOperationException {
+    android.app.LoadedApk apk = ((android.app.ActivityThread) org.robolectric.RuntimeEnvironment.getActivityThread())
+        .getPackageInfo(app.getApplicationInfo(), null, android.content.Context.CONTEXT_INCLUDE_CODE);
+    try {
+      return apk.getAppFactory().instantiateProvider(app.getClassLoader(), name);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+      throw e;
+    } catch (Throwable e) {  // whatever else a constructor throws: Class.newInstance does not wrap it
+      throw new java.lang.reflect.InvocationTargetException(e);
+    }
+  }
+
   /** Provider classes whose onCreate succeeded in this process, and how many installs it has made. */
   private static final java.util.Set<String> cameUp = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private static final java.util.Set<String> refusalsLogged = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -365,12 +398,13 @@ final class InstallState {
       return;
     }
     if (providers == null) return;
-    String process = app.getApplicationInfo().processName;
+    String named = app.getApplicationInfo().processName;
+    String process = named != null ? named : app.getPackageName();
     java.util.List<android.content.pm.ProviderInfo> ordered = new java.util.ArrayList<>(java.util.Arrays.asList(providers));
     ordered.sort((a, b) -> Integer.compare(b.initOrder, a.initOrder));
     for (android.content.pm.ProviderInfo info : ordered) {
       if (info.authority == null) continue;
-      if (info.processName != null && process != null && !info.processName.equals(process)) {
+      if (info.processName != null && !info.processName.equals(process)) {
         // Reserve each authority with null so Robolectric's ShadowContentResolver.getProvider does not lazily
         // instantiate and run this other-process provider in the app's main process on first use (issue 799).
         for (String authority : info.authority.split(";")) {
@@ -379,8 +413,7 @@ final class InstallState {
         continue;
       }
       try {
-        android.content.ContentProvider provider = (android.content.ContentProvider)
-            Class.forName(info.name, true, app.getClassLoader()).getDeclaredConstructor().newInstance();
+        android.content.ContentProvider provider = newProvider(app, info.name);
         provider.attachInfo(app, info);
         for (String authority : info.authority.split(";")) {
           org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority, provider);

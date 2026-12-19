@@ -1,0 +1,52 @@
+# What the manifest fixture says on a device, one fact a line (scripts/manifest-fixture-check.sh; order does not count).
+# {process} is the app's process: the package, or PACKAGE:app in manifest-fixture-process.apk.
+# From the platform's documentation and AOSP (API 36), not read off a device or an emulator yet:
+#   processes   <application android:process>: the default for every component, itself the package by default;
+#               a name starting with a colon is private to the app and prefixed with the package, another is global
+#               (developer.android.com, guide/topics/manifest/application-element#proc)
+#   flags       ApplicationInfo.FLAG_INSTALLED is set for an installed app
+#   provider    made once, before Application.onCreate, in its own process only, for each of its authorities;
+#               android:authorities with several names separates them with semicolons (provider-element#auth)
+#   factory     AppComponentFactory (API 28) makes the application and every component of the process
+#   alias       the intent and getComponentName() name the alias; ActivityInfo.targetActivity the class
+#               (activity-alias-element)
+#   launchers   PackageManager orders by priority: the launcher is the alias (0), not the activity declared first (-1)
+# Known differences, which the fixture does not look at: apksim runs the activities, services and receivers of other
+# processes in the app's one process, and a call to another process's provider finds none
+# (website/pages/limitations.md "One process per app").
+process at attachBaseContext={process} {process}
+onCreate.providers=1 own, 0 of :other
+started=Main injected as .Alias for .Alias
+process={process}
+Process.myProcessName={process}
+running process={process}
+own.processName={process}
+asked.processName={process}
+own.installed=true
+asked.installed=true
+own and asked differ in=[]
+metaData=true
+of LowLauncher={process}
+of Main={process}
+of Alias={process}
+of OtherActivity=dev.apksim.manifestfixture:other
+of MainService={process}
+of OtherService=dev.apksim.manifestfixture:other
+of MainReceiver={process}
+of OtherReceiver=dev.apksim.manifestfixture.global
+of TwoNames={process}
+of OtherProvider=dev.apksim.manifestfixture:other
+authority one=TwoNames
+authority two=TwoNames
+authority other=OtherProvider
+two answers=vnd.fixture/TwoNames
+one answers=vnd.fixture/TwoNames
+providers made=1 own, 0 of :other
+alias=.Alias -> .Main, meta-data yes
+launch intent=.Alias
+launchers=.Alias 0; .LowLauncher -1;
+factory=application 1, provider 1, activity 1
+receiver=injected
+service=injected
+recreated=injected, made by the factory 2 times
+done=true

@@ -53,6 +53,15 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return pi;
   }
 
+  /**
+   * The package that runs ads SDKs apart from their app, as Google's images name it: ActivityThread asks for it when it
+   * launches an activity itself (a tab's, inside a TabActivity), and Robolectric's IPackageManager answers no such call.
+   */
+  @Implementation(minSdk = 33)
+  protected String getSdkSandboxPackageName() {
+    return "com.google.android.sdksandbox";
+  }
+
   @Implementation(minSdk = 28)
   protected boolean hasSigningCertificate(String packageName, byte[] certificate, int type) {
     if (type != PackageManager.CERT_INPUT_RAW_X509 && type != PackageManager.CERT_INPUT_SHA256) {
@@ -155,6 +164,21 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     if (info == null) return;
     if (info.firstInstallTime == 0) info.firstInstallTime = millis;
     if (info.lastUpdateTime == 0) info.lastUpdateTime = millis;
+  }
+
+  /**
+   * The storage folders the package manager answers are the ones the app has. A copy of the ApplicationInfo (an
+   * application with {@code <meta-data>}) gets a device's own paths from ApplicationInfo.initForUser, and Robolectric
+   * puts only dataDir right: its deviceProtectedDataDir was /data/user_de/0/PACKAGE, which is nowhere on the host.
+   */
+  public static void shareStorage(android.app.Application app) {
+    PackageInfo info = ((ShadowSimPackageManager) org.robolectric.shadow.api.Shadow.extract(app.getPackageManager()))
+        .getInternalMutablePackageInfo(app.getPackageName());
+    android.content.pm.ApplicationInfo own = app.getApplicationInfo();
+    if (info == null || info.applicationInfo == null || info.applicationInfo == own) return;
+    info.applicationInfo.dataDir = own.dataDir;
+    info.applicationInfo.deviceProtectedDataDir = own.deviceProtectedDataDir;
+    info.applicationInfo.credentialProtectedDataDir = own.credentialProtectedDataDir;
   }
 
   private void syncPackageInfo(String packageName) {
