@@ -15,7 +15,8 @@ apksim came together one goal at a time, each measured before the next was start
     loader and a bionic shim followed for native libraries, until a large app's R8 release build and its 179 MB debug
     build both ran.
 3. **120 fps.** HWUI got a thread of its own, frames were paced to the display's vsync, and the per-pixel work
-    (AGSL shaders, layer effects, bitmap scaling, video decoding) moved to Metal and VideoToolbox.
+    (AGSL shaders, layer effects, video decoding) moved to Metal and VideoToolbox, and scaled bitmaps were cached at
+    their drawn size.
 4. **A testbed for device tests.** A large app's 4,107 emulator tests were run here, on the Mac and in a headless
     Linux image, and fixed until none failed, so that CI needs no emulator.
 5. **Everything around it.** The adb device, the browser tab, network record and replay, screenshot tests, the
@@ -65,8 +66,9 @@ Four habits did most of the work:
 - **120 fps with a CPU rasteriser.** Robolectric's clock has 1 ms resolution, and a 120 Hz frame is 8.33 ms: a
     rounding slip between the two once spun a core for the rest of every frame. A 256 MB young generation paused
     12-50 ms in mid-scroll; at 64 MB a collection takes about 1 ms. The ripple effect's per-pixel shader cost ~15 ms a
-    frame on the CPU. AGSL shaders are translated to Metal's shading language and rendered a frame ahead, and scaling
-    bitmaps on the GPU took a tablet's raster time from ~36 ms to ~2.3 ms. What is left is HWUI rasterising on one
+    frame on the CPU. AGSL shaders are translated to Metal's shading language and rendered a frame ahead, and caching
+    scaled bitmaps (first resampled once on Metal, later moved to native CPU bilinear so bitmap-only screens avoid
+    Metal's memory overhead) took a tablet's raster time from ~36 ms to ~2.3 ms. What is left is HWUI rasterising on one
     core: 15-35% of frames still take 9-12 ms.
 - **Being the system server.** Robolectric is a unit-test library: it records that an activity was started, and it
     has no activity stack, no window placement, no touch routing between windows, no network callbacks or sticky

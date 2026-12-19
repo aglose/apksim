@@ -99,7 +99,7 @@ See the [full feature list](https://apksim.dev/latest/features/) and [configurat
 | | apksim | Android emulator |
 |---|---|---|
 | **First frame** | ~0.2–0.5 s warm, ~1.1–1.6 s cold | 8–9 s from snapshot, ~18 s full boot |
-| **Memory** | ~70–245 MB idle; ~130–190 MB active (sample app bitmaps, video, shaders) | 3–4 GB |
+| **Memory** | ~70–245 MB idle; ~130–190 MB active (sample app bitmaps & shaders) | 3–4 GB |
 | **4,107 device tests** | ~4.7 min on Mac, ~8.3 min on Linux | ~19 min on two CI emulators |
 
 Mac measurements used an M4 Pro. See [performance](https://apksim.dev/latest/performance/) for the apps, hardware and methodology.

@@ -124,7 +124,7 @@ The native window renders at up to 120 fps. On an M4 Pro, the sample app reached
 | | apksim | Stock Android emulator |
 |---|---|---|
 | **App on screen** | 0.2–0.5 s warm, 1.1–1.6 s cold | 8–9 s from snapshot, 18 s from boot |
-| **Memory** | ~70–245 MB idle; ~130–190 MB active (sample app bitmaps, video, shaders) | 3–4 GB |
+| **Memory** | ~70–245 MB idle; ~130–190 MB active (sample app bitmaps & shaders) | 3–4 GB |
 | **4,107 device tests** | 4.7 min on Mac, 8.3 min in a Linux container | ~19 min on two CI emulators |
 
 See [Performance](performance.md) for the measurements and [apksim compared with the Android emulator](features.md#vs-emulator) for the full comparison. Check [Limitations](limitations.md) for API levels, native libraries and services such as Google Play.
