@@ -83,6 +83,8 @@ DOCS_HIDDEN = {
     "corpus.md",
     "crawl-deps-spike.md",
     "plan.md",
+    "gaps-plan.md",
+    "feature-gaps-plan.md",
     "perf-plan.md",
     "linux-stream-quality-plan.md",
     "roadmap.md",
