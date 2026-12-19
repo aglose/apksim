@@ -2,6 +2,7 @@
 """Check the website's local launcher without an Android device, Google account or network."""
 import importlib.util
 import io
+import os
 import json
 import subprocess
 import sys
@@ -155,18 +156,47 @@ class LauncherCheck(unittest.TestCase):
                     fetch.assert_not_called()
         subprocess.run(["node", "-e", """
             const command = require("./launch.js"), assert = require("node:assert/strict");
-            const expected = "python3 -I ~/Downloads/apksim-play.py ";
+            function check(result, args) {
+              assert(result.text.endsWith('python3 -I "$helper" ' + args + String.fromCharCode(10) + ')'));
+              assert(!result.text.includes("Downloads"));
+            }
             for (const [source, pkg, version, valid] of JSON.parse(process.argv[1])) {
               const result = command(source, pkg, version);
-              if (valid) assert.equal(result.text, expected + [source, pkg, version].filter(Boolean).join(" "));
+              if (valid) check(result, [source, pkg, version].filter(Boolean).join(" "));
               else assert(result.error);
             }
             const store = "https://play.google.com/store/apps/details?id=";
-            assert.equal(command("device", store+"com.example&hl=en").text, expected+"device com.example");
+            check(command("device", store+"com.example&hl=en"), "device com.example");
             assert(command("device", store+"com.example&id=com.other").error);
             assert(command("device", "https://example.com/store/apps/details?id=com.example").error);
-            assert.equal(command("sample").text, expected+"sample");
+            check(command("sample"), "sample");
         """, json.dumps(cases)], cwd=SCRIPT.parent, check=True)
+
+    def test_launch_command(self):
+        # Run the generated command offline with both a matching and a stale download.
+        command = subprocess.check_output(
+            ["node", "-p", 'require("./launch.js")("sample").text'], cwd=SCRIPT.parent, text=True)
+        env = dict(os.environ, PATH=str(self.folder) + os.pathsep + os.environ["PATH"],
+                   TMPDIR=str(self.folder), APK_HELPER=str(SCRIPT))
+        for name, code in [
+            ("curl", 'cp "$APK_HELPER" "$4"'),
+            ("python3", 'test "$1" = -I && cmp "$2" "$APK_HELPER" && test "$3" = sample && echo "started"'),
+        ]:
+            exe = self.folder / name
+            exe.write_text("#!/bin/sh\n" + code + "\n")
+            exe.chmod(0o700)
+        for shell in ("bash", "zsh"):
+            if not play.shutil.which(shell):
+                continue
+            with self.subTest(shell=shell):
+                run = subprocess.run([shell, "-c", command], env=env, text=True, capture_output=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("started", run.stdout)
+                run = subprocess.run([shell, "-c", command], env=dict(env, APK_HELPER=str(self.folder / "curl")),
+                                     text=True, capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertNotIn("started", run.stdout)
+                self.assertEqual(list(self.folder.glob("tmp.*")), [])
 
     def test_non_apk(self):
         path = self.folder / "error.apk"

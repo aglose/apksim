@@ -31,11 +31,15 @@
 </header>
 <main>
   <section class="studio" aria-label="Interactive web demo">
-    <svg class="orbit" viewBox="-300 -300 600 600" aria-hidden="true">
-      <defs><linearGradient id="violet" x2="1" y2="1">
-        <stop stop-color="#c6baff"/><stop offset=".45" stop-color="#9875ff"/><stop offset="1" stop-color="#5124c3"/>
-      </linearGradient></defs>
-    </svg>
+    <div class="toolbar">
+      <div class="demo-title"><i></i>Interactive web demo</div>
+      <div class="tools" role="group" aria-label="Demo controls">
+        <button data-action="theme" aria-label="Dark app theme" aria-pressed="false" title="Light or dark app"></button>
+        <button data-action="reset" aria-label="Reset demo" title="Reset demo"></button>
+        <button class="expand" data-action="expand" aria-expanded="false" title="Expand demo"></button>
+      </div>
+    </div>
+    <div class="caption" id="hint" aria-live="polite">Tap a heart to save a place</div>
     <div class="phone">
       <div class="glass">
         <div class="status" aria-hidden="true">9:41<span></span><svg width="38" height="12" viewBox="0 0 38 12" fill="currentColor"><path d="M0 3Q7-2 14 3L7 11ZM15 11L24 1V11Z"/><rect x="29" y="2" width="7" height="9" rx="1"/><path d="M31 1h3v2h-3z"/></svg></div>
@@ -48,22 +52,16 @@
         <output id="toast" aria-live="polite"></output>
       </div>
     </div>
-    <div class="tools" role="group" aria-label="Demo controls">
-      <button data-action="theme" aria-label="Dark app theme" aria-pressed="false" title="Light or dark app"></button>
-      <button data-action="reset" aria-label="Reset demo" title="Reset demo"></button>
-      <a class="expand" target="_top" href="./" aria-label="Open playground" title="Open playground"></a>
-    </div>
-    <div class="caption"><i></i> Interactive web demo <span>·</span> <span id="hint">Tap a heart to save</span></div>
     <noscript>
-      <style>.phone,.tools,.caption,.orbit,.mast,.launcher{display:none}main{display:block;padding:0}.studio{height:100svh;padding:0;top:0}</style>
+      <style>.phone,.toolbar,.caption,.mast,.launcher{display:none}main{display:block;padding:0}.studio{height:100svh;padding:0;top:0}</style>
       <img src="../showcase/pair.webp" width="600" height="574" style="width:100%;height:auto" alt="The sample in dark and light mode">
       Enable JavaScript to try the demo.
     </noscript>
   </section>
   <section class="launcher">
     <div class="kicker">LOCAL SIMULATOR</div>
-    <h1>Run an Android app.</h1>
-    <p>Explore the web demo here, or run a real APK in a browser tab using apksim on your Apple Silicon Mac.</p>
+    <h1>Launch the simulator.</h1>
+    <p>Try the web demo here. To run a real APK in a browser tab, use apksim on your Apple Silicon Mac.</p>
     <form id="launch">
       <fieldset>
         <legend>App source</legend>
@@ -83,17 +81,22 @@
         <p id="device">Install the app through Google Play on an Android device you control. Connect it to your Mac and authorize <a href="https://developer.android.com/tools/adb">adb</a>. The helper checks the recorded installer and copies the installed APK and splits.</p>
         <p class="notice">A listing alone cannot supply an APK or guarantee its safety. Only run apps you trust and have permission to use. Some apps require unsupported <a href="../../limitations/">Google services</a>.</p>
       </div>
-      <button class="primary" type="submit">Prepare launch <span>→</span></button>
+      <button class="primary" id="prepare" type="submit">Prepare launch <span>→</span></button>
       <p id="error" role="alert"></p>
     </form>
     <div id="ready" hidden>
-      <h2 tabindex="-1">Launch on your Mac</h2>
-      <ol>
-        <li><a href="../../quickstart/">Install apksim</a> 0.89.0 or later and Python 3.9+, then <a href="apksim-play.py" download>download the helper</a> to Downloads. <a href="https://github.com/aglose/apksim/blob/main/website/assets/playground/apksim-play.py" target="_blank" rel="noopener">View source ↗</a></li>
-        <li>Run this command in Terminal. It starts the app with network access. Keep Terminal open during the session.</li>
-      </ol>
-      <div class="command"><code></code><button type="button" id="copy">Copy</button></div>
-      <p>Your browser opens the local simulator. Press Ctrl+C in Terminal to stop it.</p>
+      <h2>Start on your Mac</h2>
+      <p>With <a href="../../quickstart/">apksim</a> 0.89.0+ and Python 3.9+ installed, paste the command into Terminal. It downloads and verifies the helper, then opens the app with network access.</p>
+      <button type="button" class="primary" id="copy">Copy launch command</button>
+      <details id="steps">
+        <summary>View command</summary>
+        <pre class="command"><code></code></pre>
+      </details>
+      <p>Keep Terminal open. Press Ctrl+C to stop the simulator.</p>
+      <div class="manual">
+        <a href="apksim-play.py" download="apksim-play.py">Download Python helper</a>
+        <a href="https://github.com/aglose/apksim/blob/main/website/assets/playground/apksim-play.py" target="_blank" rel="noopener">View source ↗</a>
+      </div>
     </div>
     <footer>No APKs or credentials are sent to this website. <a href="../../serve/">Browser guide ↗</a></footer>
   </section>
