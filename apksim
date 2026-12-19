@@ -897,7 +897,7 @@ fi
 if [[ -n "${PROFILE_FILE:-}" ]]; then
   PROF_BAD=""
   for P in "$PROFILE_FILE" "${PROFILE_STARTUP_FILE:-$PROFILE_FILE}"; do
-    [[ ! -e "$P" || -f "$P" && -w "$P" ]] && { : > "$P.apksim-tmp"; } 2>/dev/null || PROF_BAD="cannot write $P"
+    [[ ! -e "$P" || -f "$P" && -w "$P" ]] && [[ ! -L "$P.apksim-tmp" ]] && { : > "$P.apksim-tmp"; } 2>/dev/null || PROF_BAD="cannot write $P"
   done
   [[ -z "$PROF_BAD" && -n "${PROFILE_STARTUP_FILE:-}" && "$PROFILE_FILE.apksim-tmp" -ef "$PROFILE_STARTUP_FILE.apksim-tmp" ]] \
     && PROF_BAD="--record-profile and --record-startup-profile name the same file"

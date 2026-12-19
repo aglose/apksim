@@ -64,6 +64,7 @@ final class ProfileRecorder {
         }
       } catch (IOException e) {
         System.err.println("[apksim] cannot write " + f + ": " + e);
+        saved = true;  // nothing to save on the way out
         return false;
       }
     }
@@ -115,6 +116,7 @@ final class ProfileRecorder {
 
   /** The last save, on every way out of the process. Returns the status to end with: 1 in place of 0 if it failed. */
   static int exiting(int code) {
+    if (saved) return code;
     boolean ok = flush();
     saved = true;
     return ok || code != 0 ? code : 1;

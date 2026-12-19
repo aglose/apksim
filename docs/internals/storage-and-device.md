@@ -103,6 +103,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `getExternalVolumeNames` (`ShadowSimEnvironment`, `ShadowSimStorageManager`). A state or folder a test sets in
     `ShadowEnvironment` wins, and volumes it adds to `ShadowStorageManager` replace this one. Not done there:
     `isExternalStorageManager` still throws (no `externalDirs`) and `StatFs` says 0 bytes.
+  - There is no index kept up behind the app's back: each call compares the rows with the files. With 3,000 pictures
+    (M-series Mac) the first query after they arrive reads them all in 1.1 s, and each later one takes about 27 ms.
+  - What tells a pushed file from the app's own is the extended attribute `user.apksim.pushed`. A file system without user attributes
+    keeps none: the file is then listed without READ_MEDIA_*, and the log says so once.
   - `MediaStoreTest` in the suite states a device's behaviour; `scripts/slot-check.sh` has the download that outlives its
     process, `adb pull` of it and a pushed file the app may not see (`apksim://slot`'s "media:" line).
 - `SysFiles`: hardware state files under `/sys` an app reads itself (a camera privacy cover's `cam_privacy_state`;

@@ -62,6 +62,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.robolectric.shadows.ShadowContentResolver;
 import org.robolectric.shadows.ShadowEnvironment;
 
@@ -169,15 +170,24 @@ public final class MediaStoreProvider extends ContentProvider {
     if (p != null) p.closeDatabase();
   }
 
-  /** Marks [file] as put on the device from outside the app. Best effort: a file system without attributes keeps none. */
+  /** Marks [file] as put on the device from outside the app. A file system without attributes keeps none, which is said once. */
   static void markPushed(Path file) {
+    Object why = "no user attributes";
     try {
       UserDefinedFileAttributeView v = Files.getFileAttributeView(file, UserDefinedFileAttributeView.class);
-      if (v != null) v.write(PUSHED, ByteBuffer.wrap(new byte[] {1}));
+      if (v != null) {
+        v.write(PUSHED, ByteBuffer.wrap(new byte[] {1}));
+        return;
+      }
     } catch (IOException | RuntimeException e) {
-      // then MediaStore counts it as the app's
+      why = e;
     }
+    if (UNMARKED.getAndSet(true)) return;
+    System.err.println("[apksim] a file put on /sdcard cannot be marked as not the app's (" + why
+        + "): MediaStore lists it without READ_MEDIA_*, which a device does not");
   }
+
+  private static final AtomicBoolean UNMARKED = new AtomicBoolean();
 
   private static boolean pushed(Path file) {
     try {

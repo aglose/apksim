@@ -2,6 +2,7 @@ package dev.apksim.video;
 
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
+import dev.apksim.DirectBuffers;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
@@ -23,13 +24,14 @@ final class Frames {
     long decoder = VideoToolbox.create(kind);
     if (decoder == 0) return null;
     long picture = 0;
+    Input in = new Input();
     try {
       if (kind != VideoToolbox.CODEC_VP9) {
-        for (byte[] csd : t.csd) feed(decoder, csd, Long.MIN_VALUE);
+        for (byte[] csd : t.csd) in.feed(decoder, csd, Long.MIN_VALUE);
       }
       long[] id = new long[1];
       for (int i = from; i <= index; i++) {
-        int r = feed(decoder, file.sample(t, i), i);
+        int r = in.feed(decoder, file.sample(t, i), i);
         if (!VideoToolbox.REORDERS && i == index && r > 0) picture = VideoToolbox.nativeTakePicture(decoder);
         if (VideoToolbox.REORDERS) picture = wanted(decoder, index, id, picture);
       }
@@ -41,6 +43,7 @@ final class Frames {
     } finally {
       if (picture != 0) VideoToolbox.nativeReleasePicture(picture);
       VideoToolbox.destroy(decoder);
+      DirectBuffers.free(in.buffer);
     }
   }
 
@@ -54,11 +57,20 @@ final class Frames {
     return have;
   }
 
-  private static int feed(long decoder, byte[] data, long pts) {
-    ByteBuffer b = ByteBuffer.allocateDirect(data.length);
-    b.put(data).flip();
-    return VideoToolbox.REORDERS ? VideoToolbox.nativeSend(decoder, b, 0, data.length, pts)
-        : VideoToolbox.nativeDecode(decoder, b, 0, data.length, new int[2]);
+  /** One buffer for all the samples up to a picture: a garbage collection is too late to give back one for each. */
+  private static final class Input {
+    ByteBuffer buffer;
+
+    int feed(long decoder, byte[] data, long pts) {
+      if (buffer == null || buffer.capacity() < data.length) {
+        DirectBuffers.free(buffer);
+        buffer = ByteBuffer.allocateDirect(Math.max(data.length, 64 << 10));
+      }
+      buffer.clear();
+      buffer.put(data).flip();
+      return VideoToolbox.REORDERS ? VideoToolbox.nativeSend(decoder, buffer, 0, data.length, pts)
+          : VideoToolbox.nativeDecode(decoder, buffer, 0, data.length, new int[2]);
+    }
   }
 
   private static Bitmap bitmap(long picture, int rotation, int maxW, int maxH, boolean fit) {
@@ -74,10 +86,15 @@ final class Frames {
     }
     if (w <= 0 || h <= 0) return null;
     ByteBuffer rgba = ByteBuffer.allocateDirect(w * h * 4);
-    if (!VideoToolbox.nativePictureToRgba(picture, w, h, rgba, VideoToolbox.BITMAP_BGRA)) return null;
-    rgba.position(0).limit(w * h * 4);
-    Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-    b.copyPixelsFromBuffer(rgba);
+    Bitmap b;
+    try {
+      if (!VideoToolbox.nativePictureToRgba(picture, w, h, rgba, VideoToolbox.BITMAP_BGRA)) return null;
+      rgba.position(0).limit(w * h * 4);
+      b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+      b.copyPixelsFromBuffer(rgba);
+    } finally {
+      DirectBuffers.free(rgba);
+    }
     if (rotation == 0) return b;
     Matrix m = new Matrix();
     m.postRotate(rotation);
