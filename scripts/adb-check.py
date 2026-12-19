@@ -407,6 +407,9 @@ def activity_flags(serial):
     start("FloatingActivity")  # see-through: the one below stays, paused
     expect(["FloatingActivity=resumed", "SecondActivity=paused", "MainActivity=stopped", "MainActivity=stopped"],
            "a no-history activity finished under a see-through one")
+    # The steps after this one expect MainActivity alone, as the launch left it.
+    start("MainActivity", "--activity-new-task", "--activity-clear-task")
+    expect(["MainActivity=resumed"], "a clear-task start left the task's earlier activities")
 
 
 def dumpsys(serial):
