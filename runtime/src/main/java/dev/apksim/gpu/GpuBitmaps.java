@@ -10,11 +10,12 @@ import java.util.Iterator;
 import java.util.Map;
 
 /**
- * Scaled bitmap draws resampled on Metal. HWUI here samples a scaled bitmap with Skia's CPU pipeline, about 10 ns a
- * pixel: map and photo tiles drawn scaled took most of a frame (a map screen, ~9 ms per full-screen layer), and a
- * full-screen ImageView or BitmapDrawable background on a 2560x1600 tablet ~20 ms. Here a draw of a bitmap scaled to
- * w x h device pixels gets a copy already that size, made once on the GPU with the same bilinear sampling, which HWUI
- * then draws 1:1 as a plain blit. Every recorded drawBitmap reaches it ({@link ShadowGpuRecordingCanvas}: framework
+ * Scaled bitmap draws cached at their destination size via native CPU bilinear resampling ({@link GpuNative#resampleCpu},
+ * avoiding Metal initialization for bitmap-only screens). HWUI here samples a scaled bitmap with Skia's CPU pipeline,
+ * about 10 ns a pixel: map and photo tiles drawn scaled took most of a frame (a map screen, ~9 ms per full-screen
+ * layer), and a full-screen ImageView or BitmapDrawable background on a 2560x1600 tablet ~20 ms. Here a draw of a
+ * bitmap scaled to w x h device pixels gets a copy already that size, made once with matching bilinear sampling, which
+ * HWUI then draws 1:1 as a plain blit. Every recorded drawBitmap reaches it ({@link ShadowGpuRecordingCanvas}: framework
  * Views and app code alike). Copies are kept while they are drawn. They are made for every size asked for in the
  * frame a bitmap is first drawn (a View records its background once and HWUI redraws that recording every frame, so
  * there is no second ask), and after that only for a size and content asked for again within a few frames, so a zoom

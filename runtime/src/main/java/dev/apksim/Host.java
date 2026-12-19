@@ -1112,6 +1112,7 @@ public class Host {
           HeapTrim.idle();
         } else {
           trimFloor = Math.min(trimFloor, fp);
+          if (lastFullTrimFp > 0 && fp > 0) lastFullTrimFp = Math.min(lastFullTrimFp, fp);
         }
       }
       boolean idleGrowth = GROWTH > 0 && now - busySince > 2_000_000_000L && fp - baseline > GROWTH;
@@ -1135,6 +1136,8 @@ public class Host {
       }
       // Native memory goes when the Cleaners run, just after: measured again from the next check.
       baseline = -1;
+      lastFullTrimAt = now;
+      if (after > 0) lastFullTrimFp = lastFullTrimFp > 0 ? Math.min(lastFullTrimFp, after) : after;
     }
 
     /**

@@ -443,8 +443,10 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   the 64 MB young generation is dirty for good after its first fill, and the old generation keeps what it held
   before a full collection. `HeapTrim.idle(boolean full)` (Host.Memory: after startup's first 3 s idle, drops lazy
   `DexFile`/`ClassCache` indices and cached `URLJarFile`s, advances the SoftReference clock with a GC, and if still
-  idle runs `trim(true)` to clear dead SoftReferences and compact Tenured; `-Dapksim.idleFullTrim=false` disables,
-  subsequent idle retrims remain young-only, made by filling eden with garbage as the JVM has no call for one) and
+  idle runs `trim(true)` to clear dead SoftReferences and compact Tenured; `-Dapksim.idleFullTrim=false` disables;
+  re-trims within the same idle period are young-only, made by filling eden with garbage as the JVM has no call for
+  one, and a later idle period runs a full trim only after more than 32 MB of growth above the last full trim, at most
+  every 30 s) and
   `trim(true)` (a full one: a standby once warmed up, memory pressure; also calls `malloc_zone_pressure_relief` on
   macOS / `malloc_trim` on Linux) arm the
   native side; while armed, JVMTI's GarbageCollectionFinish callback, which runs inside the collection's pause with
