@@ -340,7 +340,7 @@ rate. It is the biggest saving for many headless instances: the test app's Shade
 
 **`--rec`** takes `all` or a list of channels, and `--rec-window SECONDS` sets how much is kept. The recording
 has checkpoints to start a replay from, and is saved as one shareable `.apkrec` file by `rec save`, by File > Save
-Replay, or by itself when the app crashes ([docs/flight-recorder.md](flight-recorder.md)).
+Replay, or by itself when the app crashes ([the flight recorder guide](flight-recorder.md)).
 
 `scripts/replay-adb.py FILE.apkrec -s SERIAL --yes` plays a recording on a device over adb, to tell an app bug
 from a simulator one. It replaces the app's data, `/sdcard` files and Settings values on that device, hence `--yes`,
@@ -380,4 +380,5 @@ Any other value is used as given.
 | `--jvm ARG` | Pass a JVM option, for example `--jvm -Dapksim.timing=verbose` |
 
 Other commands: `apksim --version`, `apksim --train` (build the startup cache now), and `apksim --stop-standbys`
-(stop this install's warm-launch standbys).
+(stop this install's warm-launch standbys). Environment variables and the switches `--jvm` takes are in the
+[configuration reference](configuration-reference.md).

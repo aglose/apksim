@@ -1,9 +1,74 @@
 ---
-description: "Run an Android APK in a browser tab with apksim serve: each tab streams its own instance, with sound and device controls, for people who have no Android tools."
-title: "Run an Android app in a browser tab"
+description: "Try an Android APK in a browser tab: the hosted sample with nothing to install, a Google Play build on your own Mac, or apksim serve for your team."
+title: "Try an Android APK in your browser with apksim"
 ---
 
-# In a browser tab
+# Run an Android APK in a browser tab
+
+apksim runs an unmodified Android APK as one process, with no emulator, and streams its screen to a browser tab;
+clicks, drags, the wheel and the keyboard go back as touches and keys. There are three ways to do it: try the hosted
+sample on this site, run your own or a Google Play build on your own Apple Silicon Mac, or host your APKs with
+`apksim serve` for people who have no Android tools.
+
+| | What runs | Where it runs | What you need |
+|---|---|---|---|
+| [The hosted sample](#try-the-hosted-sample) | The sample APK only | Cloud Run, up to five minutes | A browser |
+| [On your own Mac](#run-a-google-play-build-on-your-own-mac) | The sample, an app from a Play-installed device, or your own Play Console build | Your Apple Silicon Mac | apksim 0.89.0 or later, Python 3.9+ |
+| [Your own server](#host-your-own-apks-for-teammates) | The APKs you give it | Your Mac, or a Linux host with the Docker image | apksim; a token before anyone else can open it |
+
+## Try the hosted sample
+
+[Open the playground](site-assets/playground/index.html) and choose **Run live APK**. Nothing is installed. The real
+Android sample app (ComposeApp) starts in a session of its own on Cloud Run and streams to the tab: tap, drag, type
+with a physical keyboard, change the theme or rotate the device. **Stop** returns to the preview.
+
+- **Before you click**, the page shows a preview of the sample that runs in your browser. Only the click opens the
+    live session.
+- **Limits:** a session ends after a minute without input, five minutes in total or 48 MiB of streamed frames.
+- **Sample only:** only the bundled sample runs on this service. It takes no uploads and runs no other APK.
+- **Sample data only:** your input goes to the remote app, so enter nothing real.
+- **When it is not available** (the monthly budget is used up, all sessions are busy or the connection fails), the
+    preview stays, with a link to install apksim locally.
+
+## Run a Google Play build on your own Mac
+
+The same [playground page](site-assets/playground/index.html#play) has a form, "Run locally on your Mac". It needs
+an Apple Silicon Mac with [apksim](quickstart.md) 0.89.0 or later and Python 3.9+. Choose an app source, copy the
+launch command and paste it into Terminal. The app opens, with network access, in a local browser tab through
+`apksim serve`.
+
+| Source | What the helper does | What it needs |
+|---|---|---|
+| **Sample APK** | Downloads the sample APK of the latest apksim release from GitHub | Nothing more |
+| **Play device** | Copies the app's APK and its splits over adb from an Android device you control. Android must list Google Play as the app's installer. It installs nothing on the device and copies no app data | `adb` on the `PATH`, and the device connected and authorized |
+| **Play Console** | For your own published app: downloads a signed universal APK, by package name and bundle version code, from the Play Developer API | [Publisher access](https://developers.google.com/android-publisher/getting_started), [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) with the Android Publisher scope, and `google-auth[requests]` in a Python virtual environment |
+
+For an APK file you already have, such as your own debug build, you need no helper: run the first command under
+[Host your own APKs for teammates](#host-your-own-apks-for-teammates) with the file in the folder, or upload it in
+the tab.
+
+**What the command does.** It downloads the helper, `apksim-play.py`, from this site to a temporary file, checks its
+SHA-256 and runs it; a mismatch stops with a request to reload the playground and copy the command again. The
+playground also has the Python file as a download and a link to its source, to read before you run it. The helper
+puts the APK in a temporary folder, starts `apksim serve` on loopback, on a port the system picks and for one session
+at a time, and opens its one app in your browser. Keep Terminal open. Ctrl+C stops the server and removes the
+helper's temporary files; apksim's usual caches remain.
+
+**What stays on your Mac.** The site never receives an APK or a credential:
+
+- The form sends nothing. The page builds the command in your browser, and of what you type only a checked package
+    name (given as such or in a Google Play link) and version code go into it.
+- The command's one request to this site is the download of the helper. The helper then fetches the sample from
+    GitHub, talks to your device over adb, or calls the Play Developer API from your Mac.
+- Play Console credentials are read on your Mac, as Application Default Credentials, and used only for the calls to
+    the Play Developer API. The helper removes `GOOGLE_APPLICATION_CREDENTIALS` from the simulator's environment
+    before it starts the app.
+
+A Google Play listing alone gives no APK download and no guarantee of safety, and the helper's check of a device's
+recorded installer is a filter, not a safety check. Only run apps you trust and have permission to use. Some apps
+need Google services that apksim does not have ([Limitations](limitations.md)).
+
+## Host your own APKs for teammates
 
 ```bash
 apksim serve --apps builds/            # http://localhost:8080/: pick an APK (or upload one) and use it in the tab
@@ -11,8 +76,15 @@ apksim serve --bind 0.0.0.0 --token token.txt --apps builds/   # for others: the
 ```
 
 This is for people without Android tools. Each tab runs the APK in its own instance on the server and streams its
-screen; clicks, drags, the wheel and the keyboard go back as touches and keys. [docs/serve.md](serve.md) is the
-full guide.
+screen; clicks, drags, the wheel and the keyboard go back as touches and keys. The server is a Mac, or a Linux host
+running the Docker image ([Linux and Docker](linux-and-docker.md)). [The apksim serve page](serve.md) is the
+full guide. With [Beam](beam.md) (`--allow-beam`), a visitor on an Apple Silicon Mac who has apksim installed runs the build
+behind the same link on their own machine, with no server session.
+
+## What an `apksim serve` tab gets
+
+The rest of this page describes `apksim serve`, which the local path above uses too. The hosted sample has its own
+limits, listed above.
 
 - **The stream:** JPEG frames, or H.264 (VP9 from a Linux host) where the browser decodes it, sent only when the screen changes. Once the
     screen settles, an H.264 stream's last frame is followed by a lossless picture of it, so text and thin colored lines at rest
@@ -57,7 +129,7 @@ The server sends the same encoded frames to every viewer, so it does not encode 
 - 1,500 on another machine got every frame of a 9 fps stream;
 - at 2,000 the server's 1 Gbit/s link was nearly full and they fell behind.
 
-See [docs/serve.md](serve.md) "Shared sessions".
+See [the apksim serve page](serve.md) "Shared sessions".
 
 ## Two builds side by side, and pull request previews
 
@@ -66,7 +138,7 @@ and shows a third screen marking the pixels that differ.
 
 `scripts/pr-preview.py` and the `.github/actions/preview` Action put a pull request's build on a server and keep one
 comment on the pull request with its preview and compare links. Added apps can expire (`ttl`). See
-[docs/pr-preview.md](pr-preview.md).
+[the pull request previews guide](pr-preview.md).
 
 ## Reports, the network inspector and forwarding
 

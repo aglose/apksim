@@ -116,4 +116,6 @@ Both features are **off by default** on `apksim serve` and enabled per server:
 </div>
 </div>
 
+For pictures of what a pull request changed, without a session to open, see [visual diffs on pull requests](visual-diff.md).
+
 <p class="spec-note">For full wire-format details on inspector rules and TTL headers, see <a href="https://github.com/aglose/apksim/blob/main/docs/pr-preview.md">docs/pr-preview.md on GitHub</a>.</p>

@@ -89,7 +89,7 @@ Four habits did most of the work:
 - **Network record and replay in minified apps.** R8 renames OkHttp, so there is no class to hook. The translator
     instead redirects the JDK calls every HTTP stack ends in, which R8 never renames, and a stand-in TLS socket hands
     the app the server's real certificate chain, so hostname checks and pins still pass
-    ([docs/network.md](network.md)).
+    ([the network tools guide](network.md)).
 - **The host has opinions.** macOS's `setlocale` swaps the process locale under running threads, which crashed a JIT
     compiler thread while a standby booted. App Nap throttles the timers of a hidden window. The window server brings a
     newly launched app to the front whether asked or not, so windows that must not take focus start as accessory apps.

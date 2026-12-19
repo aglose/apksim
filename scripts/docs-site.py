@@ -27,7 +27,7 @@ Usage:
     --version V   build the copy that is served under /V/ (a release's number, or "dev"), with the version picker
     --all-versions  build the whole published tree into work/site/tree: one copy per release tag, "dev" from this
                   checkout, "latest" (the newest release's copy), versions.json, the root redirect, sitemap.xml,
-                  robots.txt and the files of website/root/
+                  robots.txt, llms.txt and the files of website/root/
     --deploy   build, then publish to Firebase Hosting (https://apksim.dev); with --all-versions the tree
     --deploy-only  publish the tree a --all-versions run left
 
@@ -48,9 +48,12 @@ each; a plain build gets the same pass with itself as the only copy):
     matter, descriptions.tsv) is set, and its title; that is how a release built before they were written gets them.
   - Open Graph and Twitter card tags, and JSON-LD: SoftwareApplication and WebSite on the home page, a
     BreadcrumbList from the copy's nav on the others.
-  - sitemap.xml at the root lists /latest/'s pages and robots.txt names it. A copy's own sitemap.xml stays, because
+  - sitemap.xml at the root lists /latest/'s pages, each with the day its source last changed (`last_changed`),
+    and robots.txt names it. A copy's own sitemap.xml stays, because
     the theme's script reads it (instant navigation, and the version picker's "same page in the other version"),
     but lists /latest/ addresses: the script rebases them onto the copy it runs in.
+  - llms.txt at the root lists /latest/'s pages with their descriptions for language models (`llms_txt`), and the
+    tree's 404.html gets links to the pages a reader most likely wanted.
   - website/root/* is copied to the root as it is: a search engine's site-verification file goes there.
 Everything the pass adds is in the page's <head>, between two comments, and a second run changes nothing. A page's
 address is always made from SITE: moving the site to another host is that constant and website/mkdocs.yml's
@@ -73,6 +76,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "https://github.com/aglose/apksim"
 FIREBASE_PROJECT = "apksim"   # its Hosting sites: apksim-docs (SITE's domain) and apksim (the old address)
 SITE = "https://apksim.dev/"
+OLD_SITES = ("https://apksim.web.app/",)      # where the site was: a release's notes may still link there
+# The project shares its name with two things it has nothing to do with. Said to search engines and to language
+# models where they look for it (the home page's JSON-LD, llms.txt), when the page that tells them apart exists.
+NOT_THIS = "apksim-vs-droidsim.md"
+NOT_THIS_TEXT = ("An independent open-source project (github.com/aglose/apksim). It is not the apksim subcommand of "
+                 "Google's Android CLI, whose simulator is droidsim, and not the APK download website apksim.com.")
 API_RELEASES = "https://api.github.com/repos/aglose/apksim/releases?per_page=100"
 RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -110,6 +119,7 @@ DOCS_SKIP = DOCS_HIDDEN | DOCS_REPLACED
 FENCE = re.compile(r"^(\s*)(```+|~~~+)")
 LIST_ITEM = re.compile(r"^(\s*)([-*+]|\d+[.)])\s+\S")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+HEADING_ID = re.compile(r"\s*\{:?\s*#([\w-]+)\s*\}$")
 LINK = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
 
 
@@ -200,11 +210,16 @@ def outside_fences(lines):
 
 
 def headings(lines):
+    """(line, level, text, anchor) of each heading. A heading that names its anchor (`## Text {#id}`, attr_list)
+    has that one, and its text is what is before the braces."""
     seen = {}
     out = []
     for i, line, fenced in outside_fences(lines):
         m = None if fenced else HEADING.match(line)
-        if m:
+        named = HEADING_ID.search(m.group(2)) if m else None
+        if named:
+            out.append((i, len(m.group(1)), m.group(2)[:named.start()], named.group(1)))
+        elif m:
             s = slug(m.group(2))
             n = seen.get(s, 0)
             seen[s] = n + 1
@@ -325,7 +340,10 @@ def changelog(rels, upto=None):
             continue
         lines += ["## " + version, "",
                   "Released %s. [Downloads on GitHub](%s)" % ((r.get("published_at") or "")[:10], r["html_url"]), ""]
-        body = (r.get("body") or "").replace("\r", "").split("\n")
+        body = r.get("body") or ""
+        for old in OLD_SITES:        # notes written before the site moved: no reader is sent through a redirect
+            body = body.replace(old, SITE)
+        body = body.replace("\r", "").split("\n")
         for _, line, fenced in outside_fences(body):
             m = None if fenced else HEADING.match(line)
             lines.append("#" * max(3, len(m.group(1))) + " " + m.group(2) if m else line)   # under its "## VERSION"
@@ -377,7 +395,7 @@ class Site:
         for name, lines in self.pages.items():
             heads = headings(lines)
             self.anchors[name] = {h[3] for h in heads}
-            self.repeated[name] = {h[3] for h in heads if h[3] != slug(h[2])}
+            self.repeated[name] = {h[3] for h in heads if re.fullmatch(re.escape(slug(h[2])) + r"-\d+", h[3])}
 
     def describe(self, table):
         """Each page's title and description, {page: {"title": ..., "description": ...}}: its own front matter's,
@@ -710,9 +728,46 @@ def write_if_changed(path, text):
         f.write(text)
 
 
-def sitemap(urls):
+def sitemap(urls, days=None):
+    """`days`: the day an address's page last changed (YYYY-MM-DD), for those it is known for."""
+    days = days or {}
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-            + "".join("  <url><loc>%s</loc></url>\n" % html.escape(u, quote=False) for u in urls) + "</urlset>\n")
+            + "".join("  <url><loc>%s</loc>%s</url>\n" % (html.escape(u, quote=False),
+                                                         "<lastmod>%s</lastmod>" % days[u] if days.get(u) else "")
+                      for u in urls) + "</urlset>\n")
+
+
+def last_changed(newest, rels):
+    """The day each of /latest/'s pages last changed, by its source's name ("quickstart.md"), for the sitemap's
+    <lastmod>: a search engine reads a page again sooner when the date moved, and stops believing dates that move
+    with every deploy. A page of website/pages/ is this checkout's in every copy (overlay_ui), so its day is its
+    last commit here; any other page is the newest release's, and its day is its last commit up to that tag; the
+    changelog is made from the release list, and its day is that release's. No day is given where the history
+    cannot say: a shallow clone would date every page by its one commit."""
+    if git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+        return {}
+
+    def days(ref, *folders):
+        out, day = {}, None
+        log = git("log", "--format=@%cs", "--name-only", "--diff-filter=d", ref, "--", *folders)
+        for line in log.stdout.split("\n") if log.returncode == 0 else []:
+            if line.startswith("@"):
+                day = line[1:]
+            elif line.endswith(".md"):
+                out.setdefault(os.path.basename(line), day)     # newest commit first
+        return out
+
+    ref = "HEAD" if newest == "dev" else "v" + newest
+    out = days(ref, "website/pages", "website/docs", "docs")
+    shared = os.path.join(ROOT, "website", "pages")
+    out.update((name, day) for name, day in days("HEAD", "website/pages").items()
+               if os.path.exists(os.path.join(shared, name)))
+    out.pop("changelog.md", None)
+    for r in rels or []:
+        if newest == "dev" or r["tag_name"] == "v" + newest:
+            out["changelog.md"] = (r.get("published_at") or "")[:10]
+            break
+    return {name: day for name, day in out.items() if re.fullmatch(r"\d{4}-\d\d-\d\d", day or "")}
 
 
 def json_ld(data):
@@ -727,6 +782,8 @@ def finish_copy(folder, own, canon, canon_dir, about):
     (the same copy for /latest/ itself and for a plain build). `about` has the site's name and description, the
     newest release, {page: title and description} and the copy's mkdocs.yml (for its nav)."""
     name, default = about["site_name"], about["site_description"]
+    owner = REPO.rsplit("/", 1)[0]
+    author = {"@type": "Person", "name": owner.rsplit("/", 1)[1], "url": owner}
     trails, nav_titles = nav_trails(about.get("config", ""))
     card = os.path.join(canon_dir, SOCIAL_CARD)
     card_size = png_size(card) if os.path.exists(card) else None
@@ -780,8 +837,11 @@ def finish_copy(folder, own, canon, canon_dir, about):
             add.append('<meta name="robots" content="noindex, follow">')
 
         if not lost:
-            properties = [("og:type", "website"), ("og:site_name", name), ("og:title", title),
-                          ("og:description", description), ("og:url", url)]
+            day = about.get("changed", {}).get(source) if url.startswith(canon) else None
+            properties = [("og:type", "website" if rel == "index.html" else "article"), ("og:site_name", name),
+                          ("og:title", title), ("og:description", description), ("og:url", url)]
+            if day and rel != "index.html":
+                properties.append(("article:modified_time", day))
             if card_size:
                 properties += [("og:image", canon + SOCIAL_CARD.replace(os.sep, "/")), ("og:image:type", "image/png"),
                                ("og:image:width", str(card_size[0])), ("og:image:height", str(card_size[1])),
@@ -794,17 +854,36 @@ def finish_copy(folder, own, canon, canon_dir, about):
                     "url": canon, "applicationCategory": "DeveloperApplication",
                     "operatingSystem": "macOS (Apple Silicon), Linux (Docker)",
                     "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
-                    "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": [REPO],
+                    "license": "https://www.apache.org/licenses/LICENSE-2.0", "author": author,
+                    "sameAs": [REPO, REPO + "/pkgs/container/apksim", owner + "/homebrew-apksim"],
                     "downloadUrl": REPO + "/releases/latest"}
+                if os.path.exists(os.path.join(canon_dir, built_page(NOT_THIS))):
+                    software["disambiguatingDescription"] = NOT_THIS_TEXT
+                    software["subjectOf"] = {"@type": "WebPage", "url": canon + page_path(built_page(NOT_THIS))}
                 if about.get("release"):
                     software["softwareVersion"] = about["release"]
                 if card_size:
                     software["image"] = canon + SOCIAL_CARD.replace(os.sep, "/")
+                # WebSite's url is the host's root, which is what a search engine names a site by (the root
+                # answers with a redirect to this page)
                 add.append(json_ld({"@context": "https://schema.org", "@graph": [
                     {"@type": "WebSite", "@id": SITE + "#website", "name": name,
-                     "alternateName": name + " documentation", "url": canon,
-                     "description": default}, software]}))
-            elif source in trails:
+                     "alternateName": name + " documentation", "url": SITE,
+                     "description": default}, software,
+                    {"@type": "SoftwareSourceCode", "@id": canon + "#source", "name": name, "codeRepository": REPO,
+                     "license": "https://www.apache.org/licenses/LICENSE-2.0", "author": author,
+                     "targetProduct": {"@id": canon + "#software"}}]}))
+            elif source:
+                article = {"@context": "https://schema.org", "@type": "TechArticle", "headline": title,
+                           "description": description, "url": url, "mainEntityOfPage": url, "inLanguage": "en",
+                           "isPartOf": {"@id": SITE + "#website"}, "about": {"@id": canon + "#software"},
+                           "author": author}
+                if day:
+                    article["dateModified"] = day
+                if card_size:
+                    article["image"] = canon + SOCIAL_CARD.replace(os.sep, "/")
+                add.append(json_ld(article))
+            if rel != "index.html" and source in trails:
                 # a section has no page of its own: its entry goes where the theme's tab for it goes
                 crumbs = [(nav_titles["index.md"], "index.html")] if "index.md" in nav_titles else []
                 crumbs += [(t, built_page(first)) for t, first in trails[source] if first]
@@ -828,14 +907,58 @@ def finish_copy(folder, own, canon, canon_dir, about):
         os.remove(os.path.join(folder, "sitemap.xml.gz"))
 
 
-def finish_tree(tree, copies, newest, about, configs):
+PAGE_404 = [("index.md", "Documentation home"), ("quickstart.md", "Quick start"),
+            ("installation.md", "Installation"), ("instrumented-tests.md", "Instrumented tests"),
+            ("linux-and-docker.md", "Linux and Docker"), ("limitations.md", "Limitations"),
+            ("changelog.md", "Changelog")]
+
+
+def llms_txt(latest, about, config):
+    """llms.txt (llmstxt.org): what the project is and a list of /latest/'s pages with their descriptions, in the
+    nav's order under its sections, for a language model or an agent's fetch tool that asks the site what it holds.
+    Made from the built pages, so it lists what is there and says of each what its own <head> says."""
+    name = about["site_name"]
+    trails, nav_titles = nav_trails(config)
+    order = {source: k for k, source in enumerate(nav_titles)}
+    sections, home = {}, SITE + "latest/"
+    for rel in page_files(latest):
+        source = page_source(rel)
+        if not source or rel == "index.html":
+            continue
+        with open(os.path.join(latest, rel), encoding="utf-8") as f:
+            head = f.read()
+        head = head[:head.find("</head>")]
+        m = HEAD_TITLE.search(head)
+        title = html.unescape(" ".join(m.group(1).split())) if m else nav_titles.get(source, source)
+        if title.endswith(" - " + name):
+            title = title[:-len(" - " + name)]
+        m = HEAD_DESCRIPTION.search(head)
+        line = "- [%s](%s)" % (title.replace("[", "(").replace("]", ")"), home + page_path(rel))
+        if m and html.unescape(m.group(1)) != about["site_description"]:
+            line += ": " + html.unescape(m.group(1))
+        section = trails[source][0][0] if trails.get(source) else "More"
+        sections.setdefault(section, []).append((order.get(source, len(order)), line))
+    out = ["# " + name, "", "> " + about["site_description"], ""]
+    intro = ("%s is open source (Apache License 2.0). Source and releases: %s. Documentation: %s (the current "
+             "release's; every page below is under it)." % (name, REPO, home))
+    if os.path.exists(os.path.join(latest, built_page(NOT_THIS))):
+        intro += " " + NOT_THIS_TEXT + " " + home + page_path(built_page(NOT_THIS)) + " tells them apart."
+    out += [intro, ""]
+    for section in sorted(sections, key=lambda s: (s == "More", min(sections[s])[0])):
+        out += ["## " + section, ""] + [line for _, line in sorted(sections[section])] + [""]
+    return "\n".join(out)
+
+
+def finish_tree(tree, copies, newest, about, configs, changed=None):
     """The search-engine pass over the published tree, and its root's sitemap.xml, robots.txt and website/root/
-    files. `copies` are the tree's folders but latest, `configs` their mkdocs.yml. Returns the problems found."""
+    files. `copies` are the tree's folders but latest, `configs` their mkdocs.yml, `changed` is last_changed's
+    answer. Returns the problems found."""
     latest = os.path.join(tree, "latest")
     configs = dict(configs, latest=configs.get(newest, ""))
     for copy in copies + ["latest"]:
+        # the days are /latest/'s pages': another copy's page, where it is not sent there, may be older
         finish_copy(os.path.join(tree, copy), "%s%s/" % (SITE, copy), SITE + "latest/", latest,
-                    dict(about, config=configs.get(copy, "")))
+                    dict(about, config=configs.get(copy, ""), changed=(changed or {}) if copy == "latest" else {}))
 
     # 404.html is the one page whose links are absolute, so /latest/'s names the release it was copied from: it is
     # also the tree's (Firebase serves the root's for any missing path), and its links should not move a reader
@@ -846,19 +969,30 @@ def finish_tree(tree, copies, newest, about, configs):
             text = f.read()
         if newest != "latest":
             text = text.replace('"/%s/' % newest, '"/latest/').replace('"/%s"' % newest, '"/latest"')
-            write_if_changed(page404, text)
+        # the theme's page is a heading and nothing else: a reader of a link that no longer leads anywhere is
+        # given the ways on, the pages that exist among PAGE_404's
+        ways = "".join('<li><a href="/latest/%s">%s</a></li>' % (page_path(built_page(page)), html.escape(label))
+                       for page, label in PAGE_404 if os.path.exists(os.path.join(latest, built_page(page))))
+        text = HEAD_TITLE.sub("<title>Page not found - %s</title>" % html.escape(about["site_name"]), text, count=1)
+        text = re.sub(r"<h1>404 - Not found</h1>", lambda m: (
+            "<h1>Page not found</h1>\n<p>Nothing is at this address. The page may have moved, or may belong to a "
+            "release whose copy of the documentation is no longer kept. The search box above looks through the "
+            "current documentation.</p>\n<ul>%s</ul>" % ways), text, count=1)
+        write_if_changed(page404, text)
         write_if_changed(os.path.join(tree, "404.html"), text)
 
     pages = [p for p in page_files(latest) if os.path.basename(p) != "404.html"]
-    write_if_changed(os.path.join(tree, "sitemap.xml"),
-                     sitemap(sorted(SITE + "latest/" + page_path(p) for p in pages)))
+    days = {SITE + "latest/" + page_path(p): (changed or {}).get(page_source(p)) for p in pages}
+    write_if_changed(os.path.join(tree, "sitemap.xml"), sitemap(sorted(days), days))
     # every copy may be crawled: an older copy's pages say where their current one is, which a crawler must read
     write_if_changed(os.path.join(tree, "robots.txt"), "User-agent: *\nAllow: /\n\nSitemap: %ssitemap.xml\n" % SITE)
 
     # website/root/: files served from the site's root as they are, such as the file a search engine asks for to
     # show who owns the site. Nothing in it may take the place of what the build makes.
     problems = []
-    made = set(copies) | {"latest", "index.html", "404.html", "versions.json", "sitemap.xml", "robots.txt"}
+    write_if_changed(os.path.join(tree, "llms.txt"), llms_txt(latest, about, configs["latest"]))
+    made = set(copies) | {"latest", "index.html", "404.html", "versions.json", "sitemap.xml", "robots.txt",
+                          "llms.txt"}
     extras = os.path.join(ROOT, "website", "root")
     for entry in sorted(os.listdir(extras)) if os.path.isdir(extras) else []:
         if entry.startswith("."):
@@ -985,7 +1119,8 @@ def build_tree(args, work, tool, publishing):
     site.load()
     release = built[0] if built else rels[0]["tag_name"].lstrip("v") if rels else None
     problems = finish_tree(tree, built + ["dev"], newest,
-                           page_about(site.describe(descriptions([])), configs["dev"], release), configs)
+                           page_about(site.describe(descriptions([])), configs["dev"], release), configs,
+                           last_changed(newest, rels))
     for p in problems:
         print("docs-site: " + p, file=sys.stderr)
     if problems and (publishing or args.strict):

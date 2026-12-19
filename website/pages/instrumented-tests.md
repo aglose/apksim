@@ -1,6 +1,6 @@
 ---
 description: "Run Espresso, Compose UI and UiAutomator test APKs without an emulator, on a Mac or in Linux CI with no KVM, with JUnit XML, shards and failure bundles."
-title: "Run Android instrumented tests without an emulator"
+title: "Run Espresso and Compose UI tests without an emulator"
 ---
 
 <div class="page-hero" markdown>
@@ -87,6 +87,36 @@ title: "Run Android instrumented tests without an emulator"
           out/junit.xml
           out/bundles
     ```
+
+## Run Espresso tests without an emulator
+
+An Espresso test in `src/androidTest` runs here from the APKs Gradle already builds. The path from a Gradle project to a result:
+
+1. Build the app and its test APK, the two files `connectedAndroidTest` installs on a device:
+
+    ```bash
+    ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+    ```
+
+    Gradle writes them to `app/build/outputs/apk/debug/` and `app/build/outputs/apk/androidTest/debug/`.
+
+2. Run one test class. The test APK comes first, then the `-e` arguments, and the app APK last:
+
+    ```bash
+    apksim --instrument app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+      -e class com.example.LoginTest \
+      app/build/outputs/apk/debug/app-debug.apk
+    ```
+
+    `-e class` also takes `Class#method` for one test and a comma-separated list. The [quick start](#quick-start) has the whole-APK run and the CI runner.
+
+3. Read the result. The run prints what `am instrument -w -r` prints on a device, an `INSTRUMENTATION_STATUS` block per test, and exits 1 on any failure. For JUnit XML, run the same APKs through `scripts/instrument.py` with `--xml` (app APK first there). To watch the test, add [`--window`](#watching-a-run).
+
+**Compared with `connectedAndroidTest`:** the APKs are the same, but there is no device or emulator to boot, and nothing to install on one. Each test gets a fresh `Application` and data folder. Tests run the Robolectric way, not the device way: the test body runs on the main thread, on a simulated clock that skips idle time (`--realtime-clock` switches to real time).
+
+**Compared with Robolectric local tests:** those live in `src/test` and run your classes on the JVM as Gradle compiled them from source. This runs the built APKs: the app's DEX code as packaged, R8's output included, with its resources and manifest, and the tests you already have in `src/androidTest`.
+
+For what is simulated, and when a real emulator is still the right tool, see [Limitations](limitations.md). In CI the same two APKs run in a container: [Run Android UI tests in Docker without KVM](linux-and-docker.md).
 
 ## Parallelism &amp; isolation
 

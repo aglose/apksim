@@ -13,12 +13,12 @@ hide:
 
 # Run Android APKs <span>on your Mac.</span> {#run-android-apks-on-a-mac-without-an-emulator}
 
-<p class="lead">Try the sample APK in your browser. No install required. The app runs on Cloud Run for up to five minutes. Use sample data only.</p>
+<p class="lead">apksim is an independent, open-source Android simulator. It runs unmodified APKs on an Apple Silicon Mac, and headless in Docker for CI, as one process with no emulator or VM.</p>
 
 [▶ Run live APK](site-assets/playground/index.html){ .md-button .md-button--primary .run-live }
 [Install apksim →](quickstart.md){ .md-button }
 
-<p class="hero-release"><a href="site-assets/playground/index.html#play">Use a Google Play build ↗</a></p>
+<p class="hero-release">Try the sample APK in your browser with no install: it runs on Cloud Run for up to five minutes, with sample data only. <a href="site-assets/playground/index.html#play">Use a Google Play build ↗</a></p>
 <a class="skip-demo" href="#after-demo">Skip the interactive demo</a>
 </div>
 <iframe allowfullscreen class="try-demo" title="Sample app preview and live Android simulator" src="site-assets/playground/index.html?embed=1&amp;v=3"></iframe>
@@ -115,7 +115,7 @@ brew install apksim
 apksim app-debug.apk
 ```
 
-apksim is an open-source Android simulator for Apple Silicon, released under the [Apache 2.0 license](https://github.com/aglose/apksim/blob/main/LICENSE). The same runtime runs headless in Docker on Linux (x86_64 and arm64). The first launch builds a startup cache in the background. See [Installation](installation.md) for the install script and cache options, or [Linux and Docker](linux-and-docker.md) for CI.
+apksim is an open-source Android simulator for Apple Silicon Macs (M1 and later), released under the [Apache 2.0 license](license.md). The same runtime runs headless in Docker on Linux (x86_64 and arm64). The first launch builds a startup cache in the background. See [Installation](installation.md) for the install script and cache options, or [Linux and Docker](linux-and-docker.md) for CI.
 
 ## Against the Android emulator
 
@@ -127,7 +127,9 @@ The native window renders at up to 120 fps. On an M4 Pro, the sample app reached
 | **Idle memory** | ~70–245 MB | 3–4 GB |
 | **4,107 device tests** | 4.7 min on Mac, 8.3 min in a Linux container | ~19 min on two CI emulators |
 
-See [Performance](performance.md) for the measurements and [Features](features.md) for the full comparison. Check [Limitations](limitations.md) for API levels, native libraries and services such as Google Play.
+See [Performance](performance.md) for the measurements and [apksim compared with the Android emulator](features.md#vs-emulator) for the full comparison. Check [Limitations](limitations.md) for API levels, native libraries and services such as Google Play.
+
+Looking for `android apksim`, the subcommand of Google's Android CLI? That is a different program with the same name: see [apksim vs. Google's droidsim](apksim-vs-droidsim.md).
 
 ## How it works
 

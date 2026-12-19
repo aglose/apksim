@@ -78,7 +78,7 @@ The saved `.apkrec` file is a plain zip archive containing `manifest.json`, `che
 <div class="sim-card-label">Play it back</div>
 **Replay, bisect &amp; export tests**
 
-Replay a `.apkrec` deterministically, bisect a folder of APKs to find regressions, or turn a recording into a node-based journey test.
+Replay a `.apkrec` deterministically, bisect a folder of APKs to find regressions, or turn a recording into a node-based journey test. [Record and replay: an overview](replay-trace-crawler.md) puts replay, the trace viewer and the crawler side by side.
 
 <div class="sim-card-link" markdown>[Replay →](replay.md)</div>
 </div>

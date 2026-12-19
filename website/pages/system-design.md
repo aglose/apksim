@@ -75,7 +75,7 @@ A click in the [Mac window](simulator-window.md), a tap in a [browser tab](serve
 1. **Dispatch input.** `Host` maintains the activity stack, delivers the tap and schedules a frame in sync with the display.
 2. **Record drawing commands.** Views and Compose describe what to draw in display lists.
 3. **Draw the frame.** HWUI and Skia turn those lists into pixels on a render thread. On macOS, Metal handles AGSL shaders and layer effects. VideoToolbox decodes H.264, HEVC and VP9 video.
-4. **Present the result.** A Cocoa window displays the buffer through an IOSurface in about 0.5 ms. In a browser session, apksim streams frames to the tab.
+4. **Present the result.** A Cocoa window displays the buffer through an IOSurface in about 0.5 ms; another Mac process can show the same buffers with no encoding or copy ([shared surfaces](shared-surfaces.md)). In a browser session, apksim streams frames to the tab.
 
 ## Tests and recordings {#tests}
 

@@ -11,6 +11,8 @@ title: "Limitations: what is real and what is simulated"
 
 </div>
 
+This page is about apksim, the open-source project at [github.com/aglose/apksim](https://github.com/aglose/apksim). The limits of `android apksim`, the simulator in Google's Android CLI, are not the same: [apksim vs. Google's droidsim](apksim-vs-droidsim.md) tells the two apart.
+
 !!! tip "Audit your APK in seconds"
 
     Run `scripts/subsystem-audit.py app.apk` to scan which Android subsystems your APK references (Play Services, camera, sensors, Bluetooth, NFC, telephony, Health Connect, etc.) along with apksim's support status and relevant flags for each.

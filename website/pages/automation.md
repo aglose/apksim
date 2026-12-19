@@ -69,4 +69,4 @@ title: "Script and automate Android apps: control commands"
 | **Deterministic tests** | `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]`, `restart [URL]`, `clock [ISO\|epoch-ms\|real]`, `diff GOLDEN ACTUAL [MAP] [DELTA]` |
 | **Performance &amp; misc** | `frames`, `fps`, `shaders`, `video [blank\|on]`, `maxfps [N]`, `stats`, `ping`, `quit` |
 
-Looking for standard `adb` commands or AI agent integration? See [adb device](adb-device.md) and [MCP server](mcp.md).
+Looking for standard `adb` commands or AI agent integration? See [adb device](adb-device.md) and [MCP server](mcp.md). [Agents, Bluetooth LE and scenes](agents-ble-scenes.md) is an overview of the scripted hardware an agent or a script can drive: BLE peripherals, Health Connect records, and several linked instances.

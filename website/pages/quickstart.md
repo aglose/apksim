@@ -3,7 +3,7 @@ description: "Install apksim on an Apple Silicon Mac, run an Android APK in a wi
 title: "Quick start: run an Android APK on a Mac"
 ---
 
-# Quick Start
+# Quick start: run your first Android APK on a Mac
 
 Go from zero to running an Android APK on your Apple Silicon Mac, driving it from scripts, and running its instrumented tests. All you need is an APK — a debug build of your own app is the easiest (`./gradlew :app:assembleDebug`).
 
@@ -109,6 +109,28 @@ apksim serve --apps builds/
 ```
 
 Open `http://localhost:8080/`, pick or upload an APK, and interact with it in your browser — no Android tools required. See [apksim serve](serve.md) and [Beam](beam.md).
+
+## Common questions
+
+### Does apksim run on an Intel Mac?
+
+No. On a Mac, apksim needs Apple Silicon. Anywhere else it runs only headless, in its Linux Docker image for x86_64 and arm64 hosts, which is what CI uses. See [Installation](installation.md).
+
+### Can I run an app from Google Play, or a split APK?
+
+Yes, when you have the app's APKs. An app delivered as splits runs as one app from a bundletool `.apks` archive, an `.xapk`, an `.apkm` or a folder of APKs (`apksim app.apks`); isolated splits and on-demand delivery are not simulated ([Launch options](devices-and-launch-options.md#launch-options)). For a Play build, the playground's helper copies an app installed through Google Play from a device you control, or downloads your own app's universal APK from Play Console. Google Play Services are not present, so an app that needs them at launch must guard or mock those calls. See [Run an Android APK in a browser tab](browser-tab.md#run-a-google-play-build-on-your-own-mac).
+
+### Do I need Android Studio or the Android SDK?
+
+No. apksim needs only an APK: a release is self-contained, with its own JDK 24 runtime, libraries and native code. Driving the app with `adb` (`--adb`) or attaching Android Studio's debugger (`--debug`) is optional, and uses the `adb` or Android Studio you already have. See [Installation](installation.md).
+
+### Why does an APK with native libraries fail to start?
+
+Check two things first. The APK may have no libraries for the host CPU (`arm64-v8a` on Apple Silicon and arm64 Linux, `x86_64` on x86_64 Linux). Or, on macOS, a library built for 4 KB pages (an NDK before r27) keeps writable data on the same 16 KB page as code, and fails with an `UnsatisfiedLinkError`. For the second, rebuild for 16 KB pages, pass `--skip-library NAME` when the library is optional and the app catches the error, or try the experimental `--move-shared-data`. `apksim compat app.apk` reports both before you launch: see [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch).
+
+### Can CI run Android UI tests without /dev/kvm?
+
+Yes. The headless Linux image, `ghcr.io/aglose/apksim`, runs Compose UI, Espresso and UiAutomator test APKs on x86_64 and arm64 runners with no emulator and no KVM: the app and the Android framework run as one process, and rendering is on the CPU. The APK needs native libraries for the runner's CPU, and CI should pin an image version, because a new release can change how apps are translated. See [Instrumented tests](instrumented-tests.md) and [Linux and Docker](linux-and-docker.md).
 
 ## Next steps
 

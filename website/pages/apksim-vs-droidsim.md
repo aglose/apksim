@@ -11,7 +11,8 @@ Mac, and headless on Linux, as one ordinary process with no emulator or virtual 
 is not affiliated with Google. Google's [Android CLI](https://developer.android.com/tools/agents/android-cli) has a
 preview simulator of its own, droidsim, behind a subcommand that is also named `apksim`
 (`ANDROID_CLI_APKSIM=1 android apksim`). They are two separate programs that share a name. This page tells them apart
-and compares them.
+and compares them. The project is also unrelated to apksim.com, a website that offers APK files for download: apksim
+runs APKs you already have and distributes none.
 
 ## Which one do I have?
 

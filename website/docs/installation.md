@@ -3,7 +3,7 @@ description: "Install apksim on an Apple Silicon Mac with Homebrew or the instal
 title: "Install apksim on an Apple Silicon Mac"
 ---
 
-# Installation
+# Install apksim on an Apple Silicon Mac
 
 **Requirements:** an Apple Silicon Mac. For CI, a Linux host with Docker, x86_64 or arm64 (see [Linux and Docker](linux-and-docker.md)).
 
@@ -42,5 +42,8 @@ any APK, offline). An installed apksim keeps everything it writes in `~/.apksim`
 `$APKSIM_HOME` if set: the startup cache, translated classes, app data and screenshots (`apksim use`'s releases are
 in `~/.apksim-versions`). `apksim --version` prints
 the installed version.
+
+The [configuration reference](configuration-reference.md) lists the environment variables apksim reads, such as
+`APKSIM_HOME`, and every file and folder it keeps there.
 
 To build apksim from a source checkout instead, see [Building from source](building-and-contributing.md).

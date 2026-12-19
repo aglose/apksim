@@ -34,4 +34,4 @@ command).
 Recorded and replayed: OkHttp 3-5 and everything on it (Retrofit, Ktor's OkHttp engine, Coil), `HttpURLConnection`,
 Ktor's Android engine and Volley, including requests through the app's own proxy. Recorded but not replayed:
 WebSockets (the upgrade and each message) and HTTP/2-only clients such as gRPC on OkHttp. Not recorded: Cronet's native stack and Ktor CIO, which bring their own TLS and sockets
-(offline still applies to them), and NIO channels. Details and measurements: [docs/network.md](network.md).
+(offline still applies to them), and NIO channels. Details and measurements: [the network tools guide](network.md).

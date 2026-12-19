@@ -5,7 +5,7 @@ title: "Performance: launch time, memory, frame rate"
 
 <div class="page-hero" markdown>
 
-# Performance
+# Performance: launch time, memory and frame rate
 
 <p class="sim-lead">Benchmarked on an Apple Silicon M4 Pro (24 GB) using <code>scripts/bench.py</code> — median of 5 runs from pressing Enter to the app's first rendered frame.</p>
 
@@ -51,6 +51,8 @@ title: "Performance: launch time, memory, frame rate"
 - **Apps the cache was not trained on:** the seven corpus apps that reach a first frame launch warm in 150–520 ms (a Wikipedia client 480 ms, down from 1.0 s; a keyboard app 239 ms, down from 771 ms).
 - **Memory:** since 0.92.0 a warm test app holds about 70 MB idle and its waiting standby about 45 MB (113 MB combined, down from 215 MB in 0.91.0 and 354 MB in 0.88.0); a cold one idles at 58 MB, down from 123 MB (`bench.py 5 --mem`, after the idle trim). Much of it came from loading less: system services, binder interfaces and Bouncy Castle load on first use, and only the active language's framework resources are parsed. A standby unused for 10 minutes quits while less than a quarter of the Mac's memory is left. Native allocations are reported to the collector, so a list that makes a bitmap per row peaked near 0.5 GB where it reached 2.6–8.5 GB before. CI fails a pull request that raises the idle footprint by more than about 5%.
 - **Linux container (arm64):** ~330 MB resident idle; 4,107 device tests finish in 8.3 min in Docker vs. 4.7 min on Mac and ~19 min on two CI emulators.
+
+Launch time and memory measured against droidsim, the preview simulator in Google's Android CLI, are on [apksim vs. Google's droidsim](apksim-vs-droidsim.md#side-by-side).
 
 ## Why it stays fast &amp; lean
 

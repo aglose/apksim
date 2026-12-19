@@ -106,7 +106,7 @@ Mac measurements used an M4 Pro. See [performance](https://apksim.dev/latest/per
 
 ### apksim vs. Google's droidsim
 
-The same test APK ran headless on an M4 Pro with launches interleaved between apksim and droidsim, the preview Mac simulator in [Google’s Android CLI](https://developer.android.com/tools/agents/android-cli).
+The same test APK ran headless on an M4 Pro with launches interleaved between apksim and droidsim, the preview Mac simulator in [Google’s Android CLI](https://developer.android.com/tools/agents/android-cli). Its subcommand is also named `apksim`; the two programs are unrelated, and [apksim vs. Google's droidsim](https://apksim.dev/latest/apksim-vs-droidsim/) tells them apart and compares what each can do.
 
 | | apksim 0.92.1 | droidsim 0.1.0 (Android CLI 1.1.17205650) |
 |---|---|---|

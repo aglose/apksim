@@ -1,15 +1,16 @@
 ---
-description: "What apksim does: run Android APKs on a Mac, share builds in a browser, run instrumented tests in CI, record and replay, and how it compares with an emulator."
-title: "Features and comparison with the Android emulator"
+description: "apksim as an Android emulator alternative on Apple Silicon Macs: what it does, when to use it or the emulator, and launch time, memory and CI time compared."
+title: "Android emulator alternative for Apple Silicon Macs: apksim"
 ---
 
 <div class="page-hero" markdown>
 
-# What apksim can do
+# What apksim can do, and when to use it instead of the Android emulator
 
-<p class="sim-lead">Open an APK on your Mac, send a teammate a browser preview or run the same build through your CI suite.</p>
+<p class="sim-lead">apksim runs an Android APK on an Apple Silicon Mac as one process, with no emulator or VM. Open an APK on your Mac, send a teammate a browser preview or run the same build through your CI suite.</p>
 
 <nav class="page-jumps" aria-label="Feature categories">
+<a href="#when-to-use-which">When to use which</a>
 <a href="#run-develop">Run and develop</a>
 <a href="#drive-share">Automate and share</a>
 <a href="#test-ci">Testing and CI</a>
@@ -18,6 +19,26 @@ title: "Features and comparison with the Android emulator"
 </nav>
 
 </div>
+
+## When to use apksim, and when the Android emulator {#when-to-use-which}
+
+An emulator boots a full virtual device. apksim runs your app and the Android framework in one process, with stand-ins for system services. That difference decides which one fits a job.
+
+**Use apksim when:**
+
+- **You iterate on UI.** `apksim app.apk` has no device to boot and no install step. The first frame comes in 0.2–0.5 s warm or 1.1–1.6 s cold, against 8–9 s from an emulator’s Quick Boot snapshot.
+- **You run device tests in CI.** Compose UI, Espresso and UiAutomator suites run on a Mac, or in a Linux container with no KVM. A suite of 4,107 tests took 4.7 min on a Mac and 8.3 min in the container, against about 19 min on two CI emulators.
+- **You need many instances, or lighter ones.** An instance idles at about 70–245 MB, where an emulator takes 3–4 GB. 32 headless instances fit in about 7 GB on a 12-core Mac.
+- **You want screenshots or a preview for someone else.** Compare screenshots across devices, themes, locales and font scales, or send a link that opens the build in a browser tab.
+
+**Keep the emulator, or a device, when:**
+
+- **You need another Android version.** apksim runs Android 16 (API 36) only. An emulator runs any system image and API level.
+- **The app depends on Google Play Services or real hardware.** apksim has no Play Services, and its camera, sensors, BLE and Health Connect are simulated.
+- **The app is built with Flutter, or its native code does not fit.** Flutter apps do not run yet. Native libraries must be `arm64-v8a` on a Mac, generally 16 KB-aligned, and native code that makes its own system calls (Go) is not supported.
+- **You are doing final release checks.** apksim is a UI and logic runtime, not a full Android device.
+
+The <a href="#vs-emulator">comparison table</a> has the two side by side, and [Limitations](limitations.md) says what is real and what is simulated.
 
 ## Run and develop {#run-develop}
 
@@ -68,7 +89,7 @@ title: "Features and comparison with the Android emulator"
 [![The trace viewer timeline and input events for a trip booking](site-assets/showcase/replay.webp){ width=660 height=412 loading=lazy }](trace-viewer.md)
 
 - [Save a flight recording](flight-recorder.md) with screen frames, input, logcat, HTTP, SQLite and checkpoints in one `.apkrec` file.
-- [Replay from a checkpoint](replay.md), bisect builds to find a regression or export a reusable test journey.
+- [Replay from a checkpoint](replay.md), bisect builds to find a regression or export a reusable test journey. The [replay, trace viewer and crawler overview](replay-trace-crawler.md) has the commands for all three on one page.
 - [Inspect the timeline](trace-viewer.md) in a local browser. Match a touch to the screen, network requests and database calls at that instant.
 - [Record HTTP traffic](network.md) to HAR, replay it offline or simulate latency, packet loss and changes between Wi-Fi and cellular.
 - [Crawl screens](crawl.md) to find failures after process death, an offline transition or a switch to right-to-left text.
@@ -93,8 +114,8 @@ An emulator boots a full virtual device. apksim runs your app and the Android fr
 | **System services** | Stand-ins (no Play Services; simulated camera, sensors, BLE, Health Connect) | Real system services & Google Play images |
 | **Native libraries** | `arm64-v8a` on Mac & arm64 Linux (16 KB-aligned on macOS); `x86_64` on x86_64 Linux | Matches system image ABI (4 KB or 16 KB pages) |
 
-### When to use which
+### Using both
 
-Use apksim for quick UI iterations, test suites, screenshot comparisons and browser previews. Keep a device or emulator for other Android versions, Google Play Services, hardware behavior and final release checks. See [Limitations](limitations.md) for details.
+Use apksim for quick UI iterations, test suites, screenshot comparisons and browser previews. Keep a device or emulator for other Android versions, Google Play Services, hardware behavior and final release checks. The <a href="#when-to-use-which">summary at the top</a> gives the reasons, and [Limitations](limitations.md) the details.
 
 Launch with `--adb` to use existing tools against either target. The repository’s `scripts/both.py` sends identical input to apksim and an emulator so you can compare the results.

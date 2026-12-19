@@ -7,7 +7,7 @@ title: "Device skins: add and use device frames"
 
 A skin is a device frame image plus the device it frames, kept on your machine and added from the command line.
 apksim comes with skins for its named folding devices and Samsung phones ([Skin format and store](skins.md), "Built-in skins"). Any other skin is local data: one you add never leaves your machine. `apksim serve` hands its skins
-to the page, which draws them around the screen (`&skin=NAME`, a Skin menu; [docs/serve.md](serve.md) "Skins").
+to the page, which draws them around the screen (`&skin=NAME`, a Skin menu; [the apksim serve page](serve.md) "Skins").
 
 ```bash
 apksim skin add pixel --frame frame.png --screen auto --device phone   # the screen is the frame's transparent hole
@@ -24,7 +24,7 @@ hole's corners; `skin add` prints what it found and `skin preview` shows it. Wit
 fit the hole and stops: the device is never guessed. A skin whose screen does not match its device's pixel aspect
 within 1%, whose images are missing or whose hole is not found is refused with the reason. Skins live in
 `~/.apksim/skins/NAME/`; `APKSIM_SKINS` (colon-separated folders) adds shared sets searched after it. The format is in
-[docs/skins.md](skins.md).
+[the device skins guide](skins.md).
 
 ```bash
 apksim --skin pixel app.apk           # the frame around the screen, and the skin's device unless --device names one

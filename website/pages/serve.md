@@ -149,4 +149,6 @@ A public listing alone gives no APK download or safety guarantee. Only run apps 
 
 Every session runs inside its own isolated `--fresh` data slot (`serve-N`), never touches your local `default` app data or saved autofill credentials (`--no-autofill`), and deletes its slot when the tab closes. Sensitive capabilities — flight recordings (`--allow-rec`), logcat (`--allow-logcat`), network inspection (`--inspect-network`), view-only sharing (`--allow-share`), and host remapping (`--network-host-allow`) — are all **off by default**.
 
+New to this? [Run an Android APK in a browser tab](browser-tab.md) is the short overview: the hosted sample, the playground on your own Mac, and a server for your team.
+
 <p class="spec-note">Need the full HTTP API, WebSocket wire protocol, reverse-proxy headers, or reload-rejoin contract? Read the complete technical spec in <a href="https://github.com/aglose/apksim/blob/main/docs/serve.md">docs/serve.md on GitHub</a>.</p>

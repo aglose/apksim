@@ -332,9 +332,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     - Open Graph tags (`og:title`, `og:description`, `og:url` = the canonical, `og:type`, `og:site_name`), and
       `og:image` with its size and alt text plus `twitter:card` = `summary_large_image` when
       `website/assets/social-card.png` is in `/latest/` (the size is read from the file; without it the card is
-      `summary`). JSON-LD: on a home page a `WebSite` and a `SoftwareApplication` (free, Apache-2.0, the newest
-      release as `softwareVersion`, the repository as `sameAs`), elsewhere a `BreadcrumbList` from the copy's own
-      nav (`nav_trails`; a section's entry points where the theme's tab for it goes, its first page).
+      `summary`). `og:type` is `website` on a home page and `article` elsewhere, with `article:modified_time`
+      where the page's day is known (below). JSON-LD: on a home page a `WebSite` (its `url` is `SITE`, the
+      host's root, which is what a search engine names a site by; the root answers with the redirect to this
+      page), a `SoftwareApplication` (free, Apache-2.0, the newest release as `softwareVersion`, the repository,
+      its container page and the Homebrew tap as `sameAs`, the repository's owner as `author`) and a
+      `SoftwareSourceCode` with `codeRepository`; elsewhere a `TechArticle` (headline, description, address,
+      `dateModified` where known) and a `BreadcrumbList` from the copy's own nav (`nav_trails`; a section's entry
+      points where the theme's tab for it goes, its first page).
+    - The name is shared with two things the project has nothing to do with (the `apksim` subcommand of Google's
+      Android CLI, and an APK download site), and search engines and language models mixed them up. When
+      `/latest/` has the page that tells them apart (`NOT_THIS`), the home page's `SoftwareApplication` says so
+      in `disambiguatingDescription` (`NOT_THIS_TEXT`) and points at that page, and so does `llms.txt`.
     - What the pass adds sits between `<!-- docs-site.py: ... -->` and `<!-- /docs-site.py -->` and is taken out
       and written again by the next run, so a second run changes nothing: keep the two comments' text.
   The root's `sitemap.xml` lists `/latest/`'s pages and nothing else, and `robots.txt` allows everything and names
@@ -351,9 +360,33 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Checked on the tree of 54 releases and dev (2,763 pages): 2,706 canonicals to `/latest/`, one own address with
   noindex (a page new on main), 56 `404.html` with noindex; outside `<head>` no page changed but
   `/latest/404.html`; `versions.json` and each copy's `search.json` are untouched; a second run of the pass
-  changed none of 3,888 files; every JSON-LD block parses. Not done: `lastmod` in the sitemap (every deploy
-  builds every copy again, so there is no date to give), a title rewritten in the header's title slot of a copy
-  built before the title existed (only its `<title>` is), and structured data beyond the three types.
+  changed none of 3,888 files; every JSON-LD block parses. Not done: a title rewritten in the header's title
+  slot of a copy built before the title existed (only its `<title>` is).
+  **Dates** (`last_changed`). The root sitemap gives each page a `<lastmod>`, and the page's `TechArticle` the
+  same day: the day of the last commit to its source, not of the deploy (every deploy builds every copy again,
+  and an engine stops believing dates that all move together). A `website/pages/` page is this checkout's in
+  every copy, so its day is its last commit here; any other page is the newest release's, so its day is its last
+  commit up to that tag; the changelog's is the newest release's publication. A shallow clone gives no days
+  (it would date every page by its one commit; `docs.yml` fetches the whole history), and neither does a build
+  that cannot read the release list for the changelog. Checked on the tree: 53 of `/latest/`'s 54 addresses had
+  a day in a build that could not reach GitHub's API, the changelog being the one without; 107 JSON-LD blocks in
+  `/latest/` parse (1 `WebSite`, 1 `SoftwareApplication`, 1 `SoftwareSourceCode`, 53 `TechArticle`, 53
+  `BreadcrumbList`); an older copy's pages carry no day.
+  **llms.txt** (`llms_txt`, at the root). What the project is, in a paragraph, then `/latest/`'s pages under the
+  nav's sections, each with its title and description as its own `<head>` has them: for a language model's or an
+  agent's fetch tool that asks a site what it holds (llmstxt.org). It is made from the built pages, so it cannot
+  list one that is not there. No search engine is known to rank by it.
+  **404.** The theme's page is a heading alone. The tree's `404.html` (and `/latest/`'s, which it is a copy of)
+  gets the title "Page not found", a sentence and links to the pages of `PAGE_404` that `/latest/` has. Firebase
+  serves it for any missing address, an old release's included.
+  **Link text and anchors.** A heading that names its anchor (`## Text {#id}`) is known to the link check by
+  that id (`HEADING_ID`), so a Markdown link to it passes `--strict`. `website/pages/` is every copy's, but
+  `website/docs/` is each release's own: a link from a shared page to a heading or a page that only newer
+  releases have is dead in the older copies (their builds say so and go on), so prefer linking to what old
+  releases have, or accept it for a page that matters more than the old copies do.
+  **The changelog's links.** Release notes written before the site moved link to its old host; `changelog`
+  rewrites `OLD_SITES` to `SITE`, so the page sends no reader through a redirect. It is each tag's own script
+  that makes its changelog, so this shows from the first release that has it.
   `website/root/` is copied to the tree's root as it is (dot files left out; a name the build makes itself is a
   problem): a search engine's ownership file (`googleXXXX.html`, `BingSiteAuth.xml`) goes there, with no change
   to the script. Do not put a README in it: it would be published.

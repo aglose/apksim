@@ -29,7 +29,7 @@ You get your Mac's CPU, Metal GPU shaders, VideoToolbox video decode, 120 Hz ref
 </div>
 <div class="beam-stage" markdown>
 <figure class="beam-stage-shot" markdown>
-![The ComposeApp test app in a Galaxy S25 device frame, as Beam shows it inside a browser tab](site-assets/win-skin.png)
+![The ComposeApp test app in a Galaxy S25 device frame, as Beam shows it inside a browser tab](site-assets/win-skin.png){ width=1174 height=2424 }
 </figure>
 <div class="beam-stage-side">
 <div class="beam-node beam-node--active">

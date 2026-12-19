@@ -22,11 +22,11 @@ Activities receive the exact configuration change they would on a device: they r
 </div>
 <div class="sim-hero-visual" markdown>
 <figure class="sim-shot sim-shot--phone" markdown>
-![ComposeApp running inside a Galaxy S25 device skin](site-assets/win-skin.png)
+![ComposeApp running inside a Galaxy S25 device skin](site-assets/win-skin.png){ width=1174 height=2424 }
 <figcaption>Galaxy S25 skin</figcaption>
 </figure>
 <figure class="sim-shot sim-shot--fold" markdown>
-![ComposeApp running unfolded on a Pixel 10 Pro Fold](site-assets/win-fold.png)
+![ComposeApp running unfolded on a Pixel 10 Pro Fold](site-assets/win-fold.png){ width=2234 height=2304 }
 <figcaption>Pixel 10 Pro Fold</figcaption>
 </figure>
 </div>
@@ -59,7 +59,7 @@ Every common device action lives in the macOS menu bar with a keyboard shortcut.
 </div>
 <div class="menu-preview" markdown>
 <figure class="menu-preview-frame menu-preview-frame--skin" markdown>
-![Screenshot saved with the Galaxy S25 device frame around the screen](site-assets/win-skin.png)
+![Screenshot saved with the Galaxy S25 device frame around the screen](site-assets/win-skin.png){ width=1174 height=2424 loading=lazy }
 </figure>
 <div class="menu-preview-meta" markdown>
 **Save Screen with Skin** composites the app's live pixels inside the active device frame and corner mask. Captures are saved to `work/screenshots` (or `~/.apksim/screenshots` in a release).
@@ -94,7 +94,7 @@ Every common device action lives in the macOS menu bar with a keyboard shortcut.
 </div>
 <div class="menu-preview" markdown>
 <figure class="menu-preview-frame menu-preview-frame--fold" markdown>
-![ComposeApp running on an unfolded Pixel 10 Pro Fold](site-assets/win-fold.png)
+![ComposeApp running on an unfolded Pixel 10 Pro Fold](site-assets/win-fold.png){ width=2234 height=2304 loading=lazy }
 </figure>
 <div class="menu-preview-meta" markdown>
 Switch form factors on the fly — from compact phones to tablets, desktops, TVs, and animated foldables with real hinge angles and `FoldingFeature` bounds.
@@ -131,7 +131,7 @@ Switch form factors on the fly — from compact phones to tablets, desktops, TVs
 </div>
 <div class="menu-preview" markdown>
 <figure class="menu-preview-frame menu-preview-frame--screen" markdown>
-![ComposeApp with Dark Appearance and 1.25x Larger Text enabled](site-assets/win-dark-type.png)
+![ComposeApp with Dark Appearance and 1.25x Larger Text enabled](site-assets/win-dark-type.png){ width=822 height=1782 loading=lazy }
 </figure>
 <div class="menu-preview-meta" markdown>
 Toggle **Dark Appearance** (`⌘⇧A`) and scale **font size** (`⌘⇧=`) live without restarting the app. Simulate routes, biometrics, throttled networks, and deep links from the same menu.
@@ -177,7 +177,7 @@ Zooming scales the window on your Mac's display without changing the Android dev
 </div>
 <div class="menu-preview" markdown>
 <figure class="menu-preview-frame menu-preview-frame--screen" markdown>
-![ComposeApp in dark appearance with Show Layout Bounds enabled showing red and blue bounds overlays](site-assets/win-layout-bounds.png)
+![ComposeApp in dark appearance with Show Layout Bounds enabled showing red and blue bounds overlays](site-assets/win-layout-bounds.png){ width=822 height=1782 loading=lazy }
 </figure>
 <div class="menu-preview-meta" markdown>
 **Show Layout Bounds** draws Android's layout and clip bounds over Views and Compose nodes. Pair with **Slow Animations** (`⌘T`) to inspect transitions frame by frame.
