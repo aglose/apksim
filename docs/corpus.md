@@ -45,8 +45,8 @@ installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
    weak ones are left out, as the loader leaves them null), no table of the shim answers (whatever `bionic_lookup` asks,
    read by following it: `native/bionic_common.c`, `bionic_libc.c`, `bionic_wchar.c`, `jnigraphics.c`, `assets.c` and `alooper.c` on both,
    with `bionic.c`, `bionic_sys.c`, `bionic_net.c` and `bionic_events.c` on the Mac and `native/linux/bionic_linux.c` on
-   Linux) and the loader does not take from the host: only the
-   `host-same` rows of `scripts/native-census.tsv` are, whatever else the host exports (internals/native.md "The native census").
+   Linux) and the loader does not take it from the host (it takes only the
+   `host-same` rows of `scripts/native-census.tsv`, whatever else the host exports: internals/native.md "The native census").
    The loader binds such an import to a stub that logs when it is called
    and fails as that function does (`bionic_common.c` `missing_stub`), so a symbol here matters at run time only if the app reaches it.
    The answer is the same on any machine but differs per target OS, so the baseline keeps one per OS: the nightly
