@@ -19,7 +19,8 @@ This needs the Xcode command-line tools (`xcode-select --install`).
     - After a native change: `scripts/build-native.sh`.
     - After moving the folder: `scripts/train.sh`, because the cache is tied to the folder's location.
 
-Changes reach `main` through pull requests, and each needs the `linux-smoke` and `startup-gate` checks to pass. CI builds the Linux image
+Changes reach `main` through pull requests, and each needs the `linux-smoke` and `startup-gate` checks to pass. One from somebody
+without write access also needs an approval from a collaborator, and a new one after each push (`outside-approval`). CI builds the Linux image
 once and runs, in parallel jobs, the test app headless, its androidTest suite in both clock modes, the DEX translator
 check and a privacy check; `linux-smoke` passes when all of them did. `linux-smoke-arm64` runs the smoke test and the
 suite in the arm64 image. On an Apple Silicon runner, `startup-gate`

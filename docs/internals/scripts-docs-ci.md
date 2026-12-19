@@ -463,6 +463,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Python tools; skipped jobs count as passed for the required checks, which a workflow path filter would leave pending).
   Concurrency cancels superseded runs on both pull requests and pushes to `main` (scoped by `event_name` so a push never cancels a manual `workflow_dispatch` run).
   `.github/workflows/retry-hosted-runner.yml`: on `workflow_run` completion of `ci` or `release` pushes to `main`, if `main` has not moved on, `run_attempt < 3`, and every non-success/non-skipped non-gate job was cancelled with `"not acquired by Runner of type hosted"`, reruns the failed jobs (`gh run rerun --failed`); never reruns real test/build failures.
+  `.github/workflows/outside-approval.yml`: sets the required `outside-approval` commit status
+  (`scripts/outside-approval.py`, `--self-test` in the quick checks). GitHub's approval count cannot depend on the
+  author, so the count stays 0 and this status passes when the author has write access, and otherwise once a
+  collaborator with write access approved the current head and none still asks for changes; a push needs a new
+  approval. Each run looks at every open pull request. It runs on `pull_request_target`, with main's code only, and
+  after `outside-review.yml`, which marks a review because a fork's review event gets a read-only token. Run it by
+  hand (`gh workflow run outside-approval.yml`) after changing who may write or when a status is missing. Not covered:
+  whoever is on the ruleset's bypass list can still merge without it.
   `.github/workflows/corpus.yml`: nightly and by hand, `linux-build` (no test app), `corpus.py --selftest`, then
   `corpus.py --json` over `scripts/corpus.json`; the report is the artifact. Not required, and green whatever it finds.
   The `launch` job (weekly and by hand): the image built, `corpus-run.py --selftest`, then every app launched in it.

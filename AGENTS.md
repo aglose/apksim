@@ -127,8 +127,9 @@ line; the main ones, with arguments and behaviour in control-commands.md): input
 ## Git and pull requests
 The repo is public (https://github.com/aglose/apksim, Apache 2.0). `main` takes changes only through pull requests: a
 GitHub ruleset requires a PR whose `linux-smoke` and `startup-gate` checks pass (`.github/workflows/ci.yml`: builds the
-runtime and the Linux image, then runs the test app headless in parallel legs; launch times on a Mac), and blocks force-pushes and deleting `main`. No approving review is
-needed. Work on a branch, push it, `gh pr create`, wait for the check, then squash it: `gh pr merge --squash`, one
+runtime and the Linux image, then runs the test app headless in parallel legs; launch times on a Mac), and blocks force-pushes and deleting `main`. A collaborator's
+pull request needs no approving review; anybody else's needs one from a collaborator (the required `outside-approval`
+status, `scripts/outside-approval.py`). Never approve one, or bypass the rule, unless the owner asks. Work on a branch, push it, `gh pr create`, wait for the check, then squash it: `gh pr merge --squash`, one
 commit per PR on `main` (`--rebase` when a PR's commits are worth keeping apart). Keep branches current by rebasing,
 never by merging `main` in: `git rebase origin/main` and `git push --force-with-lease` on your own branch. A branch cut
 from another PR's branch is rebased once that PR lands: `git rebase --onto origin/main OLD_PARENT_TIP` (the parent's

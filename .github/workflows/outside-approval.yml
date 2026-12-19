@@ -1,0 +1,40 @@
+# Sets the `outside-approval` commit status, which the ruleset for main requires: a pull request from somebody without
+# write access needs an approval from somebody who has it (scripts/outside-approval.py says exactly when it passes).
+# - `pull_request_target` and `workflow_run` run main's copy of this file with a token that may set statuses, for forks
+#   too. So this must never check out or run a pull request's code: it checks out main only.
+# - A review of a fork's pull request gets a read-only token, so outside-review.yml only marks that one happened, and
+#   its completion starts this.
+# - By hand: after changing who may write, or when a status is missing.
+# No job here may be named `outside-approval`: the required name must be the status alone.
+name: outside-approval
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [outside-review]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# One at a time; a waiting run may be replaced by a newer one, since each looks at every open pull request.
+concurrency:
+  group: outside-approval
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/outside-approval.py
+          sparse-checkout-cone-mode: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/outside-approval.py "$GITHUB_REPOSITORY"
