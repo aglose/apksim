@@ -3,10 +3,10 @@ description: "Add a device frame image as a skin, draw it around the app's scree
 title: "Device skins: add and use device frames"
 ---
 
-# Skins
+# Using device skins
 
 A skin is a device frame image plus the device it frames, kept on your machine and added from the command line.
-Skins are local data: apksim ships none, and a private one never leaves your machine. `apksim serve` hands its skins
+apksim comes with skins for its named folding devices and Samsung phones ([Skin format and store](skins.md), "Built-in skins"). Any other skin is local data: one you add never leaves your machine. `apksim serve` hands its skins
 to the page, which draws them around the screen (`&skin=NAME`, a Skin menu; [docs/serve.md](serve.md) "Skins").
 
 ```bash

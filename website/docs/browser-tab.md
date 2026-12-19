@@ -14,7 +14,7 @@ This is for people without Android tools. Each tab runs the APK in its own insta
 screen; clicks, drags, the wheel and the keyboard go back as touches and keys. [docs/serve.md](serve.md) is the
 full guide.
 
-- **The stream:** JPEG frames, or H.264 where the browser decodes it, sent only when the screen changes. Once the
+- **The stream:** JPEG frames, or H.264 (VP9 from a Linux host) where the browser decodes it, sent only when the screen changes. Once the
     screen settles, H.264's last frame is followed by a lossless picture of it, so text and thin colored lines at rest
     are as sharp as in the Mac window. A tab that decodes slower than the app draws gets fewer frames, not freezes. The frames carry the system bars, as the Mac
     window draws them: the clock, Wi-Fi and battery, and the gesture handle, or with `--nav-bar buttons` Back, Home
