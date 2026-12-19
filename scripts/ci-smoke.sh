@@ -584,14 +584,15 @@ echo "$gaps_out"
 new_gaps="$(python3 - "$gaps_out" <<'EOF'
 import sys
 out = sys.argv[1].split("gaps -> ", 1)[-1].split("; known gap: ")[0]
-known = (  # open gaps: a default an app could notice, still shown by `gaps`
-    "CameraMetadataNative.nativeGetBufferSize(",  # 0: the object's native-allocation accounting only
+known = (  # open gaps: a default an app could notice (no apostrophes here: macOS bash 3.2 misreads them)
+    "CameraMetadataNative.nativeGetBufferSize(",  # 0: used for native-allocation accounting only
     "AssetManager.nativeAttributeResolutionStack(",  # none: View.getAttributeResolutionStack is empty (inspection only)
-    "AssetManager.nativeGetParentThemeIdentifier(",  # 0: Theme.toString leaves a theme's parents out
+    "AssetManager.nativeGetParentThemeIdentifier(",  # 0: Theme.toString leaves the parents out
     "MediaCodec.native_stop(",  # a codec stopped and configured again keeps what was queued
     "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
-    "libcore.io.Linux.chown(",  # succeeds for any owner; ContextImpl's own call is for the app's
-    "libcore.io.Linux.setxattr(",  # kept nowhere (getxattr has nothing); ContextImpl's inode note is for installd
+    "SharedMemory.nSetProt(",  # a read-only memory can still be mapped writable; here apksim saving its font map
+    "libcore.io.Linux.chown(",  # succeeds for any owner; ContextImpl asks for the app itself
+    "libcore.io.Linux.setxattr(",  # kept nowhere (getxattr has nothing); ContextImpl notes an inode for installd
 )
 if out.startswith("no unshadowed") or out.startswith("not counted"):
     sys.exit(0)

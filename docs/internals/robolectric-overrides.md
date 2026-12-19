@@ -41,14 +41,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   missing file; `CompatChangeTest.chmodAppliesTheMode`).
   Counts reset per launch (`AppInfo.load`) and per test (`SimRunner.resetState`; `CompatChangeTest.gapsCommandAnswers`).
   `ci-smoke.sh` (app part) prints `gaps` and, with `GAPS_CHECK=strict` (ci.yml's app and arm64 legs; a warning
-  elsewhere), fails for anything beyond the baseline and the seven open gaps its `known` list names with what each gets
+  elsewhere), fails for anything beyond the baseline and the eight open gaps its `known` list names with what each gets
   wrong. Of the 24 natives CI's legs called before that (the same 21 in 36 runs, three more that hang on the collector
   or timing), 15 went into the baseline (setup and teardown of media, sensor and VelocityTracker objects that shadows
   stand in for, two Binder calls to the driver), three got shadows and six are open. The three: `MotionEvent`'s cursor
   position answered 0, and ViewGroup looks for the child under a *mouse* event there, so a wheel or hover went to the
   view in the parent's top left corner instead of the one under the pointer (`ShadowSimMotionEvent`: a mouse's pointer,
   NaN for every other source, as the framework sets it); `MediaCodec.getCanonicalName` was null, and with it `getName`
-  for a codec made by type (`FrameworkNativesTest`, which failed before). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
+  for a codec made by type (`FrameworkNativesTest`, which failed before). The eighth, `SharedMemory.nSetProt`,
+  showed in a local run of the arm64 image, not in those 36 (`FastNativeLoader.saveFontMapAsync` serializes the font map). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
   `CallSiteCheck` covers counting, the baseline and both bindings.
 - **Replaced shadows and the classes below them** (issue 898): an object has one shadow, of its own class or the
   nearest superclass with one, and a method is called on the shadow class of the class that declares it. So when
