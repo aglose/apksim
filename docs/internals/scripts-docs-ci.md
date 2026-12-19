@@ -302,9 +302,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   problem): a search engine's ownership file (`googleXXXX.html`, `BingSiteAuth.xml`) goes there, with no change
   to the script. Do not put a README in it: it would be published.
   The 32-hex-digit `.txt` file there is the site's IndexNow key (public by design: a file whose content is its
-  own name): after a deploy of the tree, `announce` posts the sitemap's addresses to api.indexnow.org, which Bing
-  and the other engines that take it share; Google does not, and reads the sitemap. A failed post is reported and
-  nothing more. Not checked before the first deploy to the domain: the engines fetch the key from the live site.
+  own name): after a release's deploy of the tree, or one made by hand, `announce` posts the sitemap's addresses to
+  api.indexnow.org, which Bing and the other engines that take it share; Google does not, and reads the sitemap.
+  A deploy for a push to main does not announce (the protocol asks for changed addresses only), and a failed post
+  is reported and nothing more. Not checked before the first deploy to the domain: the engines fetch the key from the live site.
   **Hosting** (`website/firebase.json`, the `apksim-docs` entry). `/` is a 301 to `/latest/`: Firebase applies configured redirects before
   it looks for a file, so the tree's `index.html` (a meta refresh, for another host or a preview) is no longer what
   `/` answers with. `deploy` drops the redirect when it publishes a plain build, which has no `/latest/`. Of the
@@ -325,13 +326,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `apksim-docs` serves the tree, and `apksim` serves `website/old-host/` (a search engine's ownership file for
   the old address) behind 301s to the same path on the new host for `/`, `/latest/...`, `/dev/...`, `/X.Y.Z/...`,
   `sitemap.xml`, `robots.txt` and `versions.json`; any other old address is a 404. `apksim.firebaseapp.com`
-  answers as apksim.web.app does. A plain build's `--deploy` publishes to `apksim-docs` only. The new Hosting
+  answers as apksim.web.app does. A plain build's `--deploy` publishes to `apksim-docs` only, and puts that one
+  copy at the site's root in place of the tree: `/latest/` and every versioned address are 404 until the next
+  deploy of the tree, so it is for a preview site, not for this one. The new Hosting
   site has default hosts of its own (`apksim-docs.web.app`, `apksim-docs.firebaseapp.com`) that serve the same
   files: their pages' canonicals, absolute and on `SITE`'s host, are what points them at the domain.
   Checked with the Hosting emulator on both entries (the redirects keep nested paths, trailing slashes and query
   strings; an ownership file answers 200). Search Console has the domain as a property verified by a DNS record
-  (the `google-site-verification` TXT record in the zone), owned by the service account
-  `search-console@apksim.iam.gserviceaccount.com`, which also submits the sitemap.
+  (the `google-site-verification` TXT record in the zone), owned by a service account in the project, which
+  also submits the sitemap.
   **Moving the site again.** Every address the build writes (canonicals, `og:url`, `og:image`, the JSON-LD, both
   kinds of sitemap, `robots.txt`'s `Sitemap:` line, the root `index.html`) is made from `SITE` in `docs-site.py`,
   and `overlay_ui` sets the same `SITE` in each tag's script, so old releases' copies are built for the new host

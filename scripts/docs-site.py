@@ -805,7 +805,9 @@ def finish_copy(folder, own, canon, canon_dir, about):
                 # a section has no page of its own: its entry goes where the theme's tab for it goes
                 crumbs = [(nav_titles["index.md"], "index.html")] if "index.md" in nav_titles else []
                 crumbs += [(t, built_page(first)) for t, first in trails[source] if first]
-                crumbs = [c for c in crumbs if os.path.exists(os.path.join(folder, c[1]))] + [(nav_titles[source], rel)]
+                # a section whose first page is this one would be the page's own address twice
+                crumbs = [c for c in crumbs if c[1] != rel and os.path.exists(os.path.join(folder, c[1]))]
+                crumbs.append((nav_titles[source], rel))
                 add.append(json_ld({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
                     {"@type": "ListItem", "position": k + 1, "name": t, "item": address(to)}
                     for k, (t, to) in enumerate(crumbs)]}))
@@ -1018,26 +1020,31 @@ def deploy(work, public):
 def announce(tree):
     """Tells the search engines that take IndexNow (Bing and others; not Google, which reads the sitemap) that the
     sitemap's pages changed. The key is public: website/root/KEY.txt, a file whose content is its own name, which
-    the site serves at its root as proof that the sender publishes the site. A failure is only reported: the
-    deploy is done, and the engines find the pages by the sitemap anyway."""
-    root = os.path.join(ROOT, "website", "root")
-    key = None
-    for name in sorted(os.listdir(root)):
-        if re.fullmatch(r"[0-9a-f]{32}\.txt", name):
-            with open(os.path.join(root, name), encoding="utf-8") as f:
-                if f.read().strip() == name[:-4]:
-                    key = name[:-4]
-    if not key:
+    the site serves at its root as proof that the sender publishes the site. Only a release's deploy and one made
+    by hand announce: a deploy for a push to main publishes the same /latest/ pages again, and the protocol asks
+    for changed addresses only. Nothing here may fail a deploy that is already done: whatever goes wrong is
+    reported, and the engines find the pages by the sitemap anyway."""
+    if os.environ.get("GITHUB_EVENT_NAME", "release") != "release":
         return
-    with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
-        urls = re.findall(r"<loc>([^<]+)</loc>", f.read())
-    body = json.dumps({"host": SITE.split("/")[2], "key": key, "keyLocation": SITE + key + ".txt", "urlList": urls})
-    req = urllib.request.Request("https://api.indexnow.org/indexnow", data=body.encode("utf-8"),
-                                 headers={"Content-Type": "application/json; charset=utf-8"})
     try:
+        root = os.path.join(ROOT, "website", "root")
+        key = None
+        for name in sorted(os.listdir(root)):
+            if re.fullmatch(r"[0-9a-f]{32}\.txt", name):
+                with open(os.path.join(root, name), encoding="utf-8") as f:
+                    if f.read().strip() == name[:-4]:
+                        key = name[:-4]
+        if not key:
+            return
+        with open(os.path.join(tree, "sitemap.xml"), encoding="utf-8") as f:
+            urls = re.findall(r"<loc>([^<]+)</loc>", f.read())
+        body = json.dumps({"host": SITE.split("/")[2], "key": key, "keyLocation": SITE + key + ".txt",
+                           "urlList": urls})
+        req = urllib.request.Request("https://api.indexnow.org/indexnow", data=body.encode("utf-8"),
+                                     headers={"Content-Type": "application/json; charset=utf-8"})
         with urllib.request.urlopen(req, timeout=30) as r:
             print("docs-site: IndexNow took %d addresses (HTTP %d)" % (len(urls), r.status))
-    except OSError as e:           # URLError and HTTPError are OSErrors
+    except Exception as e:
         print("docs-site: IndexNow did not take the sitemap's addresses: %s" % e, file=sys.stderr)
 
 
@@ -1126,6 +1133,15 @@ def main():
                                  "website/descriptions.tsv for a docs/ page)" % page)
         elif not 50 <= len(text) <= 160:
             site.problems.append("%s: its description has %d characters, not 50 to 160" % (page, len(text)))
+    # two pages with one description, or one title, are one search result twice
+    for what in ("description", "title"):
+        seen = {}
+        for page in sorted(listed & set(site.pages)):
+            text = described[page].get(what)
+            if text and text in seen:
+                site.problems.append("%s: its %s is also %s's" % (page, what, seen[text]))
+            elif text:
+                seen[text] = page
 
     for p in site.problems:
         print("docs-site: " + p, file=sys.stderr)
