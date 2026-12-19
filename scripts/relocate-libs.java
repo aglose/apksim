@@ -8,6 +8,7 @@ import java.util.zip.*;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.commons.ClassRemapper;
@@ -441,6 +442,51 @@ public class RelocateLibs {
   }
 
   /**
+   * Makes {@code ShadowVelocityTracker.Movement.clear} forget its positions too. Robolectric resets only the count,
+   * while {@code hasPointer} looks at the positions, so a recycled tracker counted an earlier gesture's samples: a
+   * fling right after another, or after a test whose clock ran further, got a wrong speed or none
+   * (docs/internals/robolectric-overrides.md).
+   */
+  static ClassVisitor patchVelocityMovement(ClassVisitor next) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      private final Map<String, String> positions = new TreeMap<>();
+      private String self;
+      private boolean patched;
+
+      @Override public void visit(int v, int access, String name, String sig, String sup, String[] itf) {
+        self = name;
+        super.visit(v, access, name, sig, sup, itf);
+      }
+
+      @Override public FieldVisitor visitField(int access, String name, String desc, String sig, Object value) {
+        if (desc.endsWith("/SparseArray;")) positions.put(name, desc);
+        return super.visitField(access, name, desc, sig, value);
+      }
+
+      @Override public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if (!"clear".equals(name) || !"()V".equals(desc)) return out;
+        patched = true;
+        return new MethodVisitor(Opcodes.ASM9, out) {
+          @Override public void visitCode() {
+            super.visitCode();
+            positions.forEach((field, type) -> {
+              super.visitVarInsn(Opcodes.ALOAD, 0);
+              super.visitFieldInsn(Opcodes.GETFIELD, self, field, type);
+              super.visitMethodInsn(Opcodes.INVOKEVIRTUAL, type.substring(1, type.length() - 1), "clear", "()V", false);
+            });
+          }
+        };
+      }
+
+      @Override public void visitEnd() {
+        if (!patched || positions.size() != 2) throw new IllegalStateException("ShadowVelocityTracker.Movement.clear not found");
+        super.visitEnd();
+      }
+    };
+  }
+
+  /**
    * Patches {@code LoadedArsc$LoadedPackage.Load} so system {@code resources.arsc} skips allocating Java objects for
    * the ~3,655 non-active-locale {@code ResTable_type} chunks (~2 MB Tenured), delegating to
    * {@code CppApkAssets.addResType(TypeSpecPtrBuilder, ResTable_type, boolean)}.
@@ -499,6 +545,8 @@ public class RelocateLibs {
             cv = patchShadowServiceManager(cv);
           } else if (n.equals("org/robolectric/shadows/ShadowServiceManager$BinderService.class")) {
             cv = patchShadowServiceManagerBinderService(cv);
+          } else if (n.equals("org/robolectric/shadows/ShadowVelocityTracker$Movement.class")) {
+            cv = patchVelocityMovement(cv);
           } else if ("org/robolectric/shadows/GraphicsShadowPicker".equals(sup)
               || "org/robolectric/shadows/SQLiteShadowPicker".equals(sup)
               || "org/robolectric/shadows/LooperShadowPicker".equals(sup)) {

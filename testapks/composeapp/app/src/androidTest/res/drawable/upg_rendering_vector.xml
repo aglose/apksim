@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Red top left quarter; a green bar along the top edge of the bottom half, turned a quarter clockwise about the
+     centre of the bottom right quarter; a blue stroke along the bottom, trimmed to its first half. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="50dp" android:height="50dp" android:viewportWidth="20" android:viewportHeight="20">
+  <path android:fillColor="#FF0000" android:pathData="M0,0h10v10h-10z" />
+  <group android:pivotX="15" android:pivotY="5" android:rotation="90">
+    <path android:fillColor="#00FF00" android:pathData="M10,0h10v4h-10z" />
+  </group>
+  <path android:strokeColor="#0000FF" android:strokeWidth="4" android:trimPathEnd="0.5" android:pathData="M0,16h20" />
+</vector>

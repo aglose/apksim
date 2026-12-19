@@ -92,6 +92,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   app's launch, which went from 605 to 521 ms (launch.md "Apps the cache was not trained on"). A null package,
   type or entry reads as unset, as before; a type the source lacks is now cleared in the copy, as in AOSP's code
   (the port skipped it).
+- `scripts/relocate-libs.java` `patchVelocityMovement`: `ShadowVelocityTracker.Movement.clear` also forgets its positions.
+  Robolectric resets only the pointer count while `hasPointer` looks at the positions, so a recycled tracker counted an
+  earlier gesture's samples, and a fling soon after another (or after a test whose clock had run further) got a wrong
+  speed or none (`InputUpgradeTest.aFlingHasTheFingersSpeed`, after any test that had flung). The build fails if the
+  class changes shape.
 - The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
   Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
   `com.google.common` imports must be changed the same way, or it compiles against nothing.

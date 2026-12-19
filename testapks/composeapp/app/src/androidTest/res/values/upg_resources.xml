@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Read by ResourcesUpgradeTest. The same names have other values in values-night, values-de, values-land... -->
+<resources>
+    <color name="upg_surface">#FFF0E0D0</color>
+    <color name="upg_night_alias">@color/upg_night_alias_2</color>
+    <color name="upg_night_alias_2">@color/upg_surface</color>
+    <string name="upg_place">default</string>
+    <string name="upg_precedence">default</string>
+    <string name="upg_network">none</string>
+    <color name="upg_network">#FFFF0000</color>
+    <string name="upg_greeting">Hello %1$s, %2$d new</string>
+    <string name="upg_greeting_alias">@string/upg_greeting</string>
+    <string name="upg_styled">plain <b>bold</b> <i>slanted</i> <font fgcolor="#FFCC2200">red</font> <annotation key="link">noted</annotation></string>
+    <string name="upg_escapes">"  two  spaces "\n\u0041 \@at \'q\'</string>
+    <plurals name="upg_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <bool name="upg_wide">false</bool>
+    <bool name="upg_is_rtl">false</bool>
+    <bool name="upg_is_31">false</bool>
+    <integer name="upg_count">42</integer>
+    <integer name="upg_hex">0x7fffffff</integer>
+    <dimen name="upg_dp">10dp</dimen>
+    <dimen name="upg_sp">10sp</dimen>
+    <dimen name="upg_px">7px</dimen>
+    <dimen name="upg_inch">1in</dimen>
+    <dimen name="upg_tiny">0.2dp</dimen>
+    <dimen name="upg_half">2.75dp</dimen>
+    <dimen name="upg_negative">-2.75dp</dimen>
+    <dimen name="upg_gap">4dp</dimen>
+    <dimen name="upg_gap_alias">@dimen/upg_gap</dimen>
+    <item name="upg_ratio" type="dimen" format="float">1.25</item>
+    <fraction name="upg_of_base">25%</fraction>
+    <fraction name="upg_of_parent">50%p</fraction>
+    <string-array name="upg_names">
+        <item>first</item>
+        <item>@string/upg_place</item>
+        <item>@android:string/cancel</item>
+    </string-array>
+    <integer-array name="upg_numbers">
+        <item>3</item>
+        <item>@integer/upg_count</item>
+        <item>-1</item>
+    </integer-array>
+    <array name="upg_mixed">
+        <item>@color/upg_surface</item>
+        <item>12dp</item>
+        <item>true</item>
+        <item>text</item>
+        <item>@drawable/upg_layers</item>
+        <item>@null</item>
+        <item>33%</item>
+    </array>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="upg_rendering_paper">#F0E0D0</color>
+  <style name="upg_rendering_Teal" parent="android:Theme.Material.Light">
+    <item name="android:colorAccent">#108070</item>
+  </style>
+  <style name="upg_rendering_Plum" parent="android:Theme.Material">
+    <item name="android:colorAccent">#702080</item>
+  </style>
+</resources>

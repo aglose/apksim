@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="upg_daynight">#FF001122</color>
+    <style name="UpgDayNight" parent="UpgTheme">
+        <item name="upg_title">night</item>
+        <item name="upg_base">@color/upg_purple</item>
+    </style>
+</resources>

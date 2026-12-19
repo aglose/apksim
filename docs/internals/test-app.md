@@ -38,6 +38,23 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).
 
+## The Android upgrade suite
+`src/androidTest/kotlin/dev/apksim/composeapp/upgrade/` (and its `upg_*` resources) is for moving the runtime to
+another Android version: what an app sees of windows, popups, resources, themes, views, input, lifecycle, system
+services, rendering and the test app's own screens, written on Android 16 against both apksim and an API 36 emulator,
+so a failure on a newer runtime is either the platform's change (look it up in the SDK's sources) or ours.
+- Run it: `scripts/instrument.py APP TEST -e package dev.apksim.composeapp.upgrade`. Three tests need
+  `-e startActivities true -- --start-activities` (CI runs them in "Test run with activities started"); a few need a
+  scripted peripheral or another apksim command and are skipped on a device.
+- Run it for every candidate alone, with `--shards 3` and in one process: order and load each showed faults of their own.
+- It does not see frame rate, idle memory or a running instance's `settle`. Measure those beside it: `fps` while
+  scrolling, `startup-gate.py --config scripts/footprint-gate.json`, `replay-check.py`, `crawl-check.py --quick`.
+- Known gaps of apksim's the tests work around (not the upgrade's): a mouse's hover and wheel reach the wrong place in
+  a window that is not at the screen's origin; a popup over a dialog is drawn at the top left of a UiAutomation
+  screenshot; a spinner's pick is reported twice; a BLE report delay under 5 s is not raised to 5 s; an activity's
+  result arrives without a pause and resume around it; TelecomManager names no dialer; eight window tests assume no
+  bars, and fail with `--status-bar on --nav-bar gesture`.
+
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
 - Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI

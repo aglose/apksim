@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A red square in the left half that slides to the right half and turns blue. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+  <aapt:attr name="android:drawable">
+    <vector android:width="50dp" android:height="50dp" android:viewportWidth="20" android:viewportHeight="20">
+      <group android:name="block">
+        <path android:name="fill" android:fillColor="#FF0000" android:pathData="M0,5h10v10h-10z" />
+      </group>
+    </vector>
+  </aapt:attr>
+  <target android:name="block">
+    <aapt:attr name="android:animation">
+      <objectAnimator android:propertyName="translateX" android:valueFrom="0" android:valueTo="10"
+          android:valueType="floatType" android:duration="200" />
+    </aapt:attr>
+  </target>
+  <target android:name="fill">
+    <aapt:attr name="android:animation">
+      <objectAnimator android:propertyName="fillColor" android:valueFrom="#FF0000" android:valueTo="#0000FF"
+          android:valueType="colorType" android:duration="200" />
+    </aapt:attr>
+  </target>
+</animated-vector>

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Read by ThemesUpgradeTest. -->
+<resources>
+    <attr name="upg_base" format="color|reference" />
+    <attr name="upg_level1" format="color|reference" />
+    <attr name="upg_level2" format="color|reference" />
+    <attr name="upg_level3" format="color|reference" />
+    <attr name="upg_title" format="string" />
+    <attr name="upg_size" format="dimension" />
+    <attr name="upg_flag" format="boolean" />
+    <attr name="upg_number" format="integer" />
+    <attr name="upg_unset" format="string" />
+    <attr name="upg_badge_style" format="reference" />
+    <attr name="upg_overlay" format="reference" />
+    <attr name="upg_night_surface" format="color|reference" />
+    <declare-styleable name="UpgBadge">
+        <attr name="upg_level3" />
+        <attr name="upg_number" />
+        <attr name="upg_size" />
+        <attr name="upg_title" />
+        <attr name="upg_unset" />
+        <attr name="android:background" />
+        <attr name="android:textSize" />
+    </declare-styleable>
+
+    <color name="upg_teal">#FF008577</color>
+    <color name="upg_teal_alias">@color/upg_teal_alias_2</color>
+    <color name="upg_teal_alias_2">@color/upg_teal</color>
+    <color name="upg_orange">#FFFF6600</color>
+    <color name="upg_purple">#FF663399</color>
+    <color name="upg_daynight">#FFE0F0FF</color>
+
+    <style name="UpgTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="upg_base">@color/upg_teal_alias</item>
+        <item name="upg_level1">?attr/upg_base</item>
+        <item name="upg_level2">?attr/upg_level1</item>
+        <item name="upg_level3">?attr/upg_level2</item>
+        <item name="upg_title">base</item>
+        <item name="upg_size">10dp</item>
+        <item name="upg_number">1</item>
+        <item name="upg_flag">true</item>
+        <item name="upg_night_surface">@color/upg_daynight</item>
+        <item name="upg_overlay">@style/UpgOverlay</item>
+        <item name="android:colorAccent">?attr/upg_level3</item>
+    </style>
+    <!-- Its name makes UpgTheme its parent. -->
+    <style name="UpgTheme.Child">
+        <item name="upg_title">child</item>
+        <item name="upg_number">2</item>
+    </style>
+    <style name="UpgTheme.Child.Grandchild">
+        <item name="upg_base">@color/upg_orange</item>
+        <item name="upg_number">3</item>
+    </style>
+    <!-- parent="" breaks the chain its name would make. -->
+    <style name="UpgTheme.Orphan" parent="">
+        <item name="upg_number">9</item>
+    </style>
+    <style name="UpgOverlay" parent="">
+        <item name="upg_base">@color/upg_purple</item>
+        <item name="upg_title">overlay</item>
+    </style>
+    <style name="UpgOverlay.Nulls" parent="">
+        <item name="upg_title">@null</item>
+        <item name="upg_base">@empty</item>
+    </style>
+    <style name="UpgOverlay.Badge" parent="">
+        <item name="upg_badge_style">@style/UpgBadge.FromTheme</item>
+    </style>
+
+    <style name="UpgBadge" parent="">
+        <item name="upg_number">100</item>
+        <item name="upg_title">res</item>
+        <item name="upg_size">20dp</item>
+        <item name="android:background">@color/upg_orange</item>
+    </style>
+    <style name="UpgBadge.FromTheme" parent="">
+        <item name="upg_number">200</item>
+        <item name="upg_title">attr</item>
+        <item name="android:background">@color/upg_purple</item>
+    </style>
+    <style name="UpgBadge.Explicit" parent="">
+        <item name="upg_number">300</item>
+        <item name="android:background">?attr/upg_level3</item>
+    </style>
+
+    <!-- Framework attributes set to literals. -->
+    <style name="UpgFrameworkItems" parent="">
+        <item name="android:colorPrimary">#FF123456</item>
+        <item name="android:actionBarSize">17dp</item>
+        <item name="android:maxLines">7</item>
+    </style>
+
+    <style name="UpgNetwork" parent="">
+        <item name="upg_base">@color/upg_network</item>
+    </style>
+
+    <!-- A style that is another one at night. -->
+    <style name="UpgDayNight" parent="UpgTheme">
+        <item name="upg_title">day</item>
+        <item name="upg_number">5</item>
+    </style>
+</resources>

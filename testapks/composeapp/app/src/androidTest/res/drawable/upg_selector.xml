@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:autoMirrored="true">
+    <item android:state_selected="true" android:drawable="@color/upg_orange" />
+    <item android:state_enabled="false"><shape><solid android:color="#FF777777" /></shape></item>
+    <item android:drawable="@drawable/upg_vector" />
+</selector>

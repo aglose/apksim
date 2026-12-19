@@ -377,6 +377,13 @@ jobs:
             --xml tests/junit-start.xml -e startActivities true \
             -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest \
             -- --start-activities
+          # The Android upgrade suite's tests of activities over each other (skipped in the whole-suite run).
+          up=dev.apksim.composeapp.upgrade
+          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
+            --xml tests/junit-upgrade-start.xml -e startActivities true \
+            -e class "$up.LifecycleUpgradeTest#oneActivityOverAnotherInterleavesAsDocumented,$up.LifecycleUpgradeTest#aSingleTaskActivityIsReusedFromAbove,$up.AppUiAutomatorUpgradeTest#theAccountScreenCoversTheSignedInOneUntilBack" \
+            -- --start-activities
+          python3 scripts/ci-no-skips.py tests/junit-upgrade-start.xml 3
       # Health Connect (docs/health-connect.md): with --health week every HealthConnectTest runs, the seeded week's too.
       - name: Test run with Health Connect seeded
         if: matrix.leg == 'tests'

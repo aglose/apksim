@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="upg_network">mcc310</string>
+    <color name="upg_network">#FF00FF00</color>
+    <!-- With no version for other codes, on purpose. -->
+    <integer name="upg_only_mcc310">310</integer>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <View android:id="@+id/upg_plain" android:layout_width="40dp" android:layout_height="20dp" android:background="?attr/upg_level3" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:theme="?attr/upg_overlay">
+        <View android:id="@+id/upg_overlaid" android:layout_width="40dp" android:layout_height="20dp" android:background="?attr/upg_level3" />
+        <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:theme="@style/UpgTheme.Child.Grandchild">
+            <View android:id="@+id/upg_nested" android:layout_width="40dp" android:layout_height="20dp" android:background="?attr/upg_level3" />
+        </FrameLayout>
+    </LinearLayout>
+    <View android:id="@+id/upg_after" android:layout_width="?attr/upg_size" android:layout_height="20dp" android:background="?attr/upg_level3" />
+    <View android:id="@+id/upg_styled" style="@style/UpgBadge.Explicit" android:layout_width="40dp" android:layout_height="20dp" app:upg_title="inline" />
+    <View android:id="@+id/upg_styled_inline" style="@style/UpgBadge.Explicit" android:layout_width="40dp" android:layout_height="20dp" android:background="@color/upg_orange" />
+    <TextView android:id="@+id/upg_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="?attr/upg_title" android:textColor="@color/upg_states" />
+</LinearLayout>
