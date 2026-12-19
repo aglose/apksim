@@ -148,6 +148,8 @@ public final class FrameworkFlattener {
     final Set<String> deferredStaticInits = new HashSet<>();
     /** Internal names of all @ForType reflector interfaces discovered across runtime + Robolectric jars. */
     final Set<String> forTypeInterfaces = new TreeSet<>();
+    /** Raw classfile bytes of each @ForType interface, hashed into the flattener stamp so edits trigger reflattening. */
+    final Map<String, byte[]> forTypeInterfaceBytes = new TreeMap<>();
 
     boolean isShadowed(String internalName) {
       String dot = internalName.replace('/', '.');
@@ -196,6 +198,7 @@ public final class FrameworkFlattener {
     final List<String> forTypeTargets = new ArrayList<>();
     final Set<String> directMethodNames = new HashSet<>();
     boolean directAll;
+    byte[] rawBytes;
 
     ShadowClassMeta(String internalName) {
       this.internalName = internalName;
@@ -221,7 +224,10 @@ public final class FrameworkFlattener {
             bytes = in.readAllBytes();
           }
           ShadowClassMeta meta = inspectClass(bytes, legacyShadows);
-          if (meta != null) allClasses.putIfAbsent(meta.internalName, meta);
+          if (meta != null) {
+            if (!meta.forTypeTargets.isEmpty()) meta.rawBytes = bytes;
+            allClasses.putIfAbsent(meta.internalName, meta);
+          }
         }
       }
     }
@@ -263,6 +269,7 @@ public final class FrameworkFlattener {
     for (ShadowClassMeta meta : allClasses.values()) {
       if (!meta.forTypeTargets.isEmpty()) {
         index.forTypeInterfaces.add(meta.internalName);
+        if (meta.rawBytes != null) index.forTypeInterfaceBytes.put(meta.internalName, meta.rawBytes);
       }
       for (String target : meta.forTypeTargets) {
         String dot = target.replace('/', '.');
@@ -483,6 +490,12 @@ public final class FrameworkFlattener {
         md.update(m.getBytes(StandardCharsets.UTF_8));
         md.update((byte) ',');
       }
+      md.update((byte) '\n');
+    }
+    for (Map.Entry<String, byte[]> e : shadows.forTypeInterfaceBytes.entrySet()) {
+      md.update(e.getKey().getBytes(StandardCharsets.UTF_8));
+      md.update((byte) ':');
+      md.update(e.getValue());
       md.update((byte) '\n');
     }
     return HexFormat.of().formatHex(md.digest());

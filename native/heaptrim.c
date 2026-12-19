@@ -119,9 +119,9 @@ static void JNICALL gc_finish(jvmtiEnv *jvmti) {
   if (*old.top > old_mark) old_mark = *old.top;
   if (*eden.top > eden_mark) eden_mark = *eden.top;
   if (!atomic_load(&armed)) {
-    // Even while busy (video, bitmaps, shaders), if a full GC just compacted Tenured and freed >1 MB, return those
-    // pages at once (~0.2 ms) rather than holding 20-40 MB of empty dirty pages for the duration of an animation.
-    if (*old.top + (1u << 20) < old_mark) {
+    // Only when this collection actually shrank Tenured (*old.top < old_top_at_start, i.e. a full GC), return freed
+    // tail pages (>1 MB) at once rather than holding empty dirty pages during animations.
+    if (*old.top < old_top_at_start && *old.top + (1u << 20) < old_mark) {
       discard(*old.top, written_end(old_mark, *old.end));
       old_mark = *old.top;
     }

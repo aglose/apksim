@@ -1,7 +1,6 @@
 package dev.apksim.gpu;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,16 +72,20 @@ final class AgslCpuCompiler {
     String[] tc = findToolchain();
     if (tc == null) return 0;
     boolean logErrors = Boolean.getBoolean("apksim.agslCpu.log");
+    Path srcFile = null;
     Path tmp = null;
     Path logFile = null;
     Process p = null;
     try {
       String cpp = AgslTranslator.translateCpu(agslSource);
       if (cpp == null) return 0;
+      srcFile = Files.createTempFile("apksim-sh-", ".cpp");
+      Files.writeString(srcFile, cpp, StandardCharsets.UTF_8);
       tmp = Files.createTempFile("apksim-sh-", ".dylib");
       ProcessBuilder pb = new ProcessBuilder(
           tc[0], "-isysroot", tc[1], "-O2", "-ffast-math", "-std=c++20", "-dynamiclib",
-          "-x", "c++", "-Wno-everything", "-o", tmp.toString(), "-");
+          "-x", "c++", "-Wno-everything", "-o", tmp.toString(), srcFile.toString());
+      pb.redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
       if (logErrors) {
         logFile = Files.createTempFile("apksim-sh-", ".log");
         pb.redirectErrorStream(true);
@@ -92,9 +95,6 @@ final class AgslCpuCompiler {
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
       }
       p = pb.start();
-      try (OutputStream out = p.getOutputStream()) {
-        out.write(cpp.getBytes(StandardCharsets.UTF_8));
-      }
       boolean done = p.waitFor(10, TimeUnit.SECONDS);
       if (!done) {
         p.destroyForcibly();
@@ -115,6 +115,9 @@ final class AgslCpuCompiler {
       return 0;
     } finally {
       if (p != null && p.isAlive()) p.destroyForcibly();
+      if (srcFile != null) {
+        try { Files.deleteIfExists(srcFile); } catch (IOException ignored) {}
+      }
       if (tmp != null) {
         try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
       }

@@ -58,7 +58,7 @@ final class HwRenderer {
   private volatile boolean closed;
   private volatile boolean surfaceTrimmed;
   private final Thread worker;
-  private final long[] intervals = new long[1024];
+  private final long[] intervals = new long[8192];
   private long intervalCount;
   private long lastPresent;
 

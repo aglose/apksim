@@ -145,10 +145,6 @@ final class AppClasses {
 
   private static volatile AppClasses activeApp;
 
-  static AppClasses active() {
-    return activeApp;
-  }
-
   static void onFirstFrame() {
     firstFrame = true;
     AppClasses a = activeApp;

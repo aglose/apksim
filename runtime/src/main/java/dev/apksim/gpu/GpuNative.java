@@ -47,12 +47,6 @@ final class GpuNative {
   /** As submit, with [input] bound to the shader's first `uniform shader`. */
   static native long submitEffect(long pipeline, ByteBuffer uniforms, int uniformBytes, float[] transform, int w, int h, long input);
 
-  /**
-   * Resamples [input] bilinearly into w x h packed pixels in [out]: target pixel (x, y) reads texel coordinate
-   * (u0, v0) + (x + 0.5, y + 0.5) * (du, dv).
-   */
-  static native boolean resample(long input, float u0, float v0, float du, float dv, int w, int h, ByteBuffer out);
-
   /** CPU bilinear resample of [src] into w x h packed pixels in [out] without initializing Metal. */
   static native boolean resampleCpu(ByteBuffer src, int srcW, int srcH, int srcRowBytes, float u0, float v0, float du, float dv,
       int w, int h, ByteBuffer out);

@@ -358,7 +358,13 @@ static jlong encode(JNIEnv *env, jlong pipeline, jobject uniforms, jint uniformB
       if (t) [e setTexture:t atIndex:i];
     }
   }
-  [e dispatchThreads:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+  NSUInteger maxT = p.maxTotalThreadsPerThreadgroup;
+  NSUInteger tw = 16, th = 16;
+  if (maxT > 0) {
+    while (tw * th > maxT && th > 1) th >>= 1;
+    while (tw * th > maxT && tw > 1) tw >>= 1;
+  }
+  [e dispatchThreads:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1) threadsPerThreadgroup:MTLSizeMake(tw, th, 1)];
   [e endEncoding];
   [cb commit];
   atomic_fetch_add(&inFlight, 1);
@@ -506,72 +512,6 @@ JNIEXPORT void JNICALL Java_dev_apksim_gpu_GpuNative_releaseHandle(JNIEnv *env, 
     NSValue *v = CFBridgingRelease((void *)handle);
     Pending *p = v.pointerValue;
     freePending(p);
-  }
-}
-
-// Legacy Metal resample fallback (unused when GpuBitmaps uses resampleCpu).
-static id<MTLComputePipelineState> resamplePipeline;
-
-static const char *RESAMPLE_MSL =
-    "#include <metal_stdlib>\n"
-    "using namespace metal;\n"
-    "kernel void rs_kernel(constant float4& map [[buffer(0)]], device uchar4* out [[buffer(1)]], constant uint2& size [[buffer(2)]],\n"
-    "    texture2d<float> t [[texture(0)]], uint2 gid [[thread_position_in_grid]]) {\n"
-    "  if (gid.x >= size.x || gid.y >= size.y) return;\n"
-    "  float2 p = map.xy + (float2(gid) + 0.5) * map.zw - 0.5;\n"
-    "  float2 f = floor(p);\n"
-    "  float2 w = p - f;\n"
-    "  int2 hi = int2(t.get_width(), t.get_height()) - 1;\n"
-    "  int2 a = clamp(int2(f), int2(0), hi);\n"
-    "  int2 b = clamp(int2(f) + 1, int2(0), hi);\n"
-    "  float4 top = mix(t.read(uint2(a.x, a.y)), t.read(uint2(b.x, a.y)), w.x);\n"
-    "  float4 bottom = mix(t.read(uint2(a.x, b.y)), t.read(uint2(b.x, b.y)), w.x);\n"
-    "  float4 c = saturate(mix(top, bottom, w.y));\n"
-    "  out[gid.y * size.x + gid.x] = uchar4(c.bgra * 255.0 + 0.5);\n"
-    "}\n";
-
-static BOOL ensureResample(void) {
-  if (resamplePipeline) return YES;
-  if (!device) device = MTLCreateSystemDefaultDevice();
-  NSError *error = nil;
-  id<MTLLibrary> lib = [device newLibraryWithSource:@(RESAMPLE_MSL) options:nil error:&error];
-  if (!lib) {
-    NSLog(@"[apksim] resample shader: %@", error);
-    return NO;
-  }
-  resamplePipeline = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rs_kernel"] error:&error];
-  return resamplePipeline != nil;
-}
-
-JNIEXPORT jboolean JNICALL Java_dev_apksim_gpu_GpuNative_resample(JNIEnv *env, jclass c, jlong input, jfloat u0, jfloat v0, jfloat du,
-                                                                 jfloat dv, jint w, jint h, jobject out) {
-  @autoreleasepool {
-    id<MTLCommandQueue> q = ensureQueue();
-    if (!input || !q || !ensureResample()) return JNI_FALSE;
-    ApksimInput *inp = (__bridge ApksimInput *)(void *)input;
-    id<MTLTexture> t = ensureInputTexture(inp);
-    if (!t) return JNI_FALSE;
-    ApksimTarget *target = takeTarget(w, h);
-    if (!target) return JNI_FALSE;
-    id<MTLCommandBuffer> cb = [q commandBuffer];
-    id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
-    [e setComputePipelineState:resamplePipeline];
-    float map[4] = {u0, v0, du, dv};
-    uint32_t size[2] = {(uint32_t)w, (uint32_t)h};
-    [e setBytes:map length:sizeof map atIndex:0];
-    [e setBuffer:target.buffer offset:0 atIndex:1];
-    [e setBytes:size length:sizeof size atIndex:2];
-    [e setTexture:t atIndex:0];
-    [e dispatchThreads:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
-    [e endEncoding];
-    [cb commit];
-    [cb waitUntilCompleted];
-    jboolean ok = cb.status == MTLCommandBufferStatusCompleted;
-    if (ok) {
-      memcpy((*env)->GetDirectBufferAddress(env, out), target.buffer.contents, (size_t)w * (size_t)h * 4);
-    }
-    giveTarget(target);
-    return ok;
   }
 }
 

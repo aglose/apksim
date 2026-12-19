@@ -186,8 +186,8 @@ public final class ApkAot {
       long frameMs = (System.nanoTime() - tFrame0) / 1_000_000;
 
       // Step 4: sandboxed AOT record (runs inside normal sandbox with --no-network and isolated temp data slot).
-      // Wait 700 ms after first frame so async post-frame startup classes (Room, WorkManager, OkHttp, Compose) are
-      // also archived into clean shared CDS pages instead of landing in private Metaspace on every launch.
+      // Wait 700 ms after first frame so classes loaded during post-frame startup settle are also archived into clean
+      // shared CDS pages instead of landing in private Metaspace on every launch.
       long tRec0 = System.nanoTime();
       int recRc = runLauncher(root, state, jarPath, false, List.of(
           "--no-network", "--headless", "--fresh", "--no-autofill",

@@ -55,12 +55,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   default for translated AGSL, writing packed BGRA straight to shared `MTLBuffer`s (`POOL_MAX = 4`, avoiding
   `MTLRenderCommandEncoder`'s ~115 MB Apple Silicon TBDR parameter buffer; ~77-80 ms first shader draw, `nativeTrimPools()`
   releases pools and sets `queue = nil` on idle to drop Metal graphics memory to 0 B). Opt-in `-Dapksim.agslCpu=true`
-  on Apple Silicon macOS (outside `apksim beam`) instead compiles AGSL via `AgslTranslator.translateCpu` (rejecting
-  preprocessor directives, string/char literals, `__` identifiers, and C++ keywords) into a zero-header 4-wide NEON
-  C++20 `.dylib` (Clang `ext_vector_type(4)` builtins + forward-declared `dispatch_apply_f`, 10-op minimax `sin`
-  `< 3e-6` error, 32-row stripes on `QOS_CLASS_USER_INTERACTIVE`) in the process's private temp directory, unlinked
-  immediately after `dlopen` (clang output discarded unless `-Dapksim.agslCpu.log=true` so the 10 s `waitFor` timeout
-  always applies). That trades ~310-730 ms on first shader draw (macOS `dlopen` syspolicyd scan on a fresh dylib) for
+  on Apple Silicon macOS (outside `apksim beam`) instead compiles the APK's AGSL shader text to native code via
+  `clang++` (`AgslTranslator.translateCpu` produces a zero-header 4-wide NEON C++20 `.cpp` file compiled to a `.dylib`
+  in the process's private temp directory, unlinked immediately after `dlopen`, with output discarded unless
+  `-Dapksim.agslCpu.log=true` so the 10 s `waitFor` timeout covers the whole call; the token filter is a syntax guard,
+  not a security boundary). That trades ~310-730 ms on first shader draw (macOS `dlopen` syspolicyd scan on a fresh dylib) for
   **0 B** Metal AGX driver memory (~95 MB lower active shader footprint). `collectView`/`releaseHandle` expose zero-copy
   buffer views to `TrackedRuntimeShader` and `GpuRenderNode` (no persistent 4.5 MB scratch `DirectByteBuffer`s);
   `TrackedRuntimeShader$Slot` double-buffers lazily (only allocating `bitmaps[1]` when `HwRenderer` is still

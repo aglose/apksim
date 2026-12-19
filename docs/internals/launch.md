@@ -47,10 +47,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   -Xss2m` (shrunk from `-Xmn64m -Xms80m`, which `--instrument` test runs keep), and `-Dapksim.singleShadowMap=true`
   outside test runs (`InvokeDynamicSupport`: one ShadowMap for the process's life, so call sites other than managers'
   bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; `HeapTrim` also clears `InstallState.frameworkProtection` on
-  idle full trims, and `Host.Memory` runs full trims on subsequent idles when footprint exceeds baseline by >16 MB).
-  `ApkAot` records with `-Dapksim.exitAfterSettleMs=700` so post-first-frame startup classes (Room, WorkManager,
-  OkHttp, Compose) also land in the per-APK AOT cache (`7,251` vs `4,902` classes on the test app, cutting Metaspace
-  from `9.5` to `4.2 MB`). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
+  idle full trims, and `Host.Memory` runs another full trim on a later idle only when footprint rose >32 MB above what
+  the last full trim left, at most once every 30 s).
+  `ApkAot` records with `-Dapksim.exitAfterSettleMs=700` so classes loaded during post-first-frame startup settle are
+  also archived in the per-APK AOT cache (`7,251` vs `4,902` classes on the test app, cutting Metaspace from `9.5` to
+  `4.2 MB`). `APKSIM_STANDBY_C2=1` restores full tiered compilation on
   standbys for A/B checks. `-XX:SoftRefLRUPolicyMSPerMB=0` clears dead `SoftReference`s (such as `Class$ReflectionData`
   from Robolectric's boot) on full collections instead of retaining them across idle trims.
 

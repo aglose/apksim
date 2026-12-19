@@ -794,8 +794,33 @@ final class AgslTranslator {
     return (v + a - 1) / a * a;
   }
 
+  /** Strips // and /* *&#47; comments in a single left-to-right pass so one comment syntax cannot mask the other. */
   private static String stripComments(String s) {
-    return s.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("//[^\\n]*", " ");
+    StringBuilder out = new StringBuilder(s.length());
+    int n = s.length();
+    int i = 0;
+    while (i < n) {
+      char c = s.charAt(i);
+      if (c == '/' && i + 1 < n) {
+        char next = s.charAt(i + 1);
+        if (next == '/') {
+          out.append(' ');
+          i += 2;
+          while (i < n && s.charAt(i) != '\n') i++;
+          continue;
+        }
+        if (next == '*') {
+          out.append(' ');
+          i += 2;
+          while (i + 1 < n && !(s.charAt(i) == '*' && s.charAt(i + 1) == '/')) i++;
+          i = (i + 1 < n) ? i + 2 : n;
+          continue;
+        }
+      }
+      out.append(c);
+      i++;
+    }
+    return out.toString();
   }
 
   /** Splits into top-level declarations: up to a ';' at depth 0, or the close of a function body. */

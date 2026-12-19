@@ -39,7 +39,6 @@ public class GpuRenderNode extends RenderNode {
   private static final Cleaner CLEANER = Cleaner.create();
   private static final float[] IDENTITY = {1, 0, 0, 0, 1, 0};
   private static final Paint FILTER = new Paint(Paint.FILTER_BITMAP_FLAG);
-  private static ByteBuffer scratch;
   private static long sequence;
   private static float[] light;
 
@@ -277,10 +276,6 @@ public class GpuRenderNode extends RenderNode {
     p.uses()[0]++;
     frames++;
     publishNanos += System.nanoTime() - t2;
-  }
-
-  static void trimIdle() {
-    scratch = null;
   }
 
   private static boolean SELF_TEST = Boolean.getBoolean("apksim.effectSelfTest");

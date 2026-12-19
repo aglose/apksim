@@ -1037,6 +1037,10 @@ public class Host {
     private int lastPressure = -1;
     /** While idle, a footprint this far above what the last trim left is trimmed again, at most every 10 s. */
     private static final long RETRIM = 16 << 20;
+    /** Footprint rise above the last full trim (allowing for young gen) before another idle full trim runs. */
+    private static final long FULL_RETRIM_GROWTH = 32L << 20;
+    /** Minimum interval between idle full trims so steady-state apps never repeat full GCs every 3 s. */
+    private static final long FULL_RETRIM_COOLDOWN_NANOS = 30_000_000_000L;
     /** HeapTrim has been told this still period is idle. */
     private boolean trimmed;
     /** Whether the one-time post-startup full idle trim has run (compacts Tenured startup garbage and SoftRefs). */
@@ -1044,6 +1048,10 @@ public class Host {
     private long trimAt;
     /** The footprint the last trim left (read a second after it), -1 until then. */
     private long trimFloor = -1;
+    /** The footprint left after the last full idle trim, and when it ran. */
+    private long lastFullTrimFp = -1;
+    private long lastFullTrimAt;
+    private boolean pendingFullFloor;
 
     /**
      * @param launching before the first frame: nothing is collected then (a full collection is 50-150 ms of the time
@@ -1063,10 +1071,15 @@ public class Host {
         trimAt = now;
         trimFloor = -1;
         if (IDLE_GPU_TRIM) trimGpuAndHwui(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, hw);
-        long idleFp = firstIdleDone && baseline > 0 ? Footprint.bytes() : -1;
-        boolean grew = idleFp > 0 && idleFp - baseline > (16L << 20);
+        long idleFp = firstIdleDone && lastFullTrimFp > 0 && now - lastFullTrimAt >= FULL_RETRIM_COOLDOWN_NANOS
+            ? Footprint.bytes() : -1;
+        boolean grew = idleFp > 0 && idleFp - lastFullTrimFp > FULL_RETRIM_GROWTH;
         boolean full = (!firstIdleDone || grew) && !"false".equals(System.getProperty("apksim.idleFullTrim"));
         firstIdleDone = true;
+        if (full) {
+          lastFullTrimAt = now;
+          pendingFullFloor = true;
+        }
         HeapTrim.idle(full);
       } else if (trimmed && IDLE_GPU_TRIM && hw != null && !hw.isSurfaceTrimmed()
           && TRIM_AFTER_NANOS > 0 && now - busySince > TRIM_AFTER_NANOS) {
@@ -1086,7 +1099,13 @@ public class Host {
         // An idle app still allocates a little (timers, its own polling, a cache sweep), so eden's pages fill with
         // garbage again, slowly.
         if (trimFloor < 0) {
-          if (now - trimAt > 1_500_000_000L) trimFloor = fp;
+          if (now - trimAt > 1_500_000_000L) {
+            trimFloor = fp;
+            if (pendingFullFloor) {
+              lastFullTrimFp = fp;
+              pendingFullFloor = false;
+            }
+          }
         } else if (fp - trimFloor > RETRIM && now - trimAt > 10_000_000_000L) {
           trimAt = now;
           trimFloor = -1;

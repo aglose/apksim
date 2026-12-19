@@ -322,7 +322,6 @@ public final class GpuBitmaps {
    */
   public static void trim() {
     TrackedRuntimeShader.trimIdle();
-    GpuRenderNode.trimIdle();
     release(frame);
     freeScratch();
     GpuNative.trimPools();
