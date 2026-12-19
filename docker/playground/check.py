@@ -60,5 +60,9 @@ if __name__ == "__main__":
     parser.add_argument("--origin", default="https://apksim.dev")
     parser.add_argument("--codec", choices=["vp9", "jpeg"], default="vp9")
     parser.add_argument("--idle", action="store_true")
+    parser.add_argument("--restart", action="store_true", help="immediately start a second session after Stop")
     args = parser.parse_args()
-    asyncio.run(check(args.url.rstrip("/"), args.origin, args.codec, args.idle))
+    url = args.url.rstrip("/")
+    if args.restart:
+        asyncio.run(check(url, args.origin, args.codec, False))
+    asyncio.run(check(url, args.origin, args.codec, args.idle))

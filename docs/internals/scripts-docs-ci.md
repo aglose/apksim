@@ -283,7 +283,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   revalidation was enabled. The first demo script expects the old markup and leaves the new preview empty.
   **Live sample.** Only an explicit click opens the Cloud Run socket in `live.js`. The preview remains in
   memory so Stop or a failed connection can restore it. The service streams only the bundled sample. Play builds
-  stay local. See releases-and-linux.md "Cloud Run sample" for the separate deployment and measurements.
+  stay local. `scripts/playground-live-check.cjs` exercises decoder fallback, Stop and restart offline.
+  `docker/playground/build.sh` builds the gateway and `docker/playground/check.py` checks its
+  stream, immediate restart and idle expiry. See releases-and-linux.md "Cloud Run sample" for measurements.
   The workflow builds on pull requests that touch a source, and deploys every version on a push to `main` that
   touches one and whenever a release is published (which is what moves `/latest/`). Its `build` job is not a required
   check (ci.yml skips its jobs for these paths), so look at it before merging a docs change.

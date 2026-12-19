@@ -14,7 +14,7 @@ from websockets.exceptions import ConnectionClosed
 
 # Never pass through a path, query, header or arbitrary command from a visitor.
 COMMAND = re.compile(
-    r"ack|key|back|appearance (?:dark|light)|rotate (?:left|right)|"
+    r"ack|back|appearance (?:dark|light)|rotate (?:left|right)|"
     r"touch (?:down|move|up|cancel) [0-9]{1,4} [0-9]{1,4}|"
     r"wheel [0-9]{1,4} [0-9]{1,4} -?[0-9]{1,2}(?:\.[0-9]{1,2})?|"
     r"key (?:DEL|ENTER|SPACE|DPAD_LEFT|DPAD_RIGHT|DPAD_UP|DPAD_DOWN|TAB)|"
@@ -63,7 +63,10 @@ async def session(browser, app):
             if time.monotonic() - since >= 1:
                 count, since = 0, time.monotonic()
             count += 1
-            if count > 240 or not isinstance(cmd, str) or not COMMAND.fullmatch(cmd):
+            if count > 240:
+                await browser.send("rate")
+                return
+            if not isinstance(cmd, str) or not COMMAND.fullmatch(cmd):
                 return
             await sim.send(cmd)
 
@@ -125,12 +128,38 @@ async def main():
         if request.path not in ("/vp9", "/jpeg"):
             return browser.respond(HTTPStatus.NOT_FOUND, "Not found")
 
+    def idle():
+        with local.open("http://127.0.0.1:8091/api/status", timeout=2) as response:
+            return not json.load(response)["sessions"]
+
+    async def drained():
+        # Closing /ws starts teardown. Serve frees its slot only after the JVM exits and data is erased.
+        try:
+            async with asyncio.timeout(12):
+                while not await asyncio.to_thread(idle):
+                    await asyncio.sleep(.1)
+                return True
+        except (TimeoutError, OSError, ValueError, KeyError):
+            print(json.dumps(dict(event="drain_timeout")))
+            return False
+
     async def handle(browser):
-        if busy.locked():
-            await browser.close(1008)
+        # A disconnected tab can leave cleanup suspended until the next request restores CPU.
+        try:
+            await asyncio.wait_for(busy.acquire(), timeout=13)
+        except TimeoutError:
+            await browser.close(1013)
             return
-        async with busy:
-            await session(browser, app["id"])
+        try:
+            if not await drained():
+                await browser.close(1013)
+                return
+            try:
+                await session(browser, app["id"])
+            finally:
+                await drained()
+        finally:
+            busy.release()
 
     async with serve(handle, "0.0.0.0", int(os.environ.get("PORT", 8080)), origins=[ORIGIN],
                      process_request=route, max_size=128, max_queue=8, compression=None, close_timeout=1):

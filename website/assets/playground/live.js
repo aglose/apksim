@@ -6,7 +6,8 @@
   const canvas = $("stream"), ctx = canvas.getContext("2d"), status = $("connection");
   const local = studio.querySelectorAll(".tools [data-action]:not(.expand)");
   const remote = [$("previous"), $("turn"), $("night")];
-  let active, clearStatus, pointer, move;
+  let active, clearStatus, pointer, move, scroll, wheel = 0;
+  let released = Promise.resolve();
 
   function send(cmd) {
     if (active?.socket?.readyState === WebSocket.OPEN) active.socket.send(cmd);
@@ -18,11 +19,16 @@
     active = null;
     pointer = null;
     cancelAnimationFrame(move);
+    cancelAnimationFrame(scroll);
+    wheel = 0;
     clearTimeout(session.timer);
     if (session.socket?.readyState === WebSocket.OPEN) {
       // Let the instance release the app before Cloud Run suspends its CPU.
+      released = new Promise(resolve => {
+        const timeout = setTimeout(() => { session.socket.close(); resolve(); }, 15000);
+        session.socket.onclose = () => { clearTimeout(timeout); resolve(); };
+      });
       session.socket.send("stop");
-      setTimeout(() => session.socket.close(), 3000);
     } else session.socket?.close();
     if (session.decoder && session.decoder.state !== "closed") session.decoder.close();
     studio.classList.remove("connected", "connecting", "landscape");
@@ -60,7 +66,7 @@
     image.close();
   }
 
-  function start(jpeg = false) {
+  async function start(jpeg = false) {
     if (active) return;
     const session = active = {jpeg:Promise.resolve()};
     clearTimeout(clearStatus);
@@ -74,7 +80,9 @@
     const failed = () => {
       if (active === session) finish("Couldn’t connect. Retry or use the preview.");
     };
-    session.timer = setTimeout(failed, 30000);
+    await released;
+    if (active !== session) return;
+    session.timer = setTimeout(failed, 45000);
     const fallback = () => {
       if (active !== session) return;
       finish("Switching video formats…");
@@ -85,14 +93,16 @@
     try { socket = session.socket = new WebSocket(endpoint + (video ? "/vp9" : "/jpeg")); }
     catch { return failed(); }
     socket.binaryType = "arraybuffer";
-    socket.onclose = () => {
+    socket.onclose = event => {
       if (active !== session) return;
-      if (canvas.hidden) failed();
+      if (event.code === 1013) finish("Simulator busy. Try again shortly.");
+      else if (canvas.hidden) failed();
       else finish("Session ended. Start again anytime.");
     };
     socket.onmessage = ({data}) => {
       if (active !== session) return;
       if (typeof data === "string") {
+        if (data === "rate") return finish("Input too fast. Start again anytime.");
         if (data === "limit") return finish("Stream limit reached. Start again anytime.");
         session.video = data === "c vp9";
         return;
@@ -162,8 +172,13 @@
   };
   canvas.onwheel = e => {
     e.preventDefault();
-    const amount = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
-    send("wheel " + point(e) + " " + Math.max(-50, Math.min(50, -amount / 100)).toFixed(2));
+    wheel += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+    cancelAnimationFrame(scroll);
+    scroll = requestAnimationFrame(() => {
+      if (Math.abs(wheel) < 1) return;
+      send("wheel " + point(e) + " " + Math.max(-50, Math.min(50, -wheel / 100)).toFixed(2));
+      wheel = 0;
+    });
   };
   const keys = {Enter:"ENTER", Backspace:"DEL", ArrowLeft:"DPAD_LEFT", ArrowRight:"DPAD_RIGHT",
                 ArrowUp:"DPAD_UP", ArrowDown:"DPAD_DOWN", " ":"SPACE"};

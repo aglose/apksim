@@ -165,7 +165,9 @@ interactions and sends frames and codec changes back. No client URLs, shell, upl
 The origin check limits browser embedding. The service is anonymous. Use a dedicated runtime identity with
 no project roles. One request per instance, scale to zero, three instances maximum, 60 s idle, 300 s total
 and 48 MiB of frame payload per connection. These limits bound a session, not the monthly spend.
-Keep the service URL in `website/assets/playground/live.js` in sync. The docs workflow deploys only the website.
+Set a project billing alert before raising these limits. Hosting and the demo share a project, so a project-wide
+billing shutdown can affect both. Set `DEMO_ORIGIN` for a different site. Keep the service URL in
+`website/assets/playground/live.js` in sync. The docs workflow deploys only the website.
 
 Deploy the public **gateway image only**. With PROJECT, IMAGE and ACCOUNT set to the project, image and
 runtime service account respectively, use:
@@ -178,9 +180,12 @@ gcloud run deploy apksim-demo --project="$PROJECT" --region=us-central1 --image=
 ```
 
 With Python 3.11+ and websockets 15, `python3 docker/playground/check.py wss://SERVICE` checks first frame,
-input and rotation. Repeat with `--codec jpeg` and `--idle` (the shader should stop after a minute).
-For Docker, publish the container port on loopback only and use a ws URL. Cloud Run logs report the container
+input and rotation. Repeat with `--restart` (back-to-back), `--codec jpeg` and `--idle` (the shader should stop after a minute).
+The gateway waits for the loopback status list to empty after Stop, since the socket closes before
+the JVM exits. A check on entry covers a disconnected tab whose cleanup lost CPU. For Docker, publish
+the container port on loopback only and use a ws URL. Cloud Run logs report the container
 cgroup in MiB every session. `working` is current usage less inactive file cache. Peaks are sampled every
-250 ms, not hard bounds. On a 512 MiB instance, 0.95.0 at 600×1140, cold ready was 54 MiB working,
-rotation over JPEG peaked at 286 MiB and the idle-expiry shader run over VP9 at 453 MiB. Total including
-file cache reached 511 MiB. Test with the release sample again when changing the image.
+250 ms, not hard bounds. On a 512 MiB instance, 0.95.0 at 600×1140, cold ready was 57 MiB working,
+rotation over JPEG peaked at 351 MiB and VP9 rotation at 416 MiB. Restarting immediately and running the
+shader until idle expiry peaked at 480 MiB working (349 MiB anonymous). Total including file cache reached
+511 MiB. First frames took 4–8 s over the network. Test with the release sample again when changing the image.

@@ -178,6 +178,9 @@ class LauncherCheck(unittest.TestCase):
             }
         """, json.dumps(cases)], cwd=SCRIPT.parent, check=True)
 
+    def test_live_client(self):
+        subprocess.run(["node", str(ROOT / "scripts/playground-live-check.cjs")], check=True)
+
     def test_helper_digest(self):
         digest = hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
         self.assertIn(f'const digest = "{digest}"', SCRIPT.with_name("launch.js").read_text(),

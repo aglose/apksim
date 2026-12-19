@@ -22,6 +22,7 @@ on:
       - 'website/**'
       - 'scripts/docs-site.py'
       - 'scripts/playground-check.py'
+      - 'scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
   pull_request:
     paths:
@@ -29,6 +30,7 @@ on:
       - 'website/**'
       - 'scripts/docs-site.py'
       - 'scripts/playground-check.py'
+      - 'scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
   release:
     types: [published]
