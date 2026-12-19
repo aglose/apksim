@@ -1,0 +1,177 @@
+// The preview stays local until a visitor asks for a fresh, remote ComposeApp session.
+(() => {
+  const endpoint = "wss://apksim-demo-ops3kgxa3q-uc.a.run.app";
+  const $ = id => document.getElementById(id);
+  const studio = document.querySelector(".studio"), preview = studio.querySelector(".glass");
+  const canvas = $("stream"), ctx = canvas.getContext("2d"), status = $("connection");
+  const local = studio.querySelectorAll(".tools [data-action]:not(.expand)");
+  const remote = [$("previous"), $("turn"), $("night")];
+  let active, clearStatus, pointer, move;
+
+  function send(cmd) {
+    if (active?.socket?.readyState === WebSocket.OPEN) active.socket.send(cmd);
+  }
+
+  function finish(message) {
+    const session = active;
+    if (!session) return;
+    active = null;
+    pointer = null;
+    cancelAnimationFrame(move);
+    clearTimeout(session.timer);
+    if (session.socket?.readyState === WebSocket.OPEN) {
+      // Let the instance release the app before Cloud Run suspends its CPU.
+      session.socket.send("stop");
+      setTimeout(() => session.socket.close(), 3000);
+    } else session.socket?.close();
+    if (session.decoder && session.decoder.state !== "closed") session.decoder.close();
+    studio.classList.remove("connected", "connecting", "landscape");
+    preview.hidden = preview.inert = $("live").hidden = false;
+    canvas.hidden = $("end").hidden = true;
+    for (const el of local) el.hidden = false;
+    for (const el of remote) el.hidden = true;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    status.textContent = message;
+    clearStatus = setTimeout(() => { status.hidden = true; $("hint").hidden = false; }, 6000);
+    if (document.activeElement === document.body || studio.contains(document.activeElement))
+      $("live").focus({preventScroll:true});
+  }
+
+  function draw(session, image) {
+    if (session === active) {
+      const w = image.displayWidth || image.width, h = image.displayHeight || image.height;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+        studio.classList.toggle("landscape", w > h);
+      }
+      ctx.drawImage(image, 0, 0);
+      if (canvas.hidden) {
+        clearTimeout(session.timer);
+        studio.classList.replace("connecting", "connected");
+        canvas.hidden = false;
+        preview.hidden = true;
+        for (const el of remote) el.hidden = false;
+        status.textContent = "Live APK · Cloud Run · 5 min max";
+        if (document.activeElement === $("end")) canvas.focus({preventScroll:true});
+      }
+      send("ack");
+    }
+    image.close();
+  }
+
+  function start(jpeg = false) {
+    if (active) return;
+    const session = active = {jpeg:Promise.resolve()};
+    clearTimeout(clearStatus);
+    studio.classList.add("connecting");
+    preview.inert = $("hint").hidden = $("live").hidden = true;
+    status.hidden = $("end").hidden = false;
+    status.textContent = "Starting Android · Avoid personal data";
+    $("night").setAttribute("aria-pressed", "false");
+    for (const el of local) el.hidden = true;
+    $("end").focus({preventScroll:true});
+    const failed = () => {
+      if (active === session) finish("Couldn’t connect. Retry or use the preview.");
+    };
+    session.timer = setTimeout(failed, 30000);
+    const fallback = () => {
+      if (active !== session) return;
+      finish("Switching video formats…");
+      start(true);
+    };
+    const video = !jpeg && typeof VideoDecoder === "function";
+    let socket;
+    try { socket = session.socket = new WebSocket(endpoint + (video ? "/vp9" : "/jpeg")); }
+    catch { return failed(); }
+    socket.binaryType = "arraybuffer";
+    socket.onclose = () => {
+      if (active !== session) return;
+      if (canvas.hidden) failed();
+      else finish("Session ended. Start again anytime.");
+    };
+    socket.onmessage = ({data}) => {
+      if (active !== session) return;
+      if (typeof data === "string") {
+        if (data === "limit") return finish("Stream limit reached. Start again anytime.");
+        session.video = data === "c vp9";
+        return;
+      }
+      // FrameStream sends a 20-byte header. VP9 adds a keyframe flag before the encoded data.
+      if (!session.video) {
+        session.jpeg = session.jpeg.then(() => createImageBitmap(new Blob([data.slice(20)], {type:"image/jpeg"})))
+          .then(image => draw(session, image)).catch(failed);
+        return;
+      }
+      try {
+        if (!session.decoder) {
+          session.decoder = new VideoDecoder({output:image => draw(session, image), error:fallback});
+          session.decoder.configure({codec:"vp09.00.41.08", optimizeForLatency:true});
+        }
+        const view = new DataView(data);
+        session.decoder.decode(new EncodedVideoChunk({type:view.getUint8(20) ? "key" : "delta",
+          timestamp:Number(view.getBigUint64(8)), data:new Uint8Array(data, 21)}));
+      } catch { fallback(); }
+    };
+  }
+
+  $("live").onclick = () => start();
+  $("end").onclick = () => finish("Session stopped. Back to the preview.");
+  $("previous").onclick = () => send("back");
+  $("turn").onclick = () => send("rotate right");
+  $("night").onclick = () => {
+    const dark = $("night").getAttribute("aria-pressed") !== "true";
+    $("night").setAttribute("aria-pressed", String(dark));
+    send(dark ? "appearance dark" : "appearance light");
+  };
+  window.addEventListener("pagehide", () => finish("Session stopped."));
+  const frame = window.frameElement;
+  if (frame) {
+    const link = frame.closest(".hero")?.querySelector(".run-live");
+    if (link) link.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      frame.scrollIntoView({block:"center"});
+      start();
+    };
+  }
+
+  function point(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scale = (offset, size, pixels) => Math.max(0, Math.min(pixels - 1, Math.floor(offset * pixels / size)));
+    return scale(e.clientX - rect.left - canvas.clientLeft, canvas.clientWidth, canvas.width) + " " +
+           scale(e.clientY - rect.top - canvas.clientTop, canvas.clientHeight, canvas.height);
+  }
+  canvas.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    canvas.focus({preventScroll:true});
+    pointer = e.pointerId;
+    canvas.setPointerCapture(pointer);
+    send("touch down " + point(e));
+  };
+  canvas.onpointermove = e => {
+    if (pointer !== e.pointerId) return;
+    cancelAnimationFrame(move);
+    move = requestAnimationFrame(() => send("touch move " + point(e)));
+  };
+  canvas.onpointerup = canvas.onpointercancel = e => {
+    if (pointer !== e.pointerId) return;
+    cancelAnimationFrame(move);
+    pointer = null;
+    send((e.type === "pointerup" ? "touch up " : "touch cancel ") + point(e));
+  };
+  canvas.onwheel = e => {
+    e.preventDefault();
+    const amount = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1);
+    send("wheel " + point(e) + " " + Math.max(-50, Math.min(50, -amount / 100)).toFixed(2));
+  };
+  const keys = {Enter:"ENTER", Backspace:"DEL", ArrowLeft:"DPAD_LEFT", ArrowRight:"DPAD_RIGHT",
+                ArrowUp:"DPAD_UP", ArrowDown:"DPAD_DOWN", " ":"SPACE"};
+  canvas.onkeydown = e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (keys[e.key]) send("key " + keys[e.key]);
+    else if (/^[!-~]$/.test(e.key)) send("type " + e.key);
+    else return;
+    e.preventDefault();
+  };
+})();

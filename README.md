@@ -15,7 +15,7 @@ Your app is on screen ~0.2–0.5 s after you press Enter, renders at up to 120 f
 
 ## Quick start
 
-[Play with the sample in your browser](https://apksim.dev/latest/site-assets/playground/) or [launch a Google Play build on your Mac](https://apksim.dev/latest/site-assets/playground/#play). The web demo runs without setup. For a real Play build, use an app installed through Play on your Android device or a universal APK from your own Play Console account. Only run apps you trust and have permission to use.
+[Open the playground](https://apksim.dev/latest/site-assets/playground/) and choose **Run live APK** to try the real ComposeApp on Cloud Run for up to five minutes. No install required. Use sample data only. You can also [launch a Google Play build on your Mac](https://apksim.dev/latest/site-assets/playground/#play). For a real Play build, use an app installed through Play on your Android device or a universal APK from your own Play Console account. Only run apps you trust and have permission to use.
 
 Install with Homebrew, then point apksim at your APK.
 

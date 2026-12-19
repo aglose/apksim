@@ -21,6 +21,7 @@
   else preference.addEventListener("change", syncPalette);
 </script>
 <script defer src="demo.js"></script>
+<script defer src="live.js"></script>
 <script defer src="launch.js"></script>
 </head>
 <body>
@@ -30,17 +31,23 @@
   <a href="../../quickstart/">Install apksim ↗</a>
 </header>
 <main>
-  <section class="studio" aria-label="Interactive web demo">
+  <section class="studio" aria-label="Android sample playground">
     <div class="toolbar">
-      <div class="demo-title"><i></i>Interactive web demo</div>
+      <button id="live"><svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path fill="currentColor" d="M1 0l11 7-11 7Z"/></svg>Run live APK</button>
+      <button hidden id="end">■ Stop</button>
       <div class="tools" role="group" aria-label="Demo controls">
+        <button hidden id="previous" aria-label="Android back" title="Android back">←</button>
+        <button hidden id="turn" aria-label="Rotate device" title="Rotate device">⟳</button>
+        <button hidden id="night" aria-label="Dark app theme" aria-pressed="false" title="Light or dark app">◐</button>
         <button data-action="theme" aria-label="Dark app theme" aria-pressed="false" title="Light or dark app"></button>
         <button data-action="reset" aria-label="Reset demo" title="Reset demo"></button>
         <button class="expand" data-action="expand" title="Expand demo"></button>
       </div>
     </div>
-    <div class="caption" id="hint">Tap a heart to save a place</div>
+    <div class="caption" id="hint"></div>
+    <div class="caption" id="connection" role="status" hidden></div>
     <div class="phone">
+      <canvas id="stream" tabindex="0" hidden aria-label="Live ComposeApp. Use touch, mouse or keyboard."></canvas>
       <div class="glass">
         <div class="status" aria-hidden="true">9:41<span></span><svg width="38" height="12" viewBox="0 0 38 12" fill="currentColor"><path d="M0 3Q7-2 14 3L7 11ZM15 11L24 1V11Z"/><rect x="29" y="2" width="7" height="9" rx="1"/><path d="M31 1h3v2h-3z"/></svg></div>
         <div class="bar"><strong>ComposeApp</strong><button data-action="menu" aria-expanded="false" aria-label="Sample menu">⋮</button></div>
@@ -61,7 +68,8 @@
   <section class="launcher">
     <div class="kicker">LOCAL SIMULATOR</div>
     <h1>Launch the simulator.</h1>
-    <p>Try the web demo here. To run a real APK in a browser tab, use apksim on your Apple Silicon Mac.</p>
+    <p>Choose <strong>Run live APK</strong> to stream ComposeApp from Cloud Run for up to five minutes. No install required. Input goes to the remote simulator. Skip personal data.</p>
+    <h2>Run locally on your Mac</h2>
     <form id="launch">
       <fieldset>
         <legend>App source</legend>
@@ -98,7 +106,7 @@
         <a href="https://github.com/aglose/apksim/blob/main/website/assets/playground/apksim-play.py" target="_blank" rel="noopener">View source ↗</a>
       </div>
     </div>
-    <footer>No APKs or credentials are sent to this website. <a href="../../serve/">Browser guide ↗</a></footer>
+    <footer>Google Play builds and credentials stay on your Mac. <a href="../../serve/">Browser guide ↗</a></footer>
   </section>
 </main>
 </body>

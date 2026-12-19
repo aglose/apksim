@@ -65,7 +65,11 @@ Pair with `scripts/pr-preview.py` to comment live preview links on pull requests
 
 ## Quick start
 
-[Open the playground](site-assets/playground/index.html) to try the sample without installation. Its browser demo mirrors the sample’s main interactions. For a real APK session on your Mac, choose **Sample APK**, **Play device** or **Play Console**. Copy the launch command and paste it in Terminal on a Mac with Python 3.9+ and apksim 0.89.0 or later. It downloads the helper to a temporary file and checks its SHA-256 before running it. You can also download the Python file separately for inspection. Running it starts the app with network access in a local browser tab through `apksim serve`.
+[Open the playground](site-assets/playground/index.html) to try ComposeApp. The preview runs in your browser. **Run live APK** starts the real Android sample in a dedicated Cloud Run session, with no local installation. Tap, drag, type with a physical keyboard, change the theme or rotate the device. Stop returns to the preview. Input goes to the remote app, so use sample data only.
+
+A session ends after a minute without input, five minutes total or 48 MiB of streamed frames. If all sessions are busy, use the preview and try again later. Only the bundled sample runs on this service.
+
+For a session on your Mac, choose **Sample APK**, **Play device** or **Play Console**. Copy the launch command and paste it in Terminal on a Mac with Python 3.9+ and apksim 0.89.0 or later. It downloads the helper to a temporary file and checks its SHA-256 before running it. You can also download the Python file separately for inspection. Running it starts the app with network access in a local browser tab through `apksim serve`.
 
 - **Play device** copies the app and its splits over adb from an authorized device. Android must list Google Play as its installer.
 - **Play Console** downloads a signed universal APK by package and version code. You need [publisher access](https://developers.google.com/android-publisher/getting_started), [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) with the Android Publisher scope and `google-auth[requests]` in a Python virtual environment. One option is a service account invited to the app in Play Console. Point `GOOGLE_APPLICATION_CREDENTIALS` at its local credentials file. The helper removes that variable from the simulator environment.

@@ -150,3 +150,37 @@ Colima shares only the home folder with its VM, so mount folders under it (`work
 (`apksim:ci` and `apksim:latest` are shared). Releases publish the image as `ghcr.io/aglose/apksim:VERSION`, both architectures under one tag (`release.yml`
 promotes main's candidates, `candidate-amd64` and `candidate-arm64`, to `VERSION-amd64` and `VERSION-arm64` and joins them, then checks each in parallel legs; see "Releases from candidates"; `:latest` moves on publishing), with `instrument.py`, `snapshot.py` and `drive.py` on its `PATH` for other
 repositories' CI (`--entrypoint instrument.py`, `--entrypoint snapshot.py`). `.github/actions/linux-build` is the Linux build both workflows share.
+
+## Cloud Run sample
+
+`docker/playground/build.sh IMAGE` builds a separate amd64 image for the interactive playground. Run with
+Docker Buildx, tag with a fresh version and push to Artifact Registry. Bump the pinned runtime, test APK
+and digest together. The non-root build pretranslates the sample and removes the app data. No standby,
+background warm-up or automatic per-APK AOT build in this one-session container. The latter started extra
+JVMs after the visitor left. The framework cache stays in use.
+
+`gateway.py` binds the Python WebSocket listener to PORT. Serve and its management API stay on loopback.
+A browser from apksim.dev can request /vp9 or /jpeg. The gateway selects the app, allows only sample
+interactions and sends frames and codec changes back. No client URLs, shell, uploads or log access.
+The origin check limits browser embedding. The service is anonymous. Use a dedicated runtime identity with
+no project roles. One request per instance, scale to zero, three instances maximum, 60 s idle, 300 s total
+and 48 MiB of frame payload per connection. These limits bound a session, not the monthly spend.
+Keep the service URL in `website/assets/playground/live.js` in sync. The docs workflow deploys only the website.
+
+Deploy the public **gateway image only**. With PROJECT, IMAGE and ACCOUNT set to the project, image and
+runtime service account respectively, use:
+
+```bash
+gcloud run deploy apksim-demo --project="$PROJECT" --region=us-central1 --image="$IMAGE" \
+  --service-account="$ACCOUNT" --execution-environment=gen2 --no-invoker-iam-check \
+  --port=8080 --startup-probe=httpGet.path=/ready,httpGet.port=8080,periodSeconds=3,timeoutSeconds=2,failureThreshold=10 \
+  --concurrency=1 --cpu=1 --memory=512Mi --min=0 --max=3 --timeout=320 --cpu-throttling --no-cpu-boost
+```
+
+With Python 3.11+ and websockets 15, `python3 docker/playground/check.py wss://SERVICE` checks first frame,
+input and rotation. Repeat with `--codec jpeg` and `--idle` (the shader should stop after a minute).
+For Docker, publish the container port on loopback only and use a ws URL. Cloud Run logs report the container
+cgroup in MiB every session. `working` is current usage less inactive file cache. Peaks are sampled every
+250 ms, not hard bounds. On a 512 MiB instance, 0.95.0 at 600×1140, cold ready was 54 MiB working,
+rotation over JPEG peaked at 286 MiB and the idle-expiry shader run over VP9 at 453 MiB. Total including
+file cache reached 511 MiB. Test with the release sample again when changing the image.
