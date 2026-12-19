@@ -382,6 +382,15 @@ static const char *check_dlopen(const char *dir) {
   }
   if (dlopen("libdoesnotexist.so", RTLD_NOW | RTLD_NOLOAD)) FAIL("dlopen(RTLD_NOLOAD) of no library gave a handle");
   if (dlsym(RTLD_DEFAULT, "no_such_symbol_here")) FAIL("dlsym found a symbol nobody has");
+  dlerror();
+  // Functions of macOS, glibc and the JVM that Android has not.
+  static const char *hosts[] = {"mach_absolute_time", "NSLog", "gnu_get_libc_version", "JNI_CreateJavaVM"};
+  for (size_t i = 0; i < sizeof hosts / sizeof hosts[0]; i++) {
+    if (dlsym(RTLD_DEFAULT, hosts[i])) FAIL("dlsym found %s", hosts[i]);
+    const char *why = dlerror();
+    if (!why || !strstr(why, hosts[i])) FAIL("dlerror after dlsym(%s): %s", hosts[i], why ? why : "NULL");
+  }
+  if (dlsym(RTLD_DEFAULT, "no_such_symbol_here")) FAIL("dlsym found a symbol nobody has");
   const char *e = dlerror();
   if (!e || !strstr(e, "no_such_symbol_here")) FAIL("dlerror after dlsym: %s", e ? e : "NULL");
   (void)dir;
@@ -395,6 +404,11 @@ static const char *probe_unimplemented(void) {
     if (dlopen(libs[i], RTLD_NOW)) FAIL("dlopen(%s) gave a handle", libs[i]);
   return "none";
 }
+
+// hostfixture.c
+const char *check_numbers(void);
+const char *check_text(const char *dir);
+const char *check_transfers(const char *dir);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -410,6 +424,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "signals")      ? check_signals()
                   : !strcmp(name, "variadics")    ? check_variadics(dir)
                   : !strcmp(name, "wideText")     ? check_wide_text()
+                  : !strcmp(name, "numbers")      ? check_numbers()
+                  : !strcmp(name, "text")         ? check_text(dir)
+                  : !strcmp(name, "transfers")    ? check_transfers(dir)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
                                                   : "no such check";

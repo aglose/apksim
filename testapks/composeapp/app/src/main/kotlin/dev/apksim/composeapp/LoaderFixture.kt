@@ -18,7 +18,8 @@ object LoaderFixture {
 
   /**
    * Bionic calls whose structs, constants or calling convention differ from the host's, in [dir] (a writable folder):
-   * uname, statfs, times, termios, sigaltstack, rlimits, multibyte, files, signals, variadics, wideText, dlopen; `unimplemented`
+   * uname, statfs, times, termios, sigaltstack, rlimits, multibyte, files, signals, variadics, wideText, dlopen, numbers, text,
+   * transfers; `unimplemented`
    * says "none" when dlopen finds none of the system libraries apksim has nothing of.
    */
   external fun checkLibc(name: String, dir: String): String
