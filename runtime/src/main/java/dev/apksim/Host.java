@@ -1018,7 +1018,7 @@ public class Host {
     }
     if (!wanted && quiet && idleWait(clockSynced)) return;
     if (wait > 50_000L && wakeCount.get() == turnWakes && Control.QUEUE.isEmpty()) {
-      if (wanted) parkPrecisely(System.nanoTime() + wait);
+      if (wanted && hz >= 120) parkPrecisely(System.nanoTime() + wait);
       else LockSupport.parkNanos(wait);
     }
   }
@@ -1642,7 +1642,7 @@ public class Host {
   }
 
   /**
-   * Robolectric's ViewConfiguration uses older fixed slops (16 dp touch slop where Android 16 has 8 dp), so a drag
+   * Robolectric's ViewConfiguration uses older fixed slops (16 dp touch slop where Android 17 has 8 dp), so a drag
    * scrolled 16 px less than the same drag on a device. Use the framework's own values. Instances are cached per
    * density, so fixing the one for this display covers every context. Test runs (SimRunner) do the same.
    */

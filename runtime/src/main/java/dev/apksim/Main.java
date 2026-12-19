@@ -30,7 +30,7 @@ public final class Main {
       launch(args);
     } catch (Throwable t) {
       // A launch that fails with an exception ends here, at once, with the JVM's own report and status. Leaving main
-      // would not end it from a standby: its warm-up left Robolectric's non-daemon sandbox thread ("SDK 36 Main
+      // would not end it from a standby: its warm-up left Robolectric's non-daemon sandbox thread ("SDK 37 Main
       // Thread"), so the JVM, and the launcher's client waiting for its exit code, stayed up for good (a read-only
       // cache folder, traced 2026-12-16).
       try {

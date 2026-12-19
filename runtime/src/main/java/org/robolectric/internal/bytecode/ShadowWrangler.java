@@ -1,9 +1,10 @@
 package org.robolectric.internal.bytecode;
 
 // apksim's copy of Robolectric 4.18.1's ShadowWrangler, ahead of it on the class path. Two changes for idle memory:
-// 1. cachedShadowMethods and cachedShadowMetadata use ConcurrentHashMap cleared on trimIdle() (Standby ready and
-//    Host.Memory first idle trim), so the ~2 MB of reflected Method/Parameter/AnnotationInvocationHandler caches built
-//    during boot are not retained forever in Tenured once call sites are bound.
+// 1. cachedShadowInfos, cachedShadowClasses, cachedShadowMethods and cachedShadowMetadata use ConcurrentHashMap
+//    cleared on trimIdle() (Standby ready and Host.Memory first idle trim), so the ~2 MB of reflected
+//    Method/Parameter/AnnotationInvocationHandler caches built during boot are not retained forever in Tenured once
+//    call sites are bound.
 // 2. ShadowMethod.<init> calls method.getParameters() only when a parameter type is Object.class (avoiding
 //    Executable$ParameterData and Parameter[] allocation on the ~95% of shadow methods that cannot use @ClassName).
 

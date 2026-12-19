@@ -1525,14 +1525,8 @@ public class CppAssetManager2 {
 
     // Be more conservative with what gets purged. Only if the bag has other possible
     // variations with respect to what changed (diff) should we remove it.
-    // for (auto iter = cached_bags_.cbegin(); iter != cached_bags_.cend();) {
-    for (Integer key : new ArrayList<>(cached_bags_.keySet())) {
-      // if (diff & iter.second.type_spec_flags) {
-      if (isTruthy(diff & cached_bags_.get(key).type_spec_flags)) {
-        // iter = cached_bags_.erase(iter);
-        cached_bags_.remove(key);
-      }
-    }
+    // ConcurrentHashMap.values().removeIf avoids racing with trimIdle() clearing cached_bags_.
+    cached_bags_.values().removeIf(b -> isTruthy(diff & b.type_spec_flags));
   }
 
   // Creates a new Theme from this AssetManager.

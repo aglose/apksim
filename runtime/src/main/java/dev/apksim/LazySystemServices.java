@@ -18,7 +18,7 @@ import java.util.Set;
  * Lazy loader for {@code android.app.SystemServiceRegistry} entries extracted at build time by
  * {@link FrameworkFlattener} into {@code META-INF/apksim-system-services.tsv}.
  *
- * <p>Android 16's {@code SystemServiceRegistry.<clinit>} eagerly instantiates ~155 anonymous {@code ServiceFetcher}
+ * <p>Android 17's {@code SystemServiceRegistry.<clinit>} eagerly instantiates ~155 anonymous {@code ServiceFetcher}
  * classes and invokes ~31 {@code *FrameworkInitializer} classes, loading ~450-500 unused framework classes
  * (Telephony, Satellite, HealthConnect, AdServices, WifiP2p/Aware/Scanner, Uwb, Nearby, DeviceLock, Virtualization,
  * etc.) on every launch. With this loader, each service's fetcher or framework initializer runs only on first lookup.

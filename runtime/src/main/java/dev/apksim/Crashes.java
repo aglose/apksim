@@ -261,7 +261,7 @@ final class Crashes {
     }
   }
 
-  /** As a device names it: the main looper's thread is "main" (Robolectric's is "SDK 36 Main Thread"). */
+  /** As a device names it: the main looper's thread is "main" (Robolectric's is "SDK 37 Main Thread"). */
   private static String threadName(Thread t) {
     return isMain(t) ? "main" : t.getName();
   }
