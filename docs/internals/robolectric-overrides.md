@@ -66,7 +66,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`[apksim] known gaps in this run: ...`, `Exits.log`) and in a native crash's summary (host.md "Fatal signals"):
   - The manifest's declarations apksim ignores, one line at launch: components with another `android:process` (count and
     names; providers apart, as `InstallState.installProviders` never creates those), `isolatedProcess` services,
-    `sharedUserId` (not with a `sharedUserMaxSdkVersion` below 36, which a device's Android 16 ignores too). A
+    `sharedUserId` (not with a `sharedUserMaxSdkVersion` below 37, which a device's Android 17 ignores too). A
     component with `enabled="false"`, and a process name that is the app's own, do not count. `AppInfo.load` collects
     them in the parse of the manifest every launch makes anyway, so nothing is stored in the APK's cache entry and an
     old entry needs nothing. `apksim compat` words the same finding (`compat.py` `declared`); `-Dapksim.quiet=true`

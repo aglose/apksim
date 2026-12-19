@@ -124,7 +124,7 @@ def declared(manifest):
         if tag == "manifest" and pkg is None:
             own = pkg = str(a.get("package") or "")
             cap = a.get("sharedUserMaxSdkVersion")
-            shared = bool(a.get("sharedUserId")) and (not isinstance(cap, int) or cap >= 36)
+            shared = bool(a.get("sharedUserId")) and (not isinstance(cap, int) or cap >= 37)
         elif tag == "application" and a.get("process"):
             own = full(text(a["process"]))
         elif tag in ("activity", "service", "receiver", "provider") and a.get("enabled") is not False:

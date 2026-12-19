@@ -52,9 +52,9 @@ public final class KnownGaps {
         case "manifest" -> {
           if (!pkg.isEmpty()) return;
           own = pkg = a.getOrDefault("package", "");
-          // With sharedUserMaxSdkVersion below 36 a new install on Android 16 has a user id of its own too.
+          // With sharedUserMaxSdkVersion below 37 a new install on Android 17 has a user id of its own too.
           sharedUid = !a.getOrDefault("android:sharedUserId", "").isEmpty()
-              && number(a.get("android:sharedUserMaxSdkVersion"), 36) >= 36;
+              && number(a.get("android:sharedUserMaxSdkVersion"), 37) >= 37;
         }
         case "application" -> {
           String p = a.getOrDefault("android:process", "");

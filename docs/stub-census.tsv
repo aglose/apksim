@@ -2101,7 +2101,7 @@ android.media.MediaRecorder	_prepare	()V	unshadowed	internal
 android.media.MediaRecorder	_setNextOutputFile	(Ljava/io/FileDescriptor;)V	unshadowed	internal
 android.media.MediaRecorder	_setOutputFile	(Ljava/io/FileDescriptor;)V	unshadowed	internal
 android.media.MediaRecorder	getMaxAmplitude	()I	unshadowed	public
-android.media.MediaRecorder	getSurface	()Landroid/view/Surface;	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
+android.media.MediaRecorder	getSurface	()Landroid/view/Surface;	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	isPrivacySensitive	()Z	unshadowed	public
 android.media.MediaRecorder	native_enableDeviceCallback	(Z)V	unshadowed	internal
 android.media.MediaRecorder	native_finalize	()V	unshadowed	internal
@@ -2119,20 +2119,20 @@ android.media.MediaRecorder	native_setPreferredMicrophoneFieldDimension	(F)I	uns
 android.media.MediaRecorder	native_setup	(Ljava/lang/Object;Ljava/lang/String;Landroid/os/Parcel;)V	unshadowed	internal
 android.media.MediaRecorder	pause	()V	unshadowed	public
 android.media.MediaRecorder	resume	()V	unshadowed	public
-android.media.MediaRecorder	setAudioEncoder	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setAudioSource	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setCamera	(Landroid/hardware/Camera;)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setMaxDuration	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setMaxFileSize	(J)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setOutputFormat	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
+android.media.MediaRecorder	setAudioEncoder	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setAudioSource	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setCamera	(Landroid/hardware/Camera;)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setMaxDuration	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setMaxFileSize	(J)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setOutputFormat	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setParameter	(Ljava/lang/String;)V	unshadowed	internal
 android.media.MediaRecorder	setPrivacySensitive	(Z)V	unshadowed	public
-android.media.MediaRecorder	setVideoEncoder	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setVideoFrameRate	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setVideoSize	(II)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	setVideoSource	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	start	()V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
-android.media.MediaRecorder	stop	()V	shadowed-by org.robolectric.shadows.ShadowMediaRecorder	public
+android.media.MediaRecorder	setVideoEncoder	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setVideoFrameRate	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setVideoSize	(II)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	setVideoSource	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	start	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	stop	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaSync	createInputSurface	()Landroid/view/Surface;	unshadowed	public
 android.media.MediaSync	getPlaybackParams	()Landroid/media/PlaybackParams;	unshadowed	public
 android.media.MediaSync	getSyncParams	()Landroid/media/SyncParams;	unshadowed	public
