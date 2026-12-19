@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Lists what an APK's arm64 .so files import that they do not provide themselves."""
-import collections, ctypes, re, struct, sys, zipfile
+import collections, ctypes, json, re, struct, sys, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +19,15 @@ def shim_symbols(mac):
         text = (ROOT / f).read_text()
         names.update(prefix + n for n in re.findall(r'\{"([A-Za-z_0-9]+)",\s*\(void \*\)', text))
     return names
+
+
+def loader_tables(mac):
+    """Match is_system_lib: every other DT_NEEDED name must come from the APK."""
+    source = (ROOT / "native/elfloader.c").read_text()
+    table = re.search(r"static int is_system_lib\([^)]*\)\s*\{\s*static const char \*sys\[\] = \{([^}]+)\}", source)
+    if not table or not re.fullmatch(r'(?:\s*"[^"]+",)+\s*NULL', table[1]):
+        raise ValueError("cannot read is_system_lib in native/elfloader.c")
+    return {"system": re.findall(r'"([^"]+)"', table[1]), "shims": sorted(shim_symbols(mac))}
 
 
 _hosts = None
@@ -69,6 +78,7 @@ def parse(d):
     tags = {}; needed = []
     for i in range(dyn[1] // 16):
         tag, val = struct.unpack_from('<qQ', d, dyn[0] + i * 16)
+        if tag == 0: break  # DT_NULL also terminates the loader's dependency walk.
         if tag == 1: needed.append(val)
         else: tags[tag] = val
     strtab = v2o(tags[5]); symtab = v2o(tags[6])
@@ -97,9 +107,9 @@ def parse(d):
 
 
 def main():
-    # A release and the image have no native/ sources. Freeze just the target's symbol names.
-    if sys.argv[1:] in (["--shim-symbols", "mac"], ["--shim-symbols", "linux"]):
-        print(*sorted(shim_symbols(sys.argv[2] == "mac")), sep="\n")
+    # A release and the image have no native/ sources. Freeze the target loader tables.
+    if sys.argv[1:] in (["--loader-tables", "mac"], ["--loader-tables", "linux"]):
+        print(json.dumps(loader_tables(sys.argv[2] == "mac")))
         return
     for apk in sys.argv[1:]:
         print('==', apk.split('/')[-1])

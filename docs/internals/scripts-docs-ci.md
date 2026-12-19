@@ -33,8 +33,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `stub-census.sh --update` also writes `scripts/compat-stubs.tsv` (public Android natives returning defaults,
   generated from unshadowed and registered-unbound rows, checked alongside the census). `so-imports.py` supplies
   the loader checks (native.md). `compat-check.py` checks the packaged report on the test app including loader-
-  and bitmap-fixture, split hints, absent ABI, missing imports and method overloads in ci-smoke.sh's app leg
-  and the installed Mac release check. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
+  and bitmap-fixture in ci-smoke.sh's app leg and the installed Mac release check. Also checks split hints,
+  absent ABI, missing DT_NEEDED libraries, missing imports and method overloads. The Mac release check
+  passes its installed launcher for the extra APK cases. On a Mac the 55 MB Home Assistant APK in corpus.json took 0.58–0.79 s
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
   files; docs/coverage.md "Changed lines"),

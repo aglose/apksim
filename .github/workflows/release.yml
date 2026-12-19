@@ -85,7 +85,7 @@ jobs:
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
             img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-wait-artifact\.sh|promote-release\.py)$|\.github/actions/linux-build/)'
             pkg='^(\.github/workflows/release\.yml|scripts/(package-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|promote-release)\.py)$|^packaging/'
-            compat='^scripts/(compat-stubs\.tsv|(compat|so-imports|subsystem-audit)\.py)$'
+            compat='^scripts/(compat-stubs\.tsv|(compat|compat-check|so-imports|subsystem-audit)\.py)$'
             printf '%s\n' "$files" | grep -qE "$img|$compat" || image=false
             printf '%s\n' "$files" | grep -qE "$pkg|$compat" || package=false
           fi
@@ -224,7 +224,7 @@ jobs:
           # The test app is not in the bundle: training downloads it and checks it against work/testapp.sha256.
           [[ ! -e "$D/work/testapp.apk" && -s "$D/work/testapp.sha256" ]]
           "$RUNNER_TEMP/bin/apksim" compat --json "dist/apksim-testapp-$VERSION.apk" > compat.json
-          python3 scripts/compat-check.py "dist/apksim-testapp-$VERSION.apk" compat.json
+          python3 scripts/compat-check.py "dist/apksim-testapp-$VERSION.apk" compat.json "$RUNNER_TEMP/bin/apksim"
           # A wrong file is refused, and nothing is trained on it.
           mkdir -p "$RUNNER_TEMP/bad"
           echo not-an-apk > "$RUNNER_TEMP/bad/apksim-testapp-$VERSION.apk"

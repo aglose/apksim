@@ -35,8 +35,9 @@ follows a symlink to itself (Homebrew's and install.sh's `bin/apksim`). The tarb
 name (`package-release.sh` fails otherwise: 0.60.0 lacked `subsystem-audit.py`, which `crawl.py --keep-data` loads), and
 release.yml's installed-release check runs a short `crawl.py --keep-data` from the unpacked, read-only tree.
 The Mac release and Linux image ship `compat.py`, its public framework table `compat-stubs.tsv`, `subsystem-audit.py`
-and `so-imports.py`. The packagers run `so-imports.py --shim-symbols mac|linux` to freeze the target's native
-symbol names from the C sources in `scripts/compat-shims.txt`. A source checkout reads the tables directly.
+and `so-imports.py`. The packagers run `so-imports.py --loader-tables mac|linux` to freeze the target's shim
+symbols and system library names from the C sources in `scripts/compat-loader.json`. A source checkout
+reads the tables directly.
 `.github/workflows/release.yml` builds a release candidate on every push to `main` that changes more than the docs, and
 a `v*` tag makes the *draft* release out of it ("Releases from candidates" below); publishing the draft pushes
 `packaging/homebrew/apksim.rb` (filled in) to the `aglose/homebrew-apksim` tap

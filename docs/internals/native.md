@@ -230,13 +230,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Checking an APK before launch
 
-`scripts/compat.py` checks the ABI from HostOs.apkAbi and uses `so-imports.py`'s ELF reader and the same import
-resolution as `corpus.py`. An APK library's definitions count even if it might load later. Weak imports may stay
-null. Strong imports need another library, a shim entry or a host export (an estimate using the Python process
+`scripts/compat.py` estimates HostOs.apkAbi from Python's machine architecture (a translated Python may
+differ from the JVM). `so-imports.py` reads the loader's `is_system_lib` list from elfloader.c. Every other
+DT_NEEDED name must appear in this ABI's directory or the referring library cannot load. The scanner
+also shares the import check with `corpus.py`. An APK library's definitions count even if it might load
+later. Missing functions are partial findings because the loader can substitute stubs until called. The
+512 stub slots are process-wide and the scan cannot predict their use. Weak imports may stay null.
+Strong imports need another library, a shim entry or a host export (an estimate using the Python process
 and system libraries). Never load the APK's libraries. Desktop GL exports cannot supply Android GL. The
 `glGetString` exception is jnigraphics_lookup's. The scanner checks PT_LOAD alignment and also mirrors
 `code_page_conflict` for a 16 KB host, including the GNU RELRO exception. Only overlapping writable data
-outside RELRO needs the move. The test app has both cases in loader-fixture. The scan cannot predict whether
+outside RELRO needs the move on Mac. The test app has both cases in loader-fixture. The scan cannot predict whether
 rewriting a particular reference will succeed or whether a missing import will be called.
 
 ## Rules

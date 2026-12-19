@@ -144,8 +144,9 @@ def native(z, entries, abi, add):
             add(0, "abi", "No packaged native libraries.")
         return []
     add(0, "abi", f"{len(selected)} libraries for {abi}.")
-    packed = HERE / "compat-shims.txt"
-    shim = set(packed.read_text().splitlines()) if packed.exists() else so.shim_symbols(sys.platform == "darwin")
+    packed = HERE / "compat-loader.json"
+    tables = json.loads(packed.read_text()) if packed.exists() else so.loader_tables(sys.platform == "darwin")
+    available = set(tables["system"]) | {e.filename.split("/")[-1] for e in selected}
     libs, rows = {}, []
     for entry in selected:
         name = entry.filename.split("/")[-1]
@@ -161,17 +162,23 @@ def native(z, entries, abi, add):
             continue
         if name == "libflutter.so" and "libEGL.so" in libs[name][0]:
             add(2, "flutter", "The loader refuses Flutter's native EGL renderer.")
-    missing = so.missing(libs, shim)
+    missing = so.missing(libs, set(tables["shims"]))
     for row in rows:
         if "error" in row:
             continue
         name = row["name"]
+        row["missingDependencies"] = deps = sorted(set(libs[name][0]) - available)
+        if deps:
+            add(2, "dependencies", f"{name} cannot load without {', '.join(deps)} for {abi}. Check the ABI split.")
         row["missingImports"] = symbols = missing.get(name, [])
         if symbols:
-            add(2, "imports", f"{name}: {len(symbols)} unresolved, including {', '.join(symbols[:4])}.")
-    if any(row.get("sharedCodeData16k") for row in rows):
-        add(2 if os.sysconf("SC_PAGE_SIZE") == PAGE else 1, "pages",
-            "Code and writable data share a 16 KB page. Rebuild for 16 KB or try --move-shared-data on Mac.")
+            add(1, "imports", f"{name}: calls to {len(symbols)} unresolved imports may fail, including {', '.join(symbols[:4])}.")
+    conflicts = [row["name"] for row in rows if row.get("sharedCodeData16k")]
+    if sys.platform != "darwin" and any(row.get("aligned16k") is False or row.get("sharedCodeData16k") for row in rows):
+        add(0, "pages", "The Mac 16 KB code/data restriction does not apply on Linux.")
+    elif conflicts:
+        add(2, "pages", f"{', '.join(conflicts)}: code and writable data share a 16 KB page. "
+            "Rebuild for 16 KB. The experimental --move-shared-data option may help.")
     elif any(row.get("aligned16k") is False for row in rows):
         add(1, "pages", "Under 16 KB alignment, but no writable data shares a 16 KB code page.")
     elif all("error" not in row for row in rows):
@@ -187,12 +194,14 @@ def scan(path, abi=ABI):
     def add(level, key, message):
         findings.append(dict(status=LEVELS[level], check=key, message=message))
 
+    if Path(path).is_dir():
+        raise ValueError("compat scans one APK, not a folder of splits")
     with zipfile.ZipFile(path) as z:
         files = z.infolist()
         if len(files) != len(set(z.namelist())):
             raise ValueError("duplicate ZIP entries")
         if "AndroidManifest.xml" not in z.namelist():
-            raise ValueError("expected one APK with AndroidManifest.xml")
+            raise ValueError("compat scans one APK with AndroidManifest.xml, not a split archive")
         manifest = z.read("AndroidManifest.xml")
         info = audit.manifest_info(manifest)
         if not isinstance(info["package"], str) or not info["package"]:
@@ -231,15 +240,17 @@ def scan(path, abi=ABI):
             if key in NOTES:
                 add(1, key, NOTES[key])
             else:
-                status, options, note = audit.STATUS[key]
-                add(2 if status == "missing" else 1, key, note + (f" ({options})" if options else ""))
+                # Type IDs include unused library code and helper classes. They cannot establish
+                # that a screen needs a missing service.
+                _, options, note = audit.STATUS[key]
+                add(1, key, note + (f" ({options})" if options else ""))
         if surfaces & {"ble", "biometrics", "camera"}:
             add(1, "permissions", "Use --permissions grant to start with runtime permissions granted.")
         if defaults:
             add(1, "framework", f"{len(defaults)} framework native references return defaults, including {sorted(defaults)[0]}.")
         findings.sort(key=lambda f: (-LEVELS.index(f["status"]), f["check"]))
         return dict(package=info["package"], minSdk=minimum, targetSdk=info["targetSdk"], dexFiles=len(dex),
-                    hostAbi=abi, abis=abis, libraries=rows, frameworkDefaults=sorted(defaults), findings=findings)
+                    hostOS=sys.platform, hostAbi=abi, abis=abis, libraries=rows, frameworkDefaults=sorted(defaults), findings=findings)
 
 
 def printable(value):

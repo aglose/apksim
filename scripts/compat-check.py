@@ -25,12 +25,20 @@ def check_app(report):
     for name in ("libloaderfixture.so", "libbitmapfixture.so"):
         lib = libs[name]
         assert lib["aligned16k"] and not lib["sharedCodeData16k"], lib
-        assert not lib["missingImports"], lib
+        assert not lib["missingImports"] and not lib["missingDependencies"], lib
+    assert not libs["libonloadparent.so"]["missingDependencies"], libs
+    for key in ("webview", "camera-legacy", "play-services"):
+        if key in findings:
+            assert findings[key]["status"] == "partial", findings[key]
     # RELRO may share a code page. Ordinary writable data may not.
     for name, conflict in (("4k", False), ("norelro", True)):
         lib = libs["libpagefixture" + name + ".so"]
         assert not lib["aligned16k"] and lib["sharedCodeData16k"] == conflict, lib
-    assert "--move-shared-data" in findings["pages"]["message"]
+    pages = findings["pages"]
+    if report["hostOS"] == "darwin":
+        assert pages["status"] == "likely blocker" and "--move-shared-data" in pages["message"], pages
+    else:
+        assert pages["status"] == "supported" and "--move-shared-data" not in pages["message"], pages
 
 
 def check_dex():
@@ -61,11 +69,15 @@ def check_imports():
     assert compat["so"].missing(libs, {"shim", "glGetString"}) == {"client": sorted(symbols)}
 
 
-def check_inputs(apk, tmp):
+def check_inputs(apk, tmp, launcher):
     def run(*args):
-        return subprocess.run([ROOT / "apksim", "compat", *args], capture_output=True, text=True, cwd=tmp)
+        return subprocess.run([launcher, "compat", *args], capture_output=True, text=True, cwd=tmp)
 
-    with zipfile.ZipFile(ROOT / "testapks/split-fixture/split-fixture.apks") as archive:
+    bundle = ROOT / "testapks/split-fixture/split-fixture.apks"
+    for multiple in (bundle, tmp):
+        result = run(multiple)
+        assert result.returncode == 2 and "compat scans one APK" in result.stderr, result
+    with zipfile.ZipFile(bundle) as archive:
         split = archive.read("splits/feature-master.apk")
     path = tmp / "test split.apk"
     path.write_bytes(split)
@@ -76,6 +88,18 @@ def check_inputs(apk, tmp):
     abi = compat["ABI"]
     with zipfile.ZipFile(apk) as z:
         data = z.read(f"lib/{abi}/libbitmapfixture.so")
+        parent = z.read(f"lib/{abi}/libonloadparent.so")
+        child = z.read(f"lib/{abi}/libonloadchild.so")
+    # The dependency is packaged, but only for a different ABI.
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", manifest)
+        z.writestr(f"lib/{abi}/libonloadparent.so", parent)
+        z.writestr("lib/armeabi-v7a/libonloadchild.so", child)
+    result = run("--json", path)
+    assert result.returncode == 0, result
+    report = json.loads(result.stdout)
+    assert report["libraries"][0]["missingDependencies"] == ["libonloadchild.so"], report
+    assert any(f["check"] == "dependencies" and f["status"] == "likely blocker" for f in report["findings"]), report
     # Change one known shim import in a copy of the fixture to a name the loader cannot supply.
     old = b"AndroidBitmap_getInfo"
     new = b"AndroidBitmap_unknown"
@@ -89,6 +113,8 @@ def check_inputs(apk, tmp):
         report = json.loads(result.stdout)
         if target == abi:
             assert report["libraries"][0]["missingImports"] == [new.decode()], report
+            assert not report["libraries"][0]["missingDependencies"], report
+            assert any(f["check"] == "imports" and f["status"] == "partial" for f in report["findings"]), report
         else:
             assert not report["libraries"] and any(f["check"] == "abi" and f["status"] == "likely blocker"
                                                    for f in report["findings"]), report
@@ -103,5 +129,5 @@ if __name__ == "__main__":
     check_dex()
     check_imports()
     with tempfile.TemporaryDirectory() as tmp:
-        check_inputs(apk, Path(tmp))
+        check_inputs(apk, Path(tmp), Path(sys.argv[3]).absolute() if len(sys.argv) > 3 else ROOT / "apksim")
     print("compat-check: ok")
