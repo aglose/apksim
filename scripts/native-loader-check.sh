@@ -1,0 +1,38 @@
+#!/bin/bash
+# The Mac's ELF loader and bionic shim (native/, ElfLoader) on the test app's fixture libraries: NativeLoaderTest and
+# NativeBitmapTest as they are, the loader tests again with --move-shared-data and --skip-library, which they need for
+# the rest, and native code that overflows its stack (native-overflow-check.sh). Between the runs every test must have
+# run: one that is skipped in all of them fails the check. The Linux image runs the same classes in ci.yml's `tests`
+# leg, on Linux's shim; this is ci.yml's `mac-native` job.
+#   scripts/native-loader-check.sh [APP.apk TEST.apk]   (default: the test app's debug build and its androidTest APK)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[[ "$(uname -s)" == Darwin ]] || { echo "native-loader-check.sh: the Mac's loader, on a Mac only" >&2; exit 1; }
+OUTS="$ROOT/testapks/composeapp/app/build/outputs/apk"
+APP="${1:-$OUTS/debug/app-debug.apk}" TEST="${2:-$OUTS/androidTest/debug/app-debug-androidTest.apk}"
+OUT="${NATIVE_CHECK_OUT:-$ROOT/work/native-check}"
+rm -rf "$OUT" && mkdir -p "$OUT"
+LOADER=dev.apksim.composeapp.NativeLoaderTest
+export APKSIM_STANDBY=0
+fail=0
+run() {  # NAME CLASSES [instrument.py options] -- [apksim options]
+  local name="$1" classes="$2"; shift 2
+  echo "== $name"
+  python3 "$ROOT/scripts/instrument.py" "$APP" "$TEST" --xml "$OUT/$name.xml" -e class "$classes" "$@" || fail=1
+}
+run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest"
+run moved "$LOADER" -- --move-shared-data
+run skipped "$LOADER#aSkippedLibraryIsALinkErrorNamingItsEntry" -e skipLibrary true -- --skip-library pagefixtureskipped
+echo "== stack overflow"
+"$ROOT/scripts/native-overflow-check.sh" "$APP" "$TEST" || fail=1
+python3 - "$OUT" <<'EOF' || fail=1
+import glob, sys
+import xml.etree.ElementTree as ET
+cases = [c for f in glob.glob(sys.argv[1] + "/*.xml") for c in ET.parse(f).iter("testcase")]
+name = lambda c: c.get("classname").split(".")[-1] + "." + c.get("name")
+ran = {name(c) for c in cases if c.find("skipped") is None}
+never = {name(c) for c in cases} - ran - {"NativeLoaderTest.nativeStackOverflowIsReported"}  # native-overflow-check.sh's
+assert len(ran) >= 40 and not never, f"{len(ran)} tests ran; skipped in every run: {sorted(never)}"
+print(f"{len(ran)} loader and bitmap tests ran on the Mac")
+EOF
+exit $fail

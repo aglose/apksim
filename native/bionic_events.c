@@ -155,9 +155,16 @@ static ssize_t efd_write(EventFd *e, const void *buf, size_t n) {
   return 8;
 }
 
+int timerfd_settled(int fd);  // bionic.c
 ssize_t events_read(int fd, void *buf, size_t n) {
   EventFd *e = efd_get(fd);
-  return e ? efd_read(e, buf, n) : read(fd, buf, n);
+  if (e) return efd_read(e, buf, n);
+  ssize_t r = read(fd, buf, n);
+  if (r < 0 && errno == EAGAIN) {
+    if (timerfd_settled(fd)) return read(fd, buf, n);
+    errno = EAGAIN;
+  }
+  return r;
 }
 ssize_t events_write(int fd, const void *buf, size_t n) {
   EventFd *e = efd_get(fd);

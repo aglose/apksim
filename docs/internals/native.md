@@ -91,6 +91,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   occurred") with its report, and `--crash-summary` (and `Crash.hsErrReason`) word it `native crash: stack overflow
   (SIGBUS) in lib/arm64-v8a/NAME.so+0xOFFSET` when the fault is within 64 KB of the report's `sp` and in the guard
   pages at the low end of its `Stack: [LOW,HIGH]` (below LOW + 128 KB, above LOW - 64 KB). `scripts/native-overflow-check.sh`
+  (ci.yml's `mac-native`)
   runs `NativeLoaderTest.nativeStackOverflowIsReported` (`-e nativeStackOverflow java|native`, skipped otherwise:
   `loaderfixture.c` `overflowStack` recurses with 4 KB frames) on a Java thread and on a library thread; both ended 132
   before. Not covered: a thread apksim's own native code starts and runs ELF callbacks on (they take no alternate
@@ -116,7 +117,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   for the AAPCS-vs-Apple varargs difference (chosen by caller address).
 - `bionic.c` also has `timerfd_create`/`timerfd_settime` (Mac only, Linux has glibc's: a pipe fed by a thread per
   timer, freed when ELF code calls `close` on it (`net_close`; not `dup2` over it); expirations are added up and written as one 8-byte count while the pipe
-  is empty, and `timerfd_settime` clears a count not yet read; no `timerfd_gettime`, no epoll) and a SIGABRT handler
+  is empty (asked again once the thread is not between taking the old count back and sending the sum: a read at the
+  moment of an expiry said EAGAIN with ten counts pending, 5 of 75 runs of `NativeLoaderTest.timerfdCountsLikeLinux`
+  before, none of 100 after), and `timerfd_settime` clears a count not yet read; no `timerfd_gettime`, no epoll) and a SIGABRT handler
   that logs `[apksim] exit 134: native abort: MESSAGE` (the message from `android_set_abort_message`, a C++ uncaught
   exception's text): before, a native abort ended the process with nothing after the library's own line (issue 477).
   Mac only (Linux has no such line yet). It replaces the JVM's own SIGABRT disposition, so a JVM-internal abort prints it too.
@@ -279,7 +282,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 `scripts/compat.py` estimates HostOs.apkAbi from Python's machine architecture (a translated Python may
 differ from the JVM). `so-imports.py` reads the loader's `is_system_lib` list from elfloader.c. Every other
 DT_NEEDED name must appear in this ABI's directory or the referring library cannot load. The scanner
-also shares the import check with `corpus.py`. An APK library's definitions count even if it might load
+also shares the import check with `corpus.py`, and reads the shim's names by following `bionic_lookup` to the
+`*_lookup` functions it asks and the tables they walk (a new table or lookup needs no change there). An APK library's definitions count even if it might load
 later. Missing functions are partial findings because the loader can substitute stubs until called. The
 512 stub slots are process-wide, one per name (later names share stubs), and the scan cannot predict their use. Weak imports may stay null.
 Strong imports need another library, a shim entry or a host export (an estimate using the Python process

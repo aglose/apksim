@@ -5,7 +5,8 @@
 # test-impact selection and balanced shards (scripts/affected-check.py). `linux-smoke`, the required check, passes when
 # all of them did, and holds the privacy check's result. One runner did all of it in turn before: ~38 min against ~15.
 # `linux-smoke-arm64` builds the arm64 image on an arm64 runner and runs the smoke test and the suite in it.
-# The Mac-only parts (window, Metal, VideoToolbox) are not covered here. `startup-gate` times launches on an Apple
+# `mac-native` runs the native loader's tests on a Mac runner when they can be affected (not required). The rest of the
+# Mac-only parts (window, Metal, VideoToolbox) is not covered here. `startup-gate` times launches on an Apple
 # Silicon runner against a fixed anchor release and fails when startup gets slower than its budget, then the test app's
 # idle footprint against another (docs/startup-gate.md).
 name: ci
@@ -33,6 +34,8 @@ jobs:
   #   natives, CI's own check scripts or Python tools: the gate launches the anchor's test app). Else no Mac runner.
   # - arm64: on pull requests, what can differ on arm64 Linux (natives, the image, the Gradle build, the Linux build
   #   action, the smoke script, the native fixtures); on main, every code change runs arm64.
+  # - loader: on pull requests, what the Mac's ELF loader and bionic shim are made of and tested with (native/, the
+  #   Java beside them, the fixture libraries and their tests); on main, every code change runs `mac-native`.
   # A job skipped this way counts as passed for the required checks (a path filter on the workflow would leave them
   # pending for ever). If the diff step itself fails, its outputs are empty and everything runs.
   # The privacy check runs here too, so it reports in seconds rather than after the build.
@@ -43,6 +46,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       startup: ${{ steps.diff.outputs.startup }}
       arm64: ${{ steps.diff.outputs.arm64 }}
+      loader: ${{ steps.diff.outputs.loader }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,7 +56,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          code=true startup=true arm64=true
+          code=true startup=true arm64=true loader=true
           files=""
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
@@ -63,6 +67,7 @@ jobs:
           docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
           linux_only='^(testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus|retry-hosted-runner)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
           arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
+          loader_re='^(native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|instrument\.py)$|runtime/src/main/java/dev/apksim/(ElfLoader|FastNativeLoader|Native[A-Za-z]*|DevicePaths|Crashes)\.java$|testapks/(loader|bitmap)-fixture/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/Native[A-Za-z]*Test\.kt$|\.github/workflows/ci\.yml$)'
           if [ -n "$files" ]; then
             printf '%s\n' "$files" | grep -qvE "$docs" || code=false
             mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
@@ -70,10 +75,11 @@ jobs:
             [ -n "$mac" ] || startup=false
             if [ "${{ github.event_name }}" = pull_request ]; then
               printf '%s\n' "$files" | grep -qE "$arm" || arm64=false
+              printf '%s\n' "$files" | grep -qE "$loader_re" || loader=false
             fi
           fi
-          { echo "code=$code"; echo "startup=$startup"; echo "arm64=$arm64"; } >> "$GITHUB_OUTPUT"
-          echo "code changes: $code, startup-gate: $startup, arm64: $arm64"
+          { echo "code=$code"; echo "startup=$startup"; echo "arm64=$arm64"; echo "loader=$loader"; } >> "$GITHUB_OUTPUT"
+          echo "code changes: $code, startup-gate: $startup, arm64: $arm64, mac-native: $loader"
       # Personal information (the owner's apps, employer, servers, emails) must never reach the repo. The terms are
       # the PRIVATE_DENYLIST secret, never printed: reports name the file and line or the commit, not the text.
       - name: No personal information
@@ -740,6 +746,35 @@ jobs:
             smoke/snapshots/*/report.html
             smoke/snapshots/*/results.json
             tests/junit.xml
+
+  # The Mac's ELF loader and bionic shim (native/) on the fixture libraries of the test app: NativeLoaderTest and
+  # NativeBitmapTest, which the `tests` leg runs on Linux's shim only, and a native stack overflow's report
+  # (scripts/native-loader-check.sh). GitHub's own runner always, never STARTUP_GATE_RUNNER's, and not a step of
+  # startup-gate, whose timings it would disturb. Built as release.yml's `package` job does: no Android SDK in sight,
+  # so setup.sh builds no test app; the APKs are `build`'s. Not a required check.
+  mac-native:
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.loader != 'false' && needs.build.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/no-sdk
+        run: scripts/setup.sh --no-train
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
+      - name: Native loader check
+        run: scripts/native-loader-check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-native
+          path: work/native-check
+          if-no-files-found: ignore
 
   # Launch times of this commit against the anchor release named in scripts/startup-gate.json, on the same runner,
   # interleaved: the gate judges only the ratio, since runners differ by tens of percent (docs/startup-gate.md). Both

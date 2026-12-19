@@ -1567,6 +1567,17 @@ static int s_timerfd_create(int clock, int flags) {
   }
   return t->rd;
 }
+// From the read shim (bionic_events.c), after a read that found nothing: 1 when FD is a timer, once its thread is not
+// between taking back the unread count and sending the sum. Without it a read at the moment of an expiry said EAGAIN
+// with counts pending.
+int timerfd_settled(int fd) {
+  TimerFd *t = NULL;
+  pthread_mutex_lock(&tfd_mu);
+  for (int i = 0; i < TFDS; i++) if (tfds[i] && tfds[i]->rd == fd) t = tfds[i];
+  if (t) { pthread_mutex_lock(&t->mu); pthread_mutex_unlock(&t->mu); }
+  pthread_mutex_unlock(&tfd_mu);
+  return t != NULL;
+}
 // From the close shim (bionic_net.c's net_close, which every close of ELF code goes through).
 void timerfd_closing(int fd) {
   TimerFd *t = NULL;

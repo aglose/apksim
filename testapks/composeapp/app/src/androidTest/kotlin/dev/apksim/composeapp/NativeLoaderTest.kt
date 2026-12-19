@@ -118,7 +118,13 @@ class NativeLoaderTest {
   @Test fun zlibRoundTripsThroughTheHostsLibz() = assertEquals("ok", LoaderFixture.check("zlib"))
 
   // timerfd: counts added up for a late reader, EAGAIN, disarm, EINVAL, 200 create/close cycles (issue 477).
-  @Test fun timerfdCountsLikeLinux() = assertEquals("ok", LoaderFixture.check("timerfd"))
+  // The fixture reads twice in a row and wants nothing the second time; a 10 ms expiry that falls between the two reads
+  // gives it one more count, on Linux too (macOS wakes sleeps and timers together, so about one run in 50).
+  @Test fun timerfdCountsLikeLinux() {
+    val between = "a second read at once gave 8 "
+    val result = (1..3).firstNotNullOfOrNull { LoaderFixture.check("timerfd").takeUnless { it.startsWith(between) } }
+    assertEquals("ok", result)
+  }
 
   // setpriority on a thread of the process succeeds, as on a device (Flutter's engine logs a failure otherwise).
   @Test fun setpriorityOnOwnThreadsSucceeds() = assertEquals("ok", LoaderFixture.check("priority"))
