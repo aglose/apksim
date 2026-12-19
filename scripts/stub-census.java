@@ -48,12 +48,18 @@ import org.objectweb.asm.Type;
  *                      the registration is dead (observed: android.graphics.Camera, YuvImage.compressToJpeg)
  *   unshadowed         nothing: a call returns the default
  * Last column: public when the member is public or protected in a public class, else internal.
+ *
+ * Every run but --registered-from also checks the shadow maps (checkReplacements), and exits 1 when a framework class
+ * below one apksim replaces keeps a shadow that does not extend the replacement.
  */
 public class StubCensus {
   static final int SDK = 36;
   static final String HEADER = "class\tmethod\tdescriptor\tstatus\taccess";
 
   record Native(String cls, String name, String desc, boolean visible) {}
+
+  /** A row of one of SimRunner's shadow maps: BASE_SHADOWS ([always]) or one addLazyShadows adds under a condition. */
+  record Registration(String target, String shadow, boolean always) {}
 
   static class Shadow {
     String name, superName;
@@ -62,6 +68,7 @@ public class StubCensus {
     int minSdk = -1, maxSdk = -1;
     boolean callNative, loose;
     boolean implementsSeen;
+    boolean instance;  // has an @Implementation that is not static
     List<String[]> impls = new ArrayList<>();  // name, params descriptor
     List<int[]> implSdk = new ArrayList<>();
   }
@@ -102,6 +109,7 @@ public class StubCensus {
     List<Native> natives = readNatives(framework);
     Map<String, Shadow> shadowClasses = new HashMap<>();
     for (Path jar : shadowJars) readShadows(jar, shadowClasses, jar.equals(sim));
+    if (!checkReplacements(readSupers(framework), shadowClasses, readRegistrations(sim, shadowClasses))) System.exit(1);
     Map<String, List<String>> byShadowed = new HashMap<>();
     for (Shadow s : shadowClasses.values()) {
       if (!s.implementsSeen) continue;
@@ -297,6 +305,116 @@ public class StubCensus {
     return out;
   }
 
+  static boolean extendsShadow(Map<String, Shadow> shadows, String shadow, String above) {
+    for (String c = shadow; c != null; c = shadows.containsKey(c) ? shadows.get(c).superName : null) {
+      if (c.equals(above)) return true;
+    }
+    return false;
+  }
+
+  static boolean answersObjects(Map<String, Shadow> shadows, String shadow) {
+    for (Shadow s = shadows.get(shadow); s != null; s = shadows.get(s.superName)) {
+      if (s.instance) return true;
+    }
+    return false;
+  }
+
+  /** The framework's classes and their superclasses. */
+  static Map<String, String> readSupers(Path jar) throws IOException {
+    Map<String, String> out = new HashMap<>();
+    try (ZipFile z = new ZipFile(jar.toFile())) {
+      for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
+        ZipEntry e = en.nextElement();
+        if (!e.getName().endsWith(".class")) continue;
+        try (InputStream in = z.getInputStream(e)) {
+          ClassReader cr = new ClassReader(in);
+          if (cr.getSuperName() != null) out.put(cr.getClassName(), cr.getSuperName());
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * What SimRunner registers, read from its bytecode: a framework class name and a shadow class name, one string constant
+   * after the other, in its static initializer (BASE_SHADOWS) or in addLazyShadows (every conditional one, whatever the
+   * condition). Read from the code and not from the @Implements annotations, so that a shadow written but never
+   * registered does not count.
+   */
+  static List<Registration> readRegistrations(Path sim, Map<String, Shadow> shadows) throws IOException {
+    List<Registration> out = new ArrayList<>();
+    try (ZipFile z = new ZipFile(sim.toFile()); InputStream in = z.getInputStream(z.getEntry("dev/apksim/SimRunner.class"))) {
+      new ClassReader(in).accept(new ClassVisitor(Opcodes.ASM9) {
+        @Override public MethodVisitor visitMethod(int acc, String name, String desc, String sig, String[] ex) {
+          if (!name.equals("<clinit>") && !name.equals("addLazyShadows")) return null;
+          return new MethodVisitor(Opcodes.ASM9) {
+            String last;
+            @Override public void visitLdcInsn(Object value) {
+              String s = value instanceof String t ? t.replace('.', '/') : null;
+              if (s != null && last != null && s.startsWith("dev/apksim/") && shadows.containsKey(s)) {
+                out.add(new Registration(last, s, name.equals("<clinit>")));
+              }
+              last = s;
+            }
+          };
+        }
+      }, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    }
+    if (out.size() < 40) throw new IllegalStateException("only " + out.size() + " shadows found in SimRunner: has its table moved?");
+    return out;
+  }
+
+  /**
+   * An object gets one shadow, of its own class or of the nearest superclass that has one, and a method is looked up on
+   * the shadow of the class that declares it and called on that one object. So where apksim replaces the shadow of a
+   * class, the shadow of every class below it must extend the replacement, or each call the replacement answers throws
+   * ClassCastException (issue 898: Robolectric's ShadowGLSurfaceView on a SurfaceView apksim replaces). The same holds
+   * for an apksim shadow below a class Robolectric shadows. Every registered shadow counts, conditional ones under any
+   * condition; a class whose only registration is conditional may keep Robolectric's shadow as well.
+   */
+  static boolean checkReplacements(Map<String, String> supers, Map<String, Shadow> shadows, List<Registration> registered) {
+    Map<String, List<String>> candidates = new TreeMap<>();  // class -> the shadows its objects may get
+    Set<String> always = new HashSet<>();
+    for (Registration r : registered) {
+      candidates.computeIfAbsent(r.target, k -> new ArrayList<>()).add(r.shadow);
+      if (r.always) always.add(r.target);
+    }
+    Map<String, List<String>> base = new HashMap<>();
+    for (Shadow s : shadows.values()) {
+      String target = s.shadowed != null ? s.shadowed : s.className;
+      if (!s.implementsSeen || target == null || s.name.startsWith("dev/apksim/") || always.contains(target)) continue;
+      if (s.name.substring(s.name.lastIndexOf('/') + 1).startsWith("ShadowLegacy")) continue;  // the pickers take the native one
+      if (s.minSdk > SDK || (s.maxSdk != -1 && s.maxSdk < SDK)) continue;
+      base.computeIfAbsent(target, k -> new ArrayList<>()).add(s.name);
+    }
+    base.forEach((k, v) -> candidates.computeIfAbsent(k, x -> new ArrayList<>()).addAll(v));
+    int checked = 0;
+    List<String> bad = new ArrayList<>();
+    for (Map.Entry<String, List<String>> e : candidates.entrySet()) {
+      for (String up = supers.get(e.getKey()); up != null; up = supers.get(up)) {
+        for (String above : candidates.getOrDefault(up, List.of())) {
+          for (String shadow : e.getValue()) {
+            boolean replacement = above.startsWith("dev/apksim/");
+            // Two of Robolectric's are its own affair, and one of its that answers static methods only is never cast to.
+            if (!replacement && (!shadow.startsWith("dev/apksim/") || !answersObjects(shadows, above))) continue;
+            checked++;
+            if (!extendsShadow(shadows, shadow, above)) bad.add((e.getKey() + ": " + shadow + " does not extend " + above + ", the shadow of " + up).replace('/', '.'));
+          }
+        }
+      }
+    }
+    if (bad.isEmpty()) {
+      System.out.println("stub-census: every shadow below a class apksim replaces extends the replacement (" + checked + " pairs, "
+          + registered.size() + " replacements)");
+      return true;
+    }
+    System.err.println("stub-census: " + bad.size() + " shadows do not extend the shadow of a class above theirs: an object of the class throws"
+        + " ClassCastException at its first method that one answers. Register one that does in SimRunner.BASE_SHADOWS:");
+    Collections.sort(bad);
+    for (String b : bad) System.err.println("  " + b);
+    return false;
+  }
+
   static void readShadows(Path jar, Map<String, Shadow> into, boolean sim) throws IOException {
     try (ZipFile z = new ZipFile(jar.toFile())) {
       for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
@@ -330,6 +448,7 @@ public class StubCensus {
                 @Override public AnnotationVisitor visitAnnotation(String ad, boolean visible) {
                   if (!ad.equals("Lorg/robolectric/annotation/Implementation;")) return null;
                   int[] sdk = {-1, -1};
+                  if ((acc & Opcodes.ACC_STATIC) == 0) s.instance = true;
                   s.impls.add(new String[] {name, desc.substring(0, desc.indexOf(')') + 1)});
                   s.implSdk.add(sdk);
                   return new AnnotationVisitor(Opcodes.ASM9) {

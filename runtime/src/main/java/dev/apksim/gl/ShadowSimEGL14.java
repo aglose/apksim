@@ -97,7 +97,9 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   protected static boolean eglChooseConfig(EGLDisplay dpy, int[] attribList, int attribOffset, EGLConfig[] configs,
       int configsOffset, int configSize, int[] numConfig, int numConfigOffset) {
     if (!on()) {
-      return ShadowEGL14.eglChooseConfig(dpy, attribList, attribOffset, configs, configsOffset, configSize, numConfig, numConfigOffset);
+      boolean r = ShadowEGL14.eglChooseConfig(dpy, attribList, attribOffset, configs, configsOffset, configSize, numConfig, numConfigOffset);
+      if (configs != null) configs[configsOffset] = handle(EGLConfig.class, standInConfig(attribList, attribOffset));
+      return r;
     }
     try (Arena a = Arena.ofConfined()) {
       Gl.Copy attribs = Gl.array(a, pbufferConfig(attribList, attribOffset), 0);
@@ -111,8 +113,56 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
         for (int i = 0; i < Math.min(count, configSize); i++) {
           configs[configsOffset + i] = handle(EGLConfig.class, out.getAtIndex(ValueLayout.ADDRESS, i).address());
         }
+        NO_ALPHA.set(asksNoAlpha(attribList, attribOffset) ? alphaOnly(dpy, configs, configsOffset, Math.min(count, configSize)) : null);
       }
       return r;
+    }
+  }
+
+  /**
+   * Configs this thread's last eglChooseConfig gave for an explicit EGL_ALPHA_SIZE of 0, when every one of them has alpha. A
+   * device has RGBX window configs and GLSurfaceView's default chooser takes nothing else ("No config chosen"); ANGLE's
+   * and Mesa's pbuffer configs all have alpha. These are said to have none: nobody sees the pbuffer's.
+   */
+  private static final ThreadLocal<java.util.Set<Long>> NO_ALPHA = new ThreadLocal<>();
+
+  private static boolean asksNoAlpha(int[] attribList, int offset) {
+    for (int i = offset; attribList != null && i + 1 < attribList.length && attribList[i] != EGL14.EGL_NONE; i += 2) {
+      if (attribList[i] == EGL14.EGL_ALPHA_SIZE) return attribList[i + 1] == 0;
+    }
+    return false;
+  }
+
+  private static java.util.Set<Long> alphaOnly(EGLDisplay dpy, EGLConfig[] configs, int from, int count) {
+    java.util.Set<Long> handles = new java.util.HashSet<>();
+    int[] alpha = new int[1];
+    NO_ALPHA.remove();
+    for (int i = from; i < from + count; i++) {
+      if (!eglGetConfigAttrib(dpy, configs[i], EGL14.EGL_ALPHA_SIZE, alpha, 0) || alpha[0] == 0) return null;
+      handles.add(configs[i].getNativeHandle());
+    }
+    return handles;
+  }
+
+  /** The stand-in's configs (one for each list of attributes asked for): what eglGetConfigAttrib answers about them. */
+  private static final java.util.List<java.util.Map<Integer, Integer>> STAND_IN_CONFIGS = new java.util.ArrayList<>();
+
+  /**
+   * The handle of a stand-in config that has what was asked for. A GLSurfaceView (and any app that picks a config as it
+   * does) reads the sizes back, and found none it could use where every eglGetConfigAttrib failed: "No config chosen".
+   */
+  private static long standInConfig(int[] attribList, int offset) {
+    java.util.Map<Integer, Integer> asked = new java.util.HashMap<>();
+    for (int i = offset; attribList != null && i + 1 < attribList.length && attribList[i] != EGL14.EGL_NONE; i += 2) {
+      asked.put(attribList[i], Math.max(0, attribList[i + 1]));  // EGL_DONT_CARE is -1
+    }
+    synchronized (STAND_IN_CONFIGS) {
+      int at = STAND_IN_CONFIGS.indexOf(asked);
+      if (at < 0) {
+        at = STAND_IN_CONFIGS.size();
+        STAND_IN_CONFIGS.add(asked);
+      }
+      return at + 1;
     }
   }
 
@@ -152,18 +202,37 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
 
   @Implementation
   protected static boolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, int attribute, int[] value, int offset) {
-    if (!on()) return false;
+    if (!on()) {
+      synchronized (STAND_IN_CONFIGS) {
+        long at = config == null ? 0 : config.getNativeHandle();
+        if (at < 1 || at > STAND_IN_CONFIGS.size()) return false;
+        value[offset] = STAND_IN_CONFIGS.get((int) at - 1).getOrDefault(attribute, 0);
+        return true;
+      }
+    }
     try (Arena a = Arena.ofConfined()) {
       MemorySegment v = a.allocate(ValueLayout.JAVA_INT);
       boolean r = ok(Gl.call("eglGetConfigAttrib", "IPPIP", ptr(dpy), ptr(config), attribute, v));
       value[offset] = v.get(ValueLayout.JAVA_INT, 0);
+      if (attribute == EGL14.EGL_ALPHA_SIZE && config != null) {
+        java.util.Set<Long> noAlpha = NO_ALPHA.get();
+        if (noAlpha != null && noAlpha.contains(config.getNativeHandle())) value[offset] = 0;
+      }
       return r;
     }
   }
 
   @Implementation
   protected static EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share, int[] attribList, int offset) {
-    if (!on()) return ShadowEGL14.eglCreateContext(dpy, config, share, attribList, offset);
+    if (!on()) {
+      // No list, or one that names no version, asks for OpenGL ES 1, as a GLSurfaceView does by default; Robolectric's
+      // reads the list whatever it is, and has versions 2 and 3 only. The handle is the version (Gl.current).
+      boolean named = false;
+      for (int i = offset; attribList != null && i + 1 < attribList.length && attribList[i] != EGL14.EGL_NONE; i += 2) {
+        named |= attribList[i] == EGL14.EGL_CONTEXT_CLIENT_VERSION && attribList[i + 1] != 1;
+      }
+      return named ? ShadowEGL14.eglCreateContext(dpy, config, share, attribList, offset) : handle(EGLContext.class, 1);
+    }
     try (Arena a = Arena.ofConfined()) {
       Gl.Copy attribs = Gl.array(a, attribList, offset);
       return handle(EGLContext.class, addr(Gl.call("eglCreateContext", "PPPPP", ptr(dpy), ptr(config), ptr(share), attribs.seg())));
@@ -196,10 +265,39 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     }
   }
 
-  /** No window to present to: a pbuffer of the window's size (512 square when that is unknown). */
+  /** Window surfaces of a running instance, by handle: the System.nanoTime() each one's last swap counts as. */
+  private static final java.util.concurrent.ConcurrentHashMap<Long, Long> SWAPPED = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final java.util.concurrent.atomic.AtomicLong STAND_IN_WINDOWS = new java.util.concurrent.atomic.AtomicLong(1000);
+
+  /** A window surface, whose swaps wait for the display ({@link #awaitDisplay}); test runs draw as fast as they can. */
   @Implementation
   protected static EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, Object win, int[] attribList, int offset) {
-    if (!on()) return ShadowEGL14.eglCreateWindowSurface(dpy, config, win, attribList, offset);
+    EGLSurface s = on() ? windowPbuffer(dpy, config, win) : handle(EGLSurface.class, STAND_IN_WINDOWS.incrementAndGet());
+    if (s.getNativeHandle() != 0 && System.getProperty("apksim.instrument") == null) {
+      SWAPPED.put(s.getNativeHandle(), System.nanoTime());
+    }
+    return s;
+  }
+
+  /**
+   * On a device a window's eglSwapBuffers waits until the display has taken an earlier frame. A pbuffer's returns at once,
+   * so a render thread that draws all the time (GLSurfaceView's default) kept a core busy with thousands of unseen
+   * frames a second. The rate is the instance's (120, --max-fps).
+   */
+  private static void awaitDisplay(EGLSurface surface) {
+    Long last = surface == null ? null : SWAPPED.get(surface.getNativeHandle());
+    if (last == null) return;
+    long due = last + 1_000_000_000L / dev.apksim.Features.maxFps();
+    long now;
+    while ((now = System.nanoTime()) < due && !Thread.currentThread().isInterrupted()) {
+      java.util.concurrent.locks.LockSupport.parkNanos(due - now);
+    }
+    // The grid goes on where it was unless the frame was late, so that a wakeup's jitter does not add up.
+    SWAPPED.replace(surface.getNativeHandle(), now - due > 4_000_000L ? now : Math.min(due, now));
+  }
+
+  /** No window to present to: a pbuffer of the window's size (512 square when that is unknown). */
+  private static EGLSurface windowPbuffer(EGLDisplay dpy, EGLConfig config, Object win) {
     int w = 512;
     int h = 512;
     if (win instanceof android.view.SurfaceView sv && sv.getWidth() > 0) {
@@ -214,6 +312,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
 
   @Implementation
   protected static boolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface) {
+    if (surface != null) SWAPPED.remove(surface.getNativeHandle());
     if (!on()) return true;
     return ok(Gl.call("eglDestroySurface", "IPP", ptr(dpy), ptr(surface)));
   }
@@ -257,6 +356,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
 
   @Implementation
   protected static boolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
+    awaitDisplay(surface);
     if (!on()) return ShadowEGL14.eglSwapBuffers(dpy, surface);
     return ok(Gl.call("eglSwapBuffers", "IPP", ptr(dpy), ptr(surface)));
   }

@@ -455,6 +455,39 @@ public final class TestActivities {
   }
 
   /**
+   * The deprecated ActivityGroup and TabActivity run their own code over {@link ShadowSimActivity}: Robolectric's shadows of
+   * them extend its ShadowActivity, not apksim's, so the first finish() or back of one threw ClassCastException (issue 898),
+   * and its getTabHost() is a TabHost outside the window.
+   */
+  @SuppressWarnings("deprecation")
+  @Implements(android.app.ActivityGroup.class)
+  public static class ShadowSimActivityGroup extends ShadowSimActivity {
+    /**
+     * What an app starts activities inside this one with (a tab's Intent). It launches them through ActivityThread
+     * itself, which reads its system context; Robolectric keeps that one apart (RuntimeEnvironment.systemContext).
+     */
+    @Implementation
+    protected android.app.LocalActivityManager getLocalActivityManager() {
+      Object thread = org.robolectric.RuntimeEnvironment.getActivityThread();
+      if (org.robolectric.util.ReflectionHelpers.getField(thread, "mSystemContext") == null) {
+        org.robolectric.util.ReflectionHelpers.setField(thread, "mSystemContext", org.robolectric.RuntimeEnvironment.systemContext);
+      }
+      return org.robolectric.util.reflector.Reflector.reflector(ActivityGroupReflector.class, realActivity).getLocalActivityManager();
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  @org.robolectric.util.reflector.ForType(android.app.ActivityGroup.class)
+  interface ActivityGroupReflector {
+    @org.robolectric.util.reflector.Direct
+    android.app.LocalActivityManager getLocalActivityManager();
+  }
+
+  @SuppressWarnings("deprecation")
+  @Implements(android.app.TabActivity.class)
+  public static class ShadowSimTabActivity extends ShadowSimActivityGroup {}
+
+  /**
    * The activity's side of back and finish. Robolectric's onBackPressed only calls finish(), where Android 16 runs
    * Activity.onBackInvoked: ActivityClient.onBackPressed, which moves a launcher task's root to the background (see
    * below). And its finish() only marks the activity finishing; the system would then pause, stop and destroy it and

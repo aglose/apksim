@@ -1,0 +1,64 @@
+package dev.apksim.replacedfixture;
+
+import android.app.Activity;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
+import android.os.Bundle;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/** A GLSurfaceView that draws all the time, is paused and resumed as an activity does, and then removed. */
+public class GlActivity extends Activity implements GLSurfaceView.Renderer {
+  private GLSurfaceView view;
+  private boolean resumedOnce;
+  private int frames;
+  private long first;
+
+  @Override
+  protected void onCreate(Bundle state) {
+    super.onCreate(state);
+    view = new GLSurfaceView(this);
+    view.setEGLContextClientVersion(2);
+    view.setRenderer(this);
+    setContentView(view);
+    Say.line("GLSurfaceView made");
+  }
+
+  @Override
+  public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+    Say.line("onSurfaceCreated on " + (Thread.currentThread() == getMainLooper().getThread() ? "the main thread" : "a GL thread"));
+    android.util.Log.i("replacedversion", String.valueOf(GLES20.glGetString(GLES20.GL_VERSION)));
+  }
+
+  @Override
+  public void onSurfaceChanged(GL10 gl, int width, int height) {
+    Say.line("onSurfaceChanged to the view's size " + (width == view.getWidth() && height == view.getHeight() && width > 0));
+    frames = 0;
+  }
+
+  @Override
+  public void onDrawFrame(GL10 gl) {
+    GLES20.glClearColor(0f, 1f, 0f, 1f);
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+    frames++;
+    if (frames == 1) first = System.nanoTime();  // real time: an instance's SystemClock moves with its main loop
+    if (frames != 61) return;
+    long ms = (System.nanoTime() - first) / 1_000_000;
+    // eglSwapBuffers waits for the display: 60 frames are 500 ms at 120 Hz and 1000 at 60, never a spinning thread's 1 ms.
+    Say.line("60 frames paced by the display " + (ms >= 400 && ms < 20000) + (ms >= 400 && ms < 20000 ? "" : ": " + ms + " ms"));
+    runOnUiThread(this::next);
+  }
+
+  private void next() {
+    if (!resumedOnce) {
+      resumedOnce = true;
+      view.onPause();
+      view.onResume();
+      Say.line("paused and resumed");
+      return;
+    }
+    setContentView(new android.view.View(this));
+    Say.line("removed");
+    finishAndRemoveTask();
+  }
+}

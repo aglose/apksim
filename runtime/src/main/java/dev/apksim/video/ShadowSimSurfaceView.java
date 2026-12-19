@@ -102,6 +102,25 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     if (picture != null) canvas.drawBitmap(picture, null, new Rect(0, 0, real.getWidth(), real.getHeight()), FILTER);
   }
 
+  /**
+   * GLSurfaceView on this surface: its own code runs, so its GL thread makes an EGL context when the surface comes up and
+   * calls the renderer, at the display's rate (ShadowSimEGL14.eglSwapBuffers). What it draws is not shown: a window
+   * surface is a pbuffer (docs/internals/rendering.md "GLES"). An object has one shadow, so Robolectric's
+   * ShadowGLSurfaceView, which extends its own ShadowSurfaceView, threw ClassCastException from the constructor (issue
+   * 898); it makes onPause and onResume do nothing, which the GL thread here must hear. In a test run no surface comes up
+   * (Robolectric's holder), and the thread waits until the view leaves its window.
+   */
+  @Implements(android.opengl.GLSurfaceView.class)
+  public static class ShadowSimGLSurfaceView extends ShadowSimSurfaceView {}
+
+  /**
+   * VideoView on this surface: its own code runs over {@link ShadowSimMediaPlayer}, which plays a source for its length
+   * with neither picture nor sound. Robolectric's ShadowVideoView only notes the calls, and threw as
+   * ShadowGLSurfaceView did.
+   */
+  @Implements(android.widget.VideoView.class)
+  public static class ShadowSimVideoView extends ShadowSimSurfaceView {}
+
   @org.robolectric.util.reflector.ForType(SurfaceView.class)
   interface SurfaceViewReflector {
     @org.robolectric.util.reflector.Direct

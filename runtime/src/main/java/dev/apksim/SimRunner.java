@@ -596,6 +596,10 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.app.UiAutomation", "dev.apksim.ShadowSimUiAutomation", "0"},
       {"android.app.ActivityClient", "dev.apksim.TestActivities$ShadowSimActivityClient", "0"},
       {"android.app.Activity", "dev.apksim.TestActivities$ShadowSimActivity", "0"},
+      // An object has one shadow, so a class below a replaced one needs a shadow that extends the replacement, where
+      // Robolectric has its own for it (scripts/stub-census.java fails the build otherwise; issue 898).
+      {"android.app.ActivityGroup", "dev.apksim.TestActivities$ShadowSimActivityGroup", "0"},
+      {"android.app.TabActivity", "dev.apksim.TestActivities$ShadowSimTabActivity", "0"},
       {"android.app.ContextImpl", "dev.apksim.TestActivities$ShadowSimContextImpl", "0"},
       {"android.os.StrictMode", "dev.apksim.TestActivities$ShadowSimStrictMode", "0"},
       {"android.opengl.GLES20", "dev.apksim.gl.ShadowSimGLES20", "0"},
@@ -606,6 +610,11 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.app.Application", "dev.apksim.AppCallbacks$ShadowSimApplication", "0"},
       {"android.view.TextureView", "dev.apksim.video.ShadowSimTextureView", "0"},
       {"android.view.SurfaceView", "dev.apksim.video.ShadowSimSurfaceView", "0"},
+      {"android.opengl.GLSurfaceView", "dev.apksim.video.ShadowSimSurfaceView$ShadowSimGLSurfaceView", "0"},
+      {"android.widget.VideoView", "dev.apksim.video.ShadowSimSurfaceView$ShadowSimVideoView", "0"},
+      {"android.widget.TabHost", "dev.apksim.ShadowSimTabHost", "0"},
+      {"android.widget.TabHost$TabSpec", "dev.apksim.ShadowSimTabHost$Spec", "0"},
+      {"android.widget.TabWidget", "dev.apksim.ShadowSimTabHost$Widget", "0"},
       {"android.media.MediaCodec", "dev.apksim.video.ShadowSimMediaCodec", "0"},
       {"android.media.MediaCodecList", "dev.apksim.video.ShadowSimMediaCodec$CodecList", "0"},
       {"android.media.AudioTrack", "dev.apksim.video.ShadowSimAudioTrack", "0"},

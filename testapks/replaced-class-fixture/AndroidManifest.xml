@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Replaced-class fixture (scripts/replaced-class-check.sh), built by build.sh beside it: the framework's own subclasses
+     of the classes apksim replaces the shadow of, each made and used (issue 898). One launcher activity a class, so
+     each can be started alone (with the activity option). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.replacedfixture">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <application android:label="replaced classes">
+        <activity android:name=".GlActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".VideoActivity" android:exported="true" />
+        <activity android:name=".GroupActivity" android:exported="true" />
+        <activity android:name=".TabsActivity" android:exported="true" />
+        <activity android:name=".Child" android:exported="false" />
+    </application>
+</manifest>
