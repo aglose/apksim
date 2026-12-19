@@ -53,20 +53,34 @@ none for a stream that did not ask; ci-smoke's app part), `serve-check.py`'s `ch
 canvas == `shot`; Mac, not CI). Not done: JPEG streams (no flag byte; a JPEG page could take a PNG by its magic), and
 `viewport`'s k = 2 is kept (a still is at the encoded size: with the canvas shown at half size or less in device
 pixels, the pixels it drops are not on screen anyway).
+
 The page's decoded queue (`present`, `presentTick`) uses the original server timestamps so clock offset
 updates cannot change the spacing. From four consecutive pictures at most 64 ms apart with at most
 100 ms between decodes, `playoutDue` targets the best ping RTT plus p95 jitter, capped at 50 ms.
-Every eighth sample it sorts the last 48 decode times minus source times. Their minimum is the floor
-(including any clock difference), p95 minus that floor the jitter. A picture is due at its source
-time plus floor plus target, at most 50 ms after decode. The next refresh draws it. A future frame
-in the queue no longer counts as a display falling behind. Overdue pictures can be skipped. An idle
-restart or still PNG supersedes buffered video, a hidden tab keeps just the newest frame, and closing
-a session releases its pictures. The cap of eight covers six 120 Hz intervals plus two frames across a
+The target rises by at most 2 ms per frame. Applying the whole budget on frame four left five
+empty refreshes in a row at 100 Hz and 90 ms RTT. A smaller budget takes effect immediately.
+At sample four and every eighth sample it sorts up to 48 recent decode times minus source times.
+The minimum includes any clock difference and serves as the floor. Jitter is p95 minus that floor.
+A picture is due at its source time plus floor plus target, at most 50 ms after decode.
+The next refresh draws it. Pictures waiting for a future deadline do not count as a backlog.
+Overdue pictures can be skipped. An idle restart or still PNG supersedes buffered video. A hidden tab
+keeps just the newest frame. Closing a session releases its pictures. The cap of eight covers six 120 Hz intervals plus two frames across a
 refresh boundary. `?playout=0` keeps the two-frame queue. The page still measures vsync phase at decode.
 
 `scripts/playout-check.cjs` feeds the page's frame handlers a 100 Hz stream with an extra 24 ms of
 delay every eighth frame and in-order delivery. Of 130 refreshes after warm-up, 16 had no new frame
 with playout off, zero with it on (10 and 90 ms RTT, JPEG, H.264 and VP9, simulated decoders).
+The smooth 90 ms case checks the first 500 ms after startup, a timestamp jump and idle. It fills
+to 50 ms without missing two consecutive refreshes. A 60 Hz display with a 120 Hz source checks
+the eight-frame cap and skips overdue frames.
+
+Two interleaved five-second Shader runs with the test app and `beam-parity.py` (Mac window, then
+local Chrome H.264 with `?playout=0`, then the default) showed a new frame on 97/99%, 92/98% and
+98/98% of refreshes respectively. Median present-to-drawn times in Chrome were 19.9/12.0 ms off
+and 20.3/13.0 ms on. In a separate headless Chrome run with the RTT estimate forced to 90 ms,
+the H.264 queue peaked at eight pictures and the tab sustained 60 fps at the 50 ms delay cap.
+These short local samples do not measure wide-area performance.
+
 On a Mac with the test app, `still-page-check.py` in headless Chrome matched the settled PNG to
 `shot` pixel for pixel and got video and another still after tapping. `viewport-page-check.py --codec jpeg`
 checked resizing and touch coordinates.

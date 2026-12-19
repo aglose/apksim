@@ -1074,15 +1074,18 @@ function playoutDue(source, t) {
   p.last = t;
   p.source = source;
   push(p.samples, t - source, 48);
-  if (++p.n < 4 || !Number.isFinite(bestRtt)) return 0;
+  if (++p.n < 4) return 0;
   // The fastest recent trip includes encode, transport, decode and any clock skew. Measure the
   // 95th percentile of the excess over it. Already-late frames spend less time in the queue.
   if (p.n === 4 || p.n % 8 === 0) {
     const sorted = [...p.samples].sort((a, b) => a - b);
     p.floor = sorted[0];
     p.jitter = sorted[Math.ceil(sorted.length * .95) - 1] - p.floor;
-    p.target = Math.min(50, bestRtt + p.jitter);
   }
+  if (!Number.isFinite(bestRtt)) return 0;
+  // Build headroom gradually. Adding a full round trip on picture four would freeze the display
+  // for up to 50 ms at the start of every gesture. A smaller budget takes effect immediately.
+  p.target = Math.min(50, bestRtt + p.jitter, p.target + 2);
   return p.target ? Math.min(t + 50, source + p.floor + p.target) : 0;
 }
 function schedulePresent() {

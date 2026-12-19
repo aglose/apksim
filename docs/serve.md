@@ -699,8 +699,10 @@ screen rectangle, a click at its centre landing at the app's centre, the cutout 
 - During sustained motion the page buffers up to 50 ms of video to smooth bursts. The target is the
   fastest measured round trip plus the 95th percentile of jitter. The page measures jitter as the
   extra time from presentation to decode relative to the fastest recent frame. A late frame therefore
-  waits less. At most eight decoded pictures wait at once. The display refresh itself can add another
-  interval. A settled PNG skips the delay.
+  waits less. The target grows by at most 2 ms per frame to avoid a sudden pause when motion starts.
+  Even a smooth link with a 90 ms round trip reaches 50 ms of added delay during sustained motion.
+  At most eight decoded pictures wait at once. The display refresh itself can add another interval.
+  A settled PNG skips the delay.
 - To compare with the original two-picture queue, open the page with `?playout=0` (or append
   `&playout=0` to a link with options). `window.apksimStats()` gives the current target in `playoutMs`,
   the jitter estimate in `jitterMs` and the number waiting in `queuedFrames`. The target goes to zero

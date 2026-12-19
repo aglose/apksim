@@ -131,7 +131,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   over its own, so the recording is made without that flag; `docs/skills/apksim-bug-to-pr/SKILL.md` is a Claude Code
   skill a user's repository copies),
   `playout-check.cjs` (Node, CI build job, serve.html's decoded queue under simulated network jitter,
-  idle feedback, delayed stills, a hidden tab, clock changes and teardown),
+  startup and idle feedback, a slower display, delayed stills, a hidden tab, clock changes, resizing and teardown),
   `serve-check.py` (a running `apksim serve` driven as a browser tab, see
   "apksim serve"; `check_still`: still frames, docs/serve.md "Stream"), `netem-check.py` (measures `apksim serve` VP9 and
   H.264 streams, adaptive vs pinned bitrate, across `tc netem` RTT/loss/bandwidth grids in two Docker containers on a

@@ -21,6 +21,7 @@ function tab(codec, rtt, enabled = true) {
     document: {hidden: false, addEventListener(name, fn) { change = fn; }},
     params: new URLSearchParams(enabled ? "" : "playout=0"),
     ws: {viewportSent: "0 0"}, ended: false, onHome: false, overlay() {}, opusSock: null,
+    canvas: {}, fit() {}, fillFrame() {}, getMacArm() {},
     frameW: 64, frameH: 64, streamW: 0, streamH: 0, clearTimeout, setInterval() {},
     send(msg) { assert.equal(msg, "ack"); acks++; },
     requestAnimationFrame(fn) { ticks.push(fn); },
@@ -41,10 +42,14 @@ function tab(codec, rtt, enabled = true) {
   `, env);
   return {
     draws, stats: api.stats, sync: api.sync,
-    async arrive(t, source, still = false) {
+    reconnect() {
+      api.stop();
+      env.ws = {viewportSent: "0 0"};
+    },
+    async arrive(t, source, still = false, width = 64) {
       time = t;
       const buf = new ArrayBuffer(25), dv = new DataView(buf);
-      dv.setInt32(0, 64); dv.setInt32(4, 64);
+      dv.setInt32(0, width); dv.setInt32(4, 64);
       dv.setBigInt64(8, BigInt((source + 5000) * 1000));  // clocks differ
       dv.setUint8(20, still ? 2 : id ? 0 : 1);
       id++;
@@ -104,6 +109,73 @@ async function motion(codec, enabled, rtt) {
     console.log(codec, "empty refreshes of 130:", {old, buffered, capped});
     assert(old > 0 && buffered === 0 && capped === 0);
   }
+  // Smooth remote link. A high RTT is still part of the planned budget, but
+  // building it all at once would freeze the fourth frame for five refreshes.
+  const remote = tab("h264", 90);
+  for (const [start, sourceStart] of [[0, 0], [500, 600], [1200, 1300]]) {
+    const before = remote.draws.length;
+    for (let i = 0; i < 50; i++) {
+      const t = start + i * 10;
+      await remote.arrive(t, sourceStart + i * 10);
+      remote.tick(t + 1);
+    }
+    const draws = remote.draws.slice(before);
+    assert.equal(draws[0][0], start + 1, "first refresh after reset");
+    for (let i = 1; i < draws.length; i++) {
+      assert(draws[i][0] - draws[i-1][0] <= 20, "no multi-refresh pause while filling");
+    }
+    assert.equal(remote.stats().jitterMs, 0);
+    assert.equal(remote.stats().playoutMs, 50);
+    assert.equal(draws.at(-1)[0], start + 491);
+    assert.equal(remote.stats().queuedFrames, 5);
+    if (start === 500) remote.tick(1100); // drain before the idle restart
+  }
+  remote.stop();
+
+  // A 60 Hz display with a 120 Hz stream. Keep up by skipping old frames.
+  const slow = tab("vp9", 90);
+  let peak = 0;
+  for (let i = 0; i < 240; i++) {
+    const t = Math.round(i * 1000 / 120);
+    await slow.arrive(t, t);
+    peak = Math.max(peak, slow.stats().queuedFrames);
+    if (i % 2) slow.tick(t + 1);
+  }
+  assert.equal(peak, 8);
+  assert.equal(slow.draws.length, 120);
+  for (const [t, n] of slow.draws) {
+    assert(t - Math.round((n-1) * 1000 / 120) <= 67, "50 ms plus one display refresh");
+  }
+  slow.stop();
+
+  // A pair arriving before one refresh gets a grace period. If the extra
+  // frame persists across nine refreshes, discard it even before it is 50 ms old.
+  const behind = tab("jpeg", 1);
+  await behind.arrive(0, 0);
+  for (let i = 1; i <= 10; i++) {
+    await behind.arrive(i * 10, i * 10);
+    behind.tick(i * 10 + 2);
+    assert.equal(behind.draws.at(-1)[1], i < 10 ? i : 11);
+  }
+  assert.equal(behind.stats().queuedFrames, 0);
+  behind.stop();
+
+  // A new size or socket supersedes buffered pictures even with a pending refresh.
+  for (const resize of [false, true]) {
+    const change = tab("jpeg", 90);
+    for (let i = 0; i < 40; i++) {
+      await change.arrive(i * 10, i * 10);
+      change.tick(i * 10 + 1);
+    }
+    assert.equal(change.stats().queuedFrames, 5);
+    if (!resize) change.reconnect();
+    await change.arrive(400, 400, false, resize ? 128 : 64);
+    change.tick(401);
+    assert.deepEqual(change.draws.at(-1), [401, 41]);
+    assert.equal(change.stats().queuedFrames, 0);
+    change.stop();
+  }
+
   // No initial clock sample, no extra delay. A slow stream also bypasses buffering.
   for (const [rtt, gap] of [[Infinity, 10], [90, 80]]) {
     const idle = tab("jpeg", rtt);
