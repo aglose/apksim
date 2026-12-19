@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
@@ -319,5 +320,18 @@ const char *check_transfers(const char *dir) {
   close(server);
   close(client);
   close(listener);
+  return "ok";
+}
+
+// A library's own "let nobody debug this": answered, but whoever started this process does not become its tracer.
+// Not for a device, where zygote would.
+const char *check_traceme(void) {
+  if (ptrace(PTRACE_TRACEME, 0, NULL, NULL)) FAIL("PTRACE_TRACEME: errno %d", errno);
+  char line[256];
+  int tracer = 0;
+  FILE *f = fopen("/proc/self/status", "r");
+  while (f && fgets(line, sizeof line, f)) sscanf(line, "TracerPid: %d", &tracer);
+  if (f) fclose(f);
+  if (tracer) FAIL("process %d traces this one", tracer);
   return "ok";
 }

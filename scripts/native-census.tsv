@@ -2456,7 +2456,7 @@ pthread_spin_init	c	missing	host-same	arm64: int (pthread_spinlock_t*, int) agai
 pthread_spin_lock	c	missing	host-same	arm64: int (pthread_spinlock_t*) against int (int volatile*) noexcept; x86_64: int (pthread_spinlock_t*) against int (int volatile*) noexcept	one int in glibc, and only its functions read it
 pthread_spin_trylock	c	missing	host-same	arm64: int (pthread_spinlock_t*) against int (int volatile*) noexcept; x86_64: int (pthread_spinlock_t*) against int (int volatile*) noexcept	one int in glibc, and only its functions read it
 pthread_spin_unlock	c	missing	host-same	arm64: int (pthread_spinlock_t*) against int (int volatile*) noexcept; x86_64: int (pthread_spinlock_t*) against int (int volatile*) noexcept	one int in glibc, and only its functions read it
-ptrace	c	shim	host-same	arm64: long (int, ...) against long (__ptrace_request, ...) noexcept; x86_64: long (int, ...) against long (__ptrace_request, ...) noexcept	an int for an enum or a long, the same numbers
+ptrace	c	shim	shim
 ptsname	c	host-same	host-same
 ptsname_r	c	host-differs	host-same		Mac: answers -1 and errno here, the error number there
 putc	c	shim	shim

@@ -232,6 +232,13 @@ class NativeLoaderTest {
   // glob_t and the GLOB_ numbers, popen's "e", hdestroy, zlib's CRC table, groups.
   @Test fun globAndOtherHostFunctionsAreAndroids() = assertEquals("ok", libc("glob"))
 
+  // ptrace(PTRACE_TRACEME) as anti-debugging code calls it: on Linux the launcher became the JVM's tracer, and the next
+  // signal stopped the process for good. Not on a device, where zygote would become it.
+  @Test fun aLibraryThatTracesItselfIsNotTraced() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assertEquals("ok", libc("traceme"))
+  }
+
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
 
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled

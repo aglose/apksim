@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ptrace.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -343,6 +344,14 @@ static void s_vsyslog(int priority, const char *f, va_list v) {
   static const char android[] = {7, 7, 7, 6, 5, 4, 4, 3};  // LOG_EMERG, ALERT, CRIT: FATAL ... DEBUG
   s_log_vprint(android[priority & 7], "syslog", f, v);
 }
+// PTRACE_TRACEME, which libraries call to keep debuggers off, would make the launcher (or the container's init) this
+// process's tracer: it waits for no stops, so the first signal would stop the JVM for good. A forked child's is real.
+static pid_t own_pid;
+__attribute__((constructor)) static void keep_own_pid(void) { own_pid = getpid(); }
+static long s_ptrace(int request, int pid, void *addr, void *data) {
+  if (request == PTRACE_TRACEME && getpid() == own_pid) return 0;
+  return ptrace(request, pid, addr, data);
+}
 static void s_syslog(int priority, const char *f, ...) {
   va_list v;
   va_start(v, f);
@@ -659,7 +668,7 @@ static const Entry table[] = {
     E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
-    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid),
+    E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("ptrace", s_ptrace),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),
