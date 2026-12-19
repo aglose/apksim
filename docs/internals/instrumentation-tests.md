@@ -362,7 +362,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   plain Application; a provider that fails fails the test's setup, as it crashes a device's app start, unless
   `-Dapksim.providerFailures=log`). A provider that came up earlier in the process and refuses a later install (LeakCanary's
   installer checks a static; a device's process creates providers once) is only logged, once per class
-  (a RuntimeException only; an explicit `-Dapksim.providerFailures=fail` fails it; issue 353; the test app's
+  (a RuntimeException of `onCreate` only, not of its constructor; an explicit `-Dapksim.providerFailures=fail` fails it; issue 353; the test app's
   `OnceOnlyProvider`, `OnceOnlyProviderTest`). Providers declared with another `android:process` are registered as
   `null` in `ShadowContentResolver` so they are never lazily created in the app's main process on first use
   (issue 799; `OtherProcessProvider`, `ContentProviderStartupTest`). Which process is the app's comes from its

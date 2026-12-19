@@ -385,7 +385,7 @@ final class InstallState {
    * app that ran then keeps running, its failing provider left to Robolectric's on-first-use creation.
    * A test process creates the app's providers again for every test, which a device's process never does: a provider
    * that came up earlier in this process and refuses a second onCreate (LeakCanary's installer checks a static) is
-   * logged (once per class) and the run goes on, for a RuntimeException only; a provider's first failure in the process
+   * logged (once per class) and the run goes on, for a RuntimeException of onCreate only (not its constructor's); a provider's first failure in the process
    * fails, as does any with an explicit `-Dapksim.providerFailures=fail` (issue 353). That provider is not registered
    * for its authorities in such a test.
    */

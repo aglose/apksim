@@ -180,8 +180,8 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
       case EGL_SURFACE_TYPE -> value | EGL_WINDOW_BIT | EGL_PBUFFER_BIT;
       case 0x3040 /* EGL_RENDERABLE_TYPE */, 0x3042 /* EGL_CONFORMANT */ ->
           value | EGL14.EGL_OPENGL_ES_BIT | EGL14.EGL_OPENGL_ES2_BIT | 0x0040 /* EGL_OPENGL_ES3_BIT_KHR */;
-      case 0x3020 /* EGL_BUFFER_SIZE */ -> asked.getOrDefault(EGL14.EGL_RED_SIZE, 0) + asked.getOrDefault(EGL14.EGL_GREEN_SIZE, 0)
-          + asked.getOrDefault(EGL14.EGL_BLUE_SIZE, 0) + asked.getOrDefault(EGL14.EGL_ALPHA_SIZE, 0);
+      case 0x3020 /* EGL_BUFFER_SIZE */ -> Math.max(value, asked.getOrDefault(EGL14.EGL_RED_SIZE, 0) + asked.getOrDefault(EGL14.EGL_GREEN_SIZE, 0)
+          + asked.getOrDefault(EGL14.EGL_BLUE_SIZE, 0) + asked.getOrDefault(EGL14.EGL_ALPHA_SIZE, 0));
       case 0x303F /* EGL_COLOR_BUFFER_TYPE */ -> EGL14.EGL_RGB_BUFFER;
       case 0x3027 /* EGL_CONFIG_CAVEAT */, 0x3034 /* EGL_TRANSPARENT_TYPE */ -> EGL14.EGL_NONE;
       default -> value;
