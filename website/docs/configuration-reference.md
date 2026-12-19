@@ -61,7 +61,7 @@ because the standby read them when it booted. Of the switches above, only `timin
 | `cache/framework/` | Inflated framework `resources.arsc` and serialized system font map |
 | `cache/NAME.apk-KEY/` | Each APK's manifest, native libraries and inflated DEX files, keyed by the APK's contents (below) |
 | `cache/data/PKG/` | Each app's persistent data (`default`, or `instance-N` for extra instances) |
-| `cache/data/PKG/SLOT.device/` | What that data slot keeps of the device: `sdcard/` (the app's `/sdcard`) and `settings.properties` (Settings values that differ from the defaults) |
+| `cache/data/PKG/SLOT.device/` | What that data slot keeps of the device: `sdcard/` (the app's `/sdcard`), `media.db` (MediaStore's list of it, once the app has used MediaStore) and `settings.properties` (Settings values that differ from the defaults) |
 | `tmp/PID/` | Per-instance scratch, including `control.port` and `adb.port` |
 | `screenshots/` | Saved screenshots, recordings and flight recorder bundles (`.apkrec`) |
 

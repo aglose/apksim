@@ -560,6 +560,7 @@ final class AdbServer {
               if (file != null) {
                 file.close();
                 try {
+                  MediaStoreProvider.markPushed(tmp);
                   Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                   Files.setLastModifiedTime(p, java.nio.file.attribute.FileTime.from(n & 0xffffffffL, TimeUnit.SECONDS));
                 } catch (IOException e) {

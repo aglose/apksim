@@ -75,7 +75,7 @@ Most rows below depend on four pieces. Building them once makes the rest mostly 
 | Hardware buttons | Home, Lock, Side, Volume, Siri, Apple Pay | Back only | Home: pause/stop the activity, show a home screen (see Lifecycle), click to resume. Lock: screen off (`onPause/onStop`, `Display.STATE_OFF`). Volume: `KEYCODE_VOLUME_*` + `AudioManager` stream volume. Power long-press: ignore | S |
 | Shake | Ctrl+Cmd+Z | `sensor shake [MS]` (control channel, adb shell, a test's `executeShellCommand`): a decaying 8 Hz burst on the accelerometer and linear acceleration | Device > Shake in the Mac menu (a native menu item that sends the command) | S |
 | Game controller | Yes | No | `GCController` → `InputDevice` with `SOURCE_GAMEPAD` + `KEYCODE_BUTTON_*`/axis `MotionEvent`s. Low priority | M |
-| Drag and drop onto the device | APK/app install, photos, URLs | None | Drop an `.apk`: launch it in a new instance. Drop images/videos: add to the app-visible MediaStore (see Files). Drop a URL: deep link (see Lifecycle) | M |
+| Drag and drop onto the device | APK/app install, photos, URLs | None | Drop an `.apk`: launch it in a new instance. Drop images/videos: add to `/sdcard/Pictures` or `Movies`, where MediaStore now lists them to an app that may read others' media (see Files). Drop a URL: deep link (see Lifecycle) | M |
 
 ## Environment and sensors
 

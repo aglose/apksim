@@ -120,7 +120,12 @@ offset, GLsizeiptr widened to 64 bits); `ShadowSimEGL14` is by hand, and a windo
 (nothing presents GLES to the Mac window). So `eglChooseConfig` asks the real EGL for pbuffer configs where the app asked
 for window ones or named no surface type (EGL's default is windows), and drops `EGL_RECORDABLE_ANDROID`: Mesa's
 surfaceless platform has no window configs, and WebRTC's `EglBase.create()` threw "Unable to find any matching EGL
-config" in every journey that showed a live camera. Without a library the shadows fall back to Robolectric's stand-ins.
+config" in every journey that showed a live camera. On a Mac `eglGetDisplay` asks for ANGLE's Metal display
+(`eglGetPlatformDisplayEXT`): the default one is desktop OpenGL (CGL), which remembers the threads its one context is
+current on by the thread's address and is never told that a thread ended, so a new thread at an old address was taken to
+have the context and its `eglCreatePbufferSurface` wrote through freed memory (`rx::PbufferSurfaceCGL::initialize` in
+the crash report). ExoPlayer's placeholder surface has a thread per player, and a suite of players died at a random
+one; `GlesTest` makes pbuffers on 180 threads in turn. Without a library the shadows fall back to Robolectric's stand-ins.
 Native `glGetString` (issue 811): `ShadowSimEGL14` sets the thread's function pointer in `jnigraphics.c` on a
 successful make-current and clears it on unbind or release. ANGLE or Mesa owns the returned strings. With the
 stand-in, only GL_VERSION is known (the requested ES version, labelled as a stub). macOS's desktop GL entry

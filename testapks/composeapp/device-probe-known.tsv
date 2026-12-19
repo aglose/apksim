@@ -95,14 +95,10 @@ settings.system.user_rotation	null	(a) absent in a test run (null; Settings.X.ge
 settings.system.vibrate_when_ringing	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
 settings.system.volume_music	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
 storage.cacheQuota	EXCEPTION:NullPointerException	(a) StorageManager.getCacheQuotaBytes throws NPE: Robolectric's storage stub; not simulated
-storage.externalEmulated	false	(a) external storage is `removed`, not emulated, 0 bytes free in a test run (a running instance mounts /sdcard, SlotDevice): an app refuses to write
-storage.externalFree	0	(a) external storage is `removed`, not emulated, 0 bytes free in a test run (a running instance mounts /sdcard, SlotDevice): an app refuses to write
-storage.externalManager	EXCEPTION:ArrayIndexOutOfBoundsException	(a) StorageManager volumes are an empty list (index 0 throws, isExternalStorageManager reads it): not simulated in a test run
-storage.externalState	removed	(a) external storage is `removed`, not emulated, 0 bytes free in a test run (a running instance mounts /sdcard, SlotDevice): an app refuses to write
+storage.externalFree	0	(a) StatFs of external storage reports 0 bytes free: an app refuses to write
+storage.externalManager	EXCEPTION:ArrayIndexOutOfBoundsException	(a) Environment.isExternalStorageManager throws: not simulated in a test run
 storage.internalFree	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
 storage.internalTotal	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
-storage.primaryVolumeState	EXCEPTION:ArrayIndexOutOfBoundsException	(a) StorageManager volumes are an empty list (index 0 throws, isExternalStorageManager reads it): not simulated in a test run
-storage.volumes	0	(a) StorageManager volumes are an empty list (index 0 throws, isExternalStorageManager reads it): not simulated in a test run
 tel.callState	0	(b) no READ_PHONE_STATE check: apksim answers where a device throws SecurityException (the test app lacks the permission)
 tel.dataState	0	(b) TelephonyManager is Robolectric's: no SIM, data disconnected
 tel.hasIccCard	false	(b) TelephonyManager is Robolectric's: no SIM, data disconnected

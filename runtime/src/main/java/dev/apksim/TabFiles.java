@@ -61,6 +61,7 @@ final class TabFiles {
       Path tmp = p.resolveSibling("." + java.util.UUID.randomUUID() + ".tabpush");
       try {
         Files.write(tmp, bytes, java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        MediaStoreProvider.markPushed(tmp);
         Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       } finally {
         Files.deleteIfExists(tmp);

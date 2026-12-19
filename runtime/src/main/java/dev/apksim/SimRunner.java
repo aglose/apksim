@@ -77,6 +77,10 @@ public class SimRunner extends RobolectricTestRunner {
     if (System.getProperty("robolectric.windowManager.useRequestedSize") == null) {
       System.setProperty("robolectric.windowManager.useRequestedSize", "true");
     }
+    // "media" is MediaStoreProvider's (InstallState): without this Robolectric puts its FakeMediaProvider there.
+    if (System.getProperty("robolectric.installFakeMediaProvider") == null) {
+      System.setProperty("robolectric.installFakeMediaProvider", "false");
+    }
   }
 
   /**
@@ -469,6 +473,7 @@ public class SimRunner extends RobolectricTestRunner {
       ClassLoader loader = ClassLoader.getSystemClassLoader();
       // Only reset apksim subsystems whose classes were actually loaded (avoids pulling Thermal, Sensors,
       // FoldExtensions, FakeCamera, Health, etc. into a waiting standby during StandbyWarmup teardown).
+      if (isLoaded(loader, "dev.apksim.MediaStoreProvider")) MediaStoreProvider.reset();
       if (isLoaded(loader, "dev.apksim.SlotDevice")) SlotDevice.close();
       if (isLoaded(loader, "dev.apksim.RealTimeClock")) RealTimeClock.endTest();
       if (isLoaded(loader, "dev.apksim.Thermal")) Thermal.reset();
@@ -554,9 +559,6 @@ public class SimRunner extends RobolectricTestRunner {
       // running instances: SystemClock.sleep takes real time, not simulated
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.SystemClock",
           "dev.apksim.ShadowRealSleep", false);
-      // running instances: unknown MediaPlayer sources play silently
-      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.media.MediaPlayer",
-          "dev.apksim.video.ShadowSimMediaPlayer", false);
       // running instances: killing the app's own process ends it
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.Process",
           "dev.apksim.Exits$ShadowKillableProcess", false);
@@ -617,6 +619,14 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.widget.TabWidget", "dev.apksim.ShadowSimTabHost$Widget", "0"},
       {"android.media.MediaCodec", "dev.apksim.video.ShadowSimMediaCodec", "0"},
       {"android.media.MediaCodecList", "dev.apksim.video.ShadowSimMediaCodec$CodecList", "0"},
+      {"android.media.MediaExtractor", "dev.apksim.video.ShadowSimMediaExtractor", "0"},
+      {"android.media.MediaMuxer", "dev.apksim.video.ShadowSimMediaMuxer", "0"},
+      {"android.media.MediaMetadataRetriever", "dev.apksim.video.ShadowSimMediaMetadataRetriever", "0"},
+      {"android.media.MediaScannerConnection", "dev.apksim.ShadowSimMediaScannerConnection", "0"},
+      {"android.media.MediaPlayer", "dev.apksim.video.ShadowSimMediaPlayer", "0"},
+      {"android.provider.MediaStore$Images$Media", "dev.apksim.ShadowSimImagesMedia", "0"},
+      {"android.os.Environment", "dev.apksim.ShadowSimEnvironment", "0"},
+      {"android.os.storage.StorageManager", "dev.apksim.ShadowSimStorageManager", "0"},
       {"android.media.AudioTrack", "dev.apksim.video.ShadowSimAudioTrack", "0"},
       {"android.net.LocalServerSocket", "dev.apksim.LocalSockets$ShadowSimLocalServerSocket", "0"},
       {"android.net.LocalSocket", "dev.apksim.LocalSockets$ShadowSimLocalSocket", "0"},

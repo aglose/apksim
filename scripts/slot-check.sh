@@ -85,6 +85,7 @@ expect "external storage" "$(text 'storage:')" '^storage: mounted, Download insi
 # The app is told a device's path (DevicePaths, native/devicepaths.c), not the host folder of the slot that backs it.
 expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /storage/emulated/0/Android/data/dev\.apksim\.composeapp$'
 expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
+expect "MediaStore before" "$(text 'media:')" '^media: none$'
 # A seed of a key a device control owns does what the control does (fontscale; the last one given wins, also after
 # Host.run's setQualifiers), and is not kept for the next launch.
 expect "seeded font scale" "$(text 'font scale:')" '^font scale: 1.3$'
@@ -92,18 +93,28 @@ tap_text Write
 sleep 1
 expect "written" "$(text 'now:')" '^now: setting=written seed=seeded sdcard=written$'
 expect "typed values" "$(text 'typed:')" '^typed: int=42 long=1234567890123 float=1.25 text=1.25$'
+expect "saved through MediaStore" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 stop fresh
 
 echo "== the same slot again"
 start again.log
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=written seed=seeded sdcard=written$'
 expect "font scale" "$(text 'font scale:')" '^font scale: 1.0$'
+# MediaStore's list is the slot's, as a device's outlives the app's process.
+expect "the download is still listed" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 # Kept as text, as Android's settings provider keeps them; the typed getters parse them again.
 expect "typed values kept" "$(text 'typed:')" '^typed: int=42 long=1234567890123 float=1.25 text=1.25$'
 if [[ ${#ADB_ARGS[@]} -gt 0 ]]; then
   "$ADB" connect "localhost:$ADB_PORT" >/dev/null
   shown="$("$ADB" -s "localhost:$ADB_PORT" shell settings get global apksim_slot_int) $("$ADB" -s "localhost:$ADB_PORT" shell settings get secure apksim_slot_long) $("$ADB" -s "localhost:$ADB_PORT" shell settings get system apksim_slot_float)"
+  # The app's download is a file adb reads, and one adb pushes is not the app's: MediaStore does not list it to it.
+  "$ADB" -s "localhost:$ADB_PORT" pull /sdcard/Download/apksim-slot-saved.txt "$OUT/pulled.txt" >/dev/null
+  echo pushed > "$OUT/pushed.txt"
+  "$ADB" -s "localhost:$ADB_PORT" push "$OUT/pushed.txt" /sdcard/Download/apksim-slot-pushed.txt >/dev/null
   "$ADB" disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
+  expect "adb pull of the download" "$(cat "$OUT/pulled.txt")" '^saved$'
+  drive 'key BACK' 'wait 500' 'open apksim://slot' 'wait 1500' >/dev/null
+  expect "a pushed file is not the app's" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
   expect "adb settings get" "$(tr -d '\r' <<<"$shown")" '^42 1234567890123 1.25$'
 fi
 stop again
@@ -146,12 +157,15 @@ echo "== device paths off"
 DEVICE_PATHS=0 start nopaths.log
 expect "external storage path, host" "$(text 'paths:')" '^paths: /.*/slotcheck-[0-9]+\.device/sdcard /.*/Android/data/dev\.apksim\.composeapp$'
 expect "file calls, host path" "$(text 'fileops:')" '^fileops: ok$'
+# The same files under other paths: listed anew, the pushed one still not the app's.
+expect "MediaStore, host path" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 grep -q 'device paths off' "$OUT/nopaths.log" && { echo "an asked-for APKSIM_DEVICE_PATHS=0 printed 'device paths off'" >&2; exit 1; }
 stop nopaths
 
 echo "== --fresh"
 start erased.log --fresh
 expect "onCreate saw" "$(text 'at app start:')" '^at app start: setting=null seed=null sdcard=missing$'
+expect "MediaStore is empty again" "$(text 'media:')" '^media: none$'
 expect "typed values gone" "$(text 'typed:')" '^typed: int=-1 long=-1 float=-1.0 text=null$'
 expect "own data gone" "$(text 'own data at app start:')" '^own data at app start: pref=null file=missing$'
 stop erased

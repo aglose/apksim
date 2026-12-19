@@ -33,6 +33,7 @@ final class InstallState {
     else HostNetworks.arm(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
     standInWebView(app);  // and for the WebView's version (crash reporters, device info)
+    MediaStoreProvider.install(app);  // a system provider: there before the app's own start
     installProviders(app);
   }
 
@@ -92,6 +93,7 @@ final class InstallState {
     // Replaces org.robolectric.Shadows.shadowOf(app) so waiting standbys do not eagerly initialize Shadows.<clinit>.
     ((org.robolectric.shadows.ShadowApplication) org.robolectric.shadow.api.Shadow.extract(app))
         .grantPermissions("android.permission.INTERNET");
+    MediaStoreProvider.install(app);  // attaching a provider starts AppOpsManager (~9 ms); reset before the launch
     standInWebView(app);  // loads ShadowWebView and the addPackage path before the hand-off; reset before the launch
   }
 

@@ -436,14 +436,15 @@ KeyguardManager, ActivityManager, UiModeManager, locale, accessibility, notifica
 - The check expects the host to have a network interface: the `conn.*` and `wifi.*` keys come from the host's networks.
 - A new probe: add it to the test, regenerate the table on an emulator, run the check and classify what it shows.
 
-Today, in a test run: 116 of 295 differ, 72 of them (a). Not fixed here, recorded.
+Today, in a test run: 108 of 295 differ, 64 of them (a). Not fixed here, recorded.
 
 (a) Likely to crash or mislead:
 
 | Area | Difference |
 |---|---|
 | Settings | 37 of the 52 probed keys absent (null: `getInt` throws `SettingNotFoundException`): Global `adb_enabled`, `airplane_mode_on`, `auto_time`, `auto_time_zone`, `device_name`, `device_provisioned`, `wifi_on`, `mobile_data`, `zen_mode`, `boot_count`, `stay_on_while_plugged_in`, the two other animation scales...; Secure `default_input_method`, `accessibility_enabled`, `long_press_timeout`, `user_setup_complete`, `ui_night_mode`...; System `screen_brightness`, `screen_off_timeout`, `font_scale`, `ringtone`, `volume_music`... (a device has them all) |
-| Storage | `getExternalStorageState` is `removed`, not emulated, 0 bytes free on the external and internal paths (`StatFs`), `StorageManager.getStorageVolumes()` empty (`getPrimaryStorageVolume().state` and `isExternalStorageManager` throw `ArrayIndexOutOfBounds`), `getCacheQuotaBytes` NPE. A running instance mounts `/sdcard` (`SlotDevice`) and was not probed |
+| Storage | 0 bytes free on the external and internal paths (`StatFs`), `isExternalStorageManager` throws `ArrayIndexOutOfBounds`, `getCacheQuotaBytes` NPE. A running instance mounts `/sdcard` (`SlotDevice`) and was not probed |
+| MediaStore | Publishes, lists and opens the app's own files in test runs and running instances (`MediaStoreProvider`, `MediaStoreTest`); the confirmation dialogs (`createDeleteRequest`...) throw UnsupportedOperationException, and albums, artists, genres and playlists list nothing |
 | Battery | `BatteryManager` CAPACITY and CHARGE_COUNTER are `Integer.MIN_VALUE` (device: 1..100, positive); the sticky broadcast is right |
 | ActivityManager | `getMemoryInfo` totalMem and availMem 0 (a ratio divides by zero); `deviceConfigurationInfo.reqGlEsVersion` 0 |
 | Audio | `getProperty(OUTPUT_SAMPLE_RATE / OUTPUT_FRAMES_PER_BUFFER)` null (`toInt()` throws); `getDevices` empty for inputs and outputs |

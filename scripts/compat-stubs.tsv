@@ -185,16 +185,8 @@ android.media.MediaDrm	requiresSecureDecoder(Ljava/lang/String;I)Z
 android.media.MediaDrm	restoreKeys([B[B)V
 android.media.MediaDrm	setPropertyByteArray(Ljava/lang/String;[B)V
 android.media.MediaDrm	setPropertyString(Ljava/lang/String;Ljava/lang/String;)V
-android.media.MediaExtractor	getCachedDuration()J
 android.media.MediaExtractor	getSampleCryptoInfo(Landroid/media/MediaCodec$CryptoInfo;)Z
-android.media.MediaExtractor	getSampleFlags()I
-android.media.MediaExtractor	getSampleSize()J
-android.media.MediaExtractor	getSampleTime()J
-android.media.MediaExtractor	hasCacheReachedEndOfStream()Z
-android.media.MediaExtractor	release()V
-android.media.MediaExtractor	seekTo(JI)V
 android.media.MediaMetadataRetriever	getThumbnailImageAtIndex(ILandroid/media/MediaMetadataRetriever$BitmapParams;II)Landroid/graphics/Bitmap;
-android.media.MediaMetadataRetriever	release()V
 android.media.MediaPlayer	getPlaybackParams()Landroid/media/PlaybackParams;
 android.media.MediaPlayer	getSyncParams()Landroid/media/SyncParams;
 android.media.MediaPlayer	native_pullBatteryData(Landroid/os/Parcel;)I

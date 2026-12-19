@@ -1,0 +1,188 @@
+package dev.apksim.composeapp
+
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.media.MediaMuxer
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The framework's own reading and writing of MP4 files: MediaExtractor, MediaMuxer, MediaMetadataRetriever. */
+@RunWith(AndroidJUnit4::class)
+class MediaFilesTest {
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+  private class Sample(val bytes: ByteArray, val timeUs: Long, val flags: Int)
+
+  private class Track(val format: MediaFormat, val samples: List<Sample>)
+
+  private fun file(asset: String): File = File(context.cacheDir, "in-$asset").apply {
+    context.assets.open("media/$asset").use { i -> outputStream().use(i::copyTo) }
+  }
+
+  private fun read(extractor: MediaExtractor): List<Track> = (0 until extractor.trackCount).map { t ->
+    extractor.selectTrack(t)
+    extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+    val samples = buildList {
+      val buffer = ByteBuffer.allocate(1 shl 20)
+      while (true) {
+        buffer.clear()
+        val n = extractor.readSampleData(buffer, 0)
+        if (n < 0) break
+        add(Sample(ByteArray(n).also { buffer.position(0); buffer.get(it) }, extractor.sampleTime, extractor.sampleFlags))
+        extractor.advance()
+      }
+    }
+    extractor.unselectTrack(t)
+    Track(extractor.getTrackFormat(t), samples)
+  }
+
+  private fun read(f: File): List<Track> {
+    val e = MediaExtractor()
+    e.setDataSource(f.path)
+    return read(e).also { _ -> e.release() }
+  }
+
+  @Test
+  fun anExtractorGivesAnMp4sTracksAndSamples() {
+    val (video) = read(file("h264-high-bframes.mp4"))
+    assertEquals("video/avc", video.format.getString(MediaFormat.KEY_MIME))
+    assertTrue(video.format.containsKey("csd-0") && video.format.containsKey("csd-1"))
+    val start = byteArrayOf(0, 0, 0, 1)
+    assertArrayEquals("samples start with a start code", start, video.samples[0].bytes.copyOf(4))
+    assertTrue("the first is a key frame", video.samples[0].flags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+    val times = video.samples.map { it.timeUs }
+    assertTrue("in decoding order, so B-frames' times go back: $times", times != times.sorted())
+    assertEquals(times.size, times.toSet().size)
+    assertTrue("${times.max()} within ${video.format.getLong(MediaFormat.KEY_DURATION)}", times.max() < video.format.getLong(MediaFormat.KEY_DURATION))
+
+    val (sound) = read(file("aac-lc.m4a"))
+    assertEquals("audio/mp4a-latm", sound.format.getString(MediaFormat.KEY_MIME))
+    assertTrue(sound.format.getInteger(MediaFormat.KEY_SAMPLE_RATE) > 0)
+    assertTrue(sound.samples.size > 10)
+  }
+
+  @Test
+  fun aSourceThatIsNotThereThrows() {
+    assertThrows(java.io.IOException::class.java) { MediaExtractor().setDataSource(File(context.cacheDir, "none.mp4").path) }
+    assertThrows(IllegalArgumentException::class.java) { MediaMetadataRetriever().setDataSource(File(context.cacheDir, "none.mp4").path) }
+  }
+
+  @Test
+  fun countsAndLengthsAFileCannotHoldAreNotBelieved() {
+    val f = File(context.cacheDir, "broken.mp4")
+    for ((what, bytes) in mapOf(
+      "samples in a fragment" to BrokenMp4.fragment(2_000_000_000),
+      "samples of one size" to BrokenMp4.table(sampleSize = 1, count = 2_000_000_000),
+      "bytes in a sample" to BrokenMp4.table(sampleSize = 0x7ffffff0, count = 1),
+      "bytes in a decoder configuration" to BrokenMp4.configuration(0x83, 0xff, 0xff, 0xff, 0x7f),
+      "a length past 32 bits" to BrokenMp4.configuration(0x87, 0xff, 0xff, 0xff, 0x7f),
+    )) {
+      f.writeBytes(bytes)
+      val e = MediaExtractor()
+      try {
+        e.setDataSource(f.path)
+        for (t in 0 until e.trackCount) {
+          e.getTrackFormat(t)
+          e.selectTrack(t)
+        }
+        e.readSampleData(ByteBuffer.allocate(1 shl 10), 0)
+      } catch (_: java.io.IOException) {
+        // refusing the file is an answer too
+      } catch (x: Throwable) {
+        throw AssertionError("$what: $x", x)
+      }
+      e.release()
+    }
+  }
+
+  @Test
+  fun whatAMuxerWritesComesBackAsItWentIn() {
+    for (name in listOf("h264-baseline.mp4", "h264-high-bframes.mp4", "hevc-main.mp4", "aac-lc.m4a")) {
+      val before = read(file(name))
+      val out = File(context.cacheDir, "muxed.mp4")
+      val muxer = MediaMuxer(out.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+      if (name.startsWith("h264")) muxer.setOrientationHint(90)
+      val tracks = before.map { muxer.addTrack(it.format) }
+      muxer.start()
+      before.forEachIndexed { i, track ->
+        for (s in track.samples) {
+          muxer.writeSampleData(tracks[i], ByteBuffer.wrap(s.bytes), MediaCodec.BufferInfo().apply { set(0, s.bytes.size, s.timeUs, s.flags) })
+        }
+      }
+      muxer.stop()
+      muxer.release()
+      val after = read(out)
+      assertEquals(name, before.size, after.size)
+      before.zip(after).forEach { (b, a) ->
+        assertEquals(name, b.format.getString(MediaFormat.KEY_MIME), a.format.getString(MediaFormat.KEY_MIME))
+        assertEquals(name, b.samples.size, a.samples.size)
+        b.samples.zip(a.samples).forEachIndexed { i, (x, y) ->
+          assertArrayEquals("$name sample $i", x.bytes, y.bytes)
+          assertTrue("$name sample $i: ${x.timeUs} and ${y.timeUs}", kotlin.math.abs(x.timeUs - y.timeUs) < 1000)
+          assertEquals("$name sample $i", x.flags and 1, y.flags and 1)
+        }
+      }
+      if (name.startsWith("h264")) assertEquals(90, after[0].format.getInteger(MediaFormat.KEY_ROTATION))
+      out.delete()
+    }
+  }
+
+  @Test
+  fun aRetrieverReadsAMoviesFactsAndAPicture() {
+    val r = MediaMetadataRetriever()
+    r.setDataSource(file("h264-baseline.mp4").path)
+    val width = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)!!.toInt()
+    val height = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)!!.toInt()
+    assertEquals("yes", r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO))
+    assertEquals("video/mp4", r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE))
+    assertTrue(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong() > 0)
+    val frame = r.getFrameAtTime(0)
+    assertNotNull(frame)
+    assertEquals(width to height, frame!!.width to frame.height)
+    // The clip's first picture: black above with white at its right, grey below.
+    fun level(x: Int, y: Int) = android.graphics.Color.red(frame.getPixel(x * width / 100, y * height / 100))
+    assertTrue("${level(10, 25)}, ${level(95, 25)}, ${level(50, 75)}", level(10, 25) < 20 && level(95, 25) > 235 && level(50, 75) in 115..145)
+    r.release()
+  }
+}
+
+/** MP4 files of a few hundred bytes that claim more than they hold. */
+internal object BrokenMp4 {
+  private fun i32(vararg v: Int): ByteArray = ByteBuffer.allocate(4 * v.size).apply { v.forEach { putInt(it) } }.array()
+
+  private fun box(type: String, vararg parts: ByteArray): ByteArray {
+    val body = parts.fold(ByteArray(0)) { a, b -> a + b }
+    return i32(8 + body.size) + type.toByteArray() + body
+  }
+
+  private val ftyp = box("ftyp", "isom".toByteArray(), i32(0))
+
+  private fun tkhd() = box("tkhd", i32(0, 0, 0, 1), ByteArray(68))
+
+  /** A movie with one empty track, and a fragment whose run has [count] samples and no size or time for any. */
+  fun fragment(count: Int): ByteArray = ftyp + box("moov", box("trak", tkhd())) +
+    box("moof", box("traf", box("tfhd", i32(0, 1)), box("trun", i32(0, count))))
+
+  private fun movie(handler: String, entry: ByteArray, vararg tables: ByteArray) = ftyp + box("moov", box("trak", tkhd(), box("mdia",
+    box("mdhd", i32(0, 0, 0, 1000, 1000, 0)), box("hdlr", i32(0, 0), handler.toByteArray(), ByteArray(13)),
+    box("minf", box("stbl", box("stsd", i32(0, 1), entry), *tables)))))
+
+  /** One chunk with [count] samples, all of [sampleSize] bytes. */
+  fun table(sampleSize: Int, count: Int): ByteArray = movie("vide", box("avc1", ByteArray(78)), box("stts", i32(0, 1, count, 1)),
+    box("stsc", i32(0, 1, 1, count, 1)), box("stsz", i32(0, sampleSize, count)), box("stco", i32(0, 1, 0)))
+
+  /** A sound track whose AudioSpecificConfig has [length] for its length. */
+  fun configuration(vararg length: Int): ByteArray = movie("soun",
+    box("mp4a", ByteArray(28), box("esds", i32(0), byteArrayOf(5) + ByteArray(length.size) { length[it].toByte() } + ByteArray(4))))
+}

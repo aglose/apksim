@@ -65,7 +65,28 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   @Implementation
   protected static EGLDisplay eglGetDisplay(int displayId) {
     if (!on()) return ShadowEGL14.eglGetDisplay(displayId);
+    if (dev.apksim.HostOs.MAC) {
+      long d = metalDisplay();
+      if (d != 0) return handle(EGLDisplay.class, d);
+    }
     return handle(EGLDisplay.class, addr(Gl.call("eglGetDisplay", "PP", MemorySegment.ofAddress(displayId))));
+  }
+
+  /**
+   * ANGLE's display on Metal, or 0 when this ANGLE has none. Its default display on a Mac is desktop OpenGL (CGL), which
+   * shares one context among all threads and remembers the threads it is current on by their address: a thread that ended
+   * leaves its entry behind, so the next thread at that address was taken to have the context and its first call
+   * (eglCreatePbufferSurface) wrote through freed memory. Any code that makes a surface on a thread of its own and ends
+   * the thread did it, such as a video player's placeholder surface: the second or third one killed the process.
+   */
+  private static long metalDisplay() {
+    try (Arena a = Arena.ofConfined()) {
+      MemorySegment attribs = a.allocateFrom(ValueLayout.JAVA_INT,
+          0x3203 /* EGL_PLATFORM_ANGLE_TYPE_ANGLE */, 0x3489 /* EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE */, EGL14.EGL_NONE);
+      return addr(Gl.call("eglGetPlatformDisplayEXT", "PIPP", 0x3202 /* EGL_PLATFORM_ANGLE_ANGLE */, MemorySegment.NULL, attribs));
+    } catch (UnsupportedOperationException e) {
+      return 0;  // not an ANGLE (-Dapksim.gles.dir)
+    }
   }
 
   @Implementation

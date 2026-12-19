@@ -78,8 +78,7 @@ final class SlotDevice {
     // Robolectric's are two temp folders that start "removed".
     ShadowEnvironment.setExternalStorageDirectory(shown);
     ShadowEnvironment.setExternalStoragePublicDirectory(shown);
-    ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
-    ShadowEnvironment.setIsExternalStorageEmulated(true);
+    mount(shown);
     // The framework's own list of external storage folders (Environment.UserEnvironment.getExternalDirs, Robolectric's
     // a list only tests add to): /sdcard first, as on a device. Empty, Environment.isExternalStorageManager() threw
     // ArrayIndexOutOfBoundsException reading its first entry (an app checking all-files access ended at its first
@@ -94,14 +93,6 @@ final class SlotDevice {
       org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.AppOpsManager.class)).setMode(
           android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, app.getApplicationInfo().uid, app.getPackageName(),
           android.app.AppOpsManager.MODE_DEFAULT);
-    }
-    // The File overloads (getExternalStorageState(File) and the rest) read their own tables: a state covers a folder's
-    // children, emulated and removable only the folder named, so the app's own external folder is named too.
-    ShadowEnvironment.setExternalStorageState(shown.toFile(), Environment.MEDIA_MOUNTED);
-    String pkg = System.getProperty("apksim.package");
-    for (Path p : pkg == null ? java.util.List.of(shown) : java.util.List.of(shown, shown.resolve("Android/data/" + pkg))) {
-      ShadowEnvironment.setExternalStorageEmulated(p.toFile(), true);
-      ShadowEnvironment.setExternalStorageRemovable(p.toFile(), false);
     }
 
     // The launch's seeds set the device up once: an app that restarted its process (Restarts) finds /sdcard and the
@@ -120,6 +111,22 @@ final class SlotDevice {
     // Ctrl-C or SIGTERM on a cold launch, or the app's System.exit, end the JVM past every other flush: a value set
     // within the last 250 ms would be lost. A no-op once close() has run, so never the reset's defaults.
     Runtime.getRuntime().addShutdownHook(new Thread(SlotDevice::close, "apksim-slot-settings"));
+  }
+
+  /**
+   * External storage at [shown] is a device's: mounted, emulated, not removable. Robolectric's starts "removed". Also at
+   * each test's setup (MediaStoreProvider.install), where what the test sets afterwards replaces it. The File overloads
+   * and the volumes: {@link ShadowSimEnvironment}, {@link ShadowSimStorageManager}.
+   */
+  static void mount(Path shown) {
+    ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
+    ShadowEnvironment.setIsExternalStorageEmulated(true);
+    // Emulated and removable cover only the folder named, so the app's own external folder is named too.
+    String pkg = System.getProperty("apksim.package");
+    for (Path p : pkg == null ? java.util.List.of(shown) : java.util.List.of(shown, shown.resolve("Android/data/" + pkg))) {
+      ShadowEnvironment.setExternalStorageEmulated(p.toFile(), true);
+      ShadowEnvironment.setExternalStorageRemovable(p.toFile(), false);
+    }
   }
 
   /**
@@ -203,6 +210,7 @@ final class SlotDevice {
     }
     Path tmp = target.resolveSibling(".seed" + Storage.tmpTag());
     Files.write(tmp, f.bytes());
+    if (option.equals("--sdcard-file")) MediaStoreProvider.markPushed(tmp);
     Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
   }
 

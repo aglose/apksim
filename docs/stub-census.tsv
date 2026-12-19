@@ -1908,17 +1908,17 @@ android.media.MediaDrm	setPropertyString	(Ljava/lang/String;Ljava/lang/String;)V
 android.media.MediaDrm	signNative	(Landroid/media/MediaDrm;[B[B[B)[B	unshadowed	internal
 android.media.MediaDrm	signRSANative	(Landroid/media/MediaDrm;[BLjava/lang/String;[B[B)[B	unshadowed	internal
 android.media.MediaDrm	verifyNative	(Landroid/media/MediaDrm;[B[B[B[B)Z	unshadowed	internal
-android.media.MediaExtractor	advance	()Z	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
-android.media.MediaExtractor	getCachedDuration	()J	unshadowed	public
+android.media.MediaExtractor	advance	()Z	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	getCachedDuration	()J	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
 android.media.MediaExtractor	getFileFormatNative	()Ljava/util/Map;	unshadowed	internal
 android.media.MediaExtractor	getSampleCryptoInfo	(Landroid/media/MediaCodec$CryptoInfo;)Z	unshadowed	public
-android.media.MediaExtractor	getSampleFlags	()I	unshadowed	public
-android.media.MediaExtractor	getSampleSize	()J	unshadowed	public
-android.media.MediaExtractor	getSampleTime	()J	unshadowed	public
-android.media.MediaExtractor	getSampleTrackIndex	()I	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
-android.media.MediaExtractor	getTrackCount	()I	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
+android.media.MediaExtractor	getSampleFlags	()I	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	getSampleSize	()J	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	getSampleTime	()J	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	getSampleTrackIndex	()I	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	getTrackCount	()I	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
 android.media.MediaExtractor	getTrackFormatNative	(I)Ljava/util/Map;	unshadowed	internal
-android.media.MediaExtractor	hasCacheReachedEndOfStream	()Z	unshadowed	public
+android.media.MediaExtractor	hasCacheReachedEndOfStream	()Z	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
 android.media.MediaExtractor	nativeSetDataSource	(Landroid/os/IBinder;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V	unshadowed	internal
 android.media.MediaExtractor	nativeSetMediaCas	(Landroid/os/IHwBinder;)V	unshadowed	internal
 android.media.MediaExtractor	native_finalize	()V	unshadowed	internal
@@ -1927,19 +1927,19 @@ android.media.MediaExtractor	native_getMetrics	()Landroid/os/PersistableBundle;	
 android.media.MediaExtractor	native_init	()V	unshadowed	internal
 android.media.MediaExtractor	native_setLogSessionId	(Ljava/lang/String;)V	unshadowed	internal
 android.media.MediaExtractor	native_setup	()V	unshadowed	internal
-android.media.MediaExtractor	readSampleData	(Ljava/nio/ByteBuffer;I)I	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
-android.media.MediaExtractor	release	()V	unshadowed	public
-android.media.MediaExtractor	seekTo	(JI)V	unshadowed	public
-android.media.MediaExtractor	selectTrack	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
-android.media.MediaExtractor	setDataSource	(Landroid/media/MediaDataSource;)V	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
-android.media.MediaExtractor	setDataSource	(Ljava/io/FileDescriptor;JJ)V	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
-android.media.MediaExtractor	unselectTrack	(I)V	shadowed-by org.robolectric.shadows.ShadowMediaExtractor	public
+android.media.MediaExtractor	readSampleData	(Ljava/nio/ByteBuffer;I)I	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	release	()V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	seekTo	(JI)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	selectTrack	(I)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	setDataSource	(Landroid/media/MediaDataSource;)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	setDataSource	(Ljava/io/FileDescriptor;JJ)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
+android.media.MediaExtractor	unselectTrack	(I)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
 android.media.MediaHTTPConnection	native_finalize	()V	unshadowed	internal
 android.media.MediaHTTPConnection	native_getIMemory	()Landroid/os/IBinder;	unshadowed	internal
 android.media.MediaHTTPConnection	native_init	()V	unshadowed	internal
 android.media.MediaHTTPConnection	native_readAt	(JI)I	unshadowed	internal
 android.media.MediaHTTPConnection	native_setup	()V	unshadowed	internal
-android.media.MediaMetadataRetriever	_getFrameAtIndex	(IILandroid/media/MediaMetadataRetriever$BitmapParams;)Ljava/util/List;	unshadowed	internal
+android.media.MediaMetadataRetriever	_getFrameAtIndex	(IILandroid/media/MediaMetadataRetriever$BitmapParams;)Ljava/util/List;	shadowed-by dev.apksim.video.ShadowSimMediaMetadataRetriever	internal
 android.media.MediaMetadataRetriever	_getFrameAtTime	(JIIILandroid/media/MediaMetadataRetriever$BitmapParams;)Landroid/graphics/Bitmap;	unshadowed	internal
 android.media.MediaMetadataRetriever	_getImageAtIndex	(ILandroid/media/MediaMetadataRetriever$BitmapParams;)Landroid/graphics/Bitmap;	unshadowed	internal
 android.media.MediaMetadataRetriever	_setDataSource	(Landroid/media/MediaDataSource;)V	unshadowed	internal
@@ -1951,16 +1951,16 @@ android.media.MediaMetadataRetriever	nativeExtractMetadata	(I)Ljava/lang/String;
 android.media.MediaMetadataRetriever	native_finalize	()V	unshadowed	internal
 android.media.MediaMetadataRetriever	native_init	()V	unshadowed	internal
 android.media.MediaMetadataRetriever	native_setup	()V	unshadowed	internal
-android.media.MediaMetadataRetriever	release	()V	unshadowed	public
+android.media.MediaMetadataRetriever	release	()V	shadowed-by dev.apksim.video.ShadowSimMediaMetadataRetriever	public
 android.media.MediaMetrics	native_submit_bytebuffer	(Ljava/nio/ByteBuffer;I)I	unshadowed	internal
-android.media.MediaMuxer	nativeAddTrack	(J[Ljava/lang/String;[Ljava/lang/Object;)I	shadowed-by org.robolectric.shadows.ShadowMediaMuxer	internal
-android.media.MediaMuxer	nativeRelease	(J)V	unshadowed	internal
-android.media.MediaMuxer	nativeSetLocation	(JII)V	unshadowed	internal
-android.media.MediaMuxer	nativeSetOrientationHint	(JI)V	unshadowed	internal
-android.media.MediaMuxer	nativeSetup	(Ljava/io/FileDescriptor;I)J	shadowed-by org.robolectric.shadows.ShadowMediaMuxer	internal
-android.media.MediaMuxer	nativeStart	(J)V	unshadowed	internal
-android.media.MediaMuxer	nativeStop	(J)V	shadowed-by org.robolectric.shadows.ShadowMediaMuxer	internal
-android.media.MediaMuxer	nativeWriteSampleData	(JILjava/nio/ByteBuffer;IIJI)V	shadowed-by org.robolectric.shadows.ShadowMediaMuxer	internal
+android.media.MediaMuxer	nativeAddTrack	(J[Ljava/lang/String;[Ljava/lang/Object;)I	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeRelease	(J)V	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeSetLocation	(JII)V	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeSetOrientationHint	(JI)V	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeSetup	(Ljava/io/FileDescriptor;I)J	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeStart	(J)V	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeStop	(J)V	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
+android.media.MediaMuxer	nativeWriteSampleData	(JILjava/nio/ByteBuffer;IIJI)V	shadowed-by dev.apksim.video.ShadowSimMediaMuxer	internal
 android.media.MediaParser	nativeSubmitMetrics	(Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;JJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V	unshadowed	internal
 android.media.MediaPlayer	_getAudioStreamType	()I	unshadowed	internal
 android.media.MediaPlayer	_notifyAt	(J)V	unshadowed	internal

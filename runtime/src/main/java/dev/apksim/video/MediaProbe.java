@@ -19,10 +19,17 @@ final class MediaProbe {
 
   private MediaProbe() {}
 
+  /** The duration, {@link #UNKNOWN_MS} when it cannot be read. */
   static int durationMs(Source s) {
+    int ms = readMs(s);
+    return ms > 0 ? ms : UNKNOWN_MS;
+  }
+
+  /** The duration, or -1 when it cannot be read. */
+  static int readMs(Source s) {
     try {
       byte[] h = new byte[16];
-      if (fill(s, 0, h) < 12) return UNKNOWN_MS;
+      if (fill(s, 0, h) < 12) return -1;
       long ms = -1;
       if (eq(h, 0, "RIFF") && eq(h, 8, "WAVE")) ms = wav(s);
       else if (eq(h, 0, "fLaC")) ms = flac(s);
@@ -30,9 +37,9 @@ final class MediaProbe {
       else if (eq(h, 4, "ftyp")) ms = mp4(s);
       else if ((h[0] & 0xff) == 0xff && (h[1] & 0xf6) == 0xf0) ms = adts(s);
       else ms = mp3(s);
-      return ms > 0 && ms < Integer.MAX_VALUE ? (int) ms : UNKNOWN_MS;
+      return ms > 0 && ms < Integer.MAX_VALUE ? (int) ms : -1;
     } catch (IOException | RuntimeException e) {
-      return UNKNOWN_MS;
+      return -1;
     }
   }
 

@@ -1,7 +1,10 @@
 package dev.apksim.composeapp
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,7 +27,7 @@ import java.io.File
 
 /**
  * apksim://slot: what outlives the app's process on a device besides its own data, external storage and the Settings
- * providers (issues 82 and 84). "Write" puts a Settings.Global value and a file in /sdcard; the next launch of the same
+ * providers (issues 82 and 84). "Write" puts a Settings.Global value and a file in /sdcard, and saves a download through MediaStore; the next launch of the same
  * data slot must see both from Application.onCreate on ("at app start", recorded by ComposeApp), and a --fresh launch
  * neither. `seed` is a value only apksim's `--setting global:apksim_slot_seed=...` sets. scripts/slot-check.sh drives it.
  */
@@ -40,6 +43,7 @@ class SlotStateActivity : ComponentActivity() {
     var typed by remember { mutableStateOf(typed(this)) }
     var sysfs by remember { mutableStateOf(sysfs()) }
     var own by remember { mutableStateOf(describeData(this)) }
+    var media by remember { mutableStateOf(downloads(this)) }
     Column(Modifier.fillMaxSize().padding(24.dp)) {
       Text("Slot state", style = MaterialTheme.typography.titleLarge)
       Text("at app start: ${ComposeApp.slotAtCreate}")
@@ -50,6 +54,7 @@ class SlotStateActivity : ComponentActivity() {
       // Where the app is told its external storage is, as a device answers (not the host folder that backs it).
       Text("paths: ${Environment.getExternalStorageDirectory().path} ${getExternalFilesDir(null)?.canonicalPath}")
       Text("fileops: ${fileOps()}")
+      Text("media: $media")
       // A hardware state node read straight from /sys, as a camera privacy cover's app does (--sysfs, `sysfs` command).
       Text("sysfs: $sysfs")
       Button(onClick = { sysfs = sysfs() }, Modifier.testTag("reread")) { Text("Reread") }
@@ -72,6 +77,7 @@ class SlotStateActivity : ComponentActivity() {
           // same
         }
         now = describe(this@SlotStateActivity)
+        media = saveDownload(this@SlotStateActivity)
       }, Modifier.padding(top = 24.dp).testTag("write")) { Text("Write") }
       // The app changing what --data-file seeded, and leaving the backup an interrupted preferences write would.
       Button(onClick = {
@@ -157,6 +163,7 @@ class SlotStateActivity : ComponentActivity() {
     const val SETTING = "apksim_slot_check"
     const val SEED = "apksim_slot_seed"
     const val FILE = "apksim-slot-check.txt"
+    const val DOWNLOAD = "apksim-slot-saved.txt"
     const val INT = "apksim_slot_int"
     const val LONG = "apksim_slot_long"
     const val FLOAT = "apksim_slot_float"
@@ -166,6 +173,41 @@ class SlotStateActivity : ComponentActivity() {
       val cr = context.contentResolver
       return "int=${Settings.Global.getInt(cr, INT, -1)} long=${Settings.Secure.getLong(cr, LONG, -1L)} " +
           "float=${Settings.System.getFloat(cr, FLOAT, -1f)} text=${Settings.System.getString(cr, FLOAT)}"
+    }
+
+    /**
+     * The downloads MediaStore lists for this app, "name=text" each: what it saved, at any launch, and not what another
+     * app or adb put there.
+     */
+    fun downloads(context: Context): String = try {
+      val uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+      val found = context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+        null, null, MediaStore.MediaColumns.DISPLAY_NAME)!!.use { c ->
+        buildList {
+          while (c.moveToNext()) {
+            val text = context.contentResolver.openInputStream(ContentUris.withAppendedId(uri, c.getLong(0)))!!.use { it.readBytes() }
+            add("${c.getString(1)}=${text.decodeToString()}")
+          }
+        }
+      }
+      if (found.isEmpty()) "none" else found.joinToString(" ")
+    } catch (e: Exception) {
+      "failed: $e"
+    }
+
+    /** Saves a download as apps do: pending, written, published. The list after it, or why it failed. */
+    fun saveDownload(context: Context): String = try {
+      val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, DOWNLOAD)
+        put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+      }
+      val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+      context.contentResolver.openOutputStream(uri)!!.use { it.write("saved".toByteArray()) }
+      context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+      downloads(context)
+    } catch (e: Exception) {
+      "failed: $e"
     }
 
     /** The `source` of the apksim-seed preferences and files/apksim-seed.txt, as "pref=... file=...". */

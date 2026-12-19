@@ -58,6 +58,53 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`).
+- `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,
+  Robolectric's temp folder for it). Robolectric puts its `FakeMediaProvider` there (`robolectric.installFakeMediaProvider`,
+  which `SimRunner` now turns off): random file names, a video refused in Downloads, no IS_PENDING, sizes or owners, so
+  no app could publish anything. `InstallState` registers ours at each test's setup and before a running instance's
+  Application.onCreate; it opens nothing until it is used. The table is SQLite, `media.db` in `<slot>.device/` (a saved
+  picture is still listed at the next launch; `--fresh` and `erase` clear it with the slot) or in memory in a test run.
+  Its columns are the `@Column` constants of the framework's own `MediaStore` classes; a slot an older apksim wrote gets
+  those it lacks.
+  - Volumes `external` and `external_primary` (`internal` is empty), `images/media`, `video/media`, `audio/media`,
+    `downloads`, `file` and their items. Kept as on a device with a targetSdk of 30 or more: the folders and types each
+    collection takes (its exception texts too), RELATIVE_PATH and DATA as places, defaults for what is left out,
+    an extension made to agree with the type, `name (1).ext`; a pending or trashed file under `.pending-SECOND-name`/
+    `.trashed-...` and out of every listing unless asked for (`QUERY_ARG_MATCH_PENDING`, `setIncludePending`, an item's
+    own Uri); read-only columns ignored; a strict projection, and a strict grammar for selections and sort orders (a
+    `LIMIT` in one throws); query Bundles (SQL and column sorts, limit, offset) and `?limit=`; GENERATION_ADDED/MODIFIED.
+  - Who sees what: an app its own rows; others' images, videos and sounds with `READ_MEDIA_*` (`READ_EXTERNAL_STORAGE`
+    below a targetSdk of 33); everything with all-files access. Writing to another's throws RecoverableSecurityException
+    where the app may read it, SecurityException else. Others' means put there from outside the app (`adb push`,
+    `--sdcard-file`, a file pushed from a shared tab: `markPushed`, an extended attribute, so a file system without those makes it the app's).
+  - The files are the truth (`sync`): each answer first walks `/sdcard` (not `Android/`), adds what the app wrote with
+    `File` or adb pushed, reads again what changed and drops what is gone. A device's scanner does that on its own a moment
+    later, so here a row is never late. A file behind a dot or a `.nomedia` is a row of no media type.
+    Size and dates always; WIDTH, HEIGHT, DURATION, ORIENTATION, BITRATE, tags from the file (`MediaFacts`, `BitmapFactory`
+    bounds, EXIF) once it is not pending. A file that does not parse is listed without them: `Mp4` believes no count or
+    length the file has no bytes for, and stops at 4 million samples, as one broken video would otherwise fail every query.
+  - Names are compared without case, as on shared storage, also on a Linux host, whose file system has `A.txt` beside
+    `a.txt`: `photo.txt` after `Photo.txt` is `photo (1).txt`, `download/` is the `Download` there is (RELATIVE_PATH
+    keeps the app's spelling), and of two such files written by path one is listed. Checked on a Mac by pointing
+    `java.io.tmpdir` at a case-sensitive disk image.
+  - `openFile` opens the file itself, so everything that plays a file plays the item. On the writer's close the row is read
+    again and observers told, on the main thread; `insert`, `update`, `delete` tell them before they return, under
+    both volumes' names and every collection that lists the item. `loadThumbnail` gives a JPEG of a picture or a video's
+    first frame; `Images.Media.getBitmap` (`ShadowSimImagesMedia`: Robolectric's made up a 100x100 picture) and the old
+    `Thumbnails.getThumbnail` go the same way. `MediaStore.scanFile` and `MediaScannerConnection` (`ShadowSimMediaScannerConnection`; Robolectric's
+    never called the listener) answer with the item's Uri; `getVersion`, `getGeneration`.
+  - A stream a test registered (`ShadowContentResolver.registerInputStream`, `registerOutputStream`) still wins, as it
+    does over any provider.
+  - Not done: rows for folders; albums, artists, genres, playlists and thumbnails as collections (empty); the
+    confirmation dialogs (`createWriteRequest`, `createDeleteRequest`...: UnsupportedOperationException); the photo picker's and
+    cloud calls; `getDocumentUri`; location redaction; pending files cleared a week later; SD cards.
+  - In a test run too the storage is mounted and emulated (`SlotDevice.mount`, at each test's setup), its public folders
+    are inside `getExternalStorageDirectory`, and it is StorageManager's one volume and `external_primary` of
+    `getExternalVolumeNames` (`ShadowSimEnvironment`, `ShadowSimStorageManager`). A state or folder a test sets in
+    `ShadowEnvironment` wins, and volumes it adds to `ShadowStorageManager` replace this one. Not done there:
+    `isExternalStorageManager` still throws (no `externalDirs`) and `StatFs` says 0 bytes.
+  - `MediaStoreTest` in the suite states a device's behaviour; `scripts/slot-check.sh` has the download that outlives its
+    process, `adb pull` of it and a pushed file the app may not see (`apksim://slot`'s "media:" line).
 - `SysFiles`: hardware state files under `/sys` an app reads itself (a camera privacy cover's `cam_privacy_state`;
   issue 376). `--sysfs /sys/PATH=VALUE` (repeatable, `-Dapksim.sysfs.N`, warm launches too) and the `sysfs` command
   (`sysfs`, `sysfs PATH`, `sysfs PATH VALUE...`, `sysfs clear PATH|all`; chain `key CAMERA` for the app to re-read) back a path with a file in the

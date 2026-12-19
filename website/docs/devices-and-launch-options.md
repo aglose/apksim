@@ -224,6 +224,11 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 slot had. `VALUE` is `text:TEXT` or base64, never a host file, with at most 64 KB a file and 72 KB in all. It is
 allowed in `serve` catalog lines and URL adds, and in beam.
 
+**MediaStore** lists what is in `/sdcard`, outside `Android/`: what the app saved or wrote itself, and files put there
+with `--sdcard-file` or `adb push`. Those count as another app's, as on a device: the app sees the images, videos and
+sounds among them once it holds `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` or `READ_MEDIA_AUDIO` (`READ_EXTERNAL_STORAGE`
+below a target SDK of 33), and other files only with all-files access.
+
 **`--data-file`** is for apps that read their startup configuration from their own data, such as a debug build that
 picks its backend from a `SharedPreferences` file in `Application.onCreate`:
 

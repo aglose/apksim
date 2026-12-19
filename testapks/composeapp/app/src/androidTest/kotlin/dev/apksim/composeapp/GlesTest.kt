@@ -60,6 +60,43 @@ class GlesTest {
   }
 
   /**
+   * A pbuffer from one short-lived thread after another, each leaving its context current, as a video player's
+   * placeholder surface does per player. On a Mac ANGLE's desktop OpenGL display crashed the process here: it knew a
+   * thread by an address the next thread got again.
+   */
+  @Test
+  fun threadsThatComeAndGoEachGetAPbuffer() {
+    val failed = java.util.Collections.synchronizedList(mutableListOf<String>())
+    repeat(60) { n ->
+      (0 until 3).map {
+        Thread {
+          try {
+            val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            val version = IntArray(2)
+            check(EGL14.eglInitialize(dpy, version, 0, version, 1)) { "eglInitialize" }
+            val configs = arrayOfNulls<EGLConfig>(1)
+            EGL14.eglChooseConfig(dpy, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE,
+              EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, configs, 0, 1, IntArray(1), 0)
+            val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
+              intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+            val surface = EGL14.eglCreatePbufferSurface(dpy, configs[0],
+              intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+            check(surface != EGL14.EGL_NO_SURFACE) { "eglCreatePbufferSurface: ${EGL14.eglGetError()}" }
+            check(EGL14.eglMakeCurrent(dpy, surface, surface, ctx)) { "eglMakeCurrent: ${EGL14.eglGetError()}" }
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glFinish()
+            EGL14.eglDestroySurface(dpy, surface)
+            EGL14.eglDestroyContext(dpy, ctx)
+          } catch (e: IllegalStateException) {
+            failed += "thread $n: ${e.message}"
+          }
+        }.apply { start() }
+      }.forEach { it.join() }
+    }
+    assertEquals(emptyList<String>(), failed.toList())
+  }
+
+  /**
    * WebRTC's EglBase asks for a config without a surface type, which EGL takes to mean window surfaces (on apksim a window
    * surface is a pbuffer of its size). Mesa's surfaceless EGL has no window configs, so apksim must still find one.
    */
