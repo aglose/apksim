@@ -658,7 +658,10 @@ static const Entry table[] = {
     E("longjmp", _longjmp), E("siglongjmp", _longjmp), E("_longjmp", _longjmp),
     E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
     E("vfprintf", s_vfprintf), E("fscanf", s_fscanf), E("vfscanf", s_vfscanf), E("fwprintf", s_fwprintf), E("vfwprintf", s_vfwprintf),
-    E("fwscanf", s_fwscanf), E("vfwscanf", s_vfwscanf), E("syslog", s_syslog), E("vsyslog", s_vsyslog), E("eglGetCurrentContext", s_null),
+    E("fwscanf", s_fwscanf),
+    // By address, for the same reason: dlsym finds the plain symbol.
+    E("sscanf", sscanf), E("vsscanf", vsscanf), E("swscanf", swscanf), E("vswscanf", vswscanf), E("scanf", scanf), E("vscanf", vscanf),
+    E("wscanf", wscanf), E("vwscanf", vwscanf), E("vfwscanf", s_vfwscanf), E("syslog", s_syslog), E("vsyslog", s_vsyslog), E("eglGetCurrentContext", s_null),
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find), E("__system_property_read_callback", s_system_property_read_callback),
     E("__system_property_read", s_system_property_read), E("getprogname", s_getprogname), E("pthread_atfork", s_zero),
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),

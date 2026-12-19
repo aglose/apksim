@@ -501,9 +501,9 @@ static size_t l_regerror(int e, const ARegex *a, char *buf, size_t n) { return r
 #ifdef __x86_64__
 // Android's long double is an IEEE quad on x86_64 too, returned in xmm0; glibc's is the x87's.
 static _Float128 l_strtold(const char *s, char **end) { return strtof128(s, end); }
-static _Float128 l_strtold_l(const char *s, char **end, locale_t l) { return strtof128_l(s, end, l); }
+static _Float128 l_strtold_l(const char *s, char **end, void *l) { return strtof128(s, end); }  // a locale is ignored, as in bionic_wchar.c
 static _Float128 l_wcstold(const wchar_t *s, wchar_t **end) { return wcstof128(s, end); }
-static _Float128 l_wcstold_l(const wchar_t *s, wchar_t **end, locale_t l) { return wcstof128_l(s, end, l); }
+static _Float128 l_wcstold_l(const wchar_t *s, wchar_t **end, void *l) { return wcstof128(s, end); }
 #endif
 #endif
 

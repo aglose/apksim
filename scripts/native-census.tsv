@@ -2540,7 +2540,7 @@ scandir	c	host-differs	host-same	mac: dirent is 280 bytes against 1048	Mac: dire
 scandir64	c	missing	host-same
 scandirat	c	missing	host-same
 scandirat64	c	missing	host-same
-scanf	c	shim	host-same
+scanf	c	shim	shim
 sched_get_priority_max	c	shim	host-same
 sched_get_priority_min	c	shim	host-same
 sched_getaffinity	c	shim	host-same
@@ -2688,7 +2688,7 @@ sqrtl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE q
 srand	c	host-same	host-same
 srand48	c	host-same	host-same
 srandom	c	host-same	host-same
-sscanf	c	shim	host-same
+sscanf	c	shim	shim
 stat	c	shim	host-same	arm64: stat.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 stat64	c	shim	host-same	arm64: stat64.__unused4 (4 bytes at 120 against __glibc_reserved, 8 at 120)	arm64 Linux: the kernel's struct (statvfs: the fields both have); only reserved fields differ
 statfs	c	shim	host-same
@@ -2761,7 +2761,7 @@ swab	c	host-same	host-same
 swapoff	c	missing	host-same
 swapon	c	host-differs	host-same	mac: int (char const*, int) against int (char const*)	Mac: another call under the same name
 swprintf	c	shim	host-same
-swscanf	c	shim	host-same
+swscanf	c	shim	shim
 symlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
 symlinkat	c	shim	host-same
 sync	c	host-same	host-same
@@ -2885,17 +2885,17 @@ vfwprintf	c	shim	shim
 vfwscanf	c	shim	shim
 vmsplice	c	missing	host-same
 vprintf	c	shim	host-same
-vscanf	c	shim	host-same
+vscanf	c	shim	shim
 vsnprintf	c	shim	host-same
 vsprintf	c	shim	host-same
-vsscanf	c	shim	host-same
+vsscanf	c	shim	shim
 vswprintf	c	shim	host-same
-vswscanf	c	shim	host-same
+vswscanf	c	shim	shim
 vsyslog	c	shim	shim
 vwarn	c	shim	host-same
 vwarnx	c	shim	host-same
 vwprintf	c	shim	host-same
-vwscanf	c	shim	host-same
+vwscanf	c	shim	shim
 wait	c	host-same	host-same	mac: SIGBUS 7/10, SIGCHLD 17/20, SIGUSR1 10/30, SIGUSR2 12/31 and 1 more	Mac: the status and WNOHANG, WUNTRACED are the same; a signal's number in the status is macOS's
 wait4	c	host-differs	host-same	mac: timeval.tv_usec (8 bytes at 8 against tv_usec, 4 at 8), SIGBUS 7/10, SIGCHLD 17/20, SIGUSR1 10/30, SIGUSR2 12/31 and 1 more	Mac: rusage or siginfo_t, P_* and W* differ
 waitid	c	host-differs	host-same	mac: int (int, unsigned int, siginfo*, int) against int (idtype_t, unsigned int, __siginfo*, int), WCONTINUED 8/16, WEOF 4294967295/-1, WNOWAIT 16777216/32, WSTOPPED 2/8; arm64: int (int, unsigned int, siginfo*, int) against int (idtype_t, unsigned int, siginfo_t*, int); x86_64: int (int, unsigned int, siginfo*, int) against int (idtype_t, unsigned int, siginfo_t*, int)	Mac: rusage or siginfo_t, P_* and W* differ; Linux: an int for an enum or a long, the same numbers
@@ -2970,7 +2970,7 @@ wmemset	c	host-same	host-same
 wprintf	c	shim	host-same
 write	c	shim	host-same
 writev	c	host-same	host-same
-wscanf	c	shim	host-same
+wscanf	c	shim	shim
 y0	m	host-same	host-same
 y0f	m	missing	host-same
 y1	m	host-same	host-same

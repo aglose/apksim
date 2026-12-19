@@ -145,7 +145,9 @@ const char *check_locale(void) {
   static int (*const tests[])(int) = {isupper, islower, isdigit, isspace, ispunct, iscntrl, isxdigit, isblank};
   static const char *const members[] = {"AZ", "az", "09", " \t\r", "!~_", "\n\x7f", "afAF09", " \t"};
   for (size_t i = 0; i < 8; i++) for (const char *p = members[i]; *p; p++) if (!tests[i](*p)) FAIL("class %zu lacks %#x", i, *p);
-  if (!isalpha_l('a', LC_GLOBAL_LOCALE) || strtol_l("12x", NULL, 10, LC_GLOBAL_LOCALE) != 12 || strtod_l("1.5", NULL, LC_GLOBAL_LOCALE) != 1.5 || towupper_l(0xe9, LC_GLOBAL_LOCALE) != 0xc9) FAIL("a function with LC_GLOBAL_LOCALE");
+  if (!isalpha_l('a', LC_GLOBAL_LOCALE) || strtol_l("12x", NULL, 10, LC_GLOBAL_LOCALE) != 12 || strtod_l("1.5", NULL, LC_GLOBAL_LOCALE) != 1.5 || strtold_l("1.5", NULL, LC_GLOBAL_LOCALE) != 1.5L || wcstold_l(L"1.5", NULL, LC_GLOBAL_LOCALE) != 1.5L || towupper_l(0xe9, LC_GLOBAL_LOCALE) != 0xc9) FAIL("a function with LC_GLOBAL_LOCALE");
+  float scanned[2] = {0, 0};  // glibc's own %as allocates a string
+  if (sscanf("1.5s", "%as", scanned) != 1 || scanned[0] != 1.5f || swscanf(L"2.5s", L"%as", scanned) != 1 || scanned[0] != 2.5f) FAIL("sscanf(%%as) is %g", scanned[0]);
   volatile wint_t wide = 0xe9;
   if (towupper(wide) != 0xc9 || !iswalpha(wide) || !iswlower(wide) || !iswctype(0x4e2d, wctype("alpha")) || towctrans(0x3b1, wctrans("toupper")) != 0x391) FAIL("wide classes: towupper(0xe9) is %#x", towupper(wide));
   if (wcwidth(0x4e2d) != 2 || wcwidth('a') != 1 || wcwidth(0x301) != 0 || wcwidth(7) != -1 || wcswidth(L"a\u4e2d", 9) != 3) FAIL("wcwidth(U+4E2D) is %d", wcwidth(0x4e2d));

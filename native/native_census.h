@@ -165,7 +165,7 @@ static const char census_names[] =
     "\6res_mkquery\0" "\7res_query\0" "\7res_search\0" "\7rewinddir\0" "\7rint\0" "\7rintf\0" "\2rintl\0" "\7rmdir\0"
     "\7round\0" "\7roundf\0" "\2roundl\0" "\6sbrk\0" "\7scalb\0" "\6scalbf\0" "\7scalbln\0" "\7scalblnf\0"
     "\2scalblnl\0" "\7scalbn\0" "\7scalbnf\0" "\2scalbnl\0" "\6scandir\0" "\6scandir64\0" "\6scandirat\0"
-    "\6scandirat64\0" "\6scanf\0" "\6sched_get_priority_max\0" "\6sched_get_priority_min\0" "\6sched_getaffinity\0"
+    "\6scandirat64\0" "\6sched_get_priority_max\0" "\6sched_get_priority_min\0" "\6sched_getaffinity\0"
     "\6sched_getcpu\0" "\6sched_getparam\0" "\6sched_getscheduler\0" "\6sched_rr_get_interval\0" "\6sched_setaffinity\0"
     "\6sched_setparam\0" "\6sched_setscheduler\0" "\7sched_yield\0" "\7seed48\0" "\7seekdir\0" "\7select\0" "\6semctl\0"
     "\6semget\0" "\6semop\0" "\6semtimedop\0" "\6send\0" "\6sendfile\0" "\6sendfile64\0" "\6sendmmsg\0" "\6sendmsg\0"
@@ -178,35 +178,34 @@ static const char census_names[] =
     "\6significand\0" "\6significandf\0" "\2significandl\0" "\1sigsetjmp\0" "\6sigsuspend\0" "\6sigtimedwait\0"
     "\6sigwait\0" "\6sigwaitinfo\0" "\7sin\0" "\6sincos\0" "\6sincosf\0" "\2sincosl\0" "\7sinf\0" "\7sinh\0" "\7sinhf\0"
     "\2sinhl\0" "\2sinl\0" "\7sleep\0" "\6snprintf\0" "\6socket\0" "\6socketpair\0" "\6splice\0" "\6sprintf\0"
-    "\7sqrt\0" "\7sqrtf\0" "\2sqrtl\0" "\7srand\0" "\7srand48\0" "\7srandom\0" "\6sscanf\0" "\6stat\0" "\6stat64\0"
-    "\6statfs\0" "\6statfs64\0" "\6statvfs\0" "\6statvfs64\0" "\6statx\0" "\6stderr\0" "\6stdin\0" "\6stdout\0"
-    "\7stpcpy\0" "\7stpncpy\0" "\6strcasestr\0" "\7strcat\0" "\7strchr\0" "\6strchrnul\0" "\7strcmp\0" "\7strcpy\0"
-    "\7strcspn\0" "\7strdup\0" "\6strerror\0" "\6strerrorname_np\0" "\1strlcat\0" "\1strlcpy\0" "\7strlen\0"
-    "\7strncat\0" "\7strncmp\0" "\7strncpy\0" "\7strndup\0" "\7strnlen\0" "\7strpbrk\0" "\7strrchr\0" "\7strsep\0"
-    "\7strspn\0" "\7strstr\0" "\7strtod\0" "\7strtof\0" "\7strtoimax\0" "\7strtok\0" "\7strtok_r\0" "\7strtol\0"
-    "\2strtold\0" "\7strtoll\0" "\7strtoul\0" "\7strtoull\0" "\7strtoumax\0" "\7swab\0" "\6swapoff\0" "\6swapon\0"
-    "\6swprintf\0" "\6swscanf\0" "\7symlink\0" "\6symlinkat\0" "\7sync\0" "\6sync_file_range\0" "\6syncfs\0"
-    "\6syscall\0" "\6sysinfo\0" "\7system\0" "\7tan\0" "\7tanf\0" "\7tanh\0" "\7tanhf\0" "\2tanhl\0" "\2tanl\0"
-    "\6tcdrain\0" "\6tcflow\0" "\6tcflush\0" "\7tcgetpgrp\0" "\6tcgetsid\0" "\6tcsendbreak\0" "\7tcsetpgrp\0"
-    "\7tdelete\0" "\6tdestroy\0" "\6tee\0" "\7telldir\0" "\7tempnam\0" "\7tfind\0" "\7tgamma\0" "\7tgammaf\0"
-    "\2tgammal\0" "\6thrd_create\0" "\6thrd_current\0" "\6thrd_detach\0" "\6thrd_equal\0" "\6thrd_exit\0"
-    "\6thrd_join\0" "\6thrd_sleep\0" "\6thrd_yield\0" "\7time\0" "\7timegm\0" "\7timelocal\0" "\6timer_create\0"
-    "\6timer_delete\0" "\6timer_getoverrun\0" "\6timer_gettime\0" "\6timer_settime\0" "\6timerfd_create\0"
-    "\6timerfd_gettime\0" "\6timerfd_settime\0" "\7times\0" "\7timespec_get\0" "\6timespec_getres\0" "\7timezone\0"
-    "\7tmpfile\0" "\6tmpfile64\0" "\7tmpnam\0" "\7toascii\0" "\7trunc\0" "\7truncate\0" "\6truncate64\0" "\7truncf\0"
-    "\2truncl\0" "\7tsearch\0" "\6tss_create\0" "\6tss_delete\0" "\6tss_get\0" "\6tss_set\0" "\7ttyname\0"
-    "\7ttyname_r\0" "\7twalk\0" "\7tzname\0" "\7tzset\0" "\7umask\0" "\6umount\0" "\6umount2\0" "\6uname\0"
-    "\7uncompress\0" "\7uncompress2\0" "\7unlink\0" "\6unlinkat\0" "\7unlockpt\0" "\7unsetenv\0" "\6unshare\0"
-    "\7uselocale\0" "\7usleep\0" "\7utime\0" "\6utimensat\0" "\7utimes\0" "\6utmpname\0" "\6vasprintf\0" "\6vdprintf\0"
-    "\6verr\0" "\6verrx\0" "\7vfork\0" "\6vmsplice\0" "\6vprintf\0" "\6vscanf\0" "\6vsnprintf\0" "\6vsprintf\0"
-    "\6vsscanf\0" "\6vswprintf\0" "\6vswscanf\0" "\6vwarn\0" "\6vwarnx\0" "\6vwprintf\0" "\6vwscanf\0" "\7wait\0"
-    "\6wait4\0" "\6waitid\0" "\7waitpid\0" "\6warn\0" "\6warnx\0" "\7wcpcpy\0" "\7wcpncpy\0" "\7wcscat\0" "\7wcschr\0"
-    "\7wcscmp\0" "\7wcscpy\0" "\7wcscspn\0" "\7wcsdup\0" "\7wcslcat\0" "\7wcslcpy\0" "\7wcslen\0" "\7wcsncat\0"
-    "\7wcsncmp\0" "\7wcsncpy\0" "\7wcsnlen\0" "\7wcspbrk\0" "\7wcsrchr\0" "\7wcsspn\0" "\7wcsstr\0" "\7wcstod\0"
-    "\7wcstof\0" "\7wcstoimax\0" "\7wcstok\0" "\7wcstol\0" "\2wcstold\0" "\7wcstoll\0" "\7wcstoul\0" "\7wcstoull\0"
-    "\7wcstoumax\0" "\7wmemchr\0" "\7wmemcmp\0" "\7wmemcpy\0" "\7wmemmove\0" "\6wmempcpy\0" "\7wmemset\0" "\6wprintf\0"
-    "\6write\0" "\7writev\0" "\6wscanf\0" "\7y0\0" "\6y0f\0" "\7y1\0" "\6y1f\0" "\7yn\0" "\6ynf\0" "\7zError\0"
-    "\7zlibCompileFlags\0" "\7zlibVersion\0";
+    "\7sqrt\0" "\7sqrtf\0" "\2sqrtl\0" "\7srand\0" "\7srand48\0" "\7srandom\0" "\6stat\0" "\6stat64\0" "\6statfs\0"
+    "\6statfs64\0" "\6statvfs\0" "\6statvfs64\0" "\6statx\0" "\6stderr\0" "\6stdin\0" "\6stdout\0" "\7stpcpy\0"
+    "\7stpncpy\0" "\6strcasestr\0" "\7strcat\0" "\7strchr\0" "\6strchrnul\0" "\7strcmp\0" "\7strcpy\0" "\7strcspn\0"
+    "\7strdup\0" "\6strerror\0" "\6strerrorname_np\0" "\1strlcat\0" "\1strlcpy\0" "\7strlen\0" "\7strncat\0"
+    "\7strncmp\0" "\7strncpy\0" "\7strndup\0" "\7strnlen\0" "\7strpbrk\0" "\7strrchr\0" "\7strsep\0" "\7strspn\0"
+    "\7strstr\0" "\7strtod\0" "\7strtof\0" "\7strtoimax\0" "\7strtok\0" "\7strtok_r\0" "\7strtol\0" "\2strtold\0"
+    "\7strtoll\0" "\7strtoul\0" "\7strtoull\0" "\7strtoumax\0" "\7swab\0" "\6swapoff\0" "\6swapon\0" "\6swprintf\0"
+    "\7symlink\0" "\6symlinkat\0" "\7sync\0" "\6sync_file_range\0" "\6syncfs\0" "\6syscall\0" "\6sysinfo\0" "\7system\0"
+    "\7tan\0" "\7tanf\0" "\7tanh\0" "\7tanhf\0" "\2tanhl\0" "\2tanl\0" "\6tcdrain\0" "\6tcflow\0" "\6tcflush\0"
+    "\7tcgetpgrp\0" "\6tcgetsid\0" "\6tcsendbreak\0" "\7tcsetpgrp\0" "\7tdelete\0" "\6tdestroy\0" "\6tee\0"
+    "\7telldir\0" "\7tempnam\0" "\7tfind\0" "\7tgamma\0" "\7tgammaf\0" "\2tgammal\0" "\6thrd_create\0"
+    "\6thrd_current\0" "\6thrd_detach\0" "\6thrd_equal\0" "\6thrd_exit\0" "\6thrd_join\0" "\6thrd_sleep\0"
+    "\6thrd_yield\0" "\7time\0" "\7timegm\0" "\7timelocal\0" "\6timer_create\0" "\6timer_delete\0"
+    "\6timer_getoverrun\0" "\6timer_gettime\0" "\6timer_settime\0" "\6timerfd_create\0" "\6timerfd_gettime\0"
+    "\6timerfd_settime\0" "\7times\0" "\7timespec_get\0" "\6timespec_getres\0" "\7timezone\0" "\7tmpfile\0"
+    "\6tmpfile64\0" "\7tmpnam\0" "\7toascii\0" "\7trunc\0" "\7truncate\0" "\6truncate64\0" "\7truncf\0" "\2truncl\0"
+    "\7tsearch\0" "\6tss_create\0" "\6tss_delete\0" "\6tss_get\0" "\6tss_set\0" "\7ttyname\0" "\7ttyname_r\0"
+    "\7twalk\0" "\7tzname\0" "\7tzset\0" "\7umask\0" "\6umount\0" "\6umount2\0" "\6uname\0" "\7uncompress\0"
+    "\7uncompress2\0" "\7unlink\0" "\6unlinkat\0" "\7unlockpt\0" "\7unsetenv\0" "\6unshare\0" "\7uselocale\0"
+    "\7usleep\0" "\7utime\0" "\6utimensat\0" "\7utimes\0" "\6utmpname\0" "\6vasprintf\0" "\6vdprintf\0" "\6verr\0"
+    "\6verrx\0" "\7vfork\0" "\6vmsplice\0" "\6vprintf\0" "\6vsnprintf\0" "\6vsprintf\0" "\6vswprintf\0" "\6vwarn\0"
+    "\6vwarnx\0" "\6vwprintf\0" "\7wait\0" "\6wait4\0" "\6waitid\0" "\7waitpid\0" "\6warn\0" "\6warnx\0" "\7wcpcpy\0"
+    "\7wcpncpy\0" "\7wcscat\0" "\7wcschr\0" "\7wcscmp\0" "\7wcscpy\0" "\7wcscspn\0" "\7wcsdup\0" "\7wcslcat\0"
+    "\7wcslcpy\0" "\7wcslen\0" "\7wcsncat\0" "\7wcsncmp\0" "\7wcsncpy\0" "\7wcsnlen\0" "\7wcspbrk\0" "\7wcsrchr\0"
+    "\7wcsspn\0" "\7wcsstr\0" "\7wcstod\0" "\7wcstof\0" "\7wcstoimax\0" "\7wcstok\0" "\7wcstol\0" "\2wcstold\0"
+    "\7wcstoll\0" "\7wcstoul\0" "\7wcstoull\0" "\7wcstoumax\0" "\7wmemchr\0" "\7wmemcmp\0" "\7wmemcpy\0" "\7wmemmove\0"
+    "\6wmempcpy\0" "\7wmemset\0" "\6wprintf\0" "\6write\0" "\7writev\0" "\7y0\0" "\6y0f\0" "\7y1\0" "\6y1f\0" "\7yn\0"
+    "\6ynf\0" "\7zError\0" "\7zlibCompileFlags\0" "\7zlibVersion\0";
 
 static const uint16_t census_offsets[] = {
     0, 7, 14, 28, 36, 58, 66, 88, 95, 116, 123, 144, 159, 178, 199, 220, 240, 255, 267, 275, 287, 297, 310, 322, 337,
@@ -260,26 +259,26 @@ static const uint16_t census_offsets[] = {
     10799, 10810, 10823, 10834, 10844, 10856, 10863, 10872, 10886, 10896, 10904, 10910, 10920, 10930, 10939, 10948,
     10958, 10967, 10976, 10987, 10999, 11011, 11019, 11032, 11040, 11048, 11057, 11066, 11074, 11084, 11095, 11105,
     11118, 11129, 11141, 11152, 11158, 11165, 11172, 11179, 11186, 11194, 11202, 11208, 11215, 11223, 11232, 11242,
-    11252, 11260, 11269, 11278, 11287, 11298, 11309, 11322, 11329, 11353, 11377, 11396, 11410, 11426, 11446, 11469,
-    11488, 11504, 11524, 11537, 11545, 11554, 11562, 11570, 11578, 11585, 11597, 11603, 11613, 11625, 11635, 11644,
-    11652, 11667, 11676, 11684, 11693, 11703, 11713, 11721, 11732, 11744, 11757, 11765, 11777, 11788, 11799, 11806,
-    11815, 11824, 11837, 11850, 11863, 11873, 11884, 11895, 11905, 11916, 11929, 11941, 11949, 11961, 11971, 11985,
-    11993, 12003, 12013, 12020, 12028, 12035, 12043, 12053, 12066, 12078, 12088, 12097, 12110, 12124, 12138, 12149,
-    12161, 12175, 12184, 12197, 12202, 12210, 12219, 12228, 12234, 12240, 12247, 12254, 12260, 12267, 12277, 12285,
-    12297, 12305, 12314, 12320, 12327, 12334, 12341, 12350, 12359, 12367, 12373, 12381, 12389, 12399, 12408, 12419,
-    12426, 12434, 12441, 12449, 12457, 12466, 12478, 12486, 12494, 12505, 12513, 12521, 12530, 12538, 12548, 12565,
-    12574, 12583, 12591, 12600, 12609, 12618, 12627, 12636, 12645, 12654, 12662, 12670, 12678, 12686, 12694, 12705,
-    12713, 12723, 12731, 12740, 12749, 12758, 12768, 12779, 12785, 12794, 12802, 12812, 12821, 12830, 12841, 12847,
-    12864, 12872, 12881, 12890, 12898, 12903, 12909, 12915, 12922, 12929, 12935, 12944, 12952, 12961, 12972, 12982,
-    12995, 13006, 13015, 13025, 13030, 13039, 13048, 13055, 13063, 13072, 13081, 13094, 13108, 13121, 13133, 13144,
-    13155, 13167, 13179, 13185, 13193, 13204, 13218, 13232, 13250, 13265, 13280, 13296, 13313, 13330, 13337, 13351,
-    13368, 13378, 13387, 13398, 13406, 13415, 13422, 13432, 13444, 13452, 13460, 13469, 13481, 13493, 13502, 13511,
-    13520, 13531, 13538, 13546, 13553, 13560, 13568, 13577, 13584, 13596, 13609, 13617, 13627, 13637, 13647, 13656,
-    13667, 13675, 13682, 13693, 13701, 13711, 13722, 13732, 13738, 13745, 13752, 13762, 13771, 13779, 13790, 13800,
-    13809, 13820, 13830, 13837, 13845, 13855, 13864, 13870, 13877, 13885, 13894, 13900, 13907, 13915, 13924, 13932,
-    13940, 13948, 13956, 13965, 13973, 13982, 13991, 13999, 14008, 14017, 14026, 14035, 14044, 14053, 14061, 14069,
-    14077, 14085, 14096, 14104, 14112, 14121, 14130, 14139, 14149, 14160, 14169, 14178, 14187, 14197, 14207, 14216,
-    14225, 14232, 14240, 14248, 14252, 14257, 14261, 14266, 14270, 14275, 14283, 14301,
+    11252, 11260, 11269, 11278, 11287, 11298, 11309, 11322, 11346, 11370, 11389, 11403, 11419, 11439, 11462, 11481,
+    11497, 11517, 11530, 11538, 11547, 11555, 11563, 11571, 11578, 11590, 11596, 11606, 11618, 11628, 11637, 11645,
+    11660, 11669, 11677, 11686, 11696, 11706, 11714, 11725, 11737, 11750, 11758, 11770, 11781, 11792, 11799, 11808,
+    11817, 11830, 11843, 11856, 11866, 11877, 11888, 11898, 11909, 11922, 11934, 11942, 11954, 11964, 11978, 11986,
+    11996, 12006, 12013, 12021, 12028, 12036, 12046, 12059, 12071, 12081, 12090, 12103, 12117, 12131, 12142, 12154,
+    12168, 12177, 12190, 12195, 12203, 12212, 12221, 12227, 12233, 12240, 12247, 12253, 12260, 12270, 12278, 12290,
+    12298, 12307, 12313, 12320, 12327, 12334, 12343, 12352, 12358, 12366, 12374, 12384, 12393, 12404, 12411, 12419,
+    12426, 12434, 12442, 12451, 12463, 12471, 12479, 12490, 12498, 12506, 12515, 12523, 12533, 12550, 12559, 12568,
+    12576, 12585, 12594, 12603, 12612, 12621, 12630, 12639, 12647, 12655, 12663, 12671, 12679, 12690, 12698, 12708,
+    12716, 12725, 12734, 12743, 12753, 12764, 12770, 12779, 12787, 12797, 12806, 12817, 12823, 12840, 12848, 12857,
+    12866, 12874, 12879, 12885, 12891, 12898, 12905, 12911, 12920, 12928, 12937, 12948, 12958, 12971, 12982, 12991,
+    13001, 13006, 13015, 13024, 13031, 13039, 13048, 13057, 13070, 13084, 13097, 13109, 13120, 13131, 13143, 13155,
+    13161, 13169, 13180, 13194, 13208, 13226, 13241, 13256, 13272, 13289, 13306, 13313, 13327, 13344, 13354, 13363,
+    13374, 13382, 13391, 13398, 13408, 13420, 13428, 13436, 13445, 13457, 13469, 13478, 13487, 13496, 13507, 13514,
+    13522, 13529, 13536, 13544, 13553, 13560, 13572, 13585, 13593, 13603, 13613, 13623, 13632, 13643, 13651, 13658,
+    13669, 13677, 13687, 13698, 13708, 13714, 13721, 13728, 13738, 13747, 13758, 13768, 13779, 13786, 13794, 13804,
+    13810, 13817, 13825, 13834, 13840, 13847, 13855, 13864, 13872, 13880, 13888, 13896, 13905, 13913, 13922, 13931,
+    13939, 13948, 13957, 13966, 13975, 13984, 13993, 14001, 14009, 14017, 14025, 14036, 14044, 14052, 14061, 14070,
+    14079, 14089, 14100, 14109, 14118, 14127, 14137, 14147, 14156, 14165, 14172, 14180, 14184, 14189, 14193, 14198,
+    14202, 14207, 14215, 14233,
 };
 
 static int census_host_same(const char *name) {
