@@ -107,9 +107,9 @@ handle lookup, and the API 33 callbacks (`onCharacteristicChanged(gatt, c, value
 
 ### Where each behaviour comes from
 
-The Android SDK's sources (`android-33`, `android-36`) hold the framework's side, which runs as it is. The system
+The Android SDK's sources (`android-33`, `android-36`, `android-37`) hold the framework's side, which runs as it is. The system
 side (`packages/modules/Bluetooth/android/app`: `GattService`, `ScanController`, `AppScanStats`, `Utils`) is not in
-the SDK; what apksim does there follows that code as of Android 14-16, and the rest is apksim's choice:
+the SDK; what apksim does there follows that code as of Android 14-17, and the rest is apksim's choice:
 
 | Behaviour | Source |
 |---|---|

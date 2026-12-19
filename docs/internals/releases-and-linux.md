@@ -159,9 +159,9 @@ bionic→glibc shim and a JNI bridge; `elfloader.c` is shared, with `#ifdef`s. O
 and on the Mac Darwin's TPIDRRO_EL0 belongs to the host, so the loader rewrites Android code's `mrs xN, tpidr_el0`
 into `adrp` of a read-only page after each module (stack guard at +0x28, TLSDESC offsets from it), and on Linux the
 shim boxes `pthread_mutex_t`/`pthread_attr_t` (glibc's are bigger there).
-Robolectric's Android 15+ runtime is android-all's `libandroid_runtime`; our android-all build has none for
-linux/aarch64, so arm64 images take it from its respin (`gradle linuxArm64Runtime` into `work/linux-arm64`, see
-`build.gradle.kts`). Google's Android build tools are x86_64-only on Linux: arm64 CI jobs get the test APKs from an
+Robolectric's Android 15+ runtime is android-all's `libandroid_runtime`; arm64 images extract `native/linux/aarch64/`
+from the android-all jar (`gradle linuxArm64Runtime` into `work/linux-arm64`, see `build.gradle.kts`). Google's Android
+build tools are x86_64-only on Linux: arm64 CI jobs get the test APKs from an
 x86_64 job, and have no adb. Use JDK 24 there: JDK 25's AOT record mode rejects translated classes. See docs/linux-docker.md.
 Memory in the image (docs/linux-docker.md "Memory", docs/perf-plan.md "Memory in the Linux image"): an idle instance of
 the test app is ~330 MB resident on arm64, ~200 of it private (413 and 324 before the heap trim, the cache in place and

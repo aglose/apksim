@@ -98,7 +98,7 @@ public class StubCensus {
     Path lib = root.resolve("work/runtime/lib");
     Path framework = find(lib, "android-all-instrumented-");
     List<Path> shadowJars = new ArrayList<>();
-    for (String pre : new String[] {"shadows-framework-", "robolectric-4", "shadowapi-", "resources-4", "sandbox-", "utils-"}) {
+    for (String pre : new String[] {"shadows-framework-", "robolectric-4", "shadowapi-", "resources-4", "sandbox-", "utils-4"}) {
       Path p = findOpt(lib, pre);
       if (p != null) shadowJars.add(p);
     }
@@ -255,15 +255,46 @@ public class StubCensus {
   }
 
   static Path find(Path dir, String prefix) throws IOException {
-    Path p = findOpt(dir, prefix);
-    if (p == null) throw new IllegalStateException("no " + prefix + "*.jar in " + dir);
-    return p;
+    List<Path> hits = findAll(dir, prefix);
+    if (hits.isEmpty()) throw new IllegalStateException("no " + prefix + "*.jar in " + dir);
+    if (hits.size() > 1) {
+      throw new IllegalStateException("multiple " + prefix + "*.jar in " + dir + ": " + hits
+          + " (run scripts/setup.sh or gradle deps to remove stale jars)");
+    }
+    return hits.get(0);
   }
 
   static Path findOpt(Path dir, String prefix) throws IOException {
+    List<Path> hits = findAll(dir, prefix);
+    return hits.isEmpty() ? null : hits.get(hits.size() - 1);
+  }
+
+  private static List<Path> findAll(Path dir, String prefix) throws IOException {
     try (var s = Files.list(dir)) {
-      return s.filter(f -> f.getFileName().toString().startsWith(prefix) && f.toString().endsWith(".jar")).sorted().findFirst().orElse(null);
+      return s.filter(f -> f.getFileName().toString().startsWith(prefix) && f.toString().endsWith(".jar"))
+          .sorted(StubCensus::compareVersions)
+          .toList();
     }
+  }
+
+  private static int compareVersions(Path a, Path b) {
+    String sa = a.getFileName().toString(), sb = b.getFileName().toString();
+    int i = 0, j = 0;
+    while (i < sa.length() && j < sb.length()) {
+      char ca = sa.charAt(i), cb = sb.charAt(j);
+      if (Character.isDigit(ca) && Character.isDigit(cb)) {
+        int i0 = i, j0 = j;
+        while (i < sa.length() && Character.isDigit(sa.charAt(i))) i++;
+        while (j < sb.length() && Character.isDigit(sb.charAt(j))) j++;
+        int c = Long.compare(Long.parseLong(sa.substring(i0, i)), Long.parseLong(sb.substring(j0, j)));
+        if (c != 0) return c;
+      } else {
+        if (ca != cb) return Character.compare(ca, cb);
+        i++;
+        j++;
+      }
+    }
+    return Integer.compare(sa.length(), sb.length());
   }
 
   static List<Native> readNatives(Path jar) throws IOException {

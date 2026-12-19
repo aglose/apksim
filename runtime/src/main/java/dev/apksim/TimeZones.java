@@ -257,5 +257,19 @@ final class TimeZones {
       checkLimit();
       super.setExactAndAllowWhileIdle(type, triggerAtMs, tag, executor, workSource, listener);
     }
+
+    /** Android 17 public 5-arg overload calls setImpl directly; Robolectric 4.18.1 shadows only the 6-arg WorkSource one. */
+    @Implementation(minSdk = 37)
+    protected void setExactAndAllowWhileIdle(
+        int type,
+        long triggerAtMillis,
+        String tag,
+        java.util.concurrent.Executor executor,
+        android.app.AlarmManager.OnAlarmListener listener) {
+      java.util.Objects.requireNonNull(tag);
+      java.util.Objects.requireNonNull(executor);
+      java.util.Objects.requireNonNull(listener);
+      setExactAndAllowWhileIdle(type, triggerAtMillis, tag, executor, null, listener);
+    }
   }
 }

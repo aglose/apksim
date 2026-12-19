@@ -41,8 +41,8 @@ pipeline would not put them on the grid. The 5-9 ms rasters are the owner's effe
 ## What the shipped library is
 
 `work/runtime/libandroid_runtime.dylib` is not built here: `scripts/prepare-runtime.sh` unpacks it from
-`android-all-instrumented-16-robolectric-13921718-i7.jar` (`native/mac/aarch64/`, 18 MB, everything linked in
-statically, 327 exported symbols). It has no GPU code at all:
+the framework jar (at the time of this spike `android-all-instrumented-16-robolectric-13921718-i7.jar`,
+`native/mac/aarch64/`, 18 MB, everything linked in statically, 327 exported symbols). It has no GPU code at all:
 
 - Skia's Ganesh sources are in `external/skia/Android.bp`'s `android:` block only; the `darwin:` block adds four
   files (a codec, debug output, an image generator, file access).

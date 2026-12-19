@@ -7,7 +7,7 @@ title: "Run Android UI tests in Docker without KVM"
 
 apksim's Linux image, `ghcr.io/aglose/apksim:VERSION`, runs an app APK and its androidTest APK (Espresso, Compose UI,
 UiAutomator) headless in an ordinary container. There is no emulator and no virtual machine in it: the app and its
-tests run as one process on the Android 16 (API 36) framework, so the container needs no `/dev/kvm` and no
+tests run as one process on the Android 17 (API 37) framework, so the container needs no `/dev/kvm` and no
 `--privileged`. It runs on x86_64 and arm64 CI runners, GitHub's `ubuntu-24.04` and `ubuntu-24.04-arm` among them.
 
 In a large app's own CI (2026-11-04, apksim 0.5.0), all 4,111 of its device tests passed in the image on a GitHub
@@ -124,11 +124,11 @@ The full table is in [the Linux image reference](linux-docker.md#what-differs-fr
 
 ## When you still need an emulator
 
-Tests run the Robolectric way on API 36, on a simulated clock, not on a device. Keep an emulator, or a real device,
+Tests run the Robolectric way on API 37, on a simulated clock, not on a device. Keep an emulator, or a real device,
 for:
 
 - anything that measures a real device, such as startup time;
-- behaviour of an older Android version: apksim runs one, Android 16 (API 36);
+- behaviour of an older Android version: apksim runs one, Android 17 (API 37);
 - code that needs Google Play Services, which is not present;
 - tests that wait on another process of the app: one app runs in one process here.
 

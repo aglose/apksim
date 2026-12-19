@@ -1,6 +1,6 @@
 package org.robolectric.res.android;
 
-// apksim's copy of Robolectric 4.17's FileMap, ahead of it on the class path.
+// apksim's copy of Robolectric 4.18.1's FileMap, ahead of it on the class path.
 // Adds createFromHandle() so entries are read directly from ZipArchiveHandle's read-only MappedByteBuffer without
 // keeping a java.util.zip.ZipFile open. Keeps all original package-private methods and fields intact.
 

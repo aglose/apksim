@@ -33,7 +33,7 @@ cp "$ROOT/work/apksim.jar" "$CTX/apksim.jar"
 # The clips the build stage's decoder checks (native/linux/avdecoder_check.c, avaudio_check.c) decode; they are not shipped.
 mkdir -p "$CTX/media"
 cp "$ROOT"/testapks/media-fixture/clip.h264 "$ROOT"/testapks/media-fixture/clip.h265 "$ROOT"/testapks/media-fixture/clip.aac "$ROOT"/testapks/media-fixture/clip.mp3 "$CTX/media/"
-# arm64: android-all's libandroid_runtime for linux/aarch64 comes from another build of it (build.gradle.kts).
+# arm64: extract android-all's native/linux/aarch64/libandroid_runtime.so (build.gradle.kts).
 mkdir -p "$CTX/linux-arm64"
 if [[ " $* " == *linux/arm64* ]]; then
   if [[ ! -e "$ROOT/work/linux-arm64/libandroid_runtime.so" ]]; then

@@ -220,7 +220,7 @@ def hang(state, c, m):
             return
         print(f'Full thread dump Fake VM:\n\n"main" #1 prio=5\n   java.lang.Thread.State: TIMED_WAITING\n'
               f'\tat {c}.{m}({c}.java:1)\n{bottom}\tat org.junit.runners.ParentRunner.run(ParentRunner.java:1)\n\n'
-              + (f'"SDK 36 Main Thread" #3 prio=5\n   java.lang.Thread.State: WAITING\n\tat p.Waiter.parked(Waiter.java:1)\n'
+              + (f'"SDK 37 Main Thread" #3 prio=5\n   java.lang.Thread.State: WAITING\n\tat p.Waiter.parked(Waiter.java:1)\n'
                  f'{bottom}\tat org.junit.runners.ParentRunner.run(ParentRunner.java:2)\n\n' if deep else "")
               + f'"Reference Handler" #2 daemon\n   java.lang.Thread.State: RUNNABLE\n\nJNI global refs: 1, weak refs: 0',
               flush=True)
@@ -472,7 +472,7 @@ INTERRUPT_AFTER = {"interrupt-spawn": (0.1, None), "interrupt-parallel": (0.1, N
 TIMED_OUT = ["timed out after 2 s", "at p.C000.m1(p.C000.java:1)", "hangs in a test"]
 # hang-long-stack's: the stderr stack's header and top frame, its bottom cut, and the second JUnit thread's top.
 LONG_STACK = ["java.lang.IllegalStateException: listener waited here\n\tat p.Waiter.stuckHere(Waiter.java:7)\n",
-              "more lines of this stack]", '"SDK 36 Main Thread" #3', "at p.Waiter.parked(Waiter.java:1)"]
+              "more lines of this stack]", '"SDK 37 Main Thread" #3', "at p.Waiter.parked(Waiter.java:1)"]
 # hang-deep-cause's: the wrapper's header, and the cause's header and frame past the wrapper's cut lines.
 DEEP_CAUSE = ["java.lang.RuntimeException: wrapper\n", "more lines of this stack]",
               "Caused by: java.io.IOException: root cause message\n\tat p.Root.thrown(Root.java:9)\n"]

@@ -1,6 +1,6 @@
 package org.robolectric.res.android;
 
-// apksim's copy of Robolectric 4.17's ZipFileRO, ahead of it on the class path.
+// apksim's copy of Robolectric 4.18.1's ZipFileRO, ahead of it on the class path.
 // Opens archives through the mapped ZipArchiveHandle (zero ZipFile$Source / localHeaderOffsets heap bloat) and
 // removes the throwing finalize() stub so instances are not retained on the Finalizer queue.
 

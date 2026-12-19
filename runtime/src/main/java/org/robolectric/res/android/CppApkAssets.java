@@ -1,6 +1,6 @@
 package org.robolectric.res.android;
 
-// apksim's copy of Robolectric 4.17's CppApkAssets, ahead of it on the class path. Two changes. In LoadImpl: the
+// apksim's copy of Robolectric 4.18.1's CppApkAssets, ahead of it on the class path. Two changes. In LoadImpl: the
 // resource table is handed to LoadedArsc as a mapped file (dev.apksim.MappedResources) rather than read into a
 // byte[] on the Java heap (the framework's is 16.7 MB in every process). When it cannot be mapped, or with
 // -Dapksim.mappedResources=false, LoadImpl does what Robolectric's does. And ForEachFile (AssetManager.list) answers

@@ -154,7 +154,7 @@ hour): `-Dorg.gradle.jvmargs=-Xmx10g` finished in a minute.
 - **UiAutomator** (`ShadowSimUiAutomation`): the window tree from the process's own windows, linked to the views
   with `setQueryFromAppProcessEnabled` so UiAutomator walks the real view and Compose tree; clicks by injection;
   `setOrientation*` as a configuration change; `waitForIdle` on the simulated clock.
-- **Running the suites at all:** every test on API 36 (an app targeting 37 left Robolectric with no tests to run);
+- **Running the suites at all:** every test on API 37 (an app targeting 38 left Robolectric with no tests to run);
   test classes found from their bytes, not reflection (it broke a framework class before the sandbox existed,
   failing a whole suite); library test APKs without a launcher activity.
 - **Two translator miscompilations** (every app, not only tests): ints and floats typed as references and dropped,

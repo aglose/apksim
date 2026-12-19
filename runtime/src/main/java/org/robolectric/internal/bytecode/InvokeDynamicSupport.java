@@ -13,7 +13,7 @@ import java.util.Map;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
- * apksim's copy of Robolectric 4.17's InvokeDynamicSupport, ahead of it on the class path: the bootstrap every
+ * apksim's copy of Robolectric 4.18.1's InvokeDynamicSupport, ahead of it on the class path: the bootstrap every
  * framework method's trampoline links through. Same entry points, same choice of target (the shadow method, or the
  * original), but bound straight to it.
  *

@@ -1,6 +1,6 @@
 package org.robolectric.res.android;
 
-// apksim's copy of Robolectric 4.17's ZipArchiveHandle, ahead of it on the class path.
+// apksim's copy of Robolectric 4.18.1's ZipArchiveHandle, ahead of it on the class path.
 // Replaces the per-archive ZipFile (2.5-8.5 MB of ZipFile$Source CEN/entries/table on the Java heap) and
 // FileMap.guessDataOffsets' HashMap<String, Long> (~4.3 MB for the framework jar's ~20k non-class entries) with a
 // read-only MappedByteBuffer of the archive (clean shared file pages: 0 dirty footprint) and a compact open-addressed

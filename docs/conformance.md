@@ -281,7 +281,8 @@ allowed, each library's androidTest APK goes through the same script and its tab
 
 ## An app that targets 28: API 30, API 36 and apksim (2026-11-13)
 
-A consumer's app has `targetSdk 28` and its CI emulators run API 30 (Android 11); apksim runs the API 36 framework. Two
+A consumer's app has `targetSdk 28` and its CI emulators run API 30 (Android 11); at the time of this comparison apksim
+ran the API 36 framework (now API 37). Two
 layers differ: **target-gated behaviour** (what the platform does for an app of an older target) and **ungated changes**
 between Android 11 and 16. Both are measured with the test app built for target 28 on three: `ApksimCmp30` (AGENTS.md
 "Comparing with the emulator"), the shared `ApksimCmp36` (`emulator-5580`) and apksim.

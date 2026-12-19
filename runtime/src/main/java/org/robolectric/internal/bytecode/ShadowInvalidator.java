@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * apksim's copy of Robolectric 4.17's ShadowInvalidator, ahead of it on the class path. The same, plus one step: the
+ * apksim's copy of Robolectric 4.18.1's ShadowInvalidator, ahead of it on the class path. The same, plus one step: the
  * classes it invalidates also have their directly bound call sites reset (InvokeDynamicSupport.invalidated), since
  * those carry no SwitchPoint guard.
  */

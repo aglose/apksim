@@ -1,6 +1,6 @@
 package org.robolectric.android.controller;
 
-// apksim's copy of Robolectric 4.17's ActivityController, ahead of it on the class path. Two changes:
+// apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Two changes:
 // 1. In configurationChange: the System.gc() after the old activity is destroyed runs only in test runs. In a running
 //    instance it was a full stop-the-world collection inside every rotation, appearance, locale or font-scale change
 //    that recreates an activity (any in the stack, shown or not): ~60 ms on the test app's heap, 180-250 ms with
@@ -11,7 +11,6 @@ package org.robolectric.android.controller;
 //    constructor-injected activities (no default no-arg constructor) survive window resize, configuration changes and
 //    ActivityScenario.recreate() (issue 867).
 
-import static android.os.Build.VERSION_CODES.M;
 import static android.os.Build.VERSION_CODES.N_MR1;
 import static android.os.Build.VERSION_CODES.O_MR1;
 import static android.os.Build.VERSION_CODES.P;

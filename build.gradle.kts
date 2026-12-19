@@ -18,9 +18,24 @@ dependencies {
     linuxArm64Runtime("org.robolectric:android-all-instrumented:17-robolectric-16653203-i7") { isTransitive = false }
 }
 tasks.register<Copy>("deps") {
-    // An earlier version of the compat jar left in work/lib would be a second match for prepare-runtime.sh and the image.
-    doFirst { delete(fileTree("work/lib") { include("nativeruntime-dist-compat-*.jar") }) }
-    from(configurations.runtimeClasspath)
+    // Delete any stale *.jar / *.aar left from an earlier Robolectric or android-all version, while keeping
+    // unpacked .jar twins of resolved .aar files (setup.sh / linux-build unpack .aar -> .jar right after `deps`).
+    val runtimeCp = configurations.runtimeClasspath
+    fun keepNames(): Set<String> {
+        val resolved = runtimeCp.get().files.map { it.name }.toSet()
+        return resolved + resolved.filter { it.endsWith(".aar") }.map { it.removeSuffix(".aar") + ".jar" }
+    }
+    outputs.upToDateWhen {
+        val keep = keepNames()
+        fileTree("work/lib") { include("*.jar", "*.aar") }.files.all { it.name in keep }
+    }
+    doFirst {
+        val keep = keepNames()
+        fileTree("work/lib") { include("*.jar", "*.aar") }.files
+            .filter { it.name !in keep }
+            .forEach { delete(it) }
+    }
+    from(runtimeCp)
     into("work/lib")
     // The JVM's AOT cache skips every class of a signed jar, and Bouncy Castle's (~670 classes, loaded by Robolectric's
     // test environment in every launch and test process) is signed. Without its signature files the cache holds them:

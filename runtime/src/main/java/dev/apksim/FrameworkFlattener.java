@@ -1031,7 +1031,7 @@ public final class FrameworkFlattener {
         byte[] framed = upgradeToV8WithFrames(raw);
         out.put(genName.replace('.', '/') + ".class", framed);
       } catch (Throwable ignored) {
-        // Optional/older-API target class not present in API 36: falls back to runtime generation if ever used.
+        // Optional/older-API target class not present in API 37: falls back to runtime generation if ever used.
       }
     }
     return out;

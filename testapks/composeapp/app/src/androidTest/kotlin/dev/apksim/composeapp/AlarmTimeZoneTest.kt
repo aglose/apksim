@@ -71,4 +71,50 @@ class AlarmTimeZoneTest {
     alarms.setTimeZone("")
     assertEquals(before, TimeZone.getDefault().id)
   }
+
+  @Test
+  fun setExactAndAllowWhileIdleWithExecutorSchedulesAndCancelsOnApi37() {
+    assumeTrue("5-arg setExactAndAllowWhileIdle(Executor, OnAlarmListener) is public from API 37", Build.VERSION.SDK_INT >= 37)
+    val ui = InstrumentationRegistry.getInstrumentation().uiAutomation
+    fun dumpsysAlarm(): String =
+      android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys alarm"))
+        .use { it.readBytes().decodeToString() }
+
+    val listener = AlarmManager.OnAlarmListener { }
+    val exec = java.util.concurrent.Executor { it.run() }
+    val triggerAt = android.os.SystemClock.elapsedRealtime() + 60_000L
+    try {
+      alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, "apksim-exact-idle", exec, listener)
+      val out = dumpsysAlarm()
+      org.junit.Assert.assertTrue("expected scheduled alarm in dumpsys alarm:\n$out",
+        out.contains("apksim-exact-idle") && out.contains("window=0") && out.contains("flags=0x4"))
+    } finally {
+      alarms.cancel(listener)
+    }
+    val afterCancel = dumpsysAlarm()
+    org.junit.Assert.assertFalse("expected cancelled alarm removed from dumpsys alarm:\n$afterCancel",
+      afterCancel.contains("apksim-exact-idle"))
+
+    // Null checks match AOSP Android 17's Objects.requireNonNull guards (invoked via reflection past @NonNull).
+    val m = AlarmManager::class.java.getMethod(
+      "setExactAndAllowWhileIdle",
+      Int::class.javaPrimitiveType,
+      Long::class.javaPrimitiveType,
+      String::class.java,
+      java.util.concurrent.Executor::class.java,
+      AlarmManager.OnAlarmListener::class.java,
+    )
+    for (args in listOf(
+      arrayOf<Any?>(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, null, exec, listener),
+      arrayOf<Any?>(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, "t", null, listener),
+      arrayOf<Any?>(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, "t", exec, null),
+    )) {
+      try {
+        m.invoke(alarms, *args)
+        throw AssertionError("expected NullPointerException")
+      } catch (e: java.lang.reflect.InvocationTargetException) {
+        if (e.targetException !is NullPointerException) throw e.targetException
+      }
+    }
+  }
 }

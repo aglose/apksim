@@ -1,6 +1,6 @@
 package org.robolectric.util.reflector;
 
-// apksim's copy of Robolectric 4.17's Reflector, ahead of utils-reflector on the class path.
+// apksim's copy of Robolectric 4.18.1's Reflector, ahead of utils-reflector on the class path.
 // Checks for build-time pre-generated $$ApksimReflector classes (emitted into android-all-flat.jar by
 // FrameworkFlattener) before touching ReflectorClassWriter / org.objectweb.asm. This keeps ~43 ASM classes out of
 // memory on warm-cache / per-APK AOT launches and moves ~50+ $$Reflector$$ proxy classes from unshared private

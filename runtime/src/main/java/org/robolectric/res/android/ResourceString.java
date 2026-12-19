@@ -30,7 +30,7 @@ import java.nio.charset.Charset;
 /**
  * Provides utilities to decode/encode a String packed in an arsc resource file.
  *
- * <p>apksim's copy of Robolectric 4.17's ResourceString, ahead of it on the class path. One change: {@link
+ * <p>apksim's copy of Robolectric 4.18.1's ResourceString, ahead of it on the class path. One change: {@link
  * #decodeString} also takes a buffer with no backing array (a mapped resource table, see
  * dev.apksim.MappedResources), copying the string's bytes out of it first; a heap buffer is read as before.
  */

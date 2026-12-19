@@ -163,7 +163,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - The copies name Guava (and errorprone's annotations) as `apksim.relocated.com.google...`, as the relocated
   Robolectric jars in `work/runtime/lib` do (translator-and-caches.md "The runtime's libraries"): a fresh copy's
   `com.google.common` imports must be changed the same way, or it compiles against nothing.
-- `org.robolectric.res.android.ZipArchiveHandle`, `ZipFileRO` and `FileMap` (apksim's copies of Robolectric 4.17's,
+- `org.robolectric.res.android.ZipArchiveHandle`, `ZipFileRO` and `FileMap` (apksim's copies of Robolectric 4.18.1's,
   ahead of them on the class path): replace per-archive `java.util.zip.ZipFile` + `localHeaderOffsets`
   `HashMap<String, Long>` (2.5-8.5 MB of `ZipFile$Source` CEN/entries/table + ~4.3 MB of boxed header offsets per
   process) with a read-only `MappedByteBuffer` and a compact open-addressed `int[]` hash table of CEN offsets (~256 KB
@@ -173,7 +173,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `MappedResources.table` slices stored `resources.arsc` or inflates deflated ones straight from the mapped archive.
   Re-copy and re-apply on Robolectric upgrades.
 - `MappedResources`, `org.robolectric.res.android.CppApkAssets` and `ResourceString` (apksim's copies of
-  Robolectric 4.17's, ahead of them on the class path): a `resources.arsc` is a mapped file, not a `byte[]` on the
+  Robolectric 4.18.1's, ahead of them on the class path): a `resources.arsc` is a mapped file, not a `byte[]` on the
   heap. Robolectric inflates the framework's table (16.7 MB, the largest object of an idle instance's heap) and
   reads the app's own into arrays in every process; `CppApkAssets.LoadImpl`, the one place a table becomes a buffer,
   now asks `MappedResources.table` first. A stored table (an APK's) is mapped where it lies in the APK
