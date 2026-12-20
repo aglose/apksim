@@ -1411,6 +1411,8 @@ def check_remembered():
         check("tests remembered", sorted("#".join(t) for t in kept.read()), suite)
         check("the second run starts with", classes(run("the second run", *one, planned=True)[0])[:3], first)
         was = read(kept.path)
+        run("movie", *one, "--record", "all", "--record-dir", os.path.join(d, "movies"), planned=True, promised=False)
+        check("a recording keeps the old times", read(kept.path), was)
         check("--timings off", run("--timings off", *one, "--timings", "off", promised=False)[0], suite)
         with open(os.path.join(d, "empty.xml"), "w") as f:
             f.write("<testsuite/>")

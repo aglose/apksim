@@ -124,7 +124,8 @@ once the suite is listed, as `--timings` would (`--isolate` was tried too: no ga
 returns whether `recalled()` would then plan the same run, so that the block at the end promises it only where it is so.
 `size_run` does not use them: it runs before the listing, and a record of ten tests would size the whole suite. "alone"
 figures are the test's own seconds (`PHASES`, or the report's for a plain process that ran one test), and `ALONE_SECONDS`
-is added where a process of its own is planned. `flake-hunt.py` passes `--timings off`. The package names come from
+is added where a process of its own is planned. Runs with probes or movies do not update the record.
+`flake-hunt.py` passes `--timings off` and `throughput.py` sets `APKSIM_TIMINGS=off` for each run. The package names come from
 `subsystem-audit.py`'s manifest reader (5-13 ms for both APKs). `instrument-check.py remembered` checks all of it.
 
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and

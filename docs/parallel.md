@@ -192,8 +192,8 @@ A first run says nothing and runs as ever. A later one prints the line above, an
 cuts inside a class. The XML says where each test ran, and `--replay-worker` runs a failed one after the same tests again. To plan
 several runs alike, give them one `--timings XML` (it is never topped up with remembered times), or `--timings off`.
 
-**What is kept:** one JSON file a suite, `timings/TESTPACKAGE-HASH.times.json` in the state folder (`work/`, `~/.apksim`, or
-`$APKSIM_HOME`).
+**What is kept:** one JSON file a suite, `timings/TESTPACKAGE-HASH.times.json` in the state folder (`$APKSIM_HOME` if set, otherwise
+`work/` in a checkout, `~/Library/Application Support/apksim` for a Mac release or `/opt/apksim/work` in the image).
 
 - The suite is the app's and the test APK's package names, not the APKs' bytes, which every build changes. Runs of parts of it (`-e class`, `--affected-by`, a
   shard) add to the same record. It is used once it knows four fifths of the tests about to run: the others count as the median, and from few tests that
@@ -203,7 +203,8 @@ several runs alike, give them one `--timings XML` (it is never topped up with re
 - A test measured again moves halfway to the new figure: a run on a busy machine does not upset the plan, and a test that did change is
   three quarters known after two runs.
 - Passed and skipped tests only. One that failed ended early or waited out a timeout, so its last good time stays, and one that has
-  none counts as the median. Of a retried test the last attempt counts. A run that is interrupted keeps nothing.
+  none counts as the median. Of a retried test the last attempt counts. Interrupted runs and runs with `--coverage`, `--record-deps` or `--record` keep nothing.
+  `throughput.py` disables remembered times so the warm-up and earlier runs cannot change a later run's plan.
 - Tests and suites that have not run for 60 days are dropped, as is what is over 20,000 tests a suite or 100 suites. The test app's 969 tests take 84 KB.
 
 Runs that end together each add theirs (a lock, then a new file renamed into place). Nothing here can fail a run or makes it say

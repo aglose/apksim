@@ -1655,6 +1655,8 @@ def recalled(a, tests, alone):
 def remember(a, results):
     """Adds this run's test times to the suite's record: whether the same --workers run would now be planned by it. Those of
     tests that passed or were skipped: one that failed ended early, or waited out a timeout."""
+    if a.coverage or a.record_deps or a.record:  # timing a probe or recording would change the next ordinary run
+        return False
     if not REMEMBERED[0] or any(k == "log" for k, _ in a.e):  # (-e log true only lists)
         return False
     apart, ran = [re.compile(rx) for rx in a.isolate_classes], {}
@@ -2130,7 +2132,10 @@ def main():
     if GATES:
         print(f"APKSIM_JOBS={GATES[0].slots:g}: {len(WAITED)} waits for a slot, {sum(WAITED):.1f} s in all",
               file=sys.stderr)
-    kept = remember(a, results)
+    try:
+        kept = remember(a, results)
+    except Exception:  # an optional timing record must never cost the run its report
+        kept = False
     account = what_bounded(a, bool(timings) or RECALLED[0], kept)
     if account and RECALLED[0]:
         account.append(("apksim.run.timings", "remembered"))

@@ -23,6 +23,7 @@ def java_hash(s):
 
 
 def fake():
+    assert os.environ.get("APKSIM_TIMINGS") == "off"
     args, e, born = sys.argv[2:], {}, time.monotonic()
     for i, w in enumerate(args):
         if w == "-e":

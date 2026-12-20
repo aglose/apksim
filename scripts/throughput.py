@@ -320,7 +320,9 @@ def measure(spec):
         load = os.getloadavg()[0]
         engine = engine_busy(*containers) if containers else None
         busy, t0 = machine_busy(), time.monotonic()
-        p = subprocess.Popen(spec["cmd"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        # A warm-up or another arm must not change a worker's plan. Explicit --timings XML still works.
+        p = subprocess.Popen(spec["cmd"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, APKSIM_TIMINGS="off"))
         child.append(p.pid)
         if stopped:  # before there was a process to pass it to
             signal_to(p.pid)
