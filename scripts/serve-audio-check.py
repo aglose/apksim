@@ -154,6 +154,21 @@ def decode(channels, packets):
     return g["decode"](channels, packets)
 
 
+def crossings(x):
+    """Where [x] rises through zero, counted once per swing: the next counts only after the sound has gone a quarter of
+    its peak below zero. A sample or two of codec noise beside a crossing is no extra cycle: two of them in half a
+    second read 440 Hz as 444, and a sine fitted 4 Hz off for half a second cancels, so an intact tone had a SINAD of
+    -51 dB."""
+    low, armed, out = -max(map(abs, x), default=0) / 4, False, []
+    for i in range(1, len(x)):
+        if x[i] < low:
+            armed = True
+        elif armed and x[i - 1] < 0 <= x[i]:
+            out.append(i)
+            armed = False
+    return out
+
+
 def tone(samples, rate, hz=None):
     """(pitch from zero crossings, level in dBFS, SINAD in dB) of the loudest half second: a sine fitted at hz (else at
     the pitch, to the Hz)."""
@@ -162,7 +177,7 @@ def tone(samples, rate, hz=None):
         return 0, -200, 0
     best = max(range(0, len(samples) - win + 1, step), key=lambda s: sum(v * v for v in samples[s:s + win:8]))
     x = samples[best:best + win]
-    z = [i for i in range(1, len(x)) if x[i - 1] < 0 <= x[i]]
+    z = crossings(x)
     pitch = (len(z) - 1) * rate / (z[-1] - z[0]) if len(z) > 2 else 0
     hz = hz or round(pitch) or 1
     ss = sc = cc = xs = xc = 0.0
@@ -561,6 +576,20 @@ def self_test():
 
     def pack(samples):
         return struct.pack("<%dh" % len(samples), *samples)
+
+    # 0. The tone's measure: noise at a zero crossing is no extra cycle; a wrong pitch, a break in the phase and a hole
+    #    in the sound still fail the 1% and the 20 dB asked of it.
+    good = sine(rate)
+    flipped = good[:]
+    for k in range(3, 440, 10):  # a sample just after a rising crossing, pushed back below zero
+        z = next(i for i in range(k * rate // 440, rate) if good[i - 1] < 0 <= good[i])
+        flipped[z + 1] = -60
+    for name, x, intact in (("a clean tone", good, True), ("a tone with samples flipped beside its zero crossings", flipped, True),
+                            ("a tone 2% sharp", [round(amp * math.sin(2 * math.pi * 448.8 * i / rate)) for i in range(rate)], False),
+                            ("a tone whose phase breaks every 0.2 s", [v for j in range(5) for v in sine(rate // 5, 37 * j)], False),
+                            ("a tone with 15 ms missing every 0.2 s", [0 if i % 9600 < 720 else v for i, v in enumerate(good)], False)):
+        pitch, _, sinad = tone(x, rate)
+        sc.check((abs(pitch - 440) < 4.4 and sinad >= 20) == intact, "self-test: %s %s (%.1f Hz, SINAD %.1f dB)" % (name, "passes" if intact else "fails", pitch, sinad))
 
     t0 = 1_700_000_000_000_000
 
