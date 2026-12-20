@@ -59,7 +59,15 @@ import org.objectweb.asm.Opcodes;
  */
 public final class ApkAot {
   private static final int MAX_CACHED = 5;
+  /** Pairs' caches, counted apart: a project's modules are a pair each, and must not push out the launch caches. */
+  private static final int MAX_PAIRS = 8;
+  /** How long a launch may take before it is killed. Nothing waits for a build, and the cores may be a suite's. */
+  private static final int LAUNCH_SEC = 90;
+  private static final int TEST_SEC = 180;  // (--timeout's, which ends the run itself; killed 30 s after it)
+  private static final int CREATE_SEC = 300;
   private static final long ORPHAN_TMP_AGE_MS = 10 * 60_000L;
+
+  private static final int TIMED_OUT = 124;  // (the launcher's status for --timeout too)
 
   private ApkAot() {}
 
@@ -104,7 +112,7 @@ public final class ApkAot {
     String pkg = readPackageName(apk);
     if (pkg == null || pkg.isEmpty()) {
       System.err.println("[apksim] apk-aot: could not read package from " + apk);
-      markFailed(failedPath);
+      markFailed(failedPath, rtStat, 1);
       return;
     }
 
@@ -128,17 +136,17 @@ public final class ApkAot {
             "--no-network", "--headless", "--fresh", "--no-autofill",
             "--data-slots", tempSlot, "--timeout", "45", "--anr-timeout", "30",
             "--jvm", "-Dapksim.exitAfterSettleMs=700",
-            apk.toString()), tmpDir.resolve("prewarm.log"));
+            apk.toString()), tmpDir.resolve("prewarm.log"), LAUNCH_SEC);
         if (rc != 0) {
           System.err.println("[apksim] apk-aot: prewarm launch failed (rc=" + rc + ")");
-          markFailed(failedPath);
+          markFailed(failedPath, rtStat, rc);
           return;
         }
         classes = AppClasses.forHints(apk, pkg);
         hints = classes.startupHints();
         if (hints.isEmpty()) {
           System.err.println("[apksim] apk-aot: no startup hints recorded for " + pkg);
-          markFailed(failedPath);
+          markFailed(failedPath, rtStat, 1);
           return;
         }
       }
@@ -194,7 +202,7 @@ public final class ApkAot {
       Map<String, byte[]> framed = computeFramesParallel(rawClasses, hierarchy);
       if (framed.isEmpty()) {
         System.err.println("[apksim] apk-aot: no framed classes produced");
-        markFailed(failedPath);
+        markFailed(failedPath, rtStat, 1);
         return;
       }
       writeStoredJar(jarTmp, framed);
@@ -215,12 +223,12 @@ public final class ApkAot {
           "--jvm", "-XX:AOTConfiguration=" + confFile,
           "--jvm", "-Dapksim.mappedClassPath=false",
           "--jvm", "-Dapksim.apkAot=true",
-          apk.toString()), tmpDir.resolve("record.log"));
+          apk.toString()), tmpDir.resolve("record.log"), LAUNCH_SEC);
       long recMs = (System.nanoTime() - tRec0) / 1_000_000;
       if (recRc != 0 || !Files.isRegularFile(confFile, LinkOption.NOFOLLOW_LINKS) || Files.size(confFile) == 0) {
         System.err.println("[apksim] apk-aot: record failed (rc=" + recRc + ")");
         dumpLogTail(tmpDir.resolve("record.log"));
-        markFailed(failedPath);
+        markFailed(failedPath, rtStat, recRc);
         return;
       }
 
@@ -239,19 +247,19 @@ public final class ApkAot {
         createArgs.add("-XX:SharedBaseAddress=" + aotBase);
       }
       createArgs.add(apk.toString());
-      int createRc = runLauncher(root, state, jarPath, true, createArgs, tmpDir.resolve("create.log"));
+      int createRc = runLauncher(root, state, jarPath, true, createArgs, tmpDir.resolve("create.log"), CREATE_SEC);
       long createMs = (System.nanoTime() - tCreate0) / 1_000_000;
       if (createRc != 0 || !Files.isRegularFile(aotTmp, LinkOption.NOFOLLOW_LINKS) || Files.size(aotTmp) == 0) {
         System.err.println("[apksim] apk-aot: create failed (rc=" + createRc + ")");
         dumpLogTail(tmpDir.resolve("create.log"));
-        markFailed(failedPath);
+        markFailed(failedPath, rtStat, createRc);
         return;
       }
 
       if (Files.isSymbolicLink(aotPath)) Files.delete(aotPath);
       Files.move(aotTmp, aotPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 
-      String stampBody = root + "\n" + rtStat + "\n" + baseCp + "\n";
+      String stampBody = root + "\n" + rtStat + "\n" + baseCp + "\n" + (test != null ? "pair\n" : "");
       Files.writeString(stampTmp, stampBody, StandardCharsets.UTF_8);
       if (Files.isSymbolicLink(stampPath)) Files.delete(stampPath);
       Files.move(stampTmp, stampPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -312,7 +320,7 @@ public final class ApkAot {
         .max(Comparator.comparingInt(r -> r.classes().size())).map(TestAot.Run::test).orElse(null);
     List<String> common = List.of(
         "--no-network", "--network-profile", "offline", "--headless", "--no-autofill",
-        "--data-slots", slot, "--timeout", "180",
+        "--data-slots", slot, "--timeout", String.valueOf(TEST_SEC),
         "--jvm", "-XX:AOTMode=record",
         "--jvm", "-XX:AOTConfiguration=" + conf,
         "--jvm", "-Dapksim.mappedClassPath=false",
@@ -322,14 +330,14 @@ public final class ApkAot {
     if (best != null) {
       List<String> cmd = new ArrayList<>(common);
       cmd.addAll(List.of("-e", "class", best, apk.toString()));
-      int rc = runLauncher(root, state, jar, false, cmd, tmpDir.resolve("record.log"));
+      int rc = runLauncher(root, state, jar, false, cmd, tmpDir.resolve("record.log"), TEST_SEC + 30);
       if (rc == 0 || rc == 1) return 0;  // (1: the test failed, without a network say; the cache does not depend on it)
       System.err.println("[apksim] apk-aot: the recording test ended with status " + rc + "; recording without one");
       Files.deleteIfExists(conf);
     }
     List<String> cmd = new ArrayList<>(common);
     cmd.addAll(List.of("--jvm", "-Dapksim.aotBoot=true", apk.toString()));
-    return runLauncher(root, state, jar, false, cmd, tmpDir.resolve("record.log"));
+    return runLauncher(root, state, jar, false, cmd, tmpDir.resolve("record.log"), TEST_SEC + 30);
   }
 
   private static boolean stampMatches(Path stampPath, Path jarPath, Path aotPath,
@@ -374,7 +382,7 @@ public final class ApkAot {
   }
 
   private static int runLauncher(String root, Path state, Path aotJar, boolean nocache,
-      List<String> launcherArgs, Path logFile) throws IOException, InterruptedException {
+      List<String> launcherArgs, Path logFile, int seconds) throws IOException, InterruptedException {
     List<String> cmd = new ArrayList<>(launcherArgs.size() + 1);
     cmd.add(root + "/apksim");
     cmd.addAll(launcherArgs);
@@ -400,9 +408,9 @@ public final class ApkAot {
     pb.redirectErrorStream(true);
     pb.redirectOutput(logFile.toFile());
     Process p = pb.start();
-    if (!p.waitFor(90, TimeUnit.SECONDS)) {
+    if (!p.waitFor(seconds, TimeUnit.SECONDS)) {
       p.destroyForcibly();
-      return 124;
+      return TIMED_OUT;
     }
     return p.exitValue();
   }
@@ -519,22 +527,28 @@ public final class ApkAot {
     }
   }
 
-  private static void markFailed(Path failedPath) {
+  /**
+   * Leaves the marker that stops the launcher from building this key again: with this runtime (a retrained one tries
+   * again), and after a timeout only the second time, since the first may be the machine's load and not the app.
+   */
+  private static void markFailed(Path failedPath, String rtStat, int rc) {
     try {
       if (Files.isSymbolicLink(failedPath)) Files.delete(failedPath);
-      Files.writeString(failedPath, "failed\n", StandardCharsets.UTF_8);
+      String once = rtStat + "\ntimeout\n";
+      boolean again = Files.isRegularFile(failedPath, LinkOption.NOFOLLOW_LINKS) && once.equals(Files.readString(failedPath));
+      Files.writeString(failedPath, rc == TIMED_OUT && !again ? once : rtStat + "\nfailed\n", StandardCharsets.UTF_8);
     } catch (IOException ignored) {
     }
   }
 
   private static void sweepOldCaches(Path cdsDir) {
     long now = System.currentTimeMillis();
-    List<Path> stamps = new ArrayList<>();
+    List<Path> stamps = new ArrayList<>(), pairs = new ArrayList<>();
     try (DirectoryStream<Path> ds = Files.newDirectoryStream(cdsDir)) {
       for (Path p : ds) {
         String name = p.getFileName().toString();
         if (name.endsWith(".stamp") && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
-          stamps.add(p);
+          (Files.readAllLines(p, StandardCharsets.UTF_8).size() > 3 ? pairs : stamps).add(p);
         } else if (name.contains(".tmp.") && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
           long age = now - Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis();
           if (age > ORPHAN_TMP_AGE_MS) Files.deleteIfExists(p);
@@ -543,7 +557,13 @@ public final class ApkAot {
     } catch (IOException ignored) {
       return;
     }
-    if (stamps.size() <= MAX_CACHED) return;
+    sweep(cdsDir, stamps, MAX_CACHED);
+    sweep(cdsDir, pairs, MAX_PAIRS);
+  }
+
+  /** Deletes the caches of all but the {@code max} newest of {@code stamps}. */
+  private static void sweep(Path cdsDir, List<Path> stamps, int max) {
+    if (stamps.size() <= max) return;
     stamps.sort(Comparator.comparingLong((Path p) -> {
       try {
         return Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis();
@@ -551,15 +571,9 @@ public final class ApkAot {
         return 0L;
       }
     }).reversed());
-    Set<String> keep = new HashSet<>();
-    for (int i = 0; i < MAX_CACHED; i++) {
-      String n = stamps.get(i).getFileName().toString();
-      keep.add(n.substring(0, n.length() - ".stamp".length()));
-    }
-    for (int i = MAX_CACHED; i < stamps.size(); i++) {
+    for (int i = max; i < stamps.size(); i++) {
       String n = stamps.get(i).getFileName().toString();
       String oldKey = n.substring(0, n.length() - ".stamp".length());
-      if (keep.contains(oldKey)) continue;
       for (String ext : new String[] {".stamp", ".aot", ".jar", ".failed"}) {
         try {
           Files.deleteIfExists(cdsDir.resolve(oldKey + ext));

@@ -491,7 +491,8 @@ The sum of `apksim.cpu_seconds` agrees with `time`'s user + sys (1,866 against 1
 To run the same two APKs many times with a process per test, set `APKSIM_TEST_AOT=32`: once tests of 32 classes have run,
 a startup cache for the pair of APKs is built in the background from the classes they loaded, and later processes took
 5-16% less CPU with it (docs/perf-plan.md, "A test process's start"). Off otherwise: the run that builds it is over
-before it pays.
+before it pays. The caches of the 8 pairs built last are kept (120-165 MB each): with more pairs than that in turn, it
+does not help.
 
 Not done: an annotation on a test class as the opt-out, retries from the pool, and a warm process copied per test (a
 checkpoint), which would give warmth without sharing.

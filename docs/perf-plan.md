@@ -685,7 +685,7 @@ recording that only boots (1.18); C1's thresholds doubled changed nothing, five 
 **Newer JDKs:** JDK 25 keeps method profiles in the cache (JEP 515), which help C2 decide, and test runs stop at C1. A
 JDK 25.0.4 that was on the Mac took 0.88 and 1.46 CPU-s with its own framework cache and no pair's (building one failed:
 it refuses classes the JDK 24 recording accepts), so nothing is gained by moving now. Compiled code in the cache (JEP
-544, a candidate) is what would reach the part that is left, C1 and interpretation: measure it when it ships.
+544, in JDK 28, due March 2027) is what would reach the part that is left, C1 and interpretation: measure it when it ships.
 
 ## Order
 

@@ -474,8 +474,8 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   cache in place of `app.aot` (`-Dapksim.apkAot=true`), so the APK's startup classes and Compose/Kotlin lambdas come
   from clean shared file pages rather than private Metaspace (the launcher's comment: ~9 MB less idle, a faster cold
   first frame). Built in the background (`apksim-client detach`, `taskpolicy -c utility` / `nice`, log in
-  `cache/cds/build.log`, one build at a time through `build.pid`, a `KEY.failed` marker stops retries; the 5 built
-  last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
+  `cache/cds/build.log`, one build at a time through `build.pid`, a `KEY.failed` marker stops retries until
+  the runtime changes, after a timeout only from the second one on; the 5 built last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
   launches do not use it), not beam, `--jvm` (but for `-Dapksim.gapsAtExit`, which corpus-run.py adds; a test run: below), `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
   `-Dapksim.classCache=false`, `APKSIM_AOT_RELOCATE=1` or `APKSIM_FLAT_FRAMEWORK=0`, with `app.aot` built for this
   folder. `APKSIM_APK_AOT=0` turns it off, `APKSIM_APK_AOT_AUTO=0` only the background build. The sandbox denies the
@@ -488,14 +488,16 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   APK classes it loaded (`TestAot.finish`); the next process that finds N lists and no cache starts `--build-apk-aot
   --background --test TEST.apk APP.apk`, as above, and nothing waits for it. The same command without `--background`
   builds it from whatever lists there are (exit 1 when none). The classes are the lists' and their referenced APK
-  classes one hop out. The recording is one of the listed tests run again, offline and for 3 minutes at most (the one
+  classes one hop out. The recording is one of the listed tests run again, offline and for 180 s at most (the one
   under 15 s that loaded most), after which `TestAot` loads the rest of the classes without initializing them; should
-  that test fail to end, a process that only boots is recorded (`-Dapksim.aotBoot=true`). The lists stay (two days
+  that test fail to end, a process that only boots is recorded (`-Dapksim.aotBoot=true`), under the same limit; making
+  the cache from the recording may take 300 s. The lists stay (two days
   unused), so a retrained runtime's cache is built at once. `--jvm` options a CI job gives (`-Xmx`, `-Xss`, `-Xlog`,
   `MaxRAM*`, heap dumps, the JIT's limits, `-D`) keep it; any other, `--coverage`, `--debug` and `-Dapksim.deps` do not.
   A build took 13-20 s at background priority (7-9.5 CPU-s), 131 s on a Mac whose cores the suite itself filled, and
-  120-165 MB of disk. Not tried in the Linux image. What it gives is in docs/perf-plan.md, "A test process's start";
-  checked by `scripts/test-aot-check.py`.
+  120-165 MB of disk. The 8 pairs built last are kept, apart from the launch caches' 5, and using one does not renew it:
+  a project that runs more than 8 pairs in turn rebuilds each every round and gains nothing. Not tried in the Linux image. What it gives is in docs/perf-plan.md, "A test process's start";
+  checked by `scripts/test-aot-check.py`, load-ahead in test runs (translator-and-caches.md) with it.
 - Lazy framework start (PR 830): `LazySystemServices` (`SystemServiceRegistry`'s ~155 fetchers and ~31
   `*FrameworkInitializer`s, extracted by `FrameworkFlattener` into `META-INF/apksim-system-services.tsv`, run at a
   service's first lookup rather than in `<clinit>`: ~450-500 framework classes not loaded;

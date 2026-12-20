@@ -128,6 +128,13 @@ apk_cds_info() {
   APK_CDS_KEY="$s1${s5:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }
+# Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count.
+apk_cds_failed() {
+  local f="$STATE/cache/cds/$APK_CDS_KEY.failed" rt="" why=""
+  [[ -f "$f" ]] || return 1
+  { read -r rt; read -r why; } 2>/dev/null < "$f" || true
+  [[ "$rt" == "$APK_CDS_RT_STAT" && "$why" != timeout ]]
+}
 # Resolves the JDK binary into JAVA (shared by --build-apk-aot and normal launches).
 find_java() {
   if [[ "$OS" == Darwin ]]; then
@@ -1501,7 +1508,7 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         fi
       fi
       if [[ "$APK_AOT_OK" != hit && "${APKSIM_APK_AOT_AUTO:-1}" != 0 && -z "$WAS_SANDBOXED" && -x "$CLIENT" \
-            && -n "${TEST_RUN:-}" && ! -f "$CDS_DIR/$APK_CDS_KEY.failed" ]]; then
+            && -n "${TEST_RUN:-}" ]] && ! apk_cds_failed; then
         TEST_LISTS=("$STATE/cache/test-classes/$APK_CDS_KEY"/*)
         [[ -f "${TEST_LISTS[0]}" ]] || TEST_LISTS=()
         if [[ ! "${APKSIM_TEST_AOT:-}" =~ ^[1-9][0-9]{0,4}$ ]]; then
@@ -1511,8 +1518,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
           APK_AOT_OK=later
         fi
       fi
-      if [[ "$APK_AOT_OK" == 1 && "${APKSIM_APK_AOT_AUTO:-1}" != 0 && -z "$WAS_SANDBOXED" && -x "$CLIENT" \
-            && ! -f "$CDS_DIR/$APK_CDS_KEY.failed" ]]; then
+      if [[ "$APK_AOT_OK" == 1 && "${APKSIM_APK_AOT_AUTO:-1}" != 0 && -z "$WAS_SANDBOXED" && -x "$CLIENT" ]] \
+            && ! apk_cds_failed; then
         CDS_BPID=""; { read -r CDS_BPID < "$CDS_DIR/build.pid"; } 2>/dev/null || true
         if [[ -z "$CDS_BPID" ]] || ! kill -0 "$CDS_BPID" 2>/dev/null; then
           [[ -L "$CDS_DIR" ]] && rm -f "$CDS_DIR"

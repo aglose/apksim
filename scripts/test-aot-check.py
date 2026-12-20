@@ -9,7 +9,8 @@ Checks, with APKSIM_TEST_AOT=3: the first processes of a pair leave a list of cl
 cache; one without the variable builds nothing; the next ones, two started together, start one build and do not wait
 for it; a process after it maps the app's and the test APK's classes from the cache, with --jvm -Xmx too; APKSIM_APK_AOT=0, --jvm -Dapksim.deps=true and a JVM option that is not a memory one do not;
 a rebuilt test APK does not, and starts from no lists; a new framework cache (app.aot) does not, and is built for from
-the lists already there; every test passes throughout. Exits 1 on any problem.
+the lists already there; after a normal launch of the app, a test process does not define the launch's classes ahead
+(-Dapksim.loadAhead=true does); every test passes throughout. Exits 1 on any problem.
 """
 import argparse, glob, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -55,6 +56,7 @@ class Runs:
         if p.returncode:
             print(text[-3000:])
         got = {"archive": 0, "apk": 0}
+        self.defined = sum("source: apksim:/" in line for line in open(log, errors="replace"))  # (any package's)
         test_class = None
         for line in open(log, errors="replace"):
             m = re.search(r"\] (\S+) source: (.*)", line)
@@ -147,6 +149,20 @@ def main():
                 break
             time.sleep(2)
         check(cls == "archive", "the new cache is used")
+
+        # What a launch of the app loaded must not be defined ahead in a test process (AppClasses.startLoadAhead).
+        e = dict(os.environ, APKSIM_HOME=home, APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_PIN="1", APKSIM_NO_DEFAULTS="1")
+        subprocess.run([r.apksim, "--headless", "--no-network", "--timeout", "120", "--jvm", "-Dapksim.exitAfterSettleMs=700", app],
+                       env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=150)
+        hints = glob.glob(os.path.join(home, "cache", "classes", "*", PKG + "classes"))
+        listed = max((sum(1 for _ in open(h)) for h in hints), default=0)
+        check(listed > 2000, f"a launch of the app lists the classes it loaded ({listed})")
+        counts = []
+        for on in ("", "true"):
+            opts = ("--jvm", "-Dapksim.loadAhead=true") if on else ()
+            r.run("after a launch" + (", load-ahead asked for" if on else ""), TESTS[0], opts, {"APKSIM_APK_AOT": "0"})
+            counts.append(r.defined)
+        check(counts[0] < listed / 2 < counts[1], f"a test process defines {counts[0]} classes, with load-ahead {counts[1]}")
     finally:
         if problems:
             print(f"logs in {home}")

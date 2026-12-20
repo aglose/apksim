@@ -15,7 +15,7 @@ title: "Environment variables, JVM switches and files"
 | `APKSIM_STANDBYS=N` | Keep up to N warm-launch standbys ready (1 to 8, default 1), so several apps opened one after another all launch warm, each in its own process. Each waiting standby uses about 45 MB once idle (the test app's, measured for 0.92.0) |
 | `APKSIM_LOGCAT=1` | Copy the app's log output to stderr from the start |
 | `APKSIM_APK_AOT=0` | Don't build or use per-APK startup caches (`cache/cds/`) on cold launches; `APKSIM_APK_AOT_AUTO=0` uses existing ones but builds none |
-| `APKSIM_TEST_AOT=N` | In test runs, build a startup cache for the app and its test APK in the background, once tests of N classes have run (32 is a good number). For running the same two APKs many times with a process per test: each process then takes 5-16% less CPU. Not set, none is built; one that exists is used, unless `APKSIM_APK_AOT=0` |
+| `APKSIM_TEST_AOT=N` | In test runs, build a startup cache for the app and its test APK in the background, once tests of N classes have run (32 is a good number). For running the same two APKs many times with a process per test: each process then takes 5-16% less CPU. The 8 pairs built last are kept, so it does not help a run over more. Not set, none is built; one that exists is used, unless `APKSIM_APK_AOT=0` |
 | `APKSIM_FLAT_FRAMEWORK=0` | Use the stock `android-all-instrumented-*.jar` instead of the B2-flattened `work/runtime/android-all-flat.jar` (source checkouts) |
 | `APKSIM_JDK` | The JDK 24 that build scripts use (from-source builds) |
 
@@ -57,7 +57,7 @@ because the standby read them when it booted. Of the switches above, only `timin
 | Path, under the state folder | Contents |
 |---|---|
 | `app.aot` | The JVM startup cache (`apksim --train` builds it) |
-| `cache/cds/` | Per-APK startup caches for cold launches, the 5 built last: built in the background after an APK's first cold launch, or with `apksim --build-apk-aot APK`, and for an app and its test APK together with `APKSIM_TEST_AOT`; read-only to the app on the Mac |
+| `cache/cds/` | Per-APK startup caches for cold launches, the 5 built last (and the 8 last of an app and its test APK): built in the background after an APK's first cold launch, or with `apksim --build-apk-aot APK`, and for an app and its test APK together with `APKSIM_TEST_AOT`; read-only to the app on the Mac |
 | `cache/classes/` | Translated app classes, per DEX file |
 | `cache/downloads/` | APKs downloaded from `http(s)://` CLI URLs (LRU-capped at 512 MB) |
 | `cache/framework/` | Inflated framework `resources.arsc` and serialized system font map |
