@@ -524,7 +524,8 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None, pcm_chunks=()):
                 why = ", excused (PCM track gap %.1f ms, the stream %.1f ms behind it)" % (matched[1] / 1000, matched[2] / 1000)
             elif pcm_gaps:
                 g_end, g_start, g_us = min(pcm_gaps, key=lambda g: abs(g[1] - next_start))
-                why = " (no matching PCM track gap: the nearest is %.1f ms long, its start %.1f ms and its end %.1f ms from this one's, the stream %.1f ms behind it)" % (
+                why = " (no matching PCM track gap: the nearest%s is %.1f ms long, starting %+.1f ms and ending %+.1f ms from this one's times (+ is later), the stream %.1f ms behind it)" % (
+                    ", an earlier break's," if pcm_gaps.index((g_end, g_start, g_us)) in used_gaps else "",
                     g_us / 1000, (g_end - sound_end) / 1000, (g_start - next_start) / 1000, stream_lag(pcm_chunks, stream_start, g_end) / 1000)
             else:
                 why = " (no matching PCM track gap: the track had none)"
@@ -667,13 +668,22 @@ def self_test():
     counted, _, exc = silence_inside(m_lag, p_lag, 1, pcm_gaps=gaps, pcm_chunks=chunks)
     sc.check(len(gaps) == 3 and counted == 0 and exc >= 2, "self-test: an underrun after joined short ones is excused (%d gaps, counted=%d, excused=%d)" % (len(gaps), counted, exc))
 
-    # 13. The same stream with no lag in the track: a gap 22 ms longer than the track's own is the encoder's, and fails.
-    chunks = [(t0 + 6500 + i * 20000, 20000.0) for i in range(25)] + [(l_start, 20000.0)]
-    chunks[24] = (chunks[24][0], l_end + 22000 - chunks[24][0])
+    # 13. The same joined underruns, and a break 22 ms longer than they and the track's own gap explain (the encoder's or
+    #     the server's): the lag excuses no more than itself.
+    chunks, _ = lagging(0)
+    chunks[-1] = (chunks[-1][0], 28500.0)
+    chunks.append((l_start, 20000.0))
     counted, _, _ = silence_inside(m_lag, p_lag, 1, pcm_gaps=pcm_track_gaps(chunks), pcm_chunks=chunks)
-    sc.check(counted >= 2, "self-test: a break 22 ms longer than the track's underrun fails without joined ones before it (%d silent windows)" % counted)
+    sc.check(counted >= 2, "self-test: a break 22 ms longer than the track's gap and the lag explain fails (%d silent windows)" % counted)
 
-    # 14. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
+    # 14. stream_lag: a write over 30 ms late sets the stream's times again (only what is late after it counts), an early
+    #     one is joined too, and with no chunk at the stream's start there is no lag to take out.
+    late = [(t0, 20000.0), (t0 + 30000, 20000.0), (t0 + 90000, 20000.0), (t0 + 115000, 20000.0)]
+    lags = (stream_lag(late, t0, t0 + 50000), stream_lag(late, t0, t0 + 135000),
+            stream_lag([(t0, 20000.0), (t0 + 15000, 20000.0)], t0, t0 + 35000), stream_lag(late, t0 - 20000, t0 + 50000))
+    sc.check(lags == (10000, 5000, -5000, 0), "self-test: stream_lag after joined, late and early writes and with no start (%s)" % (lags,))
+
+    # 15. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
     #     start past connect_timeout (verifying s.settimeout(None) after handshake) and parse `u` lines cleanly.
     compile(PCM_WATCHER, "<PCM_WATCHER>", "exec")
     b64_20ms = base64.b64encode(b"\x00" * (960 * 2 * 2)).decode("ascii")

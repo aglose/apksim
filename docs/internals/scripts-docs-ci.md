@@ -158,7 +158,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   messages for a tab that did not ask for Opus, `o` messages for one that did, their TOC bytes and 20 ms steps, the
   packets decoded with libopus, here or in the image through `--decode-exec "docker exec -i NAME"`, into the test app's
   clip's tone against the PCM tab's, no silence inside the decoded sound except at stream breaks corroborated by a
-  parallel raw-PCM `audiowatch` on the same instance (gaps > 3 ms matched within 10/15 ms, falling back to > 30 ms when
+  parallel raw-PCM `audiowatch` on the same instance (gaps > 3 ms matched within 10/15 ms once the stream's lag from joined underruns is taken out, falling back to > 30 ms when
   the control port is unreachable; `--self-test` in CI's quick checks covers the matching and watcher paths), no packet at
   the tab past the page's 120 ms after its time (`--link-delay MS`: through a proxy holding each byte MS ms each way;
   by hand with 40), `audio codec
