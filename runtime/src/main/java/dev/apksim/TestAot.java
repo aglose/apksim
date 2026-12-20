@@ -29,6 +29,8 @@ final class TestAot {
 
   private static final String LISTS = System.getProperty("apksim.testClasses");
   private static final Set<String> LOADED = LISTS == null ? null : ConcurrentHashMap.newKeySet();
+  // (when this class is first used, as the first of the app's classes is translated, not the process's start: a list's
+  // millis, and recordTests' 15 s, are from there)
   private static final long START = System.nanoTime();
 
   private TestAot() {}

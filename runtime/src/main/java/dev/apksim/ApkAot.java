@@ -104,8 +104,15 @@ public final class ApkAot {
     }
     List<TestAot.Run> runs = test == null ? List.of() : TestAot.runs(lists);
     if (test != null && runs.isEmpty()) {
-      // Not a failure: there is nothing yet to say which of the pair's classes its tests use.
-      System.err.println("[apksim] apk-aot: no test process has run this pair of APKs yet; run some of its tests first");
+      // Not a failure when there is nothing yet to say which of the pair's classes its tests use. But files there that
+      // are no lists (too large, damaged, put there by hand) would have the launcher start a build for every process:
+      // marked failed, for this runtime.
+      if (hasFiles(lists)) {
+        System.err.println("[apksim] apk-aot: the pair's class lists in " + lists + " cannot be read; not built");
+        markFailed(failedPath, rtStat, 1);
+      } else {
+        System.err.println("[apksim] apk-aot: no test process has run this pair of APKs yet; run some of its tests first");
+      }
       System.exit(1);
     }
 
@@ -541,6 +548,24 @@ public final class ApkAot {
     }
   }
 
+  /** Whether [dir] holds a file not named with a leading "." (a list being written). */
+  private static boolean hasFiles(Path dir) {
+    try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir, p -> !p.getFileName().toString().startsWith("."))) {
+      return ds.iterator().hasNext();
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  /** Whether a stamp is a pair's (4 lines, the test APK's stat last); one that cannot be read counts as an APK's. */
+  private static boolean pairStamp(Path p) {
+    try {
+      return Files.readAllLines(p, StandardCharsets.UTF_8).size() > 3;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   private static void sweepOldCaches(Path cdsDir) {
     long now = System.currentTimeMillis();
     List<Path> stamps = new ArrayList<>(), pairs = new ArrayList<>();
@@ -548,7 +573,7 @@ public final class ApkAot {
       for (Path p : ds) {
         String name = p.getFileName().toString();
         if (name.endsWith(".stamp") && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
-          (Files.readAllLines(p, StandardCharsets.UTF_8).size() > 3 ? pairs : stamps).add(p);
+          (pairStamp(p) ? pairs : stamps).add(p);
         } else if (name.contains(".tmp.") && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
           long age = now - Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis();
           if (age > ORPHAN_TMP_AGE_MS) Files.deleteIfExists(p);
