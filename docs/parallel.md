@@ -376,7 +376,7 @@ against 39, and a 4-core machine has fewer idle cores to do it on).
 
 What a job on a fresh machine is missing, and what each part is worth. Sizes are the test app's, compressed as `actions/cache` does (zstd).
 
-| Under the state folder (`~/.apksim`, the image's `/opt/apksim/work`) | Made by | Cost to make | Size | Keep it between jobs? |
+| Under the state folder (on a Mac `~/Library/Application Support/apksim`, in the image `/opt/apksim/work`) | Made by | Cost to make | Size | Keep it between jobs? |
 |---|---|---|---|---|
 | `app.aot`, `app.aot.root`, `app.aot.release` (the JVM's startup cache) | `apksim --train` | 8 s, 9 CPU-s (median of 3) and a 22 MB download | 65 MB, 18 MB compressed | Mac: yes, if the job isolates tests. Image: it has one |
 | `cache/framework` (resource table, font map) | any launch | under a second | 20 MB, 5 MB | with `app.aot` |
@@ -417,10 +417,10 @@ few long processes the startup cache is not worth a step. For isolated tests, do
           # Valid only for the release and the folder it was built for: the version in the key, always the same install path.
           key: apksim-startup-${{ runner.os }}-${{ runner.arch }}-${{ env.APKSIM_VERSION }}
           path: |
-            ~/.apksim/app.aot
-            ~/.apksim/app.aot.root
-            ~/.apksim/app.aot.release
-            ~/.apksim/cache/framework
+            ~/Library/Application Support/apksim/app.aot
+            ~/Library/Application Support/apksim/app.aot.root
+            ~/Library/Application Support/apksim/app.aot.release
+            ~/Library/Application Support/apksim/cache/framework
       - if: steps.startup.outputs.cache-hit != 'true'
         run: APKSIM_APK_AOT=0 apksim --train --headless
 ```
