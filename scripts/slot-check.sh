@@ -49,6 +49,14 @@ for m in re.finditer(r"\[(\d+),(\d+),(\d+),(\d+)\] text=\"((?:[^\"\\]|\\.)*)\"",
 expect() {  # expect WHAT ACTUAL PATTERN
   if [[ "$2" =~ $3 ]]; then echo "ok: $1: $2"; else echo "FAILED: $1: got \"$2\", wanted /$3/" >&2; exit 1; fi
 }
+# expect_after BUTTON WHAT PREFIX PATTERN: taps BUTTON once, then reads the text starting with PREFIX until it matches (10 s
+# at most). The app draws a tap's result frames later: 11-28 ms on a Mac, longer on a busy runner.
+expect_after() {
+  local got="" until=$((SECONDS + 10))
+  tap_text "$1"
+  while got="$(text "$3")"; [[ ! "$got" =~ $4 ]] && (( SECONDS < until )); do sleep 0.2; done
+  expect "$2" "$got" "$4"
+}
 
 # start LOG APKSIM_ARGS...: the app on its slot, then the slot screen.
 start() {
@@ -191,12 +199,9 @@ start tv.log --fresh --device tv --appearance dark
 drive 'open apksim://uimode' 'wait 1500' >/dev/null
 expect "onCreate saw" "$(text 'ui at app start:')" '^ui at app start: type=4 night=2 touch=1 navigation=2$'
 drive 'appearance light' 'wait 500' >/dev/null
-tap_text 'Read again'
-expect "appearance light" "$(text 'ui now:')" '^ui now: type=4 night=1 .*setting=1$'
-tap_text Night
-expect "the app's setNightMode" "$(text 'ui now:')" '^ui now: type=4 night=2 '
+expect_after 'Read again' "appearance light" 'ui now:' '^ui now: type=4 night=1 .*setting=1$'
+expect_after Night "the app's setNightMode" 'ui now:' '^ui now: type=4 night=2 '
 drive 'appearance light' 'wait 500' >/dev/null
-tap_text 'Read again'
-expect "appearance light after it" "$(text 'ui now:')" '^ui now: type=4 night=1 .*setting=1$'
+expect_after 'Read again' "appearance light after it" 'ui now:' '^ui now: type=4 night=1 .*setting=1$'
 stop tv
 echo "slot check passed"
