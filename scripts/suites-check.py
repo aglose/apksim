@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Checks instrument.py --suites FILE (scripts/suites.py, docs/parallel.md "Several suites in one run") against
+instrument-check.py's stand-in for apksim: no apksim, APK or JVM needed.
+
+Usage: suites-check.py
+
+Two suites of the stand-in's made-up suite (p.C000..p.C002, m0..m2), one whose tests pass and one with a test that fails
+(its `remember-fails` scenario fails p.C002#m1), and checks: the exit status (1, a suite failed), the summary's line for each
+suite, the merged XML (one <testsuite> a suite, named after it, and the totals of both), each suite's own XML in the merged
+one's folder, the line that says how to run the failed suite again, and that --only runs that suite alone. Then files that
+are wrong: a line with an unknown option, the same name twice, two suites writing one --xml, an unclosed quote, a file with
+no suite, and --only naming a suite that is not there; each must be a usage error (exit 2) that names its line, before any
+process starts. Exits 1 on any problem.
+"""
+import os, re, subprocess, sys, tempfile
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FAKE = f"{sys.executable} {os.path.join(HERE, 'instrument-check.py')} --fake"
+problems = []
+
+
+def check(what, got, want):
+    ok = got == want
+    print(f"{'ok  ' if ok else 'FAIL'} {what}" + ("" if ok else f": {got!r}, expected {want!r}"))
+    if not ok:
+        problems.append(what)
+
+
+def run(d, lines, *args):
+    """instrument.py --suites on a file of [lines]: (exit status, stdout, stderr, the stand-in's calls)."""
+    path = os.path.join(d, "suites.txt")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    state = tempfile.mkdtemp(dir=d)
+    env = dict(os.environ, CHECK_SCENARIO="remember-fails", CHECK_DIR=state, APKSIM_TIMINGS="off")
+    env.pop("APKSIM_JOBS", None)
+    r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--suites", path, "--apksim", FAKE, *args],
+                       env=env, cwd=d, capture_output=True, text=True, timeout=240)
+    calls = open(os.path.join(state, "calls")).read().splitlines() if os.path.exists(os.path.join(state, "calls")) else []
+    return r.returncode, r.stdout, r.stderr, calls
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        app, test = os.path.join(d, "app.apk"), os.path.join(d, "test.apk")
+        for p in (app, test):
+            open(p, "w").close()
+        good = [f"# two suites of one test APK", f"passes: {app} {test} -e class p.C000,p.C001 --workers 2",
+                f"fails: {app} {test} \\", "  -e class p.C002   # a line that goes on"]
+        xml = os.path.join(d, "out", "all.xml")
+        status, out, err, calls = run(d, good, "--xml", xml)
+        check("a suite failed: exit 1", status, 1)
+        check("no traceback", "Traceback" in err, False)
+        check("the passing suite's line", bool(re.search(r"^ok\s+passes\s+6 tests in [\d.]+ s: 6 passed$", out, re.M)), True)
+        check("the failing suite's line, and its test", bool(re.search(r"^FAILED fails\s+3 tests in [\d.]+ s: 1 failed, 2 passed\n\s+p\.C002#m1$", out, re.M)), True)
+        check("the total", bool(re.search(r"^2 suites, 9 tests in [\d.]+ s: 1 failed, 8 passed; 1 suite failed$", out, re.M)), True)
+        check("how to run it again", "add --only fails" in err, True)
+        check("each line of output says its suite", bool(re.search(r"^\[passes\] ", err, re.M)) and bool(re.search(r"^\[fails\]\s+", err, re.M)), True)
+        try:
+            root = ET.parse(xml).getroot()
+            suites = {s.get("name"): (int(s.get("tests")), int(s.get("failures"))) for s in root.iter("testsuite")}
+            check("merged XML: a testsuite a suite", suites, {"passes": (6, 0), "fails": (3, 1)})
+            check("merged XML: the totals", (root.get("tests"), root.get("failures")), ("9", "1"))
+        except (OSError, ET.ParseError) as e:
+            check(f"merged XML: {e}", False, True)
+        check("each suite's own XML beside it", sorted(os.listdir(os.path.join(d, "out", "all"))), ["fails.xml", "passes.xml"])
+        status, out, err, calls = run(d, good, "--only", "fails")
+        check("--only: the failed suite alone", (status, "passes" in out, "FAILED fails" in out), (1, False, True))
+
+        wrong = {
+            "an unknown option": ([f"a: {app} {test} --no-such-option"], r"suites\.txt:1: "),
+            "the same name twice": ([f"a: {app} {test}", f"a: {app} {test} -e class p.C000"], r"suites\.txt:2: a suite named a again"),
+            "one --xml for two": ([f"a: {app} {test} --xml {d}/x.xml", f"b: {app} {test} --xml {d}/x.xml"], r"suites\.txt:2: --xml .* is written by line 1"),
+            "an unclosed quote": ([f"a: {app} {test} -e class 'p.C000"], r"suites\.txt:1: "),
+            "no suite": (["# nothing"], r"no suite in it"),
+            "an APK that is not there": ([f"a: {app} {d}/none.apk"], r"suites\.txt:1: the test APK: .*none\.apk is not there"),
+        }
+        for what, (lines, said) in wrong.items():
+            status, out, err, calls = run(d, lines)
+            check(f"{what}: a usage error that says where", (status, bool(re.search(said, err)), calls), (2, True, []))
+        status, out, err, calls = run(d, good, "--only", "other")
+        check("--only a suite that is not there", (status, "--only other" in err, calls), (2, True, []))
+    if problems:
+        print(f"{len(problems)} failed: " + ", ".join(problems))
+        sys.exit(1)
+    print("suites-check: ok")
+
+
+if __name__ == "__main__":
+    main()

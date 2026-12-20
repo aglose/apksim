@@ -128,6 +128,15 @@ is added where a process of its own is planned. Runs with probes or movies do no
 `flake-hunt.py` passes `--timings off` and `throughput.py` sets `APKSIM_TIMINGS=off` for each run. The package names come from
 `subsystem-audit.py`'s manifest reader (5-13 ms for both APKs). `instrument-check.py remembered` checks all of it.
 
+Several suites (`scripts/suites.py`; docs/parallel.md "Several suites in one run"): `instrument.py --suites FILE` hands
+over to `suites.main` before its own parsing. Each line is parsed and checked with instrument.py's own `options()` and
+`check_options()` (`auto` stood in for by 2), the options after `--` against `launch-options.tsv` (shipped beside it for
+that). The suites run as child `instrument.py`s with `APKSIM_JOBS=N` and `APKSIM_JOBS_DIR` set to one folder, so the
+existing `capacity.Gate` is the shared budget, and `--suite-report FILE` (hidden) makes each leave its counts, failed
+tests, units and `Account.figures()` there instead of printing what bounded it; `Account.absorb` adds them up. The merged
+XML is put together as text (a failure's message may hold what a parser refuses), with bundle and recording paths made
+relative to the merged file. `suites-check.py` checks it against instrument-check.py's stand-in.
+
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'
 classes each test runs code of (`-Dapksim.deps=true`: the translator adds a probe to every method of the app's

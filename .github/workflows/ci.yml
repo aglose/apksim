@@ -238,7 +238,7 @@ jobs:
             testapks/composeapp/uiserver/build/outputs/apk/debug/uiserver-debug.apk
       - name: instrument.py check (test processes that die, against a stand-in apksim)
         if: matrix.leg == 'tests'
-        run: python3 scripts/instrument-check.py && python3 scripts/capacity-check.py
+        run: python3 scripts/instrument-check.py && python3 scripts/capacity-check.py && python3 scripts/suites-check.py
       - name: Test run (androidTest suite, GLES on Mesa)
         if: matrix.leg == 'tests'
         run: |

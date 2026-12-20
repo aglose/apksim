@@ -12,6 +12,8 @@ Usage: instrument.py APP.apk TEST.apk [--isolate [--run-ignored] [--prewarm on|o
                      [--grant-permissions]
                      [--coverage DIR [--coverage-local PATH] [--mapping FILE] [--source-prefix P]]
                      [-- APKSIM_OPTION...]
+       instrument.py --suites FILE [--only NAME...] [-j N|auto] [--xml FILE] [--bundles DIR [--bundles-local PATH]] [OPTION...]
+                     [-- APKSIM_OPTION...]   (several suites in one run: docs/parallel.md "Several suites in one run")
 
 Without --isolate every test runs in one process (Robolectric resets the framework and app data between tests, but
 the app's own statics carry over). If that process ends before every test has a result (a native crash or abort, or
@@ -154,6 +156,7 @@ import accounting
 import affected
 import capacity
 import coverage
+import suites
 import suitetimes
 import workers
 from xml.sax.saxutils import escape, quoteattr
@@ -1584,11 +1587,7 @@ def size_run_on(a, error, size):
     except OSError as e:
         error(f"APKSIM_JOBS: {e}")
     a.auto = "auto" in (a.shards, a.workers) or a.isolate and a.j == "auto"  # (for what_bounded's advice)
-    if a.shards == "auto" and (a.isolate or a.workers or a.shard is not None):
-        error("--shards auto is for shards on this machine: with --isolate use -j auto, with --workers use --workers auto, and "
-              "with --shard I give the number of machines")
-    if a.isolate and a.workers == "auto":  # (as workers.check says it, before anything is sized)
-        error("--workers auto and --isolate: give one of them")
+    check_auto(a, error)
     for option, word in (("shards", "shard"), ("workers", "worker")):
         if getattr(a, option) == "auto":
             timed = affected.read_timings(a.timings)
@@ -1707,7 +1706,8 @@ def what_bounded(a, timings, kept=False):
                                  budget=(GATES[0].slots, os.environ["APKSIM_JOBS"] == "auto") if GATES else None)
         if account:
             figures = list(accounting.properties(account))  # (here, so that an error in it cannot cut the XML short)
-            print("\n".join(accounting.lines(account)), file=sys.stderr)
+            if not a.suite_report:  # (--suites says it once, of all its suites)
+                print("\n".join(accounting.lines(account)), file=sys.stderr)
             return figures
         return None
     except Exception as e:
@@ -1715,14 +1715,9 @@ def what_bounded(a, timings, kept=False):
         return None
 
 
-def main():
-    global TEST_TIMEOUT, REAP_EARLY, EXIT_MARKS
-    argv = sys.argv[1:]
-    passthrough = []
-    if "--" in argv:
-        passthrough = argv[argv.index("--") + 1:]
-        argv = argv[:argv.index("--")]
-    p = argparse.ArgumentParser(usage=__doc__)
+def options(**more):
+    """The parser of one run's arguments, those before `--`."""
+    p = argparse.ArgumentParser(usage=__doc__, **more)
     p.add_argument("app")
     p.add_argument("test")
     p.add_argument("--isolate", action="store_true")
@@ -1796,18 +1791,26 @@ def main():
     p.add_argument("--recycle-seconds", type=float, default=0, metavar="T", help="--workers: a process ends after T s")
     p.add_argument("--replay-worker", nargs=2, metavar=("XML", "CLASS#METHOD"),
                    help="run a test of an earlier --workers run (its --xml) after the tests its worker ran before it")
-    a = p.parse_args(argv)
-    remembers = a.timings != ["off"]
-    if not remembers:
-        a.timings = []
-    elif "off" in a.timings:
-        p.error("--timings off does not go with --timings XML")
-    size_run(a, p.error)  # (first: workers.check and prepares(a) read the numbers)
+    # How --suites runs this one (suites.py): where to leave the run's figures, for the one summary of them all.
+    p.add_argument("--suite-report", help=argparse.SUPPRESS)
+    return p
+
+
+def check_auto(a, error):
+    """The options that `auto` is not for, before anything is sized."""
+    if a.shards == "auto" and (a.isolate or a.workers or a.shard is not None):
+        error("--shards auto is for shards on this machine: with --isolate use -j auto, with --workers use --workers auto, and "
+              "with --shard I give the number of machines")
+    if a.isolate and a.workers == "auto":  # (as workers.check says it)
+        error("--workers auto and --isolate: give one of them")
+
+
+def check_options(p, a, argv, passthrough):
+    """Everything that can be said against a run's options ([a], parsed from [argv], with numbers for `auto`) before it does
+    anything: a usage error (p.error). Also what --suites checks each of its suites with."""
     workers.check(p, a, argv)
-    if a.grant_permissions:
-        if "--permissions" in passthrough:
-            p.error("--grant-permissions is --permissions grant: give one of them")
-        passthrough = ["--permissions", "grant"] + passthrough
+    if a.grant_permissions and "--permissions" in passthrough:
+        p.error("--grant-permissions is --permissions grant: give one of them")
     if a.group_size < 1:
         p.error("--group-size N: at least 1 (a process per test)")
     if not a.isolate and not a.workers and (a.group_size > 1 or a.group_seconds or a.isolate_classes or a.retry_isolated):
@@ -1819,29 +1822,84 @@ def main():
     if a.group_seconds and not a.timings:
         p.error("--group-seconds T needs --timings XML (an earlier run's --xml): it adds up measured times")
     try:
-        alone = [re.compile(rx) for rx in a.isolate_classes]
+        for rx in a.isolate_classes:
+            re.compile(rx)
     except re.error as e:
         p.error(f"--isolate-classes: {e}")
     if a.prewarm not in ("on", "off") and not (a.prewarm.isdigit() and int(a.prewarm) >= 0):
         p.error("--prewarm on|off|N: N processes kept booted ahead (on: twice -j)")
     if a.test_timeout < 0:
         p.error("--test-timeout SEC: 0 for no limit, else the seconds a process may go without a test starting or ending")
+    if a.bundles:
+        try:
+            redactions(passthrough)
+        except ValueError as e:
+            p.error(str(e))
+    if a.coverage and a.record_deps:
+        p.error("--coverage and --record-deps both put probes in the classes: run them one at a time")
+    if a.record:
+        if not a.record_dir:
+            p.error("--record needs --record-dir DIR")
+        if a.record_size and not re.fullmatch(r"\d+x\d+", a.record_size):
+            p.error("--record-size WxH, e.g. 1280x720")
+        if a.record_fps is not None and not 1 <= a.record_fps <= 30:
+            p.error("--record-fps N: 1 to 30")
+    elif a.record_dir or a.record_local or a.record_size or a.record_fps or a.record_format:
+        p.error("--record-dir, --record-local, --record-size, --record-fps and --record-format need --record failed|all")
+    if a.shards > 1 and a.isolate and a.shard is None:
+        p.error("--shards with --isolate splits the tests over machines, and each runs its own: give --shard I")
+    if a.shard is not None and not 0 <= a.shard < a.shards:
+        p.error("--shard I runs shard I of --shards N: 0 <= I < N")
+    if a.shards > 1 and any(k in ("numShards", "shardIndex") for k, _ in a.e):
+        p.error("--shards sets which tests each shard runs itself (-e numShards and shardIndex)")
+    if a.record_deps and a.affected_by:
+        p.error("--record-deps records the whole suite; run it without --affected-by")
+    if (a.changed or a.diff) and not a.affected_by:
+        p.error("--changed and --diff need --affected-by DEPS (a file --record-deps wrote)")
+    if a.affected_by and not (a.changed or a.diff):
+        p.error("--affected-by needs --changed PATH... or --diff REV")
+
+
+def split_arguments(argv):
+    """(instrument.py's own arguments, the ones after `--`, for apksim)."""
+    at = argv.index("--") if "--" in argv else len(argv)
+    return argv[:at], argv[at + 1:]
+
+
+def timings_given(a, error):
+    """--timings off taken out of a.timings: whether this suite's remembered times are used and kept."""
+    remembers = a.timings != ["off"]
+    if not remembers:
+        a.timings = []
+    elif "off" in a.timings:
+        error("--timings off does not go with --timings XML")
+    return remembers
+
+
+def main():
+    global TEST_TIMEOUT, REAP_EARLY, EXIT_MARKS
+    argv, passthrough = split_arguments(sys.argv[1:])
+    if any(x.split("=")[0] == "--suites" for x in argv):
+        sys.exit(suites.main(sys.modules[__name__], argv, passthrough))
+    p = options()
+    a = p.parse_args(argv)
+    remembers = timings_given(a, p.error)
+    size_run(a, p.error)  # (first: workers.check and prepares(a) read the numbers)
+    check_options(p, a, argv, passthrough)
+    if a.grant_permissions:
+        passthrough = ["--permissions", "grant"] + passthrough
+    alone = [re.compile(rx) for rx in a.isolate_classes]
     TEST_TIMEOUT = a.test_timeout
     REAP_EARLY, EXIT_MARKS = (a.reap_early if a.isolate else 0), a.exit_marks
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
     redact = []
     if a.bundles:
-        try:
-            redact = redactions(passthrough)
-        except ValueError as e:
-            p.error(str(e))
+        redact = redactions(passthrough)
         passthrough = passthrough + ["--bundles", a.bundles]
         clear_bundles(a.bundles_local or a.bundles)
         os.makedirs(a.bundles_local or a.bundles, exist_ok=True)
     if a.coverage:
-        if a.record_deps:
-            p.error("--coverage and --record-deps both put probes in the classes: run them one at a time")
         cov_dir = a.coverage_local or a.coverage
         os.makedirs(cov_dir, exist_ok=True)
         for old in glob.glob(os.path.join(cov_dir, "cov-*.cov")) + glob.glob(os.path.join(cov_dir, "universe-*.cov")) \
@@ -1851,12 +1909,6 @@ def main():
                 os.remove(old)
         passthrough = passthrough + ["--coverage", a.coverage]
     if a.record:
-        if not a.record_dir:
-            p.error("--record needs --record-dir DIR")
-        if a.record_size and not re.fullmatch(r"\d+x\d+", a.record_size):
-            p.error("--record-size WxH, e.g. 1280x720")
-        if a.record_fps is not None and not 1 <= a.record_fps <= 30:
-            p.error("--record-fps N: 1 to 30")
         passthrough = passthrough + ["--record", a.record, "--record-dir", a.record_dir]
         if a.record_size:
             passthrough += ["--record-size", a.record_size]
@@ -1866,8 +1918,6 @@ def main():
             passthrough += ["--record-format", a.record_format]
         os.makedirs(a.record_local or a.record_dir, exist_ok=True)
         clear_recordings(a.record_local or a.record_dir)
-    elif a.record_dir or a.record_local or a.record_size or a.record_fps or a.record_format:
-        p.error("--record-dir, --record-local, --record-size, --record-fps and --record-format need --record failed|all")
     if a.apksim:
         LAUNCHER[:] = shlex.split(a.apksim)
 
@@ -1875,24 +1925,12 @@ def main():
     # (Any docker command is a client, `docker exec` too, whose CPU and memory are not the tests'.)
     ACCOUNT.begin(t0, any(os.path.basename(w) in CONTAINER_TOOLS for w in LAUNCHER))
     results = []  # (class, method, status, stack, seconds)
-    if a.shards > 1 and a.isolate and a.shard is None:
-        p.error("--shards with --isolate splits the tests over machines, and each runs its own: give --shard I")
-    if a.shard is not None and not 0 <= a.shard < a.shards:
-        p.error("--shard I runs shard I of --shards N: 0 <= I < N")
-    if a.shards > 1 and any(k in ("numShards", "shardIndex") for k, _ in a.e):  # (before any process starts)
-        p.error("--shards sets which tests each shard runs itself (-e numShards and shardIndex)")
-    if a.record_deps and a.affected_by:
-        p.error("--record-deps records the whole suite; run it without --affected-by")
-    if (a.changed or a.diff) and not a.affected_by:
-        p.error("--changed and --diff need --affected-by DEPS (a file --record-deps wrote)")
     if a.record_deps:
         passthrough = ["--jvm", "-Dapksim.deps=true"] + passthrough
 
     listing, selected, pool = None, None, None  # selected: the tests to run, when not every test a.e names
     if a.affected_by:
         doc = affected.read_deps(a.affected_by)
-        if not (a.changed or a.diff):
-            p.error("--affected-by needs --changed PATH... or --diff REV")
         changed = affected.changed_files(a.changed, a.diff, a.repo)
         try:  # classes the recorded build did not have (new files): from the APKs as they are now
             now = affected.source_map([a.app, a.test], doc["packages"])
@@ -1916,8 +1954,6 @@ def main():
         results = workers.run(sys.modules[__name__], p, a, passthrough, selected, timings)
     elif a.shards > 1 and not a.isolate and (timings or selected is not None):
         # Shards by measured time (or, without timings, by count), each named with -e class.
-        if any(k in ("numShards", "shardIndex") for k, _ in a.e):
-            p.error("--shards sets which tests each shard runs itself")
         if listing is None:
             listing = list_suite(a, passthrough)
         lists, totals = affected.balance(selected if selected is not None else listing, timings, a.shards)
@@ -1936,8 +1972,6 @@ def main():
             for got in pool.map(balanced, which):
                 results += got
     elif a.shards > 1 and not a.isolate:
-        if any(k in ("numShards", "shardIndex") for k, _ in a.e):
-            p.error("--shards sets -e numShards and shardIndex itself")
         which = range(a.shards) if a.shard is None else [a.shard]
         print(f"{a.shards} shards, one process each, " + ("all at once" if a.shard is None else f"running shard {a.shard}"),
               file=sys.stderr)
@@ -1974,8 +2008,6 @@ def main():
     if a.isolate:
         planned = None  # the groups, cut before the shards when --group-size is on
         if a.shards > 1:  # this machine's share: balanced by measured time (by count without timings)
-            if any(k in ("numShards", "shardIndex") for k, _ in a.e):
-                p.error("--shards sets which tests each shard runs itself")
             if a.group_size > 1:
                 # Groups first, then whole groups to machines: splitting the tests first leaves a class's tests on
                 # different machines, most groups with one test (issue 358). @Ignore'd tests need no process.
@@ -2129,7 +2161,7 @@ def main():
         print(f"\nFAILED {c}#{m}\n{st}", file=sys.stderr)
     counts = {s: sum(1 for r in results if r[2] == s) for s in sorted({r[2] for r in results})}
     print(f"{len(results)} tests in {time.time() - t0:.1f} s: " + ", ".join(f"{n} {s}" for s, n in counts.items()))
-    if GATES:
+    if GATES and not a.suite_report:
         print(f"APKSIM_JOBS={GATES[0].slots:g}: {len(WAITED)} waits for a slot, {sum(WAITED):.1f} s in all",
               file=sys.stderr)
     try:
@@ -2205,6 +2237,8 @@ def main():
                     f.write(f"<system-out>{escape(chr(10).join(att))}</system-out>")
                 f.write("</testcase>\n")
             f.write("</testsuite>\n")
+    if a.suite_report:
+        suites.write_report(a.suite_report, results, time.time() - t0, ACCOUNT, workers.HANDED[0] if a.workers else None)
     if a.record_deps:
         affected.write_deps(a.record_deps, RECORDED, [a.app, a.test])
     if a.coverage:

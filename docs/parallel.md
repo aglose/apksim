@@ -300,7 +300,66 @@ Workers on a budget were checked, not timed: three runs of the test app at once 
 100`, and `--isolate`) with `APKSIM_JOBS=auto` on the same Mac, every test passing, 5 and 6 of their 8 workers getting a slot.
 
 Runs that share a budget do not know each other's tests: a long suite started last still ends last, so start the longest
-first. Not done: counting cores rather than processes (`capacity.Gate` takes fractions and memory for it).
+first, or give them to one run ("Several suites in one run" below), which does. Not done: counting cores rather than processes (`capacity.Gate` takes fractions and memory for it).
+
+## Several suites in one run
+
+An app with several test APKs (modules, a shared library's, end-to-end ones) can name them in one file and run them as
+one: one budget of processes, the longest suite first, one summary, one exit status and one merged XML.
+
+```
+# suites.txt: a suite a line, as instrument.py's arguments; `NAME:` first names it (else the test APK's file name)
+app: app.apk app-test.apk --workers auto
+data: data.apk data-test.apk -e notAnnotation androidx.test.filters.LargeTest
+e2e: app.apk e2e-test.apk --isolate \
+     --test-timeout 120             # a line that ends in \ goes on in the next
+```
+
+```
+$ scripts/instrument.py --suites suites.txt --xml out/all.xml --bundles out/bundles
+3 suites, at most 12 processes at once (12 cores (4 of them efficiency cores), 24 GB): e2e (94 s of tests), app (21 s of tests), data (no times yet)
+[app]  ...                          # each line of output after its suite's name
+ok     app   157 tests in 12.7 s: 152 passed, 5 skipped
+FAILED e2e   12 tests in 30.2 s: 1 failed, 11 passed
+             com.example.CheckoutTest#paysWithACard
+...
+to run the failed suites again: add --only e2e
+```
+
+- Each suite is an `instrument.py` of its own, started by this one: its mode (`--workers`, `--shards`, `--isolate`),
+  retries, timeouts and report are what they would be alone. Options beside `--suites` are given to every suite (the
+  line's own win; of a mode, the line's or else the command line's, `--workers auto` if neither names one); options
+  after `--` go to apksim for all of them. `--changed`/`--diff` reach only the suites with `--affected-by`.
+- The whole file is read and checked before anything starts: every problem in it is reported at once, as `FILE:LINE:`,
+  and nothing runs (exit 2). The same name twice, two suites writing one `--xml`, `--bundles` or `--record-dir`
+  (`{suite}` in a path stands for the suite's name), an unknown option after `--` (when the run uses this apksim,
+  not `--apksim`), an APK that is not there.
+- One budget: at most `-j N` processes at once over all suites (`-j auto` by default, what `APKSIM_JOBS=auto` would
+  give), or the shared `APKSIM_JOBS` folder when that is set, so other runs on the machine count too. `auto` inside a
+  suite is sized once for all of them, as the others hold part of the memory a suite starting later would count.
+- The longest first, by remembered times ("Remembered times") or `--timings`; a suite with no times yet counts as the
+  longest. Each starts once the one before has its first slot or stands in line for one.
+- `--xml FILE` merges the suites' XML into one `<testsuites>` with a `<testsuite>` a suite named after it; each suite's
+  own goes into a folder beside it (`out/all/app.xml`), not where a CI's `out/*.xml` would count its tests twice. A
+  suite that ends with no XML is one failed entry, so it cannot go unnoticed. With `--bundles DIR` each suite's
+  bundles go into `DIR/NAME`, and `DIR/index.html` lists the suites, failed ones first.
+- One "what bounded this run" for all the suites' processes. Exit status 1 if any suite failed, and the line to run
+  only those again (`--only NAME...`). Ctrl-C or a SIGTERM is passed on to every suite, which end their processes
+  (containers too), within 90 s.
+- Not for `--replay-worker` (one test again: give it to `instrument.py` by itself).
+
+Measured (2026-12-20, M4 Pro, 12 cores, load average 6-16): the test app's suite as two suites, its conformance package
+(157 tests) and the rest (847), each `--workers auto`, three rounds interleaved:
+
+| | wall | failures |
+|---|---|---|
+| two `instrument.py` side by side, no budget | 13.2, 12.9, 15.0 s | 0 |
+| `--suites` | 12.0, 12.0, 12.1 s | 0 |
+
+Here the gain is the shared budget's: side by side, each run sized itself for the whole machine (11 workers each); in one
+run the two shared 12 processes. With suites of very different lengths the order matters more; that was not measured.
+`scripts/suites-check.py` (CI's tests leg, beside `instrument-check.py`) checks the file, the summary, the merged XML,
+`--only` and the usage errors against the stand-in apksim.
 
 ## Measured
 

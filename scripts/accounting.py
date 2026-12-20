@@ -305,6 +305,25 @@ class Account:
         with self.lock:
             self.waits.append((start, end))
 
+    def figures(self):
+        """What report() is made from, as JSON takes it: a suite's of --suites, which the run of them all absorb()s."""
+        with self.lock:
+            return {"processes": [vars(q) for q in self.processes], "marks": self.cpu_marks, "containers": self.containers,
+                    "turns": [[t.start, t.end, [[*k, *m] for k, m in t.tests.items()], t.listing] for t in self.turns],
+                    "error": self.error}
+
+    def absorb(self, figures, name):
+        """Adds another account's figures() to this one, its tests under [name]. Its waits for a slot are left out: the slots
+        here are those it waited for, at work for another suite meanwhile."""
+        for f in figures["processes"]:
+            q = Process(f["at"])
+            vars(q).update(f)
+            self.processes.append(q)
+        self.cpu_marks += [tuple(m) for m in figures["marks"]]
+        self.turns += [Turn(start, end, {(f"{name}: {c}", m): at for c, m, *at in tests}, listing)
+                       for start, end, tests, listing in figures["turns"]]
+        self.containers, self.error = self.containers or figures["containers"], self.error or figures["error"]
+
     def report(self, slots, flag, timings=False, at=None, units=None, auto=False, budget=None, kept=False):
         """The run's figures as a dict, or None when no test started. [flag]: what sets the slots ("-j", "--shards",
         "--workers", or None for one process, "--shard" for one shard of several machines', "--replay-worker" for the one
@@ -479,7 +498,7 @@ def limit(r):
 
 def lines(r):
     """The report as the block instrument.py prints."""
-    cores, what = r["cores"], {"-j": " (-j)", "--shards": " (--shards)", "--workers": " (--workers)"}.get(r["flag"], "")
+    cores, what = r["cores"], {"-j": " (-j)", "--shards": " (--shards)", "--workers": " (--workers)", "APKSIM_JOBS": " (APKSIM_JOBS)"}.get(r["flag"], "")
     out = ["what bounded this run:",
            f"  slots   {r['slots']}{what} on {cores:g} cores: {r['busy']:.0f} slot-seconds busy, {r['idle']:.0f} idle"
            + (f", {r['waiting']:.0f} waiting for APKSIM_JOBS={r['budget'][0]:g}" if r.get("budget") else "")
