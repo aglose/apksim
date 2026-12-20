@@ -138,11 +138,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `elf-called` (mapped memory, so a call costs no file write) and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
   (`known-gaps`, written by `KnownGaps`). A call before the crash is a lead, not proof: another thread may have made it.
   If the app had not drawn yet (no `first-frame` file), such a crash also suggests `--engine droidsim` (launch.md "Other engines").
-  SIGSYS, which HotSpot does not handle, ended the process with no line (issue 914: a library's own `svc #0`, as Go's
-  runtime makes; macOS takes the call's number from x16, where Linux code leaves anything). `crashnotes.c` handles it on
+  SIGSYS, which HotSpot does not handle, ended the process with no line (issue 914: a library's own Linux system call;
+  macOS takes the call's number from x16, where Linux code leaves anything). `crashnotes.c` handles it on
   macOS: `[apksim] exit 134: native crash: SIGSYS in lib/arm64-v8a/NAME.so+0xOFFSET: the library makes Linux system calls
-  itself ...`, the known gaps, then `abort()`, so the status is 134 cold and warm (before, 140 cold). No system call is
-  emulated, and one whose x16 happens to hold a macOS number still does something else unseen.
+  itself ...`, the known gaps, then `abort()`, so the status is 134 cold and warm (before, 140 cold). Go's, `svc #0` in the library's code,
+  are rewritten at load and answered (native.md "Libraries that make their own system calls"); this is what is left,
+  an `svc` with another number or in code made at run time, and one whose x16 happens to hold a macOS number still does something else unseen.
   Serve's and beam's reports are read by Java without that list: an app library's frame there is still an address. No flight-recorder bundle is written for a JVM crash (nothing is left to write
   it: only Java crashes, `Crashes`, save one). Checked by `kill -SEGV` of an instance (cold, warm, serve).
 - `Watchdog` (`--timeout SEC`: 124; `--anr-timeout N`, default 5, 0 off: 11 with every thread's stack, docs/exit-statuses.md):

@@ -898,8 +898,8 @@ drand48	c	host-same	host-same
 drem	m	missing	host-same
 dremf	m	missing	host-same
 dup	c	host-same	host-same
-dup2	c	shim	host-same
-dup3	c	missing	host-same
+dup2	c	shim	shim
+dup3	c	shim	shim
 duplocale	c	host-same	host-same
 eglBindAPI	EGL	missing	missing
 eglBindTexImage	EGL	missing	missing
@@ -1244,8 +1244,8 @@ getpwnam_r	c	shim	shim
 getpwuid	c	shim	shim
 getpwuid_r	c	shim	shim
 getrandom	c	shim	host-same
-getresgid	c	missing	host-same
-getresuid	c	missing	host-same
+getresgid	c	shim	host-same
+getresuid	c	shim	host-same
 getrlimit	c	shim	host-same
 getrlimit64	c	shim	host-same
 getrusage	c	shim	host-same
@@ -2180,7 +2180,7 @@ mempcpy	c	missing	host-same
 memrchr	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	the headers have it as overloads, or not at all; the C function is one
 memset	c	host-same	host-same
 memset_explicit	c	missing	missing
-mincore	c	host-same	host-same	mac: int (void*, unsigned long, unsigned char*) against int (void const*, unsigned long, char*)	Mac: the resident bit is the same
+mincore	c	shim	host-same
 mkdir	c	host-same	host-same	mac: int (char const*, unsigned int) against int (char const*, unsigned short), AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: mode_t is 16 bits here; the permission bits are the same
 mkdirat	c	shim	host-same
 mkdtemp	c	host-same	host-same
@@ -2583,8 +2583,8 @@ setdomainname	c	host-same	host-same	mac: int (char const*, unsigned long) agains
 setegid	c	host-same	host-same
 setenv	c	host-same	host-same
 seteuid	c	host-same	host-same
-setfsgid	c	missing	host-same
-setfsuid	c	missing	host-same
+setfsgid	c	shim	host-same
+setfsuid	c	shim	host-same
 setgid	c	host-same	host-same
 setgrent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 setgroups	c	host-same	host-same	mac: int (unsigned long, unsigned int const*) against int (int, unsigned int const*)	Mac: the length is an int here: the low half of the size_t there
@@ -2605,8 +2605,8 @@ setprogname	c	host-same	missing
 setprotoent	c	host-same	host-same
 setpwent	c	host-differs	host-differs		the Mac's or the image's user database (getpwuid, getpwnam, getgrgid and getgrnam are shims)
 setregid	c	host-same	host-same
-setresgid	c	missing	host-same
-setresuid	c	missing	host-same
+setresgid	c	shim	host-same
+setresuid	c	shim	host-same
 setreuid	c	host-same	host-same
 setrlimit	c	shim	host-same
 setrlimit64	c	shim	host-same

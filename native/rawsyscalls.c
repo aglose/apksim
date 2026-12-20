@@ -1,0 +1,563 @@
+// Libraries that do without the C library: Go's runtime (WireGuard's libwg-go, gomobile's libgojni) makes Linux system
+// calls itself, with `svc #0`, and keeps its current goroutine in a slot of the thread block, [TPIDR_EL0 + 16]
+// (bionic's TLS_SLOT_APP). Neither goes through an import the loader could bind, so both instructions are rewritten as
+// such a library loads, each to a branch to a thunk of its own after the library's image (docs/internals/native.md
+// "Libraries that make their own system calls"):
+// - `mrs xN, tpidr_el0` reads a block of this thread's, made at its first use (macOS and arm64 Linux), not the
+//   read-only page other libraries see, which all their threads share.
+// - `svc #0` (macOS) keeps every register but x0, as the kernel does, and runs linux_syscall on a stack of ours: a
+//   goroutine's has a few hundred bytes left. macOS would take another call's number from x16, or end the process.
+// - On Linux the kernel answers the system calls itself, all but one: a dup3 over 1 or 2 is not done, as the shim's
+//   is not (bionic_common.c's bionic_keeps_output).
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "elfloader.h"
+
+#ifdef __aarch64__
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <os/os_sync_wait_on_address.h>
+#endif
+
+// ---------------------------------------------------------------- a thread's block
+// What the code's thread pointer points at (tp). The offsets are the assembly's too.
+typedef struct {
+  uint64_t below[16];  // bionic's slots from -1 down
+  uint64_t slot[32];   // tp: TLS_SLOT_APP is 2, TLS_SLOT_STACK_GUARD 5
+  uint64_t x[16];      // 256: x0 to x15 at the system call
+  uint64_t x19, x30, nzcv, sp, stack, back;  // 384; stack: where linux_syscall's begins, back: the thunk's end
+  uint64_t pad[2];
+  __uint128_t q[32];   // 448
+} Block;
+#define TP_OFFSET 128
+_Static_assert(offsetof(Block, slot) == TP_OFFSET && offsetof(Block, x) - TP_OFFSET == 256 && offsetof(Block, x19) - TP_OFFSET == 384
+               && offsetof(Block, stack) - TP_OFFSET == 416 && offsetof(Block, back) - TP_OFFSET == 424
+               && offsetof(Block, q) - TP_OFFSET == 448 && sizeof(Block) == 1088, "raw_enter's offsets");
+
+enum { GUARD = 16384, STACK = 128 * 1024 };  // sendfile's shim alone has a 16 KB buffer; only touched pages cost
+
+static pthread_key_t key;
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static int usable;         // the thunks can find the block
+#ifndef __APPLE__
+__attribute__((visibility("hidden"))) int raw_own_pid;  // raw_dup3's
+#endif
+static unsigned tp_slot;   // in units of 8 bytes from the host's thread pointer
+static uintptr_t host_tp(void) {
+  uintptr_t t;
+#ifdef __APPLE__
+  __asm__("mrs %0, tpidrro_el0" : "=r"(t));
+  return t & ~(uintptr_t)7;
+#else
+  __asm__("mrs %0, tpidr_el0" : "=r"(t));
+  return t;
+#endif
+}
+
+static void block_free(void *tp) {
+#ifndef __APPLE__
+  ((void **)host_tp())[tp_slot] = NULL;
+#endif
+  munmap((char *)tp - TP_OFFSET + sizeof(Block) - STACK - GUARD, STACK + GUARD);
+}
+
+static void init(void) {
+  if (pthread_key_create(&key, block_free)) return;
+#ifdef __APPLE__
+  // libpthread keeps the values in an array at the thread pointer (Go relies on it on macOS too). Asked, not assumed.
+  static char probe;
+  tp_slot = (unsigned)key;
+  if (key >= 4096 || pthread_setspecific(key, &probe)) return;
+  usable = ((void **)host_tp())[key] == &probe;
+  pthread_setspecific(key, NULL);
+#else
+  // librawslot.so (native/linux/rawslot.c), beside this library.
+  Dl_info here;
+  char path[1024];
+  const char *slash = dladdr((void *)init, &here) && here.dli_fname ? strrchr(here.dli_fname, '/') : NULL;
+  if (!slash || snprintf(path, sizeof path, "%.*s/librawslot.so", (int)(slash - here.dli_fname), here.dli_fname) >= (int)sizeof path) return;
+  void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  void **(*slot)(void) = lib ? (void **(*)(void))dlsym(lib, "apksim_raw_slot") : NULL;
+  if (!slot) return;
+  raw_own_pid = getpid();
+  intptr_t off = (intptr_t)slot() - (intptr_t)host_tp();
+  tp_slot = (unsigned)(off / 8);
+  usable = off >= 0 && off % 8 == 0 && off / 8 < 4096;
+#endif
+}
+
+// This thread's pointer, as rewritten code sees it. Also what tlsdesc_resolve_c counts its offsets from.
+__attribute__((visibility("hidden"))) uintptr_t raw_thread_pointer(void) {
+  void *tp = pthread_getspecific(key);
+  if (tp) return (uintptr_t)tp;
+  int saved = errno;
+  char *p = mmap(NULL, GUARD + STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  Block *b = (Block *)(p + GUARD + STACK - sizeof(Block));
+  tp = b->slot;
+  if (p == MAP_FAILED || mprotect(p, GUARD, PROT_NONE) || pthread_setspecific(key, tp)) {
+    fprintf(stderr, "[apksim] no memory for a thread of a library that makes its own system calls\n");
+    abort();
+  }
+#ifndef __APPLE__
+  ((void **)host_tp())[tp_slot] = tp;
+#endif
+  b->slot[5] = elf_stack_guard();
+  b->stack = (uint64_t)b & ~15ull;
+  errno = saved;
+  return (uintptr_t)tp;
+}
+
+#ifdef __APPLE__
+#define SYM(x) "_" #x
+#define ELF_FUNCTION(x) ""
+#else
+#define SYM(x) #x
+#define ELF_FUNCTION(x) ".type " #x ", %function\n"
+#endif
+#define SAVE_Q(op, base) \
+  "  " op " q0, q1, [" base ", #0]\n  " op " q2, q3, [" base ", #32]\n  " op " q4, q5, [" base ", #64]\n  " op " q6, q7, [" base ", #96]\n" \
+  "  " op " q8, q9, [" base ", #128]\n  " op " q10, q11, [" base ", #160]\n  " op " q12, q13, [" base ", #192]\n  " op " q14, q15, [" base ", #224]\n" \
+  "  " op " q16, q17, [" base ", #256]\n  " op " q18, q19, [" base ", #288]\n  " op " q20, q21, [" base ", #320]\n  " op " q22, q23, [" base ", #352]\n" \
+  "  " op " q24, q25, [" base ", #384]\n  " op " q26, q27, [" base ", #416]\n  " op " q28, q29, [" base ", #448]\n  " op " q30, q31, [" base ", #480]\n"
+
+// A thunk on a thread without a block yet (x30 is the thunk's; the code's is on the stack): makes one, keeping every
+// register. On the code's own stack: a thread comes to such a library from C, whose stack has the room.
+void raw_first_use(void);
+__asm__(".text\n.globl " SYM(raw_first_use) "\n" ELF_FUNCTION(raw_first_use) ".p2align 2\n" SYM(raw_first_use) ":\n"
+    "  stp x29, x30, [sp, #-176]!\n  mov x29, sp\n"
+    "  stp x0, x1, [sp, #16]\n  stp x2, x3, [sp, #32]\n  stp x4, x5, [sp, #48]\n  stp x6, x7, [sp, #64]\n"
+    "  stp x8, x9, [sp, #80]\n  stp x10, x11, [sp, #96]\n  stp x12, x13, [sp, #112]\n  stp x14, x15, [sp, #128]\n"
+    "  mrs x9, nzcv\n  stp x16, x17, [sp, #144]\n  str x9, [sp, #160]\n  sub sp, sp, #512\n" SAVE_Q("stp", "sp")
+    "  bl " SYM(raw_thread_pointer) "\n" SAVE_Q("ldp", "sp") "  add sp, sp, #512\n"
+    "  ldr x9, [sp, #160]\n  msr nzcv, x9\n  ldp x16, x17, [sp, #144]\n"
+    "  ldp x14, x15, [sp, #128]\n  ldp x12, x13, [sp, #112]\n  ldp x10, x11, [sp, #96]\n  ldp x8, x9, [sp, #80]\n"
+    "  ldp x6, x7, [sp, #64]\n  ldp x4, x5, [sp, #48]\n  ldp x2, x3, [sp, #32]\n  ldp x0, x1, [sp, #16]\n"
+    "  ldp x29, x30, [sp], #176\n  ret\n");
+
+#ifdef __APPLE__
+// A system call: x16 is the thread's block, the code's x16 and x17 are on its stack. Goes back to the thunk's end.
+void raw_enter(void);
+__asm__(".text\n.p2align 2\n_raw_enter:\n"
+    "  stp x0, x1, [x16, #256]\n  stp x2, x3, [x16, #272]\n  stp x4, x5, [x16, #288]\n  stp x6, x7, [x16, #304]\n"
+    "  stp x8, x9, [x16, #320]\n  stp x10, x11, [x16, #336]\n  stp x12, x13, [x16, #352]\n  stp x14, x15, [x16, #368]\n"
+    "  stp x19, x30, [x16, #384]\n  mrs x17, nzcv\n  mov x0, sp\n  stp x17, x0, [x16, #400]\n"
+    "  add x17, x16, #448\n" SAVE_Q("stp", "x17")
+    "  mov x19, x16\n  ldr x0, [x16, #416]\n  mov sp, x0\n  mov x0, x16\n  bl _raw_syscall\n  mov x16, x19\n"
+    "  add x17, x16, #448\n" SAVE_Q("ldp", "x17")
+    "  ldp x17, x0, [x16, #400]\n  msr nzcv, x17\n  mov sp, x0\n  ldp x19, x30, [x16, #384]\n"
+    "  ldp x14, x15, [x16, #368]\n  ldp x12, x13, [x16, #352]\n  ldp x10, x11, [x16, #336]\n  ldp x8, x9, [x16, #320]\n"
+    "  ldp x6, x7, [x16, #304]\n  ldp x4, x5, [x16, #288]\n  ldp x2, x3, [x16, #272]\n  ldp x0, x1, [x16, #256]\n"
+    "  ldr x17, [x16, #424]\n  br x17\n");
+
+__attribute__((visibility("hidden"), used)) void raw_syscall(uint64_t *tp) {
+  uint64_t *x = tp + 256 / 8;
+  // A system call reports in x0 alone. Android's errno first: asking for it brings the host's up to date with it.
+  int android_saved = *bionic_errno_location(), saved = errno;
+  x[0] = (uint64_t)linux_syscall((long)x[8], (long)x[0], (long)x[1], (long)x[2], (long)x[3], (long)x[4], (long)x[5]);
+  bionic_errno_restore(saved, android_saved);
+}
+#endif
+
+#ifndef __APPLE__
+// A dup3 of the code's own: to x17 for the kernel to do it, 12 bytes after it when it has its answer, which over 1 and 2
+// in this process is "done" (bionic_keeps_output). Not in a child Go has cloned, whose output the two are. Uses x16 and
+// 16 bytes of the code's stack, and no flags.
+void raw_dup3(void);
+__asm__(".text\n.globl raw_dup3\n.hidden raw_dup3\n.type raw_dup3, %function\n.p2align 2\nraw_dup3:\n"
+    "  sub w16, w1, #1\n  lsr w16, w16, #1\n  cbnz w16, 1f\n"
+    "  stp x0, x8, [sp, #-16]!\n  mov x8, #172\n  svc #0\n"  // getpid
+    "  adrp x16, raw_own_pid\n  ldr w16, [x16, :lo12:raw_own_pid]\n  sub w16, w16, w0\n  ldp x0, x8, [sp], #16\n"
+    "  cbnz w16, 1f\n  mov w0, w1\n  add x17, x17, #12\n1:\n  br x17\n");
+#endif
+
+// ---------------------------------------------------------------- rewriting a library
+enum { THUNK = 20 };  // instructions, the two addresses at the end included
+static int is_svc(uint32_t i) { return i == 0xd4000001; }
+static int is_mrs(uint32_t i) { return (i & 0xffffffe0) == 0xd53bd040; }
+
+// How much room the thunks of code with these instructions take. A library that makes no system call of its own needs
+// none: its thread pointer is for the stack guard, and stays the shared page (patch_thread_pointer).
+void raw_count(const uint8_t *code, size_t size, int *calls, int *reads) {
+  const uint32_t *c = (const uint32_t *)code;
+  for (size_t i = 0; i < size / 4; i++) *calls += is_svc(c[i]), *reads += is_mrs(c[i]);
+}
+size_t raw_thunks_size(int calls, int reads) { return (size_t)(calls + reads) * THUNK * 4; }
+
+// Offsets are in instructions.
+static uint32_t branch(const uint32_t *from, const uint32_t *to) { return 0x14000000u | ((uint32_t)(to - from) & 0x3ffffff); }
+static uint32_t load_literal(int reg, int distance) { return 0x58000000u | (uint32_t)distance << 5 | (uint32_t)reg; }
+static uint32_t cbz(int reg, int distance) { return 0xb4000000u | (uint32_t)distance << 5 | (uint32_t)reg; }
+
+// xN = this thread's block, or 0.
+static uint32_t *emit_block(uint32_t *t, int n) {
+#ifdef __APPLE__
+  *t++ = 0xd53bd060u | (uint32_t)n;                               // mrs xN, tpidrro_el0
+  *t++ = 0x927df000u | (uint32_t)n << 5 | (uint32_t)n;            // and xN, xN, #~7
+#else
+  *t++ = 0xd53bd040u | (uint32_t)n;                               // mrs xN, tpidr_el0
+#endif
+  *t++ = 0xf9400000u | tp_slot << 10 | (uint32_t)n << 5 | (uint32_t)n;  // ldr xN, [xN, #tp_slot * 8]
+  return t;
+}
+
+// The thunk's slow path: raw_first_use, then the thunk again from `retry`.
+static uint32_t *emit_first_use(uint32_t *t, const uint32_t *retry, const uint32_t *literal) {
+  *t++ = 0xf81f0ffeu;                                             // str x30, [sp, #-16]!
+  *t = load_literal(30, (int)(literal - t)), t++;
+  *t++ = 0xd63f03c0u;                                             // blr x30
+  *t++ = 0xf84107feu;                                             // ldr x30, [sp], #16
+  *t = branch(t, retry), t++;
+  return t;
+}
+
+// Rewrites the code's sites; thunks is the next free thunk and comes back advanced. -1 when one is out of a branch's reach.
+int raw_patch(uint8_t *start, size_t size, uint32_t **thunks) {
+  uint32_t *code = (uint32_t *)start;
+  for (size_t i = 0; i < size / 4; i++) {
+    int svc = is_svc(code[i]);
+    if (!svc && !is_mrs(code[i])) continue;
+    uint32_t *t = *thunks, *end = t + THUNK, *next = &code[i + 1];
+    if (end - &code[i] >= 1 << 25) return -1;
+    uint64_t first = (uint64_t)&raw_first_use;
+    if (!svc) {
+      int n = code[i] & 0x1f;
+      uint32_t *retry = t;
+      t = emit_block(t, n);
+      *t++ = cbz(n, 2);
+      *t = branch(t, next), t++;
+      t = emit_first_use(t, retry, end - 2);
+    }
+#ifdef __APPLE__
+    else {
+      *t++ = 0xa9bf47f0u;                                         // stp x16, x17, [sp, #-16]!
+      uint32_t *retry = t;
+      t = emit_block(t, 16);
+      *t++ = cbz(16, 7);
+      *t++ = 0x10000091u;                                         // adr x17, the ldp below (4 on)
+      *t++ = 0xf9000000u | (424 / 8) << 10 | 16 << 5 | 17;        // str x17, [x16, #424]: Block.back
+      *t = load_literal(17, (int)(end - 4 - t)), t++;
+      *t++ = 0xd61f0220u;                                         // br x17: raw_enter
+      *t++ = 0xa8c147f0u;                                         // ldp x16, x17, [sp], #16
+      *t = branch(t, next), t++;
+      t = emit_first_use(t, retry, end - 2);
+      uint64_t enter = (uint64_t)&raw_enter;
+      memcpy(end - 4, &enter, 8);
+    }
+#endif
+#ifndef __APPLE__
+    else {  // every register but x0 stays, and sp at the svc is the code's (rt_sigreturn, clone)
+      *t++ = 0xa9bf47f0u;                                         // stp x16, x17, [sp, #-16]!
+      *t++ = 0xd1006110u;                                         // sub x16, x8, #24: dup3
+      *t++ = 0xb5000000u | 4 << 5 | 16;                           // cbnz x16, the call below
+      *t++ = 0x10000071u;                                         // adr x17, the call below (3 on)
+      *t = load_literal(16, (int)(end - 2 - t)), t++;
+      *t++ = 0xd61f0200u;                                         // br x16: raw_dup3, back at x17 or 12 bytes after it
+      *t++ = 0xa8c147f0u;                                         // the call: ldp x16, x17, [sp], #16
+      *t++ = 0xd4000001u;                                         // svc #0
+      *t = branch(t, next), t++;
+      *t++ = 0xa8c147f0u;                                         // answered: ldp x16, x17, [sp], #16
+      *t = branch(t, next), t++;
+      first = (uint64_t)&raw_dup3;
+    }
+#endif
+    memcpy(end - 2, &first, 8);
+    code[i] = branch(&code[i], *thunks);
+    *thunks = end;
+  }
+  return 0;
+}
+
+#ifdef __APPLE__
+// ---------------------------------------------------------------- faults in such a library
+// Go turns a nil dereference into a panic, which code recovers from (fmt prints <nil> for a nil Stringer that way): its
+// SIGSEGV handler points the interrupted registers at its panic code and returns. The handlers of this process are
+// HotSpot's, which needs them for its own faults all the time, so a handler the library sets is called from one in front
+// of HotSpot's, and for a fault whose pc is in that library alone, with Linux's siginfo and context, on the stack
+// the library set with sigaltstack (Go ends the process when it finds itself on another). Everything else goes on to HotSpot's.
+#include <mach/thread_status.h>
+#include <signal.h>
+#include <sys/ucontext.h>
+
+typedef struct { int signo, error, code, pad; void *addr; uint64_t rest[13]; } ASiginfo;
+typedef struct {
+  uint64_t flags, link;
+  struct { void *sp; int flags; size_t size; } stack;
+  uint64_t mask, pad[16];
+  uint64_t fault_address, regs[31], sp, pc, pstate, pad2;
+  uint64_t reserved[512];  // the records of the vector registers: none
+} AContext;
+_Static_assert(sizeof(ASiginfo) == 128 && offsetof(AContext, fault_address) == 176 && offsetof(AContext, reserved) == 464, "the kernel's layout");
+
+static struct sigaction jvm[2];  // SIGSEGV, SIGBUS
+
+__attribute__((noinline)) static void call_on(void *sp, void *handler, long sig, void *info, void *context) {
+  register void *stack __asm__("x19") = sp;
+  register long x0 __asm__("x0") = sig;
+  register void *x1 __asm__("x1") = info;
+  register void *x2 __asm__("x2") = context;
+  register void *fn __asm__("x16") = handler;
+  __asm__ volatile("mov x20, sp\n  mov sp, x19\n  blr x16\n  mov sp, x20\n"
+                   : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(fn) : "r"(stack)
+                   : "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x17", "x20", "lr", "memory", "cc",
+                     "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24", "v25",
+                     "v26", "v27", "v28", "v29", "v30", "v31");
+}
+
+static void on_fault(int sig, siginfo_t *info, void *context) {
+  int bus = sig == SIGBUS, saved = errno;
+  _STRUCT_ARM_THREAD_STATE64 *s = &((ucontext_t *)context)->uc_mcontext->__ss;
+  uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(*s);
+  Module *m = pc >= elf_arena_lo && pc < elf_arena_hi ? elf_module_for((void *)pc) : NULL;
+  void *handler = m && m->raw ? atomic_load(bus ? &m->on_bus : &m->on_segv) : NULL;
+  size_t size = 0;
+  char *stack = handler ? bionic_alt_stack(&size) : NULL;
+  if (!stack || size < sizeof(AContext) + sizeof(ASiginfo) + 4096) {
+    struct sigaction *old = &jvm[bus];
+    if (old->sa_flags & SA_SIGINFO) old->sa_sigaction(sig, info, context);
+    else if (old->sa_handler == SIG_DFL) signal(sig, SIG_DFL);  // faults again, and ends the process
+    else if (old->sa_handler != SIG_IGN) old->sa_handler(sig);
+    return;
+  }
+  AContext *a = (AContext *)(((uintptr_t)stack + size - sizeof *a) & ~(uintptr_t)15);
+  ASiginfo *i = (ASiginfo *)a - 1;
+  memset(i, 0, sizeof *i);
+  memset(a, 0, offsetof(AContext, reserved) + 16);
+  *i = (ASiginfo){.signo = bus ? 7 : 11, .code = info->si_code, .addr = info->si_addr};
+  a->stack.sp = stack, a->stack.size = size;
+  a->fault_address = (uint64_t)info->si_addr;
+  for (int r = 0; r < 29; r++) a->regs[r] = s->__x[r];
+  a->regs[29] = arm_thread_state64_get_fp(*s), a->regs[30] = arm_thread_state64_get_lr(*s);
+  a->sp = arm_thread_state64_get_sp(*s), a->pc = pc, a->pstate = s->__cpsr;
+  call_on(i, handler, i->signo, i, a);
+  for (int r = 0; r < 29; r++) s->__x[r] = a->regs[r];
+  arm_thread_state64_set_fp(*s, a->regs[29]);
+  arm_thread_state64_set_lr_fptr(*s, (void *)a->regs[30]);
+  arm_thread_state64_set_sp(*s, a->sp);
+  arm_thread_state64_set_pc_fptr(*s, (void *)a->pc);
+  s->__cpsr = (uint32_t)a->pstate;
+  errno = saved;
+}
+
+static void in_front(void) {
+  static const int sigs[] = {SIGSEGV, SIGBUS};
+  for (int i = 0; i < 2; i++) {
+    if (sigaction(sigs[i], NULL, &jvm[i])) continue;
+    struct sigaction sa = jvm[i];
+    sa.sa_sigaction = on_fault;
+    sa.sa_flags = (sa.sa_flags & ~SA_RESETHAND) | SA_SIGINFO | SA_ONSTACK;
+    sigaction(sigs[i], &sa, NULL);
+  }
+}
+
+// caller: the code that asks; inside this library for a system call of the thread's own, whose thunk says where it was.
+void raw_handler(int sig, void *handler, const void *caller) {
+  static pthread_once_t installed = PTHREAD_ONCE_INIT;
+  Module *m = elf_module_for(caller);
+  if (!m && usable) {
+    const uint64_t *tp = pthread_getspecific(key);
+    m = tp ? elf_module_for((const void *)tp[424 / 8]) : NULL;
+  }
+  if (!m || !m->raw) return;
+  atomic_store(sig == 7 ? &m->on_bus : &m->on_segv, (uintptr_t)handler > 1 ? handler : NULL);  // not SIG_DFL or SIG_IGN
+  if ((uintptr_t)handler > 1) pthread_once(&installed, in_front);
+}
+#endif
+
+// Whether the thunks can find a thread's block here: before a library that needs them is mapped.
+int raw_ready(void) {
+  pthread_once(&once, init);
+  return usable;
+}
+#endif
+
+// ---------------------------------------------------------------- Linux system calls (macOS)
+#ifdef __APPLE__
+#include <sys/attr.h>
+#include <sys/types.h>
+
+// The kernel's answer is a result or a negative error number of Linux's; errno is nobody's business.
+static long failed(void) { return -(long)bionic_errno_to_android(errno); }
+enum { A_EINVAL = 22, A_ENOSYS = 38, A_ERANGE = 34, A_ENOTDIR = 20 };
+
+enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_CMD_MASK = 0x7f };
+static long futex(uint32_t *addr, int op, uint32_t value, const struct timespec *timeout) {
+  op &= FUTEX_CMD_MASK;
+  if (op == FUTEX_WAKE) {
+    if ((int)value < 1) return 0;
+    // How many woke is not known; callers only ask whether one did.
+    return (value == 1 ? os_sync_wake_by_address_any(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE)
+                       : os_sync_wake_by_address_all(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE)) == 0;
+  }
+  if (op != FUTEX_WAIT) return -A_ENOSYS;
+  if (atomic_load((_Atomic uint32_t *)addr) != value) return -11;  // EAGAIN
+  if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000)) return -A_EINVAL;
+  // Relative, and the same struct as Linux arm64's. macOS refuses a wait of nothing.
+  uint64_t ns = !timeout ? 0 : timeout->tv_sec > 1000000000 ? 1000000000000000000ull : (uint64_t)timeout->tv_sec * 1000000000ull + (uint64_t)timeout->tv_nsec;
+  if (timeout && !ns) return -110;  // ETIMEDOUT
+  int r = timeout ? os_sync_wait_on_address_with_timeout(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, ns)
+                  : os_sync_wait_on_address(addr, value, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
+  return r < 0 ? failed() : 0;  // a spurious return is allowed: callers check the word again
+}
+
+// The entries of a folder, as `struct linux_dirent64`.
+typedef struct { uint64_t ino; int64_t off; uint16_t reclen; uint8_t type; char name[]; } ADirent;
+extern ssize_t __getdirentries64(int fd, void *buf, size_t n, off_t *base);  // what readdir calls
+static long getdents(int fd, char *out, size_t n) {
+  // An entry is at most 4 bytes longer there than macOS's, of 24 and up: what is read always fits.
+  size_t want = n / 28 * 24;
+  if (want < 1024) return -A_EINVAL;  // macOS's least
+  if (want > 32768) want = 32768;
+  char *buf = malloc(want);
+  if (!buf) return -12;
+  long done = 0;
+  while (!done) {
+    off_t base;
+    ssize_t got = __getdirentries64(fd, buf, want, &base);
+    if (got <= 0) {
+      done = got < 0 ? failed() : 0;
+      break;
+    }
+    for (ssize_t at = 0; at < got;) {
+      const struct dirent *d = (const struct dirent *)(buf + at);
+      if (d->d_ino && d->d_reclen) {
+        ADirent *a = (ADirent *)(out + done);
+        uint16_t length = (uint16_t)((offsetof(ADirent, name) + d->d_namlen + 1 + 7) & ~7u);
+        a->ino = d->d_ino, a->off = (int64_t)d->d_seekoff, a->reclen = length, a->type = d->d_type;
+        memcpy(a->name, d->d_name, d->d_namlen);
+        memset(a->name + d->d_namlen, 0, length - offsetof(ADirent, name) - d->d_namlen);
+        done += length;
+      }
+      if (!d->d_reclen) break;
+      at += d->d_reclen;
+    }
+  }
+  free(buf);
+  return done;
+}
+
+static long sleep_until(int clock, int absolute, const struct timespec *t, struct timespec *left) {
+  if (t->tv_nsec < 0 || t->tv_nsec >= 1000000000 || t->tv_sec < 0) return -A_EINVAL;
+  struct timespec rel = *t, now;
+  if (absolute) {
+    int (*gettime)(int, struct timespec *) = bionic_lookup("clock_gettime");
+    if (gettime(clock, &now)) return failed();
+    rel.tv_sec -= now.tv_sec, rel.tv_nsec -= now.tv_nsec;
+    if (rel.tv_nsec < 0) rel.tv_sec--, rel.tv_nsec += 1000000000;
+    if (rel.tv_sec < 0) return 0;
+  }
+  return nanosleep(&rel, absolute ? NULL : left) ? failed() : 0;
+}
+
+// The calls bionic has a function for with the same arguments: that function, as native code importing it gets it. Its
+// first `args` arguments are the caller's, the rest 0 (an older call without its flags leaves anything there).
+typedef struct { const char *name; char args; } Call;
+static const Call calls[] = {
+    [19] = {"eventfd", 2}, [20] = {"epoll_create1", 1}, [21] = {"epoll_ctl", 4}, [22] = {"epoll_pwait", 5}, [23] = {"dup", 1},
+    [24] = {"dup3", 3}, [25] = {"fcntl", 3}, [29] = {"ioctl", 3}, [32] = {"flock", 2}, [34] = {"mkdirat", 3}, [35] = {"unlinkat", 3},
+    [36] = {"symlinkat", 3}, [37] = {"linkat", 5}, [38] = {"renameat", 4}, [43] = {"statfs", 2}, [44] = {"fstatfs", 2},
+    [45] = {"truncate", 2}, [46] = {"ftruncate", 2}, [48] = {"faccessat", 3}, [49] = {"chdir", 1}, [50] = {"fchdir", 1},
+    [52] = {"fchmod", 2}, [53] = {"fchmodat", 3}, [54] = {"fchownat", 5}, [55] = {"fchown", 3}, [56] = {"openat", 4},
+    [57] = {"close", 1}, [59] = {"pipe2", 2}, [62] = {"lseek", 3}, [63] = {"read", 3}, [64] = {"write", 3}, [65] = {"readv", 3},
+    [66] = {"writev", 3}, [67] = {"pread", 4}, [68] = {"pwrite", 4}, [69] = {"preadv", 4}, [70] = {"pwritev", 4}, [71] = {"sendfile", 4},
+    [78] = {"readlinkat", 4}, [79] = {"fstatat", 4}, [80] = {"fstat", 2}, [81] = {"sync", 0}, [82] = {"fsync", 1}, [83] = {"fdatasync", 1},
+    [88] = {"utimensat", 4}, [101] = {"nanosleep", 2}, [113] = {"clock_gettime", 2}, [114] = {"clock_getres", 2},
+    [122] = {"sched_setaffinity", 3}, [124] = {"sched_yield", 0}, [129] = {"kill", 2}, [131] = {"tgkill", 3}, [132] = {"sigaltstack", 2},
+    [135] = {"sigprocmask", 3}, [136] = {"sigpending", 1}, [140] = {"setpriority", 3}, [143] = {"setregid", 2}, [144] = {"setgid", 1},
+    [145] = {"setreuid", 2}, [146] = {"setuid", 1}, [147] = {"setresuid", 3}, [148] = {"getresuid", 3}, [149] = {"setresgid", 3},
+    [150] = {"getresgid", 3}, [151] = {"setfsuid", 1}, [152] = {"setfsgid", 1}, [155] = {"getpgid", 1}, [156] = {"getsid", 1}, [158] = {"getgroups", 2}, [159] = {"setgroups", 2},
+    [160] = {"uname", 1}, [163] = {"getrlimit", 2}, [164] = {"setrlimit", 2}, [165] = {"getrusage", 2}, [166] = {"umask", 1},
+    [167] = {"prctl", 5}, [169] = {"gettimeofday", 2}, [172] = {"getpid", 0}, [173] = {"getppid", 0}, [174] = {"getuid", 0},
+    [175] = {"geteuid", 0}, [176] = {"getgid", 0}, [177] = {"getegid", 0}, [178] = {"gettid", 0}, [198] = {"socket", 3},
+    [199] = {"socketpair", 4}, [200] = {"bind", 3}, [201] = {"listen", 2}, [202] = {"accept", 3}, [203] = {"connect", 3},
+    [204] = {"getsockname", 3}, [205] = {"getpeername", 3}, [206] = {"sendto", 6}, [207] = {"recvfrom", 6}, [208] = {"setsockopt", 5},
+    [209] = {"getsockopt", 5}, [210] = {"shutdown", 2}, [211] = {"sendmsg", 3}, [212] = {"recvmsg", 3}, [215] = {"munmap", 2},
+    [216] = {"mremap", 5}, [222] = {"mmap", 6}, [226] = {"mprotect", 3}, [227] = {"msync", 3}, [228] = {"mlock", 2}, [229] = {"munlock", 2},
+    [232] = {"mincore", 3}, [233] = {"madvise", 3}, [242] = {"accept4", 4}, [261] = {"prlimit", 4}, [278] = {"getrandom", 3},
+    [439] = {"faccessat", 4},
+};
+enum { CALLS = sizeof calls / sizeof calls[0] };
+// These answer with more than an int; the others' upper half is not theirs to set.
+static int is_long(long n) {
+  return n == 62 || (n >= 63 && n <= 71) || n == 78 || n == 206 || n == 207 || n == 211 || n == 212 || n == 178 || n == 216 || n == 222 || n == 278;
+}
+
+static long unsupported(long n) {
+  // What Go asks at every start whether the kernel has it, and does without: clone (with CLONE_PIDFD), pidfd_open.
+  // A child process of Go code's fails with ENOSYS, which its error says.
+  if (n == 220 || n == 434) return -A_ENOSYS;
+  static _Atomic unsigned char said[512];
+  if (n < 0 || n >= 512 || !atomic_exchange(&said[n], 1)) {
+    fprintf(stderr, "[apksim] native code made a Linux system call nothing here implements: number %ld (arm64's); it gets ENOSYS\n", n);
+  }
+  return -A_ENOSYS;
+}
+
+// A system call by arm64 Linux's number, for a library's own `svc` and for bionic's syscall().
+long linux_syscall(long n, long a, long b, long c, long d, long e, long f) {
+  switch (n) {
+    case 98: return futex((uint32_t *)a, (int)b, (uint32_t)c, (const struct timespec *)d);
+    case 17: {  // getcwd: the length, not the pointer
+      if (!getcwd((char *)a, (size_t)b)) return failed();
+      return (long)strlen((char *)a) + 1;
+    }
+    case 61: return getdents((int)a, (char *)b, (size_t)(unsigned)c);
+    case 73: {  // ppoll. The signal mask is the JVM's
+      const struct timespec *t = (const struct timespec *)c;
+      int (*poll_)(void *, unsigned, int) = bionic_lookup("poll");
+      int ms = !t ? -1 : t->tv_sec > 2000000 ? 2000000000 : (int)(t->tv_sec * 1000 + (t->tv_nsec + 999999) / 1000000);
+      int r = poll_((void *)a, (unsigned)b, ms);
+      return r < 0 ? failed() : r;
+    }
+    case 94: {  // exit_group
+      char line[96];
+      int k = snprintf(line, sizeof line, "[apksim] exit %d: native code ended the process (the exit_group system call)\n", (int)a & 255);
+      (void)!write(2, line, (size_t)k);
+      _exit((int)a & 255);
+    }
+    case 96: case 99:  // set_tid_address, set_robust_list
+      return n == 96 ? linux_syscall(178, 0, 0, 0, 0, 0, 0) : 0;
+    case 115: return sleep_until((int)a, (int)b & 1, (const struct timespec *)c, (struct timespec *)d);
+    case 123: {  // sched_getaffinity: the bytes written
+      if ((unsigned)b < 8 || (b & 7)) return -A_EINVAL;
+      int (*get)(int, size_t, void *) = bionic_lookup("sched_getaffinity");
+      return get((int)a, 8, (void *)c) ? failed() : 8;
+    }
+    case 130: return linux_syscall(131, getpid(), a, b, 0, 0, 0);  // tkill
+    case 134: {  // rt_sigaction: the kernel's struct has the handler first. The old one is the same 32 zeros.
+      struct { int flags; uint64_t handler, mask, restorer; } act;
+      if (a < 1 || a > 64) return -A_EINVAL;
+      if (b) act.flags = (int)((uint64_t *)b)[1], act.handler = ((uint64_t *)b)[0], act.mask = ((uint64_t *)b)[3], act.restorer = 0;
+      int (*set)(int, const void *, void *) = bionic_lookup("sigaction");
+      return set((int)a, b ? &act : NULL, (void *)c) ? failed() : 0;
+    }
+    case 141: return 20;  // getpriority: 20 less the nice value
+    case 223: return 0;   // fadvise64
+    case 276:             // renameat2
+      return e ? -A_EINVAL : linux_syscall(38, a, b, c, d, 0, 0);
+  }
+  if (n < 0 || n >= CALLS || !calls[n].name) return unsupported(n);
+  static _Atomic(void *) found[CALLS];
+  void *fn = atomic_load_explicit(&found[n], memory_order_acquire);
+  if (!fn) {
+    if (!(fn = bionic_lookup(calls[n].name))) return unsupported(n);
+    atomic_store_explicit(&found[n], fn, memory_order_release);
+  }
+  int args = calls[n].args;
+  long r = ((long (*)(long, long, long, long, long, long))fn)(a, args > 1 ? b : 0, args > 2 ? c : 0, args > 3 ? d : 0, args > 4 ? e : 0, args > 5 ? f : 0);
+  if (!is_long(n)) r = n >= 174 && n <= 177 ? (long)(unsigned)r : (int)r;
+  return r == -1 ? failed() : r;
+}
+#endif

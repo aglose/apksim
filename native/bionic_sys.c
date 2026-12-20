@@ -212,11 +212,12 @@ static int s_msync(void *p, size_t n, int flags) {
 static int s_no_terminal(int fd) { return fcntl(fd, F_GETFD) < 0 ? result(-1) : fail(ENOTTY); }
 
 // ---------------------------------------------------------------- signals (the rest is in bionic_common.c)
-// A library's alternate signal stack is for its own handlers, which never run. The thread's stays the one apksim gave
+// A library's alternate signal stack is for its own handlers, which run for a fault in Go code alone (rawsyscalls.c). The thread's stays the one apksim gave
 // it, for the JVM's (issue 876); what the library set is what it reads back.
 typedef struct { void *sp; int32_t flags; size_t size; } AStack;
 enum { A_SS_DISABLE = 2, A_MINSIGSTKSZ = 5120 };
 static __thread AStack alt_stack;
+void *bionic_alt_stack(size_t *size) { return *size = alt_stack.size, alt_stack.sp; }
 static int s_sigaltstack(const AStack *set, AStack *old) {
   AStack now = alt_stack.sp ? alt_stack : (AStack){NULL, A_SS_DISABLE, 0};
   if (set) {
@@ -227,6 +228,24 @@ static int s_sigaltstack(const AStack *set, AStack *old) {
   if (old) *old = now;
   return 0;
 }
+
+// ---------------------------------------------------------------- ids
+// macOS has no saved ids to set or read by themselves. An app may set its ids to those it has (or leave them, -1) and
+// no others, as on a device: nothing changes either way, so the host is not asked (Go's syscall package imports both).
+static int own_ids(unsigned a, unsigned b, unsigned c, unsigned own) {
+  unsigned ids[] = {a, b, c};
+  for (int i = 0; i < 3; i++) {
+    if (ids[i] != (unsigned)-1 && ids[i] != own) return fail(EPERM);
+  }
+  return 0;
+}
+static int s_setresuid(uid_t r, uid_t e, uid_t s) { return own_ids(r, e, s, getuid()); }
+static int s_setresgid(gid_t r, gid_t e, gid_t s) { return own_ids(r, e, s, getgid()); }
+static int s_getresuid(uid_t *r, uid_t *e, uid_t *s) { *r = *e = *s = getuid(); return 0; }
+static int s_getresgid(gid_t *r, gid_t *e, gid_t *s) { *r = *e = *s = getgid(); return 0; }
+// These report no error: the id files are opened with stays the app's own, and is the answer.
+static int s_setfsuid(uid_t u) { (void)u; return (int)getuid(); }
+static int s_setfsgid(gid_t g) { (void)g; return (int)getgid(); }
 
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
@@ -243,6 +262,8 @@ void *sys_lookup(const char *name) {
       E("sendfile", s_sendfile), E("sendfile64", s_sendfile),
       E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
       E("sigaltstack", s_sigaltstack),
+      E("setresuid", s_setresuid), E("setresgid", s_setresgid), E("getresuid", s_getresuid), E("getresgid", s_getresgid),
+      E("setfsuid", s_setfsuid), E("setfsgid", s_setfsgid),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;

@@ -45,6 +45,9 @@ static char *s_gnu_strerror_r(int errnum, char *buf, size_t len) {
   if (!buf || len == 0) return "";
   return strerror_r(errnum, buf, len);
 }
+// Not over 1 and 2 (bionic_common.c). A library's own dup3: rawsyscalls.c.
+static int s_dup2(int from, int to) { return bionic_keeps_output(from, to) ? to : dup2(from, to); }
+static int s_dup3(int from, int to, int flags) { return bionic_keeps_output(from, to) ? to : dup3(from, to, flags); }
 static int s_system_property_get(const char *n, char *v) {
   if (v) v[0] = 0;
   return 0;
@@ -629,7 +632,7 @@ static const Entry table[] = {
     E("pthread_mutex_lock", s_mutex_lock), E("pthread_mutex_trylock", s_mutex_trylock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
 #endif
-    E("__errno", s_errno), E("_ctype_", a_ctype),
+    E("__errno", s_errno), E("_ctype_", a_ctype), E("dup2", s_dup2), E("dup3", s_dup3),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),

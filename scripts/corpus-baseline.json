@@ -180,7 +180,6 @@
    ],
    "imports": {
     "darwin": {
-     "libgojni.so": ["setresgid", "setresuid"],
      "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
      "libpdfiumandroid.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
      "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
@@ -253,7 +252,6 @@
    "code": [],
    "imports": {
     "darwin": {
-     "libwg-go.so": ["setresgid", "setresuid"],
      "libwg-quick.so": ["__libc_init"],
      "libwg.so": ["__libc_init"]
     },

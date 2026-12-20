@@ -54,7 +54,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mrs xN, tpidr_el0` becomes an `adrp` of that page, with a process-wide random stack guard at +0x28. The Mac used
   Darwin's TPIDRRO_EL0, whose slot read zero here and belongs to the host. Like arm64 Linux, the Mac now returns
   TLSDESC offsets relative to the module page and saves all SIMD registers in the resolver. TLS variables themselves
-  still use a pthread key per module. Other bionic slots and using the raw thread pointer as an identity are unsupported.
+  still use a pthread key per module. Other bionic slots and using the raw thread pointer as an identity are unsupported,
+  but in a library that makes its own system calls (the section below).
   `NativeLoaderTest.stackGuardIsStableOnEveryThread` also checks for a zero guard. A failed check in an APK still
   aborts, with the calling library and offset on the Mac. `__memchr_chk` (both hosts, checked by `bionicExtras`)
   checks the buffer size before calling memchr. Issue 866: a local arm64 harness loading React Native 0.87.1, Hermes
@@ -175,8 +176,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `maxevents` knotes read per wait so no edge-triggered event is dropped; a pipe with no writer is EPOLLHUP, with no
   reader EPOLLERR, a socket's end of stream EPOLLIN | EPOLLRDHUP; EEXIST, ENOENT, EBADF, EINVAL (the epoll fd itself)
   and EPERM (regular files and folders) as Linux. `net_close` (every close of ELF code) frees an eventfd or epoll
-  instance and forgets a closed fd in every instance, and so does `dup2` over one. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
-  socket, and epoll does not follow it), `dup3`, EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
+  instance and forgets a closed fd in every instance, and so does `dup2` or `dup3` over one. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
+  socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
   `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`.
 - Also for Flutter (Mac only): `__system_property_find` answers NULL for every name, as `__system_property_get`
@@ -308,7 +309,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   other flags, UTIME_NOW and UTIME_OMIT); `sysconf`'s `_SC_PAGE_SIZE`, `_SC_OPEN_MAX`, `_SC_CHILD_MAX`. The multibyte functions (`mbrtowc` and the rest, also `<uchar.h>`) are apksim's own
   on both hosts, always UTF-8: macOS's mbstate_t is 128 bytes against 8, and both hosts convert by the process's locale.
   `kill`, `raise` and `pthread_kill` translate signal numbers (SIGUSR1 was SIGBUS); one the app has a handler for is
-  dropped, since handlers are never installed, unless it is a fatal one. `tgkill` does the same on Linux; on the Mac,
+  dropped, since handlers are never installed (but SIGSEGV's and SIGBUS's in a library like Go's, below), unless it is a fatal one. `tgkill` does the same on Linux; on the Mac,
   which has no thread for a Linux tid, it checks the number and sends nothing, so a library that ends the process this
   way runs on. `sigaltstack` keeps what the library sets and
   changes nothing: the thread's stack is the JVM's (issue 876). Not done: `sigwait` (refused: the census), and
@@ -350,6 +351,55 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `crashnotes.c` (Mac and Linux): what a native crash's summary says besides the signal: a library's unimplemented
   imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
+
+## Libraries that make their own system calls
+
+Go's runtime (WireGuard's `libwg-go.so`, gomobile's `libgojni.so`) does without the C library: it makes Linux system calls
+with `svc #0` and keeps its current goroutine at `[TPIDR_EL0 + 16]` (bionic's TLS_SLOT_APP). Neither is an import, so the
+shim never saw them. `native/rawsyscalls.c` rewrites both as a library loads that has an `svc #0` in its code (arm64
+only); other libraries load as before.
+
+What was traced (wireguard and syncup of the corpus, at 94dcb265). WireGuard did not hang, it crashed, one cause behind another:
+- SIGBUS at its first store to the thread block, the read-only page every `mrs xN, tpidr_el0` got; then SIGSYS at the
+  first of 40 `svc #0`. `setresuid` and `setresgid`, the imports it lacks, were not reached.
+- Go asks `/proc/self/auxv` for the page size and, without one, tries `mincore` on unaligned addresses until one is
+  accepted. macOS accepts any, so it took 4 KB and its `mmap`s were refused ("cannot map pages in arena address space").
+- gomobile `dup3`s a pipe over 1 and 2 and logs what it reads there. The log here *is* 2: the pipe filled itself and the
+  main thread waited in `write` for ever (syncup, on both hosts).
+- Go recovers from a nil dereference through its SIGSEGV handler (`fmt` prints `<nil>` that way); HotSpot's took the fault
+  and ended the process (syncup).
+
+How it works:
+- Each site becomes a branch to a thunk of its own (20 instructions) on pages after the image, so nothing is written
+  once it is executable. `mrs` gives this thread's block, made at its first use (`raw_first_use`), with the stack guard in
+  its slot; the module's TLSDESC offsets count from it. The block is found through a pthread key on the Mac (its value is at
+  the thread pointer; asked at start, not assumed) and through `librawslot.so` on Linux (`native/linux/rawslot.c`: one
+  initial-exec pointer; in `libelfloader.so`, with its 9 KB of thread buffers, it kept that library from loading in some
+  apps, "cannot allocate memory in static TLS block").
+- On the Mac `svc` saves every register, as the kernel does, and runs `linux_syscall` on a 128 KB stack of the thread's (a goroutine's
+  has a few hundred bytes left). `linux_syscall` maps arm64 Linux's numbers to the shim's functions (`calls[]`), so a raw `openat`
+  and an imported one are the same code; results are negative error numbers and errno is not touched. An unknown number
+  is said once and gets ENOSYS. bionic's `syscall()` goes the same way now, which had four numbers before.
+- On Linux the kernel answers, but for `dup3` over 1 or 2 in this process (`raw_dup3`; a child Go clones does get it).
+- `dup2`/`dup3` over 1 or 2 are answered and not done, whoever asks (`bionic_keeps_output`, both hosts).
+- `setresuid`/`setresgid` (and raw) take -1 or the app's own id for each, and give EPERM for another, as the kernel does
+  for a process without privileges; the host's ids are never changed. `getresuid`/`getresgid`, `setfsuid`/`setfsgid`, `dup3` and a `mincore` that
+  refuses unaligned addresses are the shim's too; `/proc/self/auxv` has the page size, 16384.
+- A SIGSEGV or SIGBUS handler such a library sets (Mac) goes in front of HotSpot's: it is called only for a fault whose pc is in that library,
+  on the stack it gave `sigaltstack`, with Linux's siginfo and context, whose registers are put back. Every other fault
+  goes to HotSpot, and nothing is installed until a library asks.
+
+Checked by `rawfixture.c` / `NativeLoaderTest` (`setresuid...`, `aSystemCall...`, `everyThread...`, `raw...`, `loggingGoesOn...`,
+`aFault...`): the first eight failed on 94dcb265's library, all nine pass on the Mac; in the arm64 and amd64 images all but the fault one, skipped there. Not compared with a device or an emulator yet.
+WireGuard draws its first frame and names its Go backend's version in Settings, on the Mac and in the arm64 image; syncup runs its
+daemon on the Mac. In the image its screen shows an error: a raw `openat("/storage/emulated/0/...")` reaches the kernel without
+`devicepaths.c`, which only the C library's calls go through. Reading a 25 MB library's code for sites takes under 2 ms once in memory.
+
+Not done: a WireGuard tunnel was not brought up (`VpnService`). On the Mac: Go's SIGURG preemption (a goroutine that loops without
+calls is not interrupted) and its profiler's timers; child processes (`clone` is ENOSYS) and a raw thread `exit`; futex
+operations other than WAIT and WAKE; inotify, recvmmsg, netlink (Go lists no network interfaces, as on Android 11 and
+later); a bad pointer is a crash where the kernel says EFAULT. `svc` with another number than 0, or in code made at run time, still ends with
+SIGSYS (host.md "Fatal signals"; `gaps-fixture`). On x86_64 Linux nothing is rewritten: Go's slot there (`fs:0x10`) is glibc's.
 
 ## Checking an APK before launch
 

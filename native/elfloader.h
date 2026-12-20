@@ -51,6 +51,9 @@ typedef struct Module {
   int tls_key_ready;
   // arm64: the page this module's code sees as its thread pointer (see patch_thread_pointer).
   uintptr_t tp;
+  // arm64: the code makes system calls itself, and reads a thread pointer of each thread's own (rawsyscalls.c).
+  int raw;
+  void *_Atomic on_segv, *_Atomic on_bus;  // macOS: that code's own handlers for a fault in it (raw_handler)
   // macOS only: writable data moved off a 16 KB page it shared with code (elfloader.c, plan_data_move): what the
   // file puts at [moved_lo, moved_hi) lives moved_by bytes further on.
   uintptr_t moved_lo, moved_hi;
@@ -89,6 +92,16 @@ void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) 
 void tlsdesc_resolver(void);
 void *tls_descriptor(Module *m, uint64_t offset);
 
+#ifdef __aarch64__
+// rawsyscalls.c: libraries that make their own system calls (Go's runtime).
+uint64_t elf_stack_guard(void);
+uintptr_t raw_thread_pointer(void);
+int raw_ready(void);
+void raw_count(const uint8_t *code, size_t size, int *calls, int *reads);
+size_t raw_thunks_size(int calls, int reads);
+int raw_patch(uint8_t *code, size_t size, uint32_t **thunks);
+#endif
+
 // Whether a device has this library for every app: 0 no, else whether the shim has any of its functions.
 enum { ELF_SYSTEM = 1, ELF_SYSTEM_UNIMPLEMENTED = 2 };
 int elf_system_lib(const char *basename);
@@ -99,6 +112,7 @@ void *bionic_lookup(const char *name);
 void *missing_stub(const char *name);
 void *common_lookup(const char *name);
 void bionic_set_errno(int host);       // errno, and the copy Android code reads (macOS)
+int bionic_keeps_output(int oldfd, int newfd);  // dup2 over 1 or 2, which are apksim's here
 void *wchar_lookup(const char *name);  // bionic_wchar.c
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
 void *libc_lookup(const char *name);   // bionic_libc.c
@@ -111,6 +125,11 @@ int bionic_host_has(const char *name);  // whether that switch finds it
 int bionic_errno_to_host(int android);
 int bionic_errno_to_android(int host);
 void *sys_lookup(const char *name);  // bionic_sys.c
+int *bionic_errno_location(void);                  // Android's errno, as __errno gives it
+void bionic_errno_restore(int host, int android);  // both copies as they were
+void raw_handler(int signal, void *handler, const void *caller);  // rawsyscalls.c: Linux's SIGSEGV or SIGBUS
+void *bionic_alt_stack(size_t *size);        // what the thread's library set with sigaltstack, or NULL
+long linux_syscall(long n, long a, long b, long c, long d, long e, long f);  // rawsyscalls.c: arm64's numbers; -errno
 #else
 static inline int bionic_errno_to_android(int host) { return host; }
 #endif

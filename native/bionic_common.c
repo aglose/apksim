@@ -2,6 +2,7 @@
 // the dynamic loader's calls.
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -169,12 +170,19 @@ void *missing_stub(const char *name) {
 }
 
 // ---------------------------------------------------------------- signals
-// They belong to the JVM: registering handlers from a library would break it. What an app sets is only remembered.
+// They belong to the JVM: registering handlers from a library would break it. What an app sets is only remembered, but
+// for Go's handler of a fault in its own code (rawsyscalls.c, raw_handler).
 // Bionic's sigset_t is 8 bytes (glibc's 128, macOS's 4).
 static _Atomic char handled[65];  // has a handler of the app's (or is ignored)
 static int s_sigaction(int s, const void *a, void *o) {
   if (o) memset(o, 0, 32);
-  if (a && s > 0 && s <= 64) handled[s] = *(void *const *)((const char *)a + 8) != NULL;  // flags, then the handler
+  if (a && s > 0 && s <= 64) {
+    void *handler = *(void *const *)((const char *)a + 8);  // after the flags
+    handled[s] = handler != NULL;
+#ifdef __APPLE__
+    if (s == 7 || s == 11) raw_handler(s, handler, __builtin_return_address(0));
+#endif
+  }
   return 0;
 }
 static void *s_signal(int s, void *h) {
@@ -344,6 +352,14 @@ static const char *s_dlerror(void) {
   dl_failed = 0;
   return dl_error;
 }
+
+// ---------------------------------------------------------------- standard output
+// A library that sends its stdout and stderr to the log (gomobile, many an app's JNI_OnLoad) puts a pipe over 1 and 2
+// and logs what a thread reads from it. On a device the two are /dev/null and the log is elsewhere; here they are
+// apksim's and the JVM's own, and the log is written to 2: every line went into the pipe it had come from, and once that
+// was full, whoever printed next (the main thread) waited for ever. So they stay where they are, and what the library
+// prints shows there without the detour.
+int bionic_keeps_output(int oldfd, int newfd) { return (newfd == 1 || newfd == 2) && oldfd != newfd && fcntl(oldfd, F_GETFD) >= 0; }
 
 // ---------------------------------------------------------------- liblog's levels
 // With no log.tag property set: the app's own minimum if it set one, else the caller's default. Answering yes to

@@ -30,7 +30,6 @@
 #include <time.h>
 #include <unistd.h>
 #include <xlocale.h>
-#include <os/os_sync_wait_on_address.h>
 
 #include "elfloader.h"
 #include "native_census.h"
@@ -568,6 +567,11 @@ static void set_errno(int e) {
   t_errno = t_last = d2a_errno(e);
 }
 void bionic_set_errno(int host) { set_errno(host); }
+int *bionic_errno_location(void) { return s_errno(); }
+void bionic_errno_restore(int host, int android) {
+  errno = host;
+  t_errno = t_last = android;
+}
 int bionic_errno_to_host(int android) { return a2d_errno(android); }
 
 // ---------------------------------------------------------------- pthread
@@ -1164,9 +1168,27 @@ static int unmap_open_flags(int d) {
   return a;
 }
 // Variadic in C, but the mode is simply in the next register under Android's ABI.
-static int s_open(const char *p, int flags, int mode) { return open(p, map_open_flags(flags), mode); }
-static int s_open_2(const char *p, int flags) { return open(p, map_open_flags(flags), 0); }
-static int s_openat(int d, const char *p, int flags, int mode) { return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode); }
+// /proc/self/auxv, which Go's runtime reads for the page size and the CPU's features (its cpu package reads the ID
+// registers when there is none, which EL0 cannot here). HWCAP is every Apple Silicon Mac's: FP ASIMD AES PMULL SHA1 SHA2
+// CRC32 ATOMICS FPHP ASIMDHP JSCVT FCMA LRCPC SHA3 ASIMDDP SHA512 ASIMDFHM DIT; not CPUID, for the reason above.
+// A pipe with the bytes in it: read once from start to end, as everyone does.
+static int open_auxv(void) {
+  const uint64_t aux[][2] = {{6 /* AT_PAGESZ */, 16384}, {16 /* AT_HWCAP */, 0x1b2e7fb}, {17 /* AT_CLKTCK */, 100},
+                             {23 /* AT_SECURE */, 0}, {26 /* AT_HWCAP2 */, 0}, {0, 0}};
+  int fds[2];
+  if (pipe(fds)) return -1;
+  ssize_t n = write(fds[1], aux, sizeof aux);
+  close(fds[1]);
+  if (n != sizeof aux) return close(fds[0]), errno = EIO, -1;
+  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+  return fds[0];
+}
+static int s_openat(int d, const char *p, int flags, int mode) {
+  if (p && p[0] == '/' && p[1] == 'p' && !strcmp(p, "/proc/self/auxv") && !(flags & 3)) return open_auxv();
+  return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode);
+}
+static int s_open(const char *p, int flags, int mode) { return s_openat(-100, p, flags, mode); }
+static int s_open_2(const char *p, int flags) { return s_openat(-100, p, flags, 0); }
 // bionic's names macOS lacks: openat without a mode, as _FORTIFY_SOURCE compiles it; lseek64 (off_t is 64 bits on
 // both); malloc_usable_size.
 static int s_openat_2(int d, const char *p, int flags) { return s_openat(d, p, flags, 0); }
@@ -1184,7 +1206,10 @@ static int s_fcntl(int fd, int cmd, long arg) {
     case 0: return fcntl(fd, F_DUPFD, (int)arg);
     case 1: return fcntl(fd, F_GETFD);
     case 2: return fcntl(fd, F_SETFD, (int)arg);
-    case 3: return unmap_open_flags(fcntl(fd, F_GETFL));
+    case 3: {
+      int f = fcntl(fd, F_GETFL);
+      return f < 0 ? f : unmap_open_flags(f);
+    }
     case 4: return fcntl(fd, F_SETFL, map_open_flags((int)arg));
     case 5: case 6: case 7: {
       AFlock *a = (AFlock *)arg;
@@ -1330,6 +1355,12 @@ static int s_madvise(void *a, size_t l, int advice) {
   if (advice == 4) return madvise(a, l, MADV_DONTNEED);
   return 0;
 }
+// Linux refuses an address inside a page, which is how Go's runtime finds the page size without AT_PAGESZ: macOS
+// answers for the page it is in, so every size was the first one tried (4 KB).
+static int s_mincore(void *a, size_t n, unsigned char *vec) {
+  if ((uintptr_t)a & 16383) { set_errno(EINVAL); return -1; }
+  return mincore(a, n, (char *)vec);
+}
 static long s_sysconf(int name) {
   switch (name) {
     case 0x27: case 0x28: return 16384;             // _SC_PAGESIZE, _SC_PAGE_SIZE
@@ -1361,54 +1392,15 @@ static int s_clock_gettime(int id, struct timespec *t) {
   clockid_t c = clock_a2d(id);
   return clock_gettime(c, t);
 }
-// Linux arm64 system call numbers the APK's native code makes through syscall() rather than libc.
-enum { SYS_IOCTL = 29, SYS_FUTEX = 98, SYS_GETPID = 172, SYS_GETTID = 178, SYS_GETRANDOM = 278 };
-enum { FUTEX_WAIT = 0, FUTEX_WAKE = 1, FUTEX_CMD_MASK = 0x7f };
-
 // syscall() with AAPCS arguments: variadic ones travel in registers like named ones, so fixed parameters read them.
 // libc++abi's guard for function-local statics records the initializing thread with SYS_gettid and sleeps with
 // SYS_futex: when every thread got -1 from here, a second thread reaching a static another was initializing took it
 // for recursion and aborted ("__cxa_guard_acquire detected recursive initialization"), now and then at WebRTC start.
+// The same calls as a library's own `svc` (rawsyscalls.c).
 static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
-  switch (n) {
-    case SYS_GETTID:
-      return s_gettid();
-    case SYS_GETPID:
-      return getpid();
-    case SYS_IOCTL:
-      return s_ioctl((int)a, (int)b, (void *)c);
-    case SYS_GETRANDOM:
-      arc4random_buf((void *)a, (size_t)b);
-      return b;
-    case SYS_FUTEX: {
-      uint32_t *addr = (uint32_t *)a;
-      int op = (int)b & FUTEX_CMD_MASK;
-      if (op == FUTEX_WAKE) {
-        int woken = 0;
-        if ((int)c == 1) {
-          woken = os_sync_wake_by_address_any(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE) == 0;
-        } else if ((int)c > 1) {
-          woken = os_sync_wake_by_address_all(addr, 4, OS_SYNC_WAKE_BY_ADDRESS_NONE) == 0;
-        }
-        return woken;
-      }
-      if (op == FUTEX_WAIT) {
-        if (atomic_load((_Atomic uint32_t *)addr) != (uint32_t)c) {
-          errno = EAGAIN;
-          return -1;
-        }
-        const struct timespec *timeout = (const struct timespec *)d;  // relative; same layout as Linux arm64
-        int r = timeout ? os_sync_wait_on_address_with_timeout(addr, (uint32_t)c, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE,
-                                                               OS_CLOCK_MACH_ABSOLUTE_TIME,
-                                                               (uint64_t)timeout->tv_sec * 1000000000ull + timeout->tv_nsec)
-                        : os_sync_wait_on_address(addr, (uint32_t)c, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE);
-        // A spurious return is allowed: callers check the word again.
-        return r < 0 ? -1 : 0;
-      }
-      break;
-    }
-  }
-  errno = ENOSYS;
+  long r = linux_syscall(n, a, b, c, d, e, f);
+  if (r >= 0 || r < -4095) return r;
+  set_errno(a2d_errno((int)-r));
   return -1;
 }
 static int s_prctl(int o, long a, long b, long c, long d) { return o == 15 ? 0 : (errno = EINVAL, -1); }
@@ -1856,7 +1848,7 @@ static const Entry table[] = {
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush),
-    E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
+    E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("mincore", s_mincore), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("clock_getres", s_clock_getres), E("syscall", s_syscall), E("prctl", s_prctl),
     E("__memcpy_chk", s_memcpy_chk), E("__memmove_chk", s_memmove_chk), E("__memset_chk", s_memset_chk), E("__strlen_chk", s_strlen_chk),
     E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk), E("__strcpy_chk", s_strcpy_chk), E("__strcat_chk", s_strcat_chk),

@@ -6,9 +6,9 @@
 // own while the JVM dies. Nothing is written for a library that misses nothing.
 // - first-frame: the app has drawn (EngineHint.java). Without it, and with a missing function called, the end of a native
 //   crash names the other engine.
-// And on macOS the end of a library that makes Linux system calls itself (Go's runtime, `svc #0`): macOS answers with
-// SIGSYS, which HotSpot does not handle, so the process ended with no line at all (issue 914). It still ends: the
-// handler only says why.
+// And on macOS the end of a library whose own Linux system call the loader did not rewrite (rawsyscalls.c: `svc #0` in
+// its code; not one in code made at run time, nor another immediate): macOS answers with SIGSYS, which HotSpot does not
+// handle, so the process ended with no line at all (issue 914). It still ends: the handler only says why.
 #include "elfloader.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -141,8 +141,9 @@ static void sigsys(int sig, siginfo_t *info, void *context) {
     do hex[--d] = "0123456789abcdef"[off & 15]; while (off >>= 4);
     at = put(line, at, sizeof line, hex + d);
     if ((*(const uint32_t *)pc & 0xffe0001f) == 0xd4000001) {
-      at = put(line, at, sizeof line, ": the library makes Linux system calls itself (svc), not through the C library, as "
-               "Go code does. macOS refuses them and apksim does not emulate them. https://apksim.dev/latest/limitations/");
+      at = put(line, at, sizeof line, ": the library makes Linux system calls itself (svc), not through the C library. "
+               "macOS refuses them, and apksim did not find this one when it loaded the library. "
+               "https://apksim.dev/latest/limitations/");
     }
   }
   at = put(line, at, sizeof line - 1, "\n");

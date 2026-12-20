@@ -187,8 +187,8 @@ check new variadic ones against `bionic.c`. Condition variables keep the clock `
 (`CondShell`): Apple's `pthread_cond_timedwait` reads deadlines as wall-clock time, so a monotonic deadline becomes a
 relative wait. It used to return at once, and two of WebRTC's threads spun a core each for as long as an app with
 libjingle ran. `jnibridge.c`'s `fill_args` parks a native thread that calls into Java once the VM is exiting (JVMTI
-then gives no signature; reading it crashed short test runs' exits while WebRTC's threads were starting). `syscall()` (`s_syscall`) handles Linux arm64 gettid, getpid, getrandom
-and futex WAIT/WAKE (on `os_sync_wait_on_address`); everything else is ENOSYS. libc++abi's guard for function-local
+then gives no signature; reading it crashed short test runs' exits while WebRTC's threads were starting). `syscall()` (`s_syscall`) takes Linux arm64's numbers: gettid, getpid, getrandom,
+futex WAIT/WAKE (on `os_sync_wait_on_address`) and the rest of `rawsyscalls.c`'s table; what that lacks is ENOSYS. libc++abi's guard for function-local
 statics needs the first two: with gettid -1 on every thread, two threads meeting at one static aborted an app now
 and then at WebRTC start ("__cxa_guard_acquire detected recursive initialization", which it logged via syslog).
 libjnigraphics (`native/jnigraphics.c`, the same file in the Linux build; `NativeBitmaps` for the Java side):

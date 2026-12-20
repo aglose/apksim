@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 void bionic_set_errno(int host);
+int bionic_keeps_output(int oldfd, int newfd);  // bionic_common.c
 
 // Android's (Linux arm64's) flag values.
 #define A_O_NONBLOCK 04000
@@ -430,14 +431,24 @@ void events_closing(int fd) {
 
 // dup2 over an eventfd or an epoll fd (or a watched one) closes it, as close does.
 static int s_dup2(int oldfd, int newfd) {
+  if (bionic_keeps_output(oldfd, newfd)) return newfd;
   if (oldfd != newfd && fcntl(oldfd, F_GETFD) >= 0) events_closing(newfd);
-  return dup2(oldfd, newfd);
+  int r = dup2(oldfd, newfd);
+  if (r < 0) bionic_set_errno(errno);
+  return r;
+}
+static int s_dup3(int oldfd, int newfd, int flags) {
+  if (oldfd == newfd || (flags & ~02000000)) return bionic_set_errno(EINVAL), -1;
+  if (bionic_keeps_output(oldfd, newfd)) return newfd;
+  int r = s_dup2(oldfd, newfd);
+  if (r >= 0 && flags) fcntl(r, F_SETFD, FD_CLOEXEC);
+  return r;
 }
 
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("eventfd_read", s_eventfd_read), E("eventfd_write", s_eventfd_write), E("read", events_read), E("write", events_write), E("dup2", s_dup2),
+    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("eventfd_read", s_eventfd_read), E("eventfd_write", s_eventfd_write), E("read", events_read), E("write", events_write), E("dup2", s_dup2), E("dup3", s_dup3),
     E("epoll_create", s_epoll_create), E("epoll_create1", s_epoll_create1), E("epoll_ctl", s_epoll_ctl),
     E("epoll_wait", s_epoll_wait), E("epoll_pwait", s_epoll_pwait),
 };

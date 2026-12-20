@@ -386,4 +386,39 @@ class NativeLoaderTest {
     assertTrue(e.message, e.message.orEmpty().contains("lib/arm64-v8a/libpagefixtureskipped.so is skipped") ||
       e.message.orEmpty().contains("lib/x86_64/libpagefixtureskipped.so is skipped"))
   }
+
+  // librawfixture.so: what Go's runtime does without the C library (WireGuard, gomobile). Before, its first write to the
+  // thread block faulted (one read-only page stood for every thread's), and its own `svc` ended the process with SIGSYS.
+  private fun raw(name: String) =
+    assertEquals("ok", RawFixture.check(name, InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path))
+
+  // macOS has neither function: Go's syscall package imports both.
+  @Test fun setresuidAndSetresgidTakeOnlyTheAppsOwnIds() = raw("ids")
+
+  // A goroutine's stack has a few hundred bytes left when it makes a call, and its code counts on every register.
+  @Test fun aSystemCallKeepsRegistersAndTheStack() = raw("registers")
+
+  @Test fun everyThreadHasItsOwnThreadSlot() = raw("threadSlot")
+
+  @Test fun rawFutexesWaitAndWake() = raw("futex")
+
+  @Test fun rawFileCallsAnswerAsTheKernel() = raw("files")
+
+  @Test fun rawCallsAnswerAsTheKernelNotTheCLibrary() = raw("kernel")
+
+  // Go recovers from a nil dereference by its SIGSEGV handler (fmt prints <nil> for one that way): it must run for a
+  // fault in the library's own code, and only for that, as the JVM's implicit null checks are faults too. The Linux
+  // image installs no handler set through the C library, and Go sets its own with a system call there.
+  @Test fun aFaultInTheLibraryReachesItsHandlerAndNoOther() {
+    assumeTrue(mac || System.getProperties().stringPropertyNames().none { it.startsWith("apksim.") })
+    raw("fault")
+    val none: Array<String?> = arrayOfNulls(1)
+    repeat(20_000) { assertThrows(NullPointerException::class.java) { none[0]!!.length } }
+    raw("fault")
+  }
+
+  @Test fun rawEpollAndEventfd() = raw("events")
+
+  // gomobile points 1 and 2 at a pipe whose reader logs: the app hung once the pipe was full.
+  @Test fun loggingGoesOnWithStderrSentToAPipe() = raw("output")
 }

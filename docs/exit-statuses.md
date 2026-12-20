@@ -26,8 +26,8 @@ offset. The instruction and the data it accessed can be in different libraries. 
 abort also names the library and offset of the call to `__stack_chk_fail` when available.
 
 A crash in an APK library also prints the last functions native code called that apksim does not implement, and the
-library's other missing imports. `SIGSYS` on a Mac means the library makes Linux system calls itself, as Go code does:
-the line names it, and the library cannot run here.
+library's other missing imports. `SIGSYS` on a Mac means the library made a Linux system call itself in a way
+apksim does not rewrite when it loads the library (Go's are rewritten): the line names the library.
 
 After the exit line of any run, `[apksim] known gaps in this run: ...` lists what the app met that apksim lacks: the
 manifest declarations it ignores, and WebView pages, SMS or recordings the app asked for

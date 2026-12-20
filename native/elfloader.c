@@ -476,6 +476,53 @@ static void patch_thread_pointer(Module *m, uint8_t *start, size_t size) {
 }
 #endif
 
+#ifdef __aarch64__
+// The file's code, range by range: every executable section when it has section headers (however many: a library built
+// with one section per function has thousands), else every executable segment, which can hold read-only data too.
+// *i starts at 0; 0 at the end.
+static int next_code(const uint8_t *file, size_t file_size, const Phdr *ph, int phnum, int *i, uint64_t *from, uint64_t *to) {
+  uint64_t shoff = *(const uint64_t *)(file + 40);
+  int shnum = *(const uint16_t *)(file + 60);
+  if (!shoff || *(const uint16_t *)(file + 58) != 64 || shoff + (uint64_t)shnum * 64 > file_size) shnum = 0;
+  for (; *i < shnum; (*i)++) {
+    const uint8_t *s = file + shoff + (uint64_t)*i * 64;
+    *from = *(const uint64_t *)(s + 16), *to = *from + *(const uint64_t *)(s + 32);
+    if (*(const uint32_t *)(s + 4) != 1 /* PROGBITS */ || !(*(const uint64_t *)(s + 8) & 4 /* EXECINSTR */) || !*from || *to == *from) continue;
+    (*i)++;
+    return 1;
+  }
+  // Segments, when no section was found: their count goes on from the sections'.
+  if (*i == shnum) {
+    int any = 0;
+    for (int k = 0; k < shnum && !any; k++) {
+      const uint8_t *s = file + shoff + (uint64_t)k * 64;
+      any = *(const uint32_t *)(s + 4) == 1 && (*(const uint64_t *)(s + 8) & 4) && *(const uint64_t *)(s + 16) && *(const uint64_t *)(s + 32);
+    }
+    if (any) return 0;
+  }
+  for (; *i - shnum < phnum; (*i)++) {
+    const Phdr *p = &ph[*i - shnum];
+    if (p->type != PT_LOAD || !(p->flags & 1)) continue;
+    *from = p->vaddr, *to = p->vaddr + p->filesz;
+    (*i)++;
+    return 1;
+  }
+  return 0;
+}
+
+// Where a code range of the file is in it, or NULL.
+static const uint8_t *in_file(const uint8_t *file, size_t file_size, const Phdr *ph, int phnum, uint64_t from, uint64_t to) {
+  for (int i = 0; i < phnum; i++) {
+    if (ph[i].type != PT_LOAD || from < ph[i].vaddr || to > ph[i].vaddr + ph[i].filesz) continue;
+    uint64_t at = ph[i].offset + (from - ph[i].vaddr);
+    return at + (to - from) <= file_size ? file + at : NULL;
+  }
+  return NULL;
+}
+
+uint64_t elf_stack_guard(void) { return stack_guard; }  // set by the library's own map_tp_page before its code runs
+#endif
+
 // Copies a range's current contents into fresh anonymous memory at the same address (a file-backed range the
 // system will not make executable).
 static int make_anonymous(uintptr_t from, size_t len) {
@@ -601,29 +648,13 @@ static long patch_moved_range(const Module *m, uint64_t from, uint64_t to, uint6
   return patched;
 }
 
-// Every executable section when the file has section headers (however many: a library built with one section per
-// function has thousands), else every executable segment. Returns how many instructions changed, or -1.
+// patch_moved_range over the code. Returns how many instructions changed, or -1.
 static long patch_moved_refs(const Module *m, const uint8_t *file, size_t file_size, const Phdr *ph, int phnum,
                              uint64_t *bad_at) {
   long patched = 0, r;
-  int sections = 0;
-  uint64_t shoff = *(const uint64_t *)(file + 40);
-  uint16_t shentsize = *(const uint16_t *)(file + 58), shnum = *(const uint16_t *)(file + 60);
-  if (shoff && shentsize == 64 && shoff + (uint64_t)shnum * 64 <= file_size) {
-    for (int i = 0; i < shnum; i++) {
-      const uint8_t *s = file + shoff + (uint64_t)i * 64;
-      uint32_t type = *(const uint32_t *)(s + 4);
-      uint64_t flags = *(const uint64_t *)(s + 8), addr = *(const uint64_t *)(s + 16), size = *(const uint64_t *)(s + 32);
-      if (type != 1 /* PROGBITS */ || !(flags & 4 /* EXECINSTR */) || !addr || !size) continue;
-      sections++;
-      if ((r = patch_moved_range(m, addr, addr + size, bad_at)) < 0) return -1;
-      patched += r;
-    }
-  }
-  if (sections) return patched;
-  for (int i = 0; i < phnum; i++) {
-    if (ph[i].type != PT_LOAD || !(ph[i].flags & 1)) continue;
-    if ((r = patch_moved_range(m, ph[i].vaddr, ph[i].vaddr + ph[i].filesz, bad_at)) < 0) return -1;
+  uint64_t from, to;
+  for (int i = 0; next_code(file, file_size, ph, phnum, &i, &from, &to);) {
+    if ((r = patch_moved_range(m, from, to, bad_at)) < 0) return -1;
     patched += r;
   }
   return patched;
@@ -1075,6 +1106,27 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   }
   if (plan) total = (move_hi + move_by + page - 1) & ~(page - 1);
 #endif
+#ifdef __aarch64__
+  // A library that makes system calls itself (Go's runtime): room for rawsyscalls.c's thunks after everything else.
+  size_t thunks_at = total;
+  int calls = 0, reads = 0;
+  {
+    uint64_t from, to;
+    for (int i = 0; next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
+      const uint8_t *code = in_file(file, st.st_size, ph, phnum, from, to);
+      if (code) raw_count(code, to - from, &calls, &reads);
+    }
+  }
+  if (calls) {
+    if (!raw_ready()) {
+      close(fd);
+      munmap(file, st.st_size);
+      snprintf(err, errlen, APK_ENTRY " makes its own system calls (Go's runtime), and this system's threads have no place for its thread data", base_name);
+      goto done;
+    }
+    total += (raw_thunks_size(calls, reads) + page - 1) & ~(page - 1);
+  }
+#endif
   uintptr_t base = arena_next;
   if (elf_arena_hi - base < page || total > elf_arena_hi - base - page) {
     close(fd);
@@ -1145,6 +1197,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 #endif
 #ifdef __aarch64__
   m->tp = base + total;  // after any moved data, before relocations (TLSDESC)
+  m->raw = calls > 0;
   if (map_tp_page(m, page)) {
     munmap(file, st.st_size);
     free_module(m);
@@ -1290,6 +1343,29 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   patch_clear_cache(m);
 #endif
 
+#ifdef __aarch64__
+  if (m->raw) {
+    uint32_t *thunks = (uint32_t *)(base + thunks_at);
+    uint64_t from, to;
+    int failed = 0;
+    for (int i = 0; !failed && next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
+      if (in_file(file, st.st_size, ph, phnum, from, to)) failed = raw_patch((uint8_t *)(base + from), to - from, &thunks);
+    }
+    __builtin___clear_cache((char *)(base + thunks_at), (char *)(base + total));
+    if (failed || mprotect((void *)(base + thunks_at), total - thunks_at, PROT_READ | PROT_EXEC)) {
+      snprintf(err, errlen, APK_ENTRY " makes its own system calls (Go's runtime), which cannot be redirected: %s", base_name,
+               failed ? "it is larger than 128 MB" : strerror(errno));
+      munmap(file, st.st_size);
+      if (modules == m) {
+        modules = m->next;
+        free(m->phdr_copy);
+        free(m);
+        release_range(base, total, page);
+      }
+      goto done;
+    }
+  }
+#endif
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type != PT_LOAD) continue;
     uintptr_t from = (base + ph[i].vaddr) & ~(page - 1);
@@ -1297,7 +1373,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     if (ph[i].flags & 1) {
       int prot = PROT_READ | PROT_EXEC;
 #ifdef __aarch64__
-      patch_thread_pointer(m, (uint8_t *)(base + ph[i].vaddr), ph[i].filesz);
+      if (!m->raw) patch_thread_pointer(m, (uint8_t *)(base + ph[i].vaddr), ph[i].filesz);
 #endif
 #ifdef __APPLE__
       sys_icache_invalidate((void *)from, to - from);
@@ -1382,9 +1458,9 @@ void tlsdesc_resolver(void) {
   abort();
 }
 #else
-// arm64: the thread pointer the module's code reads is its tp page (patch_thread_pointer).
+// arm64: the thread pointer the module's code reads is its tp page (patch_thread_pointer), or the thread's own block.
 __attribute__((visibility("hidden"))) int64_t tlsdesc_resolve_c(TlsDesc *d) {
-  return (int64_t)(tls_block(d->module) + d->offset) - (int64_t)d->module->tp;
+  return (int64_t)(tls_block(d->module) + d->offset) - (int64_t)(d->module->raw ? raw_thread_pointer() : d->module->tp);
 }
 
 // TLSDESC ABI: x0 points at the descriptor {resolver, arg}; the result is in x0 and every other register must survive.

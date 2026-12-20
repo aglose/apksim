@@ -171,7 +171,7 @@ construction and counted there, not here.
 Ten `ok` (markor, wikipedia, homeassistant, florisboard, jitsi, gramophone, mpv, fossify-gallery, demodulate, luanti),
 syncup `frame+exit` and five `fail`. The four Flutter apps stop in FlutterLoader (`Could not find 'libflutter.so'. Looked
 for: [armeabi-v7a], but only found: [arm64-v8a]`), another failure than the Mac's; wireguard and syncup in Go's runtime
-(`runtime/cgo: inittls: failed to dlopen main program`).
+(`runtime/cgo: inittls: failed to dlopen main program`; both run since 2026-12-20, below).
 
 ### Result (apksim 194bdb33, macOS, 2026-12-13, `--seconds 15`)
 
@@ -190,8 +190,8 @@ for: [armeabi-v7a], but only found: [arm64-v8a]`), another failure than the Mac'
 | sossoldi | Flutter | fail | the same crash |
 | jitsi | React Native, WebRTC | ok, 0.8 s | its home screen (room name, recent list), and its Settings tab when tapped (below) |
 | demodulate | React Native | ok, 0.9 s | its consent dialog over the Favorites tab; the dialog dismisses, the Search tab lists stations from radio-browser.info and plays one (MP3 stream, track title shown); the Settings tab draws with its SVG icons (below) |
-| syncup | React Native | frame+exit | first frame at 1.0 s, then killed by SIGSYS as its JavaScript loads `libgojni.so`, a Go library (below) |
-| wireguard | Go library | fail | killed by SIGSYS about 1 s in (`libwg-go.so`: `setresuid`, `setresgid` have no implementation) |
+| syncup | React Native | frame+exit | first frame at 1.0 s, then killed by SIGSYS as its JavaScript loads `libgojni.so`, a Go library (runs since 2026-12-20, below) |
+| wireguard | Go library | fail | killed about 1 s in, in `libwg-go.so` (first frame since 2026-12-20, below) |
 | luanti | native C++ on GLES | fail | killed by SIGABRT (`native abort`); one run drew a first frame at 1.9 s before the abort, so it is not stable |
 
 Ten of sixteen reach a first frame (times are one run each, with the machine not idle), no Flutter app yet.
@@ -211,12 +211,12 @@ say how each is handled. What stops each now:
   its "Audio effects" row starts `DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`, which nothing answers (`no activity for
   Intent`, as on a phone without an equalizer app), so it does nothing; no crash found on the four tabs or playing a
   station.
-- **syncup, `libgojni.so`**: a Go library (gomobile), the same SIGSYS as wireguard's `libwg-go.so`: Go's runtime makes
-  Linux system calls itself (`svc #0`, 40 sites in this library), which macOS answers with SIGSYS, not through libc
-  where the bionic shim could translate them. Skipping it (`--skip-library gojni`) only moves the crash: its
-  JavaScript needs the `GoServerBridge` module. Running Go code needs a translation of its raw system calls (a
-  rewrite of the `svc` sites to calls into the shim at load, or a SIGSYS handler that emulates them), a subsystem of
-  its own. The run's last lines now say so and name the library (host.md "Fatal signals").
+- **syncup and wireguard, Go libraries** (fixed 2026-12-20): Go's runtime makes Linux system calls itself (`svc #0`, 40
+  sites in each library) and keeps data at the thread pointer. Both are rewritten as the library loads now (native.md
+  "Libraries that make their own system calls"). On a Mac wireguard reaches its tunnel list (first frame 1.1 s) and
+  syncup its status screen with its daemon running (0.9 s); in the linux/arm64 image wireguard does too, and syncup stays up with an
+  error on its screen (a system call of its own does not see /storage/emulated/0 there).
+  `corpus-run-baseline.json` still has their old results until the weekly run's report is taken over.
 
 ## Findings (apksim at the time of writing, macOS, 2026-11-18; the six rows from trudido down, and the Flutter rows' missing imports after C1 and libandroid's asset calls: December 2026)
 
@@ -229,7 +229,7 @@ say how each is handled. What stops each now:
 | localsend | Flutter | 3,022 | 0 | 0 | 39 in 2 |
 | jitsi | React Native, WebRTC | 9,686 | 0 | 55 | 71 in 6 |
 | gramophone | Media3 | 5,545 | 0 | 0 | 1 in 1 |
-| wireguard | Go library | 2,099 | 0 | 0 | 3 in 2 |
+| wireguard | Go library | 2,099 | 0 | 0 | 3 in 2 (2 in 2 since `setresuid`, `setresgid`) |
 | mpv | libmpv, FFmpeg | 1,293 | 0 | 0 | 74 in 4 |
 | fossify-gallery | Views, image codecs | 7,237 | 0 | 0 | 13 in 2 |
 | trudido | Flutter | 4,194 | 0 | 0 | 33 in 1 |

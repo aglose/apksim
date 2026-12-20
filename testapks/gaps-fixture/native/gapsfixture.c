@@ -1,5 +1,6 @@
 // The known-gaps fixture's native library (scripts/known-gaps-check.py): imports nobody implements, a crash after calling
-// one, and a Linux system call made with the library's own svc instruction, as Go's runtime makes them (issue 914).
+// one, and a Linux system call made with the library's own svc instruction (issue 914). Not `svc #0`, which the loader
+// rewrites (native/rawsyscalls.c): Linux ignores the number in the instruction, so `svc #1` is the same call there.
 #include <jni.h>
 #include <stdlib.h>
 
@@ -37,7 +38,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_syscall(JNIE
   register long x8 __asm__("x8") = 178;
   register long x16 __asm__("x16") = 0x7fff;
   register long x0 __asm__("x0") = 0;
-  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x16) : "memory", "cc");
+  __asm__ volatile("svc #1" : "+r"(x0) : "r"(x8), "r"(x16) : "memory", "cc");
   return (jint) x0;
 #else
   return -1;
