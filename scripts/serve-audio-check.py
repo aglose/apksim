@@ -321,6 +321,8 @@ PCM_GAP_US = 3000
 START_MATCH_US = 10000
 END_MATCH_US = 15000
 GAP_MATCH_US = 15000
+# The Opus stream's own rule (OpusTap.JOIN_US): it keeps its timeline while a write is at most this late.
+JOIN_US = 30000
 
 
 def _parse_u_chunk(line):
@@ -454,12 +456,31 @@ def pcm_track_gaps(chunks):
     return gaps
 
 
-def silence_inside(mine, pcm, ch, pcm_gaps=None):
+def stream_lag(chunks, start_us, end_us):
+    """How far behind the track's times an Opus stream that began at start_us is when the track's sound stops at end_us.
+    `OpusTap` joins writes up to 30 ms late without moving the stream's times, so its last sound is named that much
+    earlier than the track played it: each short underrun since the stream's start adds to the gap at its end."""
+    first = min(range(len(chunks)), key=lambda i: abs(chunks[i][0] - start_us), default=None)
+    if first is None or abs(chunks[first][0] - start_us) > START_MATCH_US:
+        return 0.0
+    expected = chunks[first][0]
+    for presented, dur in chunks[first:]:
+        if presented >= end_us:
+            break
+        if abs(presented - expected) > JOIN_US:
+            expected = presented  # the stream's times are set again from this write's
+        expected += dur
+    lag = end_us - expected
+    return lag if abs(lag) <= JOIN_US else 0.0
+
+
+def silence_inside(mine, pcm, ch, pcm_gaps=None, pcm_chunks=()):
     """5 ms windows under -50 dBFS between the first and last above -40 dBFS in the packets decoded one after another
     (a stream ended in the middle of the sound leaves its padding there; a jump in the times does not), and the sound's
     seconds, and the windows excused: those after a stream's last sound when an independent raw-PCM `audiowatch` on the
     same track shows the track itself wrote late at that boundary (issue 947; or, when no PCM watcher is attached, gaps
-    over 30 ms). Silence inside a continuous stream is never excused."""
+    over 30 ms), with the stream's own lag there taken out (`stream_lag`, from the watcher's chunks). Silence inside a
+    continuous stream is never excused."""
     left = list(struct.unpack("<%dh" % (len(pcm) // 2), pcm))[0::ch]
     w, per = 240, len(left) // len(mine)
     rms = [math.sqrt(sum(v * v for v in left[i:i + w]) / w) / 32768 for i in range(0, len(left) - w + 1, w)]
@@ -467,9 +488,11 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None):
     if not loud or not per:
         return 0, 0, 0
     excused, breaks, used_gaps = set(), [], set()
+    next_start = mine[0][1] + 6500
     for i in range(len(mine) - 1):
         if abs(mine[i + 1][1] - mine[i][1] - 20000) <= 1:
             continue
+        stream_start, next_start = next_start, mine[i + 1][1] + 6500
         end = (i + 1) * per // w  # the first window of the next stream
         last = max((k for k in loud if k < end), default=None)
         if last is None:
@@ -479,7 +502,6 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None):
         amp = 32768 * 10 ** (-40 / 20)
         j = max((s for s in range(last * w, (last + 1) * w) if abs(left[s]) > amp), default=last * w)
         sound_end = mine[j // per][1] + (j % per + 1) * 1000 / 48
-        next_start = mine[i + 1][1] + 6500
         gap = next_start - sound_end
         if pcm_gaps is not None:
             matched = None
@@ -487,17 +509,25 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None):
             for idx, (g_end, g_start, g_us) in enumerate(pcm_gaps):
                 if idx in used_gaps:
                     continue
+                lag = stream_lag(pcm_chunks, stream_start, g_end)
                 d_start = abs(g_start - next_start)
-                d_end = abs(g_end - sound_end)
-                if d_start <= START_MATCH_US and d_end <= END_MATCH_US and abs(gap - g_us) <= GAP_MATCH_US:
+                d_end = abs(g_end - lag - sound_end)
+                if d_start <= START_MATCH_US and d_end <= END_MATCH_US and abs(gap - lag - g_us) <= GAP_MATCH_US:
                     err = d_start + d_end
                     if best_err is None or err < best_err:
                         best_err = err
-                        matched = (idx, g_us)
+                        matched = (idx, g_us, lag)
             excuse = matched is not None
             if matched is not None:
                 used_gaps.add(matched[0])
-            why = ", excused (PCM track gap %.1f ms)" % (matched[1] / 1000) if excuse else " (no matching PCM track gap)"
+            if excuse:
+                why = ", excused (PCM track gap %.1f ms, the stream %.1f ms behind it)" % (matched[1] / 1000, matched[2] / 1000)
+            elif pcm_gaps:
+                g_end, g_start, g_us = min(pcm_gaps, key=lambda g: abs(g[1] - next_start))
+                why = " (no matching PCM track gap: the nearest is %.1f ms long, its start %.1f ms and its end %.1f ms from this one's, the stream %.1f ms behind it)" % (
+                    g_us / 1000, (g_end - sound_end) / 1000, (g_start - next_start) / 1000, stream_lag(pcm_chunks, stream_start, g_end) / 1000)
+            else:
+                why = " (no matching PCM track gap: the track had none)"
         else:
             excuse = gap > 30000
             why = ", excused" if excuse else ""
@@ -618,7 +648,32 @@ def self_test():
     )
     sc.check(counted == 0 and exc >= 2, "self-test: best-fit matching excuses break with closest PCM gap (%d, %d)" % (counted, exc))
 
-    # 12. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
+    # 12. Short underruns inside the stream, which OpusTap joins without moving the stream's times (two of 11 ms here),
+    #     leave its last sound 22 ms earlier than the track's: the break is the track's underrun all the same.
+    def lagging(real_gap_us):
+        chunks, at = [], t0 + 6500
+        for i in range(24):
+            at += 11000 if i in (8, 16) else 0
+            chunks.append((at, 20000.0))
+            at += 20000
+        chunks.append((at, 6500.0))  # the sound ends 13 ms into packet 24, its first 6.5 ms the encoder's lookahead
+        return chunks, at + 6500 + real_gap_us
+
+    m_lag, p_lag, l_end, l_start = with_break(83000)
+    chunks, start = lagging(l_start - l_end - 22000)
+    sc.check(abs(start - l_start) < 1, "self-test: the lagging track's next write is the next stream's start (%.1f ms)" % ((start - l_start) / 1000))
+    chunks.append((l_start, 20000.0))
+    gaps = pcm_track_gaps(chunks)
+    counted, _, exc = silence_inside(m_lag, p_lag, 1, pcm_gaps=gaps, pcm_chunks=chunks)
+    sc.check(len(gaps) == 3 and counted == 0 and exc >= 2, "self-test: an underrun after joined short ones is excused (%d gaps, counted=%d, excused=%d)" % (len(gaps), counted, exc))
+
+    # 13. The same stream with no lag in the track: a gap 22 ms longer than the track's own is the encoder's, and fails.
+    chunks = [(t0 + 6500 + i * 20000, 20000.0) for i in range(25)] + [(l_start, 20000.0)]
+    chunks[24] = (chunks[24][0], l_end + 22000 - chunks[24][0])
+    counted, _, _ = silence_inside(m_lag, p_lag, 1, pcm_gaps=pcm_track_gaps(chunks), pcm_chunks=chunks)
+    sc.check(counted >= 2, "self-test: a break 22 ms longer than the track's underrun fails without joined ones before it (%d silent windows)" % counted)
+
+    # 14. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
     #     start past connect_timeout (verifying s.settimeout(None) after handshake) and parse `u` lines cleanly.
     compile(PCM_WATCHER, "<PCM_WATCHER>", "exec")
     b64_20ms = base64.b64encode(b"\x00" * (960 * 2 * 2)).decode("ascii")
@@ -776,8 +831,9 @@ if opus_mode != "skip":
                 sc.check(abs(level - pcm_level) < 1, "its level is the PCM's within 1 dB (%.2f against %.2f dBFS)" % (level, pcm_level))
             sc.check(sinad >= 20, "its SINAD is at least 20 dB (%.1f)" % sinad)
             if not open_url:
-                if pcm_watch is not None and track in pcm_watch.by_track:
-                    pcm_gaps = pcm_track_gaps(pcm_watch.by_track[track])
+                pcm_chunks = pcm_watch.by_track.get(track, []) if pcm_watch is not None else []
+                if pcm_chunks:
+                    pcm_gaps = pcm_track_gaps(pcm_chunks)
                 else:
                     pcm_gaps = None
                     if pcm_watch is not None:
@@ -785,7 +841,7 @@ if opus_mode != "skip":
                               % (track, sorted(pcm_watch.by_track)))
                     if decode_exec:
                         sc.check(False, "pcm side-channel observed track %s through --decode-exec" % track)
-                gaps, secs, underruns = silence_inside(mine, pcm, ch, pcm_gaps=pcm_gaps)
+                gaps, secs, underruns = silence_inside(mine, pcm, ch, pcm_gaps=pcm_gaps, pcm_chunks=pcm_chunks)
                 sc.check(gaps == 0, "no silence inside the sound (%d windows of 5 ms in %.2f s; %d streams; %d windows at the track's own underruns)"
                          % (gaps, secs, len(mine) - joined, underruns))
         # The same session switched to PCM and back, as a page whose decoder fails does.
