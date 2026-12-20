@@ -519,7 +519,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   (IllegalArgumentException: it wants Conscrypt's or a `checkServerTrusted(chain, authType, host)` overload; #815):
   a trust manager with that overload is called through it, as on a device (made accessible first: ART's reflection
   calls a public method of a private class, the JVM's refuses), any other is checked with the 2-argument
-  check, and the result is the chain from the leaf to the trust anchor, as Conscrypt returns it (pinning code hashes
+  check. For a generic authType such as `TLS` the default JDK trust manager reports an unknown type.
+  Retry through that same validator with the leaf key's exchange name, including RSA key encipherment
+  for a key restricted to it (#920). The result is the chain from the leaf to the trust anchor, as Conscrypt returns it (pinning code hashes
   it), built with the JDK's PKIX builder over the accepted issuers (`ShadowSimX509TrustManagerExtensions`,
   `TrustManagerExtensionsTest`). Not done: no network security config (the host changes nothing, every host has the
   same trust configuration), no OCSP or certificate transparency checks, no user CAs (`isUserAddedCertificate` is

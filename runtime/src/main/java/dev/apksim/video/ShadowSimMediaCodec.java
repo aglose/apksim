@@ -317,14 +317,14 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
   @Implementation
   @Override
   protected void releaseOutputBuffer(int index, boolean render) {
-    if (decoder != null) decoder.finish(outputBuffer(index), render);
+    if (decoder != null) decoder.finish(outputBuffer(index), render, 0);
     super.releaseOutputBuffer(index, render);
   }
 
   @Implementation
   @Override
   protected void releaseOutputBuffer(int index, long renderTimestampNs) {
-    if (decoder != null) decoder.finish(outputBuffer(index), true);
+    if (decoder != null) decoder.finish(outputBuffer(index), true, renderTimestampNs);
     super.releaseOutputBuffer(index, renderTimestampNs);
   }
 
@@ -708,7 +708,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
     }
 
     /** An output buffer goes back to the codec: draw its picture if asked, then let it go either way. */
-    void finish(ByteBuffer buffer, boolean render) {
+    void finish(ByteBuffer buffer, boolean render, long timestampNs) {
       if (buffer == null || buffer.limit() < 8) return;
       long picture = buffer.getLong(0);
       if (picture == 0) return;
@@ -718,17 +718,17 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       STATS.incrementAndGet(render ? 3 : 4);
       try {
         long t0 = System.nanoTime();
-        if (render) draw(picture);
+        if (render) draw(picture, timestampNs);
         STATS.addAndGet(11, (System.nanoTime() - t0) / 1_000_000);
       } finally {
         VideoToolbox.nativeReleasePicture(picture);
       }
     }
 
-    private void draw(long picture) {
+    private void draw(long picture, long timestampNs) {
       Surface s = surface;
       SurfaceTexture target = VideoSurfaces.textureOf(s);
-      if (target == null) {
+      if (target == null && !(s instanceof ShadowSimMediaSync.Input) && !(s instanceof ShadowSimMediaRecorder.Input)) {
         STATS.incrementAndGet(5);
         if (!drewOne) System.err.println("[apksim] MediaCodec output surface " + s + " has no TextureView");
         drewOne = true;
@@ -781,7 +781,9 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
         next = (next + 1) % pool.length;
         b.copyPixelsFromBuffer(rgba);
       }
-      VideoSurfaces.publish(target, b);
+      if (s instanceof ShadowSimMediaSync.Input sync) sync.owner.enqueue(b, timestampNs);
+      else if (s instanceof ShadowSimMediaRecorder.Input recording) recording.post(b);
+      else VideoSurfaces.publish(target, b);
       if (!drewOne) {
         drewOne = true;
         System.err.println("[apksim] MediaCodec " + name + " drew its first picture, " + w + "x" + h);

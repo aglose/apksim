@@ -74,7 +74,7 @@ then three rounds of a framework-only activity (views, text, a RenderNode drawn 
 through `HwRenderer` on a 128×160 surface so Robolectric's native `HostBufferQueue` stays ~80 KB and 1:1 bitmaps avoid
 initializing Metal/`GpuBitmaps` in every standby, touches), so call sites Robolectric links through invokedynamic and
 framework classes are done, plus the codec list, networks, XML parser, runtime hash and the natives' class cache
-(`TestActivities.initJniConstants before providers and Application.onCreate`, issue 945); Robolectric then resets as
+(`TestActivities.ShadowSimInstrumentation.initJniConstants before providers and Application.onCreate`, issue 945); Robolectric then resets as
 between tests. No app code runs before the launch. It then waits for the JIT queue to drain, replaces class-path
 `JarLoader`s with `MappedClassPath` (below), drains finalizers, collects, and gives the heap's unused pages back
 (`HeapTrim`): ~1.5 s from start to ready, ~44 MB while it waits on macOS (PR 830, 0.92.0; ~100 MB in 0.91.0 after Track

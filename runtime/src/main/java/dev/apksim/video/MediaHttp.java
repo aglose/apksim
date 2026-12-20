@@ -19,7 +19,7 @@ import org.robolectric.annotation.Implements;
 
 /** Spool one finite HTTP source for the same positional reads as a local file. No native IMemory needed. */
 @Implements(value = MediaHTTPConnection.class, isInAndroidSdk = false)
-public class MediaHttp {
+public class MediaHttp extends org.robolectric.shadows.ShadowBinder {
   private static final int LIMIT = 256 << 20;
   private MediaInput input;
   private String uri, type;
@@ -39,6 +39,10 @@ public class MediaHttp {
     if (!accepts(path)) throw new IOException("Expected an HTTP media URL");
     HttpURLConnection c = (HttpURLConnection) Net.openConnection(new URL(path));
     try {
+      // Do not forward application headers or cookies to a redirect target.
+      if ((headers != null && !headers.isEmpty()) || (cookies != null && !cookies.isEmpty())) {
+        c.setInstanceFollowRedirects(false);
+      }
       c.setConnectTimeout(10000);
       c.setReadTimeout(15000);
       if (headers != null) headers.forEach(c::setRequestProperty);

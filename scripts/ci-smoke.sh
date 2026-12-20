@@ -965,20 +965,21 @@ for s in spec["screens"]:
 json.dump(spec, open(sys.argv[2], "w"), indent=1)
 EOF
   snapshot() {
-    local result=0 log
-    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --apk app.apk --goldens goldens || result=$?
+    local result=0 log pass="$1"
+    shift
+    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --out "$pass" --apk app.apk --goldens goldens || result=$?
     # Both workflows collect OUT/*.log. Keep the instance logs even when snapshot.py failed (#952).
-    for log in "$SNAP/${!#}/logs/"*.log; do
-      [[ -f "$log" ]] && cp "$log" "$OUT/snapshot-${!#}-${log##*/}"
+    for log in "$SNAP/$pass/logs/"*.log; do
+      [[ -f "$log" ]] && cp "$log" "$OUT/snapshot-$pass-${log##*/}"
     done
     return "$result"
   }
-  snapshot ci.json --update --out record > "$SNAP/record.log" 2>&1 || { cat "$SNAP/record.log"; exit 1; }
+  snapshot record ci.json --update > "$SNAP/record.log" 2>&1 || { cat "$SNAP/record.log"; exit 1; }
   tail -2 "$SNAP/record.log" | head -1
-  snapshot ci.json --out rerun > "$SNAP/rerun.log" 2>&1 || { cat "$SNAP/rerun.log"; echo "a rerun did not match its goldens" >&2; exit 1; }
+  snapshot rerun ci.json > "$SNAP/rerun.log" 2>&1 || { cat "$SNAP/rerun.log"; echo "a rerun did not match its goldens" >&2; exit 1; }
   tail -2 "$SNAP/rerun.log" | head -1
   status=0
-  snapshot changed.json --out changed > "$SNAP/changed.log" 2>&1 || status=$?
+  snapshot changed changed.json > "$SNAP/changed.log" 2>&1 || status=$?
   python3 - "$SNAP/changed/results.json" "$status" <<'EOF'
 import json, sys
 results = json.load(open(sys.argv[1]))["results"]

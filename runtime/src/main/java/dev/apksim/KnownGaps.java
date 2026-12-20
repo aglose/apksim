@@ -34,7 +34,7 @@ public final class KnownGaps {
   private static final Map<String, String> USES = Map.of(
       "webview", "WebView pages do not load: the view stays blank and WebViewClient hears nothing",
       "telephony-sms", "SMS are not sent: there is no radio, and no sent or delivered intent follows",
-      "microphone", "MediaRecorder records nothing: there is no microphone, and it writes no file");
+      "microphone", "MediaRecorder records silence: there is no microphone");
 
   /** The manifest's declarations apksim ignores, collected from AppInfo's parse: its tags in order. */
   static final class Declared {

@@ -84,7 +84,7 @@ not Android's RGBA: write pixels in `VtH264Decoder.BITMAP_BGRA` order.
 The framework `MediaPlayer` (`ShadowSimMediaPlayer`, issue 488): a data source nobody registered
 with Robolectric's addMediaInfo() (path, Uri, fd + offset + length, AssetFileDescriptor, MediaDataSource) gets the
 duration its container gives (`MediaProbe`: WAV, MP3 by Xing/Info less the LAME delay and padding or by CBR, ADTS
-frames, MP4/M4A mvhd, Ogg Vorbis/Opus, FLAC; else 1 s, as for http(s) and a MediaDataSource, whose reader is never
+frames, MP4/M4A mvhd, Ogg Vorbis/Opus, FLAC; else 1 s, as for a MediaDataSource, whose reader is never
 called) and plays silently, so onPrepared and onCompletion come on time; Robolectric threw "Don't know what to do
 with dataSource" and the app died. A local file that cannot be opened throws FileNotFoundException, as on a device.
 Sources this class registered are probed again at each call (Robolectric's keys are coarse), one registered by anyone
@@ -92,7 +92,7 @@ else is left alone. The probe reads the app's descriptor in place, never closes 
 the read (an interrupted channel read would close the app's descriptor). A movie's `getVideoWidth`/`Height` come from
 its container once prepared, turned as it says. No sound and no picture. A `VideoView` runs its own code over it (issue
 898), so a video is prepared, reports its position and completes on time (`scripts/replaced-class-check.sh`).
-In test runs a local source the probe can read (a file, a content Uri of MediaStore or the app's own provider) plays the same way; one it cannot (http, a
+In test runs a local source the probe can read (a file, a content Uri of MediaStore or the app's own provider) plays the same way; one it cannot (a
 MediaDataSource, garbage) stays Robolectric's error, and `addMediaInfo`/`addException` still win; SoundPool is still
 Robolectric's. `apksim://mediaplayer?src=NAME` (`ci-smoke.sh`), `scripts/check-media-probe.sh` (CI, `MediaProbeCheck`).
 The framework's own reading and writing of movies: `MediaExtractor` (`ShadowSimMediaExtractor`), `MediaMuxer`
@@ -109,9 +109,30 @@ its descriptor's path (`MediaInput`, `Descriptors`): the app may close its own r
 device. What a test registers (`ShadowMediaExtractor.addTrack`, `ShadowMediaMetadataRetriever.addMetadata`/`addFrame`)
 answers for its source as before. Not done: other containers (an extractor finds no tracks in WebM, MP3, Ogg, MPEG-TS,
 a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
-stderr says so once), http sources, encrypted samples,
+stderr says so once), encrypted samples,
 `getImageAtIndex`, embedded pictures. `MediaFilesTest` in the suite (tracks, samples, a round trip through the muxer, a
 frame); MediaStore's columns and thumbnails use the same code (`MediaFacts`; storage-and-device.md).
+
+Recording and synchronisation (issue 940):
+- `ShadowSimMediaRecorder` writes MP4 or 3GP through `Mp4Writer`. A path or an open file descriptor works.
+  The recorder's input Surface takes Camera2 frames from `FakeCamera`, Canvas posts, or pictures a decoder
+  releases to it. `H264Encoder` encodes them. Pause time is taken out. The microphone is still absent, so
+  an audio track is AAC-LC silence (mono or stereo), generated at stop from the elapsed recording time.
+  An audio recording still says so through `KnownGaps`. No legacy Camera, EGL input, file rollover or size
+  and duration callbacks. `ShadowSimCamcorderProfile` gives both profile APIs the fake cameras' listed
+  sizes up to 1080p, 30 fps, H.264 and AAC. No high-speed or time-lapse profiles.
+- `ShadowSimMediaSync` leaves the audio queue, writes and callbacks to the framework. Its clock follows
+  AudioTrack's playback head, or elapsed time from the first picture for video alone. A codec releases
+  pictures to its input Surface with presentation timestamps in ns. Four pictures can wait for the output
+  view, each copied before the decoder reuses its bitmap. Normal speed and pause only, no resampling.
+- `MediaHttp` fetches finite HTTP(S) sources through `Net.openConnection` into an unlinked temporary file,
+  so extractor, retriever and player see the same bytes as for local files. The download runs during
+  `setDataSource`, up to 256 MiB. No live streams, ranges, native shared memory or redirects with app headers
+  or cookies. MediaPlayer still plays silently and without pictures.
+- `MediaCaptureTest` reads recorded sound, decodes a Canvas recording, checks MediaSync's audio callback
+  and clock, and serves a movie with a required header on loopback. `CameraTest` checks profiles and
+  Camera2 recording with `--camera fake`.
+
 On Linux (issue 229) the video decoder is libavcodec (FFmpeg 7.1.5, only the decoders in the Dockerfile's
 `VIDEO_DECODERS` and swscale: H.264 alone by default, so the published image lists no HEVC decoder and logs one line
 saying so; `--build-arg VIDEO_DECODERS=h264,hevc` adds it, and `VideoToolbox.hevcAvailable()` finds it by opening one;
@@ -226,7 +247,7 @@ holder honours setFixedSize in surfaceChanged (PreviewView waits there for the c
 `camera pattern|image PATH|off` and Features > Camera (Image File... opens the file panel) switch the source; `camera`
 alone reports it. In test runs it is reachable through `executeShellCommand("apksim camera ...")` until the next setup.
 serve accepts `--camera off|fake` as an app option and `camera pattern|off` from a tab. Not done: the Mac's webcam, a
-looping video file, Surfaces of encoders (VideoCapture, MediaRecorder: they get nothing), reprocessing, the flight
+looping video file, CameraX VideoCapture, reprocessing, the flight
 recorder (no frames recorded). `CameraTest` (`-e camera fake|off` with `--camera fake|off`; CI runs both) covers
 detection, the permission, Camera2 into an ImageReader (layout, changing frames, orientation, results) and CameraX's
 Preview and ImageAnalysis on `apksim://camera`.

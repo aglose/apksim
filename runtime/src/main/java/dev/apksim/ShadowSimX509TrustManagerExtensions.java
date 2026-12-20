@@ -59,7 +59,8 @@ public class ShadowSimX509TrustManagerExtensions {
     try {
       trustManager.checkServerTrusted(chain, authType);
     } catch (CertificateException e) {
-      if (!isUnknownAuthType(e) || chain == null || chain.length == 0 || chain[0] == null) throw e;
+      if (!trustManager.getClass().getName().equals("sun.security.ssl.X509TrustManagerImpl")
+          || !isUnknownAuthType(e) || chain == null || chain.length == 0 || chain[0] == null) throw e;
       String mappedAuthType = leafAuthType(chain[0]);
       if (mappedAuthType.equals(authType)) throw e;
       trustManager.checkServerTrusted(chain, mappedAuthType);
@@ -77,7 +78,12 @@ public class ShadowSimX509TrustManagerExtensions {
   private static String leafAuthType(X509Certificate leaf) {
     String algorithm = leaf.getPublicKey().getAlgorithm();
     if ("EC".equalsIgnoreCase(algorithm) || "ECDSA".equalsIgnoreCase(algorithm)) return "ECDHE_ECDSA";
-    if ("RSA".equalsIgnoreCase(algorithm)) return "ECDHE_RSA";
+    if ("RSA".equalsIgnoreCase(algorithm)) {
+      // An RSA key can be restricted to key encipherment instead of signing.
+      // Ask the same validator for the usage the certificate declares.
+      boolean[] usage = leaf.getKeyUsage();
+      return usage != null && usage.length > 2 && !usage[0] && usage[2] ? "RSA" : "ECDHE_RSA";
+    }
     if ("DSA".equalsIgnoreCase(algorithm)) return "DHE_DSS";
     return "UNKNOWN";
   }

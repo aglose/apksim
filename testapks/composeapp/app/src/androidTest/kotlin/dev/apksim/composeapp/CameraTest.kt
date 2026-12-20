@@ -58,6 +58,67 @@ class CameraTest {
     assumeTrue("run with -e camera fake|off and --camera fake|off", mode != null)
   }
 
+  @Suppress("DEPRECATION")
+  @Test fun aCameraSessionWritesToTheRecorderSurface() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val device = open(context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
+    val recorder = android.media.MediaRecorder()
+    val movie = java.io.File(context.cacheDir, "camera.mp4")
+    var session: CameraCaptureSession? = null
+    try {
+      recorder.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
+      recorder.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+      recorder.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264)
+      recorder.setVideoSize(640, 480)
+      recorder.setOutputFile(movie.path)
+      recorder.prepare()
+      val surface = recorder.surface
+      device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+        override fun onConfigured(s: CameraCaptureSession) { session = s }
+        override fun onConfigureFailed(s: CameraCaptureSession) { fail("recorder session") }
+      }, handler)
+      waitFor("a recorder session") { session != null }
+      val frames = java.util.concurrent.atomic.AtomicInteger()
+      recorder.start()
+      val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply { addTarget(surface) }.build()
+      session!!.setRepeatingRequest(request, object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+          frames.incrementAndGet()
+        }
+      }, handler)
+      waitFor("four recorded frames") { frames.get() >= 4 }
+      session!!.stopRepeating()
+      recorder.stop()
+    } finally {
+      session?.close()
+      device.close()
+      recorder.release()
+    }
+    val reader = android.media.MediaExtractor()
+    try {
+      reader.setDataSource(movie.path)
+      assertEquals(640, reader.getTrackFormat(0).getInteger(android.media.MediaFormat.KEY_WIDTH))
+      reader.selectTrack(0)
+      assertTrue(reader.advance())
+    } finally { reader.release() }
+  }
+
+  @Test fun recordingProfilesMatchTheFakeCameras() {
+    assumeTrue(mode == "fake" && android.os.Build.VERSION.SDK_INT >= 31)
+    for (id in 0..1) {
+      val q = android.media.CamcorderProfile.QUALITY_HIGH
+      assertTrue(android.media.CamcorderProfile.hasProfile(id, q))
+      val p = android.media.CamcorderProfile.get(id, q)
+      val profiles = checkNotNull(android.media.CamcorderProfile.getAll(id.toString(), q))
+      assertEquals(p.videoFrameWidth, profiles.videoProfiles.first().width)
+      assertEquals(p.videoFrameHeight, profiles.videoProfiles.first().height)
+      assertEquals(p.audioSampleRate, profiles.audioProfiles.first().sampleRate)
+      assertTrue(p.videoFrameWidth > 0)
+    }
+    assertFalse(android.media.CamcorderProfile.hasProfile(2, android.media.CamcorderProfile.QUALITY_HIGH))
+  }
+
   @Test
   fun theCameraFeaturesFollowTheOption() {
     val pm = context.packageManager

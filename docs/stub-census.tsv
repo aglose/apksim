@@ -2020,10 +2020,10 @@ android.media.MediaExtractor	selectTrack	(I)V	shadowed-by dev.apksim.video.Shado
 android.media.MediaExtractor	setDataSource	(Landroid/media/MediaDataSource;)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
 android.media.MediaExtractor	setDataSource	(Ljava/io/FileDescriptor;JJ)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
 android.media.MediaExtractor	unselectTrack	(I)V	shadowed-by dev.apksim.video.ShadowSimMediaExtractor	public
-android.media.MediaHTTPConnection	native_finalize	()V	unshadowed	internal
+android.media.MediaHTTPConnection	native_finalize	()V	shadowed-by dev.apksim.video.MediaHttp	internal
 android.media.MediaHTTPConnection	native_getIMemory	()Landroid/os/IBinder;	unshadowed	internal
 android.media.MediaHTTPConnection	native_init	()V	unshadowed	internal
-android.media.MediaHTTPConnection	native_readAt	(JI)I	unshadowed	internal
+android.media.MediaHTTPConnection	native_readAt	(JI)I	shadowed-by dev.apksim.video.MediaHttp	internal
 android.media.MediaHTTPConnection	native_setup	()V	unshadowed	internal
 android.media.MediaMetadataRetriever	_getFrameAtIndex	(IILandroid/media/MediaMetadataRetriever$BitmapParams;)Ljava/util/List;	shadowed-by dev.apksim.video.ShadowSimMediaMetadataRetriever	internal
 android.media.MediaMetadataRetriever	_getFrameAtTime	(JIIILandroid/media/MediaMetadataRetriever$BitmapParams;)Landroid/graphics/Bitmap;	unshadowed	internal
@@ -2100,9 +2100,9 @@ android.media.MediaPlayer	setSyncParams	(Landroid/media/SyncParams;)V	unshadowed
 android.media.MediaRecorder	_prepare	()V	unshadowed	internal
 android.media.MediaRecorder	_setNextOutputFile	(Ljava/io/FileDescriptor;)V	unshadowed	internal
 android.media.MediaRecorder	_setOutputFile	(Ljava/io/FileDescriptor;)V	unshadowed	internal
-android.media.MediaRecorder	getMaxAmplitude	()I	unshadowed	public
+android.media.MediaRecorder	getMaxAmplitude	()I	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	getSurface	()Landroid/view/Surface;	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
-android.media.MediaRecorder	isPrivacySensitive	()Z	unshadowed	public
+android.media.MediaRecorder	isPrivacySensitive	()Z	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	native_enableDeviceCallback	(Z)V	unshadowed	internal
 android.media.MediaRecorder	native_finalize	()V	unshadowed	internal
 android.media.MediaRecorder	native_getActiveMicrophones	(Ljava/util/ArrayList;)I	unshadowed	internal
@@ -2117,8 +2117,8 @@ android.media.MediaRecorder	native_setInputSurface	(Landroid/view/Surface;)V	uns
 android.media.MediaRecorder	native_setPreferredMicrophoneDirection	(I)I	unshadowed	internal
 android.media.MediaRecorder	native_setPreferredMicrophoneFieldDimension	(F)I	unshadowed	internal
 android.media.MediaRecorder	native_setup	(Ljava/lang/Object;Ljava/lang/String;Landroid/os/Parcel;)V	unshadowed	internal
-android.media.MediaRecorder	pause	()V	unshadowed	public
-android.media.MediaRecorder	resume	()V	unshadowed	public
+android.media.MediaRecorder	pause	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
+android.media.MediaRecorder	resume	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setAudioEncoder	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setAudioSource	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setCamera	(Landroid/hardware/Camera;)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
@@ -2126,28 +2126,28 @@ android.media.MediaRecorder	setMaxDuration	(I)V	shadowed-by dev.apksim.ShadowKno
 android.media.MediaRecorder	setMaxFileSize	(J)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setOutputFormat	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setParameter	(Ljava/lang/String;)V	unshadowed	internal
-android.media.MediaRecorder	setPrivacySensitive	(Z)V	unshadowed	public
+android.media.MediaRecorder	setPrivacySensitive	(Z)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setVideoEncoder	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setVideoFrameRate	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setVideoSize	(II)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	setVideoSource	(I)V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	start	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	stop	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
-android.media.MediaSync	createInputSurface	()Landroid/view/Surface;	unshadowed	public
-android.media.MediaSync	getPlaybackParams	()Landroid/media/PlaybackParams;	unshadowed	public
-android.media.MediaSync	getSyncParams	()Landroid/media/SyncParams;	unshadowed	public
-android.media.MediaSync	native_finalize	()V	unshadowed	internal
-android.media.MediaSync	native_flush	()V	unshadowed	internal
-android.media.MediaSync	native_getPlayTimeForPendingAudioFrames	()J	unshadowed	internal
+android.media.MediaSync	createInputSurface	()Landroid/view/Surface;	shadowed-by dev.apksim.video.ShadowSimMediaSync	public
+android.media.MediaSync	getPlaybackParams	()Landroid/media/PlaybackParams;	shadowed-by dev.apksim.video.ShadowSimMediaSync	public
+android.media.MediaSync	getSyncParams	()Landroid/media/SyncParams;	shadowed-by dev.apksim.video.ShadowSimMediaSync	public
+android.media.MediaSync	native_finalize	()V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_flush	()V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_getPlayTimeForPendingAudioFrames	()J	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
 android.media.MediaSync	native_getTimestamp	(Landroid/media/MediaTimestamp;)Z	unshadowed	internal
 android.media.MediaSync	native_init	()V	unshadowed	internal
-android.media.MediaSync	native_release	()V	unshadowed	internal
-android.media.MediaSync	native_setAudioTrack	(Landroid/media/AudioTrack;)V	unshadowed	internal
-android.media.MediaSync	native_setPlaybackParams	(Landroid/media/PlaybackParams;)F	unshadowed	internal
-android.media.MediaSync	native_setSurface	(Landroid/view/Surface;)V	unshadowed	internal
-android.media.MediaSync	native_setSyncParams	(Landroid/media/SyncParams;)F	unshadowed	internal
-android.media.MediaSync	native_setup	()V	unshadowed	internal
-android.media.MediaSync	native_updateQueuedAudioData	(IJ)V	unshadowed	internal
+android.media.MediaSync	native_release	()V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_setAudioTrack	(Landroid/media/AudioTrack;)V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_setPlaybackParams	(Landroid/media/PlaybackParams;)F	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_setSurface	(Landroid/view/Surface;)V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_setSyncParams	(Landroid/media/SyncParams;)F	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_setup	()V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
+android.media.MediaSync	native_updateQueuedAudioData	(IJ)V	shadowed-by dev.apksim.video.ShadowSimMediaSync	internal
 android.media.PublicFormatUtils	nativeGetHalDataspace	(I)I	unshadowed	internal
 android.media.PublicFormatUtils	nativeGetHalFormat	(I)I	unshadowed	internal
 android.media.PublicFormatUtils	nativeGetPublicFormat	(II)I	unshadowed	internal

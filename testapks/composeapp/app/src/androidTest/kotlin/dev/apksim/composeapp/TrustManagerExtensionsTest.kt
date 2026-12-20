@@ -41,6 +41,15 @@ class TrustManagerExtensionsTest {
   }
 
   @Test
+  fun genericTlsAcceptsEcAndEnciphermentOnlyRsaLeaves() {
+    val ca = cert(EC_CA)
+    val extensions = X509TrustManagerExtensions(defaultTrustManager(ca))
+    for (leaf in listOf(cert(EC_LEAF), cert(RSA_ENC))) {
+      assertEquals(listOf(leaf, ca), extensions.checkServerTrusted(arrayOf(leaf), "TLS", "test.example"))
+    }
+  }
+
+  @Test
   fun wrapsTheDefaultTrustManagerAndReturnsTheChainToItsAnchor() {
     val ca = cert(CA)
     val leaf = cert(LEAF)
@@ -175,6 +184,53 @@ class TrustManagerExtensionsTest {
 
   private companion object {
     /** CN=apksim test CA, self-signed. */
+    const val EC_CA = """
+-----BEGIN CERTIFICATE-----
+MIIBjjCCARSgAwIBAgIIYwmJjXWlPj0wCgYIKoZIzj0EAwMwFTETMBEGA1UEAxMK
+Y2EuZXhhbXBsZTAgFw0yMDAxMDIwNTIzNTFaGA8yMTIwMDEwMzA1MjM1MVowFTET
+MBEGA1UEAxMKY2EuZXhhbXBsZTB2MBAGByqGSM49AgEGBSuBBAAiA2IABPcMwXi0
+gM/rX05vw/nz//b9AaSvck3WvgtxjrZVWwMwmKOk4TUrOL7UFeczxpKOD1YkLYMP
+fwSMlpPk4Dji8dOE7rGCV9EBrRqOE3jobdeA6pDSRo37OnvGyL5ktXw4ZaMvMC0w
+HQYDVR0OBBYEFAejbUx2s25sPkxWYeNzNk4W+kC9MAwGA1UdEwQFMAMBAf8wCgYI
+KoZIzj0EAwMDaAAwZQIxAN5mDB4qTjtDDJ5wYjf6AQxrifoRW6N2m24jreDWBKzi
+GoP5dnDtqj+FaHV9f4jduQIwNzFbRYcGvuXEnPw987tBjjU5QOPKA3wW9YtHpEDh
+wgPTKBQETUceL1T9E7D+1Tw8
+-----END CERTIFICATE-----
+"""
+    const val EC_LEAF = """
+-----BEGIN CERTIFICATE-----
+MIIBxTCCAUqgAwIBAgIJAJohjNQTyMMbMAoGCCqGSM49BAMDMBUxEzARBgNVBAMT
+CmNhLmV4YW1wbGUwIBcNMjAwMTAyMDUyMzUyWhgPMjEyMDAxMDIwNTIzNTJaMBUx
+EzARBgNVBAMTCmVjLmV4YW1wbGUwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAASrqAxw
+VN68SHpkgnVEQ8QmzBi0H7d3on0KxuOSjVO7RxtnT6EWjVMG7tuni30pE0/L/VBu
+WY2GVglgrWkMNP4eG/eOaa5DNu15zWFNQ/NEf5/BE0YatitkQXIKZFTe6ISjZDBi
+MB0GA1UdDgQWBBSg+v3e4YMXe8rDrsSges7TYk8wqjALBgNVHQ8EBAMCB4AwHwYD
+VR0jBBgwFoAUB6NtTHazbmw+TFZh43M2Thb6QL0wEwYDVR0lBAwwCgYIKwYBBQUH
+AwEwCgYIKoZIzj0EAwMDaQAwZgIxAJXy0v6n1k1NY+lK8tveUmVpoDAEB4jTPHIP
+IuFl5ygxQebnYcA84ZbeQc6CC30/gwIxANQRfDYYujm/OADSidcOr0cgYL7kOQjq
+jJB2pEJeybzkvLW7CcCm3A+PeFrsBdNx+A==
+-----END CERTIFICATE-----
+"""
+    const val RSA_ENC = """
+-----BEGIN CERTIFICATE-----
+MIIC8zCCAnmgAwIBAgIJANPwkiaRhwb/MAoGCCqGSM49BAMDMBUxEzARBgNVBAMT
+CmNhLmV4YW1wbGUwIBcNMjAwMTAyMDUyMzUzWhgPMjEyMDAxMDIwNTIzNTNaMBYx
+FDASBgNVBAMTC3JzYS5leGFtcGxlMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIB
+igKCAYEAu/WywD7Jakmjm7QY02q54x31m1AZgVnA+b2GivvN0R0Uz8DP+RVLKcBX
+sYwX0edOprala6o2dUpcQvn83amlOBBDAf755C06F4i8zjSWAPl9sAFB4LsigjQf
+7CYkoDxNmIBgX+kc/C6GMDW7j47n0n/uMghS1xB2JmTLugVGwvExKaEdxgbr8xAr
+9LQyTL9rO8pkei/C9LSEHzggGsKuuF/YBGwfMtSsOZpiTFAXHqs8mwXcOrx2rNgX
+2u+UXIn22bT57UsgzFF5zqlItBFWoz3GIgqYlDQW4RVz88U7dvuKS6OpM2z6drsi
+rlLvf0l9/hwcPNFDxVWnypk9Zl0UiKLmwXxkjF0AOSWJdAZMV9OQgkgClrvW0Yy2
+I3FOYPxAg1IBpnDGegQG7ThpvOKL+rsBUm8ylASOhFuSxrkUxeTXWXn0N/oEq5EI
+JpEob6pQ4zWGILdktbP1UZPDHEHr3AX6dGc2IZRwHUfX1XnkZwl4IXKHDooCjhW7
+Ht1Np1/lAgMBAAGjZDBiMB0GA1UdDgQWBBTbi5bjTHOuECHSWofpdtq3KC+OuDAL
+BgNVHQ8EBAMCBSAwHwYDVR0jBBgwFoAUB6NtTHazbmw+TFZh43M2Thb6QL0wEwYD
+VR0lBAwwCgYIKwYBBQUHAwEwCgYIKoZIzj0EAwMDaAAwZQIweaPg4T1Ud55orsgf
+hcdeVXXXmMmKzr3CbPc0TzVeCRyq1sBWPole9NqtvRsNa6cYAjEAul92l1IvDQLF
+nHpvK/8L4lICwwBftYK811CHsgFp987pA81TRF21jbRNONR9LeHf
+-----END CERTIFICATE-----
+"""
     const val CA = """
       -----BEGIN CERTIFICATE-----
       MIIDBDCCAeygAwIBAgIUcAhWiw3mepKlFZA/xSimWmSJPTIwDQYJKoZIhvcNAQEL

@@ -9,7 +9,7 @@ import java.util.Map;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
-import org.robolectric.shadows.ShadowMediaRecorder;
+import dev.apksim.video.ShadowSimMediaRecorder;
 import org.robolectric.shadows.ShadowSmsManager;
 import org.robolectric.shadows.ShadowWebView;
 import org.robolectric.util.reflector.Direct;
@@ -102,11 +102,11 @@ final class ShadowKnownGaps {
   }
 
   @Implements(MediaRecorder.class)
-  public static class ShadowAnnouncedMediaRecorder extends ShadowMediaRecorder {
+  public static class ShadowAnnouncedMediaRecorder extends ShadowSimMediaRecorder {
     @Implementation
     @Override
     protected void start() {
-      KnownGaps.used("microphone", "MediaRecorder.start");
+      if (hasAudio()) KnownGaps.used("microphone", "MediaRecorder.start");
       super.start();
     }
   }

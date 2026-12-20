@@ -198,14 +198,6 @@ android.media.MediaPlayer	native_pullBatteryData(Landroid/os/Parcel;)I
 android.media.MediaPlayer	setNextMediaPlayer(Landroid/media/MediaPlayer;)V
 android.media.MediaPlayer	setPlaybackParams(Landroid/media/PlaybackParams;)V
 android.media.MediaPlayer	setSyncParams(Landroid/media/SyncParams;)V
-android.media.MediaRecorder	getMaxAmplitude()I
-android.media.MediaRecorder	isPrivacySensitive()Z
-android.media.MediaRecorder	pause()V
-android.media.MediaRecorder	resume()V
-android.media.MediaRecorder	setPrivacySensitive(Z)V
-android.media.MediaSync	createInputSurface()Landroid/view/Surface;
-android.media.MediaSync	getPlaybackParams()Landroid/media/PlaybackParams;
-android.media.MediaSync	getSyncParams()Landroid/media/SyncParams;
 android.media.SoundPool	autoPause()V
 android.media.SoundPool	autoResume()V
 android.media.SoundPool	pause(I)V

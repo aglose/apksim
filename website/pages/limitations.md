@@ -31,7 +31,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
 | **Flutter, React Native and other toolkits** | Flutter apps do not run yet. When the Flutter engine depends on native EGL, the loader reports that requirement at startup. `--gles on` cannot provide Flutter window rendering. React Native apps start: all three in the test corpus reach a first frame, and two run their screens (including Settings, Search and streaming); the third is killed once its Go library makes raw Linux system calls. Native code that makes its own system calls (Go) is not supported. |
 | **WebView** | Pages do not load: `loadUrl`, `loadData` and `postUrl` return, the view stays blank, and `WebViewClient` is never called. See [WebView pages](#webview-pages). |
-| **SMS, microphone** | `SmsManager` sends nothing and calls no sent or delivered intent back; `MediaRecorder` starts and stops but writes no file. |
+| **SMS, microphone** | `SmsManager` sends nothing and calls no sent or delivered intent back; `MediaRecorder` writes silent AAC audio. It never opens the host microphone. |
 | **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. See [One process per app](#one-process-per-app). |
 | **`GLSurfaceView` and `VideoView`** | They run, but show nothing yet. A `GLSurfaceView` calls its renderer at the display's rate (on a real OpenGL ES with `--gles on`), and the view stays blank. A `VideoView` prepares, reports its position and completes on time, without picture or sound. Media3 (ExoPlayer) shows video. |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
@@ -51,6 +51,19 @@ The supported answer today is one process per app. An app whose processes keep s
 
 `android:isolatedProcess` services run in that process too, and `Process.isIsolated()` is false. `android:sharedUserId` is ignored: no other app shares this one's user id or files.
 
+## Recording and media sources
+
+With `--camera fake`, use Camera2 and `MediaRecorder.VideoSource.SURFACE` to record the simulated
+camera. Both camcorder profile APIs report sizes up to 1080p. The recorder writes H.264 video and
+silent AAC audio in MP4 or 3GP files. It also accepts Canvas frames. CameraX VideoCapture, the legacy
+camera API, EGL recording, and recording limits and file rollover are unsupported.
+
+`MediaExtractor`, `MediaMetadataRetriever` and `MediaPlayer` can open finite HTTP and HTTPS sources.
+They download the whole file during `setDataSource` (up to 256 MiB), so call it off the UI thread.
+Redirects with caller-supplied headers or cookies are unsupported. The same format limits as local files
+apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
+drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
+
 ## WebView pages
 
 A `WebView` in apksim has no browser engine behind it. The view is created, takes its place in the layout and keeps its settings, but no page loads: it stays blank, whether the content comes from a URL or from a string of HTML. `WebViewClient` and `WebChromeClient` callbacks (`onPageFinished`, `onReceivedError`) are never called, JavaScript does not run, and nothing is requested from the network. Test a screen built on one on an emulator or a device ([#903](https://github.com/aglose/apksim/issues/903)).
@@ -60,7 +73,7 @@ A `WebView` in apksim has no browser engine behind it. The view is created, take
 When an app meets one of these limits, apksim says so on stderr instead of leaving a blank screen to explain:
 
 - At launch, one line when the manifest declares something apksim ignores (`android:process`, `isolatedProcess`, `sharedUserId`).
-- One line the first time in a run that the app loads a WebView page, sends an SMS or starts a `MediaRecorder`. An app that only contains such code gets no line.
+- One line the first time in a run that the app loads a WebView page, sends an SMS or starts a `MediaRecorder` with audio. An app that only contains such code gets no line.
 - The `gaps` command lists both, and they follow the `[apksim] exit N: ...` line. A native crash also names the functions the library called that apksim does not implement, and a library that makes Linux system calls itself is named as the cause when macOS ends the process for it.
 
 ## Key technical constraints

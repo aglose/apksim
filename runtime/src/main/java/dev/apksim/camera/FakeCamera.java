@@ -587,6 +587,10 @@ public final class FakeCamera {
   }
 
   private static void deliver(Surface target, String cameraId, long n, long wall, long timestamp, int jpegOrientation) {
+    if (target instanceof dev.apksim.video.ShadowSimMediaRecorder.Input input) {
+      input.post(raw(input.width, input.height, imageRotation(cameraId), n, wall));
+      return;
+    }
     ImageReader reader = readerOf(target);
     if (reader != null) {
       int w = reader.getWidth(), h = reader.getHeight(), format = reader.getImageFormat();

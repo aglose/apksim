@@ -27,7 +27,7 @@ DECLARED = ("2 components with android:process (:remote) run in the app's one pr
             "android:process (:sync) is not created, 1 isolatedProcess service runs in the app's one process, not "
             "isolated, sharedUserId is ignored")
 USES = {"webview": "WebView pages do not load", "telephony-sms": "SMS are not sent",
-        "microphone": "MediaRecorder records nothing"}
+        "microphone": "MediaRecorder records silence"}
 failures = 0
 
 
@@ -106,8 +106,8 @@ def launches():
     mine, last = said(lines), said(lines, "[apksim] known gaps in this run: ")
     check("three subsystems used: a line each, the second page silent", code == 0 and len(mine) == 3
           and all(sum(v in l for l in mine) == 1 for v in USES.values()), f"exit {code}\n" + "\n".join(mine or lines[-15:]))
-    check("the recorder left no file, as its line says", any("recorded no file" in l for l in lines)
-          and any("writes no file" in l for l in mine), "\n".join(l for l in lines if "recorded" in l or "MediaRecorder" in l))
+    check("the recorder wrote a file and warned about silence", any("recorded " in l and " bytes" in l and "recorded 0 bytes" not in l for l in lines)
+          and any("records silence" in l for l in mine), "\n".join(l for l in lines if "recorded" in l or "MediaRecorder" in l))
     check("and all three after the exit line", len(last) == 1 and all(v in last[0] for v in USES.values()), "\n".join(last))
 
     code, lines = launch("hushed", "web-url", jvm="-Dapksim.quiet=true")
