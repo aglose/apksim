@@ -342,7 +342,8 @@ To do it yourself, in a CI step or while an image is built: `apksim --prepare AP
 (translated classes, extracted libraries, resource tables), runs none of the APKs' code and exits 0; again, it takes
 ~0.15 s. It is safe beside launches and test runs, and a second one beside it waits for the first (a minute at
 most, then it fills them itself). The listing process waits 5 s for another's fill and 30 s for its own: what is not filled by then
-is translated by the tests, so filling never fails or hangs a run.
+is translated by the tests. A listing that fills the caches and ends before its result, or that a `--test-timeout` of 60 s or less
+ends, is done once more without filling. So filling never fails or hangs a run.
 
 **Measured** (2026-12-19, M4 Pro, 12 cores; load 6-8 from other work on the machine; arms interleaved; medians of 3). A large
 app of 61,000 classes, 79 of its UI tests in 12 processes, `--isolate --group-size 10 -j 4`:

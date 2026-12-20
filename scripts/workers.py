@@ -539,7 +539,7 @@ class Run:
             late = time.monotonic() + 2  # (what it says of the fill comes before the listing's end, but on stderr)
             while "[apksim] prepare: " not in r.stderr and not r.died and time.monotonic() < late:
                 time.sleep(0.01)
-            if not core.prepared(r):  # an apksim that does not know --prepare: without it
+            if not core.prepared(r) or core.fill_failed(r):  # (an apksim that does not know --prepare): without it
                 self.end(proc)
                 proc = self.live[0] = self.take_process(0)
                 r = proc.request(pairs, listing=True)

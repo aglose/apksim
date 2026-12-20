@@ -1437,12 +1437,24 @@ def prepared(r):
     return not re.search(r"^unknown option --prepare", r.stderr, re.M)
 
 
+def fill_failed(r):
+    """Whether a listing that was to fill the caches too ([r]) is to be done again without that, as --prepare off does it:
+    it ended before its result, or passed a --test-timeout that the wait for the fill (30 s at most, Prepare.await, and
+    silent) may have used up. Filling only saves time, so it fails no run."""
+    why = incomplete(r, parse(r.stdout))
+    if not why or (r.timed_out or 0) > 60:  # (longer than any fill: the listing itself hangs)
+        return False
+    print(f"the process that listed the suite and filled these APKs' caches ended early ({why.splitlines()[0]}): listing the "
+          "suite without filling them", file=sys.stderr)
+    return True
+
+
 def list_process(a, passthrough):
     """The listing process (apksim's result). In a run of many processes it fills the APKs' caches meanwhile, in the time
     the first of them take to boot: one JVM translating every class, rather than each of them the ones it loads."""
     if prepares(a):
         r = apksim(a.app, a.test, listing_args(a), passthrough + ["--prepare"])
-        if prepared(r):
+        if prepared(r) and not fill_failed(r):
             return r
     return apksim(a.app, a.test, listing_args(a), passthrough)
 

@@ -83,6 +83,9 @@ def fake():
             f.write(f"{'list' if e.get('log') == 'true' else 'worker' if '--test-worker' in args else 'fill'}\n")
         if sc in FILL_COSTS:
             burn(BURNT)
+        if sc.endswith("-slow"):  # (it ends at the SIGQUIT of --test-timeout, with no crash report)
+            signal.signal(signal.SIGQUIT, lambda *_: os._exit(131))
+            time.sleep(300)
         print("[apksim] prepare: " + ("the caches of 3 DEX files are filled already" if sc.endswith("-filled")
                                       else "stopped, the rest is translated on demand: held" if sc.endswith("-stopped")
                                       else "12 classes of 2 of 3 DEX files translated (40 ms)"), file=sys.stderr)
@@ -542,12 +545,12 @@ SCENARIOS = {
     "init-error-only-isolate": (0, 1, 0, []),
     "init-error-only-isolate-keep": (1, 2, 1, ["p.Empty#initializationError"]),
     # The same listing dying before its end still fails the run.
-    "init-error-incomplete-isolate": (1, 1, 1, ["(listing)#incomplete"]),
+    "init-error-incomplete-isolate": (1, 2, 1, ["(listing)#incomplete"]),  # (listed again without filling caches)
     # The same over --shards 3 --timings (shards made from the listing): a listing, then 3 shards.
     "init-error-balanced": (0, 4, 9, []),
     "init-error-balanced-keep": (0, 4, 9, []),  # p.Empty is named in a shard's -e class, and runs nothing there
     "init-error-only-balanced": (0, 1, 0, []),
-    "init-error-incomplete-balanced": (1, 1, 0, []),  # "listing the suite failed", and no report
+    "init-error-incomplete-balanced": (1, 2, 0, []),  # twice: "listing the suite failed", and no report
     # Filling the APKs' caches before processes run tests at once (apksim --prepare): by the listing with --isolate, by a
     # process of its own (PREPARED) with --shards, said when there was something to fill; not with --prepare off, one
     # process at a time, or containers with no folder over the image's cache (said once); an apksim that does not know
@@ -555,6 +558,7 @@ SCENARIOS = {
     "prepare-isolate": (0, 10, 9, []),
     "prepare-filled": (0, 10, 9, []),
     "prepare-stopped": (0, 10, 9, []),  # another process's fill is stuck: the tests run all the same, and the run says so
+    "prepare-slow": (0, 10, 9, []),  # the fill outlasts --test-timeout: the suite is listed again without it
     "prepare-off": (0, 10, 9, []),
     "prepare-one-at-a-time": (0, 10, 9, []),
     "prepare-shards": (0, 3, 9, []),
@@ -596,7 +600,7 @@ SCENARIOS = {
     "exec-docker": (0, 1, 9, []),
     "group-at-exit": (1, 7, 12, [f"(run)#incomplete (the group starting at p.C00{c}#m0)" for c in range(3)]),
 }
-PREPARED = {"prepare-isolate": "list", "prepare-filled": "list", "prepare-stopped": "list", "prepare-shards": "fill", "prepare-container-volume": "list",
+PREPARED = {"prepare-isolate": "list", "prepare-filled": "list", "prepare-stopped": "list", "prepare-slow": "list", "prepare-workers-slow": "worker", "prepare-shards": "fill", "prepare-container-volume": "list",
             "prepare-workers": "worker", "prepare-workers-filled": "worker", "prepare-workers-stopped": "worker", "prepare-workers-affected": "list"}
 FILL_COSTS = ("prepare-shards", "prepare-workers", "prepare-isolate")  # the fill burns BURNT CPU-s: in the run's account, before any test
 # --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
@@ -653,6 +657,7 @@ WORKERS = {
     "prepare-workers": (0, 2, 6, 9, []),
     "prepare-workers-filled": (0, 2, 6, 9, []),
     "prepare-workers-stopped": (0, 2, 6, 9, []),
+    "prepare-workers-slow": (0, 2, 6, 9, []),
     "prepare-workers-off": (0, 2, 6, 9, []),
     "prepare-workers-one": (0, 1, 6, 9, []),
     "prepare-workers-affected": (0, 2, 4, 6, []),
@@ -715,7 +720,7 @@ def extra_args(sc, d):
         return ["--isolate", "-j", "3", "--reap-early", "2"]
     if sc.startswith("prepare"):
         return (["--isolate", "-j", "1" if sc == "prepare-one-at-a-time" else "3"] if sc not in SHARDS else []) + (
-            ["--prepare", "off"] if sc.endswith("-off") else [])
+            ["--prepare", "off"] if sc.endswith("-off") else ["--test-timeout", "4"] if sc.endswith("-slow") else [])
     if sc.startswith("group"):
         out = ["--isolate", "-j", "2", "--group-size", "3" if sc in ("group-seconds", "group-dies-rest") else "2"]
         if sc == "group-seconds":
@@ -804,6 +809,8 @@ def worker_args(sc, d):
         out[1] = "1"
     if sc == "prepare-workers-off":
         out += ["--prepare", "off"]
+    if sc == "prepare-workers-slow":
+        out += ["--test-timeout", "4"]
     if sc.endswith("workers-affected"):
         out += extra_args("affected", d)
     return out
@@ -1081,7 +1088,7 @@ def run_scenario(item):
         # Every process: those that were given tests or the listing, pooled ones closed unused, one that died waiting.
         # (--affected-by lists the suite in a process of its own, before any worker's.)
         whole = len(read(os.path.join(d, "workers")).split()) + sc.endswith("workers-affected") if sc in WORKERS else len(calls) // 2 + len(unused) + sc.startswith(("pool-dies-waiting", "pool-hangs-waiting"))
-        whole += prepared.count("fill") + (sc.startswith("prepare") and "-old" in sc)  # (a fill of its own, and one an old apksim refused)
+        whole += prepared.count("fill") + (sc.startswith("prepare") and ("-old" in sc or sc.endswith("-slow")))  # (a fill of its own; one refused, or killed)
         burns = {"account": 6 * BURNT, "account-reap": 9 * 2 * BURNT, "workers-account": 11 * BURNT}.get(sc)
         problems = [p for p, bad in [
             ("nothing about what bounded the run", started and ("what bounded this run:\n  slots " not in r.stderr or not run)),
@@ -1165,7 +1172,7 @@ def run_scenario(item):
             (f"caches filled by {prepared}, expected {PREPARED.get(sc, 'none')}", sc.startswith("prepare")
              and prepared != ([PREPARED[sc]] if sc in PREPARED else [])),
             ("what --prepare did is " + ("said" if "first run of these APKs" in r.stderr else "not said"), sc.startswith("prepare")
-             and ("first run of these APKs here: 12 classes" in r.stderr) != (sc in PREPARED and not sc.endswith(("-filled", "-stopped")))),
+             and ("first run of these APKs here: 12 classes" in r.stderr) != (sc in PREPARED and not sc.endswith(("-filled", "-stopped", "-slow")))),
             # The fill is a turn before the tests: after it the first one starts, and the floor counts it.
             (f"a fill of {BURNT} CPU-s: {total:.2f} in the run, first test after {run.get('apksim.run.first_test_seconds')} s, "
              f"floor {run.get('apksim.run.floor_seconds')} s", sc in FILL_COSTS and bool(run) and not (
