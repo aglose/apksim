@@ -35,6 +35,8 @@ def fake():
         e.update(zip(parts[0:-1:2], parts[1::2]))
     if "--broken" in args:
         sys.exit("a broken apksim")
+    if "--prepare" in args and e.get("log") != "true":  # only fills the APKs' caches: runs no test
+        return
     if "--pids" in args and e.get("log") != "true":
         with open(args[args.index("--pids") + 1], "a") as f:
             f.write(f"{os.getpid()}\n")
