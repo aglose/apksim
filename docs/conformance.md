@@ -412,62 +412,91 @@ including issue 506's `floating-tall`: 640x1686 at 91,48) except:
 Not compared: dimming (the table has FLAG_DIM_BEHIND, `windows` does not show it) and insets. After `restart`, `windows`
 still lists the windows of the destroyed activities (`{stopped,destroyed}`), which a device removes; the check skips them.
 
-## Device-difference probe (2026-11-18)
+## Device-difference probe (2026-11-18, widened 2026-12-19)
 
-Several bugs were a wrong value from a simple getter that Robolectric answers with a default: `WifiManager.getMaxSignalLevel()` 0
-(issue 96), the Bluetooth adapter's state (98), `PackageInfo.firstInstallTime` 0 (505), `Visualizer.getCaptureSizeRange()` null
-(514). Each was found by an app. `DeviceProbeTest#probe` (test app, androidTest) reads 295 such values and prints each as
-`probe.KEY=VALUE` (instrumentation status, and on stdout for a test run, as `Target28Test#probe`); it asserts nothing. Values are
-normalised to a class (`>0`, `non-null`, `1..100`, a boolean, `ok` for a Build field that is not empty, `unknown` or
-`robolectric`, `EXCEPTION:ClassName`), so the table is about behaviour, not about one emulator. Areas: WifiManager,
-ConnectivityManager (network, flags), PackageManager/PackageInfo of the app, AudioManager, PowerManager, BatteryManager and the
-sticky battery/Wi-Fi/connectivity broadcasts, Display, TelephonyManager, Visualizer, MediaCodecList, Vibrator, IMM,
-KeyguardManager, ActivityManager, UiModeManager, locale, accessibility, notifications, clipboard, storage, Build, 52 Settings keys.
+Most crashes users report come from a framework getter that answers null, a default or an exception where a device answers a
+value: `WifiManager.getMaxSignalLevel()` 0 (issue 96), the Bluetooth adapter's state (98), `PackageInfo.firstInstallTime` 0 (505),
+`Visualizer.getCaptureSizeRange()` null (514). Each was found by an app. The probe reads 2,154 such values on an API 37
+emulator and on apksim and compares them, in three contexts:
 
-- `scripts/gen-device-probe.py [-s SERIAL]` runs the installed test with `am instrument -e class ...DeviceProbeTest` and writes
-  `testapks/composeapp/device-probe-api36.tsv` (KEY, VALUE, sorted; refuses keys or values that look like they identify a
-  machine, user or network). It installs nothing: install `app-debug.apk` and `app-debug-androidTest.apk` on the emulator, run
-  it, uninstall them. Two runs on the API 36 emulator gave the same table.
-- `scripts/device-probe-check.py APP TEST [--apksim CMD]` runs the test on apksim (`./apksim --instrument`, or a `docker run ...`
-  line), prints every differing key (device value, apksim's) and exits 1 for a difference not in
-  `testapks/composeapp/device-probe-known.tsv` (KEY, apksim's value, reason: `(a)` can crash or mislead an app, `(b)` cosmetic or
-  by design), for a known one whose value moved and for a known one that no longer differs, so a fix removes its line. A reason
-  starting `linux:` or `mac:` binds a line to one OS (none today: the Mac and the Linux image gave the same 116). CI's `tests`
-  leg runs it against the image (16 s under Rosetta).
-- The check expects the host to have a network interface: the `conn.*` and `wifi.*` keys come from the host's networks.
-- A new probe: add it to the test, regenerate the table on an emulator, run the check and classify what it shows.
+| Context | What runs | Values |
+|---|---|---|
+| `test` | `DeviceProbeTest#probe` (test app, androidTest): a test run's target context, no runtime permissions | 1,936 |
+| `app` | the `:probe` app (`testapks/composeapp/probe`, no libraries), running: its application context, runtime permissions granted | 1,951 |
+| `activity` | the same run, from its Activity once the window is up (its window, insets and Activity getters as well) | 2,154 |
 
-Today, in a test run: 108 of 295 differ, 64 of them (a). Not fixed here, recorded.
+A running instance has other shadows and providers than a test run (Settings, /sdcard, codecs, networks), hence the second and third.
+They are an app of its own, not a screen of the test app, which is the AOT training workload. The probe is one source folder,
+`probe/src/shared`, which `:probe` and `:app`'s androidTest both compile:
 
-(a) Likely to crash or mislead:
+- `CommonGetters.kt`: 294 hand-written getters, most with an argument or a condition (WifiManager, ConnectivityManager,
+  the app's PackageInfo, AudioManager, the battery and its sticky broadcast, Display, TelephonyManager, MediaCodecList, storage, Build, 52 Settings keys...).
+- `Sweep.kt`: the generated sweep. `svc.NAME` is the class `getSystemService(NAME)` gives, or null, for the 110
+  public `Context.*_SERVICE` values and the names `getSystemServiceName` knows for 140 public manager classes (`svcname.CLASS`), 129
+  services in all; `svc.NAME.getter` is each public, non-static getter without arguments of it (get, is, has, can, are, supports, should);
+  `obj.LABEL.member` the same, and the public fields, for the objects an app goes on to (Context, Resources, Configuration, PackageManager,
+  PackageInfo, Display, WindowMetrics, NetworkCapabilities, LinkProperties, MemoryInfo, sensors, StatFs, Window...);
+  `static.CLASS.getter` static ones (TrafficStats, Environment, Process...); `sticky.NAME` more sticky broadcasts.
+- `SweepList.kt`: the members the sweep reads, written by `scripts/gen-probe-sweep.py` from the SDK's android.jar, so no hidden
+  member is read even where reflection would show it (on apksim it would). `--check` says whether it is current.
+
+Values are normalised to a class (`>0`, `0`, `<0`, `empty`, `non-empty`, `non-null`, `null`, `1..100`, a boolean, a service's class name, `ok` for a Build
+field that is not empty, `unknown` or `robolectric`, `EXCEPTION:ClassName`), so the table is about behaviour, not about one
+emulator. Each getter runs on a worker thread with a Looper and has 3 s (`TIMEOUT`, and the next one gets a new thread).
+`Sweep.SKIP` names the members left out with the reason: today one, `isDefaultNetworkActive`, which is true or false on the same
+emulator by the time since the last packet. No getter of the list was seen to change state or to block a device. Each value is one `probe.CONTEXT.KEY=VALUE` line: instrumentation
+status and stdout in a test run; stdout (apksim) and `files/probe.txt` (a device, read with `run-as`) from the app, which ends its process itself.
+
+- `scripts/gen-device-probe.py -s SERIAL APP TEST PROBE [--runs N] [--reboot]` installs the three APKs, runs both, uninstalls them, N times (3), the last
+  after a reboot, and writes `testapks/composeapp/device-probe-api37.tsv` (KEY, CONTEXTS, VALUE, sorted; CONTEXTS is `all` or the
+  contexts with this value). A value that differs between runs is named and nothing is written: skip it or normalise it. Anything
+  that is not a class of value is refused, so no address, name or identifier gets in. Four runs, one after a
+  reboot, gave the same table.
+- `scripts/device-probe-check.py APP TEST PROBE [--apksim CMD]` runs both on apksim (`./apksim`, or a `docker run ...` line) and prints
+  what differs, worst first: null, an exception or no answer where the device has a value (these crash apps), then an empty default where the device has something, then
+  the rest. It exits 1 for a difference not in `testapks/composeapp/device-probe-known.tsv` (KEY, CONTEXTS, apksim's value, reason: `(a)` can
+  crash or mislead an app, `(b)` cosmetic or by design), for a known one whose value moved and for a known one that no longer
+  differs, so a fix removes its line or its context. A reason starting `linux:` or `mac:` binds a line to one OS. The members of
+  an object that is null or throws are not counted: the object's own line is. `--show-known` prints the known ones in the same
+  order, `--draft` lines for the new ones, `--save` and `--from` keep and reread a run.
+- CI's `tests-extra` leg runs it against the image. Under Rosetta the whole takes 20 s, of which the running app's part, new, is 11 s; 9 s of the 20 are three 3 s timeouts of one getter that
+  never returns (below) and go with its fix. On the Mac it takes 12 s.
+- The check expects the host to have a network interface: the `conn.*`, `wifi.*` and `obj.network*` keys come from the host's networks.
+- A new probe: add it to `CommonGetters.kt`, or a class to `gen-probe-sweep.py`'s lists, regenerate the table on an emulator, run the check and classify what it shows.
+
+Today (Mac; three runs gave the same values):
+
+| Context | Differ | null, exception or no answer | empty default | other | in this context only | (a) |
+|---|---|---|---|---|---|---|
+| `test` | 514 | 148 | 233 | 133 | 28 | 215 |
+| `app` | 499 | 155 | 250 | 94 | 0 | 222 |
+| `activity` | 506 | 157 | 254 | 95 | 8 | 224 |
+
+535 keys differ in some context, 161 of them null, an exception or no answer. The Linux image has two more in every context,
+`codec.hevc.decoder` and `codec.vp9.decoder` (VideoToolbox lists them on the Mac). Not fixed here, recorded: the list has each with its reason.
+A running instance is hardly better than a test run: only external storage (`getObbDirs`, `isExternalStorageManager`) is right there and wrong in a
+test run; most of the other test-only ones are permission checks apksim does not make.
+
+(a) Likely to crash or mislead, in every context unless said:
 
 | Area | Difference |
 |---|---|
-| Settings | 37 of the 52 probed keys absent (null: `getInt` throws `SettingNotFoundException`): Global `adb_enabled`, `airplane_mode_on`, `auto_time`, `auto_time_zone`, `device_name`, `device_provisioned`, `wifi_on`, `mobile_data`, `zen_mode`, `boot_count`, `stay_on_while_plugged_in`, the two other animation scales...; Secure `default_input_method`, `accessibility_enabled`, `long_press_timeout`, `user_setup_complete`, `ui_night_mode`...; System `screen_brightness`, `screen_off_timeout`, `font_scale`, `ringtone`, `volume_music`... (a device has them all) |
-| Storage | 0 bytes free on the external and internal paths (`StatFs`), `isExternalStorageManager` throws `ArrayIndexOutOfBounds`, `getCacheQuotaBytes` NPE. A running instance mounts `/sdcard` (`SlotDevice`) and was not probed |
-| MediaStore | Publishes, lists and opens the app's own files in test runs and running instances (`MediaStoreProvider`, `MediaStoreTest`); the confirmation dialogs (`createDeleteRequest`...) throw UnsupportedOperationException, and albums, artists, genres and playlists list nothing |
-| Battery | `BatteryManager` CAPACITY and CHARGE_COUNTER are `Integer.MIN_VALUE` (device: 1..100, positive); the sticky broadcast is right |
-| ActivityManager | `getMemoryInfo` totalMem and availMem 0 (a ratio divides by zero); `deviceConfigurationInfo.reqGlEsVersion` 0 |
-| Audio | `getProperty(OUTPUT_SAMPLE_RATE / OUTPUT_FRAMES_PER_BUFFER)` null (`toInt()` throws); `getDevices` empty for inputs and outputs |
-| Display | `getHdrCapabilities()` null (NPE on `.supportedHdrTypes`); `getSupportedModes()` empty |
-| Package | `getInstallSourceInfo(self)` throws `NameNotFoundException` (device: installer null); `signatures`/`signingInfo` are populated for the app's own package only |
-| WifiManager | `getDhcpInfo()` null |
-| IMM | no enabled or listed input method |
-| MediaCodecList | empty in a test run (running instances list H.264, HEVC, VP9, AAC, MP3): `codec.*` 8 keys |
-| Build | `Build.TIME` negative |
+| Services | `getSystemService` null for 16 the device has: `app_function`, `app_search`, `blob_store`, `device_lock`, `domain_verification`, `file`, `game`, `hardware_properties`, `lights`, `midi`, `pcc_sandbox`, `people`, `performance_hint`, `sdk_sandbox`, `security_state`, `serial` |
+| Never returns | `TranslationManager.getOnDeviceTranslationSettingsActivityIntent()` |
+| Throws | NullPointerException: AutofillManager's field classification and user data, `getSession2Tokens` (two services), `getPendingJobsInAllNamespaces`, `getThermalHeadroomThresholds`, `getPasspointConfigurations`, `getAppTaskThumbnailSize`, PackageInstaller's staged sessions, `getOutgoingPersistedUriPermissions`, `getCacheQuotaBytes`; UnsupportedOperationException: `getInstantAppCookie`, `getSuspendedPackageAppExtras`, `getAllPackageInstallerSessions`; `getInstallSourceInfo(self)` NameNotFoundException |
+| Null | `getHdrCapabilities`, `Display.getShape`, `getDhcpInfo`, `getScanResults`, `getNotificationPolicy`, `getApplicationRestrictions`, `NetworkInfo.getTypeName`, `getGnssCapabilities`, the current input method, `AudioManager.getCommunicationDevice`, `getProperty(OUTPUT_SAMPLE_RATE / OUTPUT_FRAMES_PER_BUFFER)`; sticky `RINGER_MODE_CHANGED`, SCO and USB broadcasts |
+| Settings | 37 of the 52 probed keys absent (null: `getInt` throws `SettingNotFoundException`), in a running instance too |
+| Storage | 0 bytes free and in total on the internal and external paths (`StatFs`), in a running instance too; a test run has no external storage (`isExternalStorageManager` throws, no obb folder) |
+| Lists | no input method, no audio devices, no input devices, no app tasks (`.first()` throws) |
+| ActivityManager, Process | every `MemoryInfo` field 0; `deviceConfigurationInfo` all zeros; pid, start times and CPU time 0; `Activity.getTaskId()` 0, `isUiContext()` false |
+| Battery | `BatteryManager` properties at `MIN_VALUE`; the sticky broadcast lacks four extras or has their default |
+| Window | `WindowMetrics.getWindowInsets` without the bars (the activity's root insets are right); `fontWeightAdjustment` `Integer.MAX_VALUE` |
+| Telephony | no SIM: the operator's, voicemail's and service state's getters null with the permission granted |
+| Others | `TrafficStats` -1, `NotificationManager.getImportance()` 0 in a running instance with the permission, `Build.TIME` negative, no encoders, no Opus decoder |
 
-(b) Cosmetic or by design: `Build` MANUFACTURER, MODEL, BRAND, DEVICE, PRODUCT, BOARD, HARDWARE, TAGS, FINGERPRINT are
-`robolectric` and HOST, USER, TYPE, SOC_MODEL, INCREMENTAL `unknown` (`--build`; FINGERPRINT stays in test runs), `getRadioVersion` null,
-`Build.getSerial()` answers where a device throws; features camera, camera.any (without `--camera fake`), microphone, telephony,
-webview, device_admin, print, picture_in_picture not listed; `areNotificationsEnabled` true without POST_NOTIFICATIONS (device
-false at target 33+); `canWrite` true; TelephonyManager (no SIM, data disconnected, no READ_PHONE_STATE check); UiModeManager
-`currentModeType` 0 and `nightMode` 0 (device 1, 1); `hasAmplitudeControl`, `is5GHzBandSupported` false; stream minimum volumes 0
-for alarm and voice; `isDefaultNetworkActive` true; no DNS servers or bandwidth estimates on the active network; default display
-lacks FLAG_SECURE; the battery is not charging.
+(b) Cosmetic or by design: 39 telephony, telecom and biometric getters, 7 Bluetooth ones and some 45 others that answer where a device throws SecurityException (apksim does not make
+that permission check: an app that forgets to ask works here and crashes there); the `Build` fields (`robolectric`, `unknown`; `--build`); features not simulated (camera without `--camera fake`, microphone, telephony,
+webview, print, picture_in_picture); Wi-Fi, vibrator and Bluetooth capabilities at their default; UiModeManager's mode and night mode 0; accessibility,
+spell checking, widgets, accounts and bubbles, of which there are none; sensor ids; `Debug`'s heap statistics; link bandwidth, DNS servers and routes.
 
-Matching (the earlier bugs stay fixed): Wi-Fi state, `getMaxSignalLevel` 4 and `calculateSignalLevel`, connection info,
-connectivity capabilities, first-install and update times, Visualizer ranges, the sticky broadcasts, `isInteractive`, thermal
-status, locale, the Build version fields.
-
-Probed in test runs only: a running instance (`apksim serve` page, `--control`) may answer differently, as its Host sets some of
-these up (storage, features, settings). Run the test with `--instrument` only; a probe of a running instance is not done.
+Not covered: getters with arguments beyond the hand-written ones, services reached through Google Play services or AndroidX, what a getter's value is beyond its class, setters and callbacks.
