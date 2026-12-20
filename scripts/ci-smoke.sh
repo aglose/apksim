@@ -1040,20 +1040,21 @@ docker run -d --name "$SERVE_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE_P
   --allow-origin https://dash.example --device-size hd720=1280x720@1.5 >/dev/null
 trap 'dump_serve_container "$SERVE_NAME" serve 0; docker rm -f "$SERVE_NAME" >/dev/null 2>&1 || true' EXIT
 wait_health "$SERVE_PORT" "$OUT/serve.token"
-# Run the timing-sensitive drag-window check uncontended before parallel lanes start: at the default --in-flight,
-# during a drag the window covers the 200 ms link and the video never drops to a keyframe (docs/serve.md "Stream").
+# Run the timing-sensitive drag-window and real-time audio checks uncontended before parallel lanes start: at the default
+# --in-flight, during a drag the window covers the 200 ms link and the video never drops to a keyframe (docs/serve.md
+# "Stream"), and under parallel load audio underruns can break Opus packet lateness (120 ms budget) and SINAD.
 python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --ack-delay 200 --window-only \
   --allow-origin https://dash.example \
   | tee "$OUT/serve-check-window.log"
+# The app's sound in a tab (docs/serve.md "Sound"): 16-bit PCM, unchanged, for a tab that does not ask for Opus; Opus
+# packets for one that does (audiocodec=opus), decoded by the image's own libopus into the clip's tone (the test app's
+# Settings tab), and the switch back to PCM a page whose decoder fails sends.
+APP_ID=$(curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.token")" "http://127.0.0.1:$SERVE_PORT/api/apps" | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
+python3 "$ROOT/scripts/serve-audio-check.py" "http://127.0.0.1:$SERVE_PORT" "$APP_ID" --token "$OUT/serve.token" --opus required \
+  --decode-exec "docker exec -i $SERVE_NAME" | tee "$OUT/serve-audio-check.log"
 serve_lane_primary() {
   python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" --max-upload-mb 64 \
     --allow-origin https://dash.example --device-size hd720=1280x720@1.5 --h264 required --vp9 required --rejoin | tee "$OUT/serve-check.log"
-  # The app's sound in a tab (docs/serve.md "Sound"): 16-bit PCM, unchanged, for a tab that does not ask for Opus; Opus
-  # packets for one that does (audiocodec=opus), decoded by the image's own libopus into the clip's tone (the test app's
-  # Settings tab), and the switch back to PCM a page whose decoder fails sends.
-  APP_ID=$(curl -sf -H "Authorization: Bearer $(cat "$OUT/serve.token")" "http://127.0.0.1:$SERVE_PORT/api/apps" | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["id"])')
-  python3 "$ROOT/scripts/serve-audio-check.py" "http://127.0.0.1:$SERVE_PORT" "$APP_ID" --token "$OUT/serve.token" --opus required \
-    --decode-exec "docker exec -i $SERVE_NAME" | tee "$OUT/serve-audio-check.log"
   # An app that restarts its own process comes back for the same tab (docs/restart.md).
   python3 "$ROOT/scripts/restart-check.py" --serve-url "http://127.0.0.1:$SERVE_PORT" --token "$OUT/serve.token" | tee "$OUT/restart-check.log"
   # Issue 336: a web link the app opens (a browser sign-in) reaches the tab, and its final address comes back as `open URL`.
