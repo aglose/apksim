@@ -1,0 +1,121 @@
+"""Offline compatibility dashboard checks. No GitHub, APKs or credential access."""
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
+
+import compatibility as c
+
+
+def archive(report):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("corpus-run.json", json.dumps(report))
+        z.writestr("corpus-run.txt", "UNPUBLISHED")
+    return buf.getvalue()
+
+
+class DashboardTest(unittest.TestCase):
+    def setUp(self):
+        self.seed = json.loads((c.SOURCE / "seed.json").read_text())
+        self.apps = self.seed["apps"]
+        self.report = deepcopy(self.seed)
+        self.report["apksim"] = self.seed["apksim"][:7]
+        self.run = dict(event="schedule", path=".github/workflows/corpus.yml", head_branch="main",
+                        head_sha=self.seed["apksim"], repository={"full_name": c.REPO},
+                        head_repository={"full_name": c.REPO}, status="completed", conclusion="failure",
+                        id=7, run_attempt=1, run_started_at="2026-01-01T00:00:00Z", updated_at="2027-01-01T00:00:00Z")
+        self.artifact = dict(id=8, workflow_run=dict(id=7, head_sha=self.seed["apksim"], head_branch="main"),
+                             expired=False, name="corpus-run-report", created_at=self.report["generated"], size_in_bytes=5000)
+
+    def normalize(self):
+        return c.normalize(self.report, self.seed["apksim"], self.seed["run"], self.seed["attempt"], self.apps)
+
+    def test_reject_incomplete_or_mismatched(self):
+        for field, invalid in [("seconds", 5), ("apksim", "0000000"), ("host", "darwin-arm64"),
+                               ("apps", self.apps[1:]), ("apps", self.apps[:-1] + self.apps[:1])]:
+            with self.subTest(field=field), patch.dict(self.report, {field: invalid}), self.assertRaises(ValueError):
+                self.normalize()
+        for key, invalid in [("sha256", "0"*64), ("result", "skipped"), ("rerun", "skipped"),
+                             ("firstFrameMs", "unknown"), ("result", "not-a-result")]:
+            with self.subTest(key=key), patch.dict(self.report["apps"][0], {key: invalid}), self.assertRaises(ValueError):
+                self.normalize()
+
+    def test_privacy_and_seed(self):
+        self.report["apps"][0].update(detail="UNPUBLISHED", gaps=["UNPUBLISHED"], stack="UNPUBLISHED")
+        self.assertEqual(self.normalize(), self.seed)
+        self.assertNotIn("UNPUBLISHED", json.dumps(self.normalize()))
+
+    def test_trust(self):
+        self.assertTrue(c.eligible(self.run))
+        for field, value in [("event", "workflow_dispatch"), ("head_branch", "topic"),
+                             ("head_repository", {"full_name": "fork"}), ("path", "other"),
+                             ("status", "queued"), ("conclusion", "cancelled")]:
+            self.assertFalse(c.eligible(dict(self.run, **{field: value})))
+        with self.assertRaises(ValueError):
+            c.download(self.run, dict(self.artifact, created_at="2025-04-01T00:00:00Z"))
+
+    def test_regression_vs_collection_failure(self):
+        steps = [dict(name="Launch every app", conclusion="success"), dict(name="Apps that dropped", conclusion="failure")]
+        jobs = dict(jobs=[dict(name="launch", steps=steps, conclusion="failure")])
+
+        def api(path):
+            return {"artifacts?name=corpus-run-report&per_page=100": json.dumps(dict(artifacts=[self.artifact])),
+                    "runs/7": json.dumps(self.run), "runs/7/attempts/1/jobs": json.dumps(jobs),
+                    "artifacts/8/zip": archive(self.report)}[path]
+
+        with patch.object(c, "api", api), patch.object(c, "manifest", return_value=self.apps):
+            self.assertEqual(c.refresh([])[0]["run"], 7)
+            steps[0]["conclusion"] = "failure"
+            with self.assertRaises(ValueError):
+                c.download(self.run, self.artifact)
+
+    def test_recover_published_history(self):
+        data = dict(schemaVersion=1, runs=[self.seed])
+        with patch.object(c.subprocess, "check_output") as fetch, patch.object(c, "manifest", return_value=self.apps):
+            fetch.return_value = b"missing404"
+            self.assertEqual(c.previous(), [])
+            fetch.return_value = json.dumps(data).encode() + b"200"
+            self.assertEqual(c.previous(), [self.seed])
+            fetch.return_value = b"unavailable503"
+            with self.assertRaises(ValueError):
+                c.previous()
+            data["schemaVersion"] = 2
+            fetch.return_value = json.dumps(data).encode() + b"200"
+            with self.assertRaises(ValueError):
+                c.previous()
+
+    def test_history_limit_and_changed_build(self):
+        runs = c.history([dict(self.seed, run=i, generated=f"2027-02-{i:02}T00:00:00Z") for i in range(1, 13)])
+        self.assertEqual([r["run"] for r in runs], list(range(12, 4, -1)))
+        changed = dict(self.apps[0], sha256="0"*64, result="fail", firstFrameMs=None)
+        self.assertNotIn("Previously", c.row(changed, self.seed, self.apps[0]))
+
+    def test_history_and_page(self):
+        newer = dict(self.normalize(), run=10, attempt=2, generated="2027-01-04T00:00:00Z")
+        newer["apps"][0]["rerun"] = "fail"
+        newer["apps"][1]["stack"] = "<b>example</b>"
+        runs = c.history([newer, self.seed, dict(newer, attempt=1)])
+        self.assertEqual(runs, [newer, self.seed])
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            c.build(out, runs)
+            page = (out / "index.html").read_text()
+            self.assertIn('data-state="mixed"', page)
+            self.assertIn('Previously launched', page)
+            self.assertIn('&lt;b&gt;example&lt;/b&gt;', page)
+            self.assertNotIn('@@', page)
+            self.assertEqual(page.count('<details id='), len(self.apps))
+            self.assertEqual(json.loads((out / "results.json").read_text())["runs"], runs)
+            archived = (out / "runs" / str(self.seed["run"]) / "index.html").read_text()
+            self.assertIn('../../style.css', archived)
+            self.assertIn('Archived run', archived)
+            self.assertNotIn('Previously launched', archived)
+
+
+if __name__ == "__main__":
+    unittest.main()

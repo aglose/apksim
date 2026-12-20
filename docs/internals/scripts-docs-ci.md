@@ -200,7 +200,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   or the failure's first line and its `kind` (vm, framework, native or other: regexes over the line and the trace's
   `Caused by:` lines, counted per run, the figure the gaps plan's ART question waits for; docs/corpus.md "Failure kinds"),
   the app's `gaps`; `--apksim` for the image; `--fail-on-drop` with
-  `corpus-run-baseline.json`; the `launch` job, weekly, [dashboard proposal](../compatibility-plan.md) and
+  `corpus-run-baseline.json`; the `launch` job, weekly, [dashboard](../compatibility-plan.md) and
   [community reports](../../CONTRIBUTING.md)),
   `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the
   runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
@@ -441,6 +441,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `website/root/` is copied to the tree's root as it is (dot files left out; a name the build makes itself is a
   problem): a search engine's ownership file (`googleXXXX.html`, `BingSiteAuth.xml`) goes there, with no change
   to the script. Do not put a README in it: it would be published.
+  The all-versions build runs `scripts/compatibility.py` once after the root copy. Its template and
+  initial public report live in `website/compatibility/`. The docs job refreshes the generated directory
+  before deploy with Actions read access, including on Mondays after the weekly launch job. Only complete
+  scheduled main reports reach it. The previous public JSON retains up to eight runs across full deploys.
+  `python3 scripts/compatibility-check.py` exercises the report handling offline. See
+  [the dashboard guide](../compatibility-plan.md) for manual refreshes and the limits of the data.
   The 32-hex-digit `.txt` file there is the site's IndexNow key (public by design: a file whose content is its
   own name): after a release's deploy of the tree, or one made by hand, `announce` posts the sitemap's addresses to
   api.indexnow.org, which Bing and the other engines that take it share; Google does not, and reads the sitemap.

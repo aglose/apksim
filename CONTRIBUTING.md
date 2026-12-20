@@ -18,6 +18,35 @@ If an issue already covers your case, add the new evidence there. Before a large
 scope, a way to test it and anything another contributor is already doing. Offer to maintain a journey
 if you like. Anyone can still improve it. A small independent fix can go straight to a pull request.
 
+## Where should an integration live?
+
+Contribute fixes to shared Android behavior here. For example, if a permission check, Binder callback,
+location update or Health Connect record behaves differently from Android, bring a focused fixture and
+a runtime fix. Share optional device data through existing formats and build external tools against the
+control channel. A useful contribution can also be a public test APK source or a journey with no runtime edits.
+
+For a specific vendor SDK, propose a separately maintained, explicitly selected simulation. **There is no
+public plugin loader yet.** Before porting a library, bring one unmodified client, one method, a success
+case, an error case and a trace of where the call goes. Identify which shared capability is missing.
+If a second integration needs it too, we can design that narrow interface together.
+
+### Suggested Google Play services pilot
+
+Try fused location. The [location simulator](runtime/src/main/java/dev/apksim/LocationSim.java) already
+feeds Android's framework providers. An opt-in adapter could consume that same test location. Prove
+one pinned client's last-location call with a known fix, no fix, and permission denied. Check that
+the same client still observes missing services with the adapter off. Report any workarounds and the
+client versions tested. Simulated results cannot establish real sign-in, payment, purchase or integrity
+outcomes.
+
+Start with a cold, explicit experiment. Keep SDK dependencies, implementation classes, discovery,
+threads and polling out of ordinary launches and standbys. Measure startup and idle footprint with the
+experiment absent, present but disabled, and enabled. Include any companion process. Check isolation
+between tests and between successive launches. [Binder across apps](docs/multi-app.md#services-across-apps)
+is an option for a client that reaches a service bind. An SDK entry point bundled in the APK may need
+a different adapter. The [framework loader](runtime/src/main/java/dev/apksim/SimRunner.java) uses
+pre-instrumented framework classes, so registering a shadow alone does not establish SDK support.
+
 ## Show one journey
 
 A journey is a task with a result another person can check. For example, in a notes app, start with
@@ -131,5 +160,5 @@ with those reports. Never fill gaps with guessed results or copy a Mac launch in
   need a collaborator's approval on the current commit (`outside-approval`). A new push needs a fresh
   approval. Maintainers handle the project review and merge. See [review rules](AGENTS.md#git-and-pull-requests).
 
-Interested in longer-term testing? See the [proposed compatibility dashboard](docs/compatibility-plan.md)
+Interested in longer-term testing? See the [compatibility dashboard guide](docs/compatibility-plan.md)
 for the first journeys and how community evidence could become recurring checks.

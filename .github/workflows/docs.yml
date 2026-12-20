@@ -15,12 +15,17 @@
 name: docs
 
 on:
+  # The Sunday linux-arm64 launch job publishes an artifact, including for regressions.
+  # Refresh on Monday even when no new docs or releases have landed.
+  schedule:
+    - cron: '23 8 * * 1'
   push:
     branches: [main]
     paths:
       - 'docs/**'
       - 'website/**'
       - 'scripts/docs-site.py'
+      - 'scripts/compatibility*.py'
       - 'scripts/playground-check.py'
       - 'scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
@@ -29,6 +34,7 @@ on:
       - 'docs/**'
       - 'website/**'
       - 'scripts/docs-site.py'
+      - 'scripts/compatibility*.py'
       - 'scripts/playground-check.py'
       - 'scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
@@ -38,6 +44,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Deploys run one after another and are never cancelled; a pull request's newer push replaces its older build.
 concurrency:
@@ -62,6 +69,8 @@ jobs:
           cache: pip
           cache-dependency-path: website/requirements.txt
       - run: pip install -r website/requirements.txt
+      - name: Check compatibility report validation and page generation
+        run: python3 scripts/compatibility-check.py
       - name: Check playground downloads with local fixtures
         run: python3 scripts/playground-check.py
       # Every copy is built on a pull request too, so that the per-release path is exercised before a merge.
@@ -69,6 +78,9 @@ jobs:
       # when it cannot be read.
       - name: Build every version, and fail on a broken link between pages
         run: scripts/docs-site.py --strict --all-versions
+      - name: Refresh the app dashboard from scheduled main runs
+        if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+        run: python3 scripts/compatibility.py --refresh --out work/site/tree/compatibility
       - name: Install the Firebase CLI
         if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
         run: npm install --global firebase-tools@15.12.0

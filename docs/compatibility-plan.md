@@ -1,29 +1,16 @@
 # A public compatibility dashboard for apksim
 
-**Proposal.** The [corpus jobs](../.github/workflows/corpus.yml) and [journey runner](../scripts/journey.py)
-exist today. The public page, report importer and recurring app journeys below are proposed work.
+The [dashboard](https://apksim.dev/compatibility/) reports Linux arm64 launches from scheduled runs
+on main. Each row links to the pinned app list, an issue search and a contribution form. Search by app or
+stack, filter by result, suspected cause or starter journey, and expand a row to copy its link. The counts
+at the top describe the full sample. Filtering changes the count over the rows. The evidence and links
+remain readable without JavaScript.
 
-Someone searching for an app should find the exact build tested, what worked on their host, where the
-test stopped and how to help. A developer should be able to reproduce the row or pick up its next test.
-Start with one static page at `apksim.dev/compatibility/` and a downloadable JSON file. Keep this
-independent of the runtime. No accounts, telemetry, APK uploads or plugin installation are needed.
+Only launch checks are automated here. A passing row says nothing about individual interactions, other
+apps using the same toolkit, Mac launches or a particular release. The three starter journeys below
+are invitations. Automated journeys, Android comparisons and Mac results are future work.
 
-## What readers see
-
-- Show the tested host and CPU, run date in UTC, apksim commit and a link to the workflow run above
-  the table. Say when the source is main. Never imply a release was tested from a nearby main commit.
-- Start with Linux arm64. A Mac import scan cannot establish a Mac launch. Show other hosts only with
-  their own evidence. For an absent combination, say **No run recorded**.
-- Search by app or stack. Filter by launch outcome, failure kind and whether a journey needs a contributor.
-  Keep row links shareable. Show the sample size and counts for the selected host, with skipped and mixed
-  results separate. Never extrapolate a percentage to all Android apps or a whole toolkit.
-- Each row has the public app name, stack, launch result, named journeys and next action. Expand for APK
-  hash and source, test conditions, outcome of each attempt if known, last comparison with Android and
-  related issue. Offer **Report a difference** and **Propose a journey**. Link to existing issues first.
-- Use text as well as color. A plain HTML table, dates, results and contribution links must work without
-  JavaScript. Enhance with keyboard-accessible filters, a visible result count and a reset action.
-
-### What counts as evidence
+## What counts as evidence
 
 | Display | Evidence | Limit |
 |---|---|---|
@@ -45,44 +32,42 @@ dated reports until reproduced in the project checks. Static findings belong in 
    It compares against [expected outcomes](../scripts/corpus-run-baseline.json). A green check can contain
    known failures. A red check can contain a complete, important regression. Use the observed JSON and
    the matching [app list](../scripts/corpus.json) at the run commit. Never render the baseline as live data.
-2. **Validate.** For the first version a maintainer selects a full scheduled run of `corpus.yml` from
-   upstream main. Record run ID, attempt, full head SHA, job and generation time. Check the report's
-   abbreviated `apksim` SHA against that commit, `host` against the job and `seconds` against 15.
-   Require one row per expected name and SHA-256, with no extras, duplicates or unknown outcomes.
-   Reject truncated reports, runs older than the last import, subsets and reports from forks or other branches. Accept a complete regression even if the
-   final comparison failed. A failed build, fetch error or incomplete retry must leave the previous
-   snapshot in place. Show skipped apps in a separate collection notice with a link to the failed run.
-3. **Reduce.** A small Python importer writes a versioned, deterministic public snapshot. Allow only
-   reviewed metadata and typed fields. Derive source links from vetted metadata and run links from
-   numeric IDs. Drop `detail`, logs, crash text, paths, screenshots, recordings, raw `gaps` and issue
-   bodies. Escape displayed text. Never execute commands or load markup from reports.
-4. **Publish.** Initially review each generated snapshot in a small PR. A reviewer regenerates it from
-   the run before merging. Keep snapshots outside the web root, for example under
-   `docs/compatibility/runs/`. Generate `website/root/compatibility/index.html` and `results.json` from
-   those files during the site build, before the root copy. The [site build](../scripts/docs-site.py)
-   already copies that directory during `--all-versions`. Add a separate check for generated pages and
-   data, since the documentation nav check does not cover them. Deploy with the existing docs workflow.
-   Every site rebuild must reproduce the last reviewed snapshot without fetching a CI artifact.
-5. **Refresh.** Print the test date and the date the data becomes stale (14 days later) in HTML.
-   Use the browser clock to highlight overdue results even if no new deploy happens. Compare only matching hosts, APK hashes, configuration and test
-   revisions. A changed build starts a new series. Keep prior results accessible by run. Roll back a
-   bad import by reverting its snapshot PR. After two reviewed refreshes, consider automating PR creation
-   from trusted scheduled runs. Keep publication review separate from APK execution.
+2. **Validate.** [The importer](../scripts/compatibility.py) accepts completed scheduled upstream
+   main runs of `corpus.yml`. It checks the launch job and artifact, run attempt, time, commit, host,
+   15-second test window and the exact set of names and hashes against the app list at the tested commit.
+   A failed final regression comparison is valid evidence. A partial run, skipped app, incomplete retry or
+   failed collector cannot replace a complete snapshot. Older reports missing the failure kind use the
+   runner's classifier on the failure line alone. Treat it as a hint.
+3. **Reduce.** [Results JSON](https://apksim.dev/compatibility/results.json) has `schemaVersion: 1`
+   and `runs`, newest first. Each has `run`, `attempt`, full `apksim` commit, `generated` UTC, `host`,
+   `seconds` and `apps`. Rows retain `name`, `stack`, `sha256`, `result`, `firstFrameMs` (nullable),
+   optional `kind` and optional `rerun`. Logs, crash details, recordings and raw gap output stay out.
+4. **Publish.** [The docs workflow](../.github/workflows/docs.yml) refreshes on Mondays at 08:23 UTC,
+   on main site builds and at release. Its read-only import step merges complete reports with the
+   last published JSON and retains eight runs. A later complete attempt replaces an earlier one.
+   Comparisons use the preceding run only for the same app hash. The Firebase deploy step publishes the
+   same static tree as the versioned docs. No publishing key goes to the importer or APK runner.
+5. **Recover.** The first deployment starts with a [sanitized snapshot](../website/compatibility/seed.json)
+   of [run 50615968103](https://github.com/aglose/apksim/actions/runs/50615968103). Later deployments
+   revalidate the live history against git. Invalid history stops the deploy. When the latest evidence is
+   14 days old the page flags it in the browser. Check the corpus and docs workflow logs for missing
+   reports. After fixing a collection failure, rerun the scheduled job and dispatch the docs workflow.
+   A manual corpus run is diagnostic only.
 
-### Proposed public data contract
+## Local checks
 
-| Scope | Fields |
-|---|---|
-| Snapshot | `schemaVersion`, `runId`, `attempt`, `commit`, `generatedUtc`, `host`, `seconds`, `configuration`, `apps[]` |
-| App | `id`, `displayName`, `stack`, `apkSha256`, `sourceUrl`, optional `version`, `launch`, `journeys[]`, `issueNumbers[]` |
-| Launch | `result`, optional `rerun`, optional `kind` for the retained failure. Preserve the two raw outcomes, derive the display label. |
-| Journey | `id`, `revision`, `configuration`, `simulations[]`, `outcome`, optional `failedStep`, optional Android comparison with API, device type, date, result and evidence link |
+```bash
+python3 scripts/compatibility-check.py
+python3 scripts/compatibility.py
+python3 scripts/compatibility.py --refresh --out work/compatibility-live
+```
 
-Use the app ID from the corpus and the digest as build identity. Version names and issue links need
-reviewed metadata if missing. Leave unknowns empty. Only attach journeys from the same run and
-configuration or show their own provenance separately. Reject unknown schema versions.
+The first two use local fixtures and write the dashboard under `work/compatibility/` without GitHub.
+The third needs a full checkout, curl and a signed-in GitHub CLI with Actions read access. It writes a
+local preview and never deploys. A full `scripts/docs-site.py --strict --all-versions` build includes the
+seed at `work/site/tree/compatibility/`. A manual `--all-versions --deploy` refreshes first.
 
-## From a community report to a recurring test
+## Proposed next step for community reports
 
 1. A contributor [describes one task](../CONTRIBUTING.md#show-one-journey) with synthetic inputs.
    A maintainer checks for duplicates and records the app, host and assertion in the issue. Agree on
@@ -116,7 +101,6 @@ configuration or show their own provenance separately. Reject unknown schema ver
 | Fossify Gallery, media | Propose opening a seeded synthetic image and verifying its identity. Document media indexing and permission setup or record the blocker. |
 | Mac coverage | Run the same launch contract on a dedicated Mac runner. A Linux success and Mac failure must remain separate and searchable. |
 
-These journey ideas still need testing. Start with the importer and page in parallel
-with manual journey reports. Add the first automated journey once its setup is repeatable. Track
+These journey ideas still need testing. Add the first automated journey once its setup is repeatable. Track
 coverage by **distinct pinned builds with a checked journey**, regressions reproduced and fixed,
 and the age of the last complete run. Review the milestones after two refreshes before adding more infrastructure.

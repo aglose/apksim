@@ -108,6 +108,9 @@ take its findings into the baseline (above). The cache is keyed by hash.
 
 ## The launch run
 
+The [public dashboard](https://apksim.dev/compatibility/) uses scheduled main results.
+See [the dashboard guide](compatibility-plan.md) for import rules, history and local checks.
+
 ```
 scripts/corpus-run.py [--only NAME[,NAME]] [--seconds 15] [--apksim "CMD"] [--json OUT] [--markdown OUT]
                       [--fail-on-drop BASELINE] [--update-baseline BASELINE] [--report REPORT.json [--host HOST]] [--selftest]

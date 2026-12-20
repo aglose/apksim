@@ -13,6 +13,8 @@ title: "Limitations: what is real and what is simulated"
 
 This page is about apksim, the open-source project at [github.com/aglose/apksim](https://github.com/aglose/apksim). The limits of `android apksim`, the simulator in Google's Android CLI, are not the same: [apksim vs. Google's droidsim](apksim-vs-droidsim.md) tells the two apart.
 
+[See weekly app launch results →](https://apksim.dev/compatibility/)
+
 !!! tip "Audit your APK in seconds"
 
     Run `apksim compat app.apk` (needs Python 3) to check an APK without starting it: libraries for this CPU, 16 KB pages, missing native libraries and imports, incomplete split sets, what its manifest declares that apksim ignores, and the simulated or missing services it refers to. See [Check an APK before launch](devices-and-launch-options.md#check-an-apk-before-launch). `scripts/subsystem-audit.py app.apk` lists every Android subsystem the APK references (Play Services, camera, sensors, Bluetooth, NFC, telephony, Health Connect, etc.) with apksim's support status and the relevant flags for each.

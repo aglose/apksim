@@ -137,6 +137,8 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 ## Limitations
 
+[App compatibility dashboard](https://apksim.dev/compatibility/) · Weekly Linux arm64 launch results for pinned public APKs.
+
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
 - All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter apps are currently unsupported.

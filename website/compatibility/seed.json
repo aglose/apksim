@@ -1,0 +1,128 @@
+{
+  "run": 50615968103,
+  "attempt": 1,
+  "apksim": "94dcb265e08fa8a9edfee15b530096da611e2feb",
+  "generated": "2026-12-20T11:04:33Z",
+  "host": "linux-arm64",
+  "seconds": 15,
+  "apps": [
+    {
+      "name": "markor",
+      "sha256": "c29412e02d03e4f0511746a1bcef48c6b73fc1f70c1024fbf04903b0b3f4c485",
+      "stack": "Plain Views, Java/Kotlin, small, 2 DEX files",
+      "result": "ok",
+      "firstFrameMs": 1541
+    },
+    {
+      "name": "wikipedia",
+      "sha256": "d225e5d08fe461f12fa0af7b617e6e715f3112986165c34e0572a1a056129dd1",
+      "stack": "Views + Kotlin, R8 release, multi-DEX, a few arm64 libraries",
+      "result": "ok",
+      "firstFrameMs": 2181
+    },
+    {
+      "name": "homeassistant",
+      "sha256": "61d96f4bcfb1f890aa10dd66dbeba55ffcdea8d98be56989360dbbffd0e81f49",
+      "stack": "Kotlin + Compose, R8 release, 9 DEX files, Hilt",
+      "result": "ok",
+      "firstFrameMs": 2743
+    },
+    {
+      "name": "florisboard",
+      "sha256": "d8ef30b212730e7c005250f3f9a8bcee4afd1605b66efaa15f7f59a89cffa9b5",
+      "stack": "Compose + Kotlin, a Rust native library",
+      "result": "ok",
+      "firstFrameMs": 1434
+    },
+    {
+      "name": "localsend",
+      "sha256": "82ec3568fba2aa5295b9aae8b76f701d7a4703d86b9f8bad749472038fbaeab3",
+      "stack": "Flutter (Dart AOT), arm64-v8a libraries only",
+      "result": "fail",
+      "firstFrameMs": null,
+      "kind": "native"
+    },
+    {
+      "name": "jitsi",
+      "sha256": "72a89e53ca532b3ab44e9204644edeef282d7d66a366939ea55f062057c47df4",
+      "stack": "React Native (Hermes), WebRTC native libraries, the arm64 build",
+      "result": "ok",
+      "firstFrameMs": 1134
+    },
+    {
+      "name": "gramophone",
+      "sha256": "fe36158a4ba3829f74aa43c50f3048c26f0a9e15635460b9d823cf01dbff034c",
+      "stack": "Media3 music player, Kotlin, Views and Material",
+      "result": "ok",
+      "firstFrameMs": 1839
+    },
+    {
+      "name": "wireguard",
+      "sha256": "f92971bc804f4c448e8845ae97e426095eab06ec09a2473a3fa2cfe7288e3298",
+      "stack": "Go native library (libwg-go) and a JNI tool, Kotlin/Java app",
+      "result": "fail",
+      "firstFrameMs": null,
+      "kind": "native"
+    },
+    {
+      "name": "mpv",
+      "sha256": "5cba2237b20ba34b79eaccfbd39bdb5b09d2a9a774bdccee09ca450eac4edd34",
+      "stack": "Native-heavy media: libmpv, FFmpeg, 10 arm64 libraries",
+      "result": "ok",
+      "firstFrameMs": 1210
+    },
+    {
+      "name": "fossify-gallery",
+      "sha256": "ff3e6122ccf1873620e9e8e374b9c9dec4d7eb3a8f42559135bd82562c65f41f",
+      "stack": "Kotlin Views, media viewing, 12 arm64 libraries (image codecs)",
+      "result": "ok",
+      "firstFrameMs": 1642
+    },
+    {
+      "name": "trudido",
+      "sha256": "80a173a967653849ed4679d61fdabb7af067d8ecc02c8050160323a06c2286a6",
+      "stack": "Flutter (Dart AOT), a to-do app, arm64-v8a only",
+      "result": "fail",
+      "firstFrameMs": null,
+      "kind": "native"
+    },
+    {
+      "name": "tu-expense",
+      "sha256": "6de353e16783f405c77741f7665f3f0376e01dba4d7180c7cc9efc7e1bc7e70b",
+      "stack": "Flutter (Dart AOT), an expense tracker with a local database, arm64-v8a only",
+      "result": "fail",
+      "firstFrameMs": null,
+      "kind": "native"
+    },
+    {
+      "name": "sossoldi",
+      "sha256": "0f840076fbfc0054c1878629e328348470d3d3cf68a6b4e3ca884097ea29d37f",
+      "stack": "Flutter (Dart AOT), a finance app with SQLite, arm64-v8a only",
+      "result": "fail",
+      "firstFrameMs": null,
+      "kind": "native"
+    },
+    {
+      "name": "demodulate",
+      "sha256": "8ab1670e85e8439494413af8347c373ff7e32845a22855e59a82b5d5c601d49d",
+      "stack": "React Native (Hermes), a small app, arm64-v8a only",
+      "result": "ok",
+      "firstFrameMs": 1138
+    },
+    {
+      "name": "syncup",
+      "sha256": "b1fdd750713b4efc4a37c903518f3c88389b8ab5a64065a213e67b2a726fc2b2",
+      "stack": "React Native (Hermes), a larger app with native modules, arm64-v8a only",
+      "result": "frame+exit",
+      "firstFrameMs": 1395,
+      "kind": "native"
+    },
+    {
+      "name": "luanti",
+      "sha256": "6244e68e0d40caec7864b852aea1a15b8b43d650a6ea21d2e76b925b4d89dfac",
+      "stack": "Native C++ game engine on GLES (SDL-less, own EGL setup), all four ABIs in one APK",
+      "result": "ok",
+      "firstFrameMs": 1169
+    }
+  ]
+}

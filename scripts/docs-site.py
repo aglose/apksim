@@ -1209,6 +1209,11 @@ def build_tree(args, work, tool, publishing):
         print("docs-site: " + p, file=sys.stderr)
     if problems and (publishing or args.strict):
         return 1
+    # Build this once, outside the releases. CI refreshes before the separate deploy step.
+    dashboard = [sys.executable, os.path.join(ROOT, "scripts", "compatibility.py"),
+                 "--out", os.path.join(tree, "compatibility")]
+    if subprocess.call(dashboard + (["--refresh"] if args.deploy else []), env=env):
+        return 1
     print("docs-site: tree in %s: %s; latest is %s" % (os.path.relpath(tree, ROOT), ", ".join(built + ["dev"]), newest))
     return 0
 
