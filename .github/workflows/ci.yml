@@ -644,7 +644,7 @@ jobs:
             testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk \
             testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
             --head-name "${GITHUB_SHA::7}" --json test-cpu-gate.json --summary "$GITHUB_STEP_SUMMARY" \
-            --advisory
+            --minutes 20 --advisory
       - uses: actions/upload-artifact@v4
         if: always()
         with:

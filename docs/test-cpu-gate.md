@@ -31,7 +31,11 @@ The job has the Linux image that `build` made and pulls the anchor's from GHCR, 
 `linux` legs, so a pull request waits no longer for `linux-smoke`, and is skipped, as they are, when only docs changed.
 With one batch of each shape it took 4.2 minutes on the Mac below at a load average of
 31-40 (the same build in both arms, which passed: -12.7%, +3.7%, +1.5%); a second batch of every shape doubles that. The
-runner's time is not known yet.
+runner's time is not known yet, so the job gives it `--minutes 20` of its 30: after that no pair starts, and a shape that
+still needed one is reported as out of time rather than judged. A run of a slice that takes longer than `--timeout`
+(180 s) is a hang: its whole process tree is killed (by parent, not process group, since `instrument.py` gives each test
+process a group of its own), and a first run killed that way has its state folder's cache put back before the next run.
+A run whose tests end differently from that build's first run of the shape is an error, not a figure.
 
 ## How it decides
 
