@@ -26,6 +26,10 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
+# A pull request's own scripts run here: the token reads and no more.
+permissions:
+  contents: read
+
 jobs:
   # What a pull request or push to main changed, so that only the checks it can affect run (manual runs run all):
   # - code: anything but docs and text files (Markdown, .txt, docs/, licence and notice files, .claude/). Without it no

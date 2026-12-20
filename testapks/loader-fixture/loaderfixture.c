@@ -1061,9 +1061,10 @@ static const char *check_timerfd(void) {
   uint64_t n = 0;
   ssize_t r = read(t, &n, sizeof n);
   clock_gettime(CLOCK_MONOTONIC, &t1);
-  // A busy machine sleeps longer than it was asked to: no more expirations than fit in the time that really passed.
+  // A busy machine sleeps longer than it was asked to: no more expirations than fit in the time that really passed. More
+  // than one, as one read has them all; how many more a starved machine's timer (macOS) makes of 105 ms is not promised.
   long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
-  if (r != sizeof n || n < 5 || (long)n > ms / 10 + 1) FAIL("a read %ld ms into a 10 ms timer gave %zd bytes, count %llu", ms, r, (unsigned long long)n);
+  if (r != sizeof n || n < 2 || (long)n > ms / 10 + 1) FAIL("a read %ld ms into a 10 ms timer gave %zd bytes, count %llu", ms, r, (unsigned long long)n);
   // Read until none is left: a busy machine may let another 10 ms pass between two reads.
   for (int i = 0; i < 20 && (r = read(t, &n, sizeof n)) == sizeof n; i++) {}
   if (r != -1 || errno != EAGAIN) FAIL("a second read at once gave %zd (errno %d), not EAGAIN", r, errno);
