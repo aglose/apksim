@@ -633,7 +633,7 @@ unless another writer has claimed the instance. An expired lease or one lost to 
 is reported to the caller and never reclaimed automatically (`mcp-check.py`, `apksim://exit?kind=restart`).
 A fatal app exception closes the socket, so `events` with an explicit
 instance id reports exit 10 from the child process after it ends.
-`apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. docs/mcp.md; `scripts/mcp-check.py` checks it.
+`apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. With both the server's `--window` and the tool's `window: true`, the launch follows the normal Mac window default (canvas, overridable with `APKSIM_WINDOW`). Otherwise it is headless. docs/mcp.md; `scripts/mcp-check.py` checks it.
 `Server.finish_action` (#838) sends `wait until` in place of the final settle when asked, then updates refs and
 runs an optional `ui find` for `read`. `t_steps` calls only the five input tools, keeps the same instance and
 deadline and stops on the first error. The check counts taps across a timeout and stalls a fake instance in a wait.

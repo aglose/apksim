@@ -3,4 +3,5 @@
 #import <Cocoa/Cocoa.h>
 
 void canvasJoin(NSString *label, void (^show)(BOOL));
+void canvasAttention(BOOL waiting);
 NSString *canvasState(void);

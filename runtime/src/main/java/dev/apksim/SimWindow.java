@@ -307,13 +307,13 @@ final class SimWindow {
     return headless ? "headless" : nativeDisplayInfo();
   }
 
-  /** The window's content origin in screen points, "X:Y", for the launch a restarting app comes back in; else null. */
-  static String origin() {
+  /** Window position and canvas visibility in the restart state, captured together on the Cocoa thread. */
+  static String restartPlacement() {
     try {
       synchronized (SimWindow.class) {
         if (headless || !windowOpen) return null;
       }
-      return nativeOrigin();
+      return nativeRestartPlacement();
     } catch (Throwable t) {
       return null;
     }
@@ -321,15 +321,15 @@ final class SimWindow {
 
   private static native void nativeSetOpenOrigin(int x, int y);
 
-  private static native String nativeOrigin();
+  private static native String nativeRestartPlacement();
 
   private static native void nativeOpen(int w, int h, float scale, String title, int xOffset, int mode);
 
-  private static native void nativeCanvas(String owner, int port);
+  private static native void nativeCanvas(String owner, boolean shown);
 
   private static void openWindow(int w, int h, float scale, String title, int mode) {
     if (mode == CANVAS) {
-      nativeCanvas(owner(), Control.port());
+      nativeCanvas(owner(), Restarts.canvasShown());
       if (!Boolean.getBoolean("apksim.quiet")) {
         System.err.println("[apksim] Choose this instance from the stack icon in the Mac menu bar (" + owner() + ")");
       }

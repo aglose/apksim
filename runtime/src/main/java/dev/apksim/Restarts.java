@@ -25,7 +25,7 @@ import android.content.Intent;
  *       the session, which read the restart line, starts the next one for the same tab.</li>
  *   <li>{@code off} ({@code --no-relaunch-on-exit}): the exit ends the instance, as before.</li>
  * </ul>
- * What the next instance keeps travels in {@code -Dapksim.restart} ({@code slot=NAME;control=PORT;at=X:Y;float=on|off;times=...}):
+ * What the next instance keeps travels in {@code -Dapksim.restart} ({@code slot=NAME;control=PORT;at=X:Y;shown=1;float=on|off;times=...}):
  * the data slot (never emptied again, whatever {@code --fresh} said), the control port's number, the window's place and whether it floats on top,
  * and when the last restarts were (more than {@link #MAX} within {@link #PER_MS} is a loop: the exit then stands).
  * The new launch starts the launcher activity; the intent the app started is only named in the line.
@@ -140,8 +140,8 @@ final class Restarts {
     if (slot != null) state.append("slot=").append(slot).append(';');
     int port = Control.port();
     if (port > 0) state.append("control=").append(port).append(';');
-    String at = SimWindow.origin();
-    if (at != null) state.append("at=").append(at).append(';');
+    String placement = SimWindow.restartPlacement();
+    if (placement != null) state.append(placement);
     Boolean floating = SimWindow.floating();
     if (floating != null) state.append("float=").append(floating ? "on" : "off").append(';');
     state.append("times=");
@@ -190,6 +190,10 @@ final class Restarts {
     if (s == null || !s.matches("-?[0-9]{1,6}:-?[0-9]{1,6}")) return null;
     int colon = s.indexOf(':');
     return new int[] {Integer.parseInt(s.substring(0, colon)), Integer.parseInt(s.substring(colon + 1))};
+  }
+
+  static boolean canvasShown() {
+    return "1".equals(handed("shown"));
   }
 
   /** Whether the restarting instance's window floated on top (the menu may have changed what its launch said), or null. */

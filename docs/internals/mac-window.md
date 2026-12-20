@@ -8,11 +8,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 NSStatusItem (stack icon and count) in `native/canvas.m`. Other instances join over a session-local CFMessagePort,
 with a random return port for show and hide. No control port, extra process, polling or surface copies. Losing
 a return port drops that row. Losing the menu's port makes the survivors register again, one hosting. If registration
-keeps failing, a window gets a menu of its own. Only choosing a row asks for activation. It restores the window's
-native menus and hides the other canvas windows. The close button puts it back, Cmd+Q quits. No Dock bounce
-for a parked permission sheet. `--headless`, explicit standalone modes and `apksim os` stay separate.
+keeps failing, a window gets a menu of its own. An instance that finds the host busy retries without creating a competing menu.
+The service is local to the login session and unauthenticated. A label, APK title, PID and pending bit
+reach the host, never control ports, sheet contents or answers. Only choosing a row asks for activation. It restores the window's
+native menus and hides the other canvas windows. The close button puts it back, Cmd+Q quits. Attaching a sheet orders its hidden parent in.
+`presentCanvasSheets` queues questions and file panels until the window is shown. The menu icon and
+the row flag the wait, including across host death, and a control reply clears it without a window. `--headless`, explicit standalone modes and `apksim os` stay separate.
 The launch label (`APKSIM_OWNER`, launch.md) is also the window subtitle. This identifies the caller at launch,
-independent of the control channel's write leases. Checked with simultaneous launches and a warm hand-off.
+independent of the control channel's write leases. `canvas-check.py` races three cold launches. Checked a warm hand-off separately by starting
+a standby with one label and launching with another. Checked a visible instance's restart with
+`window background` and `open apksim://exit?kind=restart`. It returned visible and inactive.
 The window is resizable: dragging an edge resizes the display (`Device` rewrites the whole qualifier string:
 smallest width, size bucket and orientation follow), applied at most every 100 ms while dragging and once at the end;
 meanwhile the last frame stays pinned top left. A resize waiting in the window's input queue takes the next one's size

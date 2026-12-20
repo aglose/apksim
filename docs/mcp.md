@@ -17,7 +17,7 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 - `--out`: the only folder the server writes for the agent (recordings, screenshots kept with `save`); default
   `<state>/mcp-out`. The app's sandbox may write only under the state folder, so for an `--out` elsewhere the server
   stages files in `<state>/mcp-tmp` and copies them over.
-- `--max`: instances at once (2). `--window`: lets `launch` open a Mac window when asked (headless otherwise).
+- `--max`: instances at once (2). `--window` lets `launch` with `window: true` join the Mac menu bar canvas (headless otherwise). Choose the instance from the stack icon to watch it. Set `APKSIM_WINDOW=nofocus` on the server for standalone windows that appear immediately without taking focus.
 
 Client configuration (Claude Code `.mcp.json`; Claude Desktop and others take the same `command`/`args`):
 

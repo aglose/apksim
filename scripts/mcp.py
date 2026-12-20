@@ -1055,10 +1055,11 @@ STR, INT = {"type": "string"}, {"type": "integer"}
 SEL = {"type": "string", "description": "KEY=VALUE words, all must hold: text, textContains, desc, resId (testTag), role, "
                                         "clickable, enabled, field (true|false). E.g. resId=fab, desc=Rename role=Button"}
 TOOLS = [
-    ("launch", "Start an APK (headless). Answers with the screen's nodes.", {
+    ("launch", "Start an APK (headless by default). Answers with the screen's nodes.", {
         "type": "object", "required": ["apk"], "additionalProperties": False, "properties": {
             "apk": STR, "options": {"type": "array", "items": STR, "description": "launch options, e.g. [\"--device\",\"tablet\"]"},
-            "window": {"type": "boolean"}, "fresh": {"type": "boolean", "description": "empty app data first (default true)"},
+            "window": {"type": "boolean", "description": "With server --window, enable the Mac window (menu bar canvas by default)"},
+            "fresh": {"type": "boolean", "description": "empty app data first (default true)"},
             "record": {"type": "boolean", "description": "flight recorder on from the start"}}}),
     ("instances", "List instances.", S()),
     ("events", "Recent activity, dialog, toast, IME, permission, network failure and exception events. Pass next as since.",
@@ -1129,7 +1130,7 @@ def main():
     ap.add_argument("--max", type=int, default=2, help="instances at once")
     ap.add_argument("--call-timeout", type=int, default=60, help="seconds a tool call may take before it answers with an error")
     ap.add_argument("--launch-timeout", type=int, default=150, help="the same for launch")
-    ap.add_argument("--window", action="store_true", help="let launch open a Mac window on request")
+    ap.add_argument("--window", action="store_true", help="let launch enable a Mac window on request (menu bar canvas by default)")
     ap.add_argument("--apksim", help=argparse.SUPPRESS)
     args = ap.parse_args()
     if not args.apps:

@@ -44,7 +44,7 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 | `--apps DIR` | *(required)* | Folder(s) the agent is allowed to launch APKs from (repeatable) |
 | `--out DIR` | `<state>/mcp-out` | Folder where saved screenshots and `.apkrec` recordings are written |
 | `--max N` | `2` | Maximum concurrent running instances |
-| `--window` | off (headless) | Allow the agent to open a visible Mac simulator window when requested |
+| `--window` | off (headless) | Allow a launch with `window: true` to join the [Mac menu bar canvas](simulator-window.md#canvas). Choose it there to watch. Set `APKSIM_WINDOW=nofocus` on the server to show standalone windows immediately without taking focus. |
 
 ## Tools
 

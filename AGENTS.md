@@ -106,7 +106,8 @@ python3 scripts/bench.py 5 <apk> [<apk>...]   # launch times, cold and warm (--c
 ./apksim --instrument TEST.apk [-e class a.B#m] APP.apk    # androidTest run; scripts/instrument.py for suites
 (cd testapks/composeapp && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
 ```
-Launch with `--headless` for checks; a window only when the window is what is tested.
+Use `--headless` for checks unless testing the window itself. Mac launches wait in the menu bar by default.
+Use `--window background` for tests that need a visible window.
 Coordinates are device pixels (phone: 822x1782, density 2). Test-app bottom nav (four equal items): Home 0-205,
 Trips 205-411, Settings 411-616, Shader 616-822 (scripts tap 130, 300 or 350, 515 or 550, 720); y=1690. FAB is at
 733,1533.

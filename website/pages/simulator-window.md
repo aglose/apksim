@@ -36,13 +36,17 @@ Activities receive the exact configuration change they would on a device: they r
 
 Mac launches start in the **apksim canvas** by default. The stack icon in the menu bar shows how many instances are running. Choose a row to show that simulator and hide the others. The red close button puts the window back in the menu. **Hide All Simulators** leaves every run going. To end the selected instance, press ⌘Q.
 
-Each row shows who launched the instance, the APK, the process ID and the control port if enabled. apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment variables when available. A short thread or session suffix distinguishes simultaneous runs. Unrecognized launches say **Local**. You can give any run a more useful name.
+An exclamation mark on the menu and the affected row means a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
+
+Each row shows who launched the instance, the APK and the process ID. Find control ports separately with `scripts/ctl.py list` in a checkout.
+
+apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment variables when available. A short thread or session suffix distinguishes simultaneous runs. Unrecognized launches say **Local**. You can give any run a more useful name.
 
 ```bash
 APKSIM_OWNER="Checkout flow" apksim app-debug.apk
 ```
 
-Labels describe the launch. They grant no control rights and don't change when another tool connects. The menu shares no app data or input between instances. Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
+The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. The menu shares no app data or input between instances. Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
 
 ## Menus
 

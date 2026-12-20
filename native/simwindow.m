@@ -144,7 +144,8 @@ static NSRunningApplication *launchedOver;  // the app that was frontmost when t
 // with no vsync from a hidden window Host paces on its 120 Hz grid). A click on the Dock icon shows it, focused.
 enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN, WIN_CANVAS };
 static NSString *canvasOwner;
-static int canvasPort;
+static BOOL restoreCanvasWindow;
+static void presentCanvasSheets(void);
 static BOOL hideWhenDeminiaturized, minimizeWhenUnhidden;
 static void applyWindowMode(int mode) {
   hideWhenDeminiaturized = minimizeWhenUnhidden = NO;
@@ -191,6 +192,7 @@ static void applyWindowMode(int mode) {
       }
       break;
   }
+  if (launchMode == WIN_CANVAS && mode != WIN_HIDDEN && mode != WIN_MINIMIZED) presentCanvasSheets();
 }
 
 // Window > Float on Top (--float-on-top, `window float`): above other apps' windows, on every Space and beside
@@ -231,11 +233,12 @@ static void setZoom(int how);
 // activated, and becomes a regular one here; should it be active anyway, it hands activation back.
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   if (launchMode == WIN_CANVAS) {
-    NSString *port = canvasPort ? [NSString stringWithFormat:@"  ·  port %d", canvasPort] : @"";
-    NSString *label = [NSString stringWithFormat:@"%@  ·  %@  ·  pid %d%@", canvasOwner, simWindow.title, getpid(), port];
+    NSString *label = [NSString stringWithFormat:@"%@  ·  %@  ·  pid %d", canvasOwner, simWindow.title, getpid()];
     canvasJoin(label, ^(BOOL show) {
       if (show || simWindow.visible || simWindow.miniaturized || NSApp.hidden) applyWindowMode(show ? WIN_FRONT : WIN_HIDDEN);
     });
+    // Preserve a selected window across a process restart, without asking for activation on the user's behalf.
+    if (restoreCanvasWindow) applyWindowMode(WIN_BACKGROUND);
     return;
   }
   if (launchMode != WIN_FRONT) [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -247,6 +250,7 @@ static void setZoom(int how);
 }
 - (void)applicationDidUnhide:(NSNotification *)n {
   if (minimizeWhenUnhidden) applyWindowMode(WIN_MINIMIZED);
+  else if (launchMode == WIN_CANVAS) presentCanvasSheets();
 }
 // A click on the Dock icon brings back a window that was hidden or minimized (--window hidden|minimized).
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
@@ -632,6 +636,7 @@ static int androidMeta(NSEventModifierFlags f) {
 - (void)windowWillClose:(NSNotification *)n { post(EV_CLOSE, 0, 0, 0); }
 - (void)windowDidDeminiaturize:(NSNotification *)n {
   if (hideWhenDeminiaturized) applyWindowMode(WIN_HIDDEN);
+  else if (launchMode == WIN_CANVAS) presentCanvasSheets();
   hideWhenDeminiaturized = NO;
 }
 // Dragging the window's edges (or full screen) resizes the device's display, as a resizable emulator does: the new
@@ -776,11 +781,11 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   if (mode == WIN_FRONT) applyWindowMode(mode);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jint port) {
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown) {
   const jchar *u = (*env)->GetStringChars(env, owner, NULL);
   canvasOwner = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, owner)];
   (*env)->ReleaseStringChars(env, owner, u);
-  canvasPort = port;
+  restoreCanvasWindow = shown;
 }
 
 // Before nativeOpen: the window opens floating (--float-on-top).
@@ -798,15 +803,17 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetOpenOrigin(JNIEnv *env
   haveOpenOrigin = YES;
 }
 
-// The window's content origin in screen points, "X:Y", or null without a window (or while the main thread is busy).
-JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeOrigin(JNIEnv *env, jclass c) {
+// Restarts.java: a parked, hidden or minimized window must never pop back up after an app restart.
+JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeRestartPlacement(JNIEnv *env, jclass c) {
   __block NSString *at = nil;
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   onMain(^{
     NSWindow *w = simWindow;
     if (w) {
       NSRect r = [w contentRectForFrameRect:w.frame];
-      at = [NSString stringWithFormat:@"%d:%d", (int) lround(r.origin.x), (int) lround(r.origin.y)];
+      BOOL shown = launchMode == WIN_CANVAS && w.visible && !w.miniaturized && !NSApp.hidden;
+      at = [NSString stringWithFormat:@"at=%d:%d;%@", (int) lround(r.origin.x), (int) lround(r.origin.y),
+                                      shown ? @"shown=1;" : @""];
     }
     dispatch_semaphore_signal(done);
   });
@@ -2151,6 +2158,21 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeHideBanner(JNIEnv *env, j
 // A sheet on the window, so neither thread blocks: the Java side polls for the answer.
 static volatile int askAnswer = -1;
 static NSAlert *askAlert;
+static NSOpenPanel *pickPanel;
+static dispatch_block_t queuedAsk, queuedPick;
+
+// AppKit orders a hidden window in when attaching a sheet. Keep the request answerable through
+// --control while parked, and attach only when the user actually brings the window up.
+static void presentCanvasSheets(void) {
+  if (launchMode == WIN_CANVAS) {
+    canvasAttention(askAlert || pickPanel);
+    if (!simWindow.visible || simWindow.miniaturized || NSApp.hidden) return;
+  }
+  dispatch_block_t ask = queuedAsk, pick = queuedPick;
+  queuedAsk = queuedPick = nil;
+  if (ask) ask();
+  if (pick) pick();
+}
 
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeAsk(JNIEnv *env, jclass c, jstring jtitle, jstring jmessage, jobjectArray jbuttons) {
   const char *t = (*env)->GetStringUTFChars(env, jtitle, NULL);
@@ -2172,11 +2194,16 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeAsk(JNIEnv *env, jclass c
     a.informativeText = message;
     for (NSString *b in buttons) [a addButtonWithTitle:b];
     askAlert = a;
-    if (!simWindow.visible && launchMode != WIN_CANVAS) [NSApp requestUserAttention:NSInformationalRequest];
-    [a beginSheetModalForWindow:simWindow completionHandler:^(NSModalResponse r) {
-      askAnswer = (int)(r - NSAlertFirstButtonReturn);
-      askAlert = nil;
-    }];
+    if (launchMode != WIN_CANVAS && !simWindow.visible) [NSApp requestUserAttention:NSInformationalRequest];
+    queuedAsk = ^{
+      [a beginSheetModalForWindow:simWindow completionHandler:^(NSModalResponse r) {
+        if (askAlert != a) return;
+        askAnswer = (int)(r - NSAlertFirstButtonReturn);
+        askAlert = nil;
+        if (launchMode == WIN_CANVAS) canvasAttention(pickPanel != nil);
+      }];
+    };
+    presentCanvasSheets();
   });
 }
 
@@ -2185,7 +2212,11 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SimWindow_nativeAskAnswer(JNIEnv *env, jc
 // Answered elsewhere (the control channel): take the sheet down without an answer.
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeDismissAsk(JNIEnv *env, jclass c) {
   onMain(^{
-    if (askAlert) [simWindow endSheet:askAlert.window returnCode:NSModalResponseAbort];
+    if (queuedAsk) {
+      queuedAsk = nil;
+      askAlert = nil;
+      canvasAttention(pickPanel != nil);
+    } else if (askAlert) [simWindow endSheet:askAlert.window returnCode:NSModalResponseAbort];
   });
 }
 
@@ -2194,7 +2225,6 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeDismissAsk(JNIEnv *env, j
 // A sheet, like the questions: the Java side polls. The result is the chosen paths, newline-separated, or "" when
 // cancelled; nil while the panel is open.
 static NSString *pickResult;
-static NSOpenPanel *pickPanel;
 
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativePickFiles(JNIEnv *env, jclass c, jstring jtypes, jboolean multiple) {
   const char *t = (*env)->GetStringUTFChars(env, jtypes, NULL);
@@ -2219,12 +2249,17 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativePickFiles(JNIEnv *env, jc
     }
     if (types.count) panel.allowedContentTypes = types;
     pickPanel = panel;
-    [panel beginSheetModalForWindow:simWindow completionHandler:^(NSModalResponse r) {
-      NSMutableArray *paths = [NSMutableArray array];
-      if (r == NSModalResponseOK) for (NSURL *u in panel.URLs) [paths addObject:u.path];
-      @synchronized([MenuTarget class]) { pickResult = [paths componentsJoinedByString:@"\n"]; }
-      pickPanel = nil;
-    }];
+    queuedPick = ^{
+      [panel beginSheetModalForWindow:simWindow completionHandler:^(NSModalResponse r) {
+        if (pickPanel != panel) return;
+        NSMutableArray *paths = [NSMutableArray array];
+        if (r == NSModalResponseOK) for (NSURL *u in panel.URLs) [paths addObject:u.path];
+        @synchronized([MenuTarget class]) { pickResult = [paths componentsJoinedByString:@"\n"]; }
+        pickPanel = nil;
+        if (launchMode == WIN_CANVAS) canvasAttention(askAlert != nil);
+      }];
+    };
+    presentCanvasSheets();
   });
 }
 
@@ -2236,7 +2271,12 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativePickResult(JNIEnv *env
 
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeDismissPick(JNIEnv *env, jclass c) {
   onMain(^{
-    if (pickPanel) [simWindow endSheet:pickPanel returnCode:NSModalResponseCancel];
+    if (queuedPick) {
+      queuedPick = nil;
+      pickPanel = nil;
+      @synchronized([MenuTarget class]) { pickResult = @""; }
+      canvasAttention(askAlert != nil);
+    } else if (pickPanel) [simWindow endSheet:pickPanel returnCode:NSModalResponseCancel];
   });
 }
 
