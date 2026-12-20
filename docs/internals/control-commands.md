@@ -4,7 +4,7 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Control commands
-Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of real time, 300 by default as `input swipe`, lifting at the end point so the release
+Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of real time, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
 velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events; before 2026-11-13 it held
 120 ms before every lift, so a timed swipe never flung), `drag x1 y1 x2 y2 [ms]` (the same path, then still at the end for 120 ms and 24 moves, or 250 ms, before lifting:
 no fling, so a scroll by the same distance every time; what screenshot specs, crawl.py and the MCP swipe tool send. Its

@@ -236,7 +236,7 @@ public class Host {
     while (!closed) {
       try {
         turnWakes = wakeCount.get();  // a wake from here on cuts this turn's idleWait short
-        Watchdog.turn();  // the ANR watchdog: this thread answers (--anr-timeout)
+        Watchdog.turn(firstFrame);  // the ANR watchdog: this thread answers (--anr-timeout)
         long framesAtTurnStart = frames;
         if (lastIdleSleepMs > 0) {
           // Catch the simulated clock up to the time elapsed in idleWait before input, TimeTick or `stats` reads it.
@@ -262,6 +262,9 @@ public class Host {
           boolean scripted = replayed != null || drag != null || !pendingScript.isEmpty();
           SimWindow.Event e = replayed != null ? replayed : nextInput(start);
           if (e != null) {
+            // A swipe lifts with its final MOVE. Another turn can take >40 ms and make
+            // VelocityTracker see a stationary finger (#948). A drag holds on purpose.
+            boolean lift = replayed == null && drag != null && !drag.hold && drag.atEnd != 0;
             lastInput = start;
             if (scripted && cursorOn()) SimWindow.cursor(e);
             if (e.type() == SimWindow.COMMAND) {
@@ -275,6 +278,11 @@ public class Host {
               FlightRecorder.input(e, SystemClock.uptimeMillis());
             } else if (!controls.hidden()) {
               closed = dispatch(e);
+              if (lift && !closed) {
+                SimWindow.Event up = nextInput(start);
+                if (cursorOn()) SimWindow.cursor(up);
+                closed = dispatch(up);
+              }
             } else if (e.type() == SimWindow.UP) {
               controls.show();  // a click on the home or lock screen brings the app back
             } else {
@@ -474,7 +482,6 @@ public class Host {
           render(roots);
           if (firstFrame) {
             firstFrame = false;
-            Watchdog.firstFrameDrawn();
             AppClasses.onFirstFrame();
             ProfileRecorder.firstFrame();
             applyFrameDelay(false);
@@ -981,7 +988,7 @@ public class Host {
     try {
       paceInner(clockSynced, quiet);
     } finally {
-      Watchdog.turn();
+      Watchdog.turn(firstFrame);
     }
   }
 

@@ -1225,12 +1225,43 @@ public final class TestActivities {
       void callActivityOnPause(Activity activity);
     }
 
+    private static boolean jniConstantsReady;
+
+    /**
+     * The framework's natives cache java.io/java.nio classes (JniConstants) on first use, in a pthread_once. Run from
+     * a worker, the lookup has failed and the process aborted: a coroutine worker in a test run (ImageDecoder.nCreateFd
+     * under Coil, "Class not found: java/nio/ShortBuffer"), and a running instance under `apksim serve` as its first
+     * frame was sent ("java/nio/LongBuffer", issue 945; rare, why the lookup fails is not known). So every run does it
+     * here, once a process, on the main thread: in a standby before any launch, else before providers and
+     * Application.onCreate. The classes are loaded first, in case loading them is what fails.
+     */
+    private static void initJniConstants() {
+      if (jniConstantsReady) return;
+      try {
+        for (String c : new String[] {"Buffer", "ByteBuffer", "CharBuffer", "DoubleBuffer", "FloatBuffer", "IntBuffer",
+            "LongBuffer", "ShortBuffer"}) {
+          Class.forName("java.nio." + c, true, android.graphics.BitmapFactory.class.getClassLoader());
+        }
+        java.io.File f = java.io.File.createTempFile("jniconstants", ".bin");
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+          android.graphics.BitmapFactory.decodeFileDescriptor(in.getFD());  // empty file: null, after the cache is filled
+          jniConstantsReady = true;
+        } finally {
+          f.delete();
+        }
+      } catch (java.io.IOException | ReflectiveOperationException | RuntimeException | LinkageError e) {
+        // Only a precaution: a launch goes on without it.
+        System.err.println("[apksim] JniConstants warm-up failed: " + e);
+      }
+    }
+
     /**
      * Who the device is (DeviceIdentity: serial, features, --build) and what a device has before the app starts
      * (InstallState), in running instances and test runs alike; then the app's onCreate.
      */
     @Implementation
     protected void callApplicationOnCreate(android.app.Application app) {
+      initJniConstants();
       // A running instance takes its data slot first (not a standby's warm-up, which has no APK yet), and with
       // APKSIM_LOGCAT the app's log reaches stderr from onCreate on, not from Host.run (after it).
       if (testRun()) AppCallbacks.adopt(app);  // the process's Application callbacks, before its providers and onCreate

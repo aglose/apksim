@@ -54,7 +54,7 @@ state and stack, the main thread first.
 - A quiet app never trips it: a thread waiting for the next message, frame or input is answering. Nor does what Host
   does on the main thread itself (`settle`, `wait-tree` and `wait until` run between turns; `shot`, `wshot`, `record`, `rec`,
   `memory`, `selftest`, `diff` and `debug` are not counted against the app).
-- Before the first frame the limit is at least 30 s: a cold launch of a large app translates its classes on that
+- Through the turn that draws the first frame the limit is at least 30 s: a cold launch of a large app translates its classes on that
   thread.
 - Serve and beam sessions run with the default; a session cannot change it.
 - Off with `--debug PORT`, or `--jvm` with a `jdwp` agent: a breakpoint is not an ANR.

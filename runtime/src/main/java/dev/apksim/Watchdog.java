@@ -58,8 +58,11 @@ final class Watchdog {
   }
 
   /** Host's loop starts a turn. The first call (on the main thread) starts the ANR watch, unless it is off. */
-  static void turn() {
+  static void turn(boolean awaitingFirstFrame) {
+    // Publish the new start before dropping the floor. The poller rechecks
+    // busySince, so it cannot apply the shorter limit to the preceding turn.
     busySince = System.nanoTime();
+    if (!awaitingFirstFrame && firstFrame) firstFrame = false;
     if (main == null) main = Thread.currentThread();
     if (!started) start();
   }
@@ -92,10 +95,6 @@ final class Watchdog {
       default:
         return false;
     }
-  }
-
-  static void firstFrameDrawn() {
-    firstFrame = false;
   }
 
   private static synchronized void start() {

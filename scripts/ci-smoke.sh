@@ -964,7 +964,15 @@ for s in spec["screens"]:
         s["steps"] = ["tap-text Add"]
 json.dump(spec, open(sys.argv[2], "w"), indent=1)
 EOF
-  snapshot() { docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --apk app.apk --goldens goldens; }
+  snapshot() {
+    local result=0 log
+    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --apk app.apk --goldens goldens || result=$?
+    # Both workflows collect OUT/*.log. Keep the instance logs even when snapshot.py failed (#952).
+    for log in "$SNAP/${!#}/logs/"*.log; do
+      [[ -f "$log" ]] && cp "$log" "$OUT/snapshot-${!#}-${log##*/}"
+    done
+    return "$result"
+  }
   snapshot ci.json --update --out record > "$SNAP/record.log" 2>&1 || { cat "$SNAP/record.log"; exit 1; }
   tail -2 "$SNAP/record.log" | head -1
   snapshot ci.json --out rerun > "$SNAP/rerun.log" 2>&1 || { cat "$SNAP/rerun.log"; echo "a rerun did not match its goldens" >&2; exit 1; }
