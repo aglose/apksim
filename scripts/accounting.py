@@ -23,7 +23,11 @@ What the figures are:
 limit() names the limit only when the figures are clear, and says nothing otherwise: run shorter than 10 s, fewer than
 five tests, cores neither busy nor free, a machine whose counters cannot be read.
 """
-import ctypes, functools, os, sys, threading, time
+import functools, os, sys, threading, time
+try:
+    import ctypes
+except ImportError:  # a Python built without it: an error in the account (a warning), not in the run
+    ctypes = None
 
 GB = 2 ** 30
 MIN_WALL, MIN_TESTS = 10.0, 5  # below these a run is its start-up: no limit is named

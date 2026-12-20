@@ -211,9 +211,10 @@ what bounded this run:
 The limit is the first of these that holds. A run under 10 s or with fewer than five tests names none, and neither does one
 in between (say 8 of 12 cores busy).
 
-- **memory** (`memory`): the kernel ended processes for want of it in the container whose memory limit this run has, or these
-  processes held up to half the machine's memory or more while the kernel ended some process on it, it swapped (over 1 GB and 20 MB/s) or, on Linux, had tasks waiting for memory a tenth of the time. Run
-  fewer at once; `--prewarm` holds processes too.
+- **memory** (`memory`): run fewer at once (`--prewarm` holds processes too). Named in two cases: the kernel ended a process
+  in the container whose memory limit this run has; or the run's processes together may have held at least half the
+  machine's memory, and meanwhile the kernel ended some process for want of it, the machine swapped (over 1 GB, at 20
+  MB/s or more) or, on Linux, its tasks waited for memory a tenth of the time.
 - **CPU-bound** (`cpu`): at least 85% of the cores were busy while every slot had work, most of them with this run. More
   slots only slow each test down. Fewer, longer processes cost less CPU a test (shards, larger groups).
 - **waiting for the longest test** (`longest-test`): the floor is at least 80% of the wall time.

@@ -1394,8 +1394,8 @@ def start_pool(a, passthrough):
 
 
 def what_bounded(a, timings):
-    """Prints the block that says what bounded the run (accounting.py) on stderr: its figures, for the XML, or None when
-    no test ran. It only observes: an error in it is reported, and the run's result stands."""
+    """Prints the block that says what bounded the run (accounting.py) on stderr: its figures as (name, value)
+    pairs, for the XML, or None when no test ran. It only observes: an error in it is reported, and the run's result stands."""
     if a.isolate:
         slots, flag = a.j, "-j"
     else:
@@ -1407,8 +1407,10 @@ def what_bounded(a, timings):
     try:
         account = ACCOUNT.report(slots, flag, timings)
         if account:
+            figures = list(accounting.properties(account))  # (here, so that an error in it cannot cut the XML short)
             print("\n".join(accounting.lines(account)), file=sys.stderr)
-        return account
+            return figures
+        return None
     except Exception as e:
         warn(f"instrument.py: could not say what bounded the run ({type(e).__name__}: {e})")
         return None
@@ -1821,7 +1823,7 @@ def main():
                     f'skipped="{sum(1 for r in results if r[2] in ("ignored", "skipped"))}">\n')
             if account:
                 f.write("  <properties>" + "".join(f"<property name={quoteattr(k)} value={quoteattr(v)}/>"
-                                                   for k, v in accounting.properties(account)) + "</properties>\n")
+                                                   for k, v in account) + "</properties>\n")
             for c, m, s, st, sec in results:
                 f.write(f'  <testcase classname={quoteattr(c or "")} name={quoteattr(m or "")}'
                         + (f' time="{sec:.3f}"' if sec is not None else "") + ">")
