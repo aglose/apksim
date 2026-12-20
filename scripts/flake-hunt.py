@@ -56,7 +56,8 @@ class Hunt:
     def command(self, tests=None, order=None, isolate=False, realtime=False, select=None, xml=None, extra=()):
         """instrument.py's command line for one run: [tests] named with -e class (else [select], the user's
         selection), [order] as -e apksimOrder."""
-        cmd = [sys.executable, INSTRUMENT, self.a.app, self.a.test]
+        cmd = [sys.executable, INSTRUMENT, self.a.app, self.a.test, "--timings", "off"]  # (one order, and no times kept
+        # from a machine loaded on purpose)
         if xml:
             cmd += ["--xml", xml]
         if self.a.apksim:

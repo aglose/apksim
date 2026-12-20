@@ -139,6 +139,9 @@ the tests (docs, JVM unit tests: `--ignore '*.md' --ignore '*/src/test/*'`).
 --timings XML (an earlier run's --xml; repeatable) makes --shards split the tests by their measured times, longest first,
 each shard given an `-e class` list, instead of by hash. --shard I runs only shard I (0-based) of the N, for CI jobs
 on separate machines; every job must be given the same suite, timings and change.
+Every run leaves its tests' times in apksim's state folder, and --workers without --timings plans by them and says so
+(suitetimes.py; docs/parallel.md "Remembered times"); not with --shards N --shard I, whose machines must cut the suite alike.
+--timings off neither uses nor keeps them, nor does APKSIM_TIMINGS=off in the environment; APKSIM_TIMINGS=DIR keeps them in DIR.
 With --isolate, --shards N --shard I (required: the processes are the tests, so there is no "all shards at once") runs
 shard I's tests, balanced by the same rule (by count without timings), each in its own process, -j at a time. With
 --timings --isolate orders the starts by --order: `interleave` (default) alternates the longest and the shortest test, so
@@ -151,6 +154,7 @@ import accounting
 import affected
 import capacity
 import coverage
+import suitetimes
 import workers
 from xml.sax.saxutils import escape, quoteattr
 
@@ -183,6 +187,8 @@ SPAWN_DELAY = float(os.environ.get("INSTRUMENT_CHECK_SPAWN_DELAY", 0))  # instru
 CLEANUP_DELAY = float(os.environ.get("INSTRUMENT_CHECK_CLEANUP_DELAY", 0))  # and the main thread's container cleanup
 IN_STOP = [False]  # stop() is under way: a second signal changes nothing
 WAITED = []  # with APKSIM_JOBS: the seconds each process (with --workers, each worker) waited for its slot
+REMEMBERED = [None]  # this suite's record of test times (suitetimes.Suite), or None
+RECALLED = [False]  # this run was planned by it
 GATES = []  # with APKSIM_JOBS: the budget every process takes its slot from, and the one its pools' waiting processes do
 CONTAINER_TOOLS = ("docker", "podman", "nerdctl")
 
@@ -1616,6 +1622,52 @@ def size_run_on(a, error, size):
         a.prewarm = "on"
 
 
+KNOWN_SHARE = 0.8  # of the tests to run: with fewer known, remembered times plan nothing
+
+
+def recalled(a, tests, alone):
+    """The times --workers plans [tests] by when no --timings were given: what earlier runs of this suite took, as --timings
+    would have them, {(class, method): seconds}; or {}. [alone]: whether a test gets a process of its own.
+
+    Not for --shards N --shard I: the machines of a CI matrix must all cut the suite alike, and each remembers times of its
+    own, so tests would be lost. Nor do --shards and --isolate ask (docs/parallel.md "Remembered times" says why)."""
+    if a.shards > 1 or not REMEMBERED[0]:
+        return {}
+    known, out = REMEMBERED[0].read(), {}
+    tests = [t for t in tests if t not in IGNORED]
+    for t in tests:
+        if t in known:  # (a figure of the other kind when there is none of this one: better than the median)
+            of = known[t].get("alone" if alone(t) else "shared") or known[t].get("shared") or known[t]["alone"]
+            out[t] = of[0] + (workers.ALONE_SECONDS if alone(t) else 0)
+    if len(out) < max(1, KNOWN_SHARE * len(tests)):
+        return {}
+    RECALLED[0] = True
+    print("balanced by this suite's last times (--timings off: in the suite's order)", file=sys.stderr)
+    return out
+
+
+def remember(a, results):
+    """Adds this run's test times to the suite's record: whether it did. Those of tests that passed or were skipped: one
+    that failed ended early, or waited out a timeout."""
+    if not REMEMBERED[0] or any(k == "log" for k, _ in a.e):  # (-e log true only lists)
+        return False
+    apart, ran = [re.compile(rx) for rx in a.isolate_classes], {}
+    for c, m, status, _, seconds in results:
+        t = (c, m)
+        if status not in ("passed", "skipped") or seconds is None or not c or m in (None, "null"):
+            continue
+        alone = t in RETRIED or (t not in GROUPED if a.isolate else bool(a.workers) and any(rx.search(c) for rx in apart))
+        if alone:  # (its time in the report is its process's)
+            if t not in PHASES:
+                continue
+            seconds = PHASES[t][1]
+        cells = [(cell, n) for cell, n in CPU.get(t, ()) if cell[0] is not None and t not in RETRIED]  # (all its attempts')
+        peaks = [cell[1] for cell, _ in cells if alone and cell[1] is not None]
+        ran[t] = ("alone" if alone else "shared",
+                  [seconds, sum(cell[0] / n for cell, n in cells) if cells else None, max(peaks, default=None)])
+    return bool(ran) and REMEMBERED[0].add(ran)
+
+
 def start_pool(a, passthrough):
     """--isolate's pool of pre-warmed processes (--prewarm on), or None."""
     # Twice -j: a pool of -j often had its next process still booting when a short test ended (docs/test-pool.md).
@@ -1625,9 +1677,10 @@ def start_pool(a, passthrough):
     return Pool(size, (a.app, a.test, isolated_args(a), passthrough))
 
 
-def what_bounded(a, timings):
+def what_bounded(a, timings, kept=False):
     """Prints the block that says what bounded the run (accounting.py) on stderr: its figures as (name, value)
-    pairs, for the XML, or None when no test ran. It only observes: an error in it is reported, and the run's result stands."""
+    pairs, for the XML, or None when no test ran. [kept]: the next run is planned by this one's times. It only observes: an
+    error in it is reported, and the run's result stands."""
     if a.isolate:
         slots, flag = a.j, "-j"
     elif a.workers:
@@ -1639,7 +1692,7 @@ def what_bounded(a, timings):
         warn(f"instrument.py: could not say what bounded the run ({ACCOUNT.error})")
         return None
     try:
-        account = ACCOUNT.report(slots, flag, timings, units=workers.HANDED[0] if a.workers else None, auto=a.auto,
+        account = ACCOUNT.report(slots, flag, timings, units=workers.HANDED[0] if a.workers else None, auto=a.auto, kept=kept,
                                  budget=(GATES[0].slots, os.environ["APKSIM_JOBS"] == "auto") if GATES else None)
         if account:
             figures = list(accounting.properties(account))  # (here, so that an error in it cannot cut the XML short)
@@ -1694,7 +1747,8 @@ def main():
     p.add_argument("--diff", metavar="REV")
     p.add_argument("--repo", default=".")
     p.add_argument("--ignore", action="append", default=[], metavar="GLOB")
-    p.add_argument("--timings", action="append", default=[], metavar="XML")
+    p.add_argument("--timings", action="append", default=[], metavar="XML|off",
+                   help="an earlier run's --xml, whose times plan this run; off: neither use nor keep this suite's remembered times")
     p.add_argument("--shard", type=int, metavar="I")
     p.add_argument("--grant-permissions", action="store_true",
                    help="start every test with the app's runtime permissions granted, as adb install -g (apksim's "
@@ -1732,6 +1786,11 @@ def main():
     p.add_argument("--replay-worker", nargs=2, metavar=("XML", "CLASS#METHOD"),
                    help="run a test of an earlier --workers run (its --xml) after the tests its worker ran before it")
     a = p.parse_args(argv)
+    remembers = a.timings != ["off"]
+    if not remembers:
+        a.timings = []
+    elif "off" in a.timings:
+        p.error("--timings off does not go with --timings XML")
     size_run(a, p.error)  # (first: workers.check and prepares(a) read the numbers)
     workers.check(p, a, argv)
     if a.grant_permissions:
@@ -1840,6 +1899,8 @@ def main():
             print(f"{len(selected)} of {len(listing)} tests affected by {len(changed)} changed files"
                   + (f" ({unknown} of them new or not recorded)" if unknown else ""), file=sys.stderr)
     timings = affected.read_timings(a.timings)
+    if remembers:
+        REMEMBERED[0] = suitetimes.suite(suitetimes.folder(capacity.state_folder(ROOT)), a.app, a.test)
     if a.workers:
         results = workers.run(sys.modules[__name__], p, a, passthrough, selected, timings)
     elif a.shards > 1 and not a.isolate and (timings or selected is not None):
@@ -2060,7 +2121,10 @@ def main():
     if GATES:
         print(f"APKSIM_JOBS={GATES[0].slots:g}: {len(WAITED)} waits for a slot, {sum(WAITED):.1f} s in all",
               file=sys.stderr)
-    account = what_bounded(a, bool(timings))
+    kept = remember(a, results)
+    account = what_bounded(a, bool(timings) or RECALLED[0], kept)
+    if account and RECALLED[0]:
+        account.append(("apksim.run.timings", "remembered"))
     bundles = collect_bundles(a.bundles_local or a.bundles, results, redact) if a.bundles else {}
     if a.bundles:
         write_index(a.bundles_local or a.bundles, results, bundles, redact)

@@ -305,11 +305,11 @@ class Account:
         with self.lock:
             self.waits.append((start, end))
 
-    def report(self, slots, flag, timings=False, at=None, units=None, auto=False, budget=None):
+    def report(self, slots, flag, timings=False, at=None, units=None, auto=False, budget=None, kept=False):
         """The run's figures as a dict, or None when no test started. [flag]: what sets the slots ("-j", "--shards",
         "--workers", or None for one process, "--shard" for one shard of several machines', "--replay-worker" for the one
-        process of a replay). [timings]: --timings was given. [units]: how many pieces of work the processes were handed,
-        where that is not one each (--workers). [auto]: `auto` chose [slots]. [budget]: APKSIM_JOBS' (slots, whether `auto`
+        process of a replay). [timings]: the run was planned by measured times. [kept]: this one's plan the next.
+        [units]: how many pieces of work the processes were handed, where that is not one each (--workers). [auto]: `auto` chose [slots]. [budget]: APKSIM_JOBS' (slots, whether `auto`
         chose them), or None."""
         end = time.time() if at is None else at
         with self.lock:
@@ -324,7 +324,7 @@ class Account:
         wall = max(0.001, end - self.at)
         r = {"wall": wall, "slots": slots, "flag": flag, "timings": timings, "tests": len(tests), "processes": len(procs),
              "units": len(runs) if units is None else units, "containers": self.containers,
-             "auto": auto, "budget": budget, "waiting": sum(e - s for s, e in waits)}
+             "auto": auto, "kept": kept, "budget": budget, "waiting": sum(e - s for s, e in waits)}
         r["cores"] = self.machine.cores if self.machine else float(os.cpu_count() or 1)
         r["busy"] = sum(t.end - t.start for t in turns)
         r["idle"] = max(0.0, slots * wall - r["busy"] - r["waiting"])
@@ -458,7 +458,8 @@ def limit(r):
                     + ("" if r["timings"] else "; --timings with this run's --xml evens them out") if shards else
                     f"waiting for the last processes: in the last {r['tail']:.1f} s there were fewer left than slots"
                     + (f" ({r['late']} started then, retries included)" if r["late"] else "")
-                    + ("; --timings with this run's --xml starts the longest classes first" if order else ""))
+                    + ("" if not order else "; the next run starts the longest classes first, by this run's times" if r["kept"]
+                       else "; --timings with this run's --xml starts the longest classes first"))
             if best is None or gain > best[0]:
                 best = (gain, "longest-shard" if shards else "tail", text)
     if known and r["flag"] != "--replay-worker" and r["busy"] >= 0.7 * slots * wall and free:

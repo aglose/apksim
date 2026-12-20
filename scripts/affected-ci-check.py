@@ -117,9 +117,9 @@ with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as art:
     r = subprocess.run([sys.executable, TOOL, "run", "--plan", os.path.join(art, "plan.json"), "--mode", "enforce",
                         "--deps", deps, "--timings", os.path.join(art, "none.xml"), "--", sys.executable, fake,
                         "--timings", os.path.join(art, "none.xml"), "--timings=" + os.path.join(art, "none.xml"),
-                        "--timings", there, "--xml", "out.xml"], capture_output=True, text=True)
+                        "--timings", there, "--timings", "off", "--timings=off", "--xml", "out.xml"], capture_output=True, text=True)
     passed = next((json.loads(l) for l in r.stdout.splitlines() if l.startswith("[")), None) if r.returncode == 0 else None
-    check("a missing --timings file is left out of the fallback run",
-          passed == ["--timings", there, "--xml", "out.xml"], r.stdout + r.stderr)
+    check("a missing --timings file is left out of the fallback run, and no more",
+          passed == ["--timings", there, "--timings", "off", "--timings=off", "--xml", "out.xml"], r.stdout + r.stderr)
 
 sys.exit(1 if failures else 0)

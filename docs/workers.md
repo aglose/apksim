@@ -27,7 +27,8 @@ tests ran before it; with workers that order is not the same from run to run (se
   for it ([parallel.md](parallel.md#one-budget-for-several-runs)).
 - **Units.** A class's tests in the suite's order, cut every 10 tests, so a class of hundreds does not hold the end of
   the run. With `--timings XML` (an earlier run's `--xml`) the cut is by time instead: a unit is at most a twelfth of a
-  worker's share of the run (at least 1 s), and the longest units start first. `--group-size N` and `--group-seconds T`
+  worker's share of the run (at least 1 s), and the longest units start first. Without `--timings` the times of this machine's
+  earlier runs of the suite do the same, if there are any ([parallel.md](parallel.md#remembered-times); `--timings off`: not). `--group-size N` and `--group-seconds T`
   set the cut themselves (`--group-size 1`: a unit a test). A class's `@BeforeClass` and `@AfterClass` run once per unit of it, as they run in every shard that
   has some of its tests; `--group-size` larger than the class keeps it whole.
 - **`--recycle-tests N`, `--recycle-seconds T`**: a process ends before it would pass N tests, or at the first unit's end after
@@ -40,7 +41,7 @@ tests ran before it; with workers that order is not the same from run to run (se
   they run beside the rest of the suite.
 - **`--shards N --shard I`**: this machine's share, in whole units, by measured time (by count without `--timings`). The
   suite is cut for the shares in a way that depends on N and not on `--workers` or `--recycle-tests`, so machines of different
-  sizes can share a suite; each then cuts its own share again for its workers. Give every machine the same `--timings` file,
+  sizes can share a suite; each then cuts its own share again for its workers. Remembered times are not used here. Give every machine the same `--timings` file,
   filters, `--group-size`, `--group-seconds` and `--isolate-classes`: with different ones tests can be in two shares or in none.
 - `--affected-by`, `--test-timeout`, `--bundles`, `--record`, `--record-deps`, `--coverage`, `-e class|notClass|package|
   notPackage`, `--grant-permissions` and the options after `--` work as without workers.
@@ -174,7 +175,7 @@ of the 101 are new was not traced.
 
 Not measured: the Linux image (its CI job runs `workers-check.py`), and machines with fewer cores.
 
-Not done: remembering a run's times by itself, so that the next one needs no `--timings`; recycling a process after a failure.
+Not done: recycling a process after a failure.
 
 ## Checks
 

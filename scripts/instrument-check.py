@@ -16,12 +16,13 @@ The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-tim
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
 for docker clients (exec-docker: `docker exec`); descriptors runs more processes than it may have files open; account and account-reap check the sums
 (workers-descriptors and workers-account the same for --workers), and `limits` the line naming the limit, on made-up runs.
+`remembered` runs a suite again and again in one folder of remembered times (suitetimes.py).
 """
-import argparse, concurrent.futures, contextlib, fcntl, gzip, io, json, math, os, random, re, signal, subprocess, sys, tempfile, threading, time
+import argparse, concurrent.futures, contextlib, fcntl, gzip, io, json, math, os, random, re, signal, struct, subprocess, sys, tempfile, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
-import accounting, capacity  # noqa: E402  (beside this script)
+import accounting, capacity, suitetimes  # noqa: E402  (beside this script)
 
 
 def selectors(s):
@@ -299,6 +300,12 @@ def fake_run(args, e, sc, state, worker=False):
             hang(state, c, m)
         if sc.startswith("jobs"):
             time.sleep(0.05)
+        if sc.startswith("remember"):  # C002's tests are the long ones
+            sys.stdout.flush()
+            time.sleep(0.2 if c == "p.C002" else 0.01)
+            if sc == "remember-fails" and (c, m) == ("p.C002", "m1"):
+                block(c, m, n + 1, -2, "java.lang.AssertionError: no")
+                continue
         if sc == "slow":  # slower in all than --test-timeout, but each test well within it
             sys.stdout.flush()
             time.sleep(0.6)
@@ -319,6 +326,9 @@ def fake_run(args, e, sc, state, worker=False):
     if worker:
         return
     print("INSTRUMENTATION_CODE: -1")
+    if sc == "remember" and tests == [("p.C002", "m0")]:  # (a process's time, not its test's)
+        sys.stdout.flush()
+        time.sleep(2)
     if sc == "account-reap":  # its result, then a teardown that costs CPU and, for one process, outlives --reap-early
         print("APKSIM_EXIT: 0", flush=True)
         burn(BURNT)
@@ -747,7 +757,7 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--workers 2 --exit": "--exit-marks does not go",
          "--workers 2 --group-seconds 3": "needs --timings", "--workers 2 --shards 2 --shard 0 -e numShards 3": "--shards sets",
          "--workers 2 --replay-worker x.xml p.C#m": "in one process", "--workers auto --isolate": "one of them",
-         "--workers auto --shards auto": "use --workers auto", "--workers auto --shards 2": "give --shard I", "--workers 2 -j auto": "-j does not go"}
+         "--timings off --timings x.xml": "does not go with", "--workers auto --shards auto": "use --workers auto", "--workers auto --shards 2": "give --shard I", "--workers 2 -j auto": "-j does not go"}
 JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2, "jobs-workers": 2, "jobs-workers-recycle": 1,
         "jobs-workers-alone": 2, "jobs-workers-ahead": 4, "jobs-two-worker-runs": 2, "jobs-workers-board": 4, "jobs-workers-parked": 1, "jobs-workers-no-place": 1}  # APKSIM_JOBS
 # The slot-seconds these wait at least: a boot of 0.1 s and tests of 0.05 s each make 0.2 to 0.4, less on a loaded machine,
@@ -1338,6 +1348,142 @@ def run_scenario(item):
         return sc, problems, r.stdout.strip(), r.stderr[-3000:]
 
 
+def manifest(package):
+    """A binary AndroidManifest.xml: <manifest package="...">, and nothing in it."""
+    words = [w.encode("utf-16le") for w in ("manifest", "package", package)]
+    blob, offsets = b"", []
+    for w in words:
+        offsets.append(len(blob))
+        blob += struct.pack("<H", len(w) // 2) + w + b"\0\0"
+    blob += b"\0" * (-len(blob) % 4)
+    strings = struct.pack("<HHIIIIII", 1, 28, 40 + len(blob), 3, 0, 0, 40, 0) + struct.pack("<3I", *offsets) + blob
+    element = struct.pack("<HHIIIiiHHHHHH", 0x0102, 16, 56, 1, 0xFFFFFFFF, -1, 0, 20, 20, 1, 0, 0, 0) \
+        + struct.pack("<iiiHBBI", -1, 1, 2, 8, 0, 3, 2)
+    return struct.pack("<HHI", 3, 8, 8 + len(strings) + len(element)) + strings + element
+
+
+def check_remembered():
+    """Remembered times (suitetimes.py): a suite run again and again, C002's tests the long ones, listed last."""
+    out = []
+    line = "balanced by this suite's last times (--timings off: in the suite's order)\n"
+    with tempfile.TemporaryDirectory() as d:
+        apks = [os.path.join(d, n) for n in ("app.apk", "test.apk")]
+        for apk, package in zip(apks, ("p.app", "p.app.test")):
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("AndroidManifest.xml", manifest(package))
+        here, count = os.path.join(d, "times"), [0]
+        kept = suitetimes.Suite(here, "p.app", "p.app.test")
+
+        def run(what, *args, times=here, sc="remember", planned=False, status=0):
+            """One run: the tests in the order they ran, each process's on a line of its own in `calls`. [planned]: whether
+            the last times are to plan it."""
+            count[0] += 1
+            state = os.path.join(d, str(count[0]))
+            os.mkdir(state)
+            xml = os.path.join(state, "out.xml")
+            env = dict(os.environ, CHECK_SCENARIO=sc, CHECK_DIR=state, APKSIM_TIMINGS=times)
+            env.pop("APKSIM_JOBS", None)
+            r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim",
+                                f"{sys.executable} {os.path.abspath(sys.argv[0])} --fake", *apks, "--xml", xml, *args],
+                               env=env, cwd=d, capture_output=True, text=True, timeout=240)
+            if r.returncode != status or "Traceback" in r.stderr:
+                out.append(f"{what}: exit {r.returncode}: {r.stderr[-600:]}")
+            if r.stderr.count(line) != planned or ('"apksim.run.timings" value="remembered"' in read(xml)) != planned:
+                out.append(f"{what}: {'not ' if planned else ''}planned by the last times: {r.stderr[:600]}")
+            return read(os.path.join(state, "ran")).split(), read(os.path.join(state, "calls")).splitlines()
+
+        def check(what, got, want):
+            if got != want:
+                out.append(f"{what}: {got}, expected {want}")
+
+        suite = [f"p.C00{c}#m{m}" for c in range(3) for m in range(3)]
+        first = ["p.C002"] * 3
+        classes = lambda tests: [t.split("#")[0] for t in tests]
+        one = ("--workers", "1")
+        check("the first run", run("the first run", *one)[0], suite)
+        check("tests remembered", sorted("#".join(t) for t in kept.read()), suite)
+        check("the second run starts with", classes(run("the second run", *one, planned=True)[0])[:3], first)
+        was = read(kept.path)
+        check("--timings off", run("--timings off", *one, "--timings", "off")[0], suite)
+        check("APKSIM_TIMINGS=off", run("APKSIM_TIMINGS=off", *one, times="off")[0], suite)
+        check("the record after runs without", (read(kept.path), os.path.exists(os.path.join(d, "off"))), (was, False))
+        check("--isolate", run("--isolate", "--isolate", "-j", "1")[0], suite)  # (it keeps them, and does not use them)
+        known = kept.read()[("p.C002", "m0")]
+        if not (0.15 < known["shared"][0] < 1.5 and 0.15 < known["alone"][0] < 1.5 and known["alone"][1] and known["alone"][2]):
+            out.append(f"a test's own seconds, its CPU and memory: {known}")
+        # What must be cut the same everywhere: a matrix's machines (one with times of its own, one without), hash shards.
+        for how in (("--workers", "1"), ("--isolate", "-j", "1"), ("--isolate", "-j", "1", "--group-size", "2")):
+            parts = [run(f"{how[0]} --shard {i}", *how, "--shards", "2", "--shard", str(i), times=t)[0]
+                     for i, t in enumerate((here, os.path.join(d, "other")))]
+            check(f"{' '.join(how)} on two machines", sorted(parts[0] + parts[1]), suite)
+        check("--shards 3", len(run("--shards 3", "--shards", "3")[1]), 3)  # (and no listing)
+        run("one process")
+        # A failed test's time is not kept, and few times known plan nothing.
+        few = suitetimes.Suite(os.path.join(d, "few"), "p.app", "p.app.test")
+        run("a failure", *one, "-e", "class", "p.C002", times=few.where, sc="remember-fails", status=1)
+        check("a failed test's time", sorted(m for _, m in few.read()), ["m0", "m2"])
+        check("with two times known", run("with two times known", *one, times=few.where)[0], suite)
+        run("with every time known", *one, times=few.where, planned=True)
+        run("-e log true", "-e", "log", "true", times=os.path.join(d, "listed"))
+        check("a listing's times", os.path.exists(os.path.join(d, "listed")), False)
+        # Records that are none, or not this suite's: a run as the first one, which then writes its own.
+        good = json.loads(was)
+        for name, text in (("cut short", was[:-40]), ("not JSON", "\x00\xff<xml/>"), ("a list", "[1, 2]"), ("deep", "[" * 100_000),
+                           ("another's", json.dumps(dict(good, app="p.other"))), ("another format", json.dumps(dict(good, format=99))),
+                           ("wrong kinds", json.dumps(dict(good, classes={"p.C000": 3}))),
+                           ("wrong figures", json.dumps(dict(good, classes={c: {m: {"day": 1, "shared": [x, None, None]} for m, x in (
+                               ("m0", "1"), ("m1", float("nan")), ("m2", -1), ("m3", 10 ** 400), ("m4", True))} for c in good["classes"]})))):
+            with open(kept.path, "w", encoding="utf-8") as f:
+                f.write(text)
+            check(f"a record that is {name}", kept.read(), {})
+            if name in ("cut short", "wrong figures"):
+                check(f"a run with a record that is {name}", run(name, *one)[0], suite)
+                check(f"the record after one that is {name}", len(kept.read()), 9)
+        os.remove(kept.path)
+        os.mkdir(kept.path)  # (nothing can be put in its place)
+        check("a folder in the record's place", run("a folder in the record's place", *one)[0], suite)
+        os.rmdir(kept.path)
+        run("no state folder", *one, times=os.path.join(d, "none", "times"))
+        check("a state folder made", os.path.exists(os.path.join(d, "none")), False)
+        if os.geteuid():  # (root writes anywhere)
+            os.mkdir(os.path.join(d, "closed"), 0o555)
+            run("a folder that is read-only", *one, times=os.path.join(d, "closed"))
+
+        # The record itself: runs that end together, figures measured again, what is dropped.
+        many = suitetimes.Suite(os.path.join(d, "many"), "p.app", "p.app.test")
+        adders = [subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import suitetimes\n"
+                                    "s = suitetimes.Suite(sys.argv[2], 'p.app', 'p.app.test')\n"
+                                    "for i in range(10): s.add({('p.C' + sys.argv[3], f'm{i}'): ('shared', [1.0, None, None])})",
+                                    HERE, many.where, str(n)]) for n in range(8)]
+        check("eight runs at once", [p.wait(60) for p in adders], [0] * 8)
+        check("their tests", len(many.read()), 80)
+        t = ("p.C0", "m0")
+        many.add({t: ("shared", [2.0, 4.0, None])})
+        many.add({t: ("alone", [9.0, None, 300.0])})
+        check("a figure measured again", {k: v for k, v in many.read()[t].items() if k != "day"},
+              {"shared": [1.5, 4.0, None], "alone": [9.0, None, 300.0]})
+        today, foreign = int(time.time() // 86400), os.path.join(many.where, "notes.times.json")
+        old = suitetimes.Suite(many.where, "p.gone", "p.gone.test")
+        old.add({t: ("shared", [1.0, None, None])})
+        for path in (foreign, old.path):
+            open(path, "a").close()
+            os.utime(path, (1, 1))
+        open(os.path.join(many.where, ".times-killed"), "w").close()
+        many.add({("p.New", "m"): ("shared", [1.0, None, None])}, today + suitetimes.FORGET_DAYS + 1)
+        check("tests that ran lately", list(many.read()), [("p.New", "m")])
+        check("files left", sorted(os.listdir(many.where)), sorted(["lock", "notes.times.json", os.path.basename(many.path)]))
+        most, suitetimes.MOST_TESTS = suitetimes.MOST_TESTS, 2
+        many.add({("p.New", f"n{i}"): ("shared", [1.0, None, None]) for i in range(2)}, today + suitetimes.FORGET_DAYS + 2)
+        suitetimes.MOST_TESTS = most
+        check("the tests that ran last", sorted(m for _, m in many.read()), ["n0", "n1"])
+        with open(os.path.join(many.where, "lock")) as held:  # (by a run that was stopped)
+            fcntl.flock(held, fcntl.LOCK_EX)
+            wait, suitetimes.LOCK_SECONDS = suitetimes.LOCK_SECONDS, 0.1
+            check("with the lock never free", many.add({t: ("shared", [1.0, None, None])}), False)
+            suitetimes.LOCK_SECONDS = wait
+    return out
+
+
 class FakeMachine:
     """accounting.Machine for check_limits: [busy] of [cores] busy throughout, and what [stress] says happened."""
     def __init__(self, cores=12, busy=6.0, memory=24, stress=None):
@@ -1415,6 +1561,7 @@ def check_limits():
         ("workers, full cores", "cpu", "more cores will", made_up(stay, 4, "--workers", FakeMachine(busy=11.0), 100, units=40)),
         ("the same, recycled", "cpu", "(recycled or isolated less)", made_up(full, 4, "--workers", FakeMachine(busy=11.0), 14, units=40)),
         ("workers, a long class begun last", "tail", "--timings with this", made_up(uneven, 4, "--workers", FakeMachine(busy=9.5), 20, units=40)),
+        ("the same, its times remembered", "tail", "the next run starts the longest", made_up(uneven, 4, "--workers", FakeMachine(busy=9.5), 20, units=40, kept=True)),
         ("the same, by --timings", "tail", "fewer left than slots", made_up(uneven, 4, "--workers", FakeMachine(busy=9.5), 20, units=40, timings=True)),
         ("the same, the last a retry", "tail", "1 started then", made_up(stay + [(43.5, 80.0, 10.0)], 4, "--workers", FakeMachine(busy=9.5), 20, units=40)),
         ("the same, a test that leaves little to gain", "tail", "fewer left than slots",
@@ -1530,6 +1677,10 @@ def main():
     if not only or "no-launcher" in only:
         problems = check_no_launcher()
         print(f"{'ok  ' if not problems else 'FAIL'} --workers with no process that can be started" + "".join(": " + p for p in problems))
+        ok = ok and not problems
+    if not only or "remembered" in only:
+        problems = check_remembered()
+        print(f"{'ok  ' if not problems else 'FAIL'} remembered times" + "".join(": " + p for p in problems))
         ok = ok and not problems
     if not only or "shares" in only:
         problems = check_shares()

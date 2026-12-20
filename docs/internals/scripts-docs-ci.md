@@ -31,6 +31,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
   `instrument-check.py` checks how it handles a process that dies or hangs,
   against a stand-in apksim), `accounting.py` (what instrument.py says bounded a run: docs/parallel.md, "What bounded a run"),
+  `suitetimes.py` (the test times a suite's runs leave for the next: docs/parallel.md, "Remembered times"),
   `workers.py` (instrument.py `--workers`: processes that stay up and take classes from one
   queue, docs/workers.md; `workers-check.py` checks them on the test app), `affected.py` (instrument.py's test-impact recording and selection and its
   time-balanced shards, see docs/affected-tests.md; `affected-check.py` checks them on the test app, breaking a file

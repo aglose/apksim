@@ -28,7 +28,7 @@ one process passes sharded unless its tests depend on running after one another.
 **Workers that take work from a queue.** `instrument.py --workers N` keeps N processes up too, and hands each the next
 class, or slice of one, when it finishes one. The processes then end together without an earlier run's timings (and
 closer still with them), so prefer it to `--shards N` on one machine (the test app's suite: 26 s against 31 s with four
-processes, 23 s against 30 s with six): [workers.md](workers.md).
+processes, 23 s against 30 s with six): [workers.md](workers.md). From the second run on it has timings of its own ("Remembered times" below).
 
 **Shards balanced by measured time.** Hash sharding gives shards equal numbers of tests, not equal times.
 `--shards N --timings XML` (an earlier run's `--xml`) splits the suite longest test first, each to the shard with the
@@ -166,6 +166,73 @@ did (and once a Bluetooth scan's wait), in all three runs.
 Not done: `auto` does not know the app. A suite whose tests compute more than this one's is given too many processes, and
 one that waits more (its shards using 0.3 cores each) too few; give such a suite a number: the run's `limit` line ("What bounded a run") says when `auto` gave too few, and what to try. An app whose process is larger than the table's is not seen either. Not measured: a real 4-CPU container, 5 workers on
 4 cores, and more than 12 cores. `docker info` was checked through a stand-in, not with a daemon.
+
+## Remembered times
+
+Every `instrument.py` run that gets to its end leaves its tests' times in apksim's state folder, and the next `--workers` run of
+the same suite plans by them when no `--timings` is given: it cuts its units by time and starts the longest first ([workers.md](workers.md)).
+
+```
+$ scripts/instrument.py app.apk test.apk --workers 4      # again
+balanced by this suite's last times (--timings off: in the suite's order)
+```
+
+Times are kept from every kind of run, but only `--workers` uses them:
+
+- **The machines of a CI matrix** (`--shards N --shard I`, with `--workers` or not) must cut the suite alike. Each would remember times of its own, and tests
+  would be in two shares or in none. Give them all one `--timings` file.
+- **Plain `--shards N`** (one machine) keeps its hash split, the one AndroidJUnitRunner makes on a device. Which tests share a
+  process is part of a test run: statics carry over, so a test that fails only after another one fails every time with a stable
+  split, and now and then with one that moves with each run's times. The split would also need a listing first. For the time
+  it would save, use `--workers N`, which ends no later than balanced shards do and records what ran before each test.
+- **`--isolate`** would only start its tests in another order, and that gained nothing (below). `--timings XML` still does it.
+
+A first run says nothing and runs as ever. A later one prints the line above, and its XML has the property `apksim.run.timings`
+= `remembered`. With `--workers` which tests share a process changes from run to run with or without times; the times also move the
+cuts inside a class. The XML says where each test ran, and `--replay-worker` runs a failed one after the same tests again. To plan
+several runs alike, give them one `--timings XML`, or `--timings off`.
+
+**What is kept:** one JSON file a suite, `timings/TESTPACKAGE-HASH.times.json` in the state folder (`work/`, `~/.apksim`, or
+`$APKSIM_HOME`).
+
+- The suite is the app's and the test APK's package names, not the APKs' bytes, which every build changes. Runs of parts of it (`-e class`, `--affected-by`, a
+  shard) add to the same record. It is used once it knows four fifths of the tests about to run: the others count as the median, and from few tests that
+  would be a guess.
+- A test's own seconds, its CPU seconds and, where it had a process to itself, that process's peak memory, apart for tests that shared a process and
+  tests that ran alone (cold code runs slower). A run takes the figure of its own kind, else the other. Only the seconds are used so far.
+- A test measured again moves halfway to the new figure: a run on a busy machine does not upset the plan, and a test that did change is
+  three quarters known after two runs.
+- Passed and skipped tests only. One that failed ended early or waited out a timeout, so its last good time stays, and one that has
+  none counts as the median. Of a retried test the last attempt counts. A run that is interrupted keeps nothing.
+- Tests and suites that have not run for 60 days are dropped, as is what is over 20,000 tests a suite or 100 suites. The test app's 969 tests take 84 KB.
+
+Runs that end together each add theirs (a lock, then a new file renamed into place). Nothing here can fail a run or makes it say
+a word: a damaged record counts as none and is replaced, and with a read-only state folder, or one that does not exist, nothing is kept.
+
+**Off:** `--timings off`, or `APKSIM_TIMINGS=off` in the environment, neither uses nor keeps them. `APKSIM_TIMINGS=DIR` keeps
+them in another folder. **In containers** the state folder goes with the container: mount a folder and name it (`-v times:/times -e APKSIM_TIMINGS=/times`
+with the image's own `instrument.py`), or keep the folder with the CI cache. With `--apksim "docker run ..."` `instrument.py` runs outside and keeps
+them there, if it can read the two APKs under the names given.
+
+**Measured** (2026-12-20, the test app's suite, 971 tests, M4 Pro with 12 cores; arms interleaved, their order rotated; other sessions' work kept the load
+average at 24 to 118, so the walls spread widely; medians, range). Each second run had the times of one earlier `--workers 4` run (`--isolate`'s of one
+of its own kind):
+
+| | Runs | Wall, without | Wall, with | CPU | First worker out of work before the last |
+|---|---|---|---|---|---|
+| `--workers 4` | 5 of each | 39.1 s (26.8-47.2) | 27.6 s (24.1-45.1) | 55, 53 CPU-s | 4.2 s (1.6-5.9), then 0.1 s |
+| `--workers auto` (8) | 5 of each | 23.9 s (20.9-38.3) | 14.9 s (13.6-40.2) | 66, 64 CPU-s | 8.8 s (6.2-10.0), then 0.3 s (0.1-0.4) |
+| `--isolate --group-size 10 -j 4` | 3 of each | 62.5 s (52.5-102.8) | 70.3 s (51.8-70.8) | 321, 325 CPU-s | (its tail) 1.4 s, then 0.9 s |
+
+- The last column is the steady one: it was shorter in every run with the times. What that saves of the wall depends on the rest of the machine: with
+  `--workers 4` each of the five pairs was shorter, by 2.0 to 12.6 s (2.0 to 2.7 s in the first three); with 8 workers three of five, by 7.3 to 9.0 s, and two, beside the
+  heaviest load, were 1.5 and 13.1 s longer.
+- With 8 workers the run then ends with its longest test (a 10 s wait, a floor of ~12.5 s), so more processes would not shorten it.
+- `--isolate` had 1 to 2 s at its end to save in a run of 50 and more, and did not show it: it was slower in one pair, the same in one and faster in one. `--order longest-first`
+  once: 62.3 s. So `--isolate` does not use the times. A suite whose longest test is listed last would gain from `--timings XML`.
+
+Not done: `--shards auto` and `--workers auto` still choose their number without these times, as before the suite is listed nobody knows whether they
+are all of it; and a run beside other work is kept like any other.
 
 ## One budget for several runs
 
@@ -411,7 +478,7 @@ in between (say 8 of 12 cores busy).
   are weighed against each other: the one that cost the most is named.)
 - **waiting for the longest shard, or the last processes** (`longest-shard`, `tail`): evenly filled slots would have ended at
   least a tenth of the run sooner. `--timings` with an earlier run's `--xml` evens out shards. Workers even themselves
-  out, so a `--workers` run is told of `--timings` (which starts the longest classes first) only when it had none, no process
+  out, so a `--workers` run is told of `--timings` (which starts the longest classes first), or that its next run will do that by itself ("Remembered times"), only when it had none, no process
   started in the tail (a retry, or the rest of a unit whose process died) and the longest test leaves something to gain.
 - **too few slots** (`slots`): the slots were full while at least a quarter of the cores were free. It says which `-j` or
   `--shards` or `--workers` to try: one step, at most double, and no more than the memory bound allows (for `-j` and

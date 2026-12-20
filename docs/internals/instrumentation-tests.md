@@ -113,7 +113,12 @@ holds `lock`, 0.1 ms of every look). `budget()` and
 and the smallest, first in line, would hold up the rest. A blocking `flock` as the queue
 was tried first: on macOS a process that releases and asks again often passes those already waiting (one ran four times
 in a row past five waiters), hence the tickets; the price is that the first in line looks every 50 ms (~1% of a core).
-Never `take()` while holding a slot. `scripts/capacity-check.py` (CI) checks all of it without a JVM, and
+Never `take()` while holding a slot. Remembered times (`scripts/suitetimes.py`; docs/parallel.md "Remembered times"): `remember()` adds a run's times to
+`STATE/timings/TESTPACKAGE-HASH.times.json` just before `what_bounded`, and `recalled()` gives them to `workers.plan`
+once the suite is listed, as `--timings` would (`--isolate` was tried too: no gain). It returns nothing with `--shards N --shard I` (each machine's record differs) and below `KNOWN_SHARE` of the tests (with few known, the median that stands for the rest cut units of a hundred tests). `size_run`
+does not use them: it runs before the listing, and a record of ten tests would size the whole suite. "alone" figures are the test's own seconds from
+`PHASES`, and `ALONE_SECONDS` is added where a process of its own is planned. `flake-hunt.py` passes `--timings off`. The package names come from `subsystem-audit.py`'s manifest reader
+(5-13 ms for both APKs); `instrument-check.py remembered` checks all of it. `scripts/capacity-check.py` (CI) checks all of it without a JVM, and
 `instrument-check.py`'s `auto-*` and `jobs-*` scenarios its use.
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'

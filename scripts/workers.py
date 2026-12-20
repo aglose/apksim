@@ -643,11 +643,14 @@ class Run:
         core.IGNORED.update((c, m) for c, m, s, _ in listed if s == "ignored")
         return list(dict.fromkeys((c, m) for c, m, _, _ in listed))  # (a class with two errors lists two of one name)
 
+    def recalled(self, tests, alone):
+        return self.core.recalled(self.a, tests, lambda t: any(rx.search(t[0] or "") for rx in alone))
+
     def go(self, tests, timings, units=None):
         """Runs [tests] (None: the suite, listed here), or [units] as they are."""
         a, start, alone = self.a, time.time(), [re.compile(rx) for rx in self.a.isolate_classes]
         if tests is not None:
-            units = units or plan(self.core, tests, timings, a, alone)
+            units = units or plan(self.core, tests, timings or self.recalled(tests, alone), a, alone)
             if not units:  # (no test affected, or a machine's share that is empty)
                 return []
         fills = tests is None and self.core.prepares(a)  # (else the process that listed them has filled the caches)
@@ -668,7 +671,7 @@ class Run:
                 for t in self.boarding.values():
                     t.start()
                 tests = self.list_suite(fills)
-                units = plan(self.core, tests, timings, a, alone) if tests is not None else []
+                units = plan(self.core, tests, timings or self.recalled(tests, alone), a, alone) if tests is not None else []
                 print(f"the suite was listed after {time.time() - start:.1f} s", file=sys.stderr)
         finally:
             self.needed, self.units_at = min(a.workers, len(units or ())), time.time()

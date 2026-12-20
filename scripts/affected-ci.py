@@ -146,13 +146,13 @@ def drop_missing_timings(args):
     while i < len(args):
         x = args[i]
         if x == "--timings" and i + 1 < len(args):
-            if os.path.exists(args[i + 1]):
+            if args[i + 1] == "off" or os.path.exists(args[i + 1]):
                 out += [x, args[i + 1]]
             else:
                 print(f"run: {args[i + 1]} is not there: instrument.py runs without --timings", file=sys.stderr)
             i += 2
             continue
-        if x.startswith("--timings=") and not os.path.exists(x.split("=", 1)[1]):
+        if x.startswith("--timings=") and x != "--timings=off" and not os.path.exists(x.split("=", 1)[1]):
             print(f"run: {x.split('=', 1)[1]} is not there: instrument.py runs without --timings", file=sys.stderr)
             i += 1
             continue
