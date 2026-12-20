@@ -494,10 +494,15 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   the cache from the recording may take 300 s. The lists stay (two days
   unused), so a retrained runtime's cache is built at once. `--jvm` options a CI job gives (`-Xmx`, `-Xss`, `-Xlog`,
   `MaxRAM*`, heap dumps, the JIT's limits, `-D`) keep it; any other, `--coverage`, `--debug` and `-Dapksim.deps` do not.
+  A worker (`--test-worker`) uses a cache there is and starts a build as any other, but leaves no list: what it loaded
+  is every unit's, or the whole suite's when it listed it, and no test class's. A listing leaves none either, and a
+  process that fills the caches beside its listing (`--prepare`) also starts no build (both would translate the same
+  classes); one that only fills them has nothing to do with the cache. A build is no process of instrument.py's: it takes
+  no slot of `APKSIM_JOBS` and is not in what a run says it used.
   A build took 13-20 s at background priority (7-9.5 CPU-s), 131 s on a Mac whose cores the suite itself filled, and
   120-165 MB of disk. The 8 pairs built last are kept, apart from the launch caches' 5, and using one does not renew it:
   a project that runs more than 8 pairs in turn rebuilds each every round and gains nothing. Not tried in the Linux image. What it gives is in docs/perf-plan.md, "A test process's start";
-  checked by `scripts/test-aot-check.py`, load-ahead in test runs (translator-and-caches.md) with it.
+  checked by `scripts/test-aot-check.py` (with `instrument.py --workers` too), load-ahead in test runs (translator-and-caches.md) with it.
 - Lazy framework start (PR 830): `LazySystemServices` (`SystemServiceRegistry`'s ~155 fetchers and ~31
   `*FrameworkInitializer`s, extracted by `FrameworkFlattener` into `META-INF/apksim-system-services.tsv`, run at a
   service's first lookup rather than in `<clinit>`: ~450-500 framework classes not loaded;

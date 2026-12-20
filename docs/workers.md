@@ -115,6 +115,8 @@ tests before it (`worker.txt`), beside `repro.sh`, which runs the test alone. If
 - **The first worker lists the suite** before its first unit, so listing costs no process and the others boot meanwhile. With
   more than one worker it also fills the APKs' caches as it boots (`--prepare on`, the default; [parallel.md](parallel.md#a-machines-first-run)):
   on a machine's first run of these APKs no unit is handed out before every class is translated, or 30 s have passed.
+- **The startup cache of a pair of APKs** (`APKSIM_TEST_AOT`, [parallel.md](parallel.md)) is used by workers when there is
+  one. They leave no class lists for it, so runs with `--workers` alone never build it.
 - **instrument.py** (`scripts/workers.py`): a thread per worker takes units from the queue, writes one to its process and
   reads the output up to the unit's end line. The process is told to finish as soon as the queue is empty.
 

@@ -15,7 +15,7 @@ title: "Environment variables, JVM switches and files"
 | `APKSIM_STANDBYS=N` | Keep up to N warm-launch standbys ready (1 to 8, default 1), so several apps opened one after another all launch warm, each in its own process. Each waiting standby uses about 45 MB once idle (the test app's, measured for 0.92.0) |
 | `APKSIM_LOGCAT=1` | Copy the app's log output to stderr from the start |
 | `APKSIM_APK_AOT=0` | Don't build or use per-APK startup caches (`cache/cds/`) on cold launches; `APKSIM_APK_AOT_AUTO=0` uses existing ones but builds none |
-| `APKSIM_TEST_AOT=N` | In test runs, build a startup cache for the app and its test APK in the background, once tests of N classes have run (32 is a good number). For running the same two APKs many times with a process per test: each process then takes 5-16% less CPU. The 8 pairs built last are kept, so it does not help a run over more. Not set, none is built; one that exists is used, unless `APKSIM_APK_AOT=0` |
+| `APKSIM_TEST_AOT=N` | In test runs, build a startup cache for the app and its test APK in the background, once tests of N classes have run (32 is a good number). For running the same two APKs many times with a process per test: each process then takes 5-16% less CPU. The 8 pairs built last are kept, so it does not help a run over more. The processes of `--workers` use it but do not count towards N, and the build takes no slot of `APKSIM_JOBS`. Not set, none is built; one that exists is used, unless `APKSIM_APK_AOT=0` |
 | `APKSIM_FLAT_FRAMEWORK=0` | Use the stock `android-all-instrumented-*.jar` instead of the B2-flattened `work/runtime/android-all-flat.jar` (source checkouts) |
 | `APKSIM_JDK` | The JDK 24 that build scripts use (from-source builds) |
 

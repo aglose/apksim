@@ -850,7 +850,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --test-worker) EXTRA+=("-Dapksim.testWorker=true"); shift ;;
     # Fills the APK's caches (with --instrument, the pair's) as a first run would, running none of their code
     # (Prepare.java, docs/parallel.md); with -e log true or --test-worker the process lists the suite as well.
-    --prepare) EXTRA+=("-Dapksim.prepare=true" "-Dapksim.headless=true"); APK_AOT_OFF=1; shift ;;
+    --prepare) EXTRA+=("-Dapksim.prepare=true" "-Dapksim.headless=true"); shift ;;
     # In a test run, the simulated clock follows real time instead of skipping idle time (timed UI as on a device).
     --realtime-clock) EXTRA+=("-Dapksim.realtimeClock=true"); shift ;;
     # With --realtime-clock: spin the last part of short waits where OS sleeps overshoot (VMs). auto probes; on forces it.
@@ -1482,17 +1482,25 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         && -z "${APKSIM_BEAM_SANDBOX:-}" && ( -z "${USER_JVM:-}" || -n "${TEST_RUN:-}" && -z "${TEST_JVM:-}" ) && -z "${APK_AOT_OFF:-}" \
         && "${APKSIM_AOT_RELOCATE:-}" != 1 && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 \
         && "$APK" == *.apk && -f "$APK" ]]; then
-    APK_AOT_OK=1
+    APK_AOT_OK=1 FILL="" WORKER="" LISTING=""
     for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
       case "$e" in
         -Dapksim.deps=*|-Dapksim.debugInfo=*|-Dapksim.coverage=*|-Dapksim.peephole=*|-Dapksim.stripKotlinMetadata=*|-Dapksim.classCache=false|-Dapksim.debugTypes=*|-Djava.system.class.loader=*)
           APK_AOT_OK=""; break ;;
+        -Dapksim.prepare=true) FILL=1 ;;
+        -Dapksim.testWorker=true) WORKER=1 ;;
+        -Dapksim.instrument.log=true) LISTING=1 ;;
       esac
     done
+    # A process that only fills the APKs' caches (--prepare) runs no app code: nothing for an app's cache to give.
+    if [[ -n "$FILL" && -z "$WORKER$LISTING" ]]; then APK_AOT_OK=""; fi
     # A test process's is its pair's, the app's and the test APK's classes: used when there is one, built only when asked
     # for, APKSIM_TEST_AOT=N: in the background, once processes of N test classes have each left a list of the classes
-    # they loaded (TestAot). (Nor for an APK whose classes a hot fix replaces while it runs: the fix must come before the
-    # class. ReplacedClasses, named by the APK alone, the key's part before a pair's "-".)
+    # they loaded (TestAot). A worker's classes (--test-worker) are those of every unit it was given, or of the whole
+    # suite it listed, not a test class's: it leaves no list, nor does a listing. A process that fills the caches beside
+    # its listing (--prepare) uses a cache there is, but starts no build: the two would translate the same classes.
+    # (Nor for an APK whose classes a hot fix replaces while it runs: the fix must come before the class.
+    # ReplacedClasses, named by the APK alone, the key's part before a pair's "-".)
     if [[ -n "$APK_AOT_OK" ]] && apk_cds_info "$APK" "${TEST_APK:-}" && [[ ! -f "$STATE/cache/replaced/${APK_CDS_KEY%%-*}" ]]; then
       CDS_DIR="$STATE/cache/cds"
       CDS_STAMP="$CDS_DIR/$APK_CDS_KEY.stamp"
@@ -1511,10 +1519,10 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
             && -n "${TEST_RUN:-}" ]] && ! apk_cds_failed; then
         TEST_LISTS=("$STATE/cache/test-classes/$APK_CDS_KEY"/*)
         [[ -f "${TEST_LISTS[0]}" ]] || TEST_LISTS=()
-        if [[ ! "${APKSIM_TEST_AOT:-}" =~ ^[1-9][0-9]{0,4}$ ]]; then
+        if [[ ! "${APKSIM_TEST_AOT:-}" =~ ^[1-9][0-9]{0,4}$ || -n "$FILL" ]]; then
           APK_AOT_OK=later
         elif [[ ${#TEST_LISTS[@]} -lt $APKSIM_TEST_AOT ]]; then
-          EXTRA+=("-Dapksim.testClasses=$STATE/cache/test-classes/$APK_CDS_KEY")
+          [[ -n "$WORKER$LISTING" ]] || EXTRA+=("-Dapksim.testClasses=$STATE/cache/test-classes/$APK_CDS_KEY")
           APK_AOT_OK=later
         fi
       fi

@@ -44,7 +44,8 @@ final class TestAot {
    * At the end of a test process: its list, or (a recording run) the archive's other classes. Only from a process whose
    * tests passed: one that failed may have stopped short of most of them, and a suite whose first tests all fail would
    * otherwise get a cache of little use. One list a test class: a suite's first processes run a few classes' tests, which
-   * load much the same.
+   * load much the same. Not from a worker ({@link TestWorker}), whose classes are those of all its units: the launcher
+   * asks it for none, as it does a listing.
    */
   static void finish(int code) {
     String file = System.getProperty("apksim.aotLoad");

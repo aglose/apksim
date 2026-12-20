@@ -492,7 +492,9 @@ To run the same two APKs many times with a process per test, set `APKSIM_TEST_AO
 a startup cache for the pair of APKs is built in the background from the classes they loaded, and later processes took
 5-16% less CPU with it (docs/perf-plan.md, "A test process's start"). Off otherwise: the run that builds it is over
 before it pays. The caches of the 8 pairs built last are kept (120-165 MB each): with more pairs than that in turn, it
-does not help.
+does not help. The processes of `--workers` use such a cache but leave no class lists to build one from: there are few of
+them, so it has little to give them. The build is a background process of its own: it takes no slot of `APKSIM_JOBS`, and
+its CPU is not in what the run says it used.
 
 Not done: an annotation on a test class as the opt-out, retries from the pool, and a warm process copied per test (a
 checkpoint), which would give warmth without sharing.

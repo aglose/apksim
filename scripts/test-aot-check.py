@@ -10,7 +10,9 @@ cache; one without the variable builds nothing; the next ones, two started toget
 for it; a process after it maps the app's and the test APK's classes from the cache, with --jvm -Xmx too; APKSIM_APK_AOT=0, --jvm -Dapksim.deps=true and a JVM option that is not a memory one do not;
 a rebuilt test APK does not, and starts from no lists; a new framework cache (app.aot) does not, and is built for from
 the lists already there; after a normal launch of the app, a test process does not define the launch's classes ahead
-(-Dapksim.loadAhead=true does); every test passes throughout. Exits 1 on any problem.
+(-Dapksim.loadAhead=true does), nor does a worker; instrument.py --workers, whose first process fills the APKs' caches
+and lists the suite, leaves no list and starts no build by itself, and its processes use the cache once there is one; a
+listing leaves no list, and a process that fills the caches (--prepare) starts no build either; every test passes throughout. Exits 1 on any problem.
 """
 import argparse, glob, os, re, shutil, subprocess, sys, tempfile, time
 
@@ -27,6 +29,21 @@ def check(ok, what):
     print(("ok   " if ok else "FAIL ") + what, flush=True)
     if not ok:
         problems.append(what)
+
+
+def sources(log):
+    """What a -Xlog:class+load file says: (the app's classes by source, {class: its source}, all defined from an APK)."""
+    got, classes, defined = {"archive": 0, "apk": 0}, {}, 0
+    for line in open(log, errors="replace"):
+        defined += "source: apksim:/" in line  # (any package's)
+        m = re.search(r"\] (\S+) source: (.*)", line)
+        if not m or not m.group(1).startswith((PKG, "androidx.", "kotlin")):
+            continue
+        src = "archive" if "shared objects file" in m.group(2) else "apk" if "apksim:/" in m.group(2) else None
+        if src:
+            got[src] += 1
+            classes[m.group(1)] = src
+    return got, classes, defined
 
 
 class Runs:
@@ -55,19 +72,30 @@ class Runs:
         check(p.returncode == 0 and "OK (1 test)" in text, f"{what}: {name.split('.')[-1]} passes")
         if p.returncode:
             print(text[-3000:])
-        got = {"archive": 0, "apk": 0}
-        self.defined = sum("source: apksim:/" in line for line in open(log, errors="replace"))  # (any package's)
-        test_class = None
-        for line in open(log, errors="replace"):
-            m = re.search(r"\] (\S+) source: (.*)", line)
-            if not m or not m.group(1).startswith(("dev.apksim.composeapp.", "androidx.", "kotlin")):
-                continue
-            src = "archive" if "shared objects file" in m.group(2) else "apk" if "apksim:/" in m.group(2) else None
-            if src:
-                got[src] += 1
-            if m.group(1) == name.split("#")[0]:
-                test_class = src
-        return got, test_class
+        got, classes, self.defined = sources(log)
+        return got, classes.get(name.split("#")[0])
+
+    def workers(self, what, n, names, env):
+        """instrument.py --workers [n] over [names], which must pass: sources() of each of its processes."""
+        self.n += 1
+        base = os.path.join(self.home, "tmp", f"workers-{self.n}-")
+        e = dict(os.environ, APKSIM_HOME=self.home, APKSIM_NO_PIN="1", APKSIM_NO_DEFAULTS="1", **env)
+        p = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), self.app, self.test, "--apksim", self.apksim,
+                            "--workers", str(n), "--test-timeout", "120", "-e", "class", ",".join(names), "--xml", base + "junit.xml",
+                            "--", "--no-network", "--jvm", f"-Xlog:class+load:file={base}%p.txt"],
+                           env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
+        logs = glob.glob(base + "*.txt")
+        check(p.returncode == 0 and len(logs) == n, f"{what}: exit {p.returncode}, {len(logs)} processes")
+        if p.returncode:
+            print(p.stdout[-3000:])
+        return [sources(log) for log in logs]
+
+    def fill(self, *options):
+        """apksim --prepare with [options], which must end well."""
+        e = dict(os.environ, APKSIM_HOME=self.home, APKSIM_TEST_AOT="1", APKSIM_NO_PIN="1", APKSIM_NO_DEFAULTS="1")
+        p = subprocess.run([self.apksim, "--prepare", "--instrument", self.test, *options, self.app], env=e,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+        check(p.returncode == 0 and "[apksim] prepare: " in p.stdout, "--prepare " + " ".join(options) + f": exit {p.returncode}")
 
     def run(self, what, name=UI, opts=(), env=None):
         return self.end(self.start(name, opts, env), what)
@@ -107,7 +135,14 @@ def main():
     shutil.copy2(a.test, test)
     r = Runs(os.path.abspath(a.apksim), home, app, test)
     lists = lambda: glob.glob(os.path.join(home, "cache", "test-classes", "*", "*"))
+    built = lambda: stamps(home) or glob.glob(os.path.join(home, "cache", "cds", "build.*"))
+    names = sorted({t.split("#")[0] for t in TESTS})
     try:
+        r.workers("two workers on empty caches", 2, names, {"APKSIM_TEST_AOT": "1"})
+        r.fill("-e", "log", "true")
+        r.fill()
+        check(not lists() and not built(), "workers, a listing and a fill leave no list and build nothing")
+
         for i, t in enumerate(TESTS):
             got, _ = r.run(f"process {i + 1}, no cache yet", t)
             check(got["apk"] > 0, f"process {i + 1} loads its classes from the APKs ({got})")
@@ -115,6 +150,10 @@ def main():
 
         r.run("APKSIM_TEST_AOT unset", env={"APKSIM_TEST_AOT": ""})
         check(not stamps(home) and not os.path.exists(os.path.join(home, "cache", "cds", "build.pid")), "APKSIM_TEST_AOT unset: no build")
+
+        r.fill("-e", "log", "true")
+        r.fill()
+        check(len(lists()) == RUNS and not built(), "a process that fills the caches starts no build")
 
         t0 = time.time()
         two = [r.start(UI), r.start(TESTS[0])]
@@ -128,6 +167,10 @@ def main():
         for what, opts in (("with the cache", ()), ("with the cache and -Xmx", ("--jvm", "-Xmx900m"))):
             got, cls = r.run(what, opts=opts, env={"APKSIM_TEST_AOT": ""})  # (used without being asked to build)
             check(cls == "archive" and got["archive"] > 10 * got["apk"], f"{what}: the classes come from it ({got})")
+        for got, classes, _ in r.workers("two workers with the cache", 2, names, {"APKSIM_TEST_AOT": "1"}):
+            own = {c: s for c, s in classes.items() if c in names}
+            check(set(own.values()) <= {"archive"} and got["archive"] > 10 * got["apk"], f"a worker's classes come from the cache ({got}, {len(own)} test classes)")
+        check(len(lists()) == RUNS, "and it leaves no list")
         for what, opts, env in (("APKSIM_APK_AOT=0", (), {"APKSIM_APK_AOT": "0"}),
                                 ("-Dapksim.deps=true", ("--jvm", "-Dapksim.deps=true"), None),
                                 ("-XX:-UsePerfData", ("--jvm", "-XX:-UsePerfData"), None)):
@@ -163,6 +206,8 @@ def main():
             r.run("after a launch" + (", load-ahead asked for" if on else ""), TESTS[0], opts, {"APKSIM_APK_AOT": "0"})
             counts.append(r.defined)
         check(counts[0] < listed / 2 < counts[1], f"a test process defines {counts[0]} classes, with load-ahead {counts[1]}")
+        for _, _, defined in r.workers("a worker after a launch", 1, TESTS[:1], {"APKSIM_APK_AOT": "0"}):
+            check(defined < listed / 2, f"a worker defines {defined}")
     finally:
         if problems:
             print(f"logs in {home}")
