@@ -18,12 +18,6 @@ cask "apksim" do
   # The launcher follows this link to its folder, and keeps what it writes in ~/Library/Application Support/apksim.
   binary "apksim-#{version}-macos-arm64/apksim"
 
-  # The release is not notarized: Gatekeeper would block its JDK and native libraries while they carry the download's
-  # quarantine flag. (Its standbys, background JVMs that make launches warm, quit by themselves once it is removed.)
-  postflight_steps do
-    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "."], chdir: ".", writable_paths: ["."]
-  end
-
   # `apksim beam install` (opt-in) adds two LaunchAgents: launchd starts the agent when a browser page asks
   # (docs/beam.md). Not removed by `uninstall`: `brew upgrade` runs a cask's uninstall launchctl and delete too, which
   # took them away at every upgrade. Each job removes itself once bin/apksim is gone (BeamLaunchd.guarded); zap removes

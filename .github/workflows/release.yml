@@ -7,7 +7,7 @@
 #   installed copy would: from a read-only folder, training its startup cache, then launching the test app headless.
 #   The image and Mac jobs build the runtime while `apks` builds the test app (scripts/ci-wait-artifact.sh): ~5 min.
 # - A pushed tag vX.Y.Z promotes main's candidate for its commit (`promote`, scripts/promote-release.py): the same
-#   tarball, test app and images with the version written in, then the draft release and then the image tags, ~1-2 min
+#   tarball, test app and images with the version written in, then notarization, the draft release and the image tags
 #   once the candidate is ready. A release tag is on the docs commit a few minutes after the last code merge, so the candidate is that
 #   merge's (the docs are in neither the tarball nor the images; README.md, the one the tarball ships, is swapped in).
 #   `check` then runs the checks on each released image in parallel legs (scripts/ci-smoke.sh split by SMOKE_PARTS as
@@ -85,7 +85,7 @@ jobs:
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
             img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-wait-artifact\.sh|promote-release\.py)$|\.github/actions/linux-build/)'
-            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|accounting|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|promote-release)\.py)$|^packaging/'
+            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|notarize-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|accounting|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|promote-release)\.py)$|^packaging/'
             compat='^scripts/(compat-stubs\.tsv|(compat|compat-check|so-imports|subsystem-audit)\.py)$'
             printf '%s\n' "$files" | grep -qE "$img|$compat" || image=false
             printf '%s\n' "$files" | grep -qE "$pkg|$compat" || package=false
@@ -93,12 +93,8 @@ jobs:
           { echo "package=$package"; echo "image=$image"; } >> "$GITHUB_OUTPUT"
           echo "package: $package, image: $image"
 
-  # A tag's release from main's candidate (see the top): promote-release.py finds the candidate's run, waits for its
-  # build jobs and writes the version into the Mac files and the images, pushed by digest; then the draft, and only
-  # then the image tags (VERSION-amd64, VERSION-arm64, VERSION), so no tag names a release that was not made. Anything
-  # amiss after the first step (no candidate, its build failed, promoting, the draft or the tags failed) leaves
-  # `promoted` false, the draft deleted, and the jobs below build the release instead; they wait for this job, so a
-  # candidate still building (its Mac job waiting for a runner, say) is waited for, up to 40 min, rather than raced.
+  # Wait for the candidate (up to 40 min). Only candidate promotion failures trigger
+  # a rebuild. Signing or draft failures stop the tag without publishing unsigned files.
   # A tag that has a release already, draft or published, fails here and builds nothing: a re-run must not move a
   # made release's image tags. Delete the release (and push the tag again) to make it again.
   promote:
@@ -107,10 +103,11 @@ jobs:
     timeout-minutes: 60
     permissions:
       actions: read     # main's runs and their artifacts
-      contents: write   # the draft release
+      contents: write   # list releases, including drafts
       packages: write   # the images
     outputs:
-      promoted: ${{ steps.promote.outcome == 'success' && (!startsWith(github.ref, 'refs/tags/v') || steps.draft.outcome == 'success') }}
+      promoted: ${{ steps.promote.outcome == 'success' }}
+      index: ${{ steps.promote.outputs.index }}
       version: ${{ steps.version.outputs.version }}
       candidate-run: ${{ steps.promote.outputs.candidate-run }}
       digest-amd64: ${{ steps.promote.outputs.digest-amd64 }}
@@ -143,19 +140,83 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
           V: ${{ steps.version.outputs.version }}
         run: python3 scripts/promote-release.py promote "$V" --image "$IMAGE" --out dist --readme README.md
-      - id: draft
+      - uses: actions/upload-artifact@v4
         if: steps.promote.outcome == 'success' && startsWith(github.ref, 'refs/tags/v')
-        continue-on-error: true  # then the release is built from the tag
+        with:
+          name: promoted-dist
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - name: Build from the tag instead
+        if: steps.promote.outcome != 'success'
+        run: echo "::warning::Promotion failed. Building from the tag instead."
+
+  # Only tagged releases can use this environment. Never run the packaged software
+  # while the signing keychain is installed or signing credentials are in scope.
+  notarize:
+    needs: [promote, package]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+          needs.promote.result == 'success' &&
+          (needs.promote.outputs.promoted == 'true' || needs.package.result == 'success') }}
+    runs-on: macos-15
+    environment: mac-signing
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.promote.outputs.promoted == 'true' && 'promoted-dist' || 'dist' }}
+          path: dist
+      - name: Sign and notarize
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_APPLE_ID: ${{ secrets.MAC_APPLE_ID }}
+          MAC_APP_PASSWORD: ${{ secrets.MAC_APP_PASSWORD }}
+        run: scripts/notarize-release.sh "${GITHUB_REF#refs/tags/v}" dist
+      - name: Check the final archive
+        run: scripts/notarize-release.sh "${GITHUB_REF#refs/tags/v}" dist --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notarized-dist
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  promoted-draft:
+    needs: [promote, notarize]
+    if: ${{ !cancelled() && needs.notarize.result == 'success' && needs.promote.outputs.promoted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: notarized-dist
+          path: dist
+      - name: Draft the promoted release and tag its images
         env:
           GH_TOKEN: ${{ github.token }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
-          V: ${{ steps.version.outputs.version }}
-          INDEX: ${{ steps.promote.outputs.index }}
-          AMD64: ${{ steps.promote.outputs.digest-amd64 }}
-          ARM64: ${{ steps.promote.outputs.digest-arm64 }}
+          V: ${{ needs.promote.outputs.version }}
+          INDEX: ${{ needs.promote.outputs.index }}
+          AMD64: ${{ needs.promote.outputs.digest-amd64 }}
+          ARM64: ${{ needs.promote.outputs.digest-arm64 }}
         run: |
-          # No release had this tag (the step before), so a draft of it now is this step's own. By the list, as there.
+          # No release had this tag (the promotion guard), so a draft of it now is this step's own. By the list, as there.
           drop_draft() {
             for id in $(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
                           --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\" and .draft) | .id"); do
@@ -173,13 +234,10 @@ jobs:
           P=scripts/promote-release.py
           if ! { python3 $P tag "$IMAGE@$AMD64" "$IMAGE:$V-amd64" && python3 $P tag "$IMAGE@$ARM64" "$IMAGE:$V-arm64" &&
                  python3 $P tag "$IMAGE@$INDEX" "$IMAGE:$V"; }; then
-            echo "::error::tagging the images failed: the draft goes, and the release is built from the tag"
+            echo "::error::tagging the images failed: deleting the draft"
             drop_draft
             exit 1
           fi
-      - name: Build from the tag instead
-        if: steps.promote.outcome != 'success' || (startsWith(github.ref, 'refs/tags/v') && steps.draft.outcome != 'success')
-        run: echo "::warning::Not promoted from main's candidate (the promote or draft step says why); the jobs below build and check the release from the tag (~20 min)."
 
   package:
     needs: [changes, promote]
@@ -226,6 +284,10 @@ jobs:
         with:
           name: testapp
           path: testapks/composeapp
+      - name: Check release scripts
+        run: |
+          bash -n scripts/notarize-release.sh
+          python3 -I scripts/sign-macos.py --help
       - name: Package
         run: scripts/package-release.sh "$VERSION" dist
       - name: Check the installed release
@@ -614,8 +676,8 @@ jobs:
   # Without a promotion: nothing is pushed until both images passed every leg and the Mac package passed its check. Each
   # image is pushed from a runner of its own architecture.
   push:
-    if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.promote.outputs.promoted != 'true' && needs.check.result == 'success' && needs.package.result == 'success' }}
-    needs: [check, package, promote]
+    if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.promote.outputs.promoted != 'true' && needs.check.result == 'success' && needs.package.result == 'success' && needs.notarize.result == 'success' }}
+    needs: [check, package, promote, notarize]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
@@ -660,7 +722,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist
+          name: notarized-dist
           path: dist
       - name: :VERSION as both architectures
         run: |
@@ -692,9 +754,18 @@ jobs:
 
   tap:
     if: github.event_name == 'release'
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the published Mac download before updating Homebrew
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" -D dist -p SHA256SUMS -p "apksim-${TAG#v}-macos-arm64.tar.gz"
+          scripts/notarize-release.sh "${TAG#v}" dist --tickets
       - name: Update the Homebrew tap
         env:
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
@@ -703,8 +774,7 @@ jobs:
         run: |
           if [ -z "$TAP_DEPLOY_KEY" ]; then echo "no TAP_DEPLOY_KEY secret: the tap is not updated"; exit 0; fi
           V="${TAG#v}"
-          gh release download "$TAG" -p SHA256SUMS
-          SHA="$(grep " \*\{0,1\}apksim-$V-macos-arm64.tar.gz\$" SHA256SUMS | cut -d' ' -f1)"
+          SHA="$(shasum -a 256 "dist/apksim-$V-macos-arm64.tar.gz" | cut -d' ' -f1)"
           [ -n "$SHA" ] || { echo "no checksum for apksim-$V-macos-arm64.tar.gz"; exit 1; }
           mkdir -p ~/.ssh
           printf '%s\n' "$TAP_DEPLOY_KEY" > ~/.ssh/tap && chmod 600 ~/.ssh/tap

@@ -76,7 +76,10 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--profile", help="submit to Apple with this notarytool keychain profile")
     action.add_argument("--check-notarization", action="store_true", help="verify tickets without submitting")
+    parser.add_argument("--keychain", help="keychain containing the notarytool profile")
     args = parser.parse_args()
+    if args.keychain and not args.profile:
+        parser.error("--keychain requires --profile")
     root = args.stage.resolve()
     if not (root / "work/release").is_file() or not (root / "work/jre/bin/java").is_file():
         parser.error("expected an unpacked Mac release")
@@ -90,13 +93,15 @@ def main():
         if args.profile:
             archive = tmp / "apksim.zip"
             run("ditto", "-c", "-k", "--keepParent", root, archive)
+            credentials = ["--keychain-profile", args.profile]
+            if args.keychain:
+                credentials.extend(["--keychain", args.keychain])
             result = subprocess.check_output([
-                "xcrun", "notarytool", "submit", archive, "--keychain-profile",
-                args.profile, "--wait", "--output-format", "json"])
+                "xcrun", "notarytool", "submit", archive, *credentials, "--wait", "--output-format", "json"])
             print(result.decode())
             response = json.loads(result)
             if response["status"] != "Accepted":
-                run("xcrun", "notarytool", "log", response["id"], "--keychain-profile", args.profile)
+                run("xcrun", "notarytool", "log", response["id"], *credentials)
                 raise SystemExit("Apple did not accept the submission")
         if args.profile or args.check_notarization:
             # Homebrew's check for standalone binaries, including the extracted JNI library.

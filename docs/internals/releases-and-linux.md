@@ -46,8 +46,8 @@ as `Casks/apksim.rb` (it pushes with the `TAP_DEPLOY_KEY` secret: a deploy key w
 "Refusing to load cask ... from untrusted tap"; a local `brew tap-new` tap is trusted, so a local test does not show it), then
 `brew install apksim`
 (a third-party tap has no shorter form: Homebrew takes `user/tap/name` or a bare name from its own repos). A cask, not a formula: Homebrew installs a bottle-less formula
-only with current Command Line Tools ("CLT does not support macOS 26" stopped it here). The cask clears the quarantine
-flag, since the release is not notarized. Homebrew 7 deprecates cask `postflight` blocks for `postflight_steps`.
+only with current Command Line Tools ("CLT does not support macOS 26" stopped it here). The cask leaves quarantine in place. On publication the tap job downloads
+the Mac tarball and checks its checksum and tickets before pushing the new cask.
 
 ### Local Developer ID signing and notarization
 
@@ -75,8 +75,21 @@ the default, `--move-shared-data` and `--skip-library` runs. Signature verificat
 copy with the client signature removed. Apple accepted the test ZIP without issues. All 86 binaries passed
 the ticket check after unpacking the local tarball. The read-only copy with quarantine set reached first frame
 through a symlink with a canonical APK path (a path containing `/../` failed adding the APK asset path).
-A production rollout still needs to cover both candidate promotion
-and the fallback tag build and to verify the final download before retiring the cask's quarantine workaround.
+
+### Release signing in Actions
+
+Only a push of a release tag runs `notarize` on a hosted Mac. Restrict the `mac-signing` environment
+to tags matching `v*`. Its four environment secrets are `MAC_CERTIFICATE` (base64 of a password-protected
+PKCS#12 export containing one Developer ID Application certificate and private key),
+`MAC_CERTIFICATE_PASSWORD`, `MAC_APPLE_ID` and `MAC_APP_PASSWORD` (a dedicated app-specific password).
+Keep these out of repository secrets. The signing job reads the team from the identity and uses a temporary
+keychain. Only the signing step receives those secrets. Missing credentials or a rejected submission stop the tag.
+
+`scripts/notarize-release.sh VERSION dist` checks both hashes, unpacks the promoted or rebuilt tarball, signs
+and submits it, then repacks it and updates SHA256SUMS. A fresh step runs the same script with `--verify` to
+check the final archive, including all tickets, and launch the test APK headlessly through a symlink with quarantine
+and a read-only installation. Only `notarized-dist` feeds either draft job. The tap uses `--tickets` on the
+published download without the test APK. PRs, main builds and manual dry runs have no signing step.
 
 ### Releases from candidates
 A tag used to build and check everything itself: ~20 min from tag to draft (20.6 min on average over 0.79-0.82, 22.9
@@ -113,18 +126,18 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   same digests. Measured locally on 0.82.0's files: the tarball re-pack 11 s, byte-identical runs, and the re-packed
   0.82.1 trained and reached its first frame as an installed copy; the image steps against a fake registry seeded with
   0.82.0's manifests. `scripts/promote-release-check.py` (CI quick check) does the same on made-up data.
-- **After the draft**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app.
+- **Alongside notarization**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app.
   They no longer hold the draft back; in ~60 releases a tag's legs had never failed what a pull request's passed.
   Publishing does not wait for them either: the release skill publishes unless one has already failed, and reports
   their state.
 - **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
-  change more than `INERT`), or promoting, the draft or the tags fail: `promote` deletes the draft if it made one and
-  succeeds with a warning saying so, and the tag builds, checks and drafts everything as before (~20 min), its tags
+  change more than `INERT`), or promotion fails. In those cases the tag rebuilds, checks and signs the package, its tags
   moving only once every leg passed. The fallback starts when `promote` gives up, not before: a candidate still
   building is waited for (up to 40 min), since a fallback would need the same runners. A tag that has a release
   already, draft or published, fails in `promote` and builds nothing, so a re-run never moves a made release's image
   tags (the release list is read first, and a failure to read it fails too): delete the release, then push the tag
-  again.
+  again. A failure after promotion in signing, drafting or image tagging stops the workflow. The promoted draft
+  is deleted if image tagging fails.
 - **Trying it.** Pull requests that build both the tarball and the images run `promote-check`: the same commands
   against a `registry:2` service, then the promoted amd64 image's `--version` and the unpacked tarball. A manual run
   with `promote` set promotes main's candidate for its commit as `0.0.0-dryrun.SHA7` by digest only (no tag, no

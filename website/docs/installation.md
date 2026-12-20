@@ -15,6 +15,8 @@ brew trust aglose/apksim      # once: Homebrew 7 loads casks only from taps you 
 brew install apksim
 ```
 
+The cask leaves macOS quarantine in place. Homebrew still requires `brew trust` for the third-party tap.
+
 `brew upgrade apksim` updates it, and `brew uninstall --zap apksim` removes it along with its data.
 
 To match a web app that pins a version, `apksim use X.Y.Z` switches to that release (0.71.0 or later, older or newer
