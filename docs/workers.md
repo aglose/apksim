@@ -8,6 +8,7 @@ takes more of them.
 
 ```bash
 scripts/instrument.py app.apk app-androidTest.apk --workers 4 --xml junit.xml
+scripts/instrument.py app.apk app-androidTest.apk --workers auto --xml junit.xml                   # as many as suit the machine
 scripts/instrument.py app.apk app-androidTest.apk --workers 4 --timings last.xml --xml junit.xml   # longest units first
 scripts/instrument.py app.apk app-androidTest.apk --workers 4 --recycle-tests 200 --retry-isolated 1
 ```
@@ -21,6 +22,9 @@ tests ran before it; with workers that order is not the same from run to run (se
 ## Options
 
 - **`--workers N`**: how many processes run at once. It replaces `--shards N` on one machine, `--isolate` and `-j`.
+  `auto` takes the number from the machine's cores and free memory, as `--shards auto` does, and prints it ([parallel.md](parallel.md#sized-to-the-machine)).
+- **`APKSIM_JOBS`** in the environment: the workers of every run that has it share that many slots, each keeping its own while there is work
+  for it ([parallel.md](parallel.md#one-budget-for-several-runs)).
 - **Units.** A class's tests in the suite's order, cut every 10 tests, so a class of hundreds does not hold the end of
   the run. With `--timings XML` (an earlier run's `--xml`) the cut is by time instead: a unit is at most a twelfth of a
   worker's share of the run (at least 1 s), and the longest units start first. `--group-size N` and `--group-seconds T`
@@ -171,4 +175,6 @@ Not done: remembering a run's times by itself, so that the next one needs no `--
   `--workers` and checks that each test is in one share.
 - `scripts/workers-check.py APP TEST [--apksim CMD --local DIR]` (CI, in the Linux image): the test app's classes give the same
   results in one process and with recycled workers, two tests ending their process on purpose among them; the suite's run
-  listener hears one start per process; the failing test fails again in its replay.
+  listener hears one start per process; the failing test fails again in its replay; and `--workers auto` gives those results again on
+  a budget (`APKSIM_JOBS`), never holding more slots than it has and none when it is over. `auto-workers` and `jobs-*worker*` in
+  `instrument-check.py` are the same without a JVM: recycled and isolated processes on their worker's slot, two runs at once.

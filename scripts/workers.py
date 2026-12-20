@@ -47,9 +47,10 @@ class Worker:
     worker's slot from its first unit (or the listing, a turn of its own) to leave(): its exit, or sooner when the worker
     goes on with the next process while this one finishes."""
 
-    def __init__(self, core, args):
-        self.core, self.nonce = core, os.urandom(12).hex()
-        self.proc = core.spawn(*args, pooled="--test-worker")
+    def __init__(self, core, args, slots=()):
+        """[slots]: instrument.py's slots_ahead() for one booted ahead."""
+        self.core, self.nonce, self.slots = core, os.urandom(12).hex(), slots
+        self.proc = core.spawn(*args, pooled="--test-worker", booted=slots[0].release if slots else None)
         self.units = self.tests = 0  # units finished; tests started
         self.first = None  # when it was given its first unit (monotonic)
         self.ran, self.failed = [], []  # every test it was given, and its failed results
@@ -254,6 +255,10 @@ def plan(core, tests, timings, a, alone):
 
 
 class Run:
+    """A --workers run. With APKSIM_JOBS (capacity.py) each worker has a slot of the machine's budget while it has work:
+    from its first process's start, over the units and the processes that follow one another, until the queue is empty. One
+    that cannot have a slot yet waits for it with no unit in hand, and gives up when the others have emptied the queue."""
+
     def __init__(self, core, a, passthrough):
         self.core, self.a = core, a
         self.args = (a.app, a.test, core.isolated_args(a), passthrough)
@@ -263,6 +268,8 @@ class Run:
         self.first_failure = {}  # --retry-isolated: {test: the first line of its failure in a shared process}
         self.live = [None] * a.workers  # each worker's process now
         self.numbers = [0] * a.workers  # how many processes each has had
+        self.slots = [None] * a.workers  # with APKSIM_JOBS: each worker's slot
+        self.asked = [None] * a.workers  # since when one has gone without (time.time())
         self.spares, self.processes, self.started = collections.deque(), 0, []  # .started: those not ended yet
         self.barren = {}  # {class: how many processes ended in it with no result, since it gave one}
         self.silent = set()  # the classes of the processes that ended with no result, since any unit gave one
@@ -272,10 +279,29 @@ class Run:
 
     # ------------------------------------------------------------ processes
 
-    def start(self, fills=False):
-        """Starts a process. [fills]: it fills the APKs' caches (--prepare) while it boots, and lists the suite."""
+    def hold(self, w, wait=True):
+        """Whether worker [w] has its slot of APKSIM_JOBS: waited for as long as the queue holds a unit, or not at all."""
+        gates = self.core.GATES
+        if not gates or self.slots[w]:
+            return True
+        self.asked[w] = self.asked[w] or time.time()
+        # (the queue is read without the lock, which top_up holds around a call of the gate)
+        self.slots[w] = gates[0].take(wanted=lambda: self.queue and not self.broken) if wait else gates[0].try_take()
+        if wait or self.slots[w]:
+            self.core.waited(self.asked[w], time.time() - self.asked[w])
+            self.asked[w] = None
+        return bool(self.slots[w])
+
+    def let_go(self, w):
+        slot, self.slots[w] = self.slots[w], None
+        if slot:
+            slot.release()
+
+    def start(self, fills=False, slots=()):
+        """Starts a process. [fills]: it fills the APKs' caches (--prepare) while it boots, and lists the suite. [slots]:
+        Worker's."""
         app, test, pairs, options = self.args
-        proc = Worker(self.core, (app, test, pairs, options + ["--prepare"] if fills else options))
+        proc = Worker(self.core, (app, test, pairs, options + ["--prepare"] if fills else options), slots)
         with self.lock:
             self.processes += 1
             self.started.append(proc)
@@ -286,6 +312,8 @@ class Run:
         with self.lock:
             proc = self.spares.popleft() if self.spares else None
             self.numbers[w] += 1
+        if proc:
+            self.core.release(proc.slots)  # (the worker's own slot covers what is left of its boot)
         proc = proc or self.start(fills)
         proc.name = (w + 1, self.numbers[w])
         return proc
@@ -314,23 +342,29 @@ class Run:
                 half = min(half, max(0, -(-(rest - room) // a.recycle_tests)))
             want = min(self.spare_limit, soon + (half if rest else 0)) - len(self.spares)
             for _ in range(max(0, want)):
+                slots = self.core.slots_ahead()
+                if slots is None:  # (APKSIM_JOBS has no slot to spare: the next one boots on its worker's)
+                    return
                 try:
-                    self.spares.append(self.start())
+                    self.spares.append(self.start(slots=slots))
                 except OSError as e:  # (no room for one more process now: the run can do without it)
+                    self.core.release(slots)
                     self.spare_limit = 0
                     self.core.warn(f"instrument.py: no process could be started ahead ({e}): each starts when it is needed")
                     return
 
     def end(self, proc):
         r = proc.end()
+        self.core.release(proc.slots)  # (those of one booted ahead that got no work)
         with self.lock:
             if proc in self.started:
                 self.started.remove(proc)
         return r
 
-    def retire(self, proc):
-        """Ends [proc] (it finishes its run and exits) while its worker goes on with the next one, unless as many as
-        there are workers are still at that: then the one that has been longest is waited for."""
+    def retire(self, proc, last=None):
+        """Ends [proc] (it finishes its run and exits) while its worker goes on with the next one, in the same slot, unless as
+        many as there are workers are still at that: then the one that has been longest is waited for. [last]: the worker
+        instead, when it gets no other, whose slot is then free."""
         proc.leave()
 
         def close():
@@ -338,6 +372,8 @@ class Run:
                 self.close(proc)
             except BaseException as e:
                 self.fail(e)
+            if last is not None:
+                self.let_go(last)
         t = threading.Thread(target=close)
         t.start()
         with self.lock:
@@ -370,16 +406,20 @@ class Run:
 
     # ------------------------------------------------------------ units
 
-    def next_unit(self, wait):
-        """The next unit, or None: at the end of the run with [wait], else when the queue is empty now (a unit being run
-        may still put one back)."""
+    def next_unit(self):
+        """The next unit, or None when the queue is empty now."""
         with self.lock:
-            while self.broken or not self.queue:
-                if self.broken or not wait or not self.flying:
-                    return None
-                self.lock.wait()
+            if self.broken or not self.queue:
+                return None
             self.flying += 1
             return self.queue.popleft()
+
+    def more(self):
+        """Waits until there is a unit to take (one being run may put some back), or no more will come: whether there is."""
+        with self.lock:
+            while not self.broken and not self.queue and self.flying:
+                self.lock.wait()
+            return bool(self.queue) and not self.broken
 
     def settle(self, unit, results, left, proc, r):
         """Files a unit's [results]; what is [left] of it, and its failures to retry, go back in the queue."""
@@ -499,15 +539,16 @@ class Run:
 
     def take_units(self, w):
         while True:
-            unit = self.next_unit(wait=False)
+            unit = self.next_unit() if self.hold(w) else None
             if unit is None:
                 proc, self.live[w] = self.live[w], None
                 if proc:  # nothing to hand it: it need not wait for what another worker may put back
                     self.close(proc)
+                self.let_go(w)
                 self.idle_at[w] = time.time()
-                unit = self.next_unit(wait=True)
-                if unit is None:
+                if not self.more():
                     return
+                continue
             with self.lock:
                 HANDED[0] += 1
             proc = self.live[w]
@@ -564,7 +605,12 @@ class Run:
         fills = tests is None and self.core.prepares(a)  # (else the process that listed them has filled the caches)
         try:
             for w in range(min(a.workers, len(units)) if units else a.workers):
-                self.live[w] = self.take_process(w, fills and w == 0)
+                if w == 0 and self.core.GATES:  # (this run's first slot: whatever the queue holds)
+                    asked = time.time()
+                    self.slots[0] = self.core.GATES[0].take()
+                    self.core.waited(asked, time.time() - asked)
+                if self.hold(w, wait=False):  # (else its thread waits for one)
+                    self.live[w] = self.take_process(w, fills and w == 0)
         except Exception as e:  # (no launcher, or no processes or files left: reported as a later start's failure is)
             self.fail(e)
         if tests is None and not self.broken:
@@ -579,6 +625,10 @@ class Run:
             print(f"{sum(len(u.tests) for u in units)} tests in {len(units)} units"
                   + (f" ({own} of them a test in a process of its own)" if own else "") + f", {a.workers} workers"
                   + (f", each process for up to {' or '.join(recycle)}" if recycle else ""), file=sys.stderr)
+            for w in range(len(units), a.workers):  # more workers than units: their processes and slots are free now
+                proc, self.live[w] = self.live[w], None
+                if proc:
+                    self.retire(proc, last=w)
             threads = [threading.Thread(target=self.work, args=(w,)) for w in range(min(a.workers, len(units)))]
             for t in threads:
                 t.start()
@@ -599,6 +649,8 @@ class Run:
                 pass
         for proc in unused:
             self.end(proc)
+        for w in range(a.workers):
+            self.let_go(w)
         order = {t: i for i, t in enumerate(tests or ())}
         return [self.results[t] for t in sorted(self.results, key=lambda t: order.get(t, len(order)))] + self.extra
 

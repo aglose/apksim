@@ -11,7 +11,7 @@ and stays alive (with a child, and a JVM-style thread dump on SIGQUIT), and ever
 the end; *-docker ones run it through a stand-in `docker run` whose "container" is outside instrument.py's process
 group, as a real one is, and so ends only by `docker rm -f`; interrupt-* send instrument.py a SIGINT (Ctrl-C) instead;
 init-error-* list a class's initializationError, which --isolate and list-based shards leave out (--keep-class-errors).
-workers-* are --workers (docs/workers.md); "shares" plans its --shards split in this process.
+workers-* are --workers (docs/workers.md), auto-* the numbers instrument.py chooses, jobs-* APKSIM_JOBS (docs/parallel.md); "shares" plans its --shards split in this process.
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
 for docker clients (exec-docker: `docker exec`); descriptors runs more processes than it may have files open; account and account-reap check the sums
@@ -21,7 +21,7 @@ import argparse, concurrent.futures, contextlib, fcntl, gzip, io, json, math, os
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
-import accounting  # noqa: E402  (beside this script)
+import accounting, capacity  # noqa: E402  (beside this script)
 
 
 def selectors(s):
@@ -114,6 +114,12 @@ def fake_worker(args, e, sc, state):
         f.seek(0)
         me = len(f.read().split())
         fcntl.flock(f, fcntl.LOCK_UN)
+    counts = sc.startswith("jobs")  # (it uses a core while it boots and in its units, not between them)
+    if counts:
+        time.sleep(0.1)
+        busy("-")
+        COUNTED[0] = False
+        print("[apksim] pool: ready, 100 ms after the JVM started", file=sys.stderr, flush=True)
     ran = read_units = 0
     while True:
         head = sys.stdin.buffer.readline().decode().split()
@@ -149,7 +155,11 @@ def fake_worker(args, e, sc, state):
         while both and not listing and not both():
             time.sleep(0.01)
         began = time.process_time()
+        if counts:
+            busy("+")
         fake_run(args, unit, sc, state, worker=True)
+        if counts:
+            busy("-")
         ran += not listing
         if sc == "workers-noise":  # an app that prints another unit's end, its own with a wrong nonce, and half a line
             print(f"APKSIM_UNIT: {number} 1\nAPKSIM_UNIT: {nonce[::-1]} {number} 1 2\nhalf a line, APKSIM_UNIT: ", end="")
@@ -325,6 +335,9 @@ def burn(seconds):
     end = time.process_time() + seconds
     while time.process_time() < end:
         pass
+
+
+COUNTED = [False]  # jobs-*: this process is using a core now, until it ends
 
 
 def busy(sign):
@@ -629,9 +642,8 @@ SCENARIOS = {
     # -j auto and --shards auto: as many as the printed line says (checked against the processes started).
     "auto-shards": (0, range(1, 10_000), 9, []),
     "auto-isolate": (0, 10, 9, []),
-    # The same without any -j, and with a `docker run` launcher: sized for the engine's machine, not this one.
-    "default-isolate": (0, 10, 9, []),
-    "pool-docker-default": (0, 10, 9, []),
+    # With a `docker run` launcher: sized for the engine's machine, not this one.
+    "pool-docker-auto": (0, 10, 9, []),
     # APKSIM_JOBS: processes using a core at once, over the run's shards or its tests and its pool's boots.
     "jobs-shards": (0, 3, 9, []),
     "jobs-isolate": (0, 10, 9, []),
@@ -703,6 +715,16 @@ WORKERS = {
     "prepare-workers-old": (0, 2, 6, 9, []),
     # --recycle-tests 1: 100 processes and more, two or three pipes each, at 128 files open at most.
     "workers-descriptors": (0, tuple(range(100, 105)), 100, 100, []),
+    # --workers auto: as many as the printed line says (checked).
+    "auto-workers": (0, range(1, 10_000), 6, 9, []),
+    # APKSIM_JOBS (JOBS): four workers and two slots: two run everything, the others give up waiting when the queue is empty.
+    "jobs-workers": (0, 2, 6, 9, []),
+    # One slot, handed from each process to the next; C001's tests alone in processes that cannot boot ahead, then can.
+    "jobs-workers-recycle": (0, (3, 4, 5, 6), 6, 9, []),
+    "jobs-workers-alone": (0, (4, 5), 7, 9, []),
+    "jobs-workers-ahead": (0, (4, 5), 7, 9, []),
+    # Two runs of two workers on two slots, however they fall to them.
+    "jobs-two-worker-runs": (0, (1, 2), 6, 9, []),
 }
 SCENARIOS.update({sc: (status, None, entries, failed) for sc, (status, _, _, entries, failed) in WORKERS.items()})
 # --workers with what it cannot go with: the words its usage error must hold.
@@ -711,8 +733,12 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--workers 2 --reap-early 3": "--reap-early does not go", "--workers 2 --order suite": "--order does not go",
          "--workers 2 --exit": "--exit-marks does not go",
          "--workers 2 --group-seconds 3": "needs --timings", "--workers 2 --shards 2 --shard 0 -e numShards 3": "--shards sets",
-         "--workers 2 --replay-worker x.xml p.C#m": "in one process"}
-JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2}  # APKSIM_JOBS
+         "--workers 2 --replay-worker x.xml p.C#m": "in one process", "--workers auto --isolate": "one of them",
+         "--workers auto --shards auto": "use --workers auto", "--workers auto --shards 2": "give --shard I", "--workers 2 -j auto": "-j does not go"}
+JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2, "jobs-workers": 2, "jobs-workers-recycle": 1,
+        "jobs-workers-alone": 2, "jobs-workers-ahead": 4, "jobs-two-worker-runs": 2}  # APKSIM_JOBS
+# The slot-seconds these wait at least: a process boots for 0.1 s and each test takes 0.05 s.
+WAITS = {"jobs-shards": 0.2, "jobs-isolate": 0.2, "jobs-workers": 0.4, "jobs-workers-recycle": 0.4}
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
 SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
@@ -750,8 +776,8 @@ def extra_args(sc, d):
         return ["--isolate", "-j", "2"] + (["--test-timeout", "0"] if sc == "interrupt-pool" else [])
     if sc in ("pool-off", "pool-deep"):
         return ["--isolate", "-j", "3", "--prewarm", "off" if sc == "pool-off" else "5"]
-    if sc in ("auto-isolate", "jobs-one-isolate", "default-isolate", "pool-docker-default"):
-        return ["--isolate"] + (["-j", "auto"] if sc == "auto-isolate" else [])  # (-j is APKSIM_JOBS by default, else the machine's)
+    if sc in ("auto-isolate", "jobs-one-isolate", "pool-docker-auto"):
+        return ["--isolate"] + (["-j", "auto"] if sc != "jobs-one-isolate" else [])  # (-j is APKSIM_JOBS by default)
     if sc == "jobs-isolate":
         return ["--isolate", "-j", "4"]
     if sc == "isolate-phases":
@@ -830,9 +856,11 @@ def worker_args(sc, d):
         out += ["--retry-isolated", "1"]
     if sc in ("workers-hang", "workers-interrupt"):
         out += ["--test-timeout", "2" if sc == "workers-hang" else "0"]
-    if sc.startswith("workers-recycle"):
+    if sc in ("auto-workers", "jobs-workers"):
+        out[1] = "auto" if sc == "auto-workers" else "4"
+    if sc.startswith(("workers-recycle", "jobs-workers-recycle")):
         out += ["--recycle-seconds", "0.0001"] if sc.endswith("seconds") else ["--recycle-tests", "3"]
-    if sc in ("workers-alone", "workers-account"):
+    if sc in ("workers-alone", "workers-account", "jobs-workers-alone", "jobs-workers-ahead"):
         out += ["--isolate-classes", "C001$"]
     if sc == "workers-descriptors":
         out[1], out[3] = "4", "1"
@@ -864,6 +892,8 @@ def check_workers_account(sc, xargs, values, run, stderr):
     """A --workers run's account: its slots are its workers, never more of them busy than there are, and no advice that is
     for shards; each test's CPU is its unit's, and only a test alone in its process has that process's memory."""
     slots = xargs[xargs.index("--workers") + 1] if "--workers" in xargs else "1"  # (--replay-worker: one process)
+    if slots == "auto":
+        slots = run.get("apksim.run.slots", "0")
     busy, wall = (float(run.get("apksim.run." + k, 0)) for k in ("slot_seconds_busy", "wall_seconds"))
     block = stderr[stderr.rfind("what bounded this run:"):].split("\n\n")[0]
     out = [p for p, bad in [
@@ -893,7 +923,7 @@ def check_workers(sc, d, texts, values, stderr):
     units_run = [(n, u) for n, u in ran if u != "list"]
     if sc == "workers-interrupt":
         return []
-    out = [] if len(started) in (processes if isinstance(processes, tuple) else (processes,)) else [f"{len(started)} processes, expected {processes}"]
+    out = [] if len(started) in (processes if isinstance(processes, (tuple, range)) else (processes,)) else [f"{len(started)} processes, expected {processes}"]
     if len(units_run) not in (units if isinstance(units, tuple) else (units,)):
         out.append(f"{len(units_run)} units, expected {units}: {units_run}")
     if [u for _, u in ran].count("list") != (0 if sc == "workers-replay" or sc.endswith("workers-affected") else 1):
@@ -914,7 +944,7 @@ def check_workers(sc, d, texts, values, stderr):
         out.append(f"the failure does not show the hang: {texts['p.C000#m1'][:500]}")
     if sc == "workers-startup" and (len(values) < 9 or not all("not run" in texts[t] for t in places)):
         out.append(f"not every test is reported as not run: {sorted(values)}")
-    if sc == "workers-alone":
+    if sc in ("workers-alone", "jobs-workers-alone", "jobs-workers-ahead"):
         shared = [n for n, u in units_run if "C001" not in u]
         alone = [n for n, u in units_run if "C001" in u]
         if len(set(alone)) != 3 or set(alone) & set(shared):
@@ -1031,7 +1061,7 @@ def run_scenario(item):
                 "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
                + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs)
         other = None
-        if sc == "jobs-two-runs":
+        if sc.startswith("jobs-two"):
             os.makedirs(os.path.join(d, "other"))
             other = subprocess.Popen([os.path.join(d, "other.xml") if w == xml else w for w in cmd],
                                      env=dict(env, CHECK_DIR=os.path.join(d, "other")), stdout=subprocess.DEVNULL,
@@ -1068,6 +1098,7 @@ def run_scenario(item):
                   (c.find("failure").text or "") if c.find("failure") is not None else "")
                  for c in ET.parse(xml).iter("testcase")] if os.path.exists(xml) else []
         texts = {f"{c}#{m}": t for c, m, _, t in cases}
+        held = capacity.Gate(9, folder=os.path.join(d, "jobs")).usage()[::2] if sc in JOBS else ()
         props = {f"{c.get('classname')}#{c.get('name')}": {q.get("name") for q in c.iter("property")}
                  for c in ET.parse(xml).iter("testcase")} if os.path.exists(xml) else {}
         values = {f"{c.get('classname')}#{c.get('name')}": {q.get("name"): q.get("value") for q in c.iter("property")}
@@ -1240,13 +1271,23 @@ def run_scenario(item):
             ("the failure text lacks the dying process's stderr", sc == "pool-dies-waiting"
              and not any("dies while waiting for its test" in t for t in texts.values())),
             ("the other run failed", other != 0),
-            (f"{most_busy(os.path.join(d, 'busy'))} processes busy at once, expected {JOBS.get(sc)}",
-             sc in JOBS and most_busy(os.path.join(d, "busy")) != JOBS[sc]),
+            (f"{most_busy(os.path.join(d, 'busy'))} processes busy at once, expected {JOBS.get(sc)}", sc in JOBS
+             # (How many of the booted ahead get a slot is a matter of time.)
+             and not (1 if sc in ("jobs-workers-ahead", "jobs-two-worker-runs") else JOBS[sc]) <= most_busy(os.path.join(d, "busy")) <= JOBS[sc]),
+            (f"slots left held: {held}", any(held)),
+            (f"waited {run.get('apksim.run.slot_seconds_waiting')} slot-seconds for APKSIM_JOBS={run.get('apksim.run.jobs')}", bool(run) and
+             (float(run.get("apksim.run.slot_seconds_waiting", -1)) < WAITS.get(sc, 0) or run.get("apksim.run.jobs") != str(JOBS[sc])
+              if sc in JOBS else "apksim.run.jobs" in run)),
+            (f"{run.get('apksim.run.slots')} slots: busy, idle and waiting are not the run's time", bool(run)
+             and sum(float(run.get(f"apksim.run.slot_seconds_{k}", 0)) for k in ("busy", "idle", "waiting"))
+             > int(run["apksim.run.slots"]) * float(run["apksim.run.wall_seconds"]) + 0.05 * len(calls)),
             (f"{len(calls) // 2} processes, not the number printed", sc == "auto-shards"
              and not re.search(rf"^\d.* cores?\b.*: {len(calls) // 2} shards?$", err, re.M)),
-            ("the number of processes not printed", sc in ("auto-isolate", "default-isolate")
+            ("not as many workers as printed", sc == "auto-workers" and not re.search(
+                rf"^\d.* cores?\b.*: {len(read(os.path.join(d, 'workers')).split())} workers?$", err, re.M)),
+            ("the number of processes not printed", sc == "auto-isolate"
              and not re.search(r"^\d.* cores?\b.*: \d+ process(es)? at a time, \d+ booted ahead$", err, re.M)),
-            ("not sized for the container engine's machine", sc == "pool-docker-default"
+            ("not sized for the container engine's machine", sc == "pool-docker-auto"
              and "5 cores, 11 GB (the container engine's): 3 processes at a time, 6 booted ahead\n" not in err),
             ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
              and not any("timed out after 2 s" in t for t in texts.values())),
@@ -1272,12 +1313,14 @@ class FakeMachine:
         return self.end_stress
 
 
-def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, containers=False, listing=3.0, lost=0, units=None):
+def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, containers=False, listing=3.0, lost=0, units=None, waits=(),
+            **more):
     """accounting's report on a made-up run: [turns] as (start, end, longest test's seconds), each a process of five
     tests that used [cpu] CPU-s and held [peak_mb], after a listing of [listing] s."""
     account = accounting.Account()
     account.at, account.machine, account.containers = 0.0, machine, containers
     account.stress = {k: 0 for k in machine.end_stress}
+    account.waits = list(waits)
     if listing:
         account.turns.append(accounting.Turn(0.0, listing, {("p.C", "listed"): [0.1, 0.2]}, True))
     for n, (start, end, longest) in enumerate(turns):
@@ -1291,7 +1334,7 @@ def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, contai
         q.reaped, q.ended = True, end
         if not containers and n >= lost:
             q.cpu, q.peak = cpu, peak_mb * 2 ** 20
-    return account.report(slots, flag, timings, at=max(t[1] for t in turns), units=units)
+    return account.report(slots, flag, timings, at=max(t[1] for t in turns), units=units, **more)
 
 
 def check_limits():
@@ -1336,6 +1379,17 @@ def check_limits():
         ("the same, the last a retry", "tail", "1 started then", made_up(stay + [(43.5, 80.0, 10.0)], 4, "--workers", FakeMachine(busy=9.5), 20, units=40)),
         ("the same, a test that leaves little to gain", "tail", "fewer left than slots",
          made_up([(0.0, 9.0, 1.0)] * 3 + [(0.0, 14.0, 10.1)], 4, "--workers", FakeMachine(busy=9.5), 15, units=40, listing=0)),
+        # APKSIM_JOBS: four of eight slots without one throughout; then little of it; then cores that are full all the same.
+        ("slots held back", "budget", "APKSIM_JOBS=4: slots that had work had no process for 160 of 344 slot-seconds, while about 6 of",
+         made_up(full, 8, "-j", FakeMachine(busy=6.2), 6, waits=[(3.0, 43.0)] * 4, budget=(4, False))),
+        ("the same, by auto, cores not free", "budget", "(auto): slots that had work had no process for 160 of 344 slot-seconds",
+         made_up(full, 8, "-j", FakeMachine(busy=9.6), 6, waits=[(3.0, 43.0)] * 4, budget=(4, True))),
+        ("the same, full cores", "cpu", "", made_up(full, 8, "-j", FakeMachine(busy=11.0), 14, waits=[(3.0, 43.0)] * 4, budget=(4, True))),
+        ("a budget that held nothing back", "slots", "try -j 7, with APKSIM_JOBS=7 or more",
+         made_up(full, 4, "-j", FakeMachine(busy=6.2), 6, budget=(4, False), auto=True)),
+        ("a budget with room", "slots", "try --workers 7 (auto gave 4, for tests that compute more)",
+         made_up(stay, 4, "--workers", FakeMachine(busy=6.2), 48, units=40, budget=(10, True), auto=True)),
+        ("containers held back", "budget", "", made_up(full, 8, "-j", FakeMachine(), 6, containers=True, waits=[(3.0, 43.0)] * 4, budget=(4, False))),
         ("containers", None, "", made_up(full, 4, "-j", FakeMachine(busy=6.2), 6, containers=True)),
         ("containers, one long test", "longest-test", "", made_up([(3.0, 34.5, 30.0), (3.0, 20.0, 2.0)], 2, "-j", FakeMachine(), 9, containers=True)),
     ]:
@@ -1351,6 +1405,15 @@ def check_limits():
                       ("processes", 32), ("together", 2000 * 2 ** 20), ("most", 4)):
         if abs(r[key] - want) > 0.01:
             problems.append(f"{key} {r[key]}, expected {want}")
+    # Neither busy nor idle, and no tail: 100 s in line before the listing (no floor either), then a slot that gets nothing.
+    late = [(s + 100, e + 100, x) for s, e, x in full]
+    r = made_up(late, 5, "-j", FakeMachine(), 6, listing=0, waits=[(0.0, 103.0)] * 5 + [(103.0, 143.0)], budget=(4, False))
+    for key, want in (("wall", 143), ("busy", 160), ("idle", 0), ("waiting", 555), ("tail", 0), ("most", 4), ("floor", 2.0)):
+        if abs(r[key] - want) > 0.01:
+            problems.append(f"waiting for APKSIM_JOBS: {key} {r[key]}, expected {want}")
+    r = made_up(shards, 4, "--shards", FakeMachine(), 20, listing=0, waits=[(12.0, 13.5)], budget=(4, False))
+    if abs(r["tail"] - 23) > 0.01 or abs(r["tail_busy"] - 24.5) > 0.01:
+        problems.append(f"a wait at the end: tail {r['tail']}, {r['tail_busy']} of it busy, expected 23 and 24.5")
     r = made_up(shards, 4, "--shards", FakeMachine(), 20, listing=0)
     if abs(r["tail"] - 24) > 0.01 or abs(r["idle"] - 69) > 0.01:
         problems.append(f"shards: tail {r['tail']}, idle {r['idle']}, expected 24 and 69")
@@ -1463,13 +1526,13 @@ if sys.argv[1:2] in (["--fake"], ["--fake-docker"]):
     # system: a SIGQUIT that whatever started the check ignores, as a shell's `&` does, ends the stand-in too.)
     signal.signal(signal.SIGQUIT, lambda sig, _: os._exit(128 + sig))
 if len(sys.argv) > 1 and sys.argv[1] == "--fake":
-    counted = os.environ["CHECK_SCENARIO"].startswith("jobs")
-    if counted:
+    COUNTED[0] = os.environ["CHECK_SCENARIO"].startswith("jobs")
+    if COUNTED[0]:
         busy("+")
     try:
         fake()
     finally:
-        if counted:
+        if COUNTED[0]:
             sys.stdout.flush()
             busy("-")
 elif len(sys.argv) > 1 and sys.argv[1] == "--fake-docker":

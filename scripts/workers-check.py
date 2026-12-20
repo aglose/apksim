@@ -10,11 +10,13 @@ run before them in it kept its result; every entry says which worker ran the tes
 process ran more tests than --recycle-tests allows; the suite's run listener heard one run start in each process, and one
 finish in each that ended by itself (the test app's RecordingListener, through --test-outputs); the failing test's
 bundle has worker.txt and a repro.sh that does not name --test-worker; and --replay-worker runs the same tests in the
-same order before it, and it fails again. With --apksim (the Linux image), APP and TEST are paths that apksim sees and
+same order before it, and it fails again. Then --workers auto on a budget of WORKERS slots (APKSIM_JOBS, docs/parallel.md): the same
+results, never more slots held, and none once it is over. With --apksim (the Linux image), APP and TEST are paths that apksim sees and
 --local is the folder they are in here. Exits 1 on any problem.
 """
-import argparse, glob, os, shutil, subprocess, sys, tempfile
+import argparse, glob, os, re, shutil, subprocess, sys, tempfile, threading
 import xml.etree.ElementTree as ET
+import capacity
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = "dev.apksim.composeapp."
@@ -28,7 +30,7 @@ RECYCLE = 20
 KEYS = ("worker", "worker_process", "worker_unit", "worker_position")
 
 
-def run(a, name, out_local, out_seen, options):
+def run(a, name, out_local, out_seen, options, env=None):
     """One instrument.py run: (exit status, {(class, method): (result, where it ran, failure text, bundle)}, its XML)."""
     xml = os.path.join(out_local, name + ".xml")
     cmd = [sys.executable, os.path.join(HERE, "instrument.py"), a.app, a.test, "--xml", xml, "-e", "failOnPurpose", "true",
@@ -36,7 +38,8 @@ def run(a, name, out_local, out_seen, options):
     if a.apksim:
         cmd += ["--apksim", a.apksim, "--bundles-local", os.path.join(out_local, name + "-bundles")]
     cmd += ["--", "--test-outputs", os.path.join(out_seen, name + "-outputs")]
-    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                       env=dict(os.environ, **(env or {})))
     with open(os.path.join(out_local, name + ".log"), "w") as f:
         f.write(p.stdout + p.stderr)
     cases, problems = {}, []
@@ -51,6 +54,35 @@ def run(a, name, out_local, out_seen, options):
                     (failure.text or "") if failure is not None else "", props.get("apksim.bundle"))
     print(f"{name}: exit {p.returncode}, {len(cases)} tests", file=sys.stderr)
     return p.returncode, cases, xml, problems
+
+
+def budgeted(a, out_local, out_seen, only, one):
+    """What is wrong with a --workers auto run whose processes share a.n slots of APKSIM_JOBS; [one]: the one-process run's results."""
+    jobs = os.path.join(out_local, "jobs")
+    gate, most, over = capacity.Gate(a.n, folder=jobs), [0], threading.Event()
+
+    def look():
+        while not over.wait(0.05):
+            most[0] = max(most[0], gate.usage()[0])
+    t = threading.Thread(target=look)
+    t.start()
+    try:
+        code, got, _, problems = run(a, "budget", out_local, out_seen, only + ["--workers", "auto", "--group-size", str(RECYCLE), "--recycle-tests", str(RECYCLE)],
+                                     dict(APKSIM_JOBS=str(a.n), APKSIM_JOBS_DIR=jobs))
+    finally:
+        over.set()
+        t.join()
+    with open(os.path.join(out_local, "budget.log")) as f:
+        log = f.read()
+    if code != 1 or {t: r[0] for t, r in got.items()} != {t: r[0] for t, r in one.items()}:
+        problems.append(f"--workers auto: exit {code}, other results than one process for "
+                        f"{sorted(t for t in set(one) | set(got) if one.get(t, (0,))[0] != got.get(t, (0,))[0])}")
+    sized = re.search(r"^\d.* cores?\b.*: (\d+) workers?$", log, re.M)
+    if not sized or not 1 <= int(sized[1]) <= a.n or {r[1][0] for r in got.values() if r[1]} - set(range(1, int(sized[1]) + 1)):
+        problems.append(f"--workers auto with APKSIM_JOBS={a.n}: {sized[0] if sized else 'no number of workers printed'}")
+    if not 1 <= most[0] <= a.n or gate.usage()[::2] != (0, 0):
+        problems.append(f"APKSIM_JOBS={a.n}: {most[0]:g} slots held at most, {gate.usage()} held and waiting after the run")
+    return problems
 
 
 def main():
@@ -114,11 +146,12 @@ def main():
     order = [t for _, t in sorted((r[1][3], t) for t, r in again.items() if r[1])]
     if order != [t for _, t in before] + [FAILS] or again.get(FAILS, (None,))[0] != "failed":
         problems.append(f"--replay-worker ran {order} and {FAILS[1]} {again.get(FAILS, (None,))[0]}; expected {before} before it")
+    problems += budgeted(a, out_local, out_seen, only, one)
     for line in problems:
         print("FAIL " + line)
     if not problems:
         print(f"ok: {len(got)} tests, the same results in one process and in {len(processes)} processes of {a.n} workers; the "
-              f"failing one replayed after the {len(before)} before it")
+              f"failing one replayed after the {len(before)} before it; the same with --workers auto on {a.n} slots of APKSIM_JOBS")
         shutil.rmtree(out_local, ignore_errors=True)
     else:
         print(f"logs in {out_local}")

@@ -88,15 +88,18 @@ APKs' caches once first with apksim's `--prepare`: in the listing process with `
 `--workers` in the first worker (`--test-worker --prepare`: `Prepare.beside` from its start, `Prepare.await` before its
 listing's end line, and `Bundles.repro` leaves the option out: with it the launch would run nothing). For accounting.py a fill is a listing turn, so it comes before the tests and is in the floor
 (docs/parallel.md "A machine's first run", translator-and-caches.md `Prepare`; `instrument-check.py`'s `prepare-*`).
-`-j auto` and `--shards auto` (`size_run`) take their numbers from `scripts/capacity.py`: `machine()` (affinity, cgroup v2
+`-j auto`, `--shards auto` and `--workers auto` (`size_run`, before `workers.check` and `prepares` read the numbers) take their numbers from `scripts/capacity.py`: `machine()` (affinity, cgroup v2
 and v1 limits up to the visible root, sysctl's core kinds and `kern.memorystatus_level`; all through injectable paths),
 `shards()` and `jobs()` (the constants at the top are measured: docs/parallel.md "Sized to the machine"), each returning
-the reason that is printed. `-j` is `auto` unless given (`MOST_JOBS`, 8, at most; it was `min(4, cores // 3)`, which counted
-a limited container's host and gave 1 on 4 cores), `--shards` stays 1. With a container launcher in `--apksim`
-`tests_machine` asks the engine instead (`engine_machine`: `docker info`), and the old default is what is left when it does not answer. `APKSIM_JOBS=N|auto` is one budget of processes for every instrument.py whose state folder (or
+the reason that is printed. Without `-j` it is `default_jobs()`, `min(4, cores // 3)` of the host, as before: `auto` as the default was
+tried and taken back, since only a 12-core Mac was measured. With a container launcher in `--apksim`
+`tests_machine` asks the engine instead (`engine_machine`: `docker info`). `APKSIM_JOBS=N|auto` is one budget of processes for every instrument.py whose state folder (or
 `APKSIM_JOBS_DIR`) is the same: `apksim()` runs `run_apksim()` on a slot of `GATES[0]`, so every process goes through
 that one place, and `Pool._start` boots ahead only on `try_take(spare=1)`, holding a place in `GATES[1]` (`jobs/pool`) until
-the hand-over. `capacity.Gate` is the interface: `take(slots, memory)` waits first come first served, `try_take` never
+the hand-over (`slots_ahead`, which `workers.Run.top_up` uses too). With `--workers` the slot is the worker's, not the process's (`Run.hold`, `let_go`): taken before
+it takes a unit, so that no unit waits with it, kept over its processes, and given up when the queue is empty; `take(wanted=)` ends a wait whose queue has been
+emptied (`wanted` runs under the gate's lock and takes none, as `top_up` calls the gate under `Run.lock`). `ACCOUNT.waited` gets every wait: `accounting.py`
+counts it apart from busy and idle, as work in hand for the tail, and takes it out of the floor. `capacity.Gate` is the interface: `take(slots, memory)` waits first come first served, `try_take` never
 waits nor passes a waiter, `Slot.release()`; weights may be fractions; with a folder it works over processes: each held
 slot and each waiting run is a `claim-N` file its owner keeps `flock`ed, its weight or ticket in it, all read and
 written under the `lock` file, so a killed owner's claim is free at once and no PID is read. A waiter touches its

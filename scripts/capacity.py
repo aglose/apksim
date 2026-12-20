@@ -6,8 +6,8 @@ Three parts, used by instrument.py:
 
 - machine(): the cores and the memory this process may use. A container's cgroup limits count (os.cpu_count() gives the
   host's cores inside a container limited to 4), and so do the process's CPU affinity and a Mac's efficiency cores.
-- shards(), jobs() and budget(): how many test processes that is (--shards auto, -j auto and the pool beside it, APKSIM_JOBS=auto), from what a test
-  process was measured to take. Each returns the reason too, to print.
+- shards(), jobs() and budget(): how many test processes that is (--shards auto and --workers auto, -j auto and the pool
+  beside it, APKSIM_JOBS=auto), from what a test process was measured to take. Each returns the reason too, to print.
 - Gate: take() a slot before a process starts, release() it when the process has ended. First come, first served, for
   the threads of one process, or, given a folder, for every process on the machine that uses that folder (APKSIM_JOBS).
 
@@ -18,10 +18,9 @@ import collections, contextlib, fcntl, json, math, os, re, subprocess, sys, thre
 
 # What a test process takes, measured on the test app's suite (docs/parallel.md "Sized to the machine").
 EFFICIENCY_CORE = 0.5  # an efficiency core counts as half a core
-SHARD_CORES = 1.25     # cores per process of --shards
+SHARD_CORES = 1.25     # cores per process of --shards or --workers
 JOB_CORES = 1.5        # cores per -j of --isolate, the boots ahead of it included
 SLOT_CORES = 1.0       # cores per process of APKSIM_JOBS=auto, whatever it runs
-MOST_JOBS = 8          # -j when nothing is said: no more than has been tried, on however many cores
 SHARD_MEMORY = 800e6   # bytes of a process that runs a share of a suite
 JOB_MEMORY = 500e6     # bytes of a process that runs one test or a group
 POOLED_MEMORY = 300e6  # bytes of a process booted ahead (--prewarm), waiting for its test
@@ -201,7 +200,7 @@ def _fit(m, cores):
 
 
 def shards(m, seconds=None):
-    """(N, reason) for --shards auto on Machine [m]. [seconds]: the suite's measured test time, when known: a short suite
+    """(N, reason) for --shards auto and --workers auto on Machine [m]. [seconds]: the suite's measured test time, when known: a short suite
     gets fewer, since each process has its start to earn back."""
     n, why = _fit(m, SHARD_CORES)
     if seconds is not None and max(1, math.ceil(seconds / SHARD_WORK)) < n:
@@ -282,21 +281,27 @@ class Gate:
             with self._locked():  # (a folder that cannot be locked fails here, not at the first start)
                 pass
 
-    def take(self, slots=1, memory=0):
+    def take(self, slots=1, memory=0, wanted=None):
+        """A Slot, waiting for it; or None as soon as [wanted]() is false, seen within half a second. That is called with
+        this gate's own lock held: it may take no lock that is held around a call of this gate."""
         start, me, place = time.monotonic(), object(), [None, 0]
         with self._cond:
             self._line.append(me)
             try:
                 while True:
+                    if wanted and not wanted():
+                        if place[0]:  # (its place in the folder's line)
+                            self._drop(place[0][0])
+                        return None
                     if self._line[0] is me:
                         claim = self._admit(slots, memory, place)
                         if claim:
                             return self._slot(slots, memory, time.monotonic() - start, claim)
                         # A release in this process wakes it at once; another's is seen at the next look: every 50 ms by
                         # the first in the folder's line, less often by those behind it.
-                        self._cond.wait(min(0.5, 0.05 * (1 + place[1])) if self.folder else None)
+                        self._cond.wait(min(0.5, 0.05 * (1 + place[1])) if self.folder else 0.5 if wanted else None)
                     else:
-                        self._cond.wait()
+                        self._cond.wait(0.5 if wanted else None)
             finally:
                 self._line.remove(me)
                 self._cond.notify_all()
@@ -325,12 +330,16 @@ class Gate:
 
     def _release(self, slot):
         if slot._claim is not True:
-            # (unlocked, not only closed: a process another thread is forking right now has a copy until it execs)
-            fcntl.flock(slot._claim, fcntl.LOCK_UN)
-            slot._claim.close()
+            self._drop(slot._claim)
         with self._cond:
             self._held.pop(slot, None)
             self._cond.notify_all()
+
+    @staticmethod
+    def _drop(claim):
+        # (unlocked, not only closed: a process another thread is forking right now has a copy until it execs)
+        fcntl.flock(claim, fcntl.LOCK_UN)
+        claim.close()
 
     def _fits(self, held, slots, memory, spare):
         return not held and not spare or (
@@ -453,7 +462,7 @@ def main(argv):
                               in_use=dict(slots=gate.slots, held=held, waiting=waiting) if gate else None)))
         return
     print(describe(m) + (f", {_gb(m.available)} of it free now" if m.available is not None else ""))
-    print(f"--shards auto: {n}; -j auto (--isolate): {j}, with {pool} processes booted ahead; APKSIM_JOBS=auto: {budget(m)[0]}")
+    print(f"--shards auto, --workers auto: {n}; -j auto (--isolate): {j}, with {pool} processes booted ahead; APKSIM_JOBS=auto: {budget(m)[0]}")
     if gate:
         print(f"APKSIM_JOBS: {held:g} of {gate.slots} slots held, {waiting} runs waiting ({gate.folder})")
 

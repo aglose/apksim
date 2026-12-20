@@ -127,6 +127,22 @@ def threads(gate, name):
         t.join()
     check(f"{name}: one at a time, then two", (alone, most[0]), (1, 2))
     check(f"{name}: in order", order[:4] + sorted(order[4:]), list(range(8)))
+    # Waiters that stop wanting a slot: they leave the line, the first and one behind it, and the one who still waits goes on.
+    held, wanted, got = [gate.take(), gate.take()], threading.Event(), {}
+    ts = [threading.Thread(target=lambda i=i, w=w: got.__setitem__(i, gate.take(wanted=w))) for i, w in
+          enumerate((lambda: not wanted.is_set(), lambda: not wanted.is_set(), None))]
+    for i, t in enumerate(ts):
+        t.start()
+        wait_for(lambda: len(gate._line) == i + 1)
+    wanted.set()
+    for t in ts[:2]:
+        t.join(20)
+    check(f"{name}: no slot for who wants none any more", (got, gate.usage()[0], len(gate._line)), ({0: None, 1: None}, 2, 1))
+    held[0].release()
+    ts[2].join(20)
+    check(f"{name}: the one behind them gets it", bool(got.get(2)), True)
+    for s in (held[1], got[2]):
+        s.release()
     check(f"{name}: all given back", gate.usage(), (0, 0, 0))
 
 
@@ -280,9 +296,9 @@ def settings(d):
 
 
 def sized(d):
-    """What instrument.py makes of its options on a Machine (size_run): -j, the pool and the shards."""
+    """What instrument.py makes of its options on a Machine (size_run): -j, the pool, and the shards or the workers."""
     def run(m, jobs=None, apksim=None, isolate=True, **given):
-        a = argparse.Namespace(**dict(dict(j=None, shards=1, shard=None, prewarm=None, timings=[], apksim=apksim, isolate=isolate), **given))
+        a = argparse.Namespace(**dict(dict(j=None, shards=1, shard=None, workers=None, replay_worker=None, prewarm=None, timings=[], apksim=apksim, isolate=isolate), **given))
         os.environ.pop("APKSIM_JOBS", None)
         if jobs:
             os.environ.update(APKSIM_JOBS=jobs, APKSIM_JOBS_DIR=os.path.join(d, "sized"))
@@ -295,7 +311,7 @@ def sized(d):
         finally:
             capacity.machine = here
             os.environ.pop("APKSIM_JOBS", None)
-        return a.j, a.prewarm, a.shards
+        return a.j, a.prewarm, a.workers or a.shards
 
     class Refused(Exception):
         pass
@@ -303,15 +319,25 @@ def sized(d):
     def refuse(text):
         raise Refused(text)
     big, mid = capacity.Machine(64, 64, 0, 256 * GB, None, ""), capacity.Machine(12, 8, 4, 24 * GB, 16 * GB, "")
-    check("-j without a word: no more than was tried", run(big), (8, "16", 1))
+    before = max(1, min(4, (os.cpu_count() or 2) // 3))
+    check("-j without a word: as before there was an auto", (run(big), run(mid)), ((before, "on", 1),) * 2)
     check("-j auto: the whole machine", run(big, j="auto"), (42, "84", 1))
-    check("-j without a word, 12 cores", run(mid), (6, "12", 1))
+    check("-j auto, 12 cores", run(mid, j="auto"), (6, "12", 1))
     check("numbers given win", run(mid, j=3, prewarm="2", shards=5), (3, "2", 5))
     check("--shards auto", run(mid, isolate=False, shards="auto")[2], 8)
-    check("APKSIM_JOBS=auto: -j as without it", run(mid, "auto"), (6, "12", 1))
-    check("APKSIM_JOBS=auto, 64 cores: no more than was tried", run(big, "auto"), (8, "16", 1))
+    check("--workers auto: as --shards auto", run(mid, isolate=False, workers="auto")[2], 8)
+    xml = os.path.join(d, "timings.xml")
+    with open(xml, "w") as f:
+        f.write('<testsuite><testcase classname="C" name="m" time="55"/></testsuite>')
+    check("--workers auto of a short suite, and of a machine's share of it",
+          [run(mid, isolate=False, workers="auto", timings=[xml], **x)[2] for x in ({}, dict(shards=3, shard=0))], [6, 2])
+    check("auto for both, or with --isolate or --shard", ["auto" in run(mid, **x) for x in (
+        dict(isolate=False, workers="auto", shards="auto"), dict(isolate=False, workers=2, shards="auto"), dict(workers="auto"),
+        dict(isolate=False, shards="auto", shard=0))], [True] * 4)
+    check("APKSIM_JOBS=auto: -j as without it", run(mid, "auto"), (before, "on", 1))
     check("APKSIM_JOBS=3: -j is 3", run(mid, "3"), (3, "on", 1))
-    check("APKSIM_JOBS=3: auto is 3 at most", (run(mid, "3", j="auto")[0], run(mid, "3", isolate=False, shards="auto")[2]), (3, 3))
+    check("APKSIM_JOBS=3: auto is 3 at most", [run(mid, "3", j="auto")[0]] + [
+        run(mid, "3", isolate=False, **{o: "auto"})[2] for o in ("shards", "workers")], [3] * 3)
 
     # A container launcher: the engine's machine, which `docker info` tells.
     docker = os.path.join(d, "docker")
@@ -322,17 +348,17 @@ def sized(d):
         os.chmod(docker, 0o755)
     engine(f'[ "$*" = "--context ci info --format {{{{.NCPU}}}} {{{{.MemTotal}}}}" ] && echo 4 {8 * GB}')
     launcher = f"{docker} --context ci run --rm --cpus 1 apksim:ci"
-    check("docker: the engine's 4 cores", run(mid, apksim=launcher), (2, "4", 1))
+    check("docker: the engine's 4 cores", run(mid, apksim=launcher, j="auto"), (2, "4", 1))
     check("docker exec", run(mid, apksim=f"{docker} --context ci exec sim apksim", j="auto"), (2, "4", 1))
     check("docker: --shards auto", run(mid, apksim=launcher, isolate=False, shards="auto")[2], 3)
+    check("docker: --workers auto", run(mid, apksim=launcher, isolate=False, workers="auto")[2], 3)
     run(mid, "auto", launcher)
     check("docker: APKSIM_JOBS=auto", instrument.GATES[0].slots, 4)
     engine("echo 0 0; exit 1\n")  # (what docker prints without its daemon)
-    before = max(1, min(4, (os.cpu_count() or 2) // 3))
-    check("docker does not answer: the default of before", run(mid, apksim=launcher), (before, str(2 * before), 1))
+    check("docker does not answer: without auto nothing asks it", run(mid, apksim=launcher), (before, "on", 1))
     check("docker does not answer: a number works", run(mid, "3", launcher), (3, "on", 1))
     check("docker does not answer: auto is refused", ["give a number" in run(mid, *x[0], **x[1]) for x in (
-        ((None, launcher), dict(j="auto")), ((None, launcher, False), dict(shards="auto")), (("auto", launcher), {}))], [True] * 3)
+        ((None, launcher), dict(j="auto")), ((None, launcher, False), dict(shards="auto")), ((None, launcher, False), dict(workers="auto")), (("auto", launcher), {}))], [True] * 4)
     instrument.GATES[:] = []
 
 

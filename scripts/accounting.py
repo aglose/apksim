@@ -11,6 +11,8 @@ What the figures are:
 - slots: -j, the workers, or the shards running here, or one. A slot is busy from a process getting its test (a pooled
   one's hand-over, a cold one's start) to its exit, the listing and a fill of the APKs' caches included; --reap-early frees it at the result. A process
   of --workers has its worker's from its first unit to its exit, or until the next one takes over from it.
+- waiting: the time a slot had work and no process, because APKSIM_JOBS (capacity.py) had none to give it yet. Neither busy
+  nor idle: the run had work for it, and more of its own slots would wait too.
 - CPU: user + system seconds of every process reaped, pooled ones that got no test too, each counted once. A
   docker client's CPU and memory are not its container's, so with one there are no such figures at all.
 - memory: ru_maxrss, a process's peak resident size, and on a Mac its peak footprint too (what Activity Monitor calls
@@ -222,6 +224,7 @@ class Account:
     def __init__(self):
         self.lock = threading.Lock()
         self.processes, self.turns, self.cpu_marks = [], [], []
+        self.waits = []  # (start, end) of each wait for a slot of APKSIM_JOBS
         self.error = None  # the first error in a hook: the run's figures are not to be trusted
         self.containers, self.machine, self.at, self.stress = False, None, None, {}
 
@@ -295,14 +298,21 @@ class Account:
             if mark:
                 self.cpu_marks.append(mark)
 
-    def report(self, slots, flag, timings=False, at=None, units=None):
+    @observes
+    def waited(self, start, end):
+        """A slot had work from [start] to [end], and waited for APKSIM_JOBS to let a process run."""
+        with self.lock:
+            self.waits.append((start, end))
+
+    def report(self, slots, flag, timings=False, at=None, units=None, auto=False, budget=None):
         """The run's figures as a dict, or None when no test started. [flag]: what sets the slots ("-j", "--shards",
         "--workers", or None for one process, "--shard" for one shard of several machines', "--replay-worker" for the one
         process of a replay). [timings]: --timings was given. [units]: how many pieces of work the processes were handed,
-        where that is not one each (--workers)."""
+        where that is not one each (--workers). [auto]: `auto` chose [slots]. [budget]: APKSIM_JOBS' (slots, whether `auto`
+        chose them), or None."""
         end = time.time() if at is None else at
         with self.lock:
-            turns, procs = list(self.turns), list(self.processes)
+            turns, procs, waits = list(self.turns), list(self.processes), list(self.waits)
             marks = sorted(self.cpu_marks, key=lambda m: m[0])
         runs = [t for t in turns if not t.listing]
         tests = {k for t in runs for k in t.tests}
@@ -312,23 +322,26 @@ class Account:
             marks.append(self.machine.cpu())
         wall = max(0.001, end - self.at)
         r = {"wall": wall, "slots": slots, "flag": flag, "timings": timings, "tests": len(tests), "processes": len(procs),
-             "units": len(runs) if units is None else units, "containers": self.containers}
+             "units": len(runs) if units is None else units, "containers": self.containers,
+             "auto": auto, "budget": budget, "waiting": sum(e - s for s, e in waits)}
         r["cores"] = self.machine.cores if self.machine else float(os.cpu_count() or 1)
         r["busy"] = sum(t.end - t.start for t in turns)
-        r["idle"] = max(0.0, slots * wall - r["busy"])
+        r["idle"] = max(0.0, slots * wall - r["busy"] - r["waiting"])
         r["first_test"] = max(0.0, min(m[0] for t in runs for m in t.tests.values()) - self.at)
         # Slots busy over time: the most at once, and when all of them last were.
-        steps = sorted([(t.start, 1) for t in turns] + [(t.end, -1) for t in turns])
-        now, r["most"], full = 0, 0, None
-        for when, step in steps:
+        # (One that waits for APKSIM_JOBS has work: the tail, which is for want of work, has not begun.)
+        steps = sorted([(t.start, 1, 1) for t in turns] + [(t.end, -1, -1) for t in turns]
+                       + [(s, 1, 0) for s, e in waits if e > s] + [(e, -1, 0) for s, e in waits if e > s], key=lambda x: x[:2])
+        now, most, r["most"], full = 0, 0, 0, None
+        for when, step, process in steps:
             if now >= slots and step < 0:
                 full = when
-            now += step
-            r["most"] = max(r["most"], now)
+            now, most = now + step, most + process
+            r["most"] = max(r["most"], most)
         # (Slots that were never all busy had nothing left to start from the last start on.)
         tail_at = full if full is not None else max(t.start for t in runs)
         r["tail"] = max(0.0, end - tail_at) if slots > 1 else 0.0
-        r["tail_busy"] = sum(max(0.0, t.end - max(t.start, tail_at)) for t in turns) if slots > 1 else 0.0
+        r["tail_busy"] = sum(max(0.0, e - max(s, tail_at)) for s, e in [(t.start, t.end) for t in turns] + waits) if slots > 1 else 0.0
         r["late"] = sum(1 for t in runs if t.start > tail_at)  # processes started in the tail: retries, mostly
         # The floor: the longest test, with its process's start-up and exit, after whatever came before any test process.
         took, name, turn = max((((m[1] or t.end) - m[0], k, t) for t in runs for k, m in t.tests.items()), key=lambda x: x[0])
@@ -336,7 +349,10 @@ class Account:
         last = max((m[1] or turn.end) for m in turn.tests.values())
         before = min(t.start for t in runs) - self.at
         r["longest"], r["longest_test"] = took, f"{name[0]}#{name[1]}"
-        r["floor"] = min(wall, max(0.0, before) + max(0.0, first - turn.start) + took + max(0.0, turn.end - last))
+        # (Of [before], what went by only waiting for APKSIM_JOBS is no floor of this run's.)
+        busy = [(t.start, t.end) for t in turns]
+        held = covered(busy + waits, self.at + before) - covered(busy, self.at + before)
+        r["floor"] = min(wall, max(0.0, before - held) + max(0.0, first - turn.start) + took + max(0.0, turn.end - last))
         # CPU and memory.
         counted = [q for q in procs if q.cpu is not None]
         if counted and not self.containers:
@@ -365,8 +381,18 @@ class Account:
         return r
 
 
+def covered(spans, until):
+    """The seconds before [until] that at least one of [spans], (start, end) each, covers."""
+    out, seen = 0.0, float("-inf")
+    for start, end in sorted(spans):
+        end = min(end, until)
+        out += max(0.0, end - max(start, seen))
+        seen = max(seen, end)
+    return out
+
+
 def more_slots(r):
-    """How many slots to try instead of r's, or None: one step (at most double; one process goes to the old default of
+    """How many slots to try instead of r's, or None: one step (at most double; one process goes to the default -j,
     4 or a third of the cores), by the cores left free, what a slot used of them, and the memory bound."""
     slots, free = r["slots"], BUSY * r["cores"] - r["middle_busy"]
     each = max(0.5, r["cpu"] / max(r["busy"], 0.001))  # cores a busy slot keeps busy, pooled processes' boots included
@@ -410,8 +436,16 @@ def limit(r):
     if full:
         return "other-load", (f"CPU-bound by other work: {busy:.1f} of {cores:g} cores were busy, {ours:.1f} of them with this run; "
                               "time it on a quieter machine")
-    # What evenly filled slots would have saved, against what more slots might: the larger is the limit.
+    # What APKSIM_JOBS held back, what evenly filled slots would have saved, what more slots might: the largest is the limit.
     best = None
+    free = known and cores - busy >= max(1.5, 0.25 * cores)
+    said = f"about {cores - busy:.0f} of {cores:g} cores were free" if free else ""
+    budget, chosen = r.get("budget") or (None, False)
+    gain = min(r.get("waiting", 0) / slots, wall - r["floor"])
+    if budget and gain >= max(3.0, GAIN * wall):
+        best = (gain, "budget", f"waiting for APKSIM_JOBS={budget:g}{' (auto)' if chosen else ''}: slots that had work had no "
+                f"process for {r['waiting']:.0f} of {slots * wall:.0f} slot-seconds"
+                + (f", while {said}; a larger number would use them" if free else ""))
     if slots > 1:
         gain = max(0.0, r["tail"] - r["tail_busy"] / slots)
         if gain >= max(3.0, GAIN * wall):
@@ -424,17 +458,19 @@ def limit(r):
                     f"waiting for the last processes: in the last {r['tail']:.1f} s there were fewer left than slots"
                     + (f" ({r['late']} started then, retries included)" if r["late"] else "")
                     + ("; --timings with this run's --xml starts the longest classes first" if order else ""))
-            best = (gain, "longest-shard" if shards else "tail", text)
-    if known and r["flag"] != "--replay-worker" and r["busy"] >= 0.7 * slots * wall and cores - busy >= max(1.5, 0.25 * cores):
+            if best is None or gain > best[0]:
+                best = (gain, "longest-shard" if shards else "tail", text)
+    if known and r["flag"] != "--replay-worker" and r["busy"] >= 0.7 * slots * wall and free:
         n = more_slots(r)
         if n and (r["units"] >= 2 * n or r["flag"] not in ("-j", "--workers")):
             gain = min((wall - r["tail"]) * (1 - slots / n), wall - r["floor"])  # (more slots do not mend the tail)
             if gain >= max(3.0, GAIN * wall) and (best is None or gain > best[0]):
-                free = f"about {cores - busy:.0f} of {cores:g} cores were free"
-                text = (f"too few slots: {free} while this shard ran; this machine can run more of the shards at once"
+                more = (f" (auto gave {slots}, for tests that compute more)" if r.get("auto") and not (budget and slots >= budget) else "") \
+                    + (f", with APKSIM_JOBS={n} or more" if budget and n > budget else "")
+                text = (f"too few slots: {said} while this shard ran; this machine can run more of the shards at once"
                         if r["flag"] == "--shard" else
-                        f"too few slots: {free} while one process ran; try --shards {n}" if r["flag"] is None else
-                        f"too few slots: {free} while {f'all {slots} were' if slots > 1 else 'the one was'} busy; try {r['flag']} {n}")
+                        f"too few slots: {said} while one process ran; try --shards {n}{more}" if r["flag"] is None else
+                        f"too few slots: {said} while {f'all {slots} were' if slots > 1 else 'the one was'} busy; try {r['flag']} {n}{more}")
                 best = (gain, "slots", text)
     return best and best[1:]
 
@@ -444,6 +480,7 @@ def lines(r):
     cores, what = r["cores"], {"-j": " (-j)", "--shards": " (--shards)", "--workers": " (--workers)"}.get(r["flag"], "")
     out = ["what bounded this run:",
            f"  slots   {r['slots']}{what} on {cores:g} cores: {r['busy']:.0f} slot-seconds busy, {r['idle']:.0f} idle"
+           + (f", {r['waiting']:.0f} waiting for APKSIM_JOBS={r['budget'][0]:g}" if r.get("budget") else "")
            + (f"; never more than {r['most']} at once" if r["most"] < r["slots"] else "")]
     if "cpu" in r:
         busy = r.get("machine_busy")
@@ -467,6 +504,8 @@ def properties(r):
     out = [("cores", f"{r['cores']:g}"), ("slots", r["slots"]), ("processes", r["processes"]),
            ("wall_seconds", f"{r['wall']:.3f}"), ("slot_seconds_busy", f"{r['busy']:.3f}"),
            ("slot_seconds_idle", f"{r['idle']:.3f}")]
+    if r.get("budget"):
+        out += [("slot_seconds_waiting", f"{r['waiting']:.3f}"), ("jobs", f"{r['budget'][0]:g}")]
     if "cpu" in r:
         out += [("cpu_seconds", f"{r['cpu']:.3f}"), ("cpu_seconds_per_test", f"{r['cpu'] / r['tests']:.3f}"),
                 ("cores_busy", f"{r['cores_busy']:.2f}"), ("peak_rss_mb", f"{r['peak'] / 2 ** 20:.0f}"),
