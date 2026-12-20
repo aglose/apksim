@@ -97,6 +97,10 @@ fixtures (`SuperCall$Impl`, `SuperCall2$Impl`) and 1 in `multidex` (`MultiImpl$I
 
 ## Adding an app
 
+The launch baseline cannot be made on a Mac (its section is the image's, `linux-arm64`): a new app goes in with the
+offline baselines from the `corpus` and `mac-imports` jobs and the launch one from a `launch` run on the branch, and
+the `--selftest` fails until each has it. Stacks the list lacks (2026-12-20): an app that loads DEX at run time
+(`DexClassLoader`, the `vm` kind's likeliest source), Cordova or Capacitor (needs a WebView), libGDX, Godot, Qt, Unity.
 Choose one with a stack the list lacks (the launch run then says whether it draws), a URL that stays valid for that exact build (F-Droid moves a superseded build from `/repo/` to `/archive/`: list both
 in `urls`, `/repo/` first; one APK per ABI where the app splits, take the arm64 one) and a licence that allows reading it. Download it once, `shasum -a 256`, add the
 entry, dispatch the workflow on the branch (`gh workflow run corpus.yml --ref BRANCH`; it goes red for the new app) and
@@ -116,8 +120,8 @@ fetched). A failure records one line: the launcher's `exit N: ...` line, the exc
 first output line naming an error, and a process that died of a signal (no `exit` line of the launcher's own) says which.
 By default it runs this checkout's `./apksim` on the Mac; `--apksim "docker run --rm --init -v {dir}:/work IMAGE"` runs
 the image (each APK is linked into a folder of its own, mounted at `{dir}`, and launched as `/work/app.apk`), which is
-what CI does. A first frame says the app drew once, not that it works: the point is the failure's first line, and which
-apps went from `fail` to `ok` between two weeks. Each row also lists the framework natives nobody answers that the app
+what CI does. A first frame says the app drew once, not that it works: the point is the failure's first line, which kind it is
+("Failure kinds" below), and which apps went from `fail` to `ok` between two weeks. Each row also lists the framework natives nobody answers that the app
 called (`gaps` in the JSON, a list under the table in the markdown: internals/robolectric-overrides.md), from the
 `[apksim] gaps:` line of its exit or, for an app stopped at the end of its 15 s, of its shutdown
 (`-Dapksim.gapsAtExit=true`, which also prints more than the usual eight and leaves the launch as it is: on a Mac,
@@ -130,6 +134,34 @@ job's is `linux-arm64`, the only one committed; a Mac needs an `--update-baselin
 runner (the apps ship arm64-v8a libraries: an x86_64 image would load none of them), writes the table
 to the job summary, keeps the JSON as `corpus-run-report` and fails when an app dropped below its state in the baseline. Not a required check; a hand dispatch runs the nightly jobs too (its `only` input narrows all). Times from a shared
 runner are for comparing one week with the next, not with a Mac's.
+
+### Failure kinds
+
+Every `fail` and `frame+exit` row has a `kind`, the answer to whose problem it is, read from its failure line (and, for
+a crash, the `Caused by:` lines of the exception, the root cause first: a wrapper such as `Unable to start activity`
+names the framework whatever failed under it). The first rule that fits decides:
+
+| kind | what it is | lines that give it |
+|---|---|---|
+| `native` | the process was ended by a signal or an abort, or native code did not load or run | `killed by SIGSEGV/SIGBUS/SIGABRT/SIGSYS`, `native abort`, `exit 13x/14x`, `UnsatisfiedLinkError`, `dlopen`/`dlsym`, an ELF's `imports have no implementation`, a library that is not found (`Could not find 'libflutter.so'`), EGL and GLES |
+| `vm` | the translator, the JVM or its class loading: what ART would do differently | `VerifyError`, `ClassFormatError`, `LinkageError`, `IncompatibleClassChangeError` and a missing class, method or field that is not android's (`NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodError`, `NoSuchFieldException`), `IllegalAccessException`, `InaccessibleObjectException`, the translator's own errors |
+| `framework` | an Android service, class, resource or Robolectric shadow behaves or is missing | an exception naming `android.*`, `com.android.*`, `libcore.*` or `org.robolectric.*`, including a missing class or method of those; `SecurityException`, `InflateException`, `Resources$NotFoundException`, `Unable to start activity`, a missing provider, WebView, `UnsupportedOperationException`, not implemented |
+| `other` | a timeout (`no first frame in 15 s`), a line that says nothing (`exit 10: uncaught exception`), an exception with no such name | |
+
+It is a reading of text, not a proof: a line naming nothing is `other`, and a wrapper with a misleading cause can land in the
+wrong row, so read the failure line before counting on a kind. The table, the JSON (`kind` per app, and `kinds` for
+the counts), the markdown (a `kind` column and a last line `failures by kind: vm N, framework N, native N, other N`)
+and `corpus-run-baseline.json` (`kind` beside `detail`) carry it. A change of kind with the same state is printed as
+`ANOTHER KIND` and stays green, like `UP`; `--update-baseline` takes it. The classifier's own proof is `--selftest`
+(representative lines of each kind, the cause that decides, the counts, and that the committed baseline's kinds are the
+classifier's: after a rule changes, `--report REPORT.json --update-baseline` rewrites them).
+
+The count is the figure `docs/gaps-plan.md` waits for before asking again whether apksim should run ART: a steady share of
+`vm` among the failures (a class that will not translate or verify, reflection or class loading that differs from a
+device's), against the framework's and native code's. The first run's (2026-12-19, 6 failures of 16): `native` 6 (four
+Flutter apps that do not find `libflutter.so` for the ABI the process reports, and two Go libraries failing in
+`runtime/cgo`), `vm` 0, `framework` 0, `other` 0. The offline half's link errors (`corpus.py`) are the VM's by
+construction and counted there, not here.
 
 ### Result in CI (apksim b7835ba1, linux/arm64 image, 2026-12-19, the first run: the baseline)
 
