@@ -1,7 +1,10 @@
-# Marks that a pull request's review changed; its completion starts outside-approval.yml, which has the token to set
-# the status (a fork's review event does not). It does nothing itself, so a fork changing it gains nothing.
+# Marks that a pull request was opened, pushed to or reviewed; its completion starts outside-approval.yml, which has the
+# token to set the status (a fork's events do not). It does nothing itself, so a fork changing it gains nothing: without
+# a status the pull request cannot merge.
 name: outside-review
 on:
+  pull_request:
+    types: [opened, reopened, synchronize]
   pull_request_review:
     types: [submitted, dismissed]
 
@@ -12,4 +15,4 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: echo "outside-approval.yml looks at the reviews next"
+      - run: echo "outside-approval.yml looks at the pull request next"

@@ -498,10 +498,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`scripts/outside-approval.py`, `--self-test` in the quick checks). GitHub's approval count cannot depend on the
   author, so the count stays 0 and this status passes when the author has write access, and otherwise once a
   collaborator with write access approved the current head and none still asks for changes; a push needs a new
-  approval. Each run looks at every open pull request. It runs on `pull_request_target`, with main's code only, and
-  after `outside-review.yml`, which marks a review because a fork's review event gets a read-only token. It also
-  runs every half hour, for what no event reports (a review of a pull request with conflicts, a change of who may
-  write); `gh workflow run outside-approval.yml` does not wait for that. A bot's pull request counts as outside. Two
+  approval. Each run looks at every open pull request. It runs on `workflow_run`, with main's code only, after
+  `outside-review.yml`, which marks that a pull request was opened, pushed to or reviewed, because a fork's own events
+  get a read-only token (GitHub refuses `pull_request_target` on public repositories by default: `startup_failure`).
+  It also runs every half hour, for what no event reports (a pull request with conflicts, a fork's run still waiting
+  to be let start, a change of who may write); `gh workflow run outside-approval.yml` does not wait for that. A bot's pull request counts as outside. Two
   open pull requests with the same head commit share one status, which waits while either does. Not covered:
   whoever is on the ruleset's bypass list can still merge without it.
   `.github/workflows/corpus.yml` (docs/corpus.md "The baseline"): nightly and by hand, `linux-build` (no test app),
