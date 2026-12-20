@@ -1,110 +1,560 @@
-# KEY	apksim's value	reason. The differences from device-probe-api36.tsv that scripts/device-probe-check.py accepts today (docs/conformance.md
-# "Device-difference probe"). (a) can crash or mislead an app, (b) is cosmetic or by design. A fix makes its line fail the check: delete it then.
-activity.deviceConfigurationInfo	0	(a) reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run (GLES itself loads on demand)
-activity.memoryInfo.availMem	0	(a) ActivityManager.getMemoryInfo leaves totalMem and availMem 0: an app dividing availMem by totalMem divides by zero
-activity.memoryInfo.totalMem	0	(a) ActivityManager.getMemoryInfo leaves totalMem and availMem 0: an app dividing availMem by totalMem divides by zero
-audio.inputDevices	0	(a) AudioManager.getDevices lists nothing: an app picking an output device finds none
-audio.minVolume.alarm	0	(b) AudioManager.getStreamMinVolume 0 for alarm and voice-call streams (device 1)
-audio.minVolume.voice	0	(b) AudioManager.getStreamMinVolume 0 for alarm and voice-call streams (device 1)
-audio.outputDevices	0	(a) AudioManager.getDevices lists nothing: an app picking an output device finds none
-audio.property.outputFramesPerBuffer	null	(a) AudioManager.getProperty answers null (device: OUTPUT_SAMPLE_RATE and FRAMES_PER_BUFFER strings): toInt() of it throws, AudioTrack sizing
-audio.property.outputSampleRate	null	(a) AudioManager.getProperty answers null (device: OUTPUT_SAMPLE_RATE and FRAMES_PER_BUFFER strings): toInt() of it throws, AudioTrack sizing
-battery.capacity.range	<1	(a) BatteryManager property CAPACITY is Integer.MIN_VALUE (Robolectric's default), not 1..100: a battery label shows -2147483648%
-battery.chargeCounter	<0	(a) BatteryManager property CHARGE_COUNTER is Integer.MIN_VALUE, as a device that cannot tell would not give
-battery.charging	false	(b) by design: the sticky battery broadcast says full, not charging; the emulator is on AC
-build.BOARD	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.BRAND	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.DEVICE	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.FINGERPRINT	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.HARDWARE	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.HOST	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-build.MANUFACTURER	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.MODEL	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.PRODUCT	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.RADIO	null	(b) Build.getRadioVersion() is null (a device without a modem would also give null or empty)
-build.SOC_MODEL	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-build.TAGS	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
-build.TIME	<0	(a) Build.TIME is negative: an app computing the build's age shows a date before 1970
-build.TYPE	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-build.USER	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-build.serial	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
-build.version.INCREMENTAL	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-build.version.SDK_INT	37	(b) by design: apksim runs the Android 17 (API 37) framework; device-probe-api36.tsv is from an API 36 emulator
-codec.aac.encoder	false	(a) encoders are not simulated (running instances and test runs list decoders only)
-codec.h264.encoder	false	(a) encoders are not simulated (running instances and test runs list decoders only)
-codec.hevc.decoder	false	(a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox)
-codec.opus.decoder	false	(a) Opus decoder is not simulated
-codec.vp9.decoder	false	(a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox)
-conn.caps.downstreamKbps	0	(b) link bandwidth estimates are 0 (a device's are positive): an app choosing a video quality from it picks the lowest
-conn.defaultNetworkActive	true	(b) isDefaultNetworkActive true (device false while the screen is idle)
-conn.linkProperties.dns	0	(b) LinkProperties has no DNS servers
-display.flags.secure	false	(b) default display lacks FLAG_SECURE (a device's has it)
-display.hdrCaps	null	(a) Display.getHdrCapabilities() is null (device: an object with an empty or filled list): `.supportedHdrTypes` throws NullPointerException
-display.hdrTypes	EXCEPTION:NullPointerException	(a) follows display.hdrCaps: NullPointerException
-feature.hardware.camera	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
-feature.hardware.camera.any	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
-feature.hardware.microphone	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
-feature.hardware.telephony	false	(b) not simulated: no telephony feature (the emulator lists it); an app that hides calling features on a tablet shows the tablet UI
-feature.software.device_admin	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
-feature.software.picture_in_picture	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
-feature.software.print	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
-feature.software.webview	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
-ime.enabledCount	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
-ime.listCount	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
-notif.enabled	true	(b) areNotificationsEnabled() true without POST_NOTIFICATIONS, as Robolectric answers (device: false for an app targeting 33+ until granted); docs/conformance.md
-pkg.installer	EXCEPTION:NameNotFoundException	(a) PackageManager.getInstallSourceInfo throws NameNotFoundException for the app's own package (device: an object whose installingPackageName is null for an adb install)
-settings.canWrite	true	(b) Settings.System.canWrite is true (device false until the user grants it)
-settings.global.adb_enabled	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.airplane_mode_on	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.auto_time	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.auto_time_zone	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.boot_count	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.data_roaming	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
-settings.global.device_name	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.device_provisioned	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.install_non_market_apps	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.low_power	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.mobile_data	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.stay_on_while_plugged_in	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.transition_animation_scale	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.usb_mass_storage_enabled	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.wifi_on	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.window_animation_scale	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.global.zen_mode	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.accessibility_enabled	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.bluetooth_address	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
-settings.secure.bluetooth_name	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
-settings.secure.default_input_method	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.immersive_mode_confirmations	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.install_non_market_apps	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.long_press_timeout	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.show_ime_with_hard_keyboard	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.ui_night_mode	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.secure.user_setup_complete	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.accelerometer_rotation	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.alarm_alert	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.font_scale	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.haptic_feedback_enabled	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.notification_sound	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.ringtone	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.screen_brightness	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.screen_brightness_mode	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.screen_off_timeout	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.sound_effects_enabled	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.user_rotation	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.vibrate_when_ringing	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-settings.system.volume_music	null	(a) absent in a test run (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
-storage.cacheQuota	EXCEPTION:NullPointerException	(a) StorageManager.getCacheQuotaBytes throws NPE: Robolectric's storage stub; not simulated
-storage.externalFree	0	(a) StatFs of external storage reports 0 bytes free: an app refuses to write
-storage.externalManager	EXCEPTION:ArrayIndexOutOfBoundsException	(a) Environment.isExternalStorageManager throws: not simulated in a test run
-storage.internalFree	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
-storage.internalTotal	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
-tel.callState	0	(b) no READ_PHONE_STATE check: apksim answers where a device throws SecurityException (the test app lacks the permission)
-tel.dataState	0	(b) TelephonyManager is Robolectric's: no SIM, data disconnected
-tel.hasIccCard	false	(b) TelephonyManager is Robolectric's: no SIM, data disconnected
-tel.networkType	true	(b) no READ_PHONE_STATE check: apksim answers where a device throws SecurityException (the test app lacks the permission)
-uimode.currentModeType	0	(b) UiModeManager is Robolectric's: currentModeType UNDEFINED and nightMode AUTO where a phone says NORMAL and NO
-uimode.nightMode	0	(b) UiModeManager is Robolectric's: currentModeType UNDEFINED and nightMode AUTO where a phone says NORMAL and NO
-vibrator.amplitudeControl	false	(b) Vibrator.hasAmplitudeControl false (device true)
-wifi.dhcpInfo	null	(a) WifiManager.getDhcpInfo() is null (device: an object): `.ipAddress` throws NullPointerException
-wifi.is5GHzSupported	false	(b) is5GHzBandSupported false (device true)
+# KEY	CONTEXTS	apksim's value	reason. The differences from device-probe-api37.tsv that scripts/device-probe-check.py accepts today (docs/conformance.md
+# "Device-difference probe"). CONTEXTS: all, or those of test (a test run), app and activity (a running instance) that differ so.
+# (a) can crash or mislead an app, (b) is cosmetic or by design; `linux:` or `mac:` before it: a difference of that OS only.
+# A fix makes its line fail the check: delete the line, or the context it fixed, then.
+activity.deviceConfigurationInfo	all	0	(a) reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run (GLES itself loads on demand)
+activity.memoryInfo.availMem	all	0	(a) ActivityManager.getMemoryInfo leaves totalMem and availMem 0: an app dividing availMem by totalMem divides by zero
+activity.memoryInfo.totalMem	all	0	(a) ActivityManager.getMemoryInfo leaves totalMem and availMem 0: an app dividing availMem by totalMem divides by zero
+audio.inputDevices	all	0	(a) AudioManager.getDevices lists nothing: an app picking an output device finds none
+audio.minVolume.alarm	all	0	(b) AudioManager.getStreamMinVolume 0 for alarm and voice-call streams (device 1)
+audio.minVolume.voice	all	0	(b) AudioManager.getStreamMinVolume 0 for alarm and voice-call streams (device 1)
+audio.outputDevices	all	0	(a) AudioManager.getDevices lists nothing: an app picking an output device finds none
+audio.property.outputFramesPerBuffer	all	null	(a) AudioManager.getProperty answers null (device: OUTPUT_SAMPLE_RATE and FRAMES_PER_BUFFER strings): toInt() of it throws, AudioTrack sizing
+audio.property.outputSampleRate	all	null	(a) AudioManager.getProperty answers null (device: OUTPUT_SAMPLE_RATE and FRAMES_PER_BUFFER strings): toInt() of it throws, AudioTrack sizing
+battery.capacity.range	all	<1	(a) BatteryManager property CAPACITY is Integer.MIN_VALUE (Robolectric's default), not 1..100: a battery label shows -2147483648%
+battery.chargeCounter	all	<0	(a) BatteryManager property CHARGE_COUNTER is Integer.MIN_VALUE, as a device that cannot tell would not give
+battery.charging	all	false	(b) by design: the sticky battery broadcast says full, not charging; the emulator is on AC
+build.BOARD	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.BRAND	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.DEVICE	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.FINGERPRINT	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.HARDWARE	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.HOST	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
+build.MANUFACTURER	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.MODEL	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.PRODUCT	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.RADIO	all	null	(b) Build.getRadioVersion() is null (a device without a modem would also give null or empty)
+build.SOC_MODEL	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
+build.TAGS	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
+build.TIME	all	<0	(a) Build.TIME is negative: an app computing the build's age shows a date before 1970
+build.TYPE	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
+build.USER	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
+build.serial	all	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
+build.version.INCREMENTAL	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
+codec.aac.encoder	all	false	(a) encoders are not simulated (running instances and test runs list decoders only)
+codec.h264.encoder	all	false	(a) encoders are not simulated (running instances and test runs list decoders only)
+codec.hevc.decoder	all	false	linux: (a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox)
+codec.opus.decoder	all	false	(a) Opus decoder is not simulated
+codec.vp9.decoder	all	false	linux: (a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox)
+conn.caps.downstreamKbps	all	0	(b) link bandwidth estimates are 0 (a device's are positive): an app choosing a video quality from it picks the lowest
+conn.linkProperties.dns	all	0	(b) LinkProperties has no DNS servers
+display.flags.secure	all	false	(b) default display lacks FLAG_SECURE (a device's has it)
+display.hdrCaps	all	null	(a) Display.getHdrCapabilities() is null (device: an object with an empty or filled list): `.supportedHdrTypes` throws NullPointerException
+display.hdrTypes	all	EXCEPTION:NullPointerException	(a) follows display.hdrCaps: NullPointerException
+feature.hardware.camera	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
+feature.hardware.camera.any	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
+feature.hardware.microphone	all	false	(b) not simulated unless `--camera fake` (camera); microphone is not simulated
+feature.hardware.telephony	all	false	(b) not simulated: no telephony feature (the emulator lists it); an app that hides calling features on a tablet shows the tablet UI
+feature.software.device_admin	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
+feature.software.picture_in_picture	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
+feature.software.print	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
+feature.software.webview	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
+ime.enabledCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
+ime.isActive	app,activity	false	(b) InputMethodManager.isActive() is false without a focused editor; a device says true for the focused window
+ime.listCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
+notif.enabled	test	true	(b) areNotificationsEnabled() true without POST_NOTIFICATIONS, as Robolectric answers (device: false for an app targeting 33+ until granted); docs/conformance.md
+notif.importance	app,activity	0	(a) NotificationManager.getImportance() is IMPORTANCE_NONE (0) with the permission granted: an app reads it as notifications blocked
+obj.activityInfo.attributionTags	activity	null	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
+obj.applicationInfo.className	app,activity	non-empty	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
+obj.applicationInfo.getNativeHeapZeroInitialized	all	<0	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
+obj.applicationInfo.isProfileable	all	false	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
+obj.applicationInfo.sharedLibraryFiles	test	null	(b) null: a device lists the test libraries the instrumentation uses
+obj.audioInput	all	EXCEPTION:NoSuchElementException	(a) AudioManager lists no devices: an app picking an output device or a microphone finds none (null, or first() throws)
+obj.audioOutput	all	EXCEPTION:NoSuchElementException	(a) AudioManager lists no devices: an app picking an output device or a microphone finds none (null, or first() throws)
+obj.battery.capacity	all	<0	(a) BatteryManager.getLongProperty is Long.MIN_VALUE (Robolectric's default): a label shows a huge negative number
+obj.battery.chargeCounter	all	<0	(a) BatteryManager.getLongProperty is Long.MIN_VALUE (Robolectric's default): a label shows a huge negative number
+obj.battery.currentAverage	all	<0	(a) BatteryManager.getLongProperty is Long.MIN_VALUE (Robolectric's default): a label shows a huge negative number
+obj.battery.currentNow	all	<0	(a) BatteryManager.getLongProperty is Long.MIN_VALUE (Robolectric's default): a label shows a huge negative number
+obj.battery.status	all	<0	(a) BatteryManager.getLongProperty is Long.MIN_VALUE (Robolectric's default): a label shows a huge negative number
+obj.bluetoothAdapter.getAddress	test	non-empty	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.getBondedDevices	test	empty	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(a) null where a device has a Duration
+obj.bluetoothAdapter.getDiscoverableTimeout	test	null	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) a Bluetooth capability of apksim's adapter, not this emulator's
+obj.bluetoothAdapter.getMaxConnectedAudioDevices	test	<0	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.getName	test	non-empty	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.getScanMode	test	>0	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.isDiscovering	test	false	(b) no BLUETOOTH_CONNECT or BLUETOOTH_SCAN check in a test run: a device throws SecurityException without the permission
+obj.bluetoothAdapter.isLePeriodicAdvertisingSupported	all	false	(b) a Bluetooth capability of apksim's adapter, not this emulator's
+obj.bluetoothAdapter.isOffloadedScanBatchingSupported	all	true	(b) a Bluetooth capability of apksim's adapter, not this emulator's
+obj.configuration.fontWeightAdjustment	all	>0	(a) FONT_WEIGHT_ADJUSTMENT_UNDEFINED (Integer.MAX_VALUE) where a device says 0: an app adding it to a font weight gets a nonsense weight
+obj.configuration.hardKeyboardHidden	all	0	(b) UNDEFINED (0) where a device says yes or no
+obj.configuration.mcc	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+obj.configuration.mnc	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+obj.contentResolver.getOutgoingPersistedUriPermissions	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (a device: an empty list)
+obj.context.getBaseContext	test	non-null	(b) a test run's target context is the Application here, a plain ContextImpl on a device
+obj.context.getDisplay	test,app	non-null	(b) the application context answers its display; a device throws UnsupportedOperationException for a context that is not visual, so an app that does it works here and crashes there
+obj.context.getExternalMediaDirs	test	empty	(a) null or empty in a test run (external storage is not mounted); a running instance answers as a device
+obj.context.getLaunchedFromUid	activity	0	(b) the launching uid is 0 (a device: -1, not told to the app)
+obj.context.getObbDir	test	null	(a) null or empty in a test run (external storage is not mounted); a running instance answers as a device
+obj.context.getObbDirs	test	empty	(a) null or empty in a test run (external storage is not mounted); a running instance answers as a device
+obj.context.getTaskId	activity	0	(a) Activity.getTaskId() is 0 (device: a positive number): a lookup in getAppTasks finds nothing
+obj.context.getWallpaper	all	null	(b) a device throws SecurityException without the storage permission; apksim has no wallpaper (null)
+obj.context.getWallpaperDesiredMinimumHeight	all	0	(b) no wallpaper: its wanted size is 0
+obj.context.getWallpaperDesiredMinimumWidth	all	0	(b) no wallpaper: its wanted size is 0
+obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
+obj.context.isUiContext	activity	false	(a) an Activity says it is not a UI context: a library that checks it before using WindowManager or Display takes the other way
+obj.deviceConfigurationInfo.reqGlEsVersion	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
+obj.deviceConfigurationInfo.reqInputFeatures	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
+obj.deviceConfigurationInfo.reqKeyboardType	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
+obj.deviceConfigurationInfo.reqNavigation	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
+obj.deviceConfigurationInfo.reqTouchScreen	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
+obj.dhcpInfo	all	null	(a) WifiManager.getDhcpInfo() is null (device: an object): `.ipAddress` throws NullPointerException
+obj.display.deviceProductInfo	all	null	(a) null where the device has an object
+obj.display.getAppVsyncOffsetNanos	all	0	(b) Robolectric's DisplayInfo leaves it at its default; a device says >0
+obj.display.getDeviceProductInfo	all	null	(a) null where the device has an object
+obj.display.getFlags	all	0	(b) Robolectric's DisplayInfo leaves it at its default; a device says >0
+obj.display.getHdrCapabilities	all	null	(a) Display.getHdrCapabilities() is null (device: an object with an empty or filled list): `.supportedHdrTypes` throws NullPointerException
+obj.display.getHighestHdrSdrRatio	all	0	(b) Robolectric's DisplayInfo leaves it at its default; a device says >0
+obj.display.getPresentationDeadlineNanos	all	0	(b) Robolectric's DisplayInfo leaves it at its default; a device says >0
+obj.display.getShape	all	null	(a) null where the device has an object
+obj.display.hdrCapabilities	all	null	(a) Display.getHdrCapabilities() is null (device: an object with an empty or filled list): `.supportedHdrTypes` throws NullPointerException
+obj.display.isInternal	all	false	(b) Robolectric's DisplayInfo leaves it at its default; a device says true
+obj.display.mode.getModeId	all	0	(b) Robolectric's DisplayInfo leaves it at its default; a device says >0
+obj.inputDevice	all	EXCEPTION:NoSuchElementException	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none
+obj.inputMethod	all	EXCEPTION:NoSuchElementException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+obj.installSourceInfo	all	EXCEPTION:NameNotFoundException	(a) PackageManager.getInstallSourceInfo throws NameNotFoundException for the app's own package (device: an object whose installingPackageName is null for an adb install)
+obj.linkProperties.getDhcpServerAddress	all	null	(b) LinkProperties has no DNS servers, routes or DHCP address
+obj.linkProperties.getDnsServers	all	empty	(b) LinkProperties has no DNS servers, routes or DHCP address
+obj.linkProperties.getRoutes	all	empty	(b) LinkProperties has no DNS servers, routes or DHCP address
+obj.location.gps.hasNetworkRequirement	all	true	(b) the provider's properties are apksim's own, not this emulator's
+obj.location.network.hasBearingSupport	all	true	(b) the provider's properties are apksim's own, not this emulator's
+obj.location.network.hasNetworkRequirement	all	false	(b) the provider's properties are apksim's own, not this emulator's
+obj.location.network.hasSpeedSupport	all	true	(b) the provider's properties are apksim's own, not this emulator's
+obj.memoryInfo.advertisedMem	all	0	(a) ActivityManager.getMemoryInfo leaves every field 0: an app dividing availMem by totalMem divides by zero
+obj.memoryInfo.availMem	all	0	(a) ActivityManager.getMemoryInfo leaves every field 0: an app dividing availMem by totalMem divides by zero
+obj.memoryInfo.freeMem	all	0	(a) ActivityManager.getMemoryInfo leaves every field 0: an app dividing availMem by totalMem divides by zero
+obj.memoryInfo.threshold	all	0	(a) ActivityManager.getMemoryInfo leaves every field 0: an app dividing availMem by totalMem divides by zero
+obj.memoryInfo.totalMem	all	0	(a) ActivityManager.getMemoryInfo leaves every field 0: an app dividing availMem by totalMem divides by zero
+obj.myProcess.pid	all	0	(a) RunningAppProcessInfo.pid and Process.myPid() are 0: what an app builds from the pid (/proc paths, file names) is wrong
+obj.networkCapabilities.getLinkDownstreamBandwidthKbps	all	0	(b) link bandwidth estimates are 0 (a device's are positive): an app choosing a video quality from it picks the lowest
+obj.networkCapabilities.getLinkUpstreamBandwidthKbps	all	0	(b) link bandwidth estimates are 0 (a device's are positive): an app choosing a video quality from it picks the lowest
+obj.networkInfo.getExtraInfo	all	null	(a) NetworkInfo.getTypeName, getSubtypeName and getExtraInfo are null where a device gives a string ("WIFI", ""): typeName.equals(...) throws
+obj.networkInfo.getSubtype	all	0	(a) NetworkInfo.getTypeName, getSubtypeName and getExtraInfo are null where a device gives a string ("WIFI", ""): typeName.equals(...) throws
+obj.networkInfo.getSubtypeName	all	null	(a) NetworkInfo.getTypeName, getSubtypeName and getExtraInfo are null where a device gives a string ("WIFI", ""): typeName.equals(...) throws
+obj.networkInfo.getTypeName	all	null	(a) NetworkInfo.getTypeName, getSubtypeName and getExtraInfo are null where a device gives a string ("WIFI", ""): typeName.equals(...) throws
+obj.notificationPolicy	all	null	(a) the notification policy is null (device: an object): reading its priorityCategories throws
+obj.packageInfo.gids	all	non-empty	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
+obj.packageInfo.reqFeatures	app,activity	non-empty	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
+obj.packageInfo.splitNames	all	null	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
+obj.packageInfo.splitRevisionCodes	all	null	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
+obj.packageInstaller.getActiveStagedSession	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers (no staged sessions)
+obj.packageInstaller.getActiveStagedSessions	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers (no staged sessions)
+obj.packageInstaller.getDeveloperVerificationServiceProvider	all	null	(a) throws NullPointerException, or null, where a device answers (no staged sessions)
+obj.packageInstaller.getStagedSessions	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers (no staged sessions)
+obj.packageManager.canRequestPackageInstalls	all	false	(b) a device throws SecurityException when the manifest lacks REQUEST_INSTALL_PACKAGES; apksim answers false
+obj.packageManager.getBackgroundPermissionOptionLabel	all	empty	(b) empty: no system shared libraries, no system strings from the permission controller
+obj.packageManager.getInstantAppCookie	all	EXCEPTION:UnsupportedOperationException	(a) throws UnsupportedOperationException (Robolectric does not implement it)
+obj.packageManager.getSuspendedPackageAppExtras	all	EXCEPTION:UnsupportedOperationException	(a) throws UnsupportedOperationException (Robolectric does not implement it)
+obj.packageManager.getSystemSharedLibraryNames	all	empty	(b) empty: no system shared libraries, no system strings from the permission controller
+obj.sensor.accelerometer.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.accelerometer.isAdditionalInfoSupported	all	false	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.gravity.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.gyroscope.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.gyroscope.isAdditionalInfoSupported	all	false	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.light.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.magneticField.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.pressure.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.proximity.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.rotationVector.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
+obj.sensor.stepCounter	app,activity	non-null	(b) apksim simulates a step counter; the emulator has none
+obj.serviceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+obj.serviceState	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+obj.signalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+obj.statFs.external.getAvailableBlocks	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getAvailableBlocksLong	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getAvailableBytes	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getBlockCount	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getBlockCountLong	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getFreeBlocks	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getFreeBlocksLong	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getFreeBytes	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.external.getTotalBytes	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
+obj.statFs.files.getAvailableBlocks	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getAvailableBlocksLong	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getAvailableBytes	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getBlockCount	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getBlockCountLong	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getFreeBlocks	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getFreeBlocksLong	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getFreeBytes	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.statFs.files.getTotalBytes	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+obj.wifiInfo.getCurrentSecurityType	all	<0	(b) WifiInfo detail at its default (information elements, link speeds, security type)
+obj.wifiInfo.getInformationElements	app,activity	null	(b) WifiInfo detail at its default (information elements, link speeds, security type)
+obj.wifiInfo.getMaxSupportedRxLinkSpeedMbps	all	0	(b) WifiInfo detail at its default (information elements, link speeds, security type)
+obj.wifiInfo.getMaxSupportedTxLinkSpeedMbps	all	0	(b) WifiInfo detail at its default (information elements, link speeds, security type)
+obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) WindowInsets.getPrivacyIndicatorBounds is null (nullable in the SDK)
+obj.window.rootInsets.getStableInsetBottom	activity	>0	(b) apksim's default navigation bar reserves its height at the bottom; this emulator's window reports 0 there
+obj.window.rootInsets.getSystemWindowInsetBottom	activity	>0	(b) apksim's default navigation bar reserves its height at the bottom; this emulator's window reports 0 there
+obj.windowMetrics.insets.getPrivacyIndicatorBounds	all	null	(b) WindowInsets.getPrivacyIndicatorBounds is null (nullable in the SDK)
+obj.windowMetrics.insets.getStableInsetTop	all	0	(a) WindowMetrics.getWindowInsets has no bars (a device: the status bar's height at least); the activity's own root insets are right
+obj.windowMetrics.insets.getSystemWindowInsetTop	all	0	(a) WindowMetrics.getWindowInsets has no bars (a device: the status bar's height at least); the activity's own root insets are right
+obj.windowMetrics.insets.hasStableInsets	all	false	(a) WindowMetrics.getWindowInsets has no bars (a device: the status bar's height at least); the activity's own root insets are right
+obj.windowMetrics.insets.hasSystemWindowInsets	all	false	(a) WindowMetrics.getWindowInsets has no bars (a device: the status bar's height at least); the activity's own root insets are right
+pkg.installer	all	EXCEPTION:NameNotFoundException	(a) PackageManager.getInstallSourceInfo throws NameNotFoundException for the app's own package (device: an object whose installingPackageName is null for an adb install)
+settings.canWrite	all	true	(b) Settings.System.canWrite is true (device false until the user grants it)
+settings.global.adb_enabled	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.airplane_mode_on	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.animator_duration_scale	all	non-null	(b) apksim has the key set (the animation scale it runs with); a device that never changed it has none
+settings.global.auto_time	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.auto_time_zone	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.boot_count	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.data_roaming	all	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
+settings.global.device_name	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.device_provisioned	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.install_non_market_apps	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.low_power	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.mobile_data	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.stay_on_while_plugged_in	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.transition_animation_scale	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.usb_mass_storage_enabled	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.wifi_on	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.window_animation_scale	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.global.zen_mode	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.accessibility_enabled	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.bluetooth_address	all	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
+settings.secure.bluetooth_name	all	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
+settings.secure.default_input_method	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.immersive_mode_confirmations	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.install_non_market_apps	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.long_press_timeout	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.show_ime_with_hard_keyboard	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.ui_night_mode	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.secure.user_setup_complete	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.accelerometer_rotation	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.alarm_alert	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.font_scale	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.haptic_feedback_enabled	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.notification_sound	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.ringtone	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.screen_brightness	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.screen_brightness_mode	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.screen_off_timeout	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.sound_effects_enabled	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.user_rotation	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.vibrate_when_ringing	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+settings.system.volume_music	all	null	(a) absent (null; Settings.X.getInt throws SettingNotFoundException): a device always has it; seed with --setting
+static.ActivityManager.isLowMemoryKillReportSupported	all	false	(b) no low-memory kill reports
+static.Build.getFingerprintedPartitions	all	empty	(b) Build fields Robolectric does not set (radio version, partitions)
+static.Build.getRadioVersion	all	null	(b) Build fields Robolectric does not set (radio version, partitions)
+static.Build.getSerial	all	non-empty	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
+static.Debug.getBinderDeathObjectCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getBinderLocalObjectCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getBinderProxyObjectCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getBinderReceivedTransactions	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getBinderSentTransactions	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getLoadedClassCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getNativeHeapFreeSize	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getNativeHeapSize	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getPss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getRss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Debug.getRuntimeStats	all	empty	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
+static.Environment.isExternalStorageManager	test	EXCEPTION:ArrayIndexOutOfBoundsException	(a) Environment.isExternalStorageManager throws in a test run
+static.InputDevice.getDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none
+static.Process.getElapsedCpuTime	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
+static.Process.getExclusiveCores	all	null	(b) null where a device has an array (no exclusive cores either way)
+static.Process.getStartElapsedRealtime	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
+static.Process.getStartRequestedElapsedRealtime	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
+static.Process.getStartRequestedUptimeMillis	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
+static.Process.getStartUptimeMillis	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
+static.SmsManager.getDefaultSmsSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+static.SubscriptionManager.getActiveDataSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+static.SubscriptionManager.getDefaultDataSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+static.SubscriptionManager.getDefaultSmsSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+static.SubscriptionManager.getDefaultSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+static.SubscriptionManager.getDefaultVoiceSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+static.TrafficStats.getMobileRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getMobileRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getMobileTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getMobileTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getTotalRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getTotalRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getTotalTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getTotalTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.UserManager.supportsMultipleUsers	all	false	(b) a property of the device's build
+static.WebView.getSafeBrowsingPrivacyPolicyUrl	all	null	(b) null where the device's WebView package answers
+static.WebView.getWebViewClassLoader	all	null	(b) null where the device's WebView package answers
+sticky.battery.extra.android.os.extra.CHARGING_STATUS	all	null	(a) the sticky battery broadcast lacks the extra or has its default (a device on AC power: plugged 1, an icon, cycle count, charging status)
+sticky.battery.extra.android.os.extra.CYCLE_COUNT	all	null	(a) the sticky battery broadcast lacks the extra or has its default (a device on AC power: plugged 1, an icon, cycle count, charging status)
+sticky.battery.extra.icon-small	all	null	(a) the sticky battery broadcast lacks the extra or has its default (a device on AC power: plugged 1, an icon, cycle count, charging status)
+sticky.battery.extra.plugged	all	0	(a) the sticky battery broadcast lacks the extra or has its default (a device on AC power: plugged 1, an icon, cycle count, charging status)
+sticky.ringerMode	all	null	(a) the sticky broadcast is missing: registerReceiver(null, filter) is null where a device answers the last one, and reading an extra of it throws
+sticky.sco	all	null	(a) the sticky broadcast is missing: registerReceiver(null, filter) is null where a device answers the last one, and reading an extra of it throws
+sticky.simState	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+sticky.usb	all	null	(a) the sticky broadcast is missing: registerReceiver(null, filter) is null where a device answers the last one, and reading an extra of it throws
+storage.cacheQuota	all	EXCEPTION:NullPointerException	(a) StorageManager.getCacheQuotaBytes throws NPE: Robolectric's storage stub; not simulated
+storage.externalFree	all	0	(a) StatFs of external storage reports 0 bytes free: an app refuses to write
+storage.externalManager	test	EXCEPTION:ArrayIndexOutOfBoundsException	(a) Environment.isExternalStorageManager throws in a test run
+storage.internalFree	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+storage.internalTotal	all	0	(a) StatFs of the app's files dir reports 0 bytes: an app that checks free space refuses to download or divides by it
+svc.accessibility.getAccessibilityFocusColor	all	0	(b) no accessibility services are installed, focus colour and width are 0
+svc.accessibility.getAccessibilityFocusStrokeWidth	all	0	(b) no accessibility services are installed, focus colour and width are 0
+svc.accessibility.getAccessibilityServiceList	all	empty	(b) no accessibility services are installed, focus colour and width are 0
+svc.accessibility.getInstalledAccessibilityServiceList	all	empty	(b) no accessibility services are installed, focus colour and width are 0
+svc.account.getAuthenticatorTypes	all	empty	(b) no account authenticators (no Google services)
+svc.activity.getAppTaskThumbnailSize	all	EXCEPTION:NullPointerException	(a) throws NullPointerException
+svc.activity.getAppTasks	app,activity	empty	(a) getAppTasks is empty in a running instance: `.first()` throws, and finishAndRemoveTask through it does nothing
+svc.advanced_protection.isAdvancedProtectionEnabled	all	false	(b) a device throws SecurityException for the app (no permission); apksim answers false
+svc.app_function	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.app_search	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.appwidget.getInstalledProviders	all	empty	(b) no widgets and no launcher to pin them
+svc.appwidget.isRequestPinAppWidgetSupported	all	false	(b) no widgets and no launcher to pin them
+svc.audio.getAllowedCapturePolicy	all	0	(b) AudioManager default: 0 where a device says >0
+svc.audio.getAvailableCommunicationDevices	all	empty	(a) AudioManager lists no devices: an app picking an output device or a microphone finds none (null, or first() throws)
+svc.audio.getCommunicationDevice	all	null	(a) AudioManager lists no devices: an app picking an output device or a microphone finds none (null, or first() throws)
+svc.audio.getMicrophones	all	empty	(a) AudioManager lists no devices: an app picking an output device or a microphone finds none (null, or first() throws)
+svc.audio.isBluetoothScoAvailableOffCall	all	false	(b) AudioManager default: false where a device says true
+svc.autofill.getAutofillServiceComponentName	all	null	(a) throws NullPointerException, or null, where a device answers: an AutofillManager without a service behind it
+svc.autofill.getAvailableFieldClassificationAlgorithms	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers: an AutofillManager without a service behind it
+svc.autofill.getDefaultFieldClassificationAlgorithm	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers: an AutofillManager without a service behind it
+svc.autofill.getUserData	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers: an AutofillManager without a service behind it
+svc.autofill.getUserDataId	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers: an AutofillManager without a service behind it
+svc.autofill.isAutofillSupported	all	false	(b) no autofill service: apksim fills forms itself (Autofill)
+svc.autofill.isEnabled	app,activity	false	(b) no autofill service: apksim fills forms itself (Autofill)
+svc.autofill.isFieldClassificationEnabled	all	EXCEPTION:NullPointerException	(a) throws NullPointerException, or null, where a device answers: an AutofillManager without a service behind it
+svc.batterymanager.isCharging	all	false	(b) by design: the battery is full, not charging; the emulator is on AC
+svc.biometric.canAuthenticate	test	>0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.biometric.getBiometricSensorStrengths	all	EXCEPTION:NullPointerException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
+svc.blob_store	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.camera.getCameraIdList	all	empty	(b) no camera unless `--camera fake`
+svc.camera.getConcurrentCameraIds	all	empty	(b) no camera unless `--camera fake`
+svc.captioning.isCallCaptioningEnabled	all	false	(b) a system captioning option at its default
+svc.captioning.isSystemAudioCaptioningUiEnabled	all	true	(b) a system captioning option at its default
+svc.carrier_config.getConfig	test	non-null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.connectivity.getBackgroundDataSetting	all	false	(b) deprecated ConnectivityManager preference at Robolectric's default
+svc.connectivity.getNetworkPreference	all	>0	(b) deprecated ConnectivityManager preference at Robolectric's default
+svc.contact_keys.getAllE2eeSelfKeys	all	EXCEPTION:NullPointerException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
+svc.contact_keys.getOwnerE2eeSelfKeys	all	EXCEPTION:NullPointerException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
+svc.device_lock	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.device_policy.canUsbDataSignalingBeDisabled	all	false	(b) DevicePolicyManager default (no policy role holder, encryption UNSUPPORTED, USB signalling)
+svc.device_policy.getActiveAdmins	all	empty	(b) an empty list where a device without admins answers null
+svc.device_policy.getAppFunctionsPolicy	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getAutoTimePolicy	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getAutoTimeZonePolicy	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getCredentialManagerPolicy	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getCurrentFailedPasswordAttempts	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getDeviceOwnerLockScreenInfo	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getDevicePolicyManagementRoleHolderPackage	all	null	(b) DevicePolicyManager default (no policy role holder, encryption UNSUPPORTED, USB signalling)
+svc.device_policy.getEnrollmentSpecificId	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getManagedProfileCallerIdAccessPolicy	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getManagedProfileContactsAccessPolicy	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getManagedSubscriptionsPolicy	all	null	(a) null where a device has an object
+svc.device_policy.getMtePolicy	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getNearbyAppStreamingPolicy	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getNearbyNotificationStreamingPolicy	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getPasswordComplexity	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getPreferentialNetworkServiceConfigs	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getRequiredPasswordComplexity	all	0	(b) for a device or profile owner only: a device throws SecurityException, apksim answers 0
+svc.device_policy.getStorageEncryptionStatus	all	0	(b) DevicePolicyManager default (no policy role holder, encryption UNSUPPORTED, USB signalling)
+svc.device_policy.getSubscriptionIds	all	EXCEPTION:NullPointerException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
+svc.device_policy.getTransferOwnershipBundle	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.getWifiSsidPolicy	all	null	(b) for a device or profile owner only: a device throws SecurityException, apksim answers null
+svc.device_policy.isActivePasswordSufficient	all	false	(b) for a device or profile owner only: a device throws SecurityException, apksim answers false
+svc.device_policy.isComplianceAcknowledgementRequired	all	false	(b) for a device or profile owner only: a device throws SecurityException, apksim answers false
+svc.device_policy.isDeviceFinanced	all	false	(b) for a device or profile owner only: a device throws SecurityException, apksim answers false
+svc.device_policy.isPreferentialNetworkServiceEnabled	all	EXCEPTION:NullPointerException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
+svc.device_policy.isStatusBarDisabled	all	false	(b) for a device or profile owner only: a device throws SecurityException, apksim answers false
+svc.display.getDisplayTopology	all	null	(a) null where a device has an object
+svc.display.getHdrConversionMode	all	null	(a) null where a device has an object
+svc.display.getMatchContentFrameRateUserPreference	all	0	(b) DisplayManager default
+svc.domain_verification	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.euicc	all	android.telephony.euicc.EuiccManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
+svc.file	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.game	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.grammatical_inflection.getSystemGrammaticalGender	all	0	(b) a device throws SecurityException for the app (no permission); apksim answers 0
+svc.hardware_properties	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.input.getInputDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none
+svc.input_method.getCurrentInputMethodInfo	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+svc.input_method.getCurrentInputMethodSubtype	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+svc.input_method.getEnabledInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+svc.input_method.getInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+svc.input_method.getShortcutInputMethodsAndSubtypes	all	EXCEPTION:UnsupportedOperationException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+svc.input_method.isActive	app,activity	false	(b) InputMethodManager.isActive() is false without a focused editor; a device says true for the focused window
+svc.jobscheduler.getPendingJobsInAllNamespaces	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (a device: an empty map)
+svc.launcherapps.getAllPackageInstallerSessions	all	EXCEPTION:UnsupportedOperationException	(a) throws UnsupportedOperationException (a device: an empty list)
+svc.lights	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.location.getGnssCapabilities	all	null	(a) null where a device has a value (no GNSS hardware description)
+svc.location.getGnssHardwareModelName	all	null	(a) null where a device has a value (no GNSS hardware description)
+svc.location.getGnssYearOfHardware	all	0	(b) no GNSS hardware description
+svc.media_communication.getSession2Tokens	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (a device: an empty list)
+svc.media_session.getMediaKeyEventSession	all	null	(b) a device throws SecurityException for the app (no permission); apksim answers null
+svc.media_session.getMediaKeyEventSessionPackageName	all	empty	(b) a device throws SecurityException for the app (no permission); apksim answers empty
+svc.media_session.getSession2Tokens	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (a device: an empty list)
+svc.midi	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.notification.areBubblesEnabled	all	false	(b) bubbles are not simulated
+svc.notification.areNotificationsEnabled	test	true	(b) areNotificationsEnabled() true without POST_NOTIFICATIONS, as Robolectric answers (device: false for an app targeting 33+ until granted); docs/conformance.md
+svc.notification.getConsolidatedNotificationPolicy	all	null	(a) the notification policy is null (device: an object): reading its priorityCategories throws
+svc.notification.getImportance	app,activity	0	(a) NotificationManager.getImportance() is IMPORTANCE_NONE (0) with the permission granted: an app reads it as notifications blocked
+svc.notification.getNotificationPolicy	all	null	(a) the notification policy is null (device: an object): reading its priorityCategories throws
+svc.notification.shouldHideSilentStatusBarIcons	all	false	(b) a device throws SecurityException for the app (no permission); apksim answers false
+svc.npu	all	android.npumanager.NpuManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
+svc.pcc_sandbox	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.people	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.performance_hint	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.phone.getAllCellInfo	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getAllCellInfo	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getCallComposerStatus	all	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getCallState	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getCallStateForSubscription	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getCarrierConfig	test	non-null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getCarrierIdFromSimMccMnc	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getCellLocation	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getCellLocation	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getCurrentTtyMode	all	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getDataNetworkType	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getDataNetworkType	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getDataState	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getDeviceId	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getDeviceSoftwareVersion	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getDeviceSoftwareVersion	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getEmergencyNumberList	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getEmergencyNumberList	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getEquivalentHomePlmns	all	EXCEPTION:IllegalStateException	(b) IllegalStateException (telephony service is null): apksim has no telephony service
+svc.phone.getForbiddenPlmns	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getForbiddenPlmns	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getGroupIdLevel1	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getImei	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getLine1Number	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getManualNetworkSelectionPlmn	all	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getMmsUAProfUrl	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getMmsUserAgent	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getNai	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getNetworkCountryIso	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getNetworkOperator	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getNetworkOperatorName	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getNetworkSelectionMode	all	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getNetworkSpecifier	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getNetworkType	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getNetworkType	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getPhoneAccountHandle	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getPreferredOpportunisticDataSubscription	test	>0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getPrimaryImei	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getServiceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getServiceState	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getSignalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSimCarrierId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getSimCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSimCountryIso	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getSimOperator	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getSimOperatorName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSimSerialNumber	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getSimSpecificCarrierId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getSimSpecificCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSubscriberId	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
+svc.phone.getSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getSupportedRadioAccessFamily	all	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getTypeAllocationCode	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getUiccCardsInfo	all	empty	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers empty
+svc.phone.getVisualVoicemailPackageName	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getVisualVoicemailPackageName	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getVoiceMailAlphaTag	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getVoiceMailAlphaTag	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getVoiceMailNumber	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getVoiceMailNumber	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.getVoiceNetworkType	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.getVoiceNetworkType	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.hasIccCard	all	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.isConcurrentVoiceAndDataSupported	all	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.isDataConnectionAllowed	all	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.isDataEnabled	all	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.isDataRoamingEnabled	all	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.phone.isManualNetworkSelectionAllowed	all	true	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.isMultiSimSupported	test	>0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.phone.isTtyModeSupported	app,activity	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.power.getThermalHeadroomThresholds	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (no thermal service answers)
+svc.restrictions.getApplicationRestrictions	all	null	(a) null where a device gives an empty Bundle or list: reading it throws
+svc.restrictions.getApplicationRestrictionsPerAdmin	all	null	(a) null where a device gives an empty Bundle or list: reading it throws
+svc.satellite	all	android.telephony.satellite.SatelliteManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
+svc.sdk_sandbox	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.search.getSearchablesInGlobalSearch	all	null	(a) null where a device gives an empty Bundle or list: reading it throws
+svc.security_state	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.sensor.getSensors	all	0	(b) the deprecated bit mask of sensors is 0
+svc.serial	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
+svc.sms.getCarrierConfigValues	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.sms.getSmsCapacityOnIcc	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.sms.getSmscAddress	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.sms.getSubscriptionId	all	EXCEPTION:UnsupportedOperationException	(a) no SIM or telephony service: EXCEPTION:UnsupportedOperationException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.storage.getStorageVolumesIncludingSharedProfiles	all	non-empty	(b) a device throws SecurityException for the app (no permission); apksim answers non-empty
+svc.storage.isCheckpointSupported	all	false	(b) no checkpoints (a property of the device's file system)
+svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.telecom.getCallCapablePhoneAccounts	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telecom.getDefaultDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.telecom.getOwnSelfManagedPhoneAccounts	all	EXCEPTION:IllegalStateException	(b) needs a permission an app cannot or did not get: a device throws SecurityException, apksim another exception
+svc.telecom.getRegisteredPhoneAccounts	all	EXCEPTION:IllegalStateException	(a) no SIM or telephony service: EXCEPTION:IllegalStateException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.telecom.getSelfManagedPhoneAccounts	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telecom.getSystemDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.telecom.getUserSelectedOutgoingPhoneAccount	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telecom.isInCall	test	false	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telecom.isInExternalCall	test	false	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telecom.isInManagedCall	test	false	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telecom.isTtySupported	app,activity	false	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.telecom.isTtySupported	test	false	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telephony_subscription_service.getActiveSubscriptionInfoCount	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.telephony_subscription_service.getActiveSubscriptionInfoCount	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telephony_subscription_service.getActiveSubscriptionInfoCountMax	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.telephony_subscription_service.getActiveSubscriptionInfoList	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.telephony_subscription_service.getAllSubscriptionInfoList	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.telephony_subscription_service.getAllSubscriptionInfoList	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+svc.telephony_subscription_service.getCompleteActiveSubscriptionInfoList	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+svc.textservices.getCurrentSpellCheckerInfo	all	null	(a) the spell checker is null where a device has one (nullable in the SDK)
+svc.textservices.getEnabledSpellCheckerInfos	all	empty	(b) no spell checkers
+svc.textservices.isSpellCheckerEnabled	all	false	(b) no spell checkers
+svc.translation.getOnDeviceTranslationSettingsActivityIntent	all	TIMEOUT	(a) the call never returns (it waits for a translation service's answer that nothing sends): an app blocks
+svc.uimode.getCurrentModeType	all	0	(b) UiModeManager is Robolectric's: currentModeType UNDEFINED and nightMode AUTO where a phone says NORMAL and NO
+svc.uimode.getNightMode	all	0	(b) UiModeManager is Robolectric's: currentModeType UNDEFINED and nightMode AUTO where a phone says NORMAL and NO
+svc.user.getUserCount	all	>0	(b) a device throws SecurityException for the app (no permission); apksim answers >0
+svc.user.getUserName	all	non-empty	(b) a device throws SecurityException for the app (no permission); apksim answers non-empty
+svc.user.getUserRestrictions	all	empty	(b) no user restrictions (the emulator's user has some)
+svc.vibrator.areEnvelopeEffectsSupported	all	false	(b) a vibrator without amplitude, envelope or resonance data, and no vibrator ids
+svc.vibrator.getFrequencyProfile	all	null	(b) null: no frequency control (nullable in the SDK)
+svc.vibrator.getQFactor	all	NaN	(b) a vibrator without amplitude, envelope or resonance data, and no vibrator ids
+svc.vibrator.getResonantFrequency	all	NaN	(b) a vibrator without amplitude, envelope or resonance data, and no vibrator ids
+svc.vibrator.hasAmplitudeControl	all	false	(b) a vibrator without amplitude, envelope or resonance data, and no vibrator ids
+svc.vibrator_manager.getVibratorIds	all	empty	(b) a vibrator without amplitude, envelope or resonance data, and no vibrator ids
+svc.voiceinteraction.getReadScreenContextRequestState	all	0	(b) no voice interaction service
+svc.wallpaper.getDesiredMinimumHeight	all	0	(b) no wallpaper: its wanted size is 0
+svc.wallpaper.getDesiredMinimumWidth	all	0	(b) no wallpaper: its wanted size is 0
+svc.wallpaper.getDrawable	all	null	(b) a device throws SecurityException without the storage permission; apksim has no wallpaper (null)
+svc.wallpaper.getFastDrawable	all	null	(b) a device throws SecurityException without the storage permission; apksim has no wallpaper (null)
+svc.wifi.getCallerConfiguredNetworks	all	empty	(b) a device throws SecurityException for the app (no permission); apksim answers empty
+svc.wifi.getDhcpInfo	all	null	(a) WifiManager.getDhcpInfo() is null (device: an object): `.ipAddress` throws NullPointerException
+svc.wifi.getMaxNumberOfChannelsPerNetworkSpecifierRequest	all	0	(b) a Wi-Fi capability or option at Robolectric's default (0; device >0)
+svc.wifi.getPasspointConfigurations	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (a device: an empty list)
+svc.wifi.getScanResults	all	null	(a) WifiManager.getScanResults() is null (a device: a list, empty without the location permission): iterating it throws
+svc.wifi.is24GHzBandSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.is5GHzBandSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isAutoWakeupEnabled	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isDecoratedIdentitySupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isEasyConnectEnrolleeResponderModeSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isEasyConnectSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isEnhancedOpenSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isP2pSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isPasspointTermsAndConditionsSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isScanAlwaysAvailable	all	true	(b) a Wi-Fi capability or option at Robolectric's default (true; device false)
+svc.wifi.isScanThrottleEnabled	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isTlsMinimumVersionSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isTlsV13Supported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isTrustOnFirstUseSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isWepSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isWifiDisplayR2Supported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isWifiPasspointEnabled	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isWpa3SaeSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isWpa3SuiteBSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifi.isWpaPersonalSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifiaware	all	android.net.wifi.aware.WifiAwareManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
+svc.wifip2p.isChannelConstrainedDiscoverySupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifip2p.isGroupClientRemovalSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifip2p.isGroupOwnerIPv6LinkLocalAddressProvided	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifip2p.isSetVendorElementsSupported	all	false	(b) a Wi-Fi capability or option at Robolectric's default (false; device true)
+svc.wifirtt	all	android.net.wifi.rtt.WifiRttManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
+svc.window.isCrossWindowBlurEnabled	all	false	(b) blur across windows is not simulated
+svcname.net.sip.SipManager	all	EXCEPTION:ClassNotFoundException	(b) Class.forName fails: android.net.sip, which is in the SDK, is not in apksim's framework; a device has the class but no service
+tel.callState	test	0	(b) no READ_PHONE_STATE check: apksim answers where a device throws SecurityException (the test app lacks the permission)
+tel.dataState	all	0	(b) TelephonyManager is Robolectric's: no SIM, data disconnected
+tel.hasIccCard	all	false	(b) TelephonyManager is Robolectric's: no SIM, data disconnected
+tel.networkType	all	true	(b) no READ_PHONE_STATE check: apksim answers where a device throws SecurityException (the test app lacks the permission)
+uimode.currentModeType	all	0	(b) UiModeManager is Robolectric's: currentModeType UNDEFINED and nightMode AUTO where a phone says NORMAL and NO
+uimode.nightMode	all	0	(b) UiModeManager is Robolectric's: currentModeType UNDEFINED and nightMode AUTO where a phone says NORMAL and NO
+vibrator.amplitudeControl	all	false	(b) Vibrator.hasAmplitudeControl false (device true)
+wifi.dhcpInfo	all	null	(a) WifiManager.getDhcpInfo() is null (device: an object): `.ipAddress` throws NullPointerException
+wifi.is5GHzSupported	all	false	(b) is5GHzBandSupported false (device true)

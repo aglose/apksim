@@ -1,112 +1,171 @@
 #!/usr/bin/env python3
-"""Runs DeviceProbeTest#probe on apksim and compares it with a device's table (docs/conformance.md "Device-difference probe").
+"""Runs the device-difference probe on apksim and compares it with a device's table (docs/conformance.md "Device-difference probe").
 
-  scripts/device-probe-check.py APP.apk TEST.apk [--apksim CMD] [--table FILE] [--known FILE] [--os mac|linux]
-                                [--show-known] [--from FILE] [-- APKSIM_OPTION...]
+  scripts/device-probe-check.py APP.apk TEST.apk PROBE.apk [--apksim CMD] [--table FILE] [--known FILE] [--os mac|linux]
+                                [--show-known] [--draft] [--save FILE] [--from FILE] [-- APKSIM_OPTION...]
 
-Runs `CMD --instrument TEST.apk -e class dev.apksim.composeapp.DeviceProbeTest APP.apk` (CMD is ./apksim, or a
-`docker run ...` line for the Linux image), reads its `probe.KEY=VALUE` status lines and compares them with
-testapks/composeapp/device-probe-api36.tsv (made by scripts/gen-device-probe.py on an API 36 emulator). Prints every
-key whose value differs (device value, apksim's value) and exits 1 for
-  - a difference that device-probe-known.tsv (KEY, apksim's value, reason) does not list with that value,
-  - a known difference that no longer differs (a fix landed: delete its line, so the list only shrinks),
-  - a key missing from either side.
-A known line whose reason starts with `linux:` is a difference of the Linux image only, `mac:` of the Mac only: on the
-other OS it is neither required to differ nor refused (--os says which one this run is: linux when this script runs on
-Linux or CMD is a container run, else mac). --from FILE reads a saved run's output instead of running it.
+Runs `CMD --instrument TEST.apk -e class dev.apksim.composeapp.DeviceProbeTest APP.apk` (context `test`: a test run's
+target context) and `CMD --headless --fresh --permissions grant PROBE.apk` (contexts `app` and `activity`: a running
+instance's application context and an Activity; it ends by itself). CMD is ./apksim, or a `docker run ...` line for the
+Linux image. Their `probe.CONTEXT.KEY=VALUE` lines are compared with testapks/composeapp/device-probe-api37.tsv (made
+by scripts/gen-device-probe.py on an API 37 emulator). Prints every key whose value differs (device value, apksim's
+value), worst first:
+  1. null, an exception or no answer on apksim where the device has a value (or an exception where it has null): these crash apps;
+  2. an empty default (0, negative, empty, false) where the device has something;
+  3. the rest (apksim answers where a device throws or has nothing, another value).
+Exits 1 for
+  - a difference that device-probe-known.tsv (KEY, CONTEXTS, apksim's value, reason) does not list with that value,
+  - a known difference that no longer differs (a fix landed: delete its line or context, so the list only shrinks),
+  - a key missing from either side. The members of an object that is null or throws are not counted: the object's own key is.
+A reason starts with its class: `(a)` can crash or mislead an app, `(b)` cosmetic or by design. Before it, `linux:` makes the line one of the
+Linux image only, `mac:` of the Mac only: on the other OS it is neither required to differ nor refused, and where both
+a plain line and one for this OS name a key, this OS's counts (--os says which one this run is: linux when this script
+runs on Linux or CMD is a container run, else mac).
+--draft prints a line for each new difference, its reason to be written (`?`, which the check refuses). --save FILE
+keeps the run's lines, --from FILE reads such a file instead of running.
 """
 import argparse, os, pathlib, re, shlex, subprocess, sys
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-TESTAPP = ROOT / "testapks/composeapp"
-CLASS = "dev.apksim.composeapp.DeviceProbeTest"
+import device_probe as dp
+
+NOTHING = ("null", "<missing>", "TIMEOUT")
+DEFAULT = ("0", "empty", "false", "NaN", "unknown", "robolectric")
+RANKS = {1: "null, exception or no answer on apksim where the device has a value",
+         2: "an empty default on apksim where the device has something", 3: "other differences"}
 
 
-def parse(text):
-    rows = {}
-    for line in text.splitlines():
-        m = re.match(r"(?:INSTRUMENTATION_STATUS: )?probe\.(.+?)=(.*)$", line.rstrip("\r"))
-        if m:
-            rows[m.group(1)] = m.group(2)
-    return rows
+def nothing(v):
+    return v in NOTHING or v.startswith("EXCEPTION:")
 
 
-def table(path, cols):
-    rows = {}
-    for n, line in enumerate(pathlib.Path(path).read_text().splitlines(), 1):
-        if not line.strip() or line.startswith("#"):
-            continue
-        f = line.split("\t")
-        if len(f) < cols:
-            raise SystemExit("%s:%d: expected %d tab-separated fields" % (path, n, cols))
-        rows[f[0]] = f[1:]
-    return rows
+def rank(device, sim):
+    throws = sim == "TIMEOUT" or sim.startswith("EXCEPTION:")
+    if (throws and not device.startswith("EXCEPTION:")) or (nothing(sim) and not nothing(device)):
+        return 1
+    if (sim in DEFAULT or sim.startswith("<")) and not nothing(device) and device not in ("0", "empty", "false"):
+        return 2
+    return 3
+
+
+def follows(values, key, ctx):
+    """Whether [key] is a member of an object that this side does not have (null, or its getter throws)."""
+    while "." in key:
+        key = key.rsplit(".", 1)[0]
+        if (key, ctx) in values:
+            return nothing(values[key, ctx])
+    return False
+
+
+def differences(want, got):
+    out = {}
+    for k in set(want) | set(got):
+        d, s = want.get(k, "<missing>"), got.get(k, "<missing>")
+        if d != s and not (k not in want and follows(want, *k)) and not (k not in got and follows(got, *k)):
+            out[k] = (d, s)
+    return out
+
+
+def read_known(path, host):
+    """{(KEY, CONTEXT): (apksim's value, reason)} for this OS, and the pairs only the other OS's lines name."""
+    plain, own, other = {}, {}, set()
+    for n, (key, ctx, value, why) in dp.rows(path, 4):
+        m = re.match(r"(linux:|mac:)? ?\((a|b)\) \S", why)
+        if not m:
+            raise SystemExit("%s:%d: the reason must start with (a) or (b), after linux: or mac: if it is one OS's" % (path, n))
+        for c in dp.contexts(ctx, "%s:%d" % (path, n)):
+            if m.group(1) and m.group(1) != host + ":":
+                other.add((key, c))
+                continue
+            into = own if m.group(1) else plain
+            if (key, c) in into:
+                raise SystemExit("%s:%d: %s is listed twice for %s" % (path, n, key, c))
+            into[key, c] = (value, why)
+    return {**plain, **own}, other
 
 
 def main():
-    argv = sys.argv[1:]
-    opts = []
+    argv, opts = sys.argv[1:], []
     if "--" in argv:
         i = argv.index("--")
         argv, opts = argv[:i], argv[i + 1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("app", nargs="?")
-    ap.add_argument("test", nargs="?")
-    ap.add_argument("--apksim", default=str(ROOT / "apksim"))
-    ap.add_argument("--table", default=str(TESTAPP / "device-probe-api36.tsv"))
-    ap.add_argument("--known", default=str(TESTAPP / "device-probe-known.tsv"))
+    ap.add_argument("apks", nargs="*", metavar="APP.apk TEST.apk PROBE.apk")
+    ap.add_argument("--apksim", default=str(dp.ROOT / "apksim"))
+    ap.add_argument("--table", default=str(dp.TABLE))
+    ap.add_argument("--known", default=str(dp.KNOWN))
     ap.add_argument("--os", choices=["mac", "linux"])
     ap.add_argument("--show-known", action="store_true", help="also list the known differences")
-    ap.add_argument("--from", dest="src", help="read a saved run's output")
+    ap.add_argument("--draft", action="store_true", help="print known-list lines for the new differences")
+    ap.add_argument("--save", help="keep the run's lines")
+    ap.add_argument("--from", dest="src", help="read a saved run's lines")
     a = ap.parse_args(argv)
     words = shlex.split(a.apksim)
     host = a.os or ("linux" if sys.platform.startswith("linux") or any(os.path.basename(w) in ("docker", "podman") for w in words) else "mac")
+
+    def run(what, args):
+        r = subprocess.run(words + args, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        text = "\n".join(l for l in r.stdout.splitlines() if l.startswith("probe."))
+        if not dp.parse(text):
+            sys.stderr.write(r.stderr[-3000:] + "\n" + r.stdout[-3000:] + "\n")
+            raise SystemExit("%s printed no values (exit %d)" % (what, r.returncode))
+        return text + "\n"
+
     if a.src:
         text = pathlib.Path(a.src).read_text()
     else:
-        if not (a.app and a.test):
-            ap.error("APP.apk and TEST.apk are required")
-        r = subprocess.run(words + ["--instrument", a.test, "-e", "class", CLASS] + opts + [a.app], capture_output=True, text=True)
-        text = r.stdout
-        if "probe.wifi.state=" not in text:
-            sys.stderr.write(r.stderr[-3000:] + "\n" + text[-3000:] + "\n")
-            raise SystemExit("the probe printed no values (exit %d)" % r.returncode)
-    got = parse(text)
-    want = {k: v[0] for k, v in table(a.table, 2).items()}
-    known = {k: (v[0], v[1] if len(v) > 1 else "") for k, v in table(a.known, 3).items()}
+        if len(a.apks) != 3:
+            ap.error("APP.apk, TEST.apk and PROBE.apk are required")
+        app, test, probe = a.apks
+        text = run("the test run's probe", ["--instrument", test, "-e", "class", dp.TEST_CLASS] + opts + [app])
+        text += run("the probe app", ["--headless", "--fresh", "--permissions", "grant", "--timeout", "240"] + opts + [probe])
+    if a.save:
+        pathlib.Path(a.save).write_text(text)
+    got, want = dp.parse(text), dp.read_table(a.table)
+    known, other = read_known(a.known, host)
+    diff = differences(want, got)
 
-    def other_os(why):
-        return (why.startswith("linux:") and host != "linux") or (why.startswith("mac:") and host != "mac")
+    print("%-9s %7s %7s %7s  %s" % ("context", "device", "apksim", "differ", "of them null/exception, default, other; in this context only"))
+    for c in dp.CONTEXTS:
+        mine = {k: v for k, v in diff.items() if k[1] == c}
+        ranks = [sum(rank(*v) == r for v in mine.values()) for r in RANKS]
+        only = sum(not any((k, o) in diff for o in dp.CONTEXTS if o != c) for k, _ in mine)
+        print("%-9s %7d %7d %7d  %d, %d, %d; %d" % (c, sum(k[1] == c for k in want), sum(k[1] == c for k in got), len(mine), *ranks, only))
+    print("%d keys differ in some context, %d of them null/exception" % (
+        len({k for k, _ in diff}), len({k for (k, _), v in diff.items() if rank(*v) == 1})))
 
-    differing = {}
-    for k in sorted(set(want) | set(got)):
-        d, s = want.get(k, "<missing>"), got.get(k, "<missing>")
-        if d != s:
-            differing[k] = (d, s)
-    print("%d probe values on apksim, %d in the device table, %d differ" % (len(got), len(want), len(differing)))
-    bad = []
-    for k, (d, s) in differing.items():
-        kv = known.get(k)
-        if kv is None:
-            bad.append("new difference: %s (device %s, apksim %s)" % (k, d, s))
-            tag = "NEW   "
-        elif kv[0] != s:
-            if other_os(kv[1]):
-                bad.append("new difference: %s (device %s, apksim %s; known only for the other OS)" % (k, d, s))
-            else:
-                bad.append("known difference changed: %s (known apksim %s, now %s)" % (k, kv[0], s))
-            tag = "MOVED "
+    # One line per key, values and state, its contexts together.
+    shown, bad, draft = {}, [], {}
+    for (k, c), (d, s) in diff.items():
+        line = known.get((k, c))
+        if line is None:
+            state, why = "NEW", "known only for the other OS" if (k, c) in other else ""
+            draft[k, c] = s
+        elif line[0] != s:
+            state, why = "MOVED", "known as %s: %s" % line
         else:
-            tag = "known "
-        if tag != "known " or a.show_known:
-            print("%s%-48s device=%-14s apksim=%s%s" % (tag, k, d, s, "" if kv is None else "   # " + kv[1]))
-    for k, (v, why) in known.items():
-        if k not in differing and not other_os(why):
-            bad.append("known difference no longer differs: %s (delete its line from %s)" % (k, os.path.basename(a.known)))
-    if bad:
-        print("\nFAIL")
-        for b in bad:
-            print("  " + b)
+            state, why = "known", line[1]
+        if state != "known" or a.show_known:
+            shown.setdefault((rank(d, s), k, d, s, state, why), []).append(c)
+        if state != "known":
+            bad.append((rank(d, s), k, c))
+    last = None
+    for (r, k, d, s, state, why), cs in sorted(shown.items(), key=lambda e: e[0]):
+        if r != last:
+            print("\n%d. %s" % (r, RANKS[r]))
+            last = r
+        print("  %-5s %-13s %-58s device=%-14s apksim=%s%s" % (state, dp.context_field(cs), k, d, s, "   # " + why if why else ""))
+    if a.draft:
+        print()
+        for k, cs, s in dp.merged(draft):
+            print("\t".join([k, dp.context_field(cs), s, "?"]))
+    stale = {}
+    for (k, c) in known:
+        if (k, c) not in diff:
+            stale.setdefault(k, []).append(c)
+    for k in sorted(stale):
+        print("  STALE %-13s %s: no longer differs, delete its line or context from %s" % (dp.context_field(stale[k]), k, os.path.basename(a.known)))
+    if bad or stale:
+        print("\nFAIL: %d new or moved differences, %d stale lines" % (len(bad), len(stale)))
         sys.exit(1)
     print("ok: every difference is a known one")
 

@@ -1,61 +1,116 @@
 #!/usr/bin/env python3
-"""Writes testapks/composeapp/device-probe-api36.tsv from a device's run of DeviceProbeTest#probe.
+"""Writes testapks/composeapp/device-probe-api37.tsv from a device's runs of the device-difference probe.
 
-One line per probed value, KEY and VALUE tab separated, sorted by KEY so a regeneration diffs cleanly. Values are
-already normalised by the test (`>0`, `non-null`, `1..100`, a boolean, `EXCEPTION:ClassName`), so the table says what a
-device of this API level does, not which device it was.
-Generate it from a freshly booted, idle emulator on AC power with the test app freshly installed (notifications permission
-untouched): `battery.charging`, `conn.defaultNetworkActive`, `notif.enabled`, `power.*` and the battery health depend on its state. Installs nothing: install the test app and its test APK first
-(`adb -s SERIAL install -r app-debug.apk app-debug-androidTest.apk`) and uninstall them afterwards.
+  scripts/gen-device-probe.py -s SERIAL APP.apk TEST.apk PROBE.apk [--runs N] [--reboot] [--save DIR] [-o OUT]
+  scripts/gen-device-probe.py --from FILE... [-o OUT]
 
-  scripts/gen-device-probe.py [-s SERIAL] [--from FILE] [-o OUT]
+Each run installs the packages afresh (the test pair without runtime permissions, the probe app with all of its, `-g`),
+runs DeviceProbeTest with `am instrument` (context `test`) and the :probe app (contexts `app` and `activity`), and
+uninstalls them. --runs (3) runs must agree, with --reboot the last of them after a reboot: a key whose value is not the same in every run is
+named and nothing is written. Leave it out of the probe then (Sweep.kt's SKIP, with the reason) or normalise it, and run
+again: the table is what a device of this API level always says.
+--save DIR keeps each run's lines (DIR/run-N.txt); --from reads such files instead of asking adb.
 
---from reads a saved `am instrument -r` output instead of asking adb. Keys that look like they identify a machine, a
-user or a network (bssid, mac, ip, account, host...), and values that are not a class (long, or an address or a run of hex), are refused, so none gets into the repository.
+One line per value: KEY, CONTEXTS (`all`, or those of test, app and activity that have this value), VALUE, tab separated
+and sorted, so a regeneration diffs cleanly. Values are classes (`>0`, `non-null`, `1..100`, a boolean, a framework
+class's name, `EXCEPTION:ClassName`), never text: anything else is refused, so nothing that identifies a machine, a user
+or a network gets into the repository.
+Use an idle emulator on AC power, its screen on and unlocked: `battery.charging`, `conn.defaultNetworkActive`, `power.*` depend on it.
 """
-import argparse, pathlib, re, subprocess, sys
+import argparse, pathlib, re, subprocess, sys, time
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-TEST = "dev.apksim.composeapp.DeviceProbeTest"
-IDENTIFYING = re.compile(r"bssid|macaddr|\bmac\b|ipaddr|account|hostname|imei|iccid|phonenumber", re.I)
-# Values are classes (`>0`, `ok`, a small number), never text: an address, a long string or a run of hex is refused.
-SUSPECT = re.compile(r"\d+\.\d+\.\d+\.\d+|[0-9a-f]{2}(:[0-9a-f]{2}){5}|[0-9A-Fa-f]{12,}")
+import device_probe as dp
 
-def parse(text):
-    rows = {}
-    for line in text.splitlines():
-        m = re.match(r"(?:INSTRUMENTATION_STATUS: )?(probe\..+?)=(.*)$", line.rstrip("\r"))
-        if m:
-            rows[m.group(1)[len("probe."):]] = m.group(2)
-    return rows
+# A short word or a small number, a range, a class name: nothing that can hold an address, a name or an identifier.
+VALUE = re.compile(r"-?\d{1,4}|[<>]-?\d{1,3}|-?\d{1,3}\.\.-?\d{1,3}|EXCEPTION:\w{1,60}|[A-Za-z][A-Za-z0-9_-]{0,39}|android(\.\w{1,40}){1,8}|(com\.android|dalvik|java)(\.\w{1,40}){1,8}")
+HEX = re.compile(r"[0-9A-Fa-f]{12,}")
+
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("apks", nargs="*", metavar="APP.apk TEST.apk PROBE.apk")
     ap.add_argument("-s", "--serial")
-    ap.add_argument("--from", dest="src")
-    ap.add_argument("-o", "--out", default=str(ROOT / "testapks/composeapp/device-probe-api36.tsv"))
+    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--reboot", action="store_true")
+    ap.add_argument("--save")
+    ap.add_argument("--from", dest="src", nargs="+")
+    ap.add_argument("-o", "--out", default=str(dp.TABLE))
     a = ap.parse_args()
-    adb = ["adb"] + (["-s", a.serial] if a.serial else [])
+
+    def adb(*args, check=True):
+        return subprocess.run(["adb"] + (["-s", a.serial] if a.serial else []) + list(args), check=check, capture_output=True, text=True).stdout
+
+    def ready():
+        adb("wait-for-device")
+        while adb("shell", "getprop", "sys.boot_completed", check=False).strip() != "1":
+            time.sleep(1)
+
+    def package(apk):
+        out = subprocess.run(["unzip", "-p", apk, "AndroidManifest.xml"], check=True, capture_output=True).stdout
+        for name in ("dev.apksim.composeapp.test", "dev.apksim.composeapp", dp.PROBE_APP):
+            if name.encode("utf-16le") in out or name.encode() in out:
+                return name
+        raise SystemExit("%s is not one of the test app's APKs" % apk)
+
+    def run(app, test, probe):
+        for p in (package(test), package(app), package(probe)):
+            adb("uninstall", p, check=False)
+        adb("install", app), adb("install", test), adb("install", "-g", probe)
+        adb("shell", "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+        ins = re.search(r"instrumentation:(dev\.apksim\.composeapp[^ ]*) ", adb("shell", "pm", "list", "instrumentation"))
+        text = adb("shell", "am", "instrument", "-w", "-r", "-e", "class", dp.TEST_CLASS, ins.group(1))
+        adb("shell", "am", "start", "-W", "-n", dp.PROBE_APP + "/.MainActivity")
+        for _ in range(180):
+            out = adb("shell", "run-as", dp.PROBE_APP, "cat", "files/probe.txt", check=False)
+            if "probe.done=" in out:
+                break
+            time.sleep(1)
+        else:
+            raise SystemExit("the probe app wrote no values in 180 s: adb logcat -d | grep AndroidRuntime")
+        for p in (package(test), package(app), package(probe)):
+            adb("uninstall", p, check=False)
+        return text + "\n" + out
+
+    texts = []
     if a.src:
-        text = pathlib.Path(a.src).read_text()
+        texts = [pathlib.Path(f).read_text() for f in a.src]
     else:
-        ins = subprocess.run(adb + ["shell", "pm", "list", "instrumentation"], check=True, capture_output=True, text=True).stdout
-        m = re.search(r"instrumentation:(dev\.apksim\.composeapp[^ ]*) ", ins)
-        if not m:
-            raise SystemExit("the test APK is not installed (pm list instrumentation shows no dev.apksim.composeapp test)")
-        text = subprocess.run(adb + ["shell", "am", "instrument", "-w", "-r", "-e", "class", TEST, m.group(1)],
-                              check=True, capture_output=True, text=True).stdout
-    rows = parse(text)
-    if len(rows) < 100:
-        raise SystemExit("only %d probe values: did the test run? output tail:\n%s" % (len(rows), text[-1500:]))
-    bad = [k for k, v in rows.items() if IDENTIFYING.search(k) or len(v) > 60 or SUSPECT.search(v)]
+        if len(a.apks) != 3:
+            ap.error("APP.apk, TEST.apk and PROBE.apk are required (or --from)")
+        for i in range(a.runs):
+            if a.reboot and i == a.runs - 1:
+                adb("reboot")
+                time.sleep(5)
+                ready()
+                time.sleep(60)  # the services that start after boot_completed: Wi-Fi, the SIM, the keyboard
+            texts.append(run(*a.apks))
+            if a.save:
+                d = pathlib.Path(a.save)
+                d.mkdir(parents=True, exist_ok=True)
+                (d / ("run-%d.txt" % (i + 1))).write_text(texts[-1])
+            print("run %d: %d values" % (i + 1, len(dp.parse(texts[-1]))), file=sys.stderr)
+    runs = [dp.parse(t) for t in texts]
+    for i, r in enumerate(runs, 1):
+        for c in dp.CONTEXTS:
+            if sum(k[1] == c for k in r) < 100:
+                raise SystemExit("run %d: no %s values: did the probe run? output tail:\n%s" % (i, c, texts[i - 1][-1500:]))
+    keys = set().union(*runs)
+    bad = sorted({"%s=%s" % (k[0], r[k]) for r in runs for k in r if not VALUE.fullmatch(r[k]) or HEX.search(r[k])})
     if bad:
-        raise SystemExit("keys that may identify a machine or user: %s" % ", ".join(bad))
-    out = pathlib.Path(a.out)
-    with out.open("w") as f:
-        f.write("# KEY\tVALUE. Generated by scripts/gen-device-probe.py from DeviceProbeTest#probe on an API 36 emulator; do not edit.\n")
-        for k in sorted(rows):
-            f.write("%s\t%s\n" % (k, rows[k]))
-    print("%s: %d values" % (out, len(rows)))
+        raise SystemExit("values that are not a class of value (they may identify a machine, a user or a network):\n  " + "\n  ".join(bad))
+    unsteady = sorted(k for k in keys if len({r.get(k, "<missing>") for r in runs}) > 1)
+    if unsteady:
+        print("%d values are not the same in every run: skip (Sweep.kt SKIP) or normalise them. Nothing written." % len(unsteady))
+        for k in unsteady:
+            print("  %-9s %-60s %s" % (k[1], k[0], "  ".join(r.get(k, "<missing>") for r in runs)))
+        sys.exit(1)
+    lines = dp.merged(runs[0])
+    with open(a.out, "w") as f:
+        f.write("# KEY\tCONTEXTS\tVALUE. Generated by scripts/gen-device-probe.py from the device-difference probe's runs on an API 37 emulator; do not edit.\n")
+        for key, cs, v in lines:
+            f.write("%s\t%s\t%s\n" % (key, dp.context_field(cs), v))
+    print("%s: %d values (%s) on %d lines, the same in %d runs" % (
+        a.out, len(keys), ", ".join("%s %d" % (c, sum(k[1] == c for k in keys)) for c in dp.CONTEXTS), len(lines), len(runs)))
+
 
 main()
