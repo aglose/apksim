@@ -296,9 +296,7 @@ def fake_docker():
     if cidfile:
         with open(cidfile, "x") as f:  # (docker refuses a cidfile that exists)
             f.write(str(child.pid))
-    if os.environ["CHECK_SCENARIO"] == "hang-docker-client-exits":
-        signal.signal(signal.SIGQUIT, signal.SIG_DFL)
-    else:
+    if os.environ["CHECK_SCENARIO"] != "hang-docker-client-exits":  # (there the client ends at it: see this file's end)
         signal.signal(signal.SIGQUIT, lambda *_: os.kill(child.pid, signal.SIGQUIT))  # docker's sig-proxy
     code = child.wait()
     for t in relays:
@@ -765,6 +763,11 @@ def still_alive(pid):
     return True
 
 
+if sys.platform == "darwin" and sys.argv[1:2] in (["--fake"], ["--fake-docker"]):
+    # A stand-in that a SIGQUIT ends (hang-docker-client-exits' client, or one that --test-timeout reaches before it
+    # has a handler of its own, on a busy machine) exits instead of taking the signal's default action: for that one
+    # macOS writes a crash report, and for a framework Python shows a "Python quit unexpectedly" window.
+    signal.signal(signal.SIGQUIT, lambda sig, _: os._exit(128 + sig))
 if len(sys.argv) > 1 and sys.argv[1] == "--fake":
     fake()
 elif len(sys.argv) > 1 and sys.argv[1] == "--fake-docker":
