@@ -27,7 +27,7 @@ final class MediaInput implements MediaProbe.Source, Closeable {
   private final long start;
   private final long size;
 
-  private MediaInput(RandomAccessFile file, MediaDataSource source, byte[] bytes, long start, long size) {
+  MediaInput(RandomAccessFile file, MediaDataSource source, byte[] bytes, long start, long size) {
     this.file = file;
     this.source = source;
     this.bytes = bytes;
@@ -88,6 +88,11 @@ final class MediaInput implements MediaProbe.Source, Closeable {
     byte[] b = new byte[1 << 16];
     for (int r; all.size() < 256 << 20 && (r = s.readAt(all.size(), b, 0, b.length)) > 0; ) all.write(b, 0, r);
     return new MediaInput(null, null, all.toByteArray(), 0, all.size());
+  }
+
+  static MediaInput open(String path, java.util.Map<String, String> headers) throws IOException {
+    if (MediaHttp.accepts(path)) return MediaHttp.open(path, headers, null);
+    return local(path) ? path(path) : null;
   }
 
   static boolean local(String path) {

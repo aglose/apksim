@@ -610,6 +610,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.widget.TabWidget", "dev.apksim.ShadowSimTabHost$Widget", "0"},
       {"android.media.MediaCodec", "dev.apksim.video.ShadowSimMediaCodec", "0"},
       {"android.media.MediaCodecList", "dev.apksim.video.ShadowSimMediaCodec$CodecList", "0"},
+      {"android.media.MediaHTTPConnection", "dev.apksim.video.MediaHttp", "0"},
       {"android.media.MediaExtractor", "dev.apksim.video.ShadowSimMediaExtractor", "0"},
       {"android.media.MediaMuxer", "dev.apksim.video.ShadowSimMediaMuxer", "0"},
       {"android.media.MediaMetadataRetriever", "dev.apksim.video.ShadowSimMediaMetadataRetriever", "0"},

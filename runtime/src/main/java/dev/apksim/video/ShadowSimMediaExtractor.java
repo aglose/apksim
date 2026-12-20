@@ -21,7 +21,7 @@ import org.robolectric.util.ReflectionHelpers;
  * ({@link Mp4}), where Robolectric's knows only what a test registered with addTrack() and answered no tracks for
  * everything else. Several tracks may be selected, and samples come in time order across them, as on a device. A
  * source somebody registered keeps Robolectric's behaviour. Another container (WebM, Ogg, MP3...) still has no
- * tracks, with a line on stderr saying so, and so has a network source: nothing here reads one.
+ * tracks, with a line on stderr saying so, as before. HTTP sources are spooled before the first read.
  */
 @Implements(MediaExtractor.class)
 public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
@@ -83,7 +83,7 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @SuppressWarnings("rawtypes")
   protected void setDataSource(Context context, Uri uri, Map headers) {
     unchecked(() -> {
-      if (!real(DataSource.toDataSource(context, uri, headers), () -> MediaInput.uri(context, uri))) super.setDataSource(context, uri, headers);
+      if (!real(DataSource.toDataSource(context, uri, headers), () -> MediaHttp.accepts(uri.toString()) ? MediaHttp.open(uri.toString(), headers, null) : MediaInput.uri(context, uri))) super.setDataSource(context, uri, headers);
     });
   }
 
@@ -115,7 +115,7 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @Override
   protected void setDataSource(String path) {
     unchecked(() -> {
-      if (!real(DataSource.toDataSource(path), () -> MediaInput.local(path) ? MediaInput.path(path) : null)) super.setDataSource(path);
+      if (!real(DataSource.toDataSource(path), () -> MediaInput.open(path, null))) super.setDataSource(path);
     });
   }
 
@@ -124,7 +124,7 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
   @SuppressWarnings("rawtypes")
   protected void setDataSource(String path, Map headers) {
     unchecked(() -> {
-      if (!real(DataSource.toDataSource(path), () -> MediaInput.local(path) ? MediaInput.path(path) : null)) super.setDataSource(path, headers);
+      if (!real(DataSource.toDataSource(path), () -> MediaInput.open(path, headers))) super.setDataSource(path, headers);
     });
   }
 

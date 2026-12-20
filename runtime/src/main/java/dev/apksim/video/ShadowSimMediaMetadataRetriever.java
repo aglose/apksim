@@ -55,14 +55,14 @@ public class ShadowSimMediaMetadataRetriever extends ShadowMediaMetadataRetrieve
   protected void setDataSource(String path) {
     super.setDataSource(path);
     if (path == null) throw new IllegalArgumentException("null path");
-    open(DataSource.toDataSource(path), () -> MediaInput.local(path) ? MediaInput.path(path) : null);
+    open(DataSource.toDataSource(path), () -> MediaInput.open(path, null));
   }
 
   @Implementation
   @Override
   protected void setDataSource(Context context, Uri uri) {
     super.setDataSource(context, uri);
-    open(DataSource.toDataSource(context, uri), () -> MediaInput.uri(context, uri));
+    open(DataSource.toDataSource(context, uri), () -> MediaHttp.accepts(uri.toString()) ? MediaHttp.open(uri.toString(), null, null) : MediaInput.uri(context, uri));
   }
 
   @Implementation
@@ -71,6 +71,7 @@ public class ShadowSimMediaMetadataRetriever extends ShadowMediaMetadataRetrieve
   protected void setDataSource(String uri, Map headers) {
     close();
     super.setDataSource(uri, headers);
+    open(DataSource.toDataSource(uri, headers), () -> MediaInput.open(uri, headers));
   }
 
   @Implementation
