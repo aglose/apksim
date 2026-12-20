@@ -125,6 +125,12 @@ Recording and synchronisation (issue 940):
   AudioTrack's playback head, or elapsed time from the first picture for video alone. A codec releases
   pictures to its input Surface with presentation timestamps in ns. Four pictures can wait for the output
   view, each copied before the decoder reuses its bitmap. Normal speed and pause only, no resampling.
+  `createAudioThread` runs the framework's method with `mAudioLock` already held. The framework starts the audio
+  thread, then takes the lock and waits with no condition, so on a busy machine the thread could notify before
+  the wait and `setAudioTrack` never returned (a suite with `--shards 4` hung there). Proven with JDI: with the
+  caller parked between `start()` and the lock, the test hung before the change and passes after it. Android has the
+  same framework code, so a device can hang there too. `MediaCaptureTest#settingAnAudioTrackReturnsOnABusyMachine`
+  calls it from six threads per core: 5 of 5 runs failed without the change. It depends on timing, so a miss is possible.
 - `MediaHttp` fetches finite HTTP(S) sources through `Net.openConnection` into an unlinked temporary file,
   so extractor, retriever and player see the same bytes as for local files. The download runs during
   `setDataSource` for the extractor and retriever, and during playback preparation for MediaPlayer

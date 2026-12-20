@@ -9,8 +9,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.ServerSocket
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.Assert.*
 import org.junit.Test
@@ -184,6 +186,37 @@ class MediaCaptureTest {
   @Test fun syncReturnsAudioAndAnchorsTimeAtItsPresentationTimestamp() {
     syncAudio(false)
     syncAudio(true)
+  }
+
+  /**
+   * More callers than cores: some lose the CPU between starting MediaSync's audio thread and waiting for its notify.
+   * Android's own code can lose that notify, so this can fail on a device.
+   */
+  @Test fun settingAnAudioTrackReturnsOnABusyMachine() {
+    val stuck = ConcurrentHashMap.newKeySet<Thread>()
+    val failed = AtomicReference<Throwable>()
+    val workers = List(Runtime.getRuntime().availableProcessors() * 6) {
+      thread(isDaemon = true) {
+        stuck += Thread.currentThread()
+        try {
+          val track = AudioTrack.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(8192).build()
+          repeat(200) {
+            val sync = MediaSync()
+            sync.setAudioTrack(track)
+            sync.release()
+          }
+          track.release()
+        } catch (e: Throwable) { failed.set(e) }
+        stuck -= Thread.currentThread()
+      }
+    }
+    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+    workers.forEach { it.join(maxOf(1, (end - System.nanoTime()) / 1000000)) }
+    failed.get()?.let { throw it }
+    assertTrue("${stuck.size} of ${workers.size} callers stuck, one at " +
+      stuck.firstOrNull()?.stackTrace?.take(5), stuck.isEmpty())
   }
 
   private fun syncAudio(speedFirst: Boolean) {

@@ -13,6 +13,11 @@ import android.view.Surface;
 import java.util.ArrayDeque;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
+import org.robolectric.util.reflector.Accessor;
+import org.robolectric.util.reflector.Direct;
+import org.robolectric.util.reflector.ForType;
+import org.robolectric.util.reflector.Reflector;
 
 /**
  * MediaSync keeps Android's audio queue, AudioTrack writes and buffer callbacks. The playback head is the
@@ -20,6 +25,7 @@ import org.robolectric.annotation.Implements;
  */
 @Implements(MediaSync.class)
 public class ShadowSimMediaSync {
+  @RealObject private MediaSync real;
   private AudioTrack track;
   private Surface output;
   private Input input;
@@ -39,6 +45,28 @@ public class ShadowSimMediaSync {
   protected synchronized void native_setAudioTrack(AudioTrack audio) {
     track = audio;
     resetClock();
+  }
+
+  @ForType(MediaSync.class)
+  interface MediaSyncReflector {
+    @Accessor("mAudioLock")
+    Object getAudioLock();
+
+    @Direct
+    void createAudioThread();
+  }
+
+  /**
+   * The framework starts its audio thread, then takes mAudioLock and waits for a notify with no condition: when the
+   * thread is up first (a busy machine), the notify is lost and setAudioTrack never returns. With the lock held from
+   * before the start, the thread cannot notify until the wait has let go of it.
+   */
+  @Implementation
+  protected void createAudioThread() {
+    MediaSyncReflector r = Reflector.reflector(MediaSyncReflector.class, real);
+    synchronized (r.getAudioLock()) {
+      r.createAudioThread();
+    }
   }
 
   private void resetClock() {
