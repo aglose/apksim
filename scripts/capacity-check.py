@@ -70,6 +70,10 @@ def machines():
     check("Mac: described", capacity.describe(m), "12 cores (4 of them efficiency cores), 24 GB")
     vm = capacity.machine(sysctl={"hw.ncpu": 3, "hw.memsize": 7 * GB, "hw.perflevel0.logicalcpu": 3})
     check("Mac VM: one kind of core", vm[:5], (3, 3, 0, 7 * GB, None))
+    sp = capacity.machine(sysctl={"hw.ncpu": 18, "hw.memsize": 64 * GB, "hw.perflevel0.logicalcpu": 6, "hw.perflevel1.logicalcpu": 12,
+                                  "hw.perflevel1.name": "Performance"})
+    check("Mac: super and performance cores are all fast", sp[:3], (18, 18, 0))
+    check("a gate of no slots gives none", capacity.Gate(0).try_take(), None)
     check("sizes unknown", capacity.machine("/nonexistent", affinity=2, count=8)[:5], (2, 2, 0, None, None))
 
 

@@ -177,7 +177,8 @@ status=0; for p in $shared $app $e2e; do wait $p || status=1; done; exit $status
   that start one after another get the same N. With a number, `-j` is N unless given; with `auto` it is what it is without
   a budget, N at most. `--shards auto`, `--workers auto` and `-j auto` are at most N.
 - Waiting for a slot is neither busy nor idle time in "What bounded a run": the run says how long its slots waited, and names the
-  budget as its limit when that is what held it back. A worker's wait counts once there are units to run, not while the suite is listed.
+  budget as its limit when that is what held it back. A worker's wait counts once there are units to run, not while the suite is listed. The exception is the run's first slot, which it waits for before the suite can be listed at all: that wait counts
+  as waiting for the budget.
 - Processes booted ahead (`--prewarm`, with `--workers` too) boot only on slots nobody waits for, always leaving one free. Booted, they use no core
   and hold no slot, but a place among at most twice N waiting processes over all runs (fewer when memory holds fewer). So N
   bounds the processes at work; with those waiting there can be up to three times N in memory. When tests

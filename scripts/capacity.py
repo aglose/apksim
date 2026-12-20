@@ -114,7 +114,12 @@ def _sysctl():
         out = subprocess.run(["/usr/sbin/sysctl"] + names, capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
-    return {k: int(v) for k, v in re.findall(r"^([\w.]+): (\d+)$", out, re.M)}
+    sizes = {k: int(v) for k, v in re.findall(r"^([\w.]+): (\d+)$", out, re.M)}
+    kind = re.search(r"^hw\.perflevel1\.name: (.+)$", subprocess.run(["/usr/sbin/sysctl", "hw.perflevel1.name"], capture_output=True,
+                                                                     text=True, timeout=10).stdout if sizes else "", re.M)
+    if kind:
+        sizes["hw.perflevel1.name"] = kind.group(1).strip()
+    return sizes
 
 
 def machine(root="/", sysctl=None, affinity=None, count=None):
@@ -126,7 +131,9 @@ def machine(root="/", sysctl=None, affinity=None, count=None):
     if sysctl is not None:
         n, fast, slow = (sysctl.get(k, 0) for k in ("hw.ncpu", "hw.perflevel0.logicalcpu", "hw.perflevel1.logicalcpu"))
         n = n or count
-        if not slow or fast + slow != n:  # (one kind of core, as in a VM)
+        # (one kind of core, as in a VM; or a second level that is not efficiency cores, as a chip with super and
+        # performance cores names its levels)
+        if not slow or fast + slow != n or sysctl.get("hw.perflevel1.name", "Efficiency") != "Efficiency":
             fast, slow = n, 0
         memory = sysctl.get("hw.memsize")
         # The share of memory macOS counts as free for processes (`memory_pressure` prints it): free and file pages, and
@@ -318,7 +325,7 @@ class Gate:
 
     def try_take(self, slots=1, memory=0, spare=0):
         with self._cond:
-            if self._line:
+            if self._line or self.slots <= 0:  # (a gate of no slots, as pool_gate's with no memory: room for none)
                 return None
             claim = self._admit(slots, memory, None, spare)
             return self._slot(slots, memory, 0.0, claim) if claim else None
@@ -468,7 +475,10 @@ def main(argv):
     m = machine()
     n, why = shards(m)
     j, pool, _ = jobs(m)
-    gate = shared_gate(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        gate = shared_gate(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    except ValueError as e:
+        sys.exit(str(e))
     held, _, waiting = gate.usage() if gate else (0, 0, 0)
     if argv:
         print(json.dumps(dict(m._asdict(), shards=n, jobs=j, prewarm=pool, budget=budget(m)[0],
