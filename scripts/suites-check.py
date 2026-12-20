@@ -27,7 +27,7 @@ def check(what, got, want):
         problems.append(what)
 
 
-def run(d, lines, *args):
+def run(d, lines, *args, local=False):
     """instrument.py --suites on a file of [lines]: (exit status, stdout, stderr, the stand-in's calls)."""
     path = os.path.join(d, "suites.txt")
     with open(path, "w") as f:
@@ -35,7 +35,7 @@ def run(d, lines, *args):
     state = tempfile.mkdtemp(dir=d)
     env = dict(os.environ, CHECK_SCENARIO="remember-fails", CHECK_DIR=state, APKSIM_TIMINGS="off")
     env.pop("APKSIM_JOBS", None)
-    r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--suites", path, "--apksim", FAKE, *args],
+    r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--suites", path, *([] if local else ["--apksim", FAKE]), *args],
                        env=env, cwd=d, capture_output=True, text=True, timeout=240)
     calls = open(os.path.join(state, "calls")).read().splitlines() if os.path.exists(os.path.join(state, "calls")) else []
     return r.returncode, r.stdout, r.stderr, calls
@@ -68,7 +68,23 @@ def main():
         status, out, err, calls = run(d, good, "--only", "fails")
         check("--only: the failed suite alone", (status, "passes" in out, "FAILED fails" in out), (1, False, True))
 
+        plain = os.path.join(d, "report")
+        status, out, err, _ = run(d, [good[1] + " # note " + chr(92), *good[2:]], "--xml", plain)
+        check("a comment cannot hide a suite", "FAILED fails" in out, True)
+        check("extensionless report", (status, os.path.isfile(plain), "Traceback" in err), (1, True, False))
+        status, out, err, calls = run(d, good, "--xml", d)
+        check("directory as report", (status, "Traceback" in err, calls), (2, False, []))
+        status, out, err, calls = run(d, good, "--xml", f"{d}/all.xml", "--only", "passes", "-j", "1", "--bundles", "bundles")
+        check("one slot and a bundle index", ("at most 1 process" in err, os.path.isfile(f"{d}/bundles/index.html")), (True, True))
+        status2, _, _, calls2 = run(d, [good[1] + " --xml duplicate.xml"], "--xml", "duplicate.xml")
+        check("merged path conflicts with a suite", (status2, calls2), (2, []))
+        check("passing subset", (status, os.path.isfile(f"{d}/all.xml")), (0, True))
+        status, _, err, _ = run(d, [good[1] + " -- --no-such"], local=True)
+        check("unknown launcher option", (status, "suites.txt:1:" in err, "after --" in err), (2, True, True))
+        with open(os.path.join(d, "bad.xml"), "w") as f:
+            f.write("<x")
         wrong = {
+            "invalid timings": ([good[1] + " --timings bad.xml"], r"suites\.txt:1: .*--timings"),
             "an unknown option": ([f"a: {app} {test} --no-such-option"], r"suites\.txt:1: "),
             "the same name twice": ([f"a: {app} {test}", f"a: {app} {test} -e class p.C000"], r"suites\.txt:2: a suite named a again"),
             "one --xml for two": ([f"a: {app} {test} --xml {d}/x.xml", f"b: {app} {test} --xml {d}/x.xml"], r"suites\.txt:2: --xml .* is written by line 1"),
@@ -81,6 +97,13 @@ def main():
             check(f"{what}: a usage error that says where", (status, bool(re.search(said, err)), calls), (2, True, []))
         status, out, err, calls = run(d, good, "--only", "other")
         check("--only a suite that is not there", (status, "--only other" in err, calls), (2, True, []))
+        import instrument, suites
+        from unittest.mock import patch
+        with patch.object(suites.suitetimes, "suite") as record:
+            record.return_value.read.return_value = {("p.C000", "m0"): {"shared": [1.5, None, None]}}
+            suite = suites.Suite(instrument, 1, [app, test], [], [], (None, None))
+            suite.size(suites.capacity.machine(sysctl={"hw.ncpu": 4, "hw.memsize": 16 << 30}), 5)
+            check("partial times order but never shrink a suite", (suite.seconds, suite.a.workers), (1.5, 5))
     if problems:
         print(f"{len(problems)} failed: " + ", ".join(problems))
         sys.exit(1)

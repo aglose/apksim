@@ -339,10 +339,15 @@ to run the failed suites again: add --only e2e
   suite is sized once for all of them, as the others hold part of the memory a suite starting later would count.
 - The longest first, by remembered times ("Remembered times") or `--timings`; a suite with no times yet counts as the
   longest. Each starts once the one before has its first slot or stands in line for one.
+  A partial history can affect this order, but only explicit `--timings` can reduce the process count.
+  Use each suite’s own XML for that option. The merged file includes other suites and the estimate
+  only understands class and package filters. Omit the outer `-j` when setting `APKSIM_JOBS`.
 - `--xml FILE` merges the suites' XML into one `<testsuites>` with a `<testsuite>` a suite named after it; each suite's
   own goes into a folder beside it (`out/all/app.xml`), not where a CI's `out/*.xml` would count its tests twice. A
   suite that ends with no XML is one failed entry, so it cannot go unnoticed. With `--bundles DIR` each suite's
   bundles go into `DIR/NAME`, and `DIR/index.html` lists the suites, failed ones first.
+  For an extensionless `--xml report`, individual files go in `report.suites/`. A rerun with `--only`
+  replaces the merged report with just those suites. Use a new filename to keep both runs.
 - One "what bounded this run" for all the suites' processes. Exit status 1 if any suite failed, and the line to run
   only those again (`--only NAME...`). Ctrl-C or a SIGTERM is passed on to every suite, which end their processes
   (containers too), within 90 s.

@@ -1577,6 +1577,8 @@ def check_limits():
         ("a machine that swapped", "memory", "swapped 9.0 GB", made_up(full, 4, "-j", FakeMachine(memory=4, stress={"swapped": 9 * G}), 6, 900)),
         ("a machine that swapped for others", "slots", "", made_up(full, 4, "-j", FakeMachine(busy=6.2, stress={"swapped": 9 * G}), 6)),
         ("ten seconds' work", None, "", made_up([(0.0, 9.0, 7.9)], 1, None, FakeMachine(busy=1.0), 5, listing=0)),
+        ("shared suite budget", "slots", "try APKSIM_JOBS=7", made_up(stay, 4, "APKSIM_JOBS", FakeMachine(busy=6.2), 48, units=40)),
+        ("shared budget too few units", None, "", made_up(stay, 4, "APKSIM_JOBS", FakeMachine(busy=6.2), 48, units=12)),
         ("workers, free cores", "slots", "try --workers 7", made_up(stay, 4, "--workers", FakeMachine(busy=6.2), 48, units=40)),
         ("the same, too few units for more", None, "", made_up(stay, 4, "--workers", FakeMachine(busy=6.2), 48, units=12)),
         ("one worker, free cores", "slots", "try --workers 4", made_up([(0.0, 94.0, 2.0)], 1, "--workers", FakeMachine(busy=2.0), 48, listing=0, units=40)),

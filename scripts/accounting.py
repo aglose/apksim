@@ -483,15 +483,16 @@ def limit(r):
                 best = (gain, "longest-shard" if shards else "tail", text)
     if known and r["flag"] != "--replay-worker" and r["busy"] >= 0.7 * slots * wall and free:
         n = more_slots(r)
-        if n and (r["units"] >= 2 * n or r["flag"] not in ("-j", "--workers")):
+        if n and (r["units"] >= 2 * n or r["flag"] not in ("-j", "--workers", "APKSIM_JOBS")):
             gain = min((wall - r["tail"]) * (1 - slots / n), wall - r["floor"])  # (more slots do not mend the tail)
             if gain >= max(3.0, GAIN * wall) and (best is None or gain > best[0]):
                 more = (f" (auto gave {slots}, for tests that compute more)" if r.get("auto") and not (budget and slots >= budget) else "") \
                     + (f", with APKSIM_JOBS={n} or more" if budget and n > budget else "")
+                option = f"APKSIM_JOBS={n}" if r["flag"] == "APKSIM_JOBS" else f"{r['flag']} {n}"
                 text = (f"too few slots: {said} while this shard ran; this machine can run more of the shards at once"
                         if r["flag"] == "--shard" else
                         f"too few slots: {said} while one process ran; try --shards {n}{more}" if r["flag"] is None else
-                        f"too few slots: {said} while {f'all {slots} were' if slots > 1 else 'the one was'} busy; try {r['flag']} {n}{more}")
+                        f"too few slots: {said} while {f'all {slots} were' if slots > 1 else 'the one was'} busy; try {option}{more}")
                 best = (gain, "slots", text)
     return best and best[1:]
 

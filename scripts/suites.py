@@ -15,6 +15,7 @@ import capacity
 import suitetimes
 import workers
 from xml.sax.saxutils import quoteattr
+from xml.etree.ElementTree import ParseError
 
 OURS = {"--suites": 1, "--only": "+", "-j": 1, "--xml": 1, "--bundles": 1, "--bundles-local": 1}  # this run's own options
 MODES = {"--isolate": 0, "--workers": 1, "--shards": 1}  # how a suite's tests run: its line's, else the command line's
@@ -54,18 +55,26 @@ def tokens_of(taken):
     return [t for name, values in taken for t in [name] + values]
 
 
-def words(line):
-    """The words of a line as a shell would split it, without its comment: from a # that begins a word."""
-    quote = None
+def uncomment(line):
+    """Only a # beginning a word starts a comment. A class#method selector stays intact."""
+    quote, escaped, start = None, False, True
     for i, ch in enumerate(line):
-        if quote:
-            quote = None if ch == quote and (quote == "'" or line[i - 1] != "\\") else quote
-        elif ch in "'\"" and (i == 0 or line[i - 1] != "\\"):
+        if escaped:
+            escaped = False
+        elif ch == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
             quote = ch
-        elif ch == "#" and (i == 0 or line[i - 1].isspace()):
-            line = line[:i]
-            break
-    return shlex.split(line)
+        elif ch == "#" and start:
+            return line[:i], False
+        else:
+            start = ch.isspace()
+            continue
+        start = False
+    return line, escaped
 
 
 def lines_of(path):
@@ -74,13 +83,14 @@ def lines_of(path):
         raw = f.read().splitlines()
     i = 0
     while i < len(raw):
-        number, line = i + 1, raw[i]
-        while line.endswith("\\") and i + 1 < len(raw) and not line.lstrip().startswith("#"):
+        number = i + 1
+        line, continued = uncomment(raw[i])
+        while continued and i + 1 < len(raw):
             i += 1
-            line = line[:-1] + " " + raw[i]
+            line, continued = uncomment(line[:-1] + " " + raw[i])
         i += 1
         try:
-            found = words(line)
+            found = shlex.split(line)
         except ValueError as e:  # (a quote that is not closed)
             yield number, e
             continue
@@ -144,9 +154,15 @@ class Suite:
     def times(self, core, remembers):
         """.seconds, .longest: what its tests take together and the longest of them, by --timings or else by the times this
         machine remembers; None when neither knows any."""
-        a, known = self.a, affected.read_timings(self.a.timings)
+        a = self.a
+        try:
+            known = affected.read_timings(a.timings)
+            if any(not math.isfinite(t) or t < 0 for t in known.values()):
+                raise ValueError("expected finite, nonnegative test times")
+        except (ParseError, ValueError, OSError, LookupError) as e:
+            raise Wrong(f"--timings: {e}") from e
         kind = "alone" if a.isolate and a.group_size in (None, 1) else "shared"
-        if not known and remembers:
+        if not a.timings and remembers:
             record = suitetimes.suite(suitetimes.folder(capacity.state_folder(core.ROOT)), a.app, a.test)
             known = {t: (f.get(kind) or f.get("shared") or f["alone"])[0] for t, f in (record.read() if record else {}).items()}
         args = {k: core.selectors(v) for k, v in a.e}
@@ -166,7 +182,8 @@ class Suite:
         a, more = self.a, []
         for option in ("workers", "shards"):
             if self.auto[option]:
-                n = min(jobs, capacity.shards(m, self.seconds)[0])
+                # Before listing, remembered times may cover just one class of a much larger suite.
+                n = min(jobs, capacity.shards(m, self.seconds if a.timings else None)[0])
                 setattr(a, option, n)
                 more += [f"--{option}", str(n)]
         if self.auto["j"]:
@@ -419,6 +436,36 @@ def plan(core, suites, asked):
     return jobs, why, gate
 
 
+def prepare_reports(suites, merged, source):
+    """Validate generated paths too before removing stale reports, including a previous merged report."""
+    paths = {os.path.realpath(source)}
+    for s in suites:
+        paths.update(os.path.realpath(p) for p in [s.a.app, s.a.test, *s.a.timings])
+    reports = [merged] if merged else []
+    for s in suites:
+        if merged and not s.a.xml:
+            stem, ext = os.path.splitext(merged)
+            folder = stem if ext else merged + ".suites"
+            s.a.xml = os.path.join(folder, s.name + ".xml")
+            s.argv += ["--xml", s.a.xml]
+        if s.a.xml:
+            reports.append(s.a.xml)
+        if s.a.bundles and not s.a.shard_label:
+            s.argv += ["--shard-label", s.name]
+    for path in reports:
+        real = os.path.realpath(path)
+        if real in paths:
+            raise Wrong(f"{path} is already an input or another report")
+        if os.path.isdir(path):
+            raise Wrong(f"{path} is a directory")
+        paths.add(real)
+    for path in reports:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    for path in reports:
+        if os.path.isfile(path):
+            os.remove(path)
+
+
 def main(core, argv, options):
     """instrument.py --suites FILE: the run's exit status."""
     def usage(text):
@@ -441,18 +488,10 @@ def main(core, argv, options):
     except Wrong as e:
         return usage(str(e))
     merged = given.get("--xml")
-    for s in suites:
-        if merged and not s.a.xml:  # (in a folder of their own, so that a CI's out/*.xml does not count a test twice)
-            s.a.xml = os.path.join(os.path.splitext(merged)[0], s.name + ".xml")
-            s.argv += ["--xml", s.a.xml]
-        if s.a.xml:
-            os.makedirs(os.path.dirname(os.path.abspath(s.a.xml)), exist_ok=True)
-            if os.path.exists(s.a.xml):  # (an earlier run's is not this one's, should the suite end before it writes one)
-                os.remove(s.a.xml)
-        if s.a.bundles and not s.a.shard_label:
-            s.argv += ["--shard-label", s.name]
-    if merged:
-        os.makedirs(os.path.dirname(os.path.abspath(merged)), exist_ok=True)
+    try:
+        prepare_reports(suites, merged, given["--suites"])
+    except (Wrong, OSError) as e:
+        return usage(f"--xml: {e}")
     first = sorted(suites, key=lambda s: -s.least)
     print(f"{len(suites)} suite{'' if len(suites) == 1 else 's'}, at most {jobs} process{'' if jobs == 1 else 'es'} at once ({why}): "
           + ", ".join(s.name + (f" ({s.seconds:.0f} s of tests)" if s.seconds is not None else " (no times yet)") for s in first),

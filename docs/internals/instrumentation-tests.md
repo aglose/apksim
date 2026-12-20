@@ -135,7 +135,8 @@ that). The suites run as child `instrument.py`s with `APKSIM_JOBS=N` and `APKSIM
 existing `capacity.Gate` is the shared budget, and `--suite-report FILE` (hidden) makes each leave its counts, failed
 tests, units and `Account.figures()` there instead of printing what bounded it; `Account.absorb` adds them up. The merged
 XML is put together as text (a failure's message may hold what a parser refuses), with bundle and recording paths made
-relative to the merged file. `suites-check.py` checks it against instrument-check.py's stand-in.
+relative to the merged file. `prepare_reports` checks generated names and clears stale XML before starting children.
+Remembered times can order suites but may be partial, so only explicit timings can limit their width. `suites-check.py` checks it against instrument-check.py's stand-in.
 
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'
