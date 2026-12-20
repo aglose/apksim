@@ -164,6 +164,14 @@ JNIEXPORT void JNICALL Java_dev_apksim_Standby_nativeSendExit(JNIEnv *env, jclas
   do r = write(conn, b, sizeof b); while (r < 0 && errno == EINTR);
 }
 
+// Ends a test run's process at once (Standby.leave): no JVM exit, no exit handlers of the app's libraries. Standard output
+// and error may hold text an app's native code printed (exit would flush them); nothing else is ours to flush.
+JNIEXPORT void JNICALL Java_dev_apksim_Standby_nativeLeave(JNIEnv *env, jclass c, jint code) {
+  fflush(stdout);
+  fflush(stderr);
+  _exit(code);
+}
+
 // The app restarted its process (Restarts.java, issue 658): tells the client, which waits for this process to end and
 // runs the launch again with PAYLOAD in APKSIM_RESTART. 'R', the length, the bytes.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_Standby_nativeSendRestart(JNIEnv *env, jclass c, jbyteArray jpayload) {

@@ -1,11 +1,11 @@
 package org.robolectric.android.controller;
 
 // apksim's copy of Robolectric 4.18.1's ActivityController, ahead of it on the class path. Two changes:
-// 1. In configurationChange: the System.gc() after the old activity is destroyed runs only in test runs. In a running
-//    instance it was a full stop-the-world collection inside every rotation, appearance, locale or font-scale change
-//    that recreates an activity (any in the stack, shown or not): ~60 ms on the test app's heap, 180-250 ms with
-//    500 MB live, with every thread stopped, where a device collects nothing. -Dapksim.recreateGc=true|false
-//    overrides either way.
+// 1. In configurationChange: no System.gc() after the old activity is destroyed. It is a full stop-the-world collection
+//    inside every rotation, appearance, locale or font-scale change that recreates an activity (any in the stack, shown
+//    or not): ~60 ms on the test app's heap, 180-250 ms with 500 MB live, with every thread stopped, where a device
+//    collects nothing. Test runs did it until 2026-12-20: it was 12% of the CPU of most of the test app's suite in one
+//    process (docs/perf-plan.md, "Test processes, 2026-12-20"). -Dapksim.recreateGc=true brings it back.
 // 2. In configurationChange and recreate: instantiate the new activity through LoadedApk's AppComponentFactory on
 //    API 28+ (as Robolectric.buildActivity does) before falling back to ReflectionHelpers.callConstructor, so
 //    constructor-injected activities (no default no-arg constructor) survive window resize, configuration changes and
@@ -324,10 +324,9 @@ public class ActivityController<T extends Activity>
     return this;
   }
 
-  /** apksim: whether a recreating configuration change collects, as Robolectric does (see the top of the file). */
+  /** apksim: whether a recreating configuration change collects, as Robolectric does: no (see the top of the file). */
   private static boolean collectOnRecreate() {
-    String asked = System.getProperty("apksim.recreateGc");
-    return asked != null ? Boolean.parseBoolean(asked) : System.getProperty("apksim.instrument") != null;
+    return Boolean.getBoolean("apksim.recreateGc");
   }
 
   /**

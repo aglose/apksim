@@ -108,13 +108,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Activity, Service or Application it was called on while the shared base context registers (`registering()`), for
   `SystemLimits`. A copy, because every wrapper's shadow extends this class.
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
-  class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()` in a running
-  instance. Robolectric collects there after destroying the old activity (its activities share one base context, and
+  class path), two changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
+  Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
   stop-the-world collection inside every rotation, appearance, locale or font-scale change, for each activity of the
   stack that is recreated, shown or not; ~60 ms on the test app's heap, 180-250 ms with 500 MB live (JFR's
-  jdk.SystemGC gave the stack), where a device collects nothing. Test runs keep it; `-Dapksim.recreateGc=true|false`
-  overrides either way (launches cold). The test app's `apksim://appcompat` (`AppCompatCheckActivity`: a
+  jdk.SystemGC gave the stack), where a device collects nothing. Test runs kept it until 2026-12-20; there it was 12% of
+  the CPU of most of the test app's suite in one process (perf-plan.md, "Test processes, 2026-12-20").
+  `-Dapksim.recreateGc=true` brings it back (launches cold). The test app's `apksim://appcompat` (`AppCompatCheckActivity`: a
   night-qualified colour and vector read through AppCompatResources with the activity's and the application's
   context, "appcompat: activity color=#.. vector=#.., app color=#.. vector=#.., instances N") shows the same values
   with and without the collection across appearance switches and rotations; `ci-smoke.sh` checks it. The trade is

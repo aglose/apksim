@@ -81,17 +81,37 @@ start; CPU is all processes' user + system time.
 The pool of twice `-j` beat cold in every `-j 3` round (-47%, -29%, -42%) and in two of three `-j 1` rounds (-25%, -47%;
 in the third it ran first, under the round's heaviest load, and tied). The test's own time rose under the heaviest load
 (boots of the next processes compete with it), and CPU by ~10-15%: the pooled processes' extra work (the test APK's
-`loadAhead`, which test runs no longer do, a probe in a process the run may close unused) and contention. Exit was the same everywhere: 0.0-0.1 s a
-test (`--exit-marks`: class cache save and scratch removal), 5-7 s in all for the 26 tests; the pool does not touch it,
-and `--reap-early` still takes it off a slot.
+`loadAhead`, which test runs no longer do, a probe in a process the run may close unused) and contention. Exit was the
+same everywhere: 0.0-0.1 s a test of work (`--exit-marks`: class cache save and scratch removal), yet 5-7 s in all for
+the 26 tests. The rest was a wait inside the JVM's own exit, gone since 2026-12-20 (docs/perf-plan.md, "Test processes,
+2026-12-20").
 
 Linux image (amd64 under Rosetta in Colima on the same Mac, `--entrypoint instrument.py`, `-j 2`, a pool of 2: before the
 default became twice `-j`), 10 tests: 65.9 s pooled against 85.6 s cold; tests handed a ready process started in
 0.1-0.6 s against ~10 s cold, where a boot takes 10 s and a test 1-20 s.
 
-Not tried: booting pooled processes at a lower scheduling priority (macOS background QoS would keep them on the
-efficiency cores while the tests run on the performance ones, but a process cannot raise itself back up on Linux), and
-a pool shared by several instrument.py runs.
+Tried and not kept (2026-12-19): **waiting processes at a lower priority, raised at the hand-over**, so boots give way to
+tests. On the Mac an unprivileged parent can do it: `setpriority(PRIO_DARWIN_PROCESS, pid, PRIO_DARWIN_BG)` puts a
+process on the efficiency cores and a 0 there undoes it. Nine of the test app's classes (73 tests), M4 Pro (8
+performance and 4 efficiency cores), `-j 4`, the arms interleaved over 3 rounds, load 10-17 (medians, ranges in
+brackets):
+
+| | wall | CPU-s | memory together, peak |
+|---|---|---|---|
+| `--isolate`, pool at normal priority | 15.1 s (14.6-16.8) | 112.5 (109.2-116.8) | 3.5 GB |
+| `--isolate`, pool in the background | 21.3 s (20.0-23.8) | 131.2 (128.6-133.7) | 1.7 GB |
+| `--group-size 10`, pool at normal priority | 5.5 s (5.3-5.6) | 23.8 (23.2-24.1) | 3.4 GB |
+| `--group-size 10`, pool in the background | 5.6 s (5.5-5.6) | 29.8 (29.3-30.3) | 1.9 GB |
+
+Isolated tests are mostly boot, so four slow cores cannot boot the next processes in time and the tests wait for them;
+priorities only move work about, they remove none. (The smaller memory is that of processes which had not finished
+booting.) On Linux there is nothing to try without privileges: in a container of the Debian 12 image on a 6.8 kernel, a
+process of the same user could be put under `SCHED_IDLE` or a higher nice value and not taken back ("Operation not
+permitted", as root in the container too), unless the container had `--ulimit nice=20` or `--cap-add SYS_NICE`; an
+autogroup's nice value (`/proc/PID/autogroup`) can be raised and lowered freely but has no effect inside a container's
+CPU cgroup (two spinning processes at 0 and 19 shared a core evenly), and the cgroup files are read-only there.
+
+Not tried: a pool shared by several instrument.py runs.
 
 ## Checks
 

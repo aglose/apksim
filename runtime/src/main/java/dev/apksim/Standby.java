@@ -330,7 +330,27 @@ final class Standby {
     }
     exiting = true;
     if (adopted) nativeSendExit(code);
+    if (System.getProperty("apksim.instrument") != null) leave(code);
     Runtime.getRuntime().halt(code);
+  }
+
+  /**
+   * Ends a test run's process without the JVM's own exit. Before it exits, HotSpot waits for threads that are in native
+   * code to stop: 30 tries of 10 ms (~0.4 s on a Mac) whenever one stays there, and a looper waiting for messages does
+   * ({@code ConnectivityThread}, an app's HandlerThread), so nearly every process of an app's tests slept that long
+   * after its last test (docs/perf-plan.md, "Test processes, 2026-12-20"). Everything a run leaves is written by now.
+   * What only the JVM's exit does is lost: its performance data file stays until the next JVM deletes it, and options
+   * that print or write as the JVM ends do nothing, so the launcher sets {@code -Dapksim.quickExit=false} with those.
+   * Returns when it is off, or when the native library is an older build's.
+   */
+  private static void leave(int code) {
+    if ("false".equals(System.getProperty("apksim.quickExit"))) return;
+    try {
+      System.load(HostOs.runtimeLib("libstandby").toString());
+      nativeLeave(code);
+    } catch (Throwable t) {
+      // The JVM's exit, then.
+    }
   }
 
   /**
@@ -441,6 +461,8 @@ final class Standby {
   private static native void nativeAwaitHangup();
 
   private static native void nativeSendExit(int code);
+
+  private static native void nativeLeave(int code);
 
   private static native boolean nativeChdir(String dir);
 

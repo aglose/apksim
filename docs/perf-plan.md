@@ -734,3 +734,65 @@ What landed:
 - **Direct streaming DEX peephole & parallel DEX pipeline:** eliminated ASM `MethodNode` on normal launches (`computeParamAliases` + `StoreElideVisitor`), parallel off-heap direct-to-direct zlib DEX inflation with async background disk writes, lock-free per-class `inFlight` coordination, manifest-seeded + dependency-guided speculative pre-translation (cleared in `AppClasses.onFirstFrame()`), and parallelized `ClassCache.flush` hashing.
 - **Parallel cold pre-init, binary AXML, cached font map & AOT:** direct binary `Axml.parse` visitor in `AppInfo` and `InstallState.frameworkProtection()`, concurrent cold pre-init threads (`AndroidTestEnvironment` + `SimKeyStore`, `SimRunner`/`Host` runner, metadata, `CppApkAssets.preload` for framework + app `resources.arsc`), serialized system font map cache stamped by `fonts.xml` + native dylib (`-Dapksim.cachedFontMap=false`; 6/6 multi-locale pixel-identical), and `train.sh` recording with `-Dapksim.classCache=false` + C1 so translator/ASM classes archive in `app.aot`.
 - **Fast `ApkDownloader` + zero-reset overlapped URL launch:** `apksim <url>` supports `--header` / `--netrc` (headers handed over in a file Main deletes, never JVM arguments), uses native `/usr/bin/curl` HTTP/2 (or pure-Java 6-stream parallel ranged HTTP with `-Dapksim.noCurl=true`), sends every caller header and netrc credential to the first origin only (redirects followed hop by hop), LRU-caps `cache/downloads/` at 512 MB, and boots sandbox + `FastNativeLoader` inside `Host`'s `SimTestEnvironment.setUpApplicationState` while downloading.
+
+## Test processes, 2026-12-20
+
+How test processes (`--instrument`) share a machine: their JVM options, scheduling priority and exit. M4 Pro (8
+performance and 4 efficiency cores), JDK 24, the test app; other sessions were working on the Mac, so arms were
+interleaved and judged by CPU-seconds and instructions retired (`/usr/bin/time -l`), which the load moves least.
+
+**Kept: no `System.gc()` when a configuration change recreates an activity** (`ActivityController`; running instances
+have had none since #495, test runs kept Robolectric's). Each is a full stop-the-world collection, 90-340 ms late in a
+long run. The test app's suite but seven slow classes, one process, 4 interleaved runs each:
+
+| | CPU-s | instructions | wall | peak footprint |
+|---|---|---|---|---|
+| with the collection | 23.4-24.2 | 270-272 G | 27.3, 27.6 s | 1.22 GB |
+| without | 20.8-21.0 | 234 G | 24.7, 24.8 s | 1.37-1.38 GB |
+
+(Two holds of the lock, two runs of an arm in each; the walls are each hold's median.) The default build, after the
+change, against `-Dapksim.recreateGc=true`: 22.1 against 25.6 CPU-s (medians of 2). It costs ~150 MB of peak memory in
+a process that runs a whole suite. It matters less the shorter the process: `--shards 4`, whole suite, 38.9 against
+39.3 CPU-s and 30.5 against 30.7 s (3 rounds), with 2.44 against 2.33 GB resident together.
+
+**Kept: a test run ends with `_exit`, not through the JVM's exit** (`Standby.leave`, `native/standby.c`). As it ends,
+HotSpot gives threads that are in native code 30 tries of 10 ms to stop, and a looper waiting for messages never does
+(`ConnectivityThread`, an app's HandlerThread): the process slept ~0.4 s after everything it had to write was written.
+A small Java program shows the same: 17 ms from `halt` to gone, 441 ms with a thread blocked in a native read.
+In groups of 10, whole suite, 81 processes did: 33 s of slot time a run, 0.0-0.2 s now. Nine classes (73
+tests), `-j 4`, 4 interleaved rounds under a load of 27-105:
+
+| | wall by round, before | wall by round, after | instructions, all rounds |
+|---|---|---|---|
+| `--isolate` | 44.7, 16.2, 15.4, 62.3 s | 36.9, 13.8, 13.0, 56.6 s | 2,980 and 2,978 G |
+| `--isolate --group-size 10` | 15.6, 6.3, 5.3, 8.2 s | 6.2, 4.6, 4.1, 5.9 s | 708 and 706 G |
+
+It is a wait, so it saves no work, only time on a slot; CPU-seconds were the same or a little higher (the other
+processes run closer together). The whole suite in groups of 10 was too noisy to show it: after against before, 42.8
+and 102.1, 42.5 and 49.5, 64.2 and 58.8, 60.6 and 50.8 s. Lost with the JVM's exit: exit handlers of native libraries (a
+device kills the process, so they do not run there either), the JVM's performance data file (the next JVM to start
+deletes it) and what JVM options print or write at the end, so the launcher keeps the JVM's exit
+(`-Dapksim.quickExit=false`) with `--jvm` options of that kind (`-Xlog*`, `-XX:+Print*`, `-XX:+CITime`, `-XX:AOT*`,
+JFR, agents). Not checked on Linux, where the same source is built.
+
+Every test of the suite has the same result as with an unchanged build: in one process, with `--shards 4` and with
+`--isolate -j 4 --group-size 10` (887 tests).
+
+**Not kept.** JVM options, against a test run's (`-XX:TieredStopAtLevel=1 -XX:CICompilerCount=1 -Xmn64m -Xms80m
+-XX:MetaspaceSize=32m -XX:ReservedCodeCacheSize=64m`), a process of one class (4 tests, ~3 CPU-s, 4-7 runs an arm)
+unless it says otherwise:
+
+- `-XX:MetaspaceSize=128m -XX:ReservedCodeCacheSize=240m` (no collections for a full Metaspace or code cache; a long
+  run has 4 of them, ~0.6 s in all): 0.5-4% fewer instructions, and no difference in CPU-seconds beyond the spread in a
+  process per test or groups of 10, at `-j 4` and `-j 8` (3-5 rounds), nor in one long process (25.8 against 25.9
+  CPU-s, +100 MB). `-XX:SweeperThreshold=30 -XX:MetaspaceSize=64m`, which keeps the code cache's size, with the change
+  above: 20.5-20.7 against 20.9-21.0 CPU-s in one long process for 220 MB more resident, and nothing in groups of 10
+  (8 rounds).
+- The young generation: `-Xmn32m` saves ~28 MB a process and no CPU; `-Xmn96m` and `-Xmn128m` save none either (also not in
+  one long process) and take 23-66 MB more.
+- Compiling less: `-XX:CompileThresholdScaling=2`, `5` and `10` took 3.37, 3.51 and 3.71 CPU-s against 3.26, and 2.6, 3.0 and
+  3.3 s against 2.5: the interpreter costs more than C1 does. `0.5`: more instructions (19.6 against 18.9 G).
+- `-XX:C1MaxInlineLevel=0` and `1`, `-XX:C1MaxInlineSize=15`, `-XX:-UseLoopInvariantCodeMotion`,
+  `-XX:TieredCompileTaskTimeout=5`, `-XX:CICompilerCount=2`, `-XX:Tier3LoadFeedback=1`, `-XX:-UsePerfData`,
+  `-XX:SoftRefLRUPolicyMSPerMB=1000`, `MallocSpaceEfficient=0`: all within the spread.
+- Pool processes at a lower priority until they get a test: slower (test-pool.md, with Linux's rules).
