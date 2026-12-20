@@ -102,6 +102,7 @@ DOCS_HIDDEN = {
     "crawl-deps-spike.md",
     "plan.md",
     "perf-plan.md",
+    "throughput-plan.md",
     "linux-stream-quality-plan.md",
     "roadmap.md",
     "api-levels.md",

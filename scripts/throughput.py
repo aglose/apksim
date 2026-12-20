@@ -7,9 +7,10 @@ Usage: throughput.py APP.apk TEST.apk [--rounds N] [--arms "NAME..."] [--arm NAM
        throughput.py --machine                what the machine offers: cores and memory, limits of a container included
 
 An arm is one way to run the whole suite, given as instrument.py options. The built-in names (--arms, default
-`one shards groups isolate`): `one` (one process), `shards-N` (--shards N), `isolate-N` (--isolate -j N), `groups-N`
+`one shards groups isolate`): `one` (one process), `workers-N` (--workers N), `shards-N` (--shards N), `isolate-N` (--isolate -j N), `groups-N`
 (--isolate -j N --group-size 10 --retry-isolated 1); a family without a number is several sizes chosen for this
-machine's usable cores. --arm NAME=OPTIONS adds one of your own (`--arm 'timed-4=--shards 4 --timings last.xml'`;
+machine's usable cores. Use -auto in place of -N for instrument.py's own choice.
+--arm NAME=OPTIONS adds one of your own (`--arm 'timed-4=--shards 4 --timings last.xml'`;
 repeatable; with no --arms, only those run); its first word may be another instrument.py, to compare two checkouts.
 What follows `--` is given to every arm: `-- -e package a.b -- --timezone America/New_York`. --isolate pays a process
 start for every test, so its arms can take ten times as long as the others: leave them out or narrow the suite.
@@ -46,7 +47,7 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 MB = 1024 * 1024
 GROUPS = "--isolate -j {n} --group-size 10 --retry-isolated 1"
-FAMILIES = {"shards": "--shards {n}", "isolate": "--isolate -j {n}", "groups": GROUPS}
+FAMILIES = {"workers": "--workers {n}", "shards": "--shards {n}", "isolate": "--isolate -j {n}", "groups": GROUPS}
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 BIG_MB = 100  # a process counts as a test process above this private size (the scripts and launchers stay below it)
 
@@ -406,7 +407,7 @@ def run_measurer(cmd, pid_file):
 def sizes(family, cores):
     """The built-in concurrencies of a family on a machine of [cores]."""
     c = max(1, int(cores))
-    if family == "shards":
+    if family in ("shards", "workers"):
         n = {2, 3, 4, (c + 1) // 2, 2 * c // 3, c} | ({c + c // 2} if c <= 8 else set())
         return sorted(x for x in n if 2 <= x <= max(4, c + c // 2))
     return sorted({max(1, x) for x in (c // 3, c // 2, (2 * c + 1) // 3)})
@@ -416,14 +417,14 @@ def parse_arms(names, own, cores):
     """--arms' words and --arm's NAME=OPTIONS -> [(name, options as a list)], in order, each name once."""
     out = {}
     for word in names.replace(",", " ").split():
-        family, _, n = word.partition("-")
+        family, sep, n = word.partition("-")
         if word == "one":
             out[word] = []
-        elif family in FAMILIES and (not n or n.isdigit() and int(n) > 0):
-            for k in [int(n)] if n else sizes(family, cores):
+        elif family in FAMILIES and (not sep or n == "auto" or n.isdigit() and int(n) > 0):
+            for k in [n] if n else sizes(family, cores):
                 out[f"{family}-{k}"] = shlex.split(FAMILIES[family].format(n=k))
         else:
-            sys.exit(f"throughput.py: no arm {word!r}: one, {', '.join(f'{f}[-N]' for f in FAMILIES)}, or --arm NAME=OPTIONS")
+            sys.exit(f"throughput.py: no arm {word!r}: one, {', '.join(f'{f}[-N|-auto]' for f in FAMILIES)}, or --arm NAME=OPTIONS")
     for text in own:
         name, eq, options = text.partition("=")
         if not eq or not name.strip() or name.strip() in out:

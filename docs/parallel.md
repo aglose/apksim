@@ -7,7 +7,10 @@ page is how to do each, what was measured on a large app (2026-11-04), and the l
 
 ## How
 
-**Suites at once.** Start one `instrument.py` (or one container) per suite, a few at a time, the longest first:
+For a single suite on one runner, start with `scripts/instrument.py app.apk test.apk --workers auto --xml results.xml`.
+For several suites see [Runner recipes](#runner-recipes).
+
+**Separate suite invocations.** Start one `instrument.py` (or one container) per suite, a few at a time, the longest first:
 
 ```bash
 # two suites at a time on a 4-CPU runner; each its own container of the image
@@ -279,6 +282,44 @@ FAB three times and checked the count, opened Trips and checked a trip, then ran
 Throughput levels off between 16 and 24 instances on 12 cores (about 38 scripts a minute); 32 still all pass, each
 more slowly. Memory is not the limit: ~220-340 MB resident each.
 
+## Runner recipes
+
+[Copy the example workflow](examples/parallel-tests.yml) into the app repository and adapt the Gradle tasks
+and APK paths. It builds once on x86 Linux and sends the APKs to the runner you select. Choose a release
+whose `instrument.py --help` lists `--suites`. Older releases need the separate commands under “How”.
+
+The example runs an app and a library that instruments itself. Both entries draw from the same process
+budget, even when the two suites have very different lengths. Run from the folder containing the APKs.
+
+```bash
+cat > suites.txt <<'EOF'
+app: app.apk test.apk --workers auto
+data: data.apk data.apk --workers auto
+EOF
+```
+
+- **GitHub-hosted Apple Silicon Mac** (`macos-15`). Supply a release number such as `X.Y.Z` without
+  the leading `v`. The workflow uses that tag's installer and the installed copy of the test runner.
+  It saves only the small timing records. For frequent isolated tests, add the startup cache step
+  [below](#on-ci). Short runs with a few workers rarely repay training.
+- **Self-hosted Apple Silicon Mac** (`apksim-mac`). Use a dedicated runner for trusted builds. Install the
+  same release once with `install.sh` as the runner user, with the default prefix and Python 3 available.
+  Its state folder persists between jobs. When several jobs share the Mac, set `APKSIM_JOBS=auto` for all
+  of them in the same account and leave out the outer `-j`. Run either Mac job locally with
+  `python3 "$HOME/.local/share/apksim/$APKSIM_VERSION/scripts/instrument.py" --suites suites.txt --xml results/all.xml --bundles results/bundles`.
+- **Linux** (`ubuntu-24.04` or `ubuntu-24.04-arm`). The image already has the trained startup cache.
+  Use one container per job so every process sees the same translated classes. Keep timings on the host.
+
+```bash
+docker run --rm --init -v "$PWD:/work" -e APKSIM_TIMINGS=/work/timings \
+  --entrypoint instrument.py "ghcr.io/aglose/apksim:$APKSIM_VERSION" \
+  --suites suites.txt --xml results/all.xml --bundles results/bundles
+```
+
+Upload the results directory even on failure. Point the JUnit reader at `results/all.xml` alone to avoid
+counting individual reports twice. Keep bundle access restricted to people who may see the app's test data.
+The hosted jobs restore timings for the same runner and release, then save a new key on success.
+
 ## Measuring a machine
 
 `scripts/throughput.py APP.apk TEST.apk` (from a checkout) runs a suite over a grid of `instrument.py` configurations, the arms
@@ -287,23 +328,37 @@ how many of the usable cores were busy, the peak memory, and which tests ended d
 
 ```bash
 scripts/throughput.py app.apk app-androidTest.apk --json out.json               # one process, shards, groups, --isolate
-scripts/throughput.py app.apk app-androidTest.apk --arms 'one shards-4 shards-8 groups-6' \
+scripts/throughput.py app.apk app-androidTest.apk --arms 'one workers-4 workers-auto shards-4 groups-6' \
   --arm 'timed-8=--shards 8 --timings last.xml' -- -e package com.example.checkout -- --device tablet
 # in the Linux image: one container, so the test processes are its own and share the class cache
 docker run --rm --init -v "$PWD:/work" -v "$APKSIM_CHECKOUT/scripts:/opt/apksim/scripts:ro" --entrypoint python3 \
   ghcr.io/aglose/apksim:VERSION /opt/apksim/scripts/throughput.py app.apk app-androidTest.apk --arms 'one shards groups'
 ```
 
-`shards-N` is `--shards N`, `groups-N` is `--isolate -j N --group-size 10 --retry-isolated 1`, `isolate-N` is `--isolate
--j N`; without a number each is several sizes for the machine. Cores are the CPU affinity's and the container's quota, not
+`workers-N` is `--workers N`, `shards-N` is `--shards N`, `groups-N` is `--isolate -j N --group-size 10 --retry-isolated 1`, `isolate-N` is `--isolate
+-j N`; use `-auto` to measure the automatic choice, or omit the suffix to try several sizes. Cores are the CPU affinity's and the container's quota, not
 the host's. `others` is the CPU the rest of the machine used meanwhile: compare runs where it is small
 (`--max-others CORES` leaves the rest out). `retried` is the tests that failed beside others and then passed or failed
 alone (`--retry-isolated`, in the `groups` arms): they are named under the table, because a pass on the second attempt is
 no `failed`, and the second run is in the arm's time and CPU. An arm with a run that ran fewer tests than the others, or whose
 process did not finish, is named and never called the fastest; a run of no tests at all makes the script exit 1. `--wrap CMD` runs each under a lock or `nice`. `--help` has the
 rest, and what each column is made of. `.github/workflows/throughput.yml` (by hand) measures the test app's suite on
-GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners; it has not been run yet, so there are no figures for
-them here.
+GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners. Its default includes workers. The local
+script keeps the original default grid, so request `workers` or `workers-auto` there.
+
+**GitHub runners** (972 tests, three interleaved runs per configuration, 2026-12-20). The times are
+medians for the test phase. Each machine used its native architecture.
+
+| Runner | One process | Four workers | Six workers | Fastest tests/min | CPU-s at fastest |
+|---|---:|---:|---:|---:|---:|
+| Linux x86_64, 4 cores | 91 s | 32 s | 30 s | 1,936 | 88 |
+| Linux arm64, 4 cores | 110 s | 36 s | 33 s | 1,780 | 99 |
+| Mac M1, 3 cores | 173 s | 63 s | 64 s | 927 | 81 |
+
+Four workers used the least CPU within 10% of the fastest time on each runner. No test failed.
+Skip counts varied by configuration, so compare the test names in the report as well as times.
+The original benchmark used custom worker arms and an earlier sizing rule. See [Sized to the machine](#sized-to-the-machine)
+for how those measurements changed `auto`.
 
 **The test app's suite, this Mac** (M4 Pro, 8 performance and 4 efficiency cores, 24 GB; 2026-12-19, main at 84189314,
 887 tests; medians of 3 runs, 5 for `shards-8` and 6 for `shards-12`; our own runs one at a time, but other sessions used 1 to 9

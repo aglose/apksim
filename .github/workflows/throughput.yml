@@ -12,8 +12,8 @@ on:
         description: Runs of each arm
         default: '3'
       arms:
-        description: "Arms: one, shards[-N], groups[-N], isolate[-N] (N processes; without it, several for the machine). isolate takes far longer"
-        default: one shards groups
+        description: "Arms: one, workers[-N], shards[-N], groups[-N], isolate[-N] (N processes or auto, omit for several sizes). isolate takes far longer"
+        default: one workers workers-auto shards groups
 
 permissions:
   contents: read

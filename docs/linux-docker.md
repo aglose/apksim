@@ -5,6 +5,11 @@ apksim also runs on Linux, headless, in a 565 MB image (`docker/Dockerfile`; 488
 `ubuntu-24.04-arm`, Graviton) and Apple Silicon Macs. The amd64 image also runs on Apple Silicon under Rosetta, at
 about half the speed of the arm64 one there.
 
+For a choice of native runners with both APK ABIs available, start with x86_64 at equal per-minute rates.
+On four GitHub cores, six workers took 30 s on x86_64 and 33 s on arm64 for the same 972 tests.
+For the test phase alone, arm64 would cost less below 30/33 of the x86_64 rate. Compare the whole job,
+including image download and billing increments, before choosing. See [runner recipes](parallel.md#runner-recipes).
+
 ## Prebuilt image
 
 Each release publishes the image as `ghcr.io/aglose/apksim:VERSION` (and `:latest`, moved when a release is

@@ -87,6 +87,18 @@ def run(*args, status=0, env=None):
     return r.stdout + r.stderr
 
 
+def workers(tmp):
+    """Exercise the worker protocol with instrument-check's stand-in, including automatic sizing."""
+    path = os.path.join(tmp, "workers.json")
+    launcher = shlex.join([sys.executable, os.path.join(HERE, "instrument-check.py"), "--fake"])
+    run("app.apk", "test.apk", "--apksim", launcher, "--arms", "workers-2 workers-auto", "--rounds", "1",
+        "--json", path, env={"CHECK_SCENARIO": "workers", "CHECK_DIR": tmp})
+    with open(path) as f:
+        doc = json.load(f)
+    assert doc["arms"] == {"workers-2": "--workers 2", "workers-auto": "--workers auto"}
+    assert [(r["tests"], r["status"]) for r in doc["runs"]] == [(9, 0), (9, 0)], doc["runs"]
+
+
 def grid(tmp):
     path, wraps = os.path.join(tmp, "a.json"), os.path.join(tmp, "wraps")
     apksim = shlex.join([sys.executable, os.path.abspath(__file__), "--fake"])
@@ -137,7 +149,7 @@ def grid(tmp):
 
 def errors(tmp):
     apksim = shlex.join([sys.executable, os.path.abspath(__file__), "--fake"])
-    for bad in (["--arms", "two"], ["--arms", "shards-0"], ["--arm", "x"], ["--arms", "one", "--arm", "one=-j 2"]):
+    for bad in (["--arms", "two"], ["--arms", "workers-"], ["--arms", "workers-0"], ["--arms", "shards-0"], ["--arm", "x"], ["--arms", "one", "--arm", "one=-j 2"]):
         assert "arm" in run("app.apk", "test.apk", *bad, status=1)
     run("app.apk", "test.apk", "--rounds", "0", status=2)
     run("app.apk", status=2)
@@ -240,6 +252,10 @@ def limits(tmp):
             sizes = t.sizes(family, cores)
             assert sizes == sorted(set(sizes)) and sizes[0] >= 1 and len(sizes) <= 6, (family, cores, sizes)
     assert t.sizes("shards", 4) == [2, 3, 4, 6] and t.sizes("shards", 12) == [2, 3, 4, 6, 8, 12]
+    arms = dict(t.parse_arms("workers workers-5 workers-auto groups-auto", [], 4))
+    assert list(arms) == ["workers-2", "workers-3", "workers-4", "workers-6", "workers-5", "workers-auto", "groups-auto"]
+    assert arms["workers-5"] == ["--workers", "5"] and arms["workers-auto"] == ["--workers", "auto"]
+    assert arms["groups-auto"] == ["--isolate", "-j", "auto", "--group-size", "10", "--retry-isolated", "1"]
     m = t.machine()
     assert m["cores"] > 0 and m["memory_mb"] > 0 and t.machine_text(m)
     cmd, apksim = t.command("a", "t", ["--shards", "2", "--", "--jvm", "-Dx"], ["-e", "k", "v", "--", "--device", "tablet"], None, "x")
@@ -254,7 +270,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--fake-docker"]:
         fake_docker()
     else:
-        for check in (limits, errors, retries, signals, containers, grid):
+        for check in (limits, workers, errors, retries, signals, containers, grid):
             with tempfile.TemporaryDirectory(prefix="throughput-check-") as tmp:
                 t0 = time.time()
                 check(tmp)
