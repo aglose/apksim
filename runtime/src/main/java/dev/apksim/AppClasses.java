@@ -1338,7 +1338,7 @@ final class AppClasses {
         // Historical hints include later screens. Finish in-flight work, then yield to demand.
         for (int i; !firstFrame && (i = next.getAndIncrement()) < names.size(); ) {
           String name = names.get(i);
-          if (find(name) == null || replaced.contains(name)) continue;
+          if (find(name) == null || skipsReplaced(name, replaced)) continue;
           try {
             Class.forName(name.replace('/', '.'), false, loader);
           } catch (Throwable e) {
@@ -1349,6 +1349,32 @@ final class AppClasses {
       worker.setDaemon(true);
       worker.start();
     }
+  }
+
+  /** Whether load-ahead should skip {@code name} because it or a supertype in this APK was hot-fixed on an earlier launch. */
+  private boolean skipsReplaced(String name, Set<String> replaced) {
+    if (replaced.isEmpty()) return false;
+    if (replaced.contains(name)) return true;
+    Set<String> seen = new java.util.HashSet<>();
+    java.util.ArrayDeque<String> q = new java.util.ArrayDeque<>();
+    q.add(name);
+    seen.add(name);
+    while (!q.isEmpty()) {
+      String cur = q.poll();
+      int[] at = find(cur);
+      if (at == null) continue;
+      DexFile d = dexView(at[0]);
+      String sup = d.superclassOf(at[1]);
+      if (sup != null) {
+        if (replaced.contains(sup)) return true;
+        if (seen.add(sup)) q.add(sup);
+      }
+      for (String iface : d.interfacesOf(at[1])) {
+        if (replaced.contains(iface)) return true;
+        if (seen.add(iface)) q.add(iface);
+      }
+    }
+    return false;
   }
 
   int translatedAhead() {

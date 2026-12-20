@@ -219,7 +219,11 @@ final class DexLoading {
 
   private static int version(ByteBuffer d, int at) {
     int v = 0;
-    for (int i = 4; i < 7; i++) v = v * 10 + d.get(at + i) - '0';
+    for (int i = 4; i < 7; i++) {
+      int digit = d.get(at + i) - '0';
+      if (digit < 0 || digit > 9) return -1;
+      v = v * 10 + digit;
+    }
     return v;
   }
 
@@ -228,8 +232,10 @@ final class DexLoading {
     long limit = d.limit();
     if (limit - at < 0x70) return "shorter than a header";
     if (d.get(at) != 'd' || d.get(at + 1) != 'e' || d.get(at + 2) != 'x' || d.get(at + 3) != '\n' || d.get(at + 7) != 0) return "bad magic";
+    int ver = version(d, at);
+    if (ver < 35 || ver > CONTAINER) return "unsupported version";
     if (d.getInt(at + 0x28) != 0x12345678) return "bad endian tag";
-    boolean container = version(d, at) >= CONTAINER;
+    boolean container = ver >= CONTAINER;
     int header = container ? 0x78 : 0x70;
     if (Integer.toUnsignedLong(d.getInt(at + 0x24)) < header) return "bad header size";
     long size = Integer.toUnsignedLong(d.getInt(at + 0x20));
@@ -250,11 +256,18 @@ final class DexLoading {
       if (count != 0 && from + count * t[2] > limit) return "a table ends after the file";
     }
     if (Integer.toUnsignedLong(d.getInt(at + 0x34)) + 4 > limit) return "the map is after the file";
-    // Adler-32 of all but the magic and itself. ART has no exception for a zero, or for a file it has seen before.
+    // Adler-32 of all but the magic and itself. For a v041 container's first section, accept either the section's
+    // own range or the whole container.
     java.util.zip.Adler32 sum = new java.util.zip.Adler32();
     sum.update(d.duplicate().limit((int) (at + size)).position(at + 12));
     int said = d.getInt(at + 8);
-    return (int) sum.getValue() == said ? null : String.format("Bad checksum (%08x, expected %08x)", (int) sum.getValue(), said);
+    if ((int) sum.getValue() == said) return null;
+    if (container && at == 0 && limit > size) {
+      sum.reset();
+      sum.update(d.duplicate().limit((int) limit).position(12));
+      if ((int) sum.getValue() == said) return null;
+    }
+    return String.format("Bad checksum (%08x, expected %08x)", (int) sum.getValue(), said);
   }
 
   /** Off the heap: a DEX file can be tens of MB, and it is read for as long as its loader lives. */
