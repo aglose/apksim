@@ -901,7 +901,7 @@ final class AppClasses {
    */
   int[] translateAll(boolean beside) throws IOException {
     ensureReady();
-    if (cache == null) return new int[2];
+    if (cache == null) throw new IOException("the class cache is off");
     boolean whole = true;
     for (int d = 0; d < dexes.size() && whole; d++) whole = cache.whole(d);
     if (whole) return new int[2];
@@ -911,7 +911,7 @@ final class AppClasses {
       for (int d = 0; d < dexes.size(); d++) {
         if (cache.whole(d)) continue;  // (again under the lock: another process may have filled it)
         int dex = d, defs = dexes.get(d).classDefsSize;
-        AtomicInteger next = new AtomicInteger(), done = new AtomicInteger();
+        AtomicInteger next = new AtomicInteger(), done = new AtomicInteger(), ended = new AtomicInteger();
         Runnable work = () -> {
           DexFile view = dexes.get(dex).view();
           for (int from; (from = next.getAndAdd(32)) < defs; ) {
@@ -923,6 +923,7 @@ final class AppClasses {
               if (translateOne(view, at, name, false, true) != null) done.incrementAndGet();
             }
           }
+          ended.incrementAndGet();
         };
         Thread[] workers = new Thread[Math.min(threads, 1 + defs / 32)];
         for (int i = 0; i < workers.length; i++) {
@@ -931,7 +932,7 @@ final class AppClasses {
           workers[i].start();
         }
         for (Thread w : workers) w.join();
-        cache.saveWhole(dex);
+        cache.saveWhole(dex, ended.get() == workers.length);  // (a thread an Error ended left classes out: the next fill's)
         out[0] += done.get();
         out[1]++;
       }

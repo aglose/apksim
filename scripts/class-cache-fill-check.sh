@@ -1,7 +1,8 @@
 #!/bin/bash
 # Checks filling an APK pair's caches ahead (apksim --prepare, Prepare.java, docs/parallel.md "A machine's first run") and
 # the packs test processes share (ClassCache): two fills at once translate once and both exit 0; a third does nothing;
-# the app is not run; a test run after it translates nothing; a damaged pack is reported once by a test run and filled again;
+# the app is not run; a test run after it translates nothing; a damaged pack is reported once by a test run and filled again, and a
+# killed save's temporary file goes;
 # a suite is listed although a process that holds the folder's locks never lets go; instrument.py --workers fills an empty
 # cache in its first worker; and of test processes that start
 # together on an empty cache, none loses what another saved.
@@ -58,7 +59,12 @@ cut_short
 SAID="$(grep -c 'ignoring damaged class cache' "$OUT/t2.log" || true)"
 [[ "$SAID" -ge 1 && "$SAID" -le 3 ]] || fail "the test run spoke $SAID times of the damaged pack"
 cut_short
+# (What a process killed in the middle of a save left goes with that save; one being written now stays.)
+touch -t 202001010000 "$P.1-a.tmp"
+touch "$P.1-b.tmp"
 "$APKSIM" --prepare "$APP" "$TEST" > "$OUT/p4.log" 2>&1 || fail "its status"
+[[ ! -e "$P.1-a.tmp" && -e "$P.1-b.tmp" ]] || fail "the temporary file of a killed save stayed, or a new one went"
+rm -f "$P.1-b.tmp"
 grep -q 'ignoring damaged class cache' "$OUT/p4.log" || fail "the damaged pack was not noticed"
 grep -q 'prepare: [0-9]* classes of 1 of' "$OUT/p4.log" || fail "one pack should have been filled"
 

@@ -83,7 +83,7 @@ final class Prepare {
       System.err.printf("[apksim] prepare: %s (%d ms)%n", packs == 0 ? "the caches of " + of + " DEX files are filled already"
           : classes + " classes of " + packs + " of " + of + " DEX files translated", (System.nanoTime() - t0) / 1_000_000);
       return true;
-    } catch (IOException | RuntimeException e) {
+    } catch (IOException | RuntimeException | LinkageError e) {
       System.err.println("[apksim] prepare: stopped, the rest is translated on demand: " + e);
       return false;
     }

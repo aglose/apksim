@@ -1445,7 +1445,7 @@ def fill_failed(r):
     if not why or (r.timed_out or 0) > 60:  # (longer than any fill: the listing itself hangs)
         return False
     print(f"the process that listed the suite and filled these APKs' caches ended early ({why.splitlines()[0]}): listing the "
-          "suite without filling them", file=sys.stderr)
+          "suite without filling them. Its last lines:", *r.stderr.splitlines()[-5:], sep="\n  ", file=sys.stderr)
     return True
 
 

@@ -933,10 +933,10 @@ final class ClassCache {
   }
 
   /**
-   * Saves this DEX file's classes at once, as all there are ({@link Prepare}). Not in the index by content: working a
+   * Saves this DEX file's classes at once, as all there are ({@link Prepare}; {@code all}: whether they are). Not in the index by content: working a
    * class's hash out takes about as long as translating it, and only a later build's launch reads it.
    */
-  void saveWhole(int dex) throws IOException {
+  void saveWhole(int dex, boolean all) throws IOException {
     synchronized (saving) {
       Map<String, Fresh> add;
       synchronized (this) {
@@ -947,7 +947,7 @@ final class ClassCache {
       Files.createDirectories(dir);
       try (Saving lock = Saving.take(dir)) {
         Path pack = dir.resolve(keys[dex] + ".pack");
-        write(pack, Pack.open(read(keys[dex] + ".pack")), add, true);
+        write(pack, Pack.open(read(keys[dex] + ".pack")), add, all);
         Pack now = Pack.open(pack);
         synchronized (this) {
           loaded[dex] = now;
@@ -962,8 +962,9 @@ final class ClassCache {
 
   /**
    * The folder's save lock: one process (and in it one cache: the app's and a test APK's may be one APK's) replaces
-   * packs at a time. A process waits for it 3 s at most, once (a stopped process may hold it, and a fill saves a pack per DEX
-   * file), and then saves as before the lock, the last one winning, as it does where the file system has no locks.
+   * packs at a time. A process waits for it 3 s at most, and not again until it has had it once more (a stopped process may hold
+   * it, and a fill saves a pack per DEX file), and then saves as before the lock, the last one winning, as it does where the
+   * file system has no locks.
    */
   private record Saving(FileChannel file, java.util.concurrent.locks.ReentrantLock own) implements AutoCloseable {
     private static final java.util.concurrent.locks.ReentrantLock IN_PROCESS = new java.util.concurrent.locks.ReentrantLock();
@@ -975,13 +976,9 @@ final class ClassCache {
       try {
         ch = FileChannel.open(dir.resolve("save.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         long end = System.nanoTime() + patienceNanos;
-        while (ch.tryLock() == null) {
-          if (System.nanoTime() >= end) {
-            patienceNanos = 0;
-            break;
-          }
-          Thread.sleep(5);
-        }
+        boolean held;
+        while (!(held = ch.tryLock() != null) && System.nanoTime() < end) Thread.sleep(5);
+        patienceNanos = held ? 3_000_000_000L : 0;
       } catch (IOException | RuntimeException e) {
         // no locks here: saved without one
       } catch (InterruptedException e) {
@@ -1040,6 +1037,12 @@ final class ClassCache {
         if (olderThan(p, now, 14 * day)) Files.deleteIfExists(p);
       }
     }
+    // What a process killed while it saved left behind: up to a whole pack, which nothing else counts or drops.
+    try (DirectoryStream<Path> parts = Files.newDirectoryStream(dir, "*.tmp")) {
+      for (Path p : parts) {
+        if (olderThan(p, now, 3600_000)) Files.deleteIfExists(p);
+      }
+    }
     try (DirectoryStream<Path> builds = Files.newDirectoryStream(dir.getParent())) {
       for (Path d : builds) {
         if (d.equals(dir) || !Files.isDirectory(d) || !olderThan(d, now, day)) continue;
@@ -1092,8 +1095,12 @@ final class ClassCache {
     all.sort((x, y) -> Long.compare(x.at, y.at));
     for (Used u : all) {
       if (total <= cap || now - u.at < 3600_000) return;
-      Files.deleteIfExists(u.file);
-      total -= u.bytes;
+      try {
+        Files.deleteIfExists(u.file);
+        total -= u.bytes;
+      } catch (IOException e) {
+        // another user's, in a shared folder: the next one, and the rest of the sweep
+      }
     }
   }
 

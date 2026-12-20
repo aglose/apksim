@@ -339,8 +339,8 @@ first run of these APKs here: 60989 classes of 24 of 48 DEX files translated (14
 On filled caches `--isolate` pays nothing measurable for looking, and plain `--shards` ~0.15 s (the process of its own). `--prepare off` leaves the caches to the tests. A run in one process is as before.
 
 To do it yourself, in a CI step or while an image is built: `apksim --prepare APP.apk [TEST.apk]` fills the pair's caches
-(translated classes, extracted libraries, resource tables), runs none of the APKs' code and exits 0; again, it takes
-~0.15 s. It is safe beside launches and test runs, and a second one beside it waits for the first (a minute at
+(translated classes, extracted libraries, resource tables), runs none of the APKs' code and exits 0 (1 when it could not fill them: it says
+`prepare: stopped` and why); again, it takes ~0.15 s. It is safe beside launches and test runs, and a second one beside it waits for the first (a minute at
 most, then it fills them itself). The listing process waits 5 s for another's fill and 30 s for its own: what is not filled by then
 is translated by the tests. A listing that fills the caches and ends before its result, or that a `--test-timeout` of 60 s or less
 ends, is done once more without filling. So filling never fails or hangs a run.

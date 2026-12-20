@@ -57,7 +57,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (docs/parallel.md "A machine's first run"). It starts cold (not handed to a standby) and takes the launch options that change the
   translation (`--debug`, `--coverage`), which have packs of their own.
   Whole packs are 2-3 times what a suite loads (112 MB for the test app's pair, 168 MB for a large app), so
-  `ClassCache.capPacks` keeps the folder under 2 GB (`-Dapksim.classCacheMB`), dropping the packs used longest ago, never one used
+  A sweep also drops the temporary files of saves killed over an hour ago (a whole pack's can be 170 MB). `ClassCache.capPacks` keeps the folder under 2 GB (`-Dapksim.classCacheMB`), dropping the packs used longest ago, never one used
   within the hour; it runs with the sweep after a save or a fill. `scripts/class-cache-fill-check.sh` checks all of it.
   The runtime hash (the folder's name) covers what a translation depends on, not the whole of apksim
   (`ClassCache.keyPart`): the entries of `dev/apksim/dex/`, `AppClasses` and `ClassCache` (and their nested classes),
