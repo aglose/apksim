@@ -462,7 +462,7 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   `DexFile`/`ClassCache` idle trimming. Measured and not kept: `-XX:+UnlockExperimentalVMOptions
   -XX:+UseCompactObjectHeaders` (JEP 450 on JDK 24 grew `app.aot` from 101 to 105 MB and its RW dirty mapping from 31
   to 35 MB, raising standby footprint 111 → 114 MB).
-- Per-APK AOT cache (`ApkAot`, `apksim --build-apk-aot [--background] [--wait-pid PID] APK`, PR 830): a second JDK AOT
+- Per-APK AOT cache (`ApkAot`, `apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] APK`, PR 830): a second JDK AOT
   cache per APK, in `STATE/cache/cds/KEY.{jar,aot,stamp}` (KEY: the APK's inode, size and mtime; the stamp holds the
   folder, the runtime jar's, flattened framework jar's and `app.aot`'s stat, and the class path, any change
   invalidating it). `ApkAot` takes the APK's startup hints (`PKG.classes`, recorded before the first frame by
@@ -476,10 +476,26 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   first frame). Built in the background (`apksim-client detach`, `taskpolicy -c utility` / `nice`, log in
   `cache/cds/build.log`, one build at a time through `build.pid`, a `KEY.failed` marker stops retries; the 5 built
   last are kept) by the first eligible cold launch that finds none. Eligible: a cold launch (not a standby, so warm
-  launches do not use it), not a test run, beam, `--jvm` (but for `-Dapksim.gapsAtExit`, which corpus-run.py adds), `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
+  launches do not use it), not beam, `--jvm` (but for `-Dapksim.gapsAtExit`, which corpus-run.py adds; a test run: below), `--debug`, `--coverage`, `--ui-inspect`, `-Dapksim.deps`,
   `-Dapksim.classCache=false`, `APKSIM_AOT_RELOCATE=1` or `APKSIM_FLAT_FRAMEWORK=0`, with `app.aot` built for this
   folder. `APKSIM_APK_AOT=0` turns it off, `APKSIM_APK_AOT_AUTO=0` only the background build. The sandbox denies the
   app writes to `cache/cds/`.
+- Per-APK AOT cache, test runs (`ApkAot --test`, `TestAot`, `APKSIM_TEST_AOT`): a process of `--instrument` uses a cache
+  of its *pair*, the app's and the test APK's classes (KEY is both APKs' inode, size and mtime). It is used whenever
+  there is a current one, and built only with `APKSIM_TEST_AOT=N`: the run that builds it gains nothing (below), so it is
+  for running the same two APKs again and again. Then the pair's processes get
+  `-Dapksim.testClasses=STATE/cache/test-classes/KEY`, and the first of each test class that passes leaves a list of the
+  APK classes it loaded (`TestAot.finish`); the next process that finds N lists and no cache starts `--build-apk-aot
+  --background --test TEST.apk APP.apk`, as above, and nothing waits for it. The same command without `--background`
+  builds it from whatever lists there are (exit 1 when none). The classes are the lists' and their referenced APK
+  classes one hop out. The recording is one of the listed tests run again, offline and for 3 minutes at most (the one
+  under 15 s that loaded most), after which `TestAot` loads the rest of the classes without initializing them; should
+  that test fail to end, a process that only boots is recorded (`-Dapksim.aotBoot=true`). The lists stay (two days
+  unused), so a retrained runtime's cache is built at once. `--jvm` options a CI job gives (`-Xmx`, `-Xss`, `-Xlog`,
+  `MaxRAM*`, heap dumps, the JIT's limits, `-D`) keep it; any other, `--coverage`, `--debug` and `-Dapksim.deps` do not.
+  A build took 13-20 s at background priority (7-9.5 CPU-s), 131 s on a Mac whose cores the suite itself filled, and
+  120-165 MB of disk. Not tried in the Linux image. What it gives is in docs/perf-plan.md, "A test process's start";
+  checked by `scripts/test-aot-check.py`.
 - Lazy framework start (PR 830): `LazySystemServices` (`SystemServiceRegistry`'s ~155 fetchers and ~31
   `*FrameworkInitializer`s, extracted by `FrameworkFlattener` into `META-INF/apksim-system-services.tsv`, run at a
   service's first lookup rather than in `<clinit>`: ~450-500 framework classes not loaded;

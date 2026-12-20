@@ -109,21 +109,23 @@ read_aot_root() {
   if [[ -z "$built" || "$built" != "$now" || "$ROOT/work/apksim.jar" -nt "$STATE/app.aot" ]]; then AOT_ROOT=""; fi
 }
 # Per-APK AOT cache key and runtime stamp: one stat call covers the APK, runtime jar, flattened framework jar, and
-# framework AOT cache so any APK rebuild or runtime/training change cleanly invalidates the per-APK cache.
+# framework AOT cache so any APK rebuild or runtime/training change cleanly invalidates the per-APK cache. With a test
+# APK the key is the pair's.
 apk_cds_info() {
-  local apk="$1" s1 s2 s3 s4
+  local apk="$1" s1 s2 s3 s4 s5="" test="${2:-}"
   APK_CDS_KEY="" APK_CDS_RT_STAT=""
   if [[ "$OS" == Darwin ]]; then
-    { read -r s1; read -r s2; read -r s3; read -r s4; } < <(
-      stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" 2>/dev/null
+    { read -r s1; read -r s2; read -r s3; read -r s4; read -r s5 || [[ -z "$test" ]]; } < <(
+      stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
     ) || return 1
   else
-    { read -r s1; read -r s2; read -r s3; read -r s4; } < <(
-      stat -L -c '%i_%s_%Y' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" 2>/dev/null
+    { read -r s1; read -r s2; read -r s3; read -r s4; read -r s5 || [[ -z "$test" ]]; } < <(
+      stat -L -c '%i_%s_%Y' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
     ) || return 1
   fi
   [[ -n "$s1" && -n "$s2" && -n "$s3" && -n "$s4" ]] || return 1
-  APK_CDS_KEY="$s1"
+  [[ -z "$test" || -n "$s5" ]] || return 1
+  APK_CDS_KEY="$s1${s5:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }
 # Resolves the JDK binary into JAVA (shared by --build-apk-aot and normal launches).
@@ -383,16 +385,18 @@ esac
 # clean shared file pages instead of private Metaspace (dev.apksim.ApkAot).
 if [[ "${1:-}" == --build-apk-aot ]]; then
   shift
-  CDS_BG="" CDS_WAIT_PID=""
+  CDS_BG="" CDS_WAIT_PID="" CDS_TEST=""
   while [[ $# -gt 1 ]]; do
     case "$1" in
       --background) CDS_BG=1; shift ;;
       --wait-pid) CDS_WAIT_PID="$2"; shift 2 ;;
+      # The cache of a pair: the app's and its test APK's classes, for test processes (TestAot).
+      --test) CDS_TEST="$2"; [[ "$2" == /* ]] || CDS_TEST="$PWD/${2#./}"; [[ -f "$CDS_TEST" ]] || exit 0; shift 2 ;;
       *) break ;;
     esac
   done
   CDS_APK="${1:-}"
-  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] APK" >&2; exit 2; }
+  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] APK" >&2; exit 2; }
   [[ "$CDS_APK" == /* ]] || CDS_APK="$PWD/${CDS_APK#./}"
   [[ "$CDS_APK" == *.apk && -f "$CDS_APK" ]] || exit 0
   if [[ -n "$CDS_WAIT_PID" && "$CDS_WAIT_PID" =~ ^[0-9]+$ ]]; then
@@ -403,7 +407,7 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
   fi
   read_aot_root
   [[ "$AOT_ROOT" == "$ROOT" && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 ]] || exit 0
-  apk_cds_info "$CDS_APK" || exit 0
+  apk_cds_info "$CDS_APK" "$CDS_TEST" || exit 0
   CDS_DIR="$STATE/cache/cds"
   [[ -L "$CDS_DIR" ]] && rm -f "$CDS_DIR"
   mkdir -p "$CDS_DIR"
@@ -431,7 +435,7 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
     -Drobolectric.dependency.dir="$LIBS" \
     -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" \
     -Dapksim.apkAot=true -Dapksim.quiet=true -cp "$CP" dev.apksim.ApkAot \
-    "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP"
+    "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP" ${CDS_TEST:+"$CDS_TEST"}
   exit $?
 fi
 # Warm launches: a standby is a JVM that has already booted the framework and waits for an APK (Standby.java). It
@@ -621,7 +625,10 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # The AVD's last Wipe Data: the runtime erases the app's data once per id (Host.usePersistentDataDir).
     --avd-wipe) [[ "$2" =~ ^[0-9-]+$ ]] || { echo "--avd-wipe takes the id of a Wipe Data (digits and '-')" >&2; exit 2; }; EXTRA+=("-Dapksim.avdWipe=$2"); shift 2 ;;
     # An app's own AOT cache is not used with the user's JVM options; gapsAtExit (corpus-run.py's) only prints at the end.
-    --jvm) EXTRA+=("$2"); [[ "$2" == -Dapksim.gapsAtExit=* ]] || USER_JVM=1; shift 2 ;;
+    # A test run's may go with the options CI jobs give: memory, the JIT's limits, logs and properties.
+    --jvm) EXTRA+=("$2"); [[ "$2" == -Dapksim.gapsAtExit=* ]] || USER_JVM=1
+      case "$2" in -Xm[xsn]*|-Xss*|-Xlog*|-XX:MaxRAM*|-XX:InitialRAM*|-XX:MinRAM*|-XX:MaxMetaspaceSize=*|-XX:TieredStopAtLevel=*|-XX:CICompilerCount=*|-XX:ActiveProcessorCount=*|-XX:?HeapDump*|-XX:HeapDump*|-D*) ;; *) TEST_JVM=1 ;; esac
+      shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache).
     --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;
@@ -828,7 +835,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --replay-dir) EXTRA+=("-Dapksim.replay=$2"); shift 2 ;;
     --replay-out) mkdir -p "$2" && REPLAY_OUT="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.replay.out=$REPLAY_OUT"); shift 2 ;;
     # Run a test APK (androidTest build) against the app, as `am instrument -w -r [-e KEY VALUE]...` would.
-    --instrument) EXTRA+=("-Dapksim.instrument=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"); TEST_RUN=1; shift 2 ;;
+    --instrument) TEST_APK="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; EXTRA+=("-Dapksim.instrument=$TEST_APK"); TEST_RUN=1; shift 2 ;;
     -e) EXTRA+=("-Dapksim.instrument.$2=$3"); shift 3 ;;
     # A pre-warmed test process (instrument.py --isolate's pool): boots, then reads the test's -e pairs from stdin.
     --pooled) EXTRA+=("-Dapksim.pooled=true"); shift ;;
@@ -1464,19 +1471,22 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
   if [[ -z "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_AOT_RELOCATE:-}" != 1 ]]; then AOT+=(-XX:ArchiveRelocationMode=0); fi
   # Per-APK Leyden AOT cache for eligible cold launches (dev.apksim.ApkAot): maps startup APK classes and lambdas
   # from clean shared file pages instead of private Metaspace (~-9 MB idle, faster cold first frame).
-  if [[ "${APKSIM_APK_AOT:-1}" != 0 && -z "$STANDBY_SOCK" && -z "${TEST_RUN:-}" && -z "${APKSIM_NOCACHE:-}" \
-        && -z "${APKSIM_BEAM_SANDBOX:-}" && -z "${USER_JVM:-}" && -z "${APK_AOT_OFF:-}" \
+  if [[ "${APKSIM_APK_AOT:-1}" != 0 && -z "$STANDBY_SOCK" && -z "${APKSIM_NOCACHE:-}" \
+        && -z "${APKSIM_BEAM_SANDBOX:-}" && ( -z "${USER_JVM:-}" || -n "${TEST_RUN:-}" && -z "${TEST_JVM:-}" ) && -z "${APK_AOT_OFF:-}" \
         && "${APKSIM_AOT_RELOCATE:-}" != 1 && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 \
         && "$APK" == *.apk && -f "$APK" ]]; then
     APK_AOT_OK=1
     for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
       case "$e" in
-        -Dapksim.deps=*|-Dapksim.debugInfo=*|-Dapksim.coverage=*|-Dapksim.peephole=*|-Dapksim.stripKotlinMetadata=*|-Dapksim.classCache=false)
+        -Dapksim.deps=*|-Dapksim.debugInfo=*|-Dapksim.coverage=*|-Dapksim.peephole=*|-Dapksim.stripKotlinMetadata=*|-Dapksim.classCache=false|-Dapksim.debugTypes=*|-Djava.system.class.loader=*)
           APK_AOT_OK=""; break ;;
       esac
     done
-    # (Nor for an APK whose classes a hot fix replaces while it runs: the fix must come before the class. ReplacedClasses.)
-    if [[ -n "$APK_AOT_OK" ]] && apk_cds_info "$APK" && [[ ! -f "$STATE/cache/replaced/$APK_CDS_KEY" ]]; then
+    # A test process's is its pair's, the app's and the test APK's classes: used when there is one, built only when asked
+    # for, APKSIM_TEST_AOT=N: in the background, once processes of N test classes have each left a list of the classes
+    # they loaded (TestAot). (Nor for an APK whose classes a hot fix replaces while it runs: the fix must come before the
+    # class. ReplacedClasses, named by the APK alone, the key's part before a pair's "-".)
+    if [[ -n "$APK_AOT_OK" ]] && apk_cds_info "$APK" "${TEST_APK:-}" && [[ ! -f "$STATE/cache/replaced/${APK_CDS_KEY%%-*}" ]]; then
       CDS_DIR="$STATE/cache/cds"
       CDS_STAMP="$CDS_DIR/$APK_CDS_KEY.stamp"
       CDS_JAR="$CDS_DIR/$APK_CDS_KEY.jar"
@@ -1491,6 +1501,17 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         fi
       fi
       if [[ "$APK_AOT_OK" != hit && "${APKSIM_APK_AOT_AUTO:-1}" != 0 && -z "$WAS_SANDBOXED" && -x "$CLIENT" \
+            && -n "${TEST_RUN:-}" && ! -f "$CDS_DIR/$APK_CDS_KEY.failed" ]]; then
+        TEST_LISTS=("$STATE/cache/test-classes/$APK_CDS_KEY"/*)
+        [[ -f "${TEST_LISTS[0]}" ]] || TEST_LISTS=()
+        if [[ ! "${APKSIM_TEST_AOT:-}" =~ ^[1-9][0-9]{0,4}$ ]]; then
+          APK_AOT_OK=later
+        elif [[ ${#TEST_LISTS[@]} -lt $APKSIM_TEST_AOT ]]; then
+          EXTRA+=("-Dapksim.testClasses=$STATE/cache/test-classes/$APK_CDS_KEY")
+          APK_AOT_OK=later
+        fi
+      fi
+      if [[ "$APK_AOT_OK" == 1 && "${APKSIM_APK_AOT_AUTO:-1}" != 0 && -z "$WAS_SANDBOXED" && -x "$CLIENT" \
             && ! -f "$CDS_DIR/$APK_CDS_KEY.failed" ]]; then
         CDS_BPID=""; { read -r CDS_BPID < "$CDS_DIR/build.pid"; } 2>/dev/null || true
         if [[ -z "$CDS_BPID" ]] || ! kill -0 "$CDS_BPID" 2>/dev/null; then
@@ -1498,7 +1519,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
           # A read-only cache folder: no build, and the launch goes on to say what is wrong (ApkCache: exit 2).
           if mkdir -p "$CDS_DIR" 2>/dev/null; then
             [[ -L "$CDS_DIR/build.log" ]] && rm -f "$CDS_DIR/build.log"
-            APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background --wait-pid $$ "$APK" 2>/dev/null || true
+            if [[ -n "${TEST_RUN:-}" ]]; then CDS_ARGS=(--test "$TEST_APK"); else CDS_ARGS=(--wait-pid $$); fi
+            APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background "${CDS_ARGS[@]}" "$APK" 2>/dev/null || true
           fi
         fi
       fi

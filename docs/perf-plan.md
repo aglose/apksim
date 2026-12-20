@@ -618,13 +618,74 @@ not keep. B2 would remove most of the call sites they serve.
   launch, a one-test process of another class took 1.56 s and 1.85 CPU-seconds against 1.58 and 1.86 with the launch's
   cache (6 interleaved runs; 2.39 and 2.75 with none). The launch's cache already holds the framework, Robolectric and
   JUnit; what a test run adds is the app's and test APK's own classes, which come from DEX through `AppClasses` and
-  cannot be archived. Not done.
+  could not be archived then. Done since, with those classes in it: "A test process's start" below.
 - `-XX:ArchiveRelocationMode=0`: the 69 MB of written AOT cache pages and the launch time did not move. (Because the
   cache could not be mapped at its default address and was moved all the same: see "Memory, 2026-11-14".)
 - A smaller initial heap with tight free ratios (`-Xms96m`, `MaxHeapFreeRatio=25`): same launch time, same
   footprint. The old generation is all live, so there is nothing to give back; shrink the live set instead (C1, C2).
 - A full GC after start-up: frees nothing (91 MB before and after).
 - Per-test overhead in test runs: 5-6 ms for a trivial test. The cost is per process.
+
+## A test process's start, 2026-12-20: -15% CPU with a process per test
+
+Where a one-test process's CPU goes (macOS, M4 Pro, JDK 24, C1 only, trained cache; HotSpot's own counters and
+per-thread CPU), for a test that only reads the target context and a Compose one that clicks a button. The same tests
+late in a warm process take 0.006 and 0.084 CPU-s.
+
+| CPU-s | plain test | Compose test |
+|---|---|---|
+| whole process, before | 0.97-1.00 | 1.40-1.46 |
+| defining the classes of the last launch ahead (`loadAhead`) | 0.19 | 0.16 |
+| the rest | 0.78 | 1.30 |
+| of it, before the test starts (JVM, framework, sandbox, probe) | 0.63 | 0.62 |
+| main thread, boot included | 0.24 | 0.61 |
+| C1 | 0.20 | 0.32 (4,600 compilations) |
+| app classes found, defined and linked | 0.05 | 0.17 (4,851 classes) |
+| class initialization, the framework's included | 0.28 | 0.37 |
+| GC | 0.025 | 0.04 |
+
+(The parts overlap: class loading and initialization are mostly on the main thread.) So loading the app's classes, what
+an archive can take away, is 13% of a cold Compose test. The rest is running code for the first time: interpreting it,
+compiling it, and the framework's static state.
+
+**Done:**
+
+- *No load-ahead in test runs.* It defines what the APK's last launch used, ~4,300-4,900 classes, where the plain test
+  uses ~800. -11 to -20% of a process's CPU, the same wall time. A checkout where the app was never launched normally
+  (a fresh CI machine) has no such list and paid nothing.
+- *A startup cache per pair of APKs* (launch.md "Per-APK AOT cache"), from the classes the first processes loaded.
+
+7 interleaved runs of one-test processes (the third column is a whole class of view tests), median CPU-s and wall:
+
+| | plain | Compose | `ViewsUpgradeTest` |
+|---|---|---|---|
+| before | 0.97, 0.55 s | 1.40, 1.30 s | 2.07, 1.83 s |
+| no load-ahead | 0.73, 0.54 s | 1.24, 1.37 s | 1.85, 1.84 s |
+| and the pair's cache | 0.65, 0.53 s | 1.15, 1.32 s | 1.74, 1.81 s |
+| resident memory, before / after | 290 / 214 MB | 319 / 311 MB | 367 / 308 MB |
+
+Suites with `--isolate -j 4`, interleaved, load 5-33: the test app's conformance tests (157 processes, 3 rounds) took
+234 CPU-s before, 200 without load-ahead and 176 with the cache too (-25% in all), and 45, 45 and 39 s; its whole suite
+with `--group-size 10` (~165 processes, 2 rounds) 275 before and 233 without load-ahead (-15%), and in one round with a
+cache 221 against 233. A large app's dependency-graph test (5 runs, no launch list there): 0.86 CPU-s without the cache
+and 0.72 with it (-16%), 0.71 and 0.58 s.
+
+**The cache is not built unless asked for** (`APKSIM_TEST_AOT=N`). On its own it is worth 5-16%, mostly under the 15%
+this work asked of it, and a suite is over before it pays: the whole suite, 885 processes with `--isolate -j 8` on a Mac busy
+with other work (load 40-60, one run each), took 1,144 CPU-s while building its cache, 1,105 without one and 1,007 in the run
+after it (whose first ~45 s still had none). The build shares the cores the suite fills, at background priority: 131 s
+there, 13-20 s on a free Mac. Every run gave the same result for each of the 887 tests. The first processes of a suite in its own order are also much alike
+(the first 49 were all plain tests, and a cache of their classes had none of Compose's): a list is kept per test class.
+
+**Measured and not kept:** an archive of every class any sampled test used (13.8k) was no better than of those one process in
+twenty did; recording with many tests no better than with one (1.14 against 1.12 CPU-s), though one test beats a
+recording that only boots (1.18); C1's thresholds doubled changed nothing, five times up cost 2-5% and 25 times up
+20-25%; a 96 MB young generation changed nothing.
+
+**Newer JDKs:** JDK 25 keeps method profiles in the cache (JEP 515), which help C2 decide, and test runs stop at C1. A
+JDK 25.0.4 that was on the Mac took 0.88 and 1.46 CPU-s with its own framework cache and no pair's (building one failed:
+it refuses classes the JDK 24 recording accepts), so nothing is gained by moving now. Compiled code in the cache (JEP
+544, a candidate) is what would reach the part that is left, C1 and interpretation: measure it when it ships.
 
 ## Order
 

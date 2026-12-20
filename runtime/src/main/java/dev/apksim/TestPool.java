@@ -8,9 +8,9 @@ import java.util.List;
 /**
  * A pre-warmed test process ({@code --pooled}, which instrument.py --isolate adds to the processes of its pool:
  * docs/test-pool.md). It is started with the run's whole command line except the arguments that name the test, boots
- * everything that does not depend on which test it gets (the JVM, the APKs' indexes and the classes they loaded last
- * time, the sandbox, native runtime and a plain Application through the runner probe's test without a runner), then reads the test's {@code -e} arguments
- * from stdin, to its end, and goes on as a process started with them would. No app code runs before that: the probe's
+ * everything that does not depend on which test it gets (the JVM, the APKs' indexes, the sandbox, native runtime and a
+ * plain Application through the runner probe's test without a runner), then reads the test's {@code -e} arguments from
+ * stdin, to its end, and goes on as a process started with them would. No app code runs before that: the probe's
  * Application is a plain one, as in every cold process of a suite with its own runner. One test, then the process
  * exits, as before: only the boot moved ahead.
  *
@@ -26,9 +26,8 @@ final class TestPool {
   }
 
   /** Boots what any test of the run needs, and says so on stderr. Returns when it was done (nanoTime). */
-  static long boot(AppClasses tests) {
+  static long boot() {
     long t0 = System.nanoTime();
-    tests.loadAhead();  // the test APK's classes the last test process loaded (defined only: no static initializers)
     // The sandbox, native runtime and Robolectric's first environment, through the runner probe's test with no runner
     // (a plain Application). The probe itself (a suite's own runner's newApplication) runs after the hand-over, as in a
     // cold process, since the runner may read the test's arguments.
@@ -62,12 +61,12 @@ final class TestPool {
   }
 
   /** Boots, then waits for the test's arguments and sets them (apksim.instrument.KEY). */
-  static void await(String instrumentation, AppClasses tests) throws IOException {
+  static void await() throws IOException {
     // Until the hand-over, instrument.py reads only this process's stderr: anything printed to System.out meanwhile
     // goes there, so a talkative warm-up cannot fill the unread stdout pipe and stall the process.
     java.io.PrintStream out = System.out;
     System.setOut(System.err);
-    long ready = boot(tests);
+    long ready = boot();
     byte[] in = System.in.readAllBytes();
     if (in.length == 0) endUnused();
     List<String> parts = pairs(in);

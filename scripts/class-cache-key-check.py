@@ -47,6 +47,7 @@ ALLOWED = {
         "dev/apksim/ReplacedClasses": "names of classes not to load ahead",
         "dev/apksim/Splits": "which APKs' DEX files there are (a set of splits): each is keyed by its own CRC",
         "dev/apksim/Storage": "names temporary files",
+        "dev/apksim/TestAot": "notes which classes a test process asked for, for the pair's startup cache",
     },
     "dev/apksim/ClassCache": {
         "dev/apksim/BeamSandbox": "the folders a beamed app's caches are in, each named by the key itself",

@@ -53,7 +53,7 @@ final class TestWorker {
     System.setOut(System.err);
     InputStream in = new BufferedInputStream(System.in);
     System.setIn(InputStream.nullInputStream());  // the frames are not the app's to read (a pooled process's stdin is at its end)
-    TestPool.boot(tests);
+    TestPool.boot();
     Unit first = read(in);
     System.setOut(appOut);
     PrintStream out = new PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true, StandardCharsets.UTF_8);

@@ -73,10 +73,15 @@ final class Instrument {
     // (WRAP_CONTENT) was measured at its own width and then again at the display's on every traversal, so Compose
     // never settled its layout and its tests never got idle.
     System.setProperty("robolectric.windowManager.useRequestedSize", "true");
+    // A startup cache recorded without a test (ApkAot): what every test process boots, then its class list (TestAot).
+    if (Boolean.getBoolean("apksim.aotBoot")) {
+      RunnerApplication.warm();
+      return 0;
+    }
     // A long-lived worker (instrument.py --workers): boots the same way, then is handed one part of the suite after another.
     if (TestWorker.requested()) return TestWorker.run(instr[0], app, tests);
     // A pooled process (instrument.py --isolate's pool): boots what does not depend on the test, then is handed it.
-    if (TestPool.requested()) TestPool.await(instr[0], tests);
+    if (TestPool.requested()) TestPool.await();
     Map<String, String> args = arguments();
 
     long t0 = System.nanoTime();

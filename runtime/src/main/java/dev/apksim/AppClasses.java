@@ -947,6 +947,7 @@ final class AppClasses {
     int[] at = find(internalName);
     if (at == null) return null;
     if (MethodCounts.ON && "/app/".equals(root)) MethodCounts.loaded(internalName);
+    TestAot.loaded(root, internalName);
     if (!firstFrame) asked.add(internalName);
     if (profileSet != null) profileAsk(internalName);
     if (cache != null) {
@@ -1372,7 +1373,11 @@ final class AppClasses {
 
   private void startLoadAhead() {
     // (--record-profile lists the classes the app asks for: one loaded ahead would look as if it had.)
-    if (loadAheadStarted || cache == null || MethodCounts.ON || !Boolean.parseBoolean(System.getProperty("apksim.loadAhead", "true"))) return;
+    // Not in test runs: the hints are what a launch of the app loads, and a test that does not start the app uses few of
+    // them. Machines running tests are short of CPU, not of threads: 11-20% of a one-test process's CPU-seconds went
+    // into it on the test app, for no shorter a process (docs/perf-plan.md "A test process's start").
+    String on = System.getProperty("apksim.loadAhead", String.valueOf(System.getProperty("apksim.instrument") == null));
+    if (loadAheadStarted || cache == null || MethodCounts.ON || !Boolean.parseBoolean(on)) return;
     synchronized (this) {
       if (loadAheadStarted) return;
       loadAheadStarted = true;
@@ -1499,6 +1504,11 @@ final class AppClasses {
   /** Opens the APK's DEX files and class cache offline (no URLClassPath changes, no background threads) for {@link ApkAot}. */
   static AppClasses forHints(Path apk, String hintName) throws IOException {
     return new AppClasses(apk, "/isolated/", null, hintName, false);
+  }
+
+  /** The same for a test APK, whose classes call {@code app}'s ({@link ApkAot}'s cache for a pair of APKs). */
+  static AppClasses forHints(Path apk, AppClasses app, String hintName) throws IOException {
+    return new AppClasses(apk, "/isolated/", app, hintName, false);
   }
 
   /** Startup hints recorded for this APK, or empty if none yet. */

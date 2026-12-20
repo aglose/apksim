@@ -51,6 +51,11 @@ import org.objectweb.asm.Opcodes;
  *       isolated temp data slot) followed by {@code -XX:AOTMode=create} (which executes no app code) to produce
  *       {@code <key>.aot}, then atomically writes {@code <key>.stamp} and sweeps old caches.</li>
  * </ol>
+ *
+ * <p>With a test APK after the app's, the cache is the pair's, for test processes ({@code --instrument}): its classes
+ * are those the pair's first test processes loaded ({@link TestAot}: {@code STATE/cache/test-classes/<key>/}) with the
+ * same one-hop closure, from both APKs, and it is recorded while one of those processes' tests runs again, offline, after
+ * which every one of them is loaded (not initialized).
  */
 public final class ApkAot {
   private static final int MAX_CACHED = 5;
@@ -60,7 +65,7 @@ public final class ApkAot {
 
   public static void main(String[] args) throws Exception {
     if (args.length < 7) {
-      System.err.println("usage: ApkAot APK CDS_DIR KEY ROOT STATE RT_STAT BASE_CP");
+      System.err.println("usage: ApkAot APK CDS_DIR KEY ROOT STATE RT_STAT BASE_CP [TEST_APK]");
       System.exit(2);
     }
     Path apk = Path.of(args[0]);
@@ -70,6 +75,8 @@ public final class ApkAot {
     Path state = Path.of(args[4]);
     String rtStat = args[5];
     String baseCp = args[6];
+    Path test = args.length > 7 ? Path.of(args[7]) : null;
+    Path lists = state.resolve("cache").resolve("test-classes").resolve(key);
 
     long t0 = System.nanoTime();
     if (!Files.isRegularFile(apk)) {
@@ -86,6 +93,12 @@ public final class ApkAot {
 
     if (stampMatches(stampPath, jarPath, aotPath, root, rtStat, baseCp)) {
       return;
+    }
+    List<TestAot.Run> runs = test == null ? List.of() : TestAot.runs(lists);
+    if (test != null && runs.isEmpty()) {
+      // Not a failure: there is nothing yet to say which of the pair's classes its tests use.
+      System.err.println("[apksim] apk-aot: no test process has run this pair of APKs yet; run some of its tests first");
+      System.exit(1);
     }
 
     String pkg = readPackageName(apk);
@@ -108,7 +121,8 @@ public final class ApkAot {
     try {
       // Step 1: open APK DEX files & ClassCache hints. If no startup hints exist yet, run one sandboxed prewarm.
       AppClasses classes = AppClasses.forHints(apk, pkg);
-      List<String> hints = classes.startupHints();
+      AppClasses tests = test == null ? null : AppClasses.forHints(test, classes, pkg + ".test");
+      List<String> hints = test == null ? classes.startupHints() : usedBy(runs);
       if (hints.isEmpty()) {
         int rc = runLauncher(root, state, null, false, List.of(
             "--no-network", "--headless", "--fresh", "--no-autofill",
@@ -130,13 +144,16 @@ public final class ApkAot {
       }
 
       // Step 2: collect startup hints + 1-hop referenced APK classes + superclass/interface closures.
-      OfflineHierarchy hierarchy = new OfflineHierarchy(classes.dexFiles());
+      List<DexFile> dexes = new ArrayList<>(classes.dexFiles());
+      if (tests != null) dexes.addAll(tests.dexFiles());
+      OfflineHierarchy hierarchy = new OfflineHierarchy(dexes);
+      ApkClasses apks = new ApkClasses(classes, tests);
       Map<String, byte[]> rawClasses = new LinkedHashMap<>(hints.size() * 2);
       Set<String> onBaseCp = new HashSet<>();
 
       for (String name : hints) {
         if (rawClasses.containsKey(name) || isOnBaseCp(name, onBaseCp)) continue;
-        byte[] bytes = classes.translate(name);
+        byte[] bytes = apks.translate(name);
         if (bytes != null) rawClasses.put(name, bytes);
       }
 
@@ -146,7 +163,7 @@ public final class ApkAot {
       Set<String> seenRefs = new HashSet<>(rawClasses.keySet());
       for (byte[] bytes : rawClasses.values()) {
         for (String ref : constantPoolClassRefs(bytes)) {
-          if (seenRefs.add(ref) && classes.hasClass(ref) && !isOnBaseCp(ref, onBaseCp)) {
+          if (seenRefs.add(ref) && apks.has(ref) && !isOnBaseCp(ref, onBaseCp)) {
             refQueue.add(ref);
           }
         }
@@ -154,17 +171,17 @@ public final class ApkAot {
       while (!refQueue.isEmpty()) {
         String name = refQueue.poll();
         if (rawClasses.containsKey(name)) continue;
-        byte[] bytes = classes.translate(name);
+        byte[] bytes = apks.translate(name);
         if (bytes == null) continue;
         rawClasses.put(name, bytes);
         // Pull the APK superclass + interface chain of every referenced APK class so verification succeeds.
         TypeInfo ti = hierarchy.info(name);
         if (ti != null) {
-          if (ti.superName != null && seenRefs.add(ti.superName) && classes.hasClass(ti.superName) && !isOnBaseCp(ti.superName, onBaseCp)) {
+          if (ti.superName != null && seenRefs.add(ti.superName) && apks.has(ti.superName) && !isOnBaseCp(ti.superName, onBaseCp)) {
             refQueue.add(ti.superName);
           }
           for (String iface : ti.interfaces) {
-            if (seenRefs.add(iface) && classes.hasClass(iface) && !isOnBaseCp(iface, onBaseCp)) {
+            if (seenRefs.add(iface) && apks.has(iface) && !isOnBaseCp(iface, onBaseCp)) {
               refQueue.add(iface);
             }
           }
@@ -189,7 +206,8 @@ public final class ApkAot {
       // Wait 700 ms after first frame so classes loaded during post-frame startup settle are also archived into clean
       // shared CDS pages instead of landing in private Metaspace on every launch.
       long tRec0 = System.nanoTime();
-      int recRc = runLauncher(root, state, jarPath, false, List.of(
+      int recRc = test != null ? recordTests(root, state, jarPath, tempSlot, confFile, tmpDir, framed.keySet(), runs, apk, test)
+          : runLauncher(root, state, jarPath, false, List.of(
           "--no-network", "--headless", "--fresh", "--no-autofill",
           "--data-slots", tempSlot, "--timeout", "45", "--anr-timeout", "30",
           "--jvm", "-Dapksim.exitAfterSettleMs=700",
@@ -256,6 +274,62 @@ public final class ApkAot {
       deleteTree(tmpDir);
       deleteTempDataSlots(state.resolve("cache").resolve("data").resolve(pkg), tempSlot);
     }
+  }
+
+  /** The app's classes, then the test APK's, as the class path has them in a test run. */
+  private record ApkClasses(AppClasses app, AppClasses tests) {
+    boolean has(String name) {
+      return app.hasClass(name) || tests != null && tests.hasClass(name);
+    }
+
+    byte[] translate(String name) {
+      return tests == null || app.hasClass(name) ? app.translate(name) : tests.translate(name);
+    }
+  }
+
+  /** Every class one of the processes loaded, those most of them loaded first. */
+  private static List<String> usedBy(List<TestAot.Run> runs) {
+    Map<String, Integer> count = new HashMap<>();
+    for (TestAot.Run r : runs) for (String c : r.classes()) count.merge(c, 1, Integer::sum);
+    List<String> names = new ArrayList<>(count.keySet());
+    names.sort(Comparator.comparingInt((String n) -> -count.get(n)).thenComparing(Comparator.naturalOrder()));
+    return names;
+  }
+
+  /**
+   * A pair's recording run: a test process that runs one of the tests that ran already, then loads every class of the
+   * jar. The test matters: what the framework links and resolves while an activity starts is then in the cache too
+   * (8% less CPU for a Compose test than recording the boot alone). Of the processes that ended within 15 s, the one
+   * that loaded the most classes names it. It gets no network (the sandbox's on a Mac, the app's own calls everywhere),
+   * so it reaches no server a second time, and whether it passes does not matter. If it does not end well, the boot is
+   * recorded without a test: no app code then.
+   */
+  private static int recordTests(String root, Path state, Path jar, String slot, Path conf, Path tmpDir, Set<String> names,
+      List<TestAot.Run> runs, Path apk, Path test) throws IOException, InterruptedException {
+    Path list = tmpDir.resolve("classes.txt");
+    Files.write(list, names, StandardCharsets.UTF_8);
+    String best = runs.stream().filter(r -> r.millis() < 15_000 && !r.test().isEmpty())
+        .max(Comparator.comparingInt(r -> r.classes().size())).map(TestAot.Run::test).orElse(null);
+    List<String> common = List.of(
+        "--no-network", "--network-profile", "offline", "--headless", "--no-autofill",
+        "--data-slots", slot, "--timeout", "180",
+        "--jvm", "-XX:AOTMode=record",
+        "--jvm", "-XX:AOTConfiguration=" + conf,
+        "--jvm", "-Dapksim.mappedClassPath=false",
+        "--jvm", "-Dapksim.apkAot=true",
+        "--jvm", "-Dapksim.aotLoad=" + list,
+        "--instrument", test.toString());
+    if (best != null) {
+      List<String> cmd = new ArrayList<>(common);
+      cmd.addAll(List.of("-e", "class", best, apk.toString()));
+      int rc = runLauncher(root, state, jar, false, cmd, tmpDir.resolve("record.log"));
+      if (rc == 0 || rc == 1) return 0;  // (1: the test failed, without a network say; the cache does not depend on it)
+      System.err.println("[apksim] apk-aot: the recording test ended with status " + rc + "; recording without one");
+      Files.deleteIfExists(conf);
+    }
+    List<String> cmd = new ArrayList<>(common);
+    cmd.addAll(List.of("--jvm", "-Dapksim.aotBoot=true", apk.toString()));
+    return runLauncher(root, state, jar, false, cmd, tmpDir.resolve("record.log"));
   }
 
   private static boolean stampMatches(Path stampPath, Path jarPath, Path aotPath,

@@ -23,8 +23,7 @@ scripts/instrument.py app.apk app-androidTest.apk --isolate -j 3 --prewarm off  
   it; the run starts exactly one process per test. Processes left over (a suite smaller than the pool) get an empty
   stdin and exit 0.
 - **apksim** (`--pooled`, `TestPool`): a pooled test process runs `Main` as any test process does up to
-  `Instrument.run`'s properties, then defines the test APK's classes its last process loaded (`loadAhead`, as for the
-  app's: no static initializers), and runs the runner probe's test (`RunnerApplication`) with no runner to create. That
+  `Instrument.run`'s properties, then runs the runner probe's test (`RunnerApplication`) with no runner to create. That
   sets up the sandbox, the native runtime and a first, plain Application, so no app code runs before the hand-over. It
   prints `[apksim] pool: ready, N ms after the JVM started`, reads stdin to its end, sets each pair as
   `apksim.instrument.KEY` (what the launcher's `-e` sets) and goes on as a cold process, the probe of a suite's own
@@ -82,7 +81,7 @@ start; CPU is all processes' user + system time.
 The pool of twice `-j` beat cold in every `-j 3` round (-47%, -29%, -42%) and in two of three `-j 1` rounds (-25%, -47%;
 in the third it ran first, under the round's heaviest load, and tied). The test's own time rose under the heaviest load
 (boots of the next processes compete with it), and CPU by ~10-15%: the pooled processes' extra work (the test APK's
-`loadAhead`, a probe in a process the run may close unused) and contention. Exit was the same everywhere: 0.0-0.1 s a
+`loadAhead`, which test runs no longer do, a probe in a process the run may close unused) and contention. Exit was the same everywhere: 0.0-0.1 s a
 test (`--exit-marks`: class cache save and scratch removal), 5-7 s in all for the 26 tests; the pool does not touch it,
 and `--reap-early` still takes it off a slot.
 

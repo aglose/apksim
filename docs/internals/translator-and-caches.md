@@ -10,7 +10,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (inflating the test app's 36 MB took ~60 ms a launch). Classes are found by binary search of the DEX's sorted
   type_ids (`DexFile.findClassType`), not a map of every class name (~80 ms for 21k classes). `loadAhead` defines
   the classes the app loaded last time (no static initializers, so no app code) on 2 threads while the main thread
-  starts the framework: ~100 ms off a launch. It and translate-ahead (below) stop at the first frame: each worker
+  starts the framework: ~100 ms off a launch. Not in a test run (`-Dapksim.loadAhead=true` there for the old
+  behaviour): one test uses a few of them, and defining them all was 11-20% of a one-test process's CPU
+  (docs/perf-plan.md, "A test process's start"). It and translate-ahead (below) stop at the first frame: each worker
   finishes the class in hand and takes no more, since the list includes later screens' classes, which the app then
   loads when it asks for them. On a build whose first frame comes first, the `translated N of M ... ahead` line (and
   `beam-bench.py`'s `ahead` column) counts only what was done by then.

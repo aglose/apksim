@@ -226,6 +226,7 @@ public final class Main {
       if (Boolean.getBoolean("apksim.profile")) Sampler.report();  // -Dapksim.profile=true: the whole run's samples
       Uia.report();  // --uia engine: what the UiAutomator engine did
       long t1 = System.nanoTime();
+      TestAot.finish(code);
       ClassCache.flush();
       AppClasses.flushDexCache();
       long t2 = System.nanoTime();
