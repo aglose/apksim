@@ -778,7 +778,10 @@ def check_workers_account(sc, xargs, values, run, stderr):
         if any(cpu[t] < s * BURNT for t, s in (("p.C000#m2", 1), ("p.C002#m2", 1), ("p.C000#m0", 0.5), ("p.C001#m0", 2), ("p.C001#m2", 2))):
             out.append(f"a test's CPU is not its unit's and its process's: {cpu}")
         peaks = {t: float(v["apksim.peak_rss_mb"]) for t, v in values.items() if "apksim.peak_rss_mb" in v}
-        if set(peaks) != {f"p.C001#m{m}" for m in range(3)} or not peaks["p.C001#m2"] > 90 > peaks["p.C001#m0"]:
+        # (On an overloaded machine the last unit may be the only one of a process of its own: that test has a peak too.)
+        at = [(v.get("apksim.worker"), v.get("apksim.worker_process")) for v in values.values()]
+        alone = {t for t, v in values.items() if at.count((v.get("apksim.worker"), v.get("apksim.worker_process"))) == 1}
+        if not {f"p.C001#m{m}" for m in range(3)} <= set(peaks) <= alone or not peaks["p.C001#m2"] > 90 > peaks["p.C001#m0"]:
             out.append(f"peaks of memory: {peaks}")
     return out
 
