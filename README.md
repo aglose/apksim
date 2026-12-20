@@ -10,7 +10,7 @@
 
 Your app renders its first frame ~0.2–0.5 s after you press Enter, renders at up to 120 fps in a resizable native window, and can be driven by hand, from scripts, or with standard `adb` tooling. The same runtime runs Compose, Espresso and UiAutomator test suites on macOS, or headless in a Docker image on Linux (x86_64 and arm64, no KVM), several times faster than an emulator.
 
-[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
+[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [App compatibility](https://apksim.dev/compatibility/) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
 
 ## Quick start
 

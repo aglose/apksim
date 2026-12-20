@@ -3,6 +3,16 @@
 Help someone finish a task with an unmodified APK. A short, repeatable example of where an app first
 differs from Android is useful even if you never touch the runtime.
 
+## App compatibility
+
+[Open the compatibility dashboard](https://apksim.dev/compatibility/) to see weekly launch results
+for public APKs on Linux arm64. Expand an app to find its exact build and related issues.
+Depending on the result, choose **Propose a journey** or **Report a difference**.
+
+A successful launch means the app drew a frame and was still running after 15 seconds. Try a
+[starter journey in Markor](https://apksim.dev/compatibility/#markor) by saving a note, reopening
+it and checking that the text matches.
+
 ## Pick one outcome
 
 | I can help with… | Start here | A useful first contribution |
