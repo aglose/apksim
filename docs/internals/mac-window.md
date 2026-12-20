@@ -143,7 +143,9 @@ launch), the `user.timezone` property (Joda-Time up to 2.10 reads it before the 
 standby's JVM had set it to the host's, so Joda dates were a day off), the status bar clock and logcat's timestamps.
 `timezone ZONE` does the same while the app runs and broadcasts ACTION_TIMEZONE_CHANGED with EXTRA_TIMEZONE, as a
 device does (joda-time-android sets Joda's default from it; plain Joda keeps its cached zone, as on a device). Without
-`--timezone` nothing is changed.
+`--timezone` nothing is changed. `TimeZones.ShadowSimAlarmManager` also shadows Android 17's public 5-arg
+`AlarmManager.setExactAndAllowWhileIdle(int, long, String, Executor, OnAlarmListener)` (Robolectric 4.18.1 shadows
+only the 6-arg `WorkSource` overload), enforcing the AOSP null checks and forwarding to the 6-arg overload (`AlarmTimeZoneTest`).
 `apksim://composeapp/trips?overlay=1` adds an empty, non-focusable overlay window after the activity's window (issue 123); `?overlay=full` adds a full-screen `FLAG_NOT_TOUCHABLE` one (issue 323: a window flagged so takes no touch or wheel, inside it or not, as InputDispatcher decides; `ci-smoke.sh` taps through it);
 `scripts/overlay-input-check.py PORT` types into the Trip note field under it over `--control` and expects "ab", so typing
 that reaches the wrong window fails it (`keyTarget` in `Host`: keys go to the topmost shown, sized, focusable window).

@@ -1,6 +1,6 @@
 package org.robolectric.shadows;
 
-// apksim's copy of Robolectric 4.17's ShadowContextWrapper, ahead of it on the class path. One change: registerReceiver
+// apksim's copy of Robolectric 4.18.1's ShadowContextWrapper, ahead of it on the class path. One change: registerReceiver
 // remembers which Activity, Service or Application it is called on while the base context registers (registering()).
 // Robolectric gives them all the Application's base, so ContextImpl's shadow cannot tell whose the receiver is
 // (dev.apksim.SystemLimits). Here because every wrapper's shadow (ShadowActivity, ShadowService...) extends this class.

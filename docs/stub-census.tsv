@@ -1853,7 +1853,7 @@ android.media.JetPlayer	native_triggerClip	(I)Z	unshadowed	internal
 android.media.MediaCodec	createInputSurface	()Landroid/view/Surface;	unshadowed	public
 android.media.MediaCodec	getBuffer	(ZI)Ljava/nio/ByteBuffer;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	getBuffers	(Z)[Ljava/nio/ByteBuffer;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
-android.media.MediaCodec	getCanonicalName	()Ljava/lang/String;	unshadowed	public
+android.media.MediaCodec	getCanonicalName	()Ljava/lang/String;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec	getFormatNative	(Z)Ljava/util/Map;	unshadowed	internal
 android.media.MediaCodec	getImage	(ZI)Landroid/media/Image;	unshadowed	internal
 android.media.MediaCodec	getOutputFormatNative	(I)Ljava/util/Map;	unshadowed	internal
@@ -4160,58 +4160,58 @@ android.view.KeyCharacterMap	nativeWriteToParcel	(JLandroid/os/Parcel;)V	unshado
 android.view.KeyEvent	nativeKeyCodeFromString	(Ljava/lang/String;)I	shadowed-by org.robolectric.shadows.ShadowKeyEvent	internal
 android.view.KeyEvent	nativeKeyCodeToString	(I)Ljava/lang/String;	unshadowed	internal
 android.view.KeyEvent	nativeNextId	()I	unshadowed	internal
-android.view.MotionEvent	nativeAddBatch	(JJ[Landroid/view/MotionEvent$PointerCoords;I)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeAddBatch	(JJ[Landroid/view/MotionEvent$PointerCoords;I)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeApplyTransform	(JLandroid/graphics/Matrix;)V	unshadowed	internal
-android.view.MotionEvent	nativeAxisFromString	(Ljava/lang/String;)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeAxisToString	(I)Ljava/lang/String;	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeCopy	(JJZ)J	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeDispose	(J)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeFindPointerIndex	(JI)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetAction	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetActionButton	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetAxisValue	(JIII)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetButtonState	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetClassification	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetDeviceId	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeAxisFromString	(Ljava/lang/String;)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeAxisToString	(I)Ljava/lang/String;	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeCopy	(JJZ)J	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeDispose	(J)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeFindPointerIndex	(JI)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetAction	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetActionButton	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetAxisValue	(JIII)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetButtonState	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetClassification	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetDeviceId	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeGetDisplayId	(J)I	unshadowed	internal
-android.view.MotionEvent	nativeGetDownTimeNanos	(J)J	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetEdgeFlags	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetEventTimeNanos	(JI)J	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetFlags	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetHistorySize	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeGetDownTimeNanos	(J)J	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetEdgeFlags	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetEventTimeNanos	(JI)J	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetFlags	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetHistorySize	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeGetId	(J)I	unshadowed	internal
-android.view.MotionEvent	nativeGetMetaState	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetPointerCoords	(JIILandroid/view/MotionEvent$PointerCoords;)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetPointerCount	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetPointerId	(JI)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetPointerProperties	(JILandroid/view/MotionEvent$PointerProperties;)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetRawAxisValue	(JIII)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetRawXOffset	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetRawYOffset	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetSource	(J)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeGetMetaState	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetPointerCoords	(JIILandroid/view/MotionEvent$PointerCoords;)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetPointerCount	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetPointerId	(JI)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetPointerProperties	(JILandroid/view/MotionEvent$PointerProperties;)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetRawAxisValue	(JIII)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetRawXOffset	(J)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetRawYOffset	(J)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetSource	(J)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeGetSurfaceRotation	(J)I	unshadowed	internal
-android.view.MotionEvent	nativeGetToolType	(JI)I	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetXCursorPosition	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetXPrecision	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetYCursorPosition	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeGetYPrecision	(J)F	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeInitialize	(JIIIIIIIIIFFFFJJI[Landroid/view/MotionEvent$PointerProperties;[Landroid/view/MotionEvent$PointerCoords;)J	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeIsTouchEvent	(J)Z	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeOffsetLocation	(JFF)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeReadFromParcel	(JLandroid/os/Parcel;)J	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeScale	(JF)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetAction	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetActionButton	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetButtonState	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetCursorPosition	(JFF)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeGetToolType	(JI)I	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetXCursorPosition	(J)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetXPrecision	(J)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetYCursorPosition	(J)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeGetYPrecision	(J)F	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeInitialize	(JIIIIIIIIIFFFFJJI[Landroid/view/MotionEvent$PointerProperties;[Landroid/view/MotionEvent$PointerCoords;)J	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeIsTouchEvent	(J)Z	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeOffsetLocation	(JFF)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeReadFromParcel	(JLandroid/os/Parcel;)J	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeScale	(JF)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetAction	(JI)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetActionButton	(JI)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetButtonState	(JI)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetCursorPosition	(JFF)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeSetDisplayId	(JI)V	unshadowed	internal
-android.view.MotionEvent	nativeSetDownTimeNanos	(JJ)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetEdgeFlags	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetFlags	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
-android.view.MotionEvent	nativeSetSource	(JI)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeSetDownTimeNanos	(JJ)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetEdgeFlags	(JI)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetFlags	(JI)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
+android.view.MotionEvent	nativeSetSource	(JI)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionEvent	nativeSplit	(JJI)J	unshadowed	internal
 android.view.MotionEvent	nativeTransform	(JLandroid/graphics/Matrix;)V	unshadowed	internal
-android.view.MotionEvent	nativeWriteToParcel	(JLandroid/os/Parcel;)V	shadowed-by org.robolectric.shadows.ShadowMotionEvent	internal
+android.view.MotionEvent	nativeWriteToParcel	(JLandroid/os/Parcel;)V	shadowed-by dev.apksim.ShadowSimMotionEvent	internal
 android.view.MotionPredictor	nativeGetNativeMotionPredictorFinalizer	()J	unshadowed	internal
 android.view.MotionPredictor	nativeInitialize	(I)J	unshadowed	internal
 android.view.MotionPredictor	nativeIsPredictionAvailable	(JII)Z	unshadowed	internal

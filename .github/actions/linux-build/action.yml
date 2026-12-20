@@ -1,8 +1,8 @@
 # The Linux build the image needs, shared by ci.yml and release.yml: JDK 17 (Gradle) and 24 (the runtime), the
 # runtime's libraries (`gradle deps`), work/apksim.jar (scripts/build.sh) and the test app with its androidTest APK
-# (the image trains its startup cache on the test app; CI runs its suite). On an arm64 runner it also fetches
-# android-all's linux/aarch64 runtime (build.gradle.kts), and skips the test app: Google's Android build tools (aapt2)
-# exist for x86_64 Linux only, so arm64 jobs take the APKs from an x86_64 job (`test-app: false`).
+# (the image trains its startup cache on the test app; CI runs its suite). On an arm64 runner it skips the test app:
+# Google's Android build tools (aapt2) exist for x86_64 Linux only, so arm64 jobs take the APKs from an x86_64 job
+# (`test-app: false`).
 name: linux-build
 description: Fetch the libraries, compile the runtime and build the test app on a Linux runner
 inputs:
@@ -45,7 +45,6 @@ runs:
         }
         fetch deps
         for a in work/lib/*.aar; do unzip -p "$a" classes.jar > "${a%.aar}.jar"; done
-        if [ "$RUNNER_ARCH" = ARM64 ]; then fetch linuxArm64Runtime; fi
     - name: Compile the runtime and build the test app
       if: inputs.runtime == 'true' && inputs.test-app == 'true'
       shell: bash

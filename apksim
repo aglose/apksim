@@ -1232,7 +1232,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
 (deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")
-  (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|linux-arm64|site-venv|release|testapp)\")
+  (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp)\")
   (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
 (deny file-read* (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\") (subpath \"$HOME/.gnupg\") (subpath \"$HOME/.config\")
   (subpath \"$HOME/Library/Keychains\") (subpath \"$HOME/Library/Cookies\") (subpath \"$HOME/Documents\") (subpath \"$HOME/Desktop\")

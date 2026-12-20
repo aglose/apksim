@@ -33,15 +33,6 @@ cp "$ROOT/work/apksim.jar" "$CTX/apksim.jar"
 # The clips the build stage's decoder checks (native/linux/avdecoder_check.c, avaudio_check.c) decode; they are not shipped.
 mkdir -p "$CTX/media"
 cp "$ROOT"/testapks/media-fixture/clip.h264 "$ROOT"/testapks/media-fixture/clip.h265 "$ROOT"/testapks/media-fixture/clip.aac "$ROOT"/testapks/media-fixture/clip.mp3 "$CTX/media/"
-# arm64: extract android-all's native/linux/aarch64/libandroid_runtime.so (build.gradle.kts).
-mkdir -p "$CTX/linux-arm64"
-if [[ " $* " == *linux/arm64* ]]; then
-  if [[ ! -e "$ROOT/work/linux-arm64/libandroid_runtime.so" ]]; then
-    if command -v gradle >/dev/null && [[ -n "${CI:-}" ]]; then gradle -q -p "$ROOT" linuxArm64Runtime --console=plain
-    else (source "$ROOT/scripts/jdk.sh" && JAVA_HOME="$JDK" "$ROOT/testapks/composeapp/gradlew" -q -p "$ROOT" linuxArm64Runtime --console=plain); fi
-  fi
-  cp "$ROOT/work/linux-arm64/libandroid_runtime.so" "$CTX/linux-arm64/"
-fi
 cp "$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk" "$CTX/train.apk"
 # CI runners: the build's RUN steps use the host's network. In the build's own network apt-get could not resolve
 # Ubuntu's package servers ("Could not resolve 'archive.ubuntu.com'") while the runner itself could.

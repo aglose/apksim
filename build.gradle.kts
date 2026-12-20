@@ -5,9 +5,6 @@ plugins { java }
 repositories { mavenCentral(); google() }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 sourceSets { main { java.srcDirs("runtime/src/main/java") } }
-// For the arm64 Linux image: android-all 17-robolectric-16653203-i7 ships native/linux/aarch64/libandroid_runtime.so
-// directly (`gradle linuxArm64Runtime`, run by scripts/docker-build.sh --platform linux/arm64).
-val linuxArm64Runtime: Configuration by configurations.creating
 dependencies {
     implementation("org.robolectric:robolectric:4.18.1")
     implementation("junit:junit:4.13.2")
@@ -15,7 +12,6 @@ dependencies {
     runtimeOnly("org.robolectric:android-all-instrumented:17-robolectric-16653203-i7")
     // Robolectric brings 1.0.19; 1.0.20 is the same files plus native/linux/aarch64 (the arm64 Linux image).
     runtimeOnly("org.robolectric:nativeruntime-dist-compat:1.0.20")
-    linuxArm64Runtime("org.robolectric:android-all-instrumented:17-robolectric-16653203-i7") { isTransitive = false }
 }
 tasks.register<Copy>("deps") {
     // Delete any stale *.jar / *.aar left from an earlier Robolectric or android-all version, while keeping
@@ -51,9 +47,4 @@ tasks.register<Copy>("deps") {
             }
         }
     }
-}
-tasks.register<Copy>("linuxArm64Runtime") {
-    from({ linuxArm64Runtime.map { zipTree(it) } }) { include("native/linux/aarch64/*.so"); eachFile { path = name } }
-    includeEmptyDirs = false
-    into("work/linux-arm64")
 }

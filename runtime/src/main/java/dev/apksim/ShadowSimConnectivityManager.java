@@ -158,7 +158,9 @@ public class ShadowSimConnectivityManager extends ShadowConnectivityManager {
   @Implementation
   @Override
   protected void registerBestMatchingNetworkCallback(NetworkRequest request, ConnectivityManager.NetworkCallback cb, Handler handler) {
-    track(() -> super.registerBestMatchingNetworkCallback(request, cb, handler), new Tracked(cm, cb, request, Kind.REQUEST, handler));
+    // Call super.registerNetworkCallback directly: Robolectric 4.18.1's registerBestMatchingNetworkCallback dispatches
+    // virtually to registerNetworkCallback(request, cb, handler), which would re-enter track().
+    track(() -> super.registerNetworkCallback(request, cb, handler), new Tracked(cm, cb, request, Kind.REQUEST, handler));
   }
 
   @Implementation

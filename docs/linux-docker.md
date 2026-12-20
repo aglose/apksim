@@ -51,9 +51,6 @@ scripts/docker-build.sh apksim:dev --build-arg TRAIN=0   # quicker, no AOT cache
 scripts/docker-build.sh apksim:arm64 --platform linux/arm64   # the arm64 image (native on Apple Silicon)
 ```
 
-The arm64 build extracts `libandroid_runtime` for linux/aarch64 from the `android-all` jar into `work/linux-arm64`
-(`gradle linuxArm64Runtime`, see `build.gradle.kts`).
-
 On a Mac this needs a Docker engine: `brew install colima docker docker-buildx`, then
 `colima start --vm-type vz --vz-rosetta --cpu 4 --memory 8` (Rosetta for the amd64 image; the arm64 one needs none). The build script runs Homebrew's buildx
 directly, so `~/.docker/config.json` needs no plugin entry.
