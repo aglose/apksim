@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Return from Home and check the SDL game surface",
+  "steps": [
+    {"n": 1, "do": "home-resume", "expect": [{"view": "org.libsdl.app.SDLSurface"}]}
+  ]
+}

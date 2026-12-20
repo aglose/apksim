@@ -30,6 +30,23 @@ def label(text):
     return isinstance(text, str) and text.isprintable() and text.strip() and len(text) <= 160
 
 
+def selector(key, value):
+    if not isinstance(value, str):
+        return False
+    # Flutter semantics can include a line break before a tab number. Match the original string exactly.
+    if key == "desc":
+        return label(value.replace("\n", " "))
+    if key == "view":
+        return label(value) and re.fullmatch(r"[a-zA-Z_$][a-zA-Z0-9_$.]*", value)
+    return label(value.replace("\u00a0", " "))
+
+
+def expectation(value):
+    if isinstance(value, dict):
+        return len(value) == 1 and set(value) <= {"desc", "view"} and selector(*next(iter(value.items())))
+    return selector("text", value)
+
+
 def validate(raw):
     """Keep the v1 reader stable for published history. New formats get their own validator."""
     require(len(raw) <= 16384, "oversized journey")
@@ -51,17 +68,17 @@ def validate_v1(spec, raw):
             fields.add("target")
             target = step.get("target")
             require(isinstance(target, dict) and len(target) == 1 and set(target) <= {"id", "text", "desc"}
-                    and label(next(iter(target.values()))), f"bad target at step {n}")
+                    and selector(*next(iter(target.items()))), f"bad target at step {n}")
         elif action == "type":
             fields.add("text")
             require(label(step.get("text")), f"bad input at step {n}")
         else:
-            require(action == "back", f"bad action at step {n}")
+            require(action in ("back", "home-resume"), f"bad action at step {n}")
         require(set(step) <= fields, f"extra fields at step {n}")
         if "expect" in step or n == len(steps):
             expected = step.get("expect")
-            require(isinstance(expected, list) and 1 <= len(expected) <= 4 and all(map(label, expected)),
-                    f"missing or invalid visible text at step {n}")
+            require(isinstance(expected, list) and 1 <= len(expected) <= 4 and all(map(expectation, expected)),
+                    f"missing or invalid expectation at step {n}")
     return dict(title=spec["title"], steps=len(steps), revision=hashlib.sha256(raw).hexdigest())
 
 

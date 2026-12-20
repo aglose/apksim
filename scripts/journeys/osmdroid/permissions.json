@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Advance to the location permission explanation",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "NEXT"}},
+    {"n": 2, "do": "tap", "target": {"text": "NEXT"}, "expect": ["Permissions", "Location/GPS"]}
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Return to setup after tapping Connect and Back",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Connect to my Home Assistant server"}},
+    {"n": 2, "do": "back", "expect": ["Learn more", "Connect to my Home Assistant server"]}
+  ]
+}

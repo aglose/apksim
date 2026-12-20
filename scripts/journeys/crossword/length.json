@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Change the puzzle length to ten letters",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"id": "org.billthefarmer.crossword:id/spinner"}, "expect": ["10"]},
+    {"n": 2, "do": "tap", "target": {"text": "10"}, "expect": ["Letters:", "10"]}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Dismiss the introduction and check empty-library actions",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "CLOSE"}, "expect": ["No notes found", {"desc": "Search notes"}, {"desc": "Select notes"}]}
+  ]
+}

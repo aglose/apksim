@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find the default audio source and input filters",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Navigate up"}, "expect": ["Help"]},
+    {"n": 2, "do": "tap", "target": {"text": "Settings"}, "expect": ["Default audio source", "Filter input audio"]}
+  ]
+}

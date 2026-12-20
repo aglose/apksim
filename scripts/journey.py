@@ -11,7 +11,8 @@ description or resource id (as `nodes` shows them), with the texts each step sho
                     recording found no node there; a long press held as long as recorded, a double tap (`times`)
                     with its recorded timing;
   swipe, wheel, rotary, type, key, back, command   as the control commands of those names;
-  then `settle`, and each expected text waited for (up to --timeout seconds, default 10).
+  home-resume   verify Home stops the activity and resuming it draws a new frame;
+  then `settle`, and each expected text, description or view waited for (up to --timeout seconds, default 10).
 
 Without --port it starts the app itself: from the recording's checkpoint (`apksim replay --input none --compare none`,
 the journey's bundle or --bundle; --apk for another build) or, with --start launch, a fresh launch of --apk. APKSIM
@@ -168,6 +169,80 @@ def touches(c, x, y, times):
     return r
 
 
+def home_resume(c, timeout):
+    """Verify a real lifecycle transition and a new frame from the same activity."""
+    def top():
+        return c("stack").split("; ", 1)[0]
+
+    def frames():
+        match = re.search(r"\bframes=(\d+)", c("stats"))
+        return int(match[1]) if match else -1
+
+    before = top()
+    if not before.endswith("=resumed"):
+        return "no resumed activity before Home"
+    if c("home") != "ok":
+        return "could not background the app"
+    stopped = top()
+    previous = frames()
+    if c("resume") != "ok":
+        return "could not bring the app back"
+    if stopped != before.removesuffix("=resumed") + "=stopped":
+        return "the activity did not stop on Home"
+    end = time.monotonic() + timeout
+    while previous >= 0:
+        if top() == before and frames() > previous:
+            return None
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.1)
+    return "the same activity did not resume and draw a new frame"
+
+
+def visible_view(tree, name):
+    """Look for a view in a reachable window, excluding hidden and off-screen subtrees."""
+    width, height = tree["display"]["width"], tree["display"]["height"]
+    pending = [(w, (0, 0, width, height)) for w in tree["windows"] if w.get("accessible")]
+    while pending:
+        node, (left, top, right, bottom) = pending.pop()
+        if (node.get("visibility", "visible") != "visible" or node.get("alpha", 1) <= 0
+                or not node.get("placed", True) or not node.get("attached", True)):
+            continue
+        x1, y1, x2, y2 = node["bounds"]
+        left, top, right, bottom = max(left, x1), max(top, y1), min(right, x2), min(bottom, y2)
+        if left >= right or top >= bottom:
+            continue
+        if node["type"] == "view" and node["class"] == name:
+            return True
+        pending.extend((child, (left, top, right, bottom)) for child in node.get("children", []))
+    return False
+
+
+def expect(c, value, timeout):
+    if isinstance(value, dict):
+        if len(value) != 1 or not set(value) <= {"desc", "view"}:
+            return f"invalid expectation {value!r}"
+        key, wanted = next(iter(value.items()))
+    else:
+        key, wanted = "text", value
+    if not isinstance(wanted, str):
+        return f"invalid expectation {value!r}"
+    end = time.monotonic() + timeout
+    while True:
+        if key == "view":
+            if visible_view(json.loads(c("ui tree")), wanted):
+                return None
+        else:
+            shown = [n[key] for n in nodes(c) if key in n and "offscreen" not in n["flags"]]
+            if wanted in shown:
+                return None
+        if time.monotonic() >= end:
+            if key == "view":
+                return f"expected visible view {wanted!r} after {timeout} s"
+            return f"expected {wanted!r} on screen after {timeout} s; it shows {shown[:12]}"
+        time.sleep(0.25)
+
+
 def run_step(c, step, timeout, by_coordinates=False):
     """Does the step; returns None, or why it failed."""
     d = step["do"]
@@ -211,6 +286,11 @@ def run_step(c, step, timeout, by_coordinates=False):
         r = c("type64 " + base64.b64encode(step["text"].encode()).decode())
     elif d == "key":
         r = c(f"key {step['key']} 1" + (" " + " ".join(step["mods"]) if step.get("mods") else ""))
+    elif d == "home-resume":
+        why = home_resume(c, timeout)
+        if why:
+            return why
+        r = "ok"
     elif d == "back":
         r = c("back")
     elif d == "wheel":
@@ -234,14 +314,10 @@ def run_step(c, step, timeout, by_coordinates=False):
             break
         if time.time() > end:
             return f"{describe(step)}: its input was still being dispatched after {budget:g} s"
-    for text in step.get("expect", []):
-        end = time.time() + timeout
-        # On screen: a node scrolled away is still in the tree (nodes marks it offscreen) and does not count.
-        while not any(n.get("text") == text and "offscreen" not in n["flags"] for n in nodes(c)):
-            if time.time() > end:
-                shown = [n["text"] for n in nodes(c) if "text" in n and "offscreen" not in n["flags"]][:12]
-                return f"expected {text!r} on screen after {timeout} s; it shows {shown}"
-            time.sleep(0.25)
+    for value in step.get("expect", []):
+        why = expect(c, value, timeout)
+        if why:
+            return why
     return None
 
 

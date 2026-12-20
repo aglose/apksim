@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Open the Send tab and check the offline input choices",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Send\nTab 2 of 3"}, "expect": [{"desc": "Selection"}, {"desc": "File"}, {"desc": "Text"}, {"desc": "Folder"}]}
+  ]
+}

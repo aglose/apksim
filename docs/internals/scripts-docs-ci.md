@@ -557,8 +557,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly, on main catalog pushes and by hand): the image
   built, `corpus-run.py --selftest`, then every app launched in it, red when one drops below `corpus-run-baseline.json`
   twice or is not there. `corpus_journeys.py` validates `scripts/journeys/APP/TASK.json`, invokes the image's
-  `journey.py` twice with fresh offline installs and folds bounded JUnit outcomes into the launch JSON. The
-  launch baseline is independent. `docs.yml` refreshes on completion of the upstream main push run.
+  `journey.py` twice with fresh offline installs and folds bounded JUnit outcomes into the launch JSON.
+  The 50-app catalog includes journeys for apps that cannot launch. Each completed pair is saved before
+  moving on, so even a timeout at the one-hour journey limit preserves earlier results. Changes to the
+  runner also trigger collection on main. The launch baseline is independent. `docs.yml` refreshes on completion of the upstream main push run.
   None is a required check; the reports are artifacts either way.
   `.github/workflows/throughput.yml` (by hand only: `gh workflow run throughput.yml -f rounds=3 -f arms='one shards groups'`):
   `testapp` builds the two APKs, then `linux` (`ubuntu-24.04` and `ubuntu-24.04-arm`, the image built from ci.yml's BuildKit

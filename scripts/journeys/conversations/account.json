@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Open the existing account form without signing in",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "I already have an account"}, "expect": ["Add existing account", "XMPP address", "Password"]}
+  ]
+}

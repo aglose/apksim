@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find theme and page swiping preferences",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "More options"}},
+    {"n": 2, "do": "tap", "target": {"text": "Settings"}, "expect": ["Personalization", "Theme", "Page swiping"]}
+  ]
+}

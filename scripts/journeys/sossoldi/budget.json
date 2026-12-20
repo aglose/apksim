@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Start setup and find the monthly budget category picker",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "START THE SET UP"}, "expect": [{"desc": "STEP 1 OF 2"}, {"desc": "Add category"}]}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Browse document sources from the system picker",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Show roots"}, "expect": ["Open from", "Downloads"]}
+  ]
+}

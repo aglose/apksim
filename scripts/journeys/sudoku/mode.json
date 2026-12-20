@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Advance to the game mode instructions",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "NEXT"}, "expect": ["Game mode", "Swipe or press the arrow buttons on the left and right to change the game mode."]}
+  ]
+}

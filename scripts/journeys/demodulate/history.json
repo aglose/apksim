@@ -1,0 +1,9 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Decline optional features and verify history and privacy settings",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "No"}},
+    {"n": 2, "do": "tap", "target": {"desc": "History"}, "expect": ["Last played stations will be shown here"]},
+    {"n": 3, "do": "tap", "target": {"desc": "Settings"}, "expect": ["Optional features", "Disabled"]}
+  ]
+}

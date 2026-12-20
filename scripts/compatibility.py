@@ -241,7 +241,8 @@ def journey_details(app, commit):
     for task in app.get("journeys", []):
         link = f'{GITHUB}/blob/{commit}/scripts/journeys/{app["name"]}/{task["id"]}.json'
         attempts = " / ".join(map(describe, task["attempts"]))
-        parts.append(f'<p><a href="{link}">{esc(task["title"])}</a> · {task["steps"]} steps · {attempts}</p>')
+        steps = "1 step" if task["steps"] == 1 else f'{task["steps"]} steps'
+        parts.append(f'<p><a href="{link}">{esc(task["title"])}</a> · {steps} · {attempts}</p>')
     return "".join(parts)
 
 
@@ -313,7 +314,7 @@ def render(run, prior, runs, prefix):
     tested = sum(bool(a.get("journeys")) for a in apps)
     tasks = [t for a in apps for t in a.get("journeys", [])]
     passed = sum(journey_state(t) == "passed" for t in tasks)
-    coverage = (f'{tested} {"app" if tested == 1 else "apps"} tested · {passed} of {len(tasks)} '
+    coverage = (f'{tested} {"app" if tested == 1 else "apps"} with journey attempts · {passed} of {len(tasks)} '
                 f'{"journey" if len(tasks) == 1 else "journeys"} passed twice.'
                 if tasks else "This run has no journey results.")
     pending = pending_catalog(run) if prefix == "./" else []

@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Check downloads without connecting to a server",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "View downloads"}, "expect": ["No download location", "Select folder", "No downloads yet"]}
+  ]
+}

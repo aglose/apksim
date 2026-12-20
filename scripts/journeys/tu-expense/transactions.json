@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find the empty transaction ledger and default sort order",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Transactions\nTab 2 of 4"}, "expect": [{"desc": "No transactions yet"}, {"desc": "Sort: Newest first"}]}
+  ]
+}

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compatibility as c
+import journey
 
 
 def archive(report):
@@ -136,6 +137,13 @@ class DashboardTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.normalize()
 
+    def test_one_step_blocked_journey(self):
+        row = self.seed["apps"][0]
+        row["journeys"] = [dict(id="resume", title="Resume", steps=1, attempts=[dict(result="blocked")]*2)]
+        html = c.render(self.seed, None, [self.seed], "./")
+        self.assertIn("1 app with journey attempts · 0 of 1 journey passed twice", html)
+        self.assertIn("1 step · Blocked / Blocked", html)
+
     def test_journey_specs(self):
         apps = json.loads((c.ROOT / "scripts/corpus.json").read_text())["apps"]
         tasks = c.journeys.catalog({a["name"] for a in apps})
@@ -149,6 +157,62 @@ class DashboardTest(unittest.TestCase):
         del spec["steps"][-1]["expect"]
         with self.assertRaises(ValueError):
             c.journeys.validate(json.dumps(spec).encode())
+
+    def test_accessibility_and_lifecycle_specs(self):
+        def validate(target, expectation):
+            step = dict(n=1, do="tap", target=target, expect=[expectation])
+            raw = json.dumps(dict(format="apksim-journey/1", title="Example", steps=[step])).encode()
+            c.journeys.validate(raw)
+
+        validate({"desc": "Send\nTab 2 of 3"}, {"desc": "File"})
+        validate({"text": "Home\u00a0Assistant"}, {"view": "org.example.GameView"})
+        for value in [{}, {"text": "unexpected"}, {"command": "quit"}, {"view": ".*"},
+                      {"desc": ""}, {"desc": "File", "view": "other"}, {"desc": 7}]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate({"text": "tab"}, value)
+
+    def test_visible_description(self):
+        def control(command):
+            self.assertEqual(command, "nodes")
+            return '[1,2,3,4] offscreen desc="Hidden" ; [1,2,3,4] text="Label" desc="Send\\nTab 2" ;'
+
+        self.assertIsNone(journey.expect(control, {"desc": "Send\nTab 2"}, 0))
+        self.assertIsNone(journey.expect(control, "Label", 0))
+        self.assertIsNotNone(journey.expect(control, {"desc": "Label"}, 0))
+        self.assertIsNotNone(journey.expect(control, {"desc": "Hidden"}, 0))
+        self.assertIsNotNone(journey.expect(control, {}, 0))
+        self.assertIsNotNone(journey.expect(control, {"id": "Label"}, 0))
+
+    def test_resume_requires_stop_redraw_and_same_activity(self):
+        def run(stopped="Game=stopped", resumed="Game=resumed", frames=2):
+            replies = iter([("stack", "Game=resumed"), ("home", "ok"), ("stack", stopped),
+                            ("stats", "frames=1"), ("resume", "ok"), ("stack", resumed),
+                            ("stats", f"frames={frames}")])
+
+            def control(command):
+                expected, result = next(replies)
+                self.assertEqual(command, expected)
+                return result
+
+            return journey.home_resume(control, 0)
+
+        self.assertIsNone(run())
+        self.assertIsNotNone(run(stopped="Game=paused"))
+        self.assertIsNotNone(run(resumed="Error=resumed"))
+        self.assertIsNotNone(run(frames=1))
+
+    def test_render_view_requires_visible_bounds_and_accessible_window(self):
+        view = {"type": "view", "class": "GameView", "bounds": [1, 2, 10, 20]}
+        window = {"type": "window", "accessible": True, "bounds": [0, 0, 100, 100], "children": [view]}
+        tree = {"display": {"width": 100, "height": 100}, "windows": [window]}
+        self.assertTrue(journey.visible_view(tree, "GameView"))
+        self.assertFalse(journey.visible_view(tree, "View"))
+        for node, invalid in [(window, dict(accessible=False)), (window, dict(visibility="gone")),
+                              (view, dict(bounds=[100, 0, 110, 20])), (view, dict(alpha=0)),
+                              (window, dict(bounds=[15, 15, 25, 25])), (window, dict(alpha=0)),
+                              (view, dict(bounds=[5, 5, 5, 5]))]:
+            with patch.dict(node, invalid):
+                self.assertFalse(journey.visible_view(tree, "GameView"))
 
     def test_junit(self):
         def suite(failed):

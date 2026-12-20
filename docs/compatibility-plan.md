@@ -5,9 +5,10 @@ stack, filter by launch, suspected cause or journey outcome, and expand a row to
 at the top describe the full sample. Filtering changes the count over the rows. The evidence and links
 remain readable without JavaScript.
 
-The catalog has 50 pinned apps. The first 13 automated journeys include creating a habit, checking
-a conversion and entering a room name offline. Passing one task tells us only about those steps on that
-build and host. Android comparisons and Mac journey results remain separate work. Newly listed apps
+Each of the 50 pinned apps has an automated journey. These range from creating a habit and starting
+a game wave to checking that a game surface returns after Home. Apps that cannot start still get two
+attempts and can report **Blocked**. Passing one task tells us only about those steps on that build and host.
+Android comparisons and Mac journey results remain separate work. Newly listed apps
 appear as **Pending** on the latest page until a complete run includes them. Counts and downloadable
 run history describe measured builds only.
 

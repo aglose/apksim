@@ -16,6 +16,7 @@ on:
       - 'scripts/corpus.json'
       - 'scripts/journeys/**'
       - 'scripts/corpus_journeys.py'
+      - 'scripts/journey.py'
   schedule:
     - cron: '17 4 * * *'
     - cron: '17 5 * * 0'
@@ -139,7 +140,7 @@ jobs:
   launch:
     needs: testapp
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: read
@@ -193,7 +194,7 @@ jobs:
       # Advisory. Each completed pair survives a later timeout or tool failure.
       - name: Run reviewed journeys twice
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 60
         env:
           ONLY: ${{ github.event.inputs.only }}
         run: |

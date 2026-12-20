@@ -1,0 +1,9 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Skip the tutorial and start the first wave",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Skip Tutorial"}, "expect": ["Got It!"]},
+    {"n": 2, "do": "tap", "target": {"text": "Got It!"}},
+    {"n": 3, "do": "tap", "target": {"text": "Next Wave"}, "expect": ["Wave: 1 (6)"]}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Dismiss the release notes and inspect reminder options",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Got it"}, "expect": [{"desc": "Allow Unrestricted Background"}, {"desc": "Later"}]}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find appearance and background update settings",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Settings"}, "expect": ["Background updates", "Appearance", "Language, dark mode, icon pack, units"]}
+  ]
+}

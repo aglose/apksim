@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find app and device details in Settings",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Settings"}, "expect": ["APP", "Platform", "Package", "THIS DEVICE"]}
+  ]
+}

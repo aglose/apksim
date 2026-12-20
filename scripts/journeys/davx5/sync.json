@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Review task support and background sync requirements",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Next"}, "expect": ["Tasks support", "jtx Board"]},
+    {"n": 2, "do": "tap", "target": {"desc": "Next"}, "expect": ["Regular sync intervals"]}
+  ]
+}

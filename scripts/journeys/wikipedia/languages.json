@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Advance through privacy to the primary reading language",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Forward"}, "expect": ["Data & Privacy"]},
+    {"n": 2, "do": "tap", "target": {"desc": "Forward"}, "expect": ["English", "Primary", "Add or edit your languages"]}
+  ]
+}

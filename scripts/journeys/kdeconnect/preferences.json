@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Open device preferences and check the default theme",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Open"}},
+    {"n": 2, "do": "tap", "target": {"text": "Settings"}, "expect": ["Device name", "Choose theme", "System Default"]}
+  ]
+}

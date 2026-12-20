@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Background the keyboard setup and return to the enable step",
+  "steps": [
+    {"n": 1, "do": "home-resume", "expect": ["Enable FlorisBoard", "Open System Settings", "Select FlorisBoard"]}
+  ]
+}

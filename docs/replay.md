@@ -410,7 +410,11 @@ a long press and a double tap as `touch down|up` at their recorded times, each h
 the finger down (`settle` says "input queued" until then), not from its answer; the other steps as the control commands of their names (typed text as `type64 BASE64`, new, which
 keeps every space; a path-less swipe that flung, or took under 250 ms, as `swipe`, which flings, else as `drag`); then `settle`, which waits as
 long as the step's own input takes (a swipe's `ms`, 7 ms a typed character) plus `--timeout` while the input is still
-being dispatched, then each expected text waited for. `nodes` escapes `\`, `"` and line breaks in its values (`\\`, `\"`, `\n`), which journey.py decodes, so a
+being dispatched, then each expected text waited for. Handwritten steps also accept `{"desc": "File"}`
+for an exact on-screen content description or `{"view": "org.example.GameView"}` for an exact visible
+view class in `ui tree`. A handwritten `home-resume` step checks the top activity class moves from resumed
+to stopped and back and the frame counter advances after resume. See [app journeys](corpus.md#app-journeys).
+`nodes` escapes `\`, `"` and line breaks in its values (`\\`, `\"`, `\n`), which journey.py decodes, so a
 label with quotes or a semicolon matches whole. A rotary step keeps the `rotary` command's sign. JUnit XML
 (`--xml`): one test case per step, the failing step's message (`expected 'Roman vacation' on screen after 10 s; it
 shows ['Roman holiday', ...]`), the rest skipped. Exit 0 passed, 1 failed, 2 could not start, a replay still starting

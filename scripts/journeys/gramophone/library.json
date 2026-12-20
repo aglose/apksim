@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Verify empty album and artist lists",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Albums"}, "expect": ["0 Albums"]},
+    {"n": 2, "do": "tap", "target": {"text": "Artists"}, "expect": ["0 Artists"]}
+  ]
+}

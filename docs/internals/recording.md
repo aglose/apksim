@@ -39,6 +39,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `apksim replay --loose` (`--network-loose`) answers it from the closest such entry, marked in the report.
   `scripts/bisect-rec.py BUNDLE BUILD...`: the first build whose replay diverges, an HTML report (`bisect-rec-check.py`).
   `apksim replay --journey` writes journey.json (taps resolved to nodes: `Journey`), run by `scripts/journey.py` (JUnit XML; `journey-start-check.py`: its start and steps' timing, against a stand-in apksim; `check-journey.sh`: `JourneyCheck`, which texts it may expect and how taps and presses become steps, on a stand-in screen).
+  Handwritten `expect` entries may match `desc` via `nodes` or a visible `view` class via `ui tree`.
+  `home-resume` checks `stack` before and after Home and requires the original class resumed and `stats`
+  frames advancing. `compatibility-check.py` covers hidden views, offscreen descriptions, changed activities
+  and a stalled frame counter. The recorder still generates text assertions only.
 - `apksim replay --until-ms N` takes a prefix of the journal through `checkpoint.wall + N`, inclusive,
   the trace viewer's clock (`w`). Input runs at its original uptime offsets (`t`). Between events,
   `ReplayPlan` interpolates uptime between the closest samples, using the checkpoint and save as

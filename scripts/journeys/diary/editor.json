@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find Markdown and selection settings",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "More options"}, "expect": ["Settings"]},
+    {"n": 2, "do": "tap", "target": {"text": "Settings"}, "expect": ["Use markdown", "Use extended selection"]}
+  ]
+}

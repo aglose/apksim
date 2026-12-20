@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Review the system storage permission screen without granting access",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "OK"}, "expect": ["All files access", "Allow access to manage all files"]}
+  ]
+}

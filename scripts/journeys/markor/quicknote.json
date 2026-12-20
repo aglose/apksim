@@ -1,0 +1,11 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find QuickNote in the setup guide and reach the storage prompt",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "NEXT"}, "expect": ["View"]},
+    {"n": 2, "do": "tap", "target": {"desc": "NEXT"}, "expect": ["Share -> Markor"]},
+    {"n": 3, "do": "tap", "target": {"desc": "NEXT"}, "expect": ["To-Do"]},
+    {"n": 4, "do": "tap", "target": {"desc": "NEXT"}, "expect": ["QuickNote"]},
+    {"n": 5, "do": "tap", "target": {"text": "DONE"}, "expect": ["Storage permission required to read and write files"]}
+  ]
+}

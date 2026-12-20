@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find appearance and language controls in gallery settings",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "More options"}, "expect": ["Filter media"]},
+    {"n": 2, "do": "tap", "target": {"text": "Settings"}, "expect": ["Customize appearance", "Language"]}
+  ]
+}

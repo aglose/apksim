@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Open a topic subscription draft without subscribing",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "DISMISS"}},
+    {"n": 2, "do": "tap", "target": {"desc": "Add subscription"}, "expect": ["Subscribe to topic", "Use another server"]}
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Decline background location and check the workout controls",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "CANCEL"}, "expect": ["Running", "Interval", "START GPS"]}
+  ]
+}

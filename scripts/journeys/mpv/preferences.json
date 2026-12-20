@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Find video and touch gesture preferences",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "SETTINGS"}, "expect": ["Video", "Touch gestures", "About mpv"]}
+  ]
+}
