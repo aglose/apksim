@@ -65,7 +65,7 @@ safely (writes go through a temporary file and a rename, and each adds to what i
 
 ```
 $ scripts/instrument.py app.apk test.apk --workers auto
-12 cores (4 of them efficiency cores), 24 GB: 8 workers
+12 cores (4 of them efficiency cores), 24 GB: 11 workers
 $ scripts/instrument.py app.apk test.apk --isolate --group-size 10 -j auto
 12 cores (4 of them efficiency cores), 24 GB: 6 processes at a time, 12 booted ahead
 $ scripts/capacity.py          # the same, without running anything
@@ -92,14 +92,30 @@ answer makes `auto` an error. A launcher that hides its
 
 | | cores | memory | 3 cores, 7 GB | 4 cores, 16 GB | 12-core M4 Pro, 24 GB |
 |---|---|---|---|---|---|
-| `--shards auto`, `--workers auto` | 1.25 a process | 800 MB a process | 2 | 3 | 8 |
+| `--shards auto`, `--workers auto` | 1 a process, and one more | 800 MB a process | 4 | 5 | 11 |
 | `--isolate -j auto` | 1.5 a test | 500 MB a test, 300 MB a process booted ahead | 2 | 2 | 6 |
-| `APKSIM_JOBS=auto` | 1 a process | 800 MB a process | 3 | 4 | 10 |
+| `APKSIM_JOBS=auto` | 1 a process, and two more | 800 MB a process | 5 | 6 | 12 |
 
 With `-j auto` the pool ([test-pool.md](test-pool.md)) is twice `-j`, or fewer when memory holds fewer; `--prewarm N`
 still sets it. `--workers auto` likewise boots ahead (for `--recycle-*` and `--isolate-classes`) as many as workers, or fewer when memory holds fewer. With `--timings XML`, `--shards auto` and `--workers auto` give a short suite fewer processes: one per 10 s of tests (of this
 machine's share of them with `--workers auto --shards N --shard I`). Workers are sized as shards are because a worker is what a shard is, a
-process that runs a share of the suite; the figures below are shards'.
+process that runs a share of the suite.
+
+**Why one more process than cores.** A test process of this suite waits about as much as it computes, so a process per
+core leaves cores idle. On GitHub's runners (972 tests, medians of 3 runs, `scripts/throughput.py`, 2026-12-20), the
+first rule, 1.25 cores a process, gave one or two workers fewer than the fastest, and the runs' own `limit` lines said to
+try one more than the cores:
+
+| runner | 1.25 cores a process (the first rule) | one more than the cores | fastest | least CPU within 10% of the fastest |
+|---|---|---|---|---|
+| Linux x86, 4 cores, 16 GB | 35 s (3 workers) | 5 workers | 30 s (6) | 32 s (4) |
+| Linux Arm, 4 cores, 16 GB | 42 s (3) | 5 | 33 s (6) | 36 s (4) |
+| Mac M1 VM, 3 cores, 7 GB | 87 s (2) | 4: 63 s | 63 s (4) | 63 s (4) |
+
+On the 4-core runners 5 workers was not run; it lies between 4 (32 and 36 s) and 6 (30 and 33 s). On the 12-core M4 Pro
+the rule gives 11, where 8 and 12 shards took the same time (below): the extra processes cost CPU there but no time.
+`APKSIM_JOBS=auto` gives one more again, so that several suites together fill what one leaves. The figures below are
+shards', measured with the first rule.
 
 Measured on the test app's suite (887 tests, M4 Pro, 8 + 4 cores, 24 GB, 2026-12-19; arms interleaved, but other sessions
 loaded the Mac, load average 5-38, and 9 of the 13 runs of the two `auto` rows had other test runs beside them; medians and range):
@@ -132,10 +148,9 @@ rules included, is what `-j auto` rests on. Where the CPU is far scarcer than th
 time do fail: at macOS's background priority (0.3 cores for three shards, 1.2 for `-j 2`), `SensorsTest`'s rate tests
 did (and once a Bluetooth scan's wait), in all three runs.
 
-Not done: `auto` does not know the app. This suite's shards use only about 0.3 cores each, most of them waiting, so on 4
-cores it would gain from more than the 3 that suit a suite that computes ("What sets the limits"); give such a suite a
-number: the run's `limit` line ("What bounded a run") says when `auto` gave too few, and what to try. An app whose process is larger than the table's 800 MB is not seen either. Not measured: a real 4-CPU container, and
-more than 12 cores. `docker info` was checked through a stand-in, not with a daemon.
+Not done: `auto` does not know the app. A suite whose tests compute more than this one's is given too many processes, and
+one that waits more (its shards using 0.3 cores each) too few; give such a suite a number: the run's `limit` line ("What bounded a run") says when `auto` gave too few, and what to try. An app whose process is larger than the table's 800 MB is not seen either. Not measured: a real 4-CPU container, 5 workers on
+4 cores, and more than 12 cores. `docker info` was checked through a stand-in, not with a daemon.
 
 ## One budget for several runs
 

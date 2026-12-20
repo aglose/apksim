@@ -18,9 +18,11 @@ import collections, contextlib, fcntl, json, math, os, re, subprocess, sys, thre
 
 # What a test process takes, measured on the test app's suite (docs/parallel.md "Sized to the machine").
 EFFICIENCY_CORE = 0.5  # an efficiency core counts as half a core
-SHARD_CORES = 1.25     # cores per process of --shards or --workers
+SHARD_CORES = 1.0      # cores per process of --shards or --workers, and SHARD_EXTRA more: a test process waits as much as
+SHARD_EXTRA = 1        # it computes, so one more than the cores was fastest on 3- and 4-core runners (docs/parallel.md)
 JOB_CORES = 1.5        # cores per -j of --isolate, the boots ahead of it included
-SLOT_CORES = 1.0       # cores per process of APKSIM_JOBS=auto, whatever it runs
+SLOT_CORES = 1.0       # cores per process of APKSIM_JOBS=auto, whatever it runs, and SLOT_EXTRA more
+SLOT_EXTRA = 2
 SHARD_MEMORY = 800e6   # bytes of a process that runs a share of a suite
 JOB_MEMORY = 500e6     # bytes of a process that runs one test or a group
 POOLED_MEMORY = 300e6  # bytes of a process booted ahead (--prewarm), waiting for its test
@@ -187,13 +189,14 @@ def _room(m):
     return max(0, min(known) - SPARE_MEMORY) if known else None
 
 
-def _by_cores(m, each):
-    return max(1, int((m.performance + EFFICIENCY_CORE * m.efficiency) / each + 1e-6))
+def _by_cores(m, each, extra=0):
+    return max(1, int((m.performance + EFFICIENCY_CORE * m.efficiency) / each + 1e-6)) + extra
 
 
-def _fit(m, cores):
-    """(N, reason): processes of [cores] each that run a share of a suite, in the cores and the memory of [m]."""
-    n, why, room = _by_cores(m, cores), describe(m), _room(m)
+def _fit(m, cores, extra=0):
+    """(N, reason): processes of [cores] each, and [extra] more, that run a share of a suite, in the cores and the memory
+    of [m]."""
+    n, why, room = _by_cores(m, cores, extra), describe(m), _room(m)
     if room is not None and int(room / SHARD_MEMORY) < n:
         n, why = max(1, int(room / SHARD_MEMORY)), f"{why}, {_gb(room)} of memory free for tests"
     return n, why
@@ -202,7 +205,7 @@ def _fit(m, cores):
 def shards(m, seconds=None):
     """(N, reason) for --shards auto and --workers auto on Machine [m]. [seconds]: the suite's measured test time, when known: a short suite
     gets fewer, since each process has its start to earn back."""
-    n, why = _fit(m, SHARD_CORES)
+    n, why = _fit(m, SHARD_CORES, SHARD_EXTRA)
     if seconds is not None and max(1, math.ceil(seconds / SHARD_WORK)) < n:
         n, why = max(1, math.ceil(seconds / SHARD_WORK)), f"{why}, {seconds:.0f} s of tests"
     return n, why
@@ -234,7 +237,7 @@ def budget(m):
     """(N, reason) for APKSIM_JOBS=auto on Machine [m]: the processes of all runs together. More than shards() gives one
     suite: its last shards wait for the longest one, while other suites fill the cores. From the memory there is in all,
     not what is free now: runs that start one after another must all get the same N, and the first ones use memory."""
-    return _fit(m._replace(available=None), SLOT_CORES)
+    return _fit(m._replace(available=None), SLOT_CORES, SLOT_EXTRA)
 
 
 class Slot:
