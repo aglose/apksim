@@ -412,6 +412,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the shadows wins, with one exception: `ShadowAlarmManager.setCanScheduleExactAlarms(false)` is also Robolectric's
   initial value, so an app that holds the permission still may; set the app op instead. Not done: a notification posted without the permission is
   still in `getActiveNotifications`, and `setExact` without access does not throw. `DeviceDefaultsTest`.
+- **Other answers that are a device's now and were Robolectric's before**, which a suite may have counted on: `Process.myPid()` and `Os.getpid()` are
+  the real pid (0 before); the alarm and voice-call streams' lowest volume is 1, so `setStreamVolume(STREAM_ALARM, 0)` reads back 1;
+  `setRingerMode` sends the sticky RINGER_MODE_CHANGED; `StatFs` throws for a path that does not exist.
 - `robolectric.windowManager.useRequestedSize`: a window gets the size it asks for, so a Compose Dialog
   (WRAP_CONTENT) is not measured at its width and then at the display's on every traversal (it never got idle).
   Running instances set it too (`SimRunner`'s static block, issue 506): a dialog-themed activity's WRAP_CONTENT window

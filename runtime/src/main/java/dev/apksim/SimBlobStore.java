@@ -14,6 +14,7 @@ import android.os.Process;
 import android.os.RemoteCallback;
 import android.os.RemoteException;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
@@ -174,7 +175,10 @@ final class SimBlobStore extends IBlobStoreManager.Default {
         opened("write");
         try (RandomAccessFile f = new RandomAccessFile(file, "rw")) {
           if (length > f.length()) f.setLength(length);  // allocated ahead, as StorageManager.allocateBytes does
-          return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE);
+          ParcelFileDescriptor out = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE);
+          // Not Os.lseek, which Robolectric leaves without an effect. The stream is not closed: the descriptor is the app's.
+          new FileOutputStream(out.getFileDescriptor()).getChannel().position(offset);
+          return out;
         } catch (IOException e) {
           throw new ParcelableException(e);
         }

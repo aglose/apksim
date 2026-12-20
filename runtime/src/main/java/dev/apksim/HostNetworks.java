@@ -182,8 +182,9 @@ final class HostNetworks {
 
   /**
    * The first name server the host asks (/etc/resolv.conf, an IPv4 one if it has any), or null. Not the router: a Docker
-   * bridge's answers no DNS, nor do many offices'. A beamed app gets the router instead: its packets reach nothing
-   * anyway, and the host's resolver is not a web site's to know.
+   * bridge's answers no DNS, nor do many offices'. A beamed app gets the router instead: the host's resolver is not
+   * a web site's to know. One that sends its own DNS packets may then get no answer; names looked up through the
+   * system resolve as ever.
    */
   private static InetAddress hostDns() {
     InetAddress found = null;

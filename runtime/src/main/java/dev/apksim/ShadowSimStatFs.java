@@ -19,7 +19,8 @@ import org.robolectric.util.ReflectionHelpers;
  * storage. A path of a device that the host does not have (/data, /system...) has the figures of the app's
  * data folder; another that does not exist throws, as on a device. What a test registered (ShadowStatFs.registerStats)
  * wins. A beamed app (an APK a web site sent) sees a 128 GB device with half of it
- * free, whatever the visitor's disk: a figure that followed it would identify and watch the machine.
+ * free, whatever the visitor's disk: a figure that followed it would help identify the machine. Only this class hides it:
+ * java.io.File's getTotalSpace and getFreeSpace, and native statvfs, still give a beamed app the host's.
  */
 @Implements(StatFs.class)
 public class ShadowSimStatFs extends ShadowStatFs {

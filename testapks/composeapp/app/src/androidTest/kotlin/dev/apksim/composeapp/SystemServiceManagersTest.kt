@@ -174,6 +174,17 @@ class SystemServiceManagersTest {
   }
 
   @Test
+  fun aBlobIsWrittenFromAnOffset() {
+    val blobs = context.getSystemService(BlobStoreManager::class.java)!!
+    blobs.openSession(blobs.createSession(handle(MessageDigest.getInstance("SHA-256").digest(text)))).use { s ->
+      ParcelFileDescriptor.AutoCloseOutputStream(s.openWrite(0, 0)).use { it.write(text, 0, 3) }
+      ParcelFileDescriptor.AutoCloseOutputStream(s.openWrite(3, 0)).use { it.write(text, 3, text.size - 3) }
+      assertArrayEquals(text, ParcelFileDescriptor.AutoCloseInputStream(s.openRead()).use { it.readBytes() })
+      s.abandon()
+    }
+  }
+
+  @Test
   fun aCommittedBlobIsReadAndLeased() {
     val blobs = context.getSystemService(BlobStoreManager::class.java)!!
     val handle = handle(MessageDigest.getInstance("SHA-256").digest(text))

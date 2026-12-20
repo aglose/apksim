@@ -137,8 +137,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
 - LinkProperties and bandwidth (`HostNetworks`): the Wi-Fi network has a default route, one DNS server and a DHCP server,
   route and DHCP server the router's address, taken as the subnet's first, not from the host's routing table, so it can be
   wrong. The DNS server is the host's first in `/etc/resolv.conf` (IPv4 if it has one), as an app with a resolver of its own
-  sends it packets and a guess need not answer (a Docker bridge's gateway does not); without one there is none. A beamed app,
-  whose packets reach nothing, gets the router's address, not the visitor's resolver. A
+  sends it packets and a guess need not answer (a Docker bridge's gateway does not); without one there is none. A beamed app
+  gets the router's address, not the visitor's resolver, which is not a web site's to know: one with a resolver of its own may then get no answer, the system's lookups are unaffected. A
   tunnel (VPN) gets its on-link routes alone. The estimates are 30/12 Mbps on Wi-Fi and 30/15 on LTE, or what `network 3g`,
   `lossy` or `bandwidth KBPS` leaves when that is lower: `Net.onRateChange` publishes the networks again and callbacks
   hear onCapabilitiesChanged. Replay changes none of it (the estimates are the conditions', not the recording's);

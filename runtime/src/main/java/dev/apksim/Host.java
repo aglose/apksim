@@ -149,7 +149,15 @@ public class Host {
     Host h = current;
     List<Activity> out = new ArrayList<>();
     if (h == null) return out;
-    Object[] topFirst = h.stack.toArray();
+    Object[] topFirst = {};
+    for (int tries = 0; tries < 5; tries++) {
+      try {
+        topFirst = h.stack.toArray();
+        break;
+      } catch (RuntimeException e) {  // the array grew meanwhile
+        Thread.yield();
+      }
+    }
     for (int i = topFirst.length - 1; i >= 0; i--) {
       if (topFirst[i] instanceof ActivityController<?> c && c.get() != null) out.add((Activity) c.get());
     }
