@@ -386,7 +386,7 @@ public final class Serve {
           s.deviceSizes.put(name, size);
         }
         case "--skins" -> {
-          // More folders of skins (docs/skins.md, docs/serve.md "Skins"), searched after ~/.apksim/skins and APKSIM_SKINS.
+          // More folders of skins (docs/skins.md, docs/serve.md "Skins"), searched after the skin store (docs/skins.md "Where skins are") and APKSIM_SKINS.
           Path d = Path.of(need(a, v));
           if (!Files.isDirectory(d)) {
             System.err.println("--skins: no folder " + d + "\n" + USAGE);

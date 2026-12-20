@@ -35,10 +35,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   has only the two `[[ ]]` tests, and none of them forks once `~/.apksim` is gone or marked): it renames every apksim
   entry of `~/.apksim` into `STATE` (a name already there wins and the old one stays; `tmp/`'s folders of live PIDs stay,
   the dead ones' go), leaves droidsim's `run/` and `cache/webview/`, removes `~/.apksim` when nothing is left in it, and
-  writes the mark last (`.migrating` is its lock; another launch waits up to 60 s). Never inside a sandbox
+  writes the mark last (`.migrating` is its lock; another launch waits up to 60 s). A migration killed half way leaves its lock: the next launch waits, then takes it and moves the rest. It can move files from under an older instance still running (only `tmp/PID` of live ones is spared), so upgrade with none open. Never inside a sandbox
   (`APKSIM_SANDBOXED`) or for a link. A pinned older release (`apksim use`) still uses `~/.apksim`, so it starts with an empty cache
   and keeps its own files there. The sandbox no longer lets an app write `~/.apksim` (droidsim's folder). The skin store
-  follows: `STATE/skins` for an installed release (the launcher's `-Dapksim.skinsDir`), `~/.apksim/skins` otherwise.
+  follows: `STATE/skins` for an installed release (the launcher exports `APKSIM_SKINS_DIR` when unset, so `apksim skin`, serve and instances agree; checked by `check-state-folders.sh`), `~/.apksim/skins` otherwise.
   The scripts that mirror the rule: `train.sh`, `ctl.py`, `mcp.py`, `snapshot.py` (`state_dir()`, which `crawl.py` and
   `crawl-check.py` use), `startup-gate.py`, `beam-bench.py`, `beam-parity.py`.
 - `apksim`: launcher (bash). Hands the launch to a standby when it can (`work/runtime/apksim-client`), otherwise

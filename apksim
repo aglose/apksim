@@ -37,7 +37,9 @@ if [[ -n "${APKSIM_HOME:-}" ]]; then STATE="$APKSIM_HOME"
 elif [[ -f "$ROOT/work/release" ]]; then
   if [[ "$OS" == Darwin ]]; then STATE="$HOME/Library/Application Support/apksim"
   else STATE="${XDG_STATE_HOME:-$HOME/.local/state}/apksim"; fi
+  # The skin store of an installed release (`apksim skin`, serve and instances all read APKSIM_SKINS_DIR or the property).
   SKINS_DEFAULT="$STATE/skins"
+  [[ -n "${APKSIM_SKINS_DIR:-}" ]] || export APKSIM_SKINS_DIR="$SKINS_DEFAULT"
   if [[ -d "$HOME/.apksim" && ! -e "$STATE/.migrated" && -z "${APKSIM_SANDBOXED:-}" && -x "$ROOT/scripts/migrate-state.sh" ]]; then
     "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || true
   fi

@@ -19,9 +19,11 @@ NEW="${2:?usage: migrate-state.sh OLD NEW}"
 mkdir -p "$NEW" || exit 0
 [[ -e "$NEW/.migrated" ]] && exit 0
 if ! mkdir "$NEW/.migrating" 2>/dev/null; then
+  echo "[apksim] another launch is moving its files from $OLD; waiting for it (up to 60 s)" >&2
   for _ in $(seq 1 120); do [[ -e "$NEW/.migrated" ]] && exit 0; sleep 0.5; done
-  rmdir "$NEW/.migrating" 2>/dev/null   # a migration that died: the next launch tries again
-  exit 0
+  # A migration that died (killed: its trap did not run): take its lock and move what is left, here and now.
+  rmdir "$NEW/.migrating" 2>/dev/null
+  mkdir "$NEW/.migrating" 2>/dev/null || exit 0
 fi
 trap 'rmdir "$NEW/.migrating" 2>/dev/null' EXIT
 

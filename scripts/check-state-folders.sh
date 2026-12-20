@@ -66,6 +66,12 @@ if [[ -n "$MAC" ]]; then
   absent "a fresh install: and so makes none" "$H1/.apksim"
 fi
 
+# The skin store the launcher hands to `apksim skin`, serve and instances: the state folder's for an install, none otherwise.
+out="$(launch "$H1" "$INST" 'echo "skins=$APKSIM_SKINS_DIR"')"
+check "an install: the skin store is in the state folder" "$out" "skins=$H1/$NEWREL/skins"
+out="$(HOME="$H1" APKSIM_SKINS_DIR="$T/mine" APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST='echo "skins=$APKSIM_SKINS_DIR"' "$INST/apksim" "$T/app.apk" 2>&1 || true)"
+check "an install: APKSIM_SKINS_DIR still wins" "$out" "skins=$T/mine"
+
 # 2. The move from ~/.apksim ------------------------------------------------------------------------------------------
 H2="$T/home2"; O="$H2/.apksim"; N="$H2/$NEWREL"
 mkdir -p "$O/cache/classes" "$O/cache/data/dev.x/default" "$O/cache/webview" "$O/cache/shell" "$O/run" "$O/serve" "$O/beam/out" \
@@ -162,7 +168,8 @@ fi
 # 4. A source checkout ----------------------------------------------------------------------------------------------
 CO="$T/checkout"; standin "$CO"
 H10="$T/home10"; mkdir -p "$H10/.apksim"; echo a > "$H10/.apksim/app.aot"
-launch "$H10" "$CO" >/dev/null
+out="$(launch "$H10" "$CO" 'echo "skins=[$APKSIM_SKINS_DIR]"')"
+check "a checkout: no skin store of its own is set" "$out" "skins=[]"
 exists "a checkout: keeps using its work/" "$CO/work/tmp"
 absent "a checkout: makes no folder in the home folder" "$H10/$NEWREL"
 content "a checkout: moves nothing out of ~/.apksim" "$H10/.apksim/app.aot" a

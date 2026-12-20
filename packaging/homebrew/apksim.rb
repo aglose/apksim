@@ -15,7 +15,7 @@ cask "apksim" do
 
   depends_on arch: :arm64
 
-  # The launcher follows this link to its folder, and keeps what it writes in ~/.apksim.
+  # The launcher follows this link to its folder, and keeps what it writes in ~/Library/Application Support/apksim.
   binary "apksim-#{version}-macos-arm64/apksim"
 
   # The release is not notarized: Gatekeeper would block its JDK and native libraries while they carry the download's

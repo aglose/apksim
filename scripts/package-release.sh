@@ -120,7 +120,7 @@ MP=(); [[ -d "$JDK/jmods" ]] && MP=(--module-path "$JDK/jmods")
   --output "$D/work/jre"
 # The launcher reads the JDK from work/jdk.path, relative to its folder.
 printf 'work/jre\n' > "$D/work/jdk.path"
-# Marks an installed release: state goes to ~/.apksim. Also what --version prints.
+# Marks an installed release: state goes to ~/Library/Application Support/apksim. Also what --version prints.
 printf '%s\n' "$VERSION" > "$D/work/release"
 
 cp "$TESTAPK" "$OUTDIR/apksim-testapp-$VERSION.apk"
