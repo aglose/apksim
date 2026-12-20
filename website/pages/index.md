@@ -1,6 +1,6 @@
 ---
-description: "apksim is an open-source tool that runs unmodified Android APKs on an Apple Silicon Mac, and headless in Docker on Linux, as one process with no emulator or VM."
-title: "Run Android APKs on a Mac without an emulator"
+description: "Open an APK on your Apple Silicon Mac, run device tests in Docker on Linux, and share a live browser preview with your team. No emulator or VM required."
+title: "Run and test Android apps without an emulator"
 hide:
   - navigation
   - toc
@@ -9,11 +9,11 @@ hide:
 <div class="landing" markdown>
 <div class="hero" markdown>
 <div markdown>
-<p class="hero-label"><span>⌘</span> Apple Silicon <b>·</b> Open source</p>
+<p class="hero-label"><span>⌘</span> macOS <b>·</b> Linux <b>·</b> Open source</p>
 
-# Run Android APKs <span>on your Mac.</span> {#run-android-apks-on-a-mac-without-an-emulator}
+# Run and test Android apps <span>without an emulator.</span> {#run-android-apks-on-a-mac-without-an-emulator}
 
-<p class="lead">apksim is an independent, open-source Android simulator. It runs unmodified APKs on an Apple Silicon Mac, and headless in Docker for CI, as one process with no emulator or VM.</p>
+<p class="lead">Open an APK on your Apple Silicon Mac and run its device tests in Linux CI. Send teammates a link to try the same build in a browser.</p>
 
 [▶ Run live APK](site-assets/playground/index.html){ .md-button .md-button--primary .run-live }
 [Install apksim →](quickstart.md){ .md-button }

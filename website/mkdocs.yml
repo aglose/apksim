@@ -13,7 +13,7 @@
 
 site_name: apksim
 site_url: https://apksim.dev/
-site_description: "apksim is an open-source tool that runs unmodified Android APKs on an Apple Silicon Mac, and headless on Linux in Docker, with no emulator or VM."
+site_description: "Run and test Android apps without an emulator. This open-source simulator runs unmodified APKs on Apple Silicon Macs and in Docker on Linux."
 repo_name: aglose/apksim
 repo_url: https://github.com/aglose/apksim
 docs_dir: docs

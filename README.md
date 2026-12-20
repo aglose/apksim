@@ -1,4 +1,4 @@
-# [![apksim — Run Android APKs on your Mac. The sample app in dark and light mode.](website/assets/showcase/apksim.webp)](https://apksim.dev/latest/)
+# [![apksim — Run and test Android apps without an emulator. The sample app in dark and light mode.](website/assets/showcase/apksim.webp)](https://apksim.dev/latest/)
 
 <p align="center">
   <a href="https://github.com/aglose/apksim/releases"><img src="https://img.shields.io/github/v/release/aglose/apksim" alt="Latest release"></a>
@@ -6,9 +6,9 @@
   <a href="https://apksim.dev/latest/"><img src="https://img.shields.io/badge/docs-apksim.dev-6750a4" alt="Documentation"></a>
 </p>
 
-**apksim is an open-source (Apache 2.0) Android simulator: it runs unmodified Android APKs on an Apple Silicon Mac as one ordinary process, with no emulator, no virtual machine and no install step.**
+**Open an APK on your Apple Silicon Mac, run device tests in Linux CI, and send a teammate a link to try the same build in a browser.**
 
-Your app renders its first frame ~0.2–0.5 s after you press Enter, renders at up to 120 fps in a resizable native window, and can be driven by hand, from scripts, or with standard `adb` tooling. The same runtime runs Compose, Espresso and UiAutomator test suites on macOS, or headless in a Docker image on Linux (x86_64 and arm64, no KVM), several times faster than an emulator.
+apksim is an open-source Android simulator (Apache 2.0). It runs unmodified APKs in one process, with no emulator, VM or install step. On a warm launch, your app appears in a resizable Mac window in ~0.2–0.5 s and renders at up to 120 fps. Drive it by hand, from scripts or with `adb`. Run Compose, Espresso and UiAutomator suites on macOS or headless in Docker on Linux (x86_64 and arm64, no KVM).
 
 [Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [App compatibility](https://apksim.dev/compatibility/) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
 

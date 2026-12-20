@@ -307,7 +307,7 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
   font-size: clamp(2.1rem, 5vw, 3.4rem);
   letter-spacing: -.04em;
   line-height: 1.04;
-  text-wrap: initial;
+  text-wrap: balance;
 }
 .hero h1 span { color: var(--md-accent-fg-color); display: block; }
 .skip-demo:not(:focus) {
@@ -450,7 +450,7 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
   .hero > div > p:has(.skip-demo:not(:focus)) { margin: 0; }
   .hero .hero-label { display: none; }
   .hero .md-button { font-size: clamp(12px, 3.45vw, 15px); }
-  .hero h1 { font-size: clamp(1.65rem, 10vw, 2.7rem); }
+  .hero h1 { font-size: clamp(1.55rem, 10vw, 2.7rem); }
   .try-demo { height: clamp(575px, 166vw, 710px); }
   .hero::before { inset: 35% 0 0; }
   .benchline { grid-template-columns: 1fr 1fr; gap: 1rem; font-size: .74rem; }
