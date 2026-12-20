@@ -344,7 +344,8 @@ final class Standby {
    * that print or write as the JVM ends do nothing, so the launcher sets {@code -Dapksim.quickExit=false} with those and
    * in the runs that record a startup cache.
    * Returns when it is off, or when the native library is an older build's: {@code -Dapksim.exitMarks=true} prints
-   * which exit it was (scripts/exit-check.py).
+   * which exit it was (scripts/exit-check.py). With an older build's library the "_exit" mark is printed before the
+   * call fails, and then the JVM's exit's: two marks, which exit-check.py fails on, as it should.
    */
   static void leave(int code) {
     String why = "apksim.quickExit=false";

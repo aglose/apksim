@@ -479,8 +479,9 @@ jobs:
           cp tests/app.apk tests/test.apk tests-flake/
           cp tests/app.apk tests/test.apk tests-workers/
           { python3 scripts/pool-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci" \
-              --local tests-pool \
-            && python3 scripts/exit-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci"
+              --local tests-pool; pool=$?  # (both run: a failing pool-check does not hide exit-check's result)
+            python3 scripts/exit-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci" \
+              && exit $pool
           } > "$LOGS/pool.log" 2>&1 & p1=$!
           python3 scripts/flake-hunt-check.py app.apk test.apk -n 1 --perturb suite,shuffle,isolate,realtime \
             --apksim "docker run --rm -v $PWD/tests-flake:/work apksim:ci" --local tests-flake > "$LOGS/flake.log" 2>&1 & p2=$!

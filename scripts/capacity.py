@@ -24,7 +24,7 @@ JOB_CORES = 1.5        # cores per -j of --isolate, the boots ahead of it includ
 SLOT_CORES = 1.0       # cores per process of APKSIM_JOBS=auto, whatever it runs, and SLOT_EXTRA more
 SLOT_EXTRA = 2
 SHARD_MEMORY = 800e6   # bytes of a process that runs a share of a suite, with two or more others
-HALF_MEMORY = 1100e6   # bytes of one that runs half of it or all: one or two processes grow larger
+HALF_MEMORY = 1200e6   # bytes of one that runs half of it or all: one or two processes grow larger (1.12 GB measured)
 JOB_MEMORY = 500e6     # bytes of a process that runs one test or a group
 POOLED_MEMORY = 300e6  # bytes of a process booted ahead (--prewarm), waiting for its test
 SPARE_MEMORY = 1000e6  # bytes left to the rest of the machine

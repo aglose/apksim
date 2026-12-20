@@ -92,9 +92,9 @@ answer makes `auto` an error. A launcher that hides its
 
 | | cores | memory | 3 cores, 7 GB | 4 cores, 16 GB | 12-core M4 Pro, 24 GB |
 |---|---|---|---|---|---|
-| `--shards auto`, `--workers auto` | 1 a process, and one more | 800 MB a process, 1.1 GB each for one or two | 4 | 5 | 11 |
+| `--shards auto`, `--workers auto` | 1 a process, and one more | 800 MB a process, 1.2 GB each for one or two | 4 | 5 | 11 |
 | `--isolate -j auto` | 1.5 a test | 500 MB a test, 300 MB a process booted ahead | 2 | 2 | 6 |
-| `APKSIM_JOBS=auto` | 1 a process, and two more | 800 MB a process, 1.1 GB each for one or two | 5 | 6 | 12 |
+| `APKSIM_JOBS=auto` | 1 a process, and two more | 800 MB a process, 1.2 GB each for one or two | 5 | 6 | 12 |
 
 With `-j auto` the pool ([test-pool.md](test-pool.md)) is twice `-j`, or fewer when memory holds fewer; `--prewarm N`
 still sets it. `--workers auto` likewise boots ahead (for `--recycle-*` and `--isolate-classes`) as many as workers, or fewer when memory holds fewer. With `--timings XML`, `--shards auto` and `--workers auto` give a short suite fewer processes: one per 10 s of tests (of this
@@ -141,7 +141,9 @@ These runs are from before test processes stopped collecting at each recreated a
 | `--workers 3` | 0.81 GB | 2.4 GB |
 | `--workers 4` | 0.78 and 0.78 GB (0.84 with the collections) | 3.1 GB |
 
-Hence 1.1 GB each for one or two processes, and 800 MB from three on: `docker run --memory 3g` (3.2 GB) holds two, `2g` one.
+Hence 1.2 GB each for one or two processes, a little over the largest measured (1.12 GB resident), and 800 MB from three on:
+`docker run --memory 4g` holds four, `3g` one (two need 2.4 GB beside the 1 GB left to the rest). A suite that recreates
+activities more than this one grows larger, and `auto` does not see that: give such a suite a number.
 
 The failure at `-j 4` is a GLES test whose process aborted (signal 6), once in the 116 runs of the suite made for this section
 and the next: not a matter of `-j`.
