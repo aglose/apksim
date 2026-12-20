@@ -10,9 +10,10 @@ What the figures are:
 - cores: what this process may use: the machine's, less what the affinity mask or a container's CPU quota takes away.
 - slots: -j, the workers, or the shards running here, or one. A slot is busy from a process getting its test (a pooled
   one's hand-over, a cold one's start) to its exit, the listing and a fill of the APKs' caches included; --reap-early frees it at the result. A process
-  of --workers has its worker's from its first unit to its exit, or until the next one takes over from it.
+  of --workers has its worker's from its first unit to its exit, or until the next one takes over from it, an
+  isolated test's for the length of that test included.
 - waiting: the time a slot had work and no process, because APKSIM_JOBS (capacity.py) had none to give it yet. Neither busy
-  nor idle: the run had work for it, and more of its own slots would wait too.
+  nor idle (a worker's counts from when there are units): the run had work for it, and more of its own slots would wait too.
 - CPU: user + system seconds of every process reaped, pooled ones that got no test too, each counted once. A
   docker client's CPU and memory are not its container's, so with one there are no such figures at all.
 - memory: ru_maxrss, a process's peak resident size, and on a Mac its peak footprint too (what Activity Monitor calls

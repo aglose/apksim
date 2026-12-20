@@ -331,6 +331,9 @@ def sized(d):
         f.write('<testsuite><testcase classname="C" name="m" time="55"/></testsuite>')
     check("--workers auto of a short suite, and of a machine's share of it",
           [run(mid, isolate=False, workers="auto", timings=[xml], **x)[2] for x in ({}, dict(shards=3, shard=0))], [6, 2])
+    check("--workers auto on 12 cores and 8 GB: as many booted ahead as memory holds beside them, unless said",
+          [run(capacity.Machine(12, 12, 0, 8 * GB, int(7.5 * GB), ""), isolate=False, workers="auto", **x)[1:] for x in
+           ({}, dict(prewarm="on"))], [("2", 8), ("on", 8)])
     check("auto for both, or with --isolate or --shard", ["auto" in run(mid, **x) for x in (
         dict(isolate=False, workers="auto", shards="auto"), dict(isolate=False, workers=2, shards="auto"), dict(workers="auto"),
         dict(isolate=False, shards="auto", shard=0))], [True] * 4)

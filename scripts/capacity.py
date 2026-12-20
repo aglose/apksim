@@ -208,6 +208,13 @@ def shards(m, seconds=None):
     return n, why
 
 
+def ahead(m, n):
+    """How many processes booted ahead of their work the memory of Machine [m] holds beside [n] workers, or None when the
+    machine does not say."""
+    room = _room(m)
+    return None if room is None else max(0, int((room - n * SHARD_MEMORY) / POOLED_MEMORY))
+
+
 def jobs(m):
     """(N, pool, reason) for -j auto (--isolate) on Machine [m]: N tests at a time, and [pool] processes booted ahead:
     twice N (docs/test-pool.md), or as many as the memory left by N test processes holds."""

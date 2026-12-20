@@ -146,6 +146,12 @@ def fake_worker(args, e, sc, state):
             except FileNotFoundError:
                 pass
             time.sleep(0.5 if "," in unit["class"] else 0)  # (one worker's start fails while the other's unit is out)
+        if sc == "jobs-workers-board" and listing:  # (a slow fill: until the slots freed meanwhile have a process each)
+            late = time.monotonic() + 30
+            while len(read(os.path.join(state, "workers")).split()) < 4 and time.monotonic() < late:
+                time.sleep(0.01)
+            if time.monotonic() < late:
+                open(os.path.join(state, "boarded"), "w").close()
         with open(os.path.join(state, "units"), "a") as f:
             f.write(f"{me} {'list' if listing else unit['class']}\n")
         # What these scenarios expect of both processes needs both to be given a unit, however late one of them is.
@@ -723,6 +729,13 @@ WORKERS = {
     "jobs-workers-recycle": (0, (3, 4, 5, 6), 6, 9, []),
     "jobs-workers-alone": (0, (4, 5), 7, 9, []),
     "jobs-workers-ahead": (0, (4, 5), 7, 9, []),
+    # Four slots, three of them another's until the first worker is listing: the others' processes boot before it is done.
+    "jobs-workers-board": (0, 4, 6, 9, []),
+    # One worker whose --timings put C001's tests, alone, between the other classes': its own process waits meanwhile and
+    # its slot's time is counted once; with a budget it waits in a place of the pool's, or ends when there is none.
+    "workers-parked": (0, 4, 7, 9, []),
+    "jobs-workers-parked": (0, 4, 7, 9, []),
+    "jobs-workers-no-place": (0, 5, 7, 9, []),
     # Two runs of two workers on two slots, however they fall to them.
     "jobs-two-worker-runs": (0, (1, 2), 6, 9, []),
 }
@@ -736,9 +749,10 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--workers 2 --replay-worker x.xml p.C#m": "in one process", "--workers auto --isolate": "one of them",
          "--workers auto --shards auto": "use --workers auto", "--workers auto --shards 2": "give --shard I", "--workers 2 -j auto": "-j does not go"}
 JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2, "jobs-workers": 2, "jobs-workers-recycle": 1,
-        "jobs-workers-alone": 2, "jobs-workers-ahead": 4, "jobs-two-worker-runs": 2}  # APKSIM_JOBS
+        "jobs-workers-alone": 2, "jobs-workers-ahead": 4, "jobs-two-worker-runs": 2, "jobs-workers-board": 4, "jobs-workers-parked": 1, "jobs-workers-no-place": 1}  # APKSIM_JOBS
 # The slot-seconds these wait at least: a process boots for 0.1 s and each test takes 0.05 s.
 WAITS = {"jobs-shards": 0.2, "jobs-isolate": 0.2, "jobs-workers": 0.4, "jobs-workers-recycle": 0.4}
+PARKED = ("workers-parked", "jobs-workers-parked", "jobs-workers-no-place")
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
 SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
@@ -856,8 +870,14 @@ def worker_args(sc, d):
         out += ["--retry-isolated", "1"]
     if sc in ("workers-hang", "workers-interrupt"):
         out += ["--test-timeout", "2" if sc == "workers-hang" else "0"]
-    if sc in ("auto-workers", "jobs-workers"):
+    if sc in ("auto-workers", "jobs-workers", "jobs-workers-board"):
         out[1] = "auto" if sc == "auto-workers" else "4"
+    if sc in PARKED:
+        with open(xml, "w") as f:
+            f.write("<testsuite>" + "".join(f'<testcase classname="p.C{c:03d}" name="m{m}" time="{t}"/>'
+                                            for c, t in enumerate((5, 2, 0.1)) for m in range(3)) + "</testsuite>")
+        out[1] = "1"
+        out += ["--timings", xml, "--group-seconds", "100", "--isolate-classes", "C001$", "--prewarm", "off"]
     if sc.startswith(("workers-recycle", "jobs-workers-recycle")):
         out += ["--recycle-seconds", "0.0001"] if sc.endswith("seconds") else ["--recycle-tests", "3"]
     if sc in ("workers-alone", "workers-account", "jobs-workers-alone", "jobs-workers-ahead"):
@@ -944,7 +964,10 @@ def check_workers(sc, d, texts, values, stderr):
         out.append(f"the failure does not show the hang: {texts['p.C000#m1'][:500]}")
     if sc == "workers-startup" and (len(values) < 9 or not all("not run" in texts[t] for t in places)):
         out.append(f"not every test is reported as not run: {sorted(values)}")
-    if sc in ("workers-alone", "jobs-workers-alone", "jobs-workers-ahead"):
+    if sc == "jobs-workers-board":
+        if not os.path.exists(os.path.join(d, "boarded")):
+            out.append("slots freed while the suite was listed got no process until it was")
+    if sc in ("workers-alone", "jobs-workers-alone", "jobs-workers-ahead") + PARKED:
         shared = [n for n, u in units_run if "C001" not in u]
         alone = [n for n, u in units_run if "C001" in u]
         if len(set(alone)) != 3 or set(alone) & set(shared):
@@ -1060,7 +1083,13 @@ def run_scenario(item):
                + [sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
                 "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
                + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs)
-        other = None
+        other, others = None, []
+        if sc == "jobs-workers-board":
+            gate = capacity.Gate(4, folder=os.path.join(d, "jobs"))
+            others = [gate.take() for _ in range(3)]
+        if sc == "jobs-workers-no-place":
+            pool = capacity.Gate(2, folder=os.path.join(d, "jobs", "pool"))
+            others = [pool.take() for _ in range(2)]
         if sc.startswith("jobs-two"):
             os.makedirs(os.path.join(d, "other"))
             other = subprocess.Popen([os.path.join(d, "other.xml") if w == xml else w for w in cmd],
@@ -1078,6 +1107,12 @@ def run_scenario(item):
                 time.sleep(second)
                 if p.poll() is None:
                     p.send_signal(signal.SIGINT)
+        if sc == "jobs-workers-board":
+            while p.poll() is None and not read(os.path.join(d, "workers")) and time.time() - start < 120:
+                time.sleep(0.02)
+            time.sleep(0.5)
+            for slot in others:
+                slot.release()
         try:
             out, err = p.communicate(timeout=240)
         except subprocess.TimeoutExpired:  # (a hang that was not killed: end what it left, and say so)
@@ -1090,6 +1125,8 @@ def run_scenario(item):
             out, err = p.communicate()
         r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
         took = time.time() - start
+        for slot in others:
+            slot.release()
         other = other.wait(60) if other else 0
         calls = read(os.path.join(d, "calls")).split()
         skipped = sorted(f"{c.get('classname')}#{c.get('name')}" for c in ET.parse(xml).iter("testcase")
@@ -1273,11 +1310,13 @@ def run_scenario(item):
             ("the other run failed", other != 0),
             (f"{most_busy(os.path.join(d, 'busy'))} processes busy at once, expected {JOBS.get(sc)}", sc in JOBS
              # (How many of the booted ahead get a slot is a matter of time.)
-             and not (1 if sc in ("jobs-workers-ahead", "jobs-two-worker-runs") else JOBS[sc]) <= most_busy(os.path.join(d, "busy")) <= JOBS[sc]),
+             and not (1 if sc in ("jobs-workers-ahead", "jobs-two-worker-runs", "jobs-workers-board") else JOBS[sc]) <= most_busy(os.path.join(d, "busy")) <= JOBS[sc]),
             (f"slots left held: {held}", any(held)),
             (f"waited {run.get('apksim.run.slot_seconds_waiting')} slot-seconds for APKSIM_JOBS={run.get('apksim.run.jobs')}", bool(run) and
              (float(run.get("apksim.run.slot_seconds_waiting", -1)) < WAITS.get(sc, 0) or run.get("apksim.run.jobs") != str(JOBS[sc])
               if sc in JOBS else "apksim.run.jobs" in run)),
+            (f"waited {run.get('apksim.run.slot_seconds_waiting')} slot-seconds before there were units", sc == "jobs-workers-board"
+             and float(run.get("apksim.run.slot_seconds_waiting", 9)) > 0.05),
             (f"{run.get('apksim.run.slots')} slots: busy, idle and waiting are not the run's time", bool(run)
              and sum(float(run.get(f"apksim.run.slot_seconds_{k}", 0)) for k in ("busy", "idle", "waiting"))
              > int(run["apksim.run.slots"]) * float(run["apksim.run.wall_seconds"]) + 0.05 * len(calls)),

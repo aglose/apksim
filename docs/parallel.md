@@ -97,7 +97,7 @@ answer makes `auto` an error. A launcher that hides its
 | `APKSIM_JOBS=auto` | 1 a process | 800 MB a process | 3 | 4 | 10 |
 
 With `-j auto` the pool ([test-pool.md](test-pool.md)) is twice `-j`, or fewer when memory holds fewer; `--prewarm N`
-still sets it. With `--timings XML`, `--shards auto` and `--workers auto` give a short suite fewer processes: one per 10 s of tests (of this
+still sets it. `--workers auto` likewise boots ahead (for `--recycle-*` and `--isolate-classes`) as many as workers, or fewer when memory holds fewer. With `--timings XML`, `--shards auto` and `--workers auto` give a short suite fewer processes: one per 10 s of tests (of this
 machine's share of them with `--workers auto --shards N --shard I`). Workers are sized as shards are because a worker is what a shard is, a
 process that runs a share of the suite; the figures below are shards'.
 
@@ -154,16 +154,18 @@ status=0; for p in $shared $app $e2e; do wait $p || status=1; done; exit $status
   and gives it back when it has ended. Waiting runs are served in the order they came and take turns: one with eight shards
   waiting does not hold back one with a single process. A test's time and `--test-timeout` start once it has its slot.
 - A worker of `--workers` keeps its slot for as long as there is work for it: over all its units, and over the processes that follow one another
-  (`--recycle-*`, `--isolate-classes`, a crash), each starting on the slot of the one before, which may still be ending. A worker that finds no slot free waits without taking a
-  test, so the others run the suite meanwhile, and stops waiting when they have emptied the queue. So a run with workers does not take turns: what starts after it gets the slots it
+  (`--recycle-*`, `--isolate-classes`, a crash), each starting on the slot of the one before, which may still be ending. While an isolated test or a `--retry-isolated` rerun has a process of its own on that slot,
+  the worker's shared one waits, idle, in a place among the waiting processes below, or ends when none is free. A worker that finds no slot free waits without taking a
+  test (its process boots once it has a slot, even while the suite is still being listed), so the others run the suite meanwhile, and stops waiting when they have emptied the queue. So a run with workers does not take turns: what starts after it gets the slots it
   leaves, and more as its queue runs out. Where short runs should not wait for a long one, start it with fewer workers than N.
 - `auto` is one process a core (the table above), or what the machine's memory holds. Memory in use does not count, so runs
   that start one after another get the same N. With a number, `-j` is N unless given; with `auto` it is what it is without
   a budget, N at most. `--shards auto`, `--workers auto` and `-j auto` are at most N.
 - Waiting for a slot is neither busy nor idle time in "What bounded a run": the run says how long its slots waited, and names the
-  budget as its limit when that is what held it back.
+  budget as its limit when that is what held it back. A worker's wait counts once there are units to run, not while the suite is listed.
 - Processes booted ahead (`--prewarm`, with `--workers` too) boot only on slots nobody waits for, always leaving one free. Booted, they use no core
-  and hold no slot, but a place among at most twice N waiting processes over all runs, for their memory. When tests
+  and hold no slot, but a place among at most twice N waiting processes over all runs (fewer when memory holds fewer). So N
+  bounds the processes at work; with those waiting there can be up to three times N in memory. When tests
   fill the budget nothing is booted ahead: the boot then happens on the test's slot, as with `--prewarm off`.
 - Give every run the same number: each compares the slots in use with its own N, so a run with a smaller one that is first
   in line holds up all others until that few are in use. `auto` is the same for runs that see the same machine; for
@@ -350,7 +352,7 @@ what bounded this run:
 
 | Line | What it counts |
 |---|---|
-| slots | `-j`, `--workers`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing and a fill of the APKs' caches included; a worker's process has its slot from its first unit to its exit, or until the next process takes over |
+| slots | `-j`, `--workers`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing and a fill of the APKs' caches included; a worker's process has its slot from its first unit to its exit, or until the next process takes over, an isolated test's for that test included |
 | CPU | user + system seconds of every process the run started, each counted once: retries, the listing, the caches' fill, processes started after a crash, and pooled ones that got no test. "With the machine's other work" is the whole machine's, from its own counters |
 | memory | the largest process's peak resident size (on a Mac its peak footprint too, which still counts the pages the system compressed), and the sum of the peaks of the processes alive at one time. That sum is an upper bound: the peaks need not coincide, and file pages the processes share count in each |
 | time | from the start to the first test (listing, a first run's fill, and boot), and the tail: from the last moment every slot was busy to the end |

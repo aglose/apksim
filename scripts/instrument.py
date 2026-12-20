@@ -1590,7 +1590,12 @@ def size_run_on(a, error, size):
             if gate and gate.slots < n:
                 n, why = int(gate.slots), f"{why}, APKSIM_JOBS={gate.slots:g}"
             setattr(a, option, n)
-            print(f"{why}: {n} {word}{'s' if n > 1 else ''}", file=sys.stderr)
+            ahead = ""
+            if option == "workers" and a.prewarm is None:  # (as many as workers, unless memory holds fewer)
+                fit = capacity.ahead(size(), n)
+                if fit is not None and fit < n:
+                    a.prewarm, ahead = str(fit), f", at most {fit} booted ahead"
+            print(f"{why}: {n} {word}{'s' if n > 1 else ''}{ahead}", file=sys.stderr)
     if a.j in (None, "auto") and not a.isolate:
         a.j = 1  # (not used)
     elif a.j is None and gate and os.environ["APKSIM_JOBS"] != "auto":

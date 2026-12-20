@@ -45,7 +45,7 @@ class Worker:
     """One --test-worker process: request() gives it a unit and reads what it prints until that unit's end line (or
     the end of its output, if it died), end() closes its stdin and waits for it. For accounting.py a process has its
     worker's slot from its first unit (or the listing, a turn of its own) to leave(): its exit, or sooner when the worker
-    goes on with the next process while this one finishes."""
+    goes on with another process while this one finishes or waits (Run.park)."""
 
     def __init__(self, core, args, slots=()):
         """[slots]: instrument.py's slots_ahead() for one booted ahead."""
@@ -257,7 +257,8 @@ def plan(core, tests, timings, a, alone):
 class Run:
     """A --workers run. With APKSIM_JOBS (capacity.py) each worker has a slot of the machine's budget while it has work:
     from its first process's start, over the units and the processes that follow one another, until the queue is empty. One
-    that cannot have a slot yet waits for it with no unit in hand, and gives up when the others have emptied the queue."""
+    that cannot have a slot yet waits for it with no unit in hand, from the start of the run (a process boots as soon as
+    it has one, while the suite is still being listed), and gives up when the others have emptied the queue."""
 
     def __init__(self, core, a, passthrough):
         self.core, self.a = core, a
@@ -270,6 +271,8 @@ class Run:
         self.numbers = [0] * a.workers  # how many processes each has had
         self.slots = [None] * a.workers  # with APKSIM_JOBS: each worker's slot
         self.asked = [None] * a.workers  # since when one has gone without (time.time())
+        self.listing, self.needed, self.units_at = False, a.workers, None  # no units yet; workers there is work for; when units came
+        self.boarding = {}  # {worker: the thread that gets it a slot and a process while the suite is listed}
         self.spares, self.processes, self.started = collections.deque(), 0, []  # .started: those not ended yet
         self.barren = {}  # {class: how many processes ended in it with no result, since it gave one}
         self.silent = set()  # the classes of the processes that ended with no result, since any unit gave one
@@ -280,17 +283,39 @@ class Run:
     # ------------------------------------------------------------ processes
 
     def hold(self, w, wait=True):
-        """Whether worker [w] has its slot of APKSIM_JOBS: waited for as long as the queue holds a unit, or not at all."""
+        """Whether worker [w] has its slot of APKSIM_JOBS: waited for as long as the queue holds a unit, or will, or not
+        at all. What goes by before there are units keeps no work back, and is no wait for accounting.py."""
         gates = self.core.GATES
         if not gates or self.slots[w]:
             return True
         self.asked[w] = self.asked[w] or time.time()
         # (the queue is read without the lock, which top_up holds around a call of the gate)
-        self.slots[w] = gates[0].take(wanted=lambda: self.queue and not self.broken) if wait else gates[0].try_take()
+        self.slots[w] = gates[0].take(wanted=lambda: self.wants(w)) if wait else gates[0].try_take()
         if wait or self.slots[w]:
-            self.core.waited(self.asked[w], time.time() - self.asked[w])
+            now = time.time()
+            since = max(self.asked[w], self.units_at or now)
+            self.core.waited(since, max(0.0, now - since))
             self.asked[w] = None
         return bool(self.slots[w])
+
+    def wants(self, w):
+        return bool((self.listing or self.queue) and w < self.needed and not self.broken)
+
+    def board(self, w):
+        """While the suite is listed (on a machine's first run the APKs' caches are filled first: seconds): waits for worker
+        [w]'s slot, and boots its process on it."""
+        try:
+            if self.hold(w):
+                if self.wants(w):
+                    self.live[w] = self.take_process(w)
+                else:
+                    self.let_go(w)
+        except BaseException as e:
+            self.fail(e)
+
+    def boarded(self, w):
+        if w in self.boarding:
+            self.boarding[w].join()
 
     def let_go(self, w):
         slot, self.slots[w] = self.slots[w], None
@@ -313,10 +338,29 @@ class Run:
             proc = self.spares.popleft() if self.spares else None
             self.numbers[w] += 1
         if proc:
-            self.core.release(proc.slots)  # (the worker's own slot covers what is left of its boot)
+            self.unpark(proc)  # (the worker's own slot covers what is left of its boot)
         proc = proc or self.start(fills)
         proc.name = (w + 1, self.numbers[w])
         return proc
+
+    def park(self, w, proc):
+        """Worker [w]'s process [proc] waits, idle, while a process of its own runs the worker's next test: that one has the
+        slot's time, for accounting.py, and with APKSIM_JOBS this one needs a place among the waiting processes of every
+        run, as one booted ahead does. With none free it ends, and the worker starts another when it needs one."""
+        proc.leave()
+        if not self.core.GATES or proc.slots:
+            return
+        place = self.core.GATES[1].try_take()
+        if place:
+            proc.slots = (place,)
+        else:
+            self.live[w] = None
+            self.retire(proc)
+
+    def unpark(self, proc):
+        """[proc] gets work: it gives back what it held to boot ahead, or to wait."""
+        self.core.release(proc.slots)
+        proc.slots = ()
 
     def worn(self, proc, more=0):
         """Whether --recycle-tests or --recycle-seconds ends [proc] before [more] more tests."""
@@ -518,6 +562,7 @@ class Run:
 
     def work(self, w):
         """Worker [w]'s thread."""
+        self.boarded(w)
         try:
             self.take_units(w)
         except BaseException as e:
@@ -556,6 +601,8 @@ class Run:
                 if proc and not proc.units:  # its own has done nothing yet, not even the listing
                     self.live[w] = None
                 else:
+                    if proc:
+                        self.park(w, proc)
                     proc = self.take_process(w)
                 self.top_up()
                 if self.run_unit(proc, unit):
@@ -565,6 +612,7 @@ class Run:
                 self.retire(proc)
                 proc = None
             proc = self.live[w] = proc or self.take_process(w)
+            self.unpark(proc)
             self.top_up()
             if not self.run_unit(proc, unit):
                 self.live[w] = None
@@ -603,6 +651,7 @@ class Run:
             if not units:  # (no test affected, or a machine's share that is empty)
                 return []
         fills = tests is None and self.core.prepares(a)  # (else the process that listed them has filled the caches)
+        self.listing = tests is None
         try:
             for w in range(min(a.workers, len(units)) if units else a.workers):
                 if w == 0 and self.core.GATES:  # (this run's first slot: whatever the queue holds)
@@ -613,31 +662,39 @@ class Run:
                     self.live[w] = self.take_process(w, fills and w == 0)
         except Exception as e:  # (no launcher, or no processes or files left: reported as a later start's failure is)
             self.fail(e)
-        if tests is None and not self.broken:
-            tests = self.list_suite(fills)
-            units = plan(self.core, tests, timings, a, alone) if tests is not None else []
-            print(f"the suite was listed after {time.time() - start:.1f} s", file=sys.stderr)
+        try:
+            if tests is None and not self.broken:
+                self.boarding = {w: threading.Thread(target=self.board, args=(w,)) for w in range(a.workers) if not self.live[w]}
+                for t in self.boarding.values():
+                    t.start()
+                tests = self.list_suite(fills)
+                units = plan(self.core, tests, timings, a, alone) if tests is not None else []
+                print(f"the suite was listed after {time.time() - start:.1f} s", file=sys.stderr)
+        finally:
+            self.needed, self.units_at = min(a.workers, len(units or ())), time.time()
+            self.queue.extend(units or ())
+            self.listing = False  # (last: a worker in line for a slot sees the queue filled)
         if units:
-            self.queue.extend(units)
             own = sum(1 for u in units if u.alone)
             recycle = [f"{a.recycle_tests} tests"] if a.recycle_tests else []
             recycle += [f"{a.recycle_seconds:g} s"] if a.recycle_seconds else []
             print(f"{sum(len(u.tests) for u in units)} tests in {len(units)} units"
                   + (f" ({own} of them a test in a process of its own)" if own else "") + f", {a.workers} workers"
                   + (f", each process for up to {' or '.join(recycle)}" if recycle else ""), file=sys.stderr)
-            for w in range(len(units), a.workers):  # more workers than units: their processes and slots are free now
+            threads = [threading.Thread(target=self.work, args=(w,)) for w in range(self.needed)]
+            for t in threads:
+                t.start()
+            for w in range(self.needed, a.workers):  # more workers than units: their processes and slots are free now
+                self.boarded(w)
                 proc, self.live[w] = self.live[w], None
                 if proc:
                     self.retire(proc, last=w)
-            threads = [threading.Thread(target=self.work, args=(w,)) for w in range(min(a.workers, len(units)))]
-            for t in threads:
-                t.start()
             for t in threads:
                 t.join()
             ends = [t for t in self.idle_at if t] or [time.time()]
             print(f"{a.workers} workers ran {HANDED[0]} units in {self.processes} processes; the first was out of work "
                   f"{max(ends) - min(ends):.1f} s before the last ({time.time() - start:.1f} s in all)", file=sys.stderr)
-        for t in list(self.enders):
+        for t in list(self.boarding.values()) + list(self.enders):
             t.join()
         if self.broken:
             self.give_up(tests)
