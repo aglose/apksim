@@ -72,6 +72,7 @@ CHECKS = [
     ("Coverage of changed lines", [sys.executable, "scripts/coverage-diff-check.py"]),
     ("Device profile converter", [sys.executable, "scripts/device-profile-json-check.py", "--converter-only"]),
     ("Release promotion", [sys.executable, "scripts/promote-release-check.py"]),
+    ("serve-audio-check self-test", [sys.executable, "scripts/serve-audio-check.py", "--self-test"]),
     ("Approval of outside pull requests", [sys.executable, "scripts/outside-approval.py", "--self-test"]),
 ]
 
