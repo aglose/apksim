@@ -897,6 +897,8 @@ device_slot() {
     mkdir -p "$OUT/fill" && cp "$APK" "$OUT/fill/app.apk" && cp "$tests" "$OUT/fill/test.apk"
     docker run --rm --init --platform "$PLATFORM" -v "$OUT/fill:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
       /checks/class-cache-fill-check.sh /opt/apksim/work app.apk test.apk apksim
+  elif [[ -n "${CI:-}" ]]; then echo "no androidTest APK at $tests for the class cache fill check" >&2; return 1
+  else echo "class cache fill check skipped: no androidTest APK at $tests"
   fi
 }
 device_net_cache_crossapp() {

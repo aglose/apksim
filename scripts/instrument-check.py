@@ -82,6 +82,7 @@ def fake():
         with open(os.path.join(state, "prepared"), "a") as f:
             f.write(f"{'list' if e.get('log') == 'true' else 'fill'}\n")
         print("[apksim] prepare: " + ("the caches of 3 DEX files are filled already" if sc == "prepare-filled"
+                                      else "stopped, the rest is translated on demand: held" if sc == "prepare-stopped"
                                       else "12 classes of 2 of 3 DEX files translated (40 ms)"), file=sys.stderr)
         if e.get("log") != "true":
             return
@@ -551,6 +552,7 @@ SCENARIOS = {
     # the option lists or runs without it.
     "prepare-isolate": (0, 10, 9, []),
     "prepare-filled": (0, 10, 9, []),
+    "prepare-stopped": (0, 10, 9, []),  # another process's fill is stuck: the tests run all the same, and the run says so
     "prepare-off": (0, 10, 9, []),
     "prepare-one-at-a-time": (0, 10, 9, []),
     "prepare-shards": (0, 3, 9, []),
@@ -592,7 +594,7 @@ SCENARIOS = {
     "exec-docker": (0, 1, 9, []),
     "group-at-exit": (1, 7, 12, [f"(run)#incomplete (the group starting at p.C00{c}#m0)" for c in range(3)]),
 }
-PREPARED = {"prepare-isolate": "list", "prepare-filled": "list", "prepare-shards": "fill", "prepare-container-volume": "list"}
+PREPARED = {"prepare-isolate": "list", "prepare-filled": "list", "prepare-stopped": "list", "prepare-shards": "fill", "prepare-container-volume": "list"}
 # --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
 # entries, failed entries). One process lists the suite and goes on to run it.
 WORKERS = {
@@ -1144,7 +1146,8 @@ def run_scenario(item):
             (f"caches filled by {prepared}, expected {PREPARED.get(sc, 'none')}", sc.startswith("prepare")
              and prepared != ([PREPARED[sc]] if sc in PREPARED else [])),
             ("what --prepare did is " + ("said" if "first run of these APKs" in r.stderr else "not said"), sc.startswith("prepare")
-             and ("first run of these APKs here: 12 classes" in r.stderr) != (sc in PREPARED and sc != "prepare-filled")),
+             and ("first run of these APKs here: 12 classes" in r.stderr) != (sc in PREPARED and sc not in ("prepare-filled", "prepare-stopped"))),
+            (f"a stuck fill is said: {r.stderr[-200:]}", sc == "prepare-stopped" and "caches stopped, the rest is" not in r.stderr),
             (f"{r.stderr.count('empty class cache')} words on the containers' empty cache", sc.startswith("prepare")
              and r.stderr.count("empty class cache") != (sc == "prepare-container")),
             ("no pooled process", isolated and sc != "init-error-incomplete-isolate" and not pooled),

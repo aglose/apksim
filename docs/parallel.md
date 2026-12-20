@@ -329,18 +329,20 @@ machine that has not run the APK pair yet, test processes started together each 
 compiled nothing yet, on their first tests' clocks, and lost part of one another's work when they saved it.
 
 `instrument.py` now fills the caches once, before several processes run tests (`--isolate` with `-j` over 1, or
-`--shards`): the process that lists the suite translates every class of both APKs on the machine's idle cores meanwhile
+`--shards`): the process that lists the suite translates every class of both APKs meanwhile, on two thirds of the cores
 (`--shards` without `--timings` has no listing, so a process of its own does it), and says so when there was something to do:
 
 ```
 first run of these APKs here: 60989 classes of 24 of 48 DEX files translated (1473 ms) before the tests (--prepare off leaves it to them)
 ```
 
-On filled caches it costs nothing to notice. `--prepare off` leaves the caches to the tests. A run in one process is as before.
+On filled caches `--isolate` pays nothing measurable for looking, and plain `--shards` ~0.15 s (the process of its own). `--prepare off` leaves the caches to the tests. A run in one process is as before.
 
 To do it yourself, in a CI step or while an image is built: `apksim --prepare APP.apk [TEST.apk]` fills the pair's caches
 (translated classes, extracted libraries, resource tables), runs none of the APKs' code and exits 0; again, it takes
-~0.15 s. It is safe beside launches and test runs, and a second one beside it waits for the first.
+~0.15 s. It is safe beside launches and test runs, and a second one beside it waits for the first (a minute at
+most, then it fills them itself). The listing process waits 5 s for another's fill and 30 s for its own: what is not filled by then
+is translated by the tests, so filling never fails or hangs a run.
 
 **Measured** (2026-12-19, M4 Pro, 12 cores; load 6-8 from other work on the machine; arms interleaved; medians of 3). A large
 app of 61,000 classes, 79 of its UI tests in 12 processes, `--isolate --group-size 10 -j 4`:
@@ -382,20 +384,23 @@ What a job on a fresh machine is missing, and what each part is worth. Sizes are
 `--apksim "docker run ..."` (a container per process) give them one, `-v apksim-classes:/opt/apksim/work/cache/classes`, which
 `instrument.py` then fills first; without it, it says what is missing and fills nothing. On a machine that keeps its volumes, the same volume spares later jobs of the same APKs.
 
-**A Mac job** installs a release, whose first launch builds the startup cache in the background. Beside a test run that was a
-waste: the training took the tests' CPU and its cache went with the runner. So with `CI` set (as GitHub Actions and the others
-do) a test run no longer starts it, and `--prepare` never does. Measured on the release build, 121 tests in 17 groups (`--isolate --group-size 10 -j
-4`), 4 runs each, medians:
+**A Mac job** installs a release, whose first launch builds the startup cache in the background, beside the tests
+(~9 CPU-seconds, ~10 s); processes started after that use it. Whether this pays within the job depends on how many processes it
+starts. Measured on the release build with the test app's suite, `-j 4`, a new state folder each time (M4 Pro, 12 cores; the
+training's own CPU is not in the table; medians, ranges in brackets):
 
-| Startup cache | The run | Before it |
-|---|---|---|
-| trained in the background during the run (before) | 9.4 s, 46.5 CPU-s and the training's | |
-| none | 8.6 s, 46.3 CPU-s | |
-| restored | **7.1 s**, 34.4 CPU-s | the download |
-| trained first | 7.4 s, 38.3 CPU-s | 17 s, 18 CPU-s (8 s, 9 CPU-s with `APKSIM_APK_AOT=0`) |
+| Startup cache | 17 processes (121 tests, groups of 10; 4 runs, load 6-18) | 164 processes (887 tests, groups of 10; 2-3 runs, load 13-74) | A process per test (887 tests; one pair, load 20) |
+|---|---|---|---|
+| trained beside the run (the default) | 9.4 s (8.6-9.5), 46.5 CPU-s | 51.8 s (50.0-53.5), 290 CPU-s | **156 s**, 1252 CPU-s |
+| none (`APKSIM_NOCACHE=1`; with one process per test, a build that did not train) | 8.6 s (7.8-11.0), 46.3 CPU-s | 52.1 s (50.6-52.3), 317 CPU-s | 228 s, 1537 CPU-s |
+| restored | **7.1 s** (6.7-7.6), 34.4 CPU-s | **46.4 s** (46.0-46.8), 231 CPU-s | not measured |
+| trained before the run | 7.4 s (6.5-7.8), 38.3 CPU-s, after 17 s and 18 CPU-s (8 s, 9 CPU-s with `APKSIM_APK_AOT=0`) | | |
 
-With `--shards 4` the whole suite (887 tests) took 32-40 s and 44-58 CPU-seconds, two runs of each, with no order among them: for a
-few long processes the startup cache is not worth a step. For isolated tests, keep it:
+So the cache saves ~0.5-0.7 CPU-seconds a process and has paid for its making after about 20. Training beside a short run gains nothing
+(and costs less than these runs vary), beside 160 processes it about breaks even, and beside many more it is worth minutes.
+It therefore stays as it is, on CI machines too: leaving it out there was tried, and cost a process-per-test run 46% more time.
+With `--shards 4` the whole suite took 32-40 s and 44-58 CPU-seconds, two runs of each, with no order among them: for a
+few long processes the startup cache is not worth a step. For isolated tests, do not leave it to the race: keep it between jobs.
 
 ```yaml
       - run: |   # env: APKSIM_VERSION, a pinned release
@@ -420,8 +425,8 @@ cache that does not fit (another release, another folder) is ignored: processes 
 by unpacking the release again at the same path and the four paths from a tar: the JVM took 6,194 of its 13,154 classes from the restored cache. The
 workflow was not run on a hosted Mac here, whose 3-4 cores make every step slower than this table's.
 
-**A self-hosted machine** keeps its state folder, so only its first job pays. Run `apksim --train` once after each upgrade (test
-runs with `CI` set do not), and leave the rest alone: packs and APK entries unused for two weeks go by themselves, and the two
+**A self-hosted machine** keeps its state folder, so only its first job after an install or upgrade pays, and that job builds the
+startup cache (`apksim --train` builds it ahead). Leave the rest alone: packs and APK entries unused for two weeks go by themselves, and the two
 are kept under 2 GB each.
 
 ## Spending less per instance

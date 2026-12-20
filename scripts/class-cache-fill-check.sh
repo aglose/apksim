@@ -1,8 +1,9 @@
 #!/bin/bash
 # Checks filling an APK pair's caches ahead (apksim --prepare, Prepare.java, docs/parallel.md "A machine's first run") and
 # the packs test processes share (ClassCache): two fills at once translate once and both exit 0; a third does nothing;
-# the app is not run; a test run after it translates nothing; a damaged pack is filled again; and of test processes that
-# start together on an empty cache, none loses what another saved.
+# the app is not run; a test run after it translates nothing; a damaged pack is reported once by a test run and filled again;
+# a suite is listed although a process that holds the folder's locks never lets go; and of test processes that start
+# together on an empty cache, none loses what another saved.
 #   scripts/class-cache-fill-check.sh STATE APP.apk TEST.apk APKSIM
 # STATE is a state folder whose cache/classes it moves aside and puts back (in the Linux image /opt/apksim/work, with
 # APKSIM=apksim); on a Mac use a new folder: scripts/class-cache-fill-check.sh "$(mktemp -d)" app.apk test.apk ./apksim
@@ -48,10 +49,39 @@ grep -q 'INSTRUMENTATION_CODE: -1' "$OUT/t1.log" || fail "the test run did not e
 
 echo "== a pack cut short is filled again"
 P="$(find "$CLASSES" -name '*.pack' -size +100k | sort | head -1)"
-head -c 50000 "$P" > "$P.cut"; mv -f "$P.cut" "$P"
+cp "$P" "$OUT/whole.pack"
+cut_short() { head -c 50000 "$OUT/whole.pack" > "$P.cut"; mv -f "$P.cut" "$P"; }
+cut_short
+"$APKSIM" --instrument "$TEST" -e class dev.apksim.composeapp.HomeScreenTest "$APP" > "$OUT/t2.log" 2>&1 || fail "tests on the damaged pack"
+# (Once where it is read, and once more where the process saves its classes over it.)
+SAID="$(grep -c 'ignoring damaged class cache' "$OUT/t2.log" || true)"
+[[ "$SAID" -ge 1 && "$SAID" -le 3 ]] || fail "the test run spoke $SAID times of the damaged pack"
+cut_short
 "$APKSIM" --prepare "$APP" "$TEST" > "$OUT/p4.log" 2>&1 || fail "its status"
 grep -q 'ignoring damaged class cache' "$OUT/p4.log" || fail "the damaged pack was not noticed"
 grep -q 'prepare: [0-9]* classes of 1 of' "$OUT/p4.log" || fail "one pack should have been filled"
+
+echo "== a listing while a process that never lets go holds the folder's locks"
+HASH="$(dirname "$P")"
+rm -f "$HASH"/*.pack
+python3 - "$HASH" "$OUT/held" <<'PY' &
+import fcntl, sys, time
+files = [open(f"{sys.argv[1]}/{n}.lock", "a") for n in ("prepare", "save")]
+for f in files:
+    fcntl.lockf(f, fcntl.LOCK_EX)
+open(sys.argv[2], "w").close()
+time.sleep(600)
+PY
+HOLDER=$!
+for _ in $(seq 100); do [[ -e "$OUT/held" ]] && break; sleep 0.1; done
+[[ -e "$OUT/held" ]] || fail "the locks were not taken"
+"$APKSIM" --prepare --instrument "$TEST" -e log true "$APP" > "$OUT/l1.log" 2>&1 & L=$!
+for _ in $(seq 60); do kill -0 $L 2>/dev/null || break; sleep 1; done
+kill -0 $L 2>/dev/null && { kill $L; kill $HOLDER; fail "the listing waited for the locks for a minute"; }
+kill $HOLDER; wait $HOLDER 2>/dev/null || true
+wait $L || fail "the listing's status"
+grep -q 'INSTRUMENTATION_CODE: -1' "$OUT/l1.log" || fail "the listing did not end"
+grep -q 'prepare: stopped' "$OUT/l1.log" || fail "the fill did not say that it stopped"
 
 echo "== four test processes together on an empty cache keep what each translated"
 rm -rf "$CLASSES"

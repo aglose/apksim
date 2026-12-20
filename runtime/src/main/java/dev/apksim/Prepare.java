@@ -16,7 +16,8 @@ import java.nio.file.Path;
  * what they miss ({@link ClassCache#valid}), so it may run beside them.
  *
  * <p>A pack remembers that it was filled whole, so a second call costs a JVM's start and opening the files. Two calls at
- * once do not both translate: the second waits for the first's lock and finds its packs.
+ * once do not both translate: the second waits for the first's lock and finds its packs (for a minute, then it fills
+ * them itself; a listing waits 5 s and leaves them to the first, which may be a stopped process).
  */
 final class Prepare {
   private Prepare() {}
@@ -41,7 +42,7 @@ final class Prepare {
     Storage.initScratch();
     AppClasses app = Main.prepareApk(apk, ApkCache.start(Path.of(System.getProperty("apksim.cacheRoot")), apk));
     if (app == null) return;  // it said why, and ended the process
-    boolean ok = fill(app, test == null ? null : AppClasses.installTest(Path.of(test).toAbsolutePath(), app));
+    boolean ok = fill(app, test == null ? null : AppClasses.installTest(Path.of(test).toAbsolutePath(), app), false);
     ClassCache.flush();
     Storage.deleteScratch();
     Standby.halt(ok ? 0 : 1);
@@ -49,28 +50,31 @@ final class Prepare {
 
   /** Fills the caches on a thread of its own while this process lists the suite; {@link #await} before its result. */
   static void beside(AppClasses app, AppClasses tests) {
-    Thread t = new Thread(() -> fill(app, tests), "apksim-prepare");
+    Thread t = new Thread(() -> fill(app, tests, true), "apksim-prepare");
     t.setDaemon(true);
     filling = t;
     t.start();
   }
 
+  /** Waits for the fill, half a minute at most: its packs land one by one, and the listing must not hang or time out for it. */
   static void await() throws InterruptedException {
-    if (filling != null) filling.join();
+    if (filling == null) return;
+    filling.join(30_000);
+    if (filling.isAlive()) System.err.println("[apksim] prepare: stopped after 30 s, the rest is translated on demand");
   }
 
   /**
    * Fills the caches for the app and, in a test run, its test APK; a line on stderr says what there was to do. Never
    * fails the process it runs in (a listing): what could not be filled is filled on demand, as without it.
    */
-  static boolean fill(AppClasses app, AppClasses tests) {
+  static boolean fill(AppClasses app, AppClasses tests, boolean beside) {
     long t0 = System.nanoTime();
     try {
       ElfLoader.libraryDir();
-      int[] n = app.translateAll();
+      int[] n = app.translateAll(beside);
       int classes = n[0], packs = n[1], of = app.dexFiles().size();
       if (tests != null) {
-        n = tests.translateAll();
+        n = tests.translateAll(beside);
         classes += n[0];
         packs += n[1];
         of += tests.dexFiles().size();

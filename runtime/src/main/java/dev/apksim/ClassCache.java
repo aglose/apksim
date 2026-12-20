@@ -81,12 +81,13 @@ final class ClassCache {
       this.file = file;
     }
 
+    /** A pack that cannot be used holds nothing, but knows which file it was: looked at again only once that is replaced. */
     static Pack open(Path path) {
       if (!Files.isRegularFile(path)) return NONE;
+      Object file = identity(path);
       try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
-        Object file = identity(path);
         ByteBuffer b = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
-        if (b.getInt(0) != MAGIC) return NONE;
+        if (b.getInt(0) != MAGIC) return new Pack(null, 0, 0, false, file);
         int count = b.getInt(4), table = b.getInt(8);
         if (count < 0 || table < HEAD || (long) table + 8L * count != ch.size()) throw new IOException("not whole");
         // Touching the file marks it as in use for sweep(). Not a beamed instance's (its seed is read only, and the
@@ -101,7 +102,7 @@ final class ClassCache {
         return new Pack(b, count, table, b.getInt(12) == 1, file);
       } catch (IOException | RuntimeException e) {
         System.err.println("[apksim] ignoring damaged class cache " + path.getFileName() + ": " + e);
-        return NONE;
+        return new Pack(null, 0, 0, false, file);
       }
     }
 
@@ -601,15 +602,26 @@ final class ClassCache {
     unsaved++;
   }
 
-  /** Held while a process fills this folder's packs ({@link AppClasses#translateAll}); closing it lets the next one look. Null where there are no locks. */
-  FileChannel fillLock() throws IOException {
+  /** {@link #fillLock} was waited for in vain: a test APK's cache does not wait as long again after its app's. */
+  private static volatile boolean fillLockStuck;
+
+  /**
+   * Held while a process fills this folder's packs ({@link AppClasses#translateAll}); closing it lets the next one look.
+   * Null where there are no locks, and when another process held it for all of {@code waitMs} (one stopped, or on a
+   * machine slow enough): {@code orWithout} says whether to fill without it then, or not at all (an exception).
+   */
+  FileChannel fillLock(long waitMs, boolean orWithout) throws IOException, InterruptedException {
+    if (fillLockStuck) waitMs = 0;
     FileChannel ch = null;
     Files.createDirectories(dir);
     if (!Files.isWritable(dir)) throw new IOException("cannot write to " + dir);  // (a volume mounted read only)
     try {
       ch = FileChannel.open(dir.resolve("prepare.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-      ch.lock();
-      return ch;
+      boolean held = ch.tryLock() != null;
+      for (long end = System.nanoTime() + waitMs * 1_000_000; !held && System.nanoTime() < end; held = ch.tryLock() != null) Thread.sleep(20);
+      if (held) return ch;
+      fillLockStuck = true;
+      ch.close();
     } catch (IOException | RuntimeException e) {
       try {
         if (ch != null) ch.close();
@@ -618,6 +630,8 @@ final class ClassCache {
       }
       return null;
     }
+    if (!orWithout) throw new IOException("another process has been filling them for " + waitMs / 1000 + " s");
+    return null;
   }
 
   /** Saves once translating has paused for a few seconds, so writing never competes with startup. */
@@ -948,18 +962,26 @@ final class ClassCache {
 
   /**
    * The folder's save lock: one process (and in it one cache: the app's and a test APK's may be one APK's) replaces
-   * packs at a time. A process on its way out waits for it 3 s at most and then saves as before the lock, the last one
-   * winning, as it does where the file system has no locks.
+   * packs at a time. A process waits for it 3 s at most, once (a stopped process may hold it, and a fill saves a pack per DEX
+   * file), and then saves as before the lock, the last one winning, as it does where the file system has no locks.
    */
   private record Saving(FileChannel file, java.util.concurrent.locks.ReentrantLock own) implements AutoCloseable {
     private static final java.util.concurrent.locks.ReentrantLock IN_PROCESS = new java.util.concurrent.locks.ReentrantLock();
+    private static long patienceNanos = 3_000_000_000L;  // under IN_PROCESS
 
     static Saving take(Path dir) {
       IN_PROCESS.lock();
       FileChannel ch = null;
       try {
         ch = FileChannel.open(dir.resolve("save.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        for (long end = System.nanoTime() + 3_000_000_000L; ch.tryLock() == null && System.nanoTime() < end; ) Thread.sleep(5);
+        long end = System.nanoTime() + patienceNanos;
+        while (ch.tryLock() == null) {
+          if (System.nanoTime() >= end) {
+            patienceNanos = 0;
+            break;
+          }
+          Thread.sleep(5);
+        }
       } catch (IOException | RuntimeException e) {
         // no locks here: saved without one
       } catch (InterruptedException e) {

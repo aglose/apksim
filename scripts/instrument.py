@@ -1427,12 +1427,11 @@ PREPARE_SAID = []  # what prepares() said, once
 
 
 def prepared(r):
-    """Shows what a process started with --prepare did (and said of a CI machine without a startup cache). False when that
-    apksim is too old to know the option."""
-    for said in re.findall(r"^\[apksim\] no startup cache here.*$", r.stderr, re.M):
-        print(said, file=sys.stderr)
+    """Shows what a process started with --prepare did. False when that apksim is too old to know the option."""
     for said in re.findall(r"^\[apksim\] prepare: (.*)$", r.stderr, re.M):
-        if "filled already" not in said:
+        if said.startswith("stopped"):
+            print(f"filling these APKs' caches {said}", file=sys.stderr)
+        elif "filled already" not in said:
             print(f"first run of these APKs here: {said} before the tests (--prepare off leaves it to them)", file=sys.stderr)
     return not re.search(r"^unknown option --prepare", r.stderr, re.M)
 

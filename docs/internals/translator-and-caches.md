@@ -44,16 +44,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (raw copies of the entries), and renames the new file over it. Before, a process wrote what it had read at its start plus its own, so
   of the test processes that ended at the same moments the last to save lost the others' classes (the test app's packs
   were 33 MB after a first run of its suite in 4 processes at a time and 40 MB after the second). A lock not had in 3 s
-  (a stopped process holds it) is done without.
+  (a stopped process holds it) is done without, from then on at once. A damaged pack counts as empty until its file is replaced.
   *In a test run* a process looks again (at most every 50 ms a DEX file, by the file's inode and size) at a pack that
   lacked a class, for what another process has saved since: an `apksim --prepare` beside it, or its neighbours.
 - `Prepare` (`apksim --prepare [--instrument TEST.apk] APP.apk`, also written `--prepare APP.apk TEST.apk`): fills what
   a first run would fill, running none of the APKs' code: `ApkCache`'s entry, and every class of every DEX file
   translated into its pack (`AppClasses.translateAll`: a DEX file at a time, on two thirds of the cores,
-  `-Dapksim.prepareThreads`), under `prepare.lock`, so a second one beside it waits and finds the packs. A pack filled so
+  `-Dapksim.prepareThreads`), under `prepare.lock`, so a second one beside it waits and finds the packs (60 s at most, then it goes on without the lock; a listing gives up after 5 s). A pack filled so
   says it is whole, and the next call only opens the files (~0.15 s, the JVM's start included). It works out no content
   index (an index entry costs as much as translating). Exit 0, also when there was nothing to do. With `-e log true` a process lists the suite and fills
-  the caches on a thread beside it (`Prepare.beside`), ending when both are done: what `instrument.py` does
+  the caches on a thread beside it (`Prepare.beside`), ending when both are done, or 30 s after the listing (`Prepare.await`: a stuck fill once failed the listing by its `--test-timeout`): what `instrument.py` does
   (docs/parallel.md "A machine's first run"). It starts cold (not handed to a standby) and takes the launch options that change the
   translation (`--debug`, `--coverage`), which have packs of their own.
   Whole packs are 2-3 times what a suite loads (112 MB for the test app's pair, 168 MB for a large app), so

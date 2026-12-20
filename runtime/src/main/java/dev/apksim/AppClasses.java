@@ -897,15 +897,16 @@ final class AppClasses {
   /**
    * Translates every class of the APK's DEX files that their packs lack, DEX file by DEX file, each pack saved as it is
    * done ({@link Prepare}). Returns {classes translated, packs filled}; a pack filled before costs opening it.
+   * {@code beside} a listing, it gives up after 5 s of another process's fill ({@link ClassCache#fillLock}).
    */
-  int[] translateAll() throws IOException {
+  int[] translateAll(boolean beside) throws IOException {
     ensureReady();
     if (cache == null) return new int[2];
     boolean whole = true;
     for (int d = 0; d < dexes.size() && whole; d++) whole = cache.whole(d);
     if (whole) return new int[2];
     int[] out = new int[2];
-    try (FileChannel lock = cache.fillLock()) {
+    try (FileChannel lock = beside ? cache.fillLock(5_000, false) : cache.fillLock(60_000, true)) {
       int threads = Integer.getInteger("apksim.prepareThreads", Math.max(1, Runtime.getRuntime().availableProcessors() * 2 / 3));
       for (int d = 0; d < dexes.size(); d++) {
         if (cache.whole(d)) continue;  // (again under the lock: another process may have filled it)
