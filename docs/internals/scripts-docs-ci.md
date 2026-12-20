@@ -200,7 +200,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   or the failure's first line and its `kind` (vm, framework, native or other: regexes over the line and the trace's
   `Caused by:` lines, counted per run, the figure the gaps plan's ART question waits for; docs/corpus.md "Failure kinds"),
   the app's `gaps`; `--apksim` for the image; `--fail-on-drop` with
-  `corpus-run-baseline.json`; the `launch` job, weekly),
+  `corpus-run-baseline.json`; the `launch` job, weekly, [dashboard proposal](../compatibility-plan.md) and
+  [community reports](../../CONTRIBUTING.md)),
   `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the
   runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
   `library-fixture-check.sh` (CI quick check, and `--launch-only` in ci-smoke's app leg, which has no built checkout: `testapks/library-fixture`'s own

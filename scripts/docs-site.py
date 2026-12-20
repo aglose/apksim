@@ -98,6 +98,7 @@ RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 DOCS_HIDDEN = {
     "ios-simulator-parity.md",
     "corpus.md",
+    "compatibility-plan.md",
     "crawl-deps-spike.md",
     "plan.md",
     "perf-plan.md",

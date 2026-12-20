@@ -1,0 +1,46 @@
+name: App journey
+description: Propose a repeatable compatibility check or share a result for a public app
+title: "[Journey] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check existing issues first. Use the Bug form for a new crash or incorrect behavior.
+        Share only public, synthetic examples. Omit private APKs, paths, identifiers, accounts and raw logs.
+        A proposal is welcome even if you have not run it yet.
+  - type: input
+    id: app
+    attributes:
+      label: Public app and exact build
+      description: Link the public source or corpus entry. Include version, ABI and SHA-256 when available.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Starting state and steps
+      description: Include any required data, permissions, flags, simulated services and launch command.
+      placeholder: Start offline with an empty notebook. Create a note, save, leave the editor and reopen it.
+    validations:
+      required: true
+  - type: textarea
+    id: assertion
+    attributes:
+      label: Observable success condition
+      description: What would catch a failure even if the app drew a frame?
+      placeholder: The reopened note contains the exact text entered before saving.
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: Observations on apksim and Android
+      description: Give apksim version or commit, host OS and CPU, Android API and device, attempts and the first difference. Say which runs are missing.
+      placeholder: Proposed only. Neither platform tested yet.
+    validations:
+      required: true
+  - type: textarea
+    id: followup
+    attributes:
+      label: Related issues and next step
+      description: Link earlier results. Mention any help needed or whether you would like to maintain the check.

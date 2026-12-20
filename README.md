@@ -144,6 +144,10 @@ Use a real device for release verification. Check the [compatibility guide](http
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
 
+## Contributing
+
+[Pick an app journey, report a difference or contribute a fix](CONTRIBUTING.md). A repeatable example helps even without a source build.
+
 ## Building from source
 
 Use an Apple Silicon Mac with the Xcode command-line tools (`xcode-select --install`).

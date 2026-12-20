@@ -12,4 +12,7 @@ the section otherwise. The same fault usually has siblings: #799 came back as #8
 
 **Checked locally**
 
+<!-- Commands, host and before/after results. For app journeys, include the public build, starting state,
+simulated inputs, observable assertion and any Android comparison. Remove private data from all evidence. -->
+
 **Not done**
