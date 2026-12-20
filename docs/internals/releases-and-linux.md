@@ -49,6 +49,29 @@ as `Casks/apksim.rb` (it pushes with the `TAP_DEPLOY_KEY` secret: a deploy key w
 only with current Command Line Tools ("CLT does not support macOS 26" stopped it here). The cask clears the quarantine
 flag, since the release is not notarized. Homebrew 7 deprecates cask `postflight` blocks for `postflight_steps`.
 
+### Local Developer ID signing and notarization
+
+On a Mac with a Developer ID Application identity, use its hash from
+`security find-identity -v -p codesigning` as `APKSIM_SIGN_IDENTITY` for `scripts/package-release.sh`.
+It signs the staging copy before making the tarball or returning a directory. With
+`APKSIM_NOTARY_PROFILE` set too, it sends a ZIP of that tree to Apple and waits for acceptance before packaging.
+Create the profile once with `xcrun notarytool store-credentials apksim-notary` and follow the prompts.
+Keep credentials in Keychain. Neither variable is set by release.yml.
+
+For a trial on a disposable, unpacked Mac release, run
+`python3 -I scripts/sign-macos.py DIR --identity HASH` once. Then run
+`python3 -I scripts/sign-macos.py DIR --already-signed` to check signatures, adding
+`--profile apksim-notary` to submit the checked tree. The ZIP is for Apple only. The tarball has the
+same signed binaries and no stapled ticket. Check an actual quarantined install before changing the tap.
+
+The script signs the JDK and native runtime, including Conscrypt's library inside its jar, and removes
+the Intel-only sqlite4java library from the staged shadows jar. Only java gets the hardened runtime exceptions
+for JIT, executable memory and the launcher's dyld preloads. A signed 0.98.0 copy trained headlessly and
+reached first frame with `--no-network`. All 24 loader and bitmap cases in the local test APK passed across
+the default, `--move-shared-data` and `--skip-library` runs. Signature verification passed after a ZIP round trip and failed on a
+copy with the client signature removed. A production rollout still needs to cover both candidate promotion
+and the fallback tag build and to verify the final download before retiring the cask's quarantine workaround.
+
 ### Releases from candidates
 A tag used to build and check everything itself: ~20 min from tag to draft (20.6 min on average over 0.79-0.82, 22.9
 over the 20 releases to 0.82), most of it the image legs (10-14 min; crawl the longest) after a ~6 min build. Every

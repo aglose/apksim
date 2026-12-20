@@ -265,6 +265,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,
   `OPUSENC_MIN_SNR=99` failing, only JNI exports and no libopus linked; serve-and-beam.md "Opus"), `network-check.sh` and
   `network-fixture.py` (record, replay and conditions against the test app, see "Network"), `package-release.sh`,
+  `sign-macos.py` (optional local Developer ID signing and notarization, releases-and-linux.md),
   `promote-release.py` (a tag's release from main's candidate: `promote`, `candidate`, and its steps `mac`, `image`,
   `index`, `tag`, `check-image`), `promote-release-check.py` (CI quick check: it on a fake registry that wants a
   token and redirects blob reads, made-up runs and a made-up tarball, and `INERT` against release.yml's `paths-ignore`

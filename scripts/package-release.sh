@@ -123,6 +123,14 @@ printf 'work/jre\n' > "$D/work/jdk.path"
 # Marks an installed release: state goes to ~/Library/Application Support/apksim. Also what --version prints.
 printf '%s\n' "$VERSION" > "$D/work/release"
 
+# Local opt-in. Finish signing before either output path and before checksums.
+if [[ -n "${APKSIM_SIGN_IDENTITY:-}" || -n "${APKSIM_NOTARY_PROFILE:-}" ]]; then
+  [[ -n "${APKSIM_SIGN_IDENTITY:-}" ]] || fail "APKSIM_NOTARY_PROFILE requires APKSIM_SIGN_IDENTITY"
+  SIGN=(--identity "$APKSIM_SIGN_IDENTITY")
+  if [[ -n "${APKSIM_NOTARY_PROFILE:-}" ]]; then SIGN+=(--profile "$APKSIM_NOTARY_PROFILE"); fi
+  python3 -I "$ROOT/scripts/sign-macos.py" "$D" "${SIGN[@]}"
+fi
+
 cp "$TESTAPK" "$OUTDIR/apksim-testapp-$VERSION.apk"
 if [[ "${APKSIM_PACKAGE_DIR_ONLY:-0}" == 1 ]]; then
   rm -rf "$OUTDIR/$NAME"
