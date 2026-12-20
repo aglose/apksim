@@ -361,6 +361,10 @@ Shards gain less, as each translates mostly classes of its own. The same 79 test
 and 43 before). The next run finds everything there. One process on filled caches is as it was (12 tests: 2.2 s, 2.3
 CPU-seconds, 8 pairs), though it now has the whole app's packs under it rather than its own classes'.
 
+`--workers` gains nothing measurable in CPU on the test app either: 228 of its tests with `--workers 4` on an empty cache took 22-25
+CPU-seconds with the fill and 22-25 without (2026-12-20, two interleaved pairs on a loaded Mac, whose wall times say nothing). The
+first test started 1-2 s later, after the fill, and no test translates on its own clock. A large app was not measured with workers.
+
 The test app (44,900 classes) has less to gain: its whole suite with `--isolate --group-size 10 -j 4` took 428 CPU-seconds on an empty
 cache and 432 on a filled one before this (one run each).
 
