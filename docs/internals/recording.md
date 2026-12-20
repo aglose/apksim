@@ -49,7 +49,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `serve/TraceView`, `resources/dev/apksim/serve/trace-viewer.html`: `apksim rec view [FILE]`, the static trace viewer for
   `.apkrec` and zipped failure bundles (docs/trace-viewer.md; `scripts/trace-viewer-check.py`, `--update-csp` after editing its script).
 - `ReplayPlan.hosted` shares the CLI's clock, device and cutoff calculation. It takes the catalog APK
-  only after matching the package and SHA-256, extracts just the named inputs with size limits and
-  checks journal commands against the tab's allowed commands. It skips the password store, autofill,
+  only after matching the package and SHA-256. It checks the checkpoint's launch device with the same
+  predicate as journal commands before unpacking state. `deviceSpec` uses the actual size when it differs
+  from the preset name. Extraction is limited by entry name and size. Hosted replay skips the password store, autofill,
   AVI and pixel comparisons. `liveAtCutoff` switches the network after collecting the replay report.
 - `--coverage DIR` (`dex/Coverage`, `CoverageDump`, `scripts/coverage.py`): hits per method and line of `--instrument` runs, JaCoCo XML, LCOV and HTML. `coverage-diff.py` compares the merged report with a PR (scripts-docs-ci.md, docs/coverage.md).

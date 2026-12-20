@@ -29,8 +29,9 @@ to switch to real requests at the selected point. The default report records inp
 recording has no HAR, the button stays disabled until you choose **Live from the start**. This can
 repeat real actions such as submitting a form. The server's network restrictions still apply.
 
-The server needs the original build and recording. Redacted input stays masked, so a sign-in may
-give a different result. This handoff skips screen comparison. A file opened locally or dropped
+The server needs the original build and recording. It must still allow the device size saved in the
+checkpoint and any device changes up to the selected time. Redacted input stays masked, so a sign-in
+may give a different result. This handoff skips screen comparison. A file opened locally or dropped
 into the viewer stays local and has no takeover button.
 
 ## What it shows

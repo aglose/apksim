@@ -133,9 +133,18 @@ def bad_recordings(data, until):
             manifest = json.loads(source.read("manifest.json"))
             entries = {name: source.read(name) for name in ("manifest.json", "input.jsonl", "checkpoint/state.bin")}
         (folder / "meta.properties").write_text(f"rids={sid}\nexpires={int(time.time() + 300) * 1000}\n")
-        event = dict(t=manifest["checkpoint"]["uptime"], w=manifest["checkpoint"]["wall"])
+        cp = manifest["checkpoint"]
+        event = dict(t=cp["uptime"], w=cp["wall"])
+
+        # Keep the preset name. The launch options use the actual dimensions if they differ.
+        def resized(w, h):
+            device = dict(cp["device"], widthDp=w, heightDp=h, density=1)
+            return dict(manifest, checkpoint=dict(cp, device=device))
+
         for name, value, why in [
             ("manifest.json", dict(manifest, apkSha256="0" * 64), "needs its original APK"),
+            ("manifest.json", resized(420, 879), "checkpoint device"),
+            ("manifest.json", resized(100000, 100000), "checkpoint device"),
             ("input.jsonl", dict(event, cmd=["device", "100000x100000@1"]), "does not allow"),
             ("input.jsonl", dict(event, cmd=["quit"]), "does not allow"),
         ]:

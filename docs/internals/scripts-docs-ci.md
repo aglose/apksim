@@ -110,9 +110,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   fixture stopped, including comparisons at quiet and mid-touch cutoffs, a live tap after cancellation,
   the checkpoint boundary, invalid offsets, conflicting input mode and missing timestamps),
   `takeover-check.py` (ci-smoke serve leg, token, inspector and cutoff refusals, a saved session replayed into
-  Trips and a live rename in all three network modes. By hand, `--chrome` checks the report and viewer,
-  `--state DIR` checks cleanup, an APK mismatch and refused journal commands on a local test server,
-  and `--short-idle` with `serve --idle 4` checks a longer replay and idle expiry after handoff),
+  Trips and a live rename in all three network modes. It runs inside the second server's container with
+  `--state /opt/apksim/work` to check cleanup, an APK mismatch, refused checkpoint sizes and journal commands.
+  By hand, `--chrome` checks the report and viewer, and `--short-idle` with `serve --idle 4` checks a longer
+  replay and idle expiry after handoff),
   `replay-adb.py` (a flight recording replayed on a device over adb, shipped in
   releases; `replay-adb-check.py` checks its plan on a synthetic bundle, no device), `device-profile-json-check.py` (JSON device profiles, the default profile, the `wear` and `auto` presets), `beam-device-check.py` (`apksim beam
   to-device` against a stand-in `adb` and a temporary state folder), `check-device-proxy.sh [APK[=yes|no]...]` (a device

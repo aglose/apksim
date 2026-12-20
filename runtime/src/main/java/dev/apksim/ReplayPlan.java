@@ -223,6 +223,11 @@ public final class ReplayPlan {
       if (!sha256(apk).equals(m.get("apkSha256")) || !ApkCache.manifestPackage(apk).equals(m.get("package"))) {
         throw new Refused("the recording needs its original APK");
       }
+      // Check the actual launch size before unpacking the checkpoint. A resize can leave the old preset name.
+      Map<String, Object> device = map(cp.get("device"));
+      if (device != null && !allowed.test("device " + deviceSpec(device))) {
+        throw new Refused("this server does not allow the checkpoint device");
+      }
       extract(z, "checkpoint/state.bin", dir, 64 << 20);
       extract(z, "input.jsonl", dir, 64 << 20);
       long cutoff = cutoffUptime(z, cp, map(m.get("window")), until, allowed);
@@ -487,14 +492,7 @@ public final class ReplayPlan {
     }
   }
 
-  /**
-   * The launch options that give the app the checkpoint's device: the preset (or a size), appearance, locale, font
-   * scale, time zone and animator scale. The rotation is applied inside the process ({@link Replay}), before the stack
-   * is rebuilt. Older bundles have only the size, density and qualifiers.
-   */
-  static List<String> deviceOptions(Map<String, Object> d) {
-    List<String> o = new ArrayList<>();
-    if (d == null) return o;
+  private static String deviceSpec(Map<String, Object> d) {
     float density = num(d.get("density"), 2f);
     int rotation = (int) num(d.get("rotation"), 0);
     int wDp = d.get("widthDp") != null ? (int) num(d.get("widthDp"), 0) : Math.round(num(d.get("width"), 822) / density);
@@ -520,8 +518,19 @@ public final class ReplayPlan {
         if (p.widthDp() == wDp && p.heightDp() == hDp && p.density() == density) spec = n;
       }
     }
+    return spec;
+  }
+
+  /**
+   * The launch options that give the app the checkpoint's device: the preset (or a size), appearance, locale, font
+   * scale, time zone and animator scale. The rotation is applied inside the process ({@link Replay}), before the stack
+   * is rebuilt. Older bundles have only the size, density and qualifiers.
+   */
+  static List<String> deviceOptions(Map<String, Object> d) {
+    List<String> o = new ArrayList<>();
+    if (d == null) return o;
     o.add("--device");
-    o.add(spec);
+    o.add(deviceSpec(d));
     String q = d.get("qualifiers") != null ? String.valueOf(d.get("qualifiers")) : "";
     if (q.contains("-night-") || q.endsWith("-night")) {
       o.add("--appearance");
