@@ -13,6 +13,7 @@ MINIFIED_APK = "testapks/composeapp/app/build/outputs/apk/minified/app-minified.
 
 # Ordered roughly slowest-first so the parallel pool finishes with minimal tail latency.
 CHECKS = [
+    ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),
     ("Heap trim check", ["scripts/check-heap-trim.sh"]),

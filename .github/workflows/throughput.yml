@@ -1,0 +1,152 @@
+# How many instrumented tests a minute GitHub's own runners give (docs/parallel.md "Measuring a machine"): the test app's
+# androidTest suite over a grid of instrument.py configurations (scripts/throughput.py), interleaved, on an Apple Silicon
+# Mac (macos-15), on x86_64 Linux and on arm64 Linux (ubuntu-24.04 and ubuntu-24.04-arm, in the image). By hand only: it
+# takes an hour or two, says nothing about a pull request's correctness, and gates nothing.
+# Each job's table is in its summary and in the artifact throughput-OS, beside the JSON with every run; pool or print them
+# again with `scripts/throughput.py --table FILE...`. Only the standard runners, which cost a public repository nothing.
+name: throughput
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Runs of each arm
+        default: '3'
+      arms:
+        description: "Arms: one, shards[-N], groups[-N], isolate[-N] (N processes; without it, several for the machine). isolate takes far longer"
+        default: one shards groups
+
+permissions:
+  contents: read
+
+jobs:
+  # The test app and its androidTest APK: Google's Android build tools run on x86_64 Linux only, so both other machines
+  # take them from here, as in ci.yml.
+  testapp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-build
+        with:
+          runtime: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp/app/build/outputs/apk
+          retention-days: 1
+
+  # In one container of the image, where throughput.py runs beside instrument.py: the test processes are then its own
+  # children (their CPU time and memory are read directly), and they share the class cache, as docs/linux-docker.md's job does.
+  linux:
+    needs: testapp
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: read  # ci.yml's BuildKit cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-build
+        with:
+          test-app: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp/app/build/outputs/apk
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
+      - name: Build the image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          scripts/docker-build.sh apksim:throughput --platform "linux/$ARCH" \
+            --cache-from "type=registry,ref=ghcr.io/$GITHUB_REPOSITORY-candidate:buildcache-$ARCH"
+          docker buildx prune -af >/dev/null || true
+      - name: Measure
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          ARMS: ${{ inputs.arms }}
+        run: |
+          mkdir -p out
+          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk out/app.apk
+          cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk out/test.apk
+          docker run --rm --init -v "$PWD/out:/work" -v "$PWD/scripts:/opt/apksim/scripts:ro" --entrypoint python3 \
+            apksim:throughput /opt/apksim/scripts/throughput.py app.apk test.apk --rounds "$ROUNDS" --arms "$ARMS" \
+            --json throughput.json --markdown throughput.md --logs logs
+      - name: The table
+        if: always()
+        run: |
+          rm -f out/app.apk out/test.apk
+          cat out/throughput.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: throughput-${{ matrix.runner }}
+          path: out/
+          if-no-files-found: ignore
+
+  # As ci.yml's mac-native builds (no Android SDK in sight, so setup.sh builds no test app), then trained: without the
+  # startup cache every process would start slower than a user's.
+  mac:
+    needs: testapp
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Quiet the runner  # Spotlight indexes what the build writes
+        run: sudo -n mdutil -a -i off || true
+      - name: Cache JDK 24
+        uses: actions/cache@v4
+        with:
+          path: work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            mac-arm64-gradle-
+      - name: Build
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/no-sdk
+          ANDROID_SDK_ROOT: ''
+        run: scripts/setup.sh --no-train
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp/app/build/outputs/apk
+      - name: Train the startup cache
+        run: scripts/train.sh --headless
+      - name: Measure
+        env:
+          ROUNDS: ${{ inputs.rounds }}
+          ARMS: ${{ inputs.arms }}
+        run: |
+          mkdir -p out
+          python3 scripts/throughput.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk \
+            testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            --rounds "$ROUNDS" --arms "$ARMS" --json out/throughput.json --markdown out/throughput.md --logs out/logs
+      - name: The table
+        if: always()
+        run: cat out/throughput.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: throughput-macos-15
+          path: out/
+          if-no-files-found: ignore

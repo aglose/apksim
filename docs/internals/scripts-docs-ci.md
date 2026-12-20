@@ -12,7 +12,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   release, interleaved; with `--config scripts/footprint-gate.json` the idle-footprint gate against another;
   docs/startup-gate.md), `drive.py` (control channel client), `ctl.py` (find and drive running instances, app
   data), `fleet.py` (N headless instances driven through one script at once: results, readiness, memory; see
-  docs/parallel.md), `scene.py` (a scene: roles with their own APK, device and options driven step by step,
+  docs/parallel.md), `throughput.py` (tests a minute, CPU-seconds a test, cores busy and peak memory of instrument.py
+  over a grid of `--shards`, `--isolate` and groups at several concurrencies, arms interleaved as in `bench.py`; usable
+  cores and memory from the affinity and the cgroup; `--wrap CMD` puts each run under a lock and starts the clock inside
+  it, `--max-others CORES` leaves out runs beside a busy neighbour, `--table FILE...` pools `--json` files; in the Linux
+  image mounted at `/opt/apksim/scripts`, not shipped; `throughput-check.py` in CI's quick checks runs it and the real
+  `instrument.py` against a stand-in apksim, and `.github/workflows/throughput.yml` on GitHub's runners, by hand; docs/parallel.md "Measuring a machine"), `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (ci-smoke.sh keeps the instance logs from each pass as snapshot-*.log, #952; screenshot tests: screens × device/appearance/locale/fontscale matrix against
   goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; `.github/workflows/visual-diff.yml`; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
@@ -520,3 +525,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly and by hand): the image
   built, `corpus-run.py --selftest`, then every app launched in it, red when one drops below `corpus-run-baseline.json`
   twice or is not there. None is a required check; the reports are artifacts either way.
+  `.github/workflows/throughput.yml` (by hand only: `gh workflow run throughput.yml -f rounds=3 -f arms='one shards groups'`):
+  `testapp` builds the two APKs, then `linux` (`ubuntu-24.04` and `ubuntu-24.04-arm`, the image built from ci.yml's BuildKit
+  cache, `throughput.py` in one container beside `instrument.py`) and `mac` (`macos-15`, built and cached as `mac-native`,
+  then trained) measure the test app's suite. The table is each job's summary, the JSON, logs and JUnit XML its artifact.
+  Not run yet: GitHub starts a dispatched workflow only once the file is on `main` (checked with actionlint).
