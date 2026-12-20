@@ -75,6 +75,16 @@ def fake():
             return
         parts = data.decode("utf-8").split("\0")
         e.update(zip(parts[0:-1:2], parts[1::2]))
+    if "--prepare" in args:  # fills the APKs' caches: beside the listing (-e log true), or as all this process does
+        if sc.startswith("prepare-old"):  # an apksim from before the option
+            print("unknown option --prepare", file=sys.stderr)
+            sys.exit(2)
+        with open(os.path.join(state, "prepared"), "a") as f:
+            f.write(f"{'list' if e.get('log') == 'true' else 'fill'}\n")
+        print("[apksim] prepare: " + ("the caches of 3 DEX files are filled already" if sc == "prepare-filled"
+                                      else "12 classes of 2 of 3 DEX files translated (40 ms)"), file=sys.stderr)
+        if e.get("log") != "true":
+            return
     if "--test-worker" in args:
         return fake_worker(args, e, sc, state)
     fake_run(args, e, sc, state)
@@ -535,6 +545,20 @@ SCENARIOS = {
     "init-error-balanced-keep": (0, 4, 9, []),  # p.Empty is named in a shard's -e class, and runs nothing there
     "init-error-only-balanced": (0, 1, 0, []),
     "init-error-incomplete-balanced": (1, 1, 0, []),  # "listing the suite failed", and no report
+    # Filling the APKs' caches before processes run tests at once (apksim --prepare): by the listing with --isolate, by a
+    # process of its own (PREPARED) with --shards, said when there was something to fill; not with --prepare off, one
+    # process at a time, or containers with no folder over the image's cache (said once); an apksim that does not know
+    # the option lists or runs without it.
+    "prepare-isolate": (0, 10, 9, []),
+    "prepare-filled": (0, 10, 9, []),
+    "prepare-off": (0, 10, 9, []),
+    "prepare-one-at-a-time": (0, 10, 9, []),
+    "prepare-shards": (0, 3, 9, []),
+    "prepare-shards-off": (0, 3, 9, []),
+    "prepare-old": (0, 10, 9, []),
+    "prepare-old-shards": (0, 3, 9, []),
+    "prepare-container": (0, 10, 9, []),
+    "prepare-container-volume": (0, 10, 9, []),
     # --isolate --group-size 2: a listing, then each class's 3 tests in two processes (m0 and m1, then m2).
     "group": (0, 7, 9, []),
     # --group-size 3 --group-seconds 2 with every test timed at 1 s: a group ends at 2 s, so the same seven.
@@ -568,6 +592,7 @@ SCENARIOS = {
     "exec-docker": (0, 1, 9, []),
     "group-at-exit": (1, 7, 12, [f"(run)#incomplete (the group starting at p.C00{c}#m0)" for c in range(3)]),
 }
+PREPARED = {"prepare-isolate": "list", "prepare-filled": "list", "prepare-shards": "fill", "prepare-container-volume": "list"}
 # --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
 # entries, failed entries). One process lists the suite and goes on to run it.
 WORKERS = {
@@ -629,7 +654,7 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--workers 2 --replay-worker x.xml p.C#m": "in one process"}
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
-SHARDS = {"sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
+SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
           "cidfile-sharded": 2, "init-error-balanced": 3, "init-error-balanced-keep": 3, "init-error-only-balanced": 3,
           "init-error-incomplete-balanced": 3}
 # When an interrupt-* scenario sends its SIGINT: once a process hangs, or, for these, once the process being started
@@ -672,6 +697,9 @@ def extra_args(sc, d):
         return ["--isolate", "-j", "2", "--group-size", "2"]
     if sc == "account-reap":
         return ["--isolate", "-j", "3", "--reap-early", "2"]
+    if sc.startswith("prepare"):
+        return (["--isolate", "-j", "1" if sc == "prepare-one-at-a-time" else "3"] if sc not in SHARDS else []) + (
+            ["--prepare", "off"] if sc.endswith("-off") else [])
     if sc.startswith("group"):
         out = ["--isolate", "-j", "2", "--group-size", "3" if sc in ("group-seconds", "group-dies-rest") else "2"]
         if sc == "group-seconds":
@@ -904,7 +932,7 @@ def run_scenario(item):
         if sc == "interrupt-docker-cleanup":
             env["INSTRUMENT_CHECK_CLEANUP_DELAY"] = "2"
         launcher = f"{sys.executable} {os.path.abspath(sys.argv[0])} --fake"
-        if "docker" in sc or sc.startswith("cidfile"):  # (pool-docker too)
+        if "docker" in sc or sc.startswith(("cidfile", "prepare-container")):  # (pool-docker too)
             os.makedirs(os.path.join(d, "bin"))
             docker = os.path.join(d, "bin", "docker")
             with open(docker, "w") as f:
@@ -915,6 +943,8 @@ def run_scenario(item):
                 launcher = f"{docker} exec check"
             if sc.startswith("cidfile"):
                 launcher = f"{docker} run --cidfile {d}/user.cid --rm -v {d}:/work apksim:check"
+            if sc == "prepare-container-volume":
+                launcher = f"{docker} run --rm -v cache:/opt/apksim/work/cache/classes apksim:check"
         if sc == "workers-start-fails":  # (a launcher that the stand-in can remove)
             with open(os.path.join(d, "launcher"), "w") as f:
                 f.write(f'#!/bin/sh\nexec {launcher} "$@"\n')
@@ -991,7 +1021,8 @@ def run_scenario(item):
         pids = [int(n) for n in open(pids_file).read().split()] if os.path.exists(pids_file) else []
         pooled = [int(n) for n in read(os.path.join(d, "pooled")).split()]
         unused = read(os.path.join(d, "pool-unused")).split()
-        isolated = "--isolate" in xargs and "off" not in xargs
+        isolated = "--isolate" in xargs and ("off" not in xargs or sc == "prepare-off")
+        prepared = read(os.path.join(d, "prepared")).split()
         pooled_or_worker = pooled + [int(n) for n in read(os.path.join(d, "workers")).split()]
         pids += [n for n in pooled_or_worker if n not in pids]  # (every pooled process must be gone too, used or not)
         alive = [n for n in pids if still_alive(n)]
@@ -1110,6 +1141,12 @@ def run_scenario(item):
                   or ran.count("p.C000#m2") != 1)),
             ("the failure does not say the process died", sc.startswith("group-dies")
              and "apksim exited (134) while this test was running" not in texts.get("p.C000#m1", "")),
+            (f"caches filled by {prepared}, expected {PREPARED.get(sc, 'none')}", sc.startswith("prepare")
+             and prepared != ([PREPARED[sc]] if sc in PREPARED else [])),
+            ("what --prepare did is " + ("said" if "first run of these APKs" in r.stderr else "not said"), sc.startswith("prepare")
+             and ("first run of these APKs here: 12 classes" in r.stderr) != (sc in PREPARED and sc != "prepare-filled")),
+            (f"{r.stderr.count('empty class cache')} words on the containers' empty cache", sc.startswith("prepare")
+             and r.stderr.count("empty class cache") != (sc == "prepare-container")),
             ("no pooled process", isolated and sc != "init-error-incomplete-isolate" and not pooled),
             (f"{len(unused)} pooled processes closed unused, expected 6", sc == "init-error-only-isolate" and len(unused) != 6),
             ("the failure text lacks the dying process's stderr", sc == "pool-dies-waiting"

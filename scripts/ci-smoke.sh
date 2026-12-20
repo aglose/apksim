@@ -3,7 +3,7 @@
 # channel (switch to Trips, rename a trip in SQLite, check the list changed), and `--activity`. With UISERVER_APK (the test app
 # project's uiserver module) and adb on the PATH, also the adb device as a tool's on-device server uses it
 # (scripts/adb-check.py). Then the network check (scripts/network-check.sh), what a data slot keeps across launches
-# (scripts/slot-check.sh), the per-APK cache folder staying bounded (scripts/apk-cache-check.sh), screenshot tests on a small matrix
+# (scripts/slot-check.sh), an APK pair's caches filled ahead (scripts/class-cache-fill-check.sh), the per-APK cache folder staying bounded (scripts/apk-cache-check.sh), screenshot tests on a small matrix
 # (scripts/snapshot.py): goldens recorded, matched on a rerun, and a changed screen caught, and `apksim serve` in the
 # image, driven as a browser tab would (scripts/serve-check.py). The crawler (scripts/crawl-check.py) explores the test app's screens. Screens, logs and snapshot reports go to OUT.
 #   scripts/ci-smoke.sh IMAGE APK OUT [UISERVER_APK]
@@ -890,6 +890,14 @@ if part device; then
 device_slot() {
   # A data slot's /sdcard and Settings values across launches, a container each, the app data on a shared volume.
   SLOTCHECK_PORT=7480 "$ROOT/scripts/slot-check.sh" "$APK" "$OUT/slot" "$IMAGE"
+  # The pair's caches filled ahead (apksim --prepare) and the packs processes started together share, when the
+  # androidTest APK was built beside the APK.
+  local tests; tests="$(dirname "$APK")/../androidTest/debug/app-debug-androidTest.apk"
+  if [[ -f "$tests" ]]; then
+    mkdir -p "$OUT/fill" && cp "$APK" "$OUT/fill/app.apk" && cp "$tests" "$OUT/fill/test.apk"
+    docker run --rm --init --platform "$PLATFORM" -v "$OUT/fill:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
+      /checks/class-cache-fill-check.sh /opt/apksim/work app.apk test.apk apksim
+  fi
 }
 device_net_cache_crossapp() {
   # The app's network recorded against a fixture server, replayed without it, offline and slow (docs/network.md).

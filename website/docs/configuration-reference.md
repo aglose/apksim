@@ -73,3 +73,5 @@ The per-APK cache is keyed by contents, so a copy or re-download of the same bui
 - An entry a running instance uses is never removed.
 - Entries from earlier versions (`NAME.apk-MTIME`, no `in-use.lock`) go only after 14 days unused.
 - It is safe to delete while nothing runs.
+
+Translated classes are kept to 2 GB too (`--jvm -Dapksim.classCacheMB=N`), the packs used longest ago going first.

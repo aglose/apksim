@@ -894,6 +894,53 @@ final class AppClasses {
     }
   }
 
+  /**
+   * Translates every class of the APK's DEX files that their packs lack, DEX file by DEX file, each pack saved as it is
+   * done ({@link Prepare}). Returns {classes translated, packs filled}; a pack filled before costs opening it.
+   */
+  int[] translateAll() throws IOException {
+    ensureReady();
+    if (cache == null) return new int[2];
+    boolean whole = true;
+    for (int d = 0; d < dexes.size() && whole; d++) whole = cache.whole(d);
+    if (whole) return new int[2];
+    int[] out = new int[2];
+    try (FileChannel lock = cache.fillLock()) {
+      int threads = Integer.getInteger("apksim.prepareThreads", Math.max(1, Runtime.getRuntime().availableProcessors() * 2 / 3));
+      for (int d = 0; d < dexes.size(); d++) {
+        if (cache.whole(d)) continue;  // (again under the lock: another process may have filled it)
+        int dex = d, defs = dexes.get(d).classDefsSize;
+        AtomicInteger next = new AtomicInteger(), done = new AtomicInteger();
+        Runnable work = () -> {
+          DexFile view = dexes.get(dex).view();
+          for (int from; (from = next.getAndAdd(32)) < defs; ) {
+            for (int i = from; i < Math.min(from + 32, defs); i++) {
+              String t = view.className(i), name = t.substring(1, t.length() - 1);
+              int[] at = find(name);
+              if (at == null || at[0] != dex || at[1] != i) continue;  // an earlier DEX file's class wins
+              if (cache.has(dex, name, this::answer, null)) continue;
+              if (translateOne(view, at, name, false, true) != null) done.incrementAndGet();
+            }
+          }
+        };
+        Thread[] workers = new Thread[Math.min(threads, 1 + defs / 32)];
+        for (int i = 0; i < workers.length; i++) {
+          workers[i] = new Thread(work, "apksim-prepare-" + i);
+          workers[i].setDaemon(true);
+          workers[i].start();
+        }
+        for (Thread w : workers) w.join();
+        cache.saveWhole(dex);
+        out[0] += done.get();
+        out[1]++;
+      }
+      cache.tidy();
+    } catch (InterruptedException e) {
+      throw new IOException("interrupted");
+    }
+    return out;
+  }
+
   byte[] translate(String internalName) {
     int[] at = find(internalName);
     if (at == null) return null;

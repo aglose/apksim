@@ -37,6 +37,28 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   bits of a hash in two one-byte answers, so a changed hierarchy leaves a stale entry in use once in ~16,000).
   `<package>.classes` lists what the app loaded, so worker threads pre-translate the classes of changed DEX files once
   the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.
+  *A pack* ("AXC2", `ClassCache.Pack`) is mapped, not read: its classes one after another, then a table of name hashes
+  and offsets sorted by hash, in which a class is found when it is asked for. The old format was read whole into a map
+  as the pack was opened, which a pack holding every class of its DEX file made dear for each test process.
+  *Saves merge*: a save takes `save.lock` in the folder, reads the pack that is there then and adds its classes to it
+  (raw copies of the entries), and renames the new file over it. Before, a process wrote what it had read at its start plus its own, so
+  of the test processes that ended at the same moments the last to save lost the others' classes (the test app's packs
+  were 33 MB after a first run of its suite in 4 processes at a time and 40 MB after the second). A lock not had in 3 s
+  (a stopped process holds it) is done without.
+  *In a test run* a process looks again (at most every 50 ms a DEX file, by the file's inode and size) at a pack that
+  lacked a class, for what another process has saved since: an `apksim --prepare` beside it, or its neighbours.
+- `Prepare` (`apksim --prepare [--instrument TEST.apk] APP.apk`, also written `--prepare APP.apk TEST.apk`): fills what
+  a first run would fill, running none of the APKs' code: `ApkCache`'s entry, and every class of every DEX file
+  translated into its pack (`AppClasses.translateAll`: a DEX file at a time, on two thirds of the cores,
+  `-Dapksim.prepareThreads`), under `prepare.lock`, so a second one beside it waits and finds the packs. A pack filled so
+  says it is whole, and the next call only opens the files (~0.15 s, the JVM's start included). It works out no content
+  index (an index entry costs as much as translating). Exit 0, also when there was nothing to do. With `-e log true` a process lists the suite and fills
+  the caches on a thread beside it (`Prepare.beside`), ending when both are done: what `instrument.py` does
+  (docs/parallel.md "A machine's first run"). It starts cold (not handed to a standby) and takes the launch options that change the
+  translation (`--debug`, `--coverage`), which have packs of their own.
+  Whole packs are 2-3 times what a suite loads (112 MB for the test app's pair, 168 MB for a large app), so
+  `ClassCache.capPacks` keeps the folder under 2 GB (`-Dapksim.classCacheMB`), dropping the packs used longest ago, never one used
+  within the hour; it runs with the sweep after a save or a fill. `scripts/class-cache-fill-check.sh` checks all of it.
   The runtime hash (the folder's name) covers what a translation depends on, not the whole of apksim
   (`ClassCache.keyPart`): the entries of `dev/apksim/dex/`, `AppClasses` and `ClassCache` (and their nested classes),
   the stand-ins outside `dev/apksim/` an app's code may call (window extensions, GLES, wearable: what a translation

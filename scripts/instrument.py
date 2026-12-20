@@ -4,6 +4,7 @@
 Usage: instrument.py APP.apk TEST.apk [--isolate [--run-ignored] [--prewarm on|off|N]
                       [--group-size N [--group-seconds T] [--isolate-classes REGEX]... [--retry-isolated N]]] [-j N] [--shards N [--timings XML]... [--shard I]] [--xml FILE]
                      [--workers N [--recycle-tests N] [--recycle-seconds T] | --replay-worker XML CLASS#METHOD]
+                     [--prepare on|off]
                      [--record-deps FILE | --affected-by FILE (--changed PATH... | --diff REV) [--ignore GLOB]...]
                      [-e KEY VALUE]... [--apksim CMD] [--bundles DIR [--bundles-local PATH] [--shard-label NAME]] [--test-timeout SEC]
                      [--record failed|all --record-dir DIR [--record-local PATH] [--record-size WxH] [--record-fps N]
@@ -73,6 +74,11 @@ share. --recycle-tests N or --recycle-seconds T ends a process after that many t
 queue. A class that cannot run (initializationError) fails, as in one process. Each JUnit entry says where
 the test ran (apksim.worker, worker_process, worker_unit, worker_position), and
 --replay-worker XML CLASS#METHOD runs that test again after the tests its worker ran before it, in one process.
+--prepare on|off (default on; only where processes run at once, --isolate with -j over 1 or --shards): the APKs' caches
+(translated classes, libraries, resources) are filled once before the tests, by the process that lists the suite or one
+of its own (apksim --prepare), and the run says so when there was something to fill. Left to the tests, processes
+started together on an empty cache each translate the same classes, on their first tests' clocks. With `--apksim "docker run
+..."` only when a folder is mounted over the image's cache (docs/parallel.md "A machine's first run").
 --grant-permissions: every test starts with the runtime permissions the app's manifest asks for granted, as after the
 `adb install -g` Android Gradle's connected tests do (apksim's --permissions grant); without it they start denied.
 --test-timeout SEC (default 900, 0 for none): a process that goes SEC seconds without a test starting or ending (a
@@ -1262,7 +1268,7 @@ def drop_class_errors(a, tests):
 
 def list_suite(a, passthrough):
     """The suite as a.e names it, listed by apksim (`-e log true`): [(class, method)], or exits if it cannot be listed."""
-    listed = apksim(a.app, a.test, listing_args(a), passthrough)
+    listed = list_process(a, passthrough)
     why = incomplete(listed, parse(listed.stdout))
     if why:
         sys.stderr.write(listed.stderr[-4000:])
@@ -1396,6 +1402,57 @@ def unit_results(unit, r, elapsed):
     return out
 
 
+CACHE_IN_IMAGE = "/opt/apksim/work"  # the Linux image's state folder: its cache goes with the container
+
+
+def prepares(a):
+    """Whether this run fills the APKs' caches ahead (apksim --prepare): tests in several processes at once, which on an
+    empty cache would each translate the same classes on their first test's clock (docs/parallel.md "A machine's first
+    run"). Not for a `--apksim "docker run ..."` with no folder mounted over the image's cache: what one container fills,
+    the next does not have. That is said once, when there will be many."""
+    if a.prepare == "off" or not (a.isolate and a.j > 1 or a.shards > 1 and a.shard is None):
+        return False
+    run = container_run(LAUNCHER)
+    if run is None or any(CACHE_IN_IMAGE in w and (":" in w or "=" in w) for w in LAUNCHER[run:]):
+        return True
+    if a.isolate and not PREPARE_SAID:
+        PREPARE_SAID.append(True)
+        print(f"every container starts with an empty class cache and translates the APKs' classes again: mount a folder "
+              f"over it (-v apksim-cache:{CACHE_IN_IMAGE}/cache/classes), or run this script inside one container "
+              "(docs/parallel.md)", file=sys.stderr)
+    return False
+
+
+PREPARE_SAID = []  # what prepares() said, once
+
+
+def prepared(r):
+    """Shows what a process started with --prepare did (and said of a CI machine without a startup cache). False when that
+    apksim is too old to know the option."""
+    for said in re.findall(r"^\[apksim\] no startup cache here.*$", r.stderr, re.M):
+        print(said, file=sys.stderr)
+    for said in re.findall(r"^\[apksim\] prepare: (.*)$", r.stderr, re.M):
+        if "filled already" not in said:
+            print(f"first run of these APKs here: {said} before the tests (--prepare off leaves it to them)", file=sys.stderr)
+    return not re.search(r"^unknown option --prepare", r.stderr, re.M)
+
+
+def list_process(a, passthrough):
+    """The listing process (apksim's result). In a run of many processes it fills the APKs' caches meanwhile, in the time
+    the first of them take to boot: one JVM translating every class, rather than each of them the ones it loads."""
+    if prepares(a):
+        r = apksim(a.app, a.test, listing_args(a), passthrough + ["--prepare"])
+        if prepared(r):
+            return r
+    return apksim(a.app, a.test, listing_args(a), passthrough)
+
+
+def prepare(a, passthrough):
+    """The same in a process of its own, for shards no listing comes before."""
+    if prepares(a):
+        prepared(apksim(a.app, a.test, [], passthrough + ["--prepare"]))
+
+
 def start_pool(a, passthrough):
     """--isolate's pool of pre-warmed processes (--prewarm on), or None."""
     # Twice -j: a pool of -j often had its next process still booting when a short test ended (docs/test-pool.md).
@@ -1491,6 +1548,9 @@ def main():
                    help="--isolate: keep test processes booted ahead (2 x -j of them with on, the default, else N), each "
                         "booting what no test decides and then taking one test (docs/test-pool.md). --workers: processes booted "
                         "ahead for recycling and --isolate-classes (on: as many as workers)")
+    p.add_argument("--prepare", choices=("on", "off"), default="on",
+                   help="fill the APKs' caches once before several processes run tests (on, the default: the first run of an "
+                        "APK on a machine pays for it, the next ones a fraction of a second; off: each process fills what it uses)")
     p.add_argument("--group-size", type=int, metavar="N",  # (None becomes 1 in workers.check)
                    help="--isolate: a process runs up to N tests of one class, then exits (default 1: a process per test); "
                         "--workers: a unit's largest size")
@@ -1645,6 +1705,8 @@ def main():
         print(f"{a.shards} shards, one process each, " + ("all at once" if a.shard is None else f"running shard {a.shard}"),
               file=sys.stderr)
 
+        prepare(a, passthrough)
+
         def shard(i):
             sa = argparse.Namespace(**vars(a))
             sa.e = a.e + [("numShards", str(a.shards)), ("shardIndex", str(i))]
@@ -1663,7 +1725,7 @@ def main():
         print(f"{len(tests)} tests, {a.j} at a time, each in its own process", file=sys.stderr)
     else:
         pool = start_pool(a, passthrough)  # (its processes boot while the suite is listed)
-        listed = apksim(a.app, a.test, listing_args(a), passthrough)
+        listed = list_process(a, passthrough)
         note_ignored(a, parse(listed.stdout))
         tests = drop_class_errors(a, [(c, m) for c, m, _, _ in parse(listed.stdout)])
         why = incomplete(listed, parse(listed.stdout))

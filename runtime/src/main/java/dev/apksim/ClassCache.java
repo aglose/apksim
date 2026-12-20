@@ -49,11 +49,128 @@ import java.util.zip.ZipFile;
  * file changed on other threads while the framework starts ({@link #hints}).
  */
 final class ClassCache {
-  private static final int MAGIC = 0x41584331; // "AXC1"
+  private static final int MAGIC = 0x41584332; // "AXC2"
   /** An owner's answer: an app class, an app interface, or not an app class (the framework, which is fixed). */
   static final byte CLASS = 0, INTERFACE = 1, NOT_APP = 2;
 
   private record Entry(ByteBuffer pack, int offset, int length, String[] owners, byte[] answers) {}
+
+  /**
+   * A pack file, mapped: the magic, the number of classes, where the table is, whether every class of the DEX file was
+   * translated into it ({@link #whole}, 1 or 0); the classes (name, recorded answers,
+   * bytes) one after another; the table, a name's hash and its class's offset, sorted by hash. A class is read when it is asked
+   * for: reading every entry into a map as the pack was opened cost each test process its packs' whole size in strings
+   * (a pack holds what every test loaded, or the whole DEX file once `apksim --prepare` filled it), for the part it uses.
+   */
+  private static final class Pack {
+    static final int HEAD = 16;
+    static final Pack NONE = new Pack(null, 0, 0, false, null);
+    private final ByteBuffer b;
+    final int count;
+    private final int table;
+    final boolean whole;
+    /** Which file this was (its inode where there is one, and size): another is there once a process saved. */
+    private final Object file;
+    private final Map<String, Entry> read = new HashMap<>();
+
+    private Pack(ByteBuffer b, int count, int table, boolean whole, Object file) {
+      this.b = b;
+      this.count = count;
+      this.table = table;
+      this.whole = whole;
+      this.file = file;
+    }
+
+    static Pack open(Path path) {
+      if (!Files.isRegularFile(path)) return NONE;
+      try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
+        Object file = identity(path);
+        ByteBuffer b = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+        if (b.getInt(0) != MAGIC) return NONE;
+        int count = b.getInt(4), table = b.getInt(8);
+        if (count < 0 || table < HEAD || (long) table + 8L * count != ch.size()) throw new IOException("not whole");
+        // Touching the file marks it as in use for sweep(). Not a beamed instance's (its seed is read only, and the
+        // agent keeps it as long as the build), and never at the cost of the classes read.
+        if (!BeamSandbox.ON) {
+          try {
+            Files.setLastModifiedTime(path, FileTime.fromMillis(System.currentTimeMillis()));
+          } catch (IOException e) {
+            // a read-only cache: used as it is
+          }
+        }
+        return new Pack(b, count, table, b.getInt(12) == 1, file);
+      } catch (IOException | RuntimeException e) {
+        System.err.println("[apksim] ignoring damaged class cache " + path.getFileName() + ": " + e);
+        return NONE;
+      }
+    }
+
+    private static Object identity(Path path) {
+      try {
+        var a = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+        return a.fileKey() + "/" + a.size();
+      } catch (IOException e) {
+        return null;
+      }
+    }
+
+    /** Whether the file there now is another than this one: a process saved classes since. */
+    boolean replaced(Path path) {
+      Object now = identity(path);
+      return now != null && !now.equals(file);
+    }
+
+    /** The class's entry, or null. Under the cache's lock, as {@link #read} is. */
+    Entry get(String name) {
+      if (count == 0) return null;
+      Entry e = read.get(name);
+      if (e != null) return e;
+      try {
+        int h = name.hashCode(), lo = 0, hi = count;
+        while (lo < hi) {
+          int mid = (lo + hi) >>> 1;
+          if (b.getInt(table + 8 * mid) < h) lo = mid + 1;
+          else hi = mid;
+        }
+        for (; lo < count && b.getInt(table + 8 * lo) == h; lo++) {
+          ByteBuffer d = b.duplicate().position(b.getInt(table + 8 * lo + 4));
+          if (!readString(d).equals(name)) continue;
+          String[] owners = new String[d.getShort() & 0xffff];
+          byte[] answers = new byte[owners.length];
+          for (int j = 0; j < owners.length; j++) {
+            owners[j] = readString(d);
+            answers[j] = d.get();
+          }
+          int len = d.getInt();
+          if (len < 0 || len > table - d.position()) throw new IllegalArgumentException("an entry of " + len + " bytes");
+          e = new Entry(b, d.position(), len, owners, answers);
+          read.put(name, e);
+          return e;
+        }
+      } catch (RuntimeException ex) {
+        System.err.println("[apksim] damaged class cache entry " + name + ": " + ex);
+      }
+      return null;
+    }
+
+    /** Calls {@code out} with each class's name and where its entry starts and ends, in file order. */
+    void each(Span out) {
+      if (count == 0) return;
+      ByteBuffer d = b.duplicate().position(HEAD);
+      for (int i = 0; i < count; i++) {
+        int start = d.position();
+        String name = readString(d);
+        for (int n = d.getShort() & 0xffff; n > 0; n--) d.position(d.position() + 3 + (d.getShort(d.position()) & 0xffff));
+        int len = d.getInt();
+        d.position(d.position() + len);
+        out.entry(name, start, d.position());
+      }
+    }
+
+    interface Span {
+      void entry(String name, int start, int end);
+    }
+  }
 
   /** {@code hash} is known for a class found by content; a translated one carries {@code lazy}, worked out at the save. */
   private record Fresh(byte[] bytes, String[] owners, byte[] answers, byte[] hash, Supplier<byte[]> lazy) {}
@@ -77,8 +194,10 @@ final class ClassCache {
   private final Object saving = new Object();
   /** The packs, one per DEX file. Only {@link #slot} changes these, by putting longer copies in their place. */
   private String[] keys;
-  private Map<String, Entry>[] loaded;
+  private Pack[] loaded;
   private Map<String, Fresh>[] fresh;
+  /** When each pack's file was last looked at for another process's save ({@link #renewed}). */
+  private long[] checked;
   private final Path hintFile;
   private final LinkedHashSet<String> hints = new LinkedHashSet<>();
   private volatile List<String> previous;
@@ -91,7 +210,7 @@ final class ClassCache {
    * of its own as the cache opens (issue 583: under the cache's lock at the first lookup, every class load waited).
    */
   private final java.util.concurrent.CompletableFuture<Map<Hash, String>> siblingIndex;
-  private final Map<String, Map<String, Entry>> otherPacks = new HashMap<>();
+  private final Map<String, Pack> otherPacks = new HashMap<>();
   private final Map<Hash, String> indexAdds = new HashMap<>();
   /**
    * A test run (issue 602): many processes start together on an empty cache, and each hashed every class it had
@@ -175,7 +294,8 @@ final class ClassCache {
     // the sibling named would keep none, and get no siblings once it has packs of its own (Serve.beamSiblings).
     hintsSaved = borrowed ? 0 : hints.size();
     previous = List.copyOf(hints);
-    loaded = new Map[keys.length];
+    loaded = new Pack[keys.length];
+    checked = new long[keys.length];
     fresh = new Map[keys.length];
     for (int i = 0; i < keys.length; i++) fresh[i] = new HashMap<>();
     if (content && indexFile != null && !siblings.isEmpty()) {
@@ -258,10 +378,11 @@ final class ClassCache {
     for (int i = 0; i < keys.length; i++) if (keys[i].equals(key)) return i;
     int n = keys.length;
     String[] k = java.util.Arrays.copyOf(keys, n + 1);
-    Map<String, Entry>[] l = java.util.Arrays.copyOf(loaded, n + 1);
+    Pack[] l = java.util.Arrays.copyOf(loaded, n + 1);
     Map<String, Fresh>[] f = java.util.Arrays.copyOf(fresh, n + 1);
     k[n] = key;
     f[n] = new HashMap<>();
+    checked = java.util.Arrays.copyOf(checked, n + 1);
     keys = k;
     loaded = l;
     fresh = f;
@@ -270,8 +391,9 @@ final class ClassCache {
 
   /** What the cached translation of a class was made from (its recorded questions), or null: there is none. */
   synchronized String[] owners(int dex, String name) {
-    if (loaded[dex] == null) loaded[dex] = load(packFile(keys[dex] + ".pack"));
+    if (loaded[dex] == null) loaded[dex] = Pack.open(packFile(keys[dex] + ".pack"));
     Entry e = loaded[dex].get(name);
+    if (e == null && renewed(dex)) e = loaded[dex].get(name);
     Fresh f = fresh[dex].get(name);
     if (e == null || f == null) return f != null ? f.owners : e != null ? e.owners : null;
     // Translated again in this run, as the kept one no longer held: get() looks at both.
@@ -373,9 +495,28 @@ final class ClassCache {
     return !index.isEmpty() || !siblingIndex().isEmpty();
   }
 
+  private static final long RECHECK_NANOS = 50_000_000L;
+
   private Entry valid(int dex, String name, ToIntFunction<String> answer) {
-    if (loaded[dex] == null) loaded[dex] = load(packFile(keys[dex] + ".pack"));
-    return check(loaded[dex].get(name), answer);
+    if (loaded[dex] == null) loaded[dex] = Pack.open(packFile(keys[dex] + ".pack"));
+    Entry e = check(loaded[dex].get(name), answer);
+    return e == null && renewed(dex) ? check(loaded[dex].get(name), answer) : e;
+  }
+
+  /**
+   * Whether a test process found its pack's file replaced, and opened the new one. Test processes start together: what one
+   * (or `apksim --prepare`, beside them) has saved since this one opened the pack is there for a look at the file, where
+   * translating the class again costs ~50 times that.
+   */
+  private boolean renewed(int dex) {
+    if (!TEST_RUN) return false;
+    long now = System.nanoTime();
+    if (checked[dex] != 0 && now - checked[dex] <= RECHECK_NANOS) return false;
+    checked[dex] = now;
+    Path f = packFile(keys[dex] + ".pack");
+    if (!loaded[dex].replaced(f)) return false;
+    loaded[dex] = Pack.open(f);
+    return true;
   }
 
   private static Entry check(Entry e, ToIntFunction<String> answer) {
@@ -397,8 +538,8 @@ final class ClassCache {
     String key = index.get(Hash.of(h));
     if (key == null) key = siblingIndex().get(Hash.of(h));
     if (key == null || key.equals(keys[dex])) return null;
-    Map<String, Entry> pack = otherPacks.get(key);
-    if (pack == null) otherPacks.put(key, pack = load(packFile(key + ".pack")));
+    Pack pack = otherPacks.get(key);
+    if (pack == null) otherPacks.put(key, pack = Pack.open(packFile(key + ".pack")));
     Entry e = check(pack.get(name), answer);
     if (e == null) return null;
     byte[] bytes = new byte[e.length];
@@ -458,6 +599,25 @@ final class ClassCache {
     for (int i = 0; i < owners.length; i++) a[i] = answers.get(owners[i]);
     fresh[dex].put(name, new Fresh(bytes, owners, a, null, lazy));
     unsaved++;
+  }
+
+  /** Held while a process fills this folder's packs ({@link AppClasses#translateAll}); closing it lets the next one look. Null where there are no locks. */
+  FileChannel fillLock() throws IOException {
+    FileChannel ch = null;
+    Files.createDirectories(dir);
+    if (!Files.isWritable(dir)) throw new IOException("cannot write to " + dir);  // (a volume mounted read only)
+    try {
+      ch = FileChannel.open(dir.resolve("prepare.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+      ch.lock();
+      return ch;
+    } catch (IOException | RuntimeException e) {
+      try {
+        if (ch != null) ch.close();
+      } catch (IOException ignored) {
+        // Nothing held.
+      }
+      return null;
+    }
   }
 
   /** Saves once translating has paused for a few seconds, so writing never competes with startup. */
@@ -561,7 +721,6 @@ final class ClassCache {
       }
       for (int i = 0; i < keys.length; i++) {
         if (fresh[i].isEmpty()) continue;
-        if (loaded[i] == null) loaded[i] = load(read(keys[i] + ".pack"));
         todo.put(i, fresh[i]);
         for (Fresh f : fresh[i].values()) {
           byte[] h = f.hash != null ? f.hash : hashes.get(f);
@@ -574,39 +733,18 @@ final class ClassCache {
     int written = 0;
     try {
       Files.createDirectories(dir);
-      for (Map.Entry<Integer, Map<String, Fresh>> t : todo.entrySet()) {
-        int dex = t.getKey();
-        Map<String, Fresh> add = t.getValue();
-        Path pack = dir.resolve(keys[dex] + ".pack");
-        Path tmp = dir.resolve(keys[dex] + ".pack" + Storage.tmpTag());
-        Map<String, Entry> old;
-        synchronized (this) {
-          old = loaded[dex];
+      // One process at a time from reading the pack to renaming the new one over it: test processes save at the same
+      // moments, and each wrote what it had read plus its own, so the last one's file lost the others' classes.
+      try (Saving lock = todo.isEmpty() ? null : Saving.take(dir)) {
+        for (Map.Entry<Integer, Map<String, Fresh>> t : todo.entrySet()) {
+          int dex = t.getKey();
+          Path pack = dir.resolve(keys[dex] + ".pack");
+          written += write(pack, Pack.open(read(keys[dex] + ".pack")), t.getValue(), false);
+          Pack now = Pack.open(pack);
+          synchronized (this) {
+            loaded[dex] = now;
+          }
         }
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream(1 << 20);
-        DataOutputStream out = new DataOutputStream(bytes);
-        out.writeInt(MAGIC);
-        out.writeInt(add.size() + (int) old.keySet().stream().filter(k -> !add.containsKey(k)).count());
-        for (Map.Entry<String, Fresh> f : add.entrySet()) {
-          Fresh v = f.getValue();
-          writeEntry(out, f.getKey(), v.owners, v.answers, v.bytes);
-        }
-        for (Map.Entry<String, Entry> o : old.entrySet()) {
-          if (add.containsKey(o.getKey())) continue;
-          Entry e = o.getValue();
-          byte[] b = new byte[e.length];
-          e.pack.get(e.offset, b);
-          writeEntry(out, o.getKey(), e.owners, e.answers, b);
-        }
-        out.flush();
-        Files.write(tmp, bytes.toByteArray());
-        // Rename over the old pack: a process that mapped it keeps reading the old file.
-        Files.move(tmp, pack, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        Map<String, Entry> now = load(pack);
-        synchronized (this) {
-          loaded[dex] = now;
-        }
-        written += add.size();
       }
       if (!todo.isEmpty()) saveIndex();
       if (names != null) {
@@ -715,6 +853,132 @@ final class ClassCache {
     }
   }
 
+  /** The classes of {@code old} and {@code add} (which win) as a pack, renamed over {@code pack}; how many are added. {@code whole}: {@link Pack#whole}. */
+  private static int write(Path pack, Pack old, Map<String, Fresh> add, boolean whole) throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream(1 << 20);
+    DataOutputStream out = new DataOutputStream(bytes);
+    List<long[]> table = new ArrayList<>(old.count + add.size());  // a name's hash, and its entry's offset
+    for (Map.Entry<String, Fresh> f : add.entrySet()) {
+      Fresh v = f.getValue();
+      table.add(new long[] {f.getKey().hashCode(), (long) Pack.HEAD + out.size()});
+      writeEntry(out, f.getKey(), v.owners, v.answers, v.bytes);
+    }
+    out.flush();
+    // The old entries as they are, in runs: usually all of them in one.
+    List<int[]> runs = new ArrayList<>();
+    long[] at = {(long) Pack.HEAD + bytes.size()};
+    try {
+      old.each((name, start, end) -> {
+        if (add.containsKey(name)) return;
+        table.add(new long[] {name.hashCode(), at[0]});
+        at[0] += end - start;
+        int[] last = runs.isEmpty() ? null : runs.get(runs.size() - 1);
+        if (last != null && last[1] == start) last[1] = end;
+        else runs.add(new int[] {start, end});
+      });
+    } catch (RuntimeException e) {
+      System.err.println("[apksim] ignoring damaged class cache " + pack.getFileName() + ": " + e);
+      return write(pack, Pack.NONE, add, whole);
+    }
+    if (at[0] + 8L * table.size() > Integer.MAX_VALUE) throw new IOException(pack.getFileName() + " would pass 2 GB");
+    table.sort((x, y) -> x[0] != y[0] ? Long.compare(x[0], y[0]) : Long.compare(x[1], y[1]));
+    ByteBuffer head = ByteBuffer.allocate(Pack.HEAD).putInt(MAGIC).putInt(table.size()).putInt((int) at[0]).putInt(whole || old.whole ? 1 : 0).flip();
+    ByteBuffer tail = ByteBuffer.allocate(8 * table.size());
+    for (long[] e : table) tail.putInt((int) e[0]).putInt((int) e[1]);
+    Path tmp = pack.resolveSibling(pack.getFileName() + Storage.tmpTag());
+    try (FileChannel ch = FileChannel.open(tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+      all(ch, head);
+      all(ch, ByteBuffer.wrap(bytes.toByteArray()));
+      for (int[] r : runs) all(ch, old.b.duplicate().limit(r[1]).position(r[0]));
+      all(ch, tail.flip());
+    } catch (IOException | RuntimeException e) {
+      Files.deleteIfExists(tmp);
+      throw e;
+    }
+    // Rename over the old pack: a process that mapped it keeps reading the old file.
+    Files.move(tmp, pack, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    return add.size();
+  }
+
+  /** {@link #sweep}, for a process that filled packs whole and has nothing else to save. */
+  void tidy() {
+    try {
+      sweep();
+    } catch (IOException e) {
+      // the next save's
+    }
+  }
+
+  /** Whether every class of this DEX file was translated into its pack ({@link #saveWhole}), as its file says now. */
+  boolean whole(int dex) {
+    Pack p = Pack.open(packFile(keys[dex] + ".pack"));
+    synchronized (this) {
+      loaded[dex] = p;
+    }
+    return p.whole;
+  }
+
+  /**
+   * Saves this DEX file's classes at once, as all there are ({@link Prepare}). Not in the index by content: working a
+   * class's hash out takes about as long as translating it, and only a later build's launch reads it.
+   */
+  void saveWhole(int dex) throws IOException {
+    synchronized (saving) {
+      Map<String, Fresh> add;
+      synchronized (this) {
+        add = fresh[dex];
+        fresh[dex] = new HashMap<>();
+        unsaved = Math.max(0, unsaved - add.size());
+      }
+      Files.createDirectories(dir);
+      try (Saving lock = Saving.take(dir)) {
+        Path pack = dir.resolve(keys[dex] + ".pack");
+        write(pack, Pack.open(read(keys[dex] + ".pack")), add, true);
+        Pack now = Pack.open(pack);
+        synchronized (this) {
+          loaded[dex] = now;
+        }
+      }
+    }
+  }
+
+  private static void all(FileChannel ch, ByteBuffer b) throws IOException {
+    while (b.hasRemaining()) ch.write(b);
+  }
+
+  /**
+   * The folder's save lock: one process (and in it one cache: the app's and a test APK's may be one APK's) replaces
+   * packs at a time. A process on its way out waits for it 3 s at most and then saves as before the lock, the last one
+   * winning, as it does where the file system has no locks.
+   */
+  private record Saving(FileChannel file, java.util.concurrent.locks.ReentrantLock own) implements AutoCloseable {
+    private static final java.util.concurrent.locks.ReentrantLock IN_PROCESS = new java.util.concurrent.locks.ReentrantLock();
+
+    static Saving take(Path dir) {
+      IN_PROCESS.lock();
+      FileChannel ch = null;
+      try {
+        ch = FileChannel.open(dir.resolve("save.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        for (long end = System.nanoTime() + 3_000_000_000L; ch.tryLock() == null && System.nanoTime() < end; ) Thread.sleep(5);
+      } catch (IOException | RuntimeException e) {
+        // no locks here: saved without one
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      return new Saving(ch, IN_PROCESS);
+    }
+
+    @Override
+    public void close() {
+      try {
+        if (file != null) file.close();  // and the lock with it
+      } catch (IOException ignored) {
+        // released at the process's end
+      }
+      own.unlock();
+    }
+  }
+
   private static void writeEntry(DataOutputStream out, String name, String[] owners, byte[] answers, byte[] bytes)
       throws IOException {
     writeString(out, name);
@@ -733,42 +997,6 @@ final class ClassCache {
     out.write(b);
   }
 
-  private static Map<String, Entry> load(Path pack) {
-    Map<String, Entry> m = new HashMap<>();
-    if (!Files.isRegularFile(pack)) return m;
-    try (FileChannel ch = FileChannel.open(pack, StandardOpenOption.READ)) {
-      ByteBuffer b = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
-      if (b.getInt() != MAGIC) return m;
-      int n = b.getInt();
-      for (int i = 0; i < n; i++) {
-        String name = readString(b);
-        int deps = b.getShort() & 0xffff;
-        String[] owners = new String[deps];
-        byte[] answers = new byte[deps];
-        for (int j = 0; j < deps; j++) {
-          owners[j] = readString(b);
-          answers[j] = b.get();
-        }
-        int len = b.getInt();
-        m.put(name, new Entry(b, b.position(), len, owners, answers));
-        b.position(b.position() + len);
-      }
-      // Touching the file marks it as in use for sweep(). Not a beamed instance's (its seed is read only, and the
-      // agent keeps it as long as the build), and never at the cost of the classes read.
-      if (!BeamSandbox.ON) {
-        try {
-          Files.setLastModifiedTime(pack, FileTime.fromMillis(System.currentTimeMillis()));
-        } catch (IOException e) {
-          // a read-only cache: used as it is
-        }
-      }
-    } catch (IOException | RuntimeException e) {
-      System.err.println("[apksim] ignoring damaged class cache " + pack.getFileName() + ": " + e);
-      return new HashMap<>();
-    }
-    return m;
-  }
-
   private static String readString(ByteBuffer b) {
     byte[] s = new byte[b.getShort() & 0xffff];
     b.get(s);
@@ -782,6 +1010,7 @@ final class ClassCache {
    */
   private void sweep() throws IOException {
     long now = System.currentTimeMillis(), day = 24L * 3600_000;
+    capPacks(now);
     // Other processes sweep the same folders at once (a test APK's cache in the same process, parallel test shards): a
     // file or folder one of them has just moved or deleted is passed over, not reported as a failed save.
     try (DirectoryStream<Path> packs = Files.newDirectoryStream(dir, "*.{pack,classes}")) {
@@ -813,6 +1042,36 @@ final class ClassCache {
           // written to meanwhile: the next sweep judges it again
         }
       }
+    }
+  }
+
+  /**
+   * Keeps this folder's packs to {@code -Dapksim.classCacheMB} (2048), dropping the longest unused first, never one opened
+   * in the last hour: two weeks of builds, each with packs of its own for every DEX file it changed, had no other limit, and
+   * packs filled whole (apksim --prepare) are 2 to 3 times the size of what a run loads.
+   */
+  private void capPacks(long now) throws IOException {
+    record Used(Path file, long at, long bytes) {}
+    List<Used> all = new ArrayList<>();
+    long total = 0;
+    try (DirectoryStream<Path> packs = Files.newDirectoryStream(dir, "*.pack")) {
+      for (Path p : packs) {
+        try {
+          var a = Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class);
+          all.add(new Used(p, a.lastModifiedTime().toMillis(), a.size()));
+          total += a.size();
+        } catch (java.nio.file.NoSuchFileException e) {
+          // dropped by another process's sweep
+        }
+      }
+    }
+    long cap = Long.getLong("apksim.classCacheMB", 2048) << 20;
+    if (total <= cap) return;
+    all.sort((x, y) -> Long.compare(x.at, y.at));
+    for (Used u : all) {
+      if (total <= cap || now - u.at < 3600_000) return;
+      Files.deleteIfExists(u.file);
+      total -= u.bytes;
     }
   }
 

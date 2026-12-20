@@ -389,5 +389,7 @@ Any other value is used as given.
 | `--jvm ARG` | Pass a JVM option, for example `--jvm -Dapksim.timing=verbose` |
 
 Other commands: `apksim --version`, `apksim --train` (build the startup cache now), and `apksim --stop-standbys`
-(stop this install's warm-launch standbys). Environment variables and the switches `--jvm` takes are in the
+(stop this install's warm-launch standbys), and `apksim --prepare [--instrument TEST.apk] APP.apk` (fill the APKs'
+caches, such as translated classes, as their first run would, running none of their code; `instrument.py` does it by itself
+before tests run in several processes). Environment variables and the switches `--jvm` takes are in the
 [configuration reference](configuration-reference.md).

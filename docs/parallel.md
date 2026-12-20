@@ -49,12 +49,13 @@ one the same control commands at once (`tap`, `type`, `nodes`, ...; `until MS TE
 memory they took together. Each instance keeps its own app data. An instance answers `ping` before its first frame,
 so start a script with an `until`.
 
-**A class cache shared by the suites: not worth it.** In the image, translated classes go to
+**A class cache shared by suites' containers: little gain.** In the image, translated classes go to
 `/opt/apksim/work/cache`, and library DEX files are often identical across an app's test APKs (57% of the bytes of
-this app's 11). But a volume there shared by every suite's container made no measurable difference: four suites at
+this app's 11). But a volume there shared by every suite's container made no measurable difference (2026-11): four suites at
 once took 175 s with a fresh volume and 159 s with a warm one, against 154 s without. Translation is a small part of
-a suite (it shows only in tiny ones: the 6-test suite took 6.6 CPU-seconds cold, 4.1 warm). Containers can share one
-safely (writes go through a temporary file and a rename) if a run ever needs it.
+a suite in one process (it shows only in tiny ones: the 6-test suite took 6.6 CPU-seconds cold, 4.1 warm). Many processes started
+together on an empty cache are another matter: "A machine's first run" below. Containers can share one
+safely (writes go through a temporary file and a rename, and each adds to what is there).
 
 ## Measured
 
@@ -320,6 +321,108 @@ The sum of `apksim.cpu_seconds` agrees with `time`'s user + sys (1,866 against 1
 
 Not done: an annotation on a test class as the opt-out, retries from the pool, and a warm process copied per test
 (a per-APK start-up cache or a checkpoint), which would give warmth without sharing.
+
+## A machine's first run
+
+apksim translates an APK's classes to JVM bytecode and keeps them (`STATE/cache/classes`, a pack per DEX file). On a
+machine that has not run the APK pair yet, test processes started together each translated the same classes, in JVMs that had
+compiled nothing yet, on their first tests' clocks, and lost part of one another's work when they saved it.
+
+`instrument.py` now fills the caches once, before several processes run tests (`--isolate` with `-j` over 1, or
+`--shards`): the process that lists the suite translates every class of both APKs on the machine's idle cores meanwhile
+(`--shards` without `--timings` has no listing, so a process of its own does it), and says so when there was something to do:
+
+```
+first run of these APKs here: 60989 classes of 24 of 48 DEX files translated (1473 ms) before the tests (--prepare off leaves it to them)
+```
+
+On filled caches it costs nothing to notice. `--prepare off` leaves the caches to the tests. A run in one process is as before.
+
+To do it yourself, in a CI step or while an image is built: `apksim --prepare APP.apk [TEST.apk]` fills the pair's caches
+(translated classes, extracted libraries, resource tables), runs none of the APKs' code and exits 0; again, it takes
+~0.15 s. It is safe beside launches and test runs, and a second one beside it waits for the first.
+
+**Measured** (2026-12-19, M4 Pro, 12 cores; load 6-8 from other work on the machine; arms interleaved; medians of 3). A large
+app of 61,000 classes, 79 of its UI tests in 12 processes, `--isolate --group-size 10 -j 4`:
+
+| | First run (no classes kept) | Second run | First run costs |
+|---|---|---|---|
+| before | 21.0 s (19.9-21.2), 78 CPU-s | 15.8 s, 57 CPU-s | +33% wall, +38% CPU |
+| `--prepare off` (packs merged and shared) | 19.4 s (19.2-19.8), 74 CPU-s | | |
+| now | **16.4 s** (16.2-17.0), 58 CPU-s | 15.8 s, 53 CPU-s | +4% wall, +8% CPU |
+
+The first test of each of the first four processes took 4.6-5.9 s before and 1.9-2.5 s now (one run each), which is what
+pushed them past their own timeouts on slower machines (issue 602).
+
+Shards gain less, as each translates mostly classes of its own. The same 79 tests' first run, `--prepare off` against the default:
+`--shards 2` 17.8 s and 25 CPU-seconds against 17.7 s and 26; 3: 17.6 s and 33 against 17.3 s and 31; 4: 12.1 s and 42 against 12.1 s and 39 (12.5 s
+and 43 before). The next run finds everything there. One process on filled caches is as it was (12 tests: 2.2 s, 2.3
+CPU-seconds, 8 pairs), though it now has the whole app's packs under it rather than its own classes'.
+
+The test app (44,900 classes) has less to gain: its whole suite with `--isolate --group-size 10 -j 4` took 428 CPU-seconds on an empty
+cache and 432 on a filled one before this (one run each).
+
+Not worth it: filling beside the shards rather than before them (`--shards 4`: 11.4 s against 12.1 s, but 43 CPU-seconds
+against 39, and a 4-core machine has fewer idle cores to do it on).
+
+### On CI
+
+What a job on a fresh machine is missing, and what each part is worth. Sizes are the test app's, compressed as `actions/cache` does (zstd).
+
+| Under the state folder (`~/.apksim`, the image's `/opt/apksim/work`) | Made by | Cost to make | Size | Keep it between jobs? |
+|---|---|---|---|---|
+| `app.aot`, `app.aot.root`, `app.aot.release` (the JVM's startup cache) | `apksim --train` | 8 s, 9 CPU-s (median of 3) and a 22 MB download | 65 MB, 18 MB compressed | Mac: yes, if the job isolates tests. Image: it has one |
+| `cache/framework` (resource table, font map) | any launch | under a second | 20 MB, 5 MB | with `app.aot` |
+| `cache/classes` (translated classes) | `apksim --prepare`, `instrument.py` | 4 CPU-s (5.5 for a large app) | 112 MB, 30 MB (a large app: 168 MB) | no: about as long to download as to make, and stale at every build |
+| `cache/APP.apk-KEY` (libraries, inflated DEX) | the same | in the above | 57 MB, 26 MB | no, the same |
+| `cache/data`, `tmp`, `run` (app data, scratch) | launches | | | never: one job's app state in the next |
+
+**A Linux job in the image** needs nothing: the image was trained as it was built. Run one `instrument.py` in one container
+(`--entrypoint instrument.py`, as in [Run tests in Docker](linux-docker.md)), so that its processes share one cache. With
+`--apksim "docker run ..."` (a container per process) give them one, `-v apksim-classes:/opt/apksim/work/cache/classes`, which
+`instrument.py` then fills first; without it, it says what is missing and fills nothing. On a machine that keeps its volumes, the same volume spares later jobs of the same APKs.
+
+**A Mac job** installs a release, whose first launch builds the startup cache in the background. Beside a test run that was a
+waste: the training took the tests' CPU and its cache went with the runner. So with `CI` set (as GitHub Actions and the others
+do) a test run no longer starts it, and `--prepare` never does. Measured on the release build, 121 tests in 17 groups (`--isolate --group-size 10 -j
+4`), 4 runs each, medians:
+
+| Startup cache | The run | Before it |
+|---|---|---|
+| trained in the background during the run (before) | 9.4 s, 46.5 CPU-s and the training's | |
+| none | 8.6 s, 46.3 CPU-s | |
+| restored | **7.1 s**, 34.4 CPU-s | the download |
+| trained first | 7.4 s, 38.3 CPU-s | 17 s, 18 CPU-s (8 s, 9 CPU-s with `APKSIM_APK_AOT=0`) |
+
+With `--shards 4` the whole suite (887 tests) took 32-40 s and 44-58 CPU-seconds, two runs of each, with no order among them: for a
+few long processes the startup cache is not worth a step. For isolated tests, keep it:
+
+```yaml
+      - run: |   # env: APKSIM_VERSION, a pinned release
+          curl -fsSL https://raw.githubusercontent.com/aglose/apksim/main/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        id: startup
+        with:
+          # Valid only for the release and the folder it was built for: the version in the key, always the same install path.
+          key: apksim-startup-${{ runner.os }}-${{ runner.arch }}-${{ env.APKSIM_VERSION }}
+          path: |
+            ~/.apksim/app.aot
+            ~/.apksim/app.aot.root
+            ~/.apksim/app.aot.release
+            ~/.apksim/cache/framework
+      - if: steps.startup.outputs.cache-hit != 'true'
+        run: APKSIM_APK_AOT=0 apksim --train --headless
+```
+
+`APKSIM_APK_AOT=0` leaves out the cache `--train` also makes for the app it trains on, half its time and nothing to your tests. A
+cache that does not fit (another release, another folder) is ignored: processes start as without one. Checked
+by unpacking the release again at the same path and the four paths from a tar: the JVM took 6,194 of its 13,154 classes from the restored cache. The
+workflow was not run on a hosted Mac here, whose 3-4 cores make every step slower than this table's.
+
+**A self-hosted machine** keeps its state folder, so only its first job pays. Run `apksim --train` once after each upgrade (test
+runs with `CI` set do not), and leave the rest alone: packs and APK entries unused for two weeks go by themselves, and the two
+are kept under 2 GB each.
 
 ## Spending less per instance
 

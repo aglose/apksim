@@ -58,6 +58,7 @@ final class Instrument {
       return 2;
     }
     AppClasses tests = AppClasses.installTest(testApk, app);
+    if (Prepare.requested()) Prepare.beside(app, tests);  // (a listing, -e log true: Main ran any other --prepare itself)
     // For each test's InstrumentationRegistry.getInstrumentation().getContext(): the test APK's own (SimRunner).
     System.setProperty("apksim.testApk", testApk.toAbsolutePath().toString());
     System.setProperty("apksim.testPackage", testPackage(testApk));
@@ -104,6 +105,7 @@ final class Instrument {
     if (emptyShard) {
       // A shard can be empty (more shards than tests): a run, or a listing, of no tests, not JUnit's "No tests found"
       // (and not an empty suite either, whose childless description JUnit counts as one test).
+      Prepare.await();
       raw.finish(new Result(), 0);
       return 0;
     }
@@ -113,6 +115,7 @@ final class Instrument {
       // instead, as running it would: such a test needs no process of its own (issue 205). One that skips only at run
       // time (an assumption) is still listed as passed. Off by default, as a device's runner lists none as ignored.
       list(request.getRunner().getDescription(), raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
+      Prepare.await();  // (a caller that takes the listing's end for the process's would start tests on half-filled caches)
       raw.finish(new Result(), 0);
       return 0;
     }

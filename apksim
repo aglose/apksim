@@ -173,6 +173,13 @@ start_training() {
   [[ "$AOT_ROOT" != "$ROOT" ]] || return 0
   { read -r train_pid < "$STATE/train.pid"; } 2>/dev/null || true
   if [[ -z "$train_pid" ]] || ! kill -0 "$train_pid" 2>/dev/null; then
+    # Not beside a test run on a CI machine (CI is set by GitHub Actions, GitLab and the others), nor beside --prepare:
+    # there it took the tests' CPU, and on a runner made for one job its cache went with the runner (docs/parallel.md).
+    if [[ -n "${PREPARE_RUN:-}" || ( -n "${TEST_RUN:-}" && -n "${CI:-}" && "${CI:-}" != false ) ]]; then
+      [[ -z "${CI:-}" ]] || echo "[apksim] no startup cache here yet, and none is built during tests on a CI machine, so" \
+        "every process starts slower. apksim --train builds it; keep it between jobs (docs/parallel.md \"On CI\")" >&2
+      return 0
+    fi
     mkdir -p "$STATE"
     # After a failed training (offline, or a stage that failed) train.sh tries again at most once an hour (train.failed),
     # and says so in train.log rather than here at every launch.
@@ -203,6 +210,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)
        apksim replay [--apk APK] [--live-network] [OPTIONS] BUNDLE.apkrec   a flight recording replayed (docs/replay.md)
        apksim rec secrets [on|off|list|forget ID|all]   passwords typed while recording kept apart, for replays
+       apksim --prepare [--instrument TEST.apk] APP.apk   fill the APKs' caches and exit, running nothing (docs/parallel.md)
        apksim --version | --train | --stop-standbys
        apksim config set|add|show|list|rm|path [NAME] [OPTION...]   saved launch options; apksim --config NAME, --no-defaults
        apksim finder install [--default]|remove|status   open .apk files from Finder (docs/saved-options.md)
@@ -518,6 +526,9 @@ if [[ "${1:-}" == --standby ]]; then
   # Claim the slot: exec below keeps this PID for the JVM.
   if ! (set -C; echo $$ > "$STANDBY_SOCK.pid") 2>/dev/null; then exit 0; fi
 fi
+# `apksim --prepare APP.apk TEST.apk`: the pair, as `--prepare --instrument TEST.apk APP.apk`.
+PREPARE_RUN=""
+if [[ "${1:-}" == --prepare && $# == 3 && "$2" != -* ]]; then set -- --prepare --instrument "$3" "$2"; fi
 # How many of the arguments were typed: saved options and a device profile go in front of them, so the parser below
 # knows a typed option by the arguments left when it reaches it (TYPED_WINDOW: only a typed --window shows a test run
 # in a window, issue 881; a value such as `-e expected --window` is not an option).
@@ -831,6 +842,9 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --pooled) EXTRA+=("-Dapksim.pooled=true"); shift ;;
     # A long-lived test process (instrument.py --workers): boots, then reads one part of the suite after another from stdin.
     --test-worker) EXTRA+=("-Dapksim.testWorker=true"); shift ;;
+    # Fills the APK's caches (with --instrument, the pair's) as a first run would, running none of their code
+    # (Prepare.java, docs/parallel.md); with -e log true the process lists the suite as well.
+    --prepare) EXTRA+=("-Dapksim.prepare=true" "-Dapksim.headless=true"); APK_AOT_OFF=1; PREPARE_RUN=1; shift ;;
     # In a test run, the simulated clock follows real time instead of skipping idle time (timed UI as on a device).
     --realtime-clock) EXTRA+=("-Dapksim.realtimeClock=true"); shift ;;
     # With --realtime-clock: spin the last part of short waits where OS sleeps overshoot (VMs). auto probes; on forces it.

@@ -17,6 +17,15 @@ public final class Main {
 
   public static void main(String[] args) throws Exception {
     ClassCache.JarNote.note();  // before anything else: the jar this process runs, which a build may replace (runtimeHash)
+    if (Prepare.requested() && !Boolean.getBoolean("apksim.instrument.log")) {
+      try {
+        Prepare.main(args);
+      } catch (Throwable t) {
+        t.printStackTrace();
+        Standby.haltNow(1);  // (Robolectric's threads may have started: leaving main would not end the process)
+      }
+      return;
+    }
     if (Standby.requested()) {
       args = Standby.await();
     } else {
@@ -324,7 +333,8 @@ public final class Main {
     return dl.path();
   }
 
-  private static AppClasses prepareApk(Path apk, ApkCache.Taking taking) throws Exception {
+  /** The APK opened for this process: its cache entry, manifest and classes. Null when it cannot be, after saying why and ending. */
+  static AppClasses prepareApk(Path apk, ApkCache.Taking taking) throws Exception {
     // For scripts/ctl.py: an instance from a standby has no APK on its command line.
     java.nio.file.Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "launch.info"),
         "apk=" + apk + "\ndevice=" + System.getProperty("apksim.device", "phone") + "\nowner=" + SimWindow.owner() + "\n");
