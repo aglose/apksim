@@ -84,7 +84,39 @@ tests before it (`worker.txt`), beside `repro.sh`, which runs the test alone. If
 
 ## Measured
 
-MEASURED
+The test app's suite (887 tests) on a Mac (M4 Pro, 12 cores), 2026-12-19, three rounds with the arms interleaved and their order
+rotated; other sessions kept the load average at 4 to 21, so compare the medians. `--timings` is a `--shards 4` run's XML in both
+columns that have it. CPU is every process's user + system time.
+
+| | wall, 3 rounds | median | CPU, median |
+|---|---|---|---|
+| `--shards 4` | 31.2, 36.0, 32.2 s | 32.2 s | 45 CPU-s |
+| **`--workers 4`** | 26.1, 26.2, 26.5 s | 26.2 s | 39 CPU-s |
+| `--shards 4 --timings` | 23.3, 24.4, 24.6 s | 24.4 s | 45 CPU-s |
+| **`--workers 4 --timings`** (5 runs) | 22.2, 27.1, 24.2, 22.5, 22.5 s | 22.5 s | 40 CPU-s |
+| `--shards 6` | 30.2, 30.9, 29.9 s | 30.2 s | 48 CPU-s |
+| **`--workers 6`** | 22.4, 24.9, 22.7 s | 22.7 s | 48 CPU-s |
+| `--shards 6 --timings` | 17.3, 17.4, 17.6 s | 17.4 s | 48 CPU-s |
+| **`--workers 6 --timings`** | 16.1, 16.9, 16.1 s | 16.1 s | 47 CPU-s |
+| `--isolate -j 4 --group-size 10 --retry-isolated 1` | 45.9, 50.6, 43.5 s | 45.9 s | 276 CPU-s |
+
+- Against hash shards, workers end a fifth to a quarter sooner with no timings to keep. What is left at the end is the suite's order:
+  one test waits 10 s of real time (a work request's backoff) and comes late, so the first worker was out of work 6 s (of 4) or 9 s (of 6) before
+  the last. With `--timings` that is 0.1 s.
+- Against shards that have good timings the gain is small (about 1 to 2 s, most of it the listing process that workers do without).
+  Timings from the same suite and machine are the best case for shards; workers do not depend on them being right.
+- The tests of this suite wait as much as they compute (84 to 93 s of tests for ~45 CPU-seconds), so six processes are far from filling 12 cores.
+- `--workers 4 --timings --recycle-tests 100` (two rounds): 12 to 13 processes, 23.6 and 23.3 s and 53 CPU-s, ~13 CPU-seconds more than 4 processes;
+  with `--prewarm off` 24.2 and 24.0 s.
+
+Results: no test failed in any of these runs, and each run's XML has the 887 tests once. The skips differ by
+mode because some tests check what an earlier test of their class left in the process and skip when it ran elsewhere: one process skips
+99, workers the same 99 (100 when a slice boundary or a group of 10 falls between two such tests), shards 105 to 108, since a
+shard gets a class's tests piecemeal.
+
+Not measured: the Linux image (its CI job runs `workers-check.py`), and machines with fewer cores.
+
+Not done: remembering a run's times by itself, so that the next one needs no `--timings`; recycling a process after a failure.
 
 ## Checks
 
