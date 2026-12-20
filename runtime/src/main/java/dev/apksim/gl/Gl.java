@@ -122,6 +122,7 @@ public final class Gl {
     boolean finish = name.equals("glFinish");
     if (finish || name.equals("glClientWaitSync")) {
       // These wait for the GPU, perhaps for what another thread has yet to submit: only their flush takes the lock.
+      // (A flush after a glWaitSync on a fence nobody flushed yet waits too, with the lock: rendering.md.)
       if (finish || ((int) args[1] & 1 /* GL_SYNC_FLUSH_COMMANDS_BIT */) != 0) call("glFlush", "V");
       return invoke(name, sig, args);
     }
@@ -131,9 +132,10 @@ public final class Gl {
   }
 
   /**
-   * Held by every call on a Mac. ANGLE's Metal display keeps its sampler states and pipelines in maps that all of its
-   * contexts fill without a lock: two threads whose contexts cleared or drew for the first time at once each grew the
-   * map, and the process died (freeing a pointer that was not allocated, or a segmentation fault).
+   * Held by every call on a Mac. ANGLE's Metal display keeps its sampler states in a map that all of its contexts fill
+   * without a lock: two threads whose contexts cleared for the first time at once each grew the map, and the process
+   * died (freeing a pointer that was not allocated, or a segmentation fault). Only glClear and that map were seen to
+   * fail; the lock is on every call because others (draws, say) may well reach it or its like.
    */
   private static final Object CALLS = new Object();
 
