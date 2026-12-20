@@ -125,7 +125,18 @@ config" in every journey that showed a live camera. On a Mac `eglGetDisplay` ask
 current on by the thread's address and is never told that a thread ended, so a new thread at an old address was taken to
 have the context and its `eglCreatePbufferSurface` wrote through freed memory (`rx::PbufferSurfaceCGL::initialize` in
 the crash report). ExoPlayer's placeholder surface has a thread per player, and a suite of players died at a random
-one; `GlesTest` makes pbuffers on 180 threads in turn. Without a library the shadows fall back to Robolectric's stand-ins.
+one; `GlesTest` makes pbuffers on 180 threads in turn.
+ANGLE's Metal display has a race of its own: its sampler states (`rx::mtl::StateCache::getSamplerState`) are in an unlocked
+map that all its contexts share, and a context's first `glClear` puts one there. Two threads doing so at once freed
+the empty map's static table ("pointer being freed was not allocated", signal 6) or wrote past the new one (SIGSEGV): `GlesTest` died so
+once in 116 runs of the suite, less than half a second after its process first used GL. So on a Mac `Gl.call` makes one call at a time (a lock), but waits
+without it: `glFinish` and `glClientWaitSync` flush under the lock and then wait outside it (the flush can use those maps
+too). Measured 2026-12-20 with three threads that clear at once on a new display, through `Gl`, 60 rounds a process, old and new interleaved:
+22 of 500 processes died before, 0 of 500 after. In C, with GuardMalloc (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`), one round a process: 38 of 100 without a
+lock around `glClear`, 0 of 100 with it. Not done: `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too; on Linux Mesa is called without a lock.
+macOS stops writing a program's crash reports when there are many of them (that run's abort left none): what it found is then only in the unified log
+(`/usr/bin/log show --predicate 'process == "ReportCrash"'`: "ASI found", "Log limit exceeded").
+Without a library the shadows fall back to Robolectric's stand-ins.
 Native `glGetString` (issue 811): `ShadowSimEGL14` sets the thread's function pointer in `jnigraphics.c` on a
 successful make-current and clears it on unbind or release. ANGLE or Mesa owns the returned strings. With the
 stand-in, only GL_VERSION is known (the requested ES version, labelled as a stub). macOS's desktop GL entry

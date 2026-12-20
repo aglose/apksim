@@ -118,6 +118,26 @@ public final class Gl {
    * pointer (a MemorySegment).
    */
   public static Object call(String name, String sig, Object... args) {
+    if (!dev.apksim.HostOs.MAC) return invoke(name, sig, args);
+    boolean finish = name.equals("glFinish");
+    if (finish || name.equals("glClientWaitSync")) {
+      // These wait for the GPU, perhaps for what another thread has yet to submit: only their flush takes the lock.
+      if (finish || ((int) args[1] & 1 /* GL_SYNC_FLUSH_COMMANDS_BIT */) != 0) call("glFlush", "V");
+      return invoke(name, sig, args);
+    }
+    synchronized (CALLS) {
+      return invoke(name, sig, args);
+    }
+  }
+
+  /**
+   * Held by every call on a Mac. ANGLE's Metal display keeps its sampler states and pipelines in maps that all of its
+   * contexts fill without a lock: two threads whose contexts cleared or drew for the first time at once each grew the
+   * map, and the process died (freeing a pointer that was not allocated, or a segmentation fault).
+   */
+  private static final Object CALLS = new Object();
+
+  private static Object invoke(String name, String sig, Object[] args) {
     MethodHandle h = HANDLES.computeIfAbsent(name + sig, k -> handle(name, sig));
     try {
       return h.invokeWithArguments(args);
