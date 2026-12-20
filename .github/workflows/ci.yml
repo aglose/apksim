@@ -4,6 +4,8 @@
 # by SMOKE_PARTS: app, serve, device+replay, crawl), test-impact selection and balanced shards (scripts/affected-check.py),
 # and its androidTest suite with --instrument (JUnit XML in the artifacts). `linux-smoke`, the required check, passes
 # when all of them did, and holds the privacy check's result.
+# `test-cpu-gate` compares the CPU-seconds of a slice of that suite with an anchor release's image (advisory:
+# docs/test-cpu-gate.md).
 # `build-arm64` + `linux-arm64` + `linux-smoke-arm64` build the arm64 image on an arm64 runner (waiting only for
 # `build`'s testapp artifact) and run its smoke parts and androidTest suite in parallel legs.
 # `mac-native` runs the native loader and canvas tests on a Mac runner when they can be affected (not required). The rest of the
@@ -612,6 +614,43 @@ jobs:
         with:
           name: coverage-diff
           path: coverage-diff/
+
+  # CPU-seconds of a slice of the test app's suite with this commit's image against the anchor release's, in turns
+  # (docs/test-cpu-gate.md). A job of its own, so `linux-smoke` does not wait for it, and advisory until enough runs show
+  # its spread here: to have it fail, delete `--advisory` (and name the job in the ruleset's required checks, as
+  # startup-gate is).
+  test-cpu-gate:
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - name: Load the image
+        shell: bash  # -o pipefail: a failed save or a truncated download must fail here
+        run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
+      - name: CPU of a test run against the anchor
+        run: |
+          ANCHOR="$(python3 -c 'import json; print(json.load(open("scripts/test-cpu-gate.json"))["anchor"])')"
+          python3 scripts/test-cpu-gate.py --base "image:ghcr.io/$GITHUB_REPOSITORY:${ANCHOR#v}" --head image:apksim:ci \
+            testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk \
+            testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            --head-name "${GITHUB_SHA::7}" --json test-cpu-gate.json --summary "$GITHUB_STEP_SUMMARY" \
+            --advisory
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-cpu-gate
+          if-no-files-found: ignore
+          path: test-cpu-gate.json
 
   # The required check (the ruleset names it): passes when `changes` (with the privacy check) passed and, for a code
   # change, the build, quick-checks and every leg did. A docs-only change needs only the privacy check.

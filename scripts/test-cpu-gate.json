@@ -1,0 +1,24 @@
+{
+  "anchor": "v0.98.0",
+  "pairs": 6,
+  "max_more": 0.08,
+  "shapes": {
+    "one process": {
+      "cache": "filled",
+      "classes": ["conformance.ComposeUiConformanceTest", "conformance.EspressoConformanceTest",
+                  "conformance.RecyclerViewConformanceTest", "conformance.RoomConformanceTest",
+                  "conformance.FragmentConformanceTest", "conformance.LifecycleConformanceTest",
+                  "conformance.ComposeFoundationConformanceTest"]
+    },
+    "isolated": {
+      "cache": "filled",
+      "options": ["--isolate", "--group-size", "20", "-j", "2", "--prewarm", "off"],
+      "classes": ["conformance.ActivityConformanceTest", "conformance.Material3ConformanceTest",
+                  "conformance.NavigationConformanceTest", "conformance.DataStoreConformanceTest"]
+    },
+    "first run": {
+      "cache": "empty",
+      "classes": ["conformance.ComposeUiConformanceTest"]
+    }
+  }
+}

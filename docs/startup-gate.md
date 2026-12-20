@@ -7,7 +7,7 @@ that changes nothing a packaged Mac launch is built from (only docs, the test ap
 check scripts or Python tools: the `changes` job decides) skips it, which counts as passed. A newer push to main
 cancels the older run.
 The same job then holds memory: the test app's idle footprint, and its standby's, against a second anchor ("Memory"
-below).
+below). What a test run costs in CPU has a gate of its own, on the Linux runners: [test-cpu-gate.md](test-cpu-gate.md).
 
 ## What it measures
 

@@ -106,6 +106,7 @@ DOCS_HIDDEN = {
     "roadmap.md",
     "api-levels.md",
     "startup-gate.md",
+    "test-cpu-gate.md",
     "conformance.md",
     "ci-testbed.md",
     "uiautomator-engine.md",
