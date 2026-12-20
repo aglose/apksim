@@ -1384,8 +1384,7 @@ class KeptSlot:
             pkg = apk_package(apk)
         except Exception as e:  # noqa: BLE001
             fail(f"--keep-data: could not read the APK's package: {e}")
-        state = os.environ.get("APKSIM_HOME") or (os.path.expanduser("~/.apksim") if os.path.exists(
-            os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
+        state = snapshot.state_dir()
         self.data = os.path.join(state, "cache", "data", pkg)
         self.source = os.path.join(self.data, self.source_name)
         if not os.path.isdir(self.source):
@@ -1505,10 +1504,7 @@ class NetFreeze:
     def __init__(self, out, seed_dir=None):
         # Keep per-launch fetch files under apksim's STATE/tmp so --freeze-network stays warm with --standby
         # (a standby's sandbox allows writes under STATE, whereas OUT may be outside STATE).
-        state = os.environ.get("APKSIM_HOME") or (
-            os.path.join(os.path.expanduser("~"), ".apksim")
-            if os.path.isfile(os.path.join(ROOT, "work", "release"))
-            else os.path.join(ROOT, "work"))
+        state = snapshot.state_dir()
         net_tmp = os.path.join(state, "tmp", f"crawl-net-{os.getpid()}-{id(self):x}")
         try:
             os.makedirs(net_tmp, exist_ok=True)

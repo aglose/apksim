@@ -49,7 +49,7 @@ title: "Script and automate Android apps: control commands"
 
     - **Coordinates** are in device pixels (the default phone is `822 × 1782`). Use `nodes` to inspect bounds or `tap-text TEXT` to tap by label.
     - **Relative paths** resolve against the launch's working directory.
-    - **macOS sandbox paths:** `shot` and `record` can write to `/tmp` (anywhere outside `$HOME`) or inside apksim's state folder (`~/.apksim`). Other paths under `$HOME` return `error:`.
+    - **macOS sandbox paths:** `shot` and `record` can write to `/tmp` (anywhere outside `$HOME`) or inside apksim's state folder (`~/Library/Application Support/apksim` for an installed release on a Mac). Other paths under `$HOME` return `error:`.
     - **Errors are non-fatal:** a failing command replies `error: ...` and leaves the app running.
 
 ## Command reference

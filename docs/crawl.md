@@ -79,7 +79,7 @@ scripts/crawl.py APK --out DIR [--base APK2] [--start URL]... [--max-screens N] 
 Three ways to walk what a signed-in user sees, from least to most set-up:
 
 - `--autofill`: each launch signs in with the sign-in saved for the app, as a plain `apksim` launch does
-  (`STATE/autofill/PACKAGE.properties`: `work/autofill` in a checkout, `~/.apksim/autofill` for an installed release).
+  (`STATE/autofill/PACKAGE.properties`: `work/autofill` in a checkout, `~/Library/Application Support/apksim/autofill` for an installed release on a Mac).
   The file maps what each field says (its placeholder or hint, or the label just above it) to the value to type, and
   `submit` to the text of the button to press:
 

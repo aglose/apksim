@@ -27,10 +27,20 @@ else
   ROOT="$PWD"
 fi
 # What apksim writes (the startup cache, translated classes, app data, scratch, screenshots): a source checkout keeps
-# it in its own work/, an installed release (work/release, from scripts/package-release.sh) in ~/.apksim, as its own
-# folder may be read-only (Homebrew). APKSIM_HOME chooses another folder.
+# it in its own work/, an installed release (work/release, from scripts/package-release.sh) in the user's state folder
+# (macOS: ~/Library/Application Support/apksim, so with a space in it; Linux: $XDG_STATE_HOME/apksim, else
+# ~/.local/state/apksim), as its own folder may be read-only (Homebrew). APKSIM_HOME chooses another folder. It was
+# ~/.apksim until 0.99, a folder the droidsim CLI uses too: scripts/migrate-state.sh moves apksim's part once (builtins
+# only here: the script runs, a fork, in the one launch that finds ~/.apksim and no .migrated mark). Never inside a sandbox.
+SKINS_DEFAULT=""
 if [[ -n "${APKSIM_HOME:-}" ]]; then STATE="$APKSIM_HOME"
-elif [[ -f "$ROOT/work/release" ]]; then STATE="$HOME/.apksim"
+elif [[ -f "$ROOT/work/release" ]]; then
+  if [[ "$OS" == Darwin ]]; then STATE="$HOME/Library/Application Support/apksim"
+  else STATE="${XDG_STATE_HOME:-$HOME/.local/state}/apksim"; fi
+  SKINS_DEFAULT="$STATE/skins"
+  if [[ -d "$HOME/.apksim" && ! -e "$STATE/.migrated" && -z "${APKSIM_SANDBOXED:-}" && -x "$ROOT/scripts/migrate-state.sh" ]]; then
+    "$ROOT/scripts/migrate-state.sh" "$HOME/.apksim" "$STATE" >&2 || true
+  fi
 else STATE="$ROOT/work"; fi
 # Two short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
 # to a release, and `apksim inspect` lets a web app's sessions ask for the network inspector.
@@ -937,7 +947,7 @@ for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == *jdwp* ]] && { EXTRA+=("-Dap
 # standby's environment, not this one's.
 # Always both, empty when unset: empty means the default (no store override, no shared folders), where leaving one
 # out would keep what the standby's own environment had.
-EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
+EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
 # --header values (download credentials) for Main, in a file of this user's alone (mktemp makes it 0600).
 # In this launch's own scratch folder (STATE/tmp/PID, kept across exec), which the next launch's sweep removes once
 # this PID is gone, so a file no JVM read (a launch stopped early, a hand-off refused) does not stay on disk.
@@ -1203,7 +1213,7 @@ build_base_cp
 # `exec` keeps this PID, which is how a later launch knows whether this scratch dir is still in use.
 mkdir -p "$STATE/tmp/$$"
 # An APK runs as ordinary code in this process, with no VM around it, so confine it: it can only
-# write under its state folder (work/ or ~/.apksim) and temp, and cannot read credentials. Network stays on unless --no-network.
+# write under its state folder (work/, or the install's state folder) and temp, and cannot read credentials. Network stays on unless --no-network.
 SANDBOX=()
 # A standby started by a sandboxed instance is already inside the same sandbox (FLAGS are part of its name).
 # A beamed instance is inside one only when it is the beam sandbox (APKSIM_SANDBOXED=beam, set below): any other
@@ -1464,13 +1474,14 @@ if [[ -n "${APKSIM_NO_CORE:-}" ]]; then NOCORE=(-XX:-CreateCoredumpOnCrash); uli
 # its summary on stderr from inside the crash handler (--crash-summary above; issue 523): `exit 134: native crash: SIGNAL
 # in LIBRARY (FUNCTION)` and the first native and Java frames. Not for serve (APKSIM_NO_CORE) and beam, whose servers
 # read the report themselves after the instance has gone. OnError goes through `sh -c` and HotSpot expands `%` in it, so
-# the hook is only set when both paths are made of plain characters. APKSIM_SCRATCH is where the ELF loader lists the
+# the hook is only set when both paths are made of plain characters (and spaces, which the quotes cover). APKSIM_SCRATCH is where the ELF loader lists the
 # libraries it mapped (their addresses are anonymous to the JVM) and the summary leaves its marker for the abort handler.
 unset APKSIM_SCRATCH
 CRASHREPORT=()
-if [[ -z "${APKSIM_NO_CORE:-}" && -z "${APKSIM_BEAM_SANDBOX:-}" && "$ROOT" =~ ^[A-Za-z0-9_./+@:,=-]+$ && "$STATE" =~ ^[A-Za-z0-9_./+@:,=-]+$ ]]; then
+if [[ -z "${APKSIM_NO_CORE:-}" && -z "${APKSIM_BEAM_SANDBOX:-}" && "$ROOT" =~ ^[A-Za-z0-9_./+@:,=-]+$ && "$STATE" =~ ^[A-Za-z0-9_./+@:,=\ -]+$ ]]; then
   export APKSIM_SCRATCH="$STATE/tmp/$$"
-  CRASHREPORT=("-XX:ErrorFile=$STATE/tmp/$$/hs_err_pid%p.log" "-XX:OnError=$ROOT/apksim --crash-summary $STATE/tmp/$$/hs_err_pid%p.log 134")
+  # The paths are single-quoted for that shell: the state folder of an installed release has a space in it on a Mac.
+  CRASHREPORT=("-XX:ErrorFile=$STATE/tmp/$$/hs_err_pid%p.log" "-XX:OnError='$ROOT/apksim' --crash-summary '$STATE/tmp/$$/hs_err_pid%p.log' 134")
 fi
 # macOS's malloc keeps freed memory mapped, dirty and counted against the process (after 100 MB allocated and freed, 98
 # MB of footprint stay, for good; malloc_zone_pressure_relief returns none of it). The JIT's arenas alone leave 20-50 MB

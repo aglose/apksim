@@ -17,7 +17,7 @@ apksim replay --loose session.apkrec                          # query values mad
 
 Options of its own, anywhere before the bundle: `--apk APK`, `--live-network` (the network goes out as usual instead
 of answering from `network.har`), `--loose` ("A session with a sign-in" below), `--out DIR` (the report; default `work/replays/<bundle>-<time>/`, or
-`~/.apksim/replays` for an installed release), `--compare all|end|none` and `--threshold N`. Every other option is an
+`~/Library/Application Support/apksim/replays` for an installed release on a Mac), `--compare all|end|none` and `--threshold N`. Every other option is an
 ordinary launch option and is passed on after the replay's own, so it wins: `--headless`, `--control auto`,
 `--network-trust CERT` (a server the app reached with a certificate apksim was told to trust while recording),
 `--feature`, `--device`, `--jvm`...
@@ -195,7 +195,7 @@ apksim replay --secrets off session.apkrec               # x, as before
 ```
 
 - **Off until you turn it on.** On, instances started from then on keep each password typed into a password field, when
-  a recording with it is saved, in `secrets/ID.sealed` in the state folder (`~/.apksim`), until `forget`. The recording has only the ID, the names (`s1`, `s2`)
+  a recording with it is saved, in `secrets/ID.sealed` in the state folder (`~/Library/Application Support/apksim` for an installed release on a Mac), until `forget`. The recording has only the ID, the names (`s1`, `s2`)
   and lengths, so it can be sent to someone else; they give their own with `--secrets FILE`.
 - **Who can open them.** The recorder runs in the app's sandbox with a public key only (`~/.apksim-secrets/public.key`,
   which an app may read and not change), so no app can open what it or another sealed. The private key is in your login

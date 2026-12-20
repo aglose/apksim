@@ -29,6 +29,14 @@ MEMORY_HOLD = 6
 MARK = re.compile(r"^\[apksim\] (\S.*?)\s+(-?\d+) ms(?:\s+cpu\s+-?\d+ ms)?$", re.M)
 
 
+def installed_state():
+    """An installed release's state folder, as the launcher chooses it: ~/Library/Application Support/apksim on a Mac,
+    $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
+
+
 def cpu_ticks():
     """Cumulative (busy, idle) CPU ticks of the whole machine, or None where unknown."""
     try:
@@ -67,7 +75,7 @@ class Install:
             self.env["APKSIM_HOME"] = os.path.abspath(home)
             state = self.env["APKSIM_HOME"]
         elif os.path.exists(os.path.join(self.folder, "work", "release")):
-            state = os.path.expanduser("~/.apksim")
+            state = installed_state()
         else:
             state = os.path.join(self.folder, "work")
         # The launcher's standby key (see `KEY=` in apksim).

@@ -6,6 +6,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Code notes
 - `Storage`: per-PID scratch under `work/tmp` (swept on next launch) and persistent app data under
   `work/cache/data/<pkg>/default` (or `instance-N` when several run); `--fresh` empties the slot it takes first.
+  `work/` is a checkout's state folder; an installed release's is `~/Library/Application Support/apksim` (a space in
+  the path; launch.md "State folders"), and data slots and their `.device/` folders are under its `cache/data` the same way.
   `SlotDevice`: what a device keeps outside the app's data, beside the slot in `<slot>.device/`, taken with the slot
   before Application.onCreate (warm or cold): `sdcard/` is external storage (`/sdcard`, its public folders such as
   Download inside it, mounted; Robolectric's was two temp folders per process, "removed"; the File overloads too:

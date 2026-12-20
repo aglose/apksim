@@ -913,11 +913,11 @@ months apart in either direction.
 - **Matching a site's version**: `apksim use X.Y.Z` (older or newer; also `latest`, `default`, or nothing to see
   which) downloads that release into `~/.apksim-versions` and has the installed launcher hand everything to it
   (`~/.apksim-versions/use`), ending the agent, its sessions and the standbys. Homebrew's or install.sh's copy is not
-  touched; `beam install|uninstall` stay with it, so launchd's jobs follow the pin. The folder is outside `~/.apksim`
+  touched; `beam install|uninstall` stay with it, so launchd's jobs follow the pin. The folder is outside the state folder
   because apps' sandboxes may write that, and the launcher runs what the pin names unsandboxed. Releases before 0.71.0
   are refused, and a pin made to one earlier is not run (the launcher says so): their sandbox lets an app rewrite a
   Homebrew install of apksim. A release from 0.71.0 on still lacks whatever was fixed after it. An agent started by hand (no `beam install`) is ended too: start `apksim beam` again. A `brew upgrade` or reinstall keeps the pin (`apksim use default` drops it); downloaded releases stay
-  until you delete their folders. Versions share `~/.apksim`, so the startup cache is rebuilt after a switch, and an
+  until you delete their folders. Versions from 0.99.0 on share the state folder (`~/Library/Application Support/apksim` on a Mac; older ones used `~/.apksim`, so a pin to one of those works on its own files), so the startup cache is rebuilt after a switch, and an
   older release may drop settings it does not know when it writes the beam config. `scripts/use.sh`.
 - **Switching the version from a page** (issue 768): `apksim use X.Y.Z` asked for by a trusted site and confirmed on
   the Mac each time. `/beam/hello` says `"switchVersion": true` where a page may ask: an agent launchd starts
@@ -953,7 +953,7 @@ months apart in either direction.
     `before`, a session started during the download; the release is kept, so a retry is quick) or `failed`. After each of these the Mac
     still runs the version it ran. A request that fails while `restarting` is the agent ending: ask again.
   - **Done when `/beam/hello`'s `apksim` is the version asked for**, from the agent launchd starts next. Cached builds
-    and saved sessions are in `~/.apksim`, which releases share, and stay.
+    and saved sessions are in the state folder, which releases share, and stay.
   - **serve.html** has it as a button, for a trusted site whose server runs a newer release than this Mac
     (`/api/beam`'s `apksim`), or an older one with no protocol in common:
     "Use apksim X.Y.Z on this Mac", or "... after this session" while its session runs there. Start pressed during the
@@ -1082,7 +1082,7 @@ readable by any origin. Requests to the server carry its token as everything els
 
 ## Skins (2026-11-12, issue 246)
 
-The agent lists the visitor's own skins (docs/skins.md: `~/.apksim/skins`, `APKSIM_SKINS`) as serve does (docs/serve.md
+The agent lists the visitor's own skins (docs/skins.md: the skin store, `APKSIM_SKINS`) as serve does (docs/serve.md
 "Skins"): `GET /beam/skins` and `GET /beam/skins/NAME/frame.png` (`frame-land.png`, `mask.png`, and a folding skin's `cover.png` with its `cover` block in the list), with an ETag. Only a
 site the agent trusts gets them (`403` otherwise): they may be private frames, and they never leave the Mac. The page
 lists them in its Skin menu as "(this Mac)" after the server's, and draws them around a session's canvas the same way.

@@ -12,9 +12,12 @@ if [[ "${1:-}" == --headless ]]; then HEADLESS=(--headless); shift; fi
 # --background: started by the launcher on a launch (see there), which may happen at every launch while offline.
 BACKGROUND=""
 if [[ "${1:-}" == --background ]]; then BACKGROUND=1; shift; fi
-# Where the launcher keeps its state (see "STATE" there): work/ in a checkout, ~/.apksim for an installed release.
+# Where the launcher keeps its state (see "STATE" there): work/ in a checkout; for an installed release ~/Library/Application
+# Support/apksim on a Mac (a space in it: every use below is quoted), $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere.
 if [[ -n "${APKSIM_HOME:-}" ]]; then STATE="$APKSIM_HOME"
-elif [[ -f "$ROOT/work/release" ]]; then STATE="$HOME/.apksim"
+elif [[ -f "$ROOT/work/release" ]]; then
+  if [[ "$(uname -s)" == Darwin ]]; then STATE="$HOME/Library/Application Support/apksim"
+  else STATE="${XDG_STATE_HOME:-$HOME/.local/state}/apksim"; fi
 else STATE="$ROOT/work"; fi
 mkdir -p "$STATE"
 # A failed training (the test app download, or a stage: train.failed) is tried again from a launch at most once an hour; apksim --train always.

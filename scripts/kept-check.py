@@ -3,7 +3,7 @@
 
     scripts/kept-check.py URL --state DIR [--exec PREFIX] [--token FILE] [--app ID]
 
-DIR is the server's state folder (`work/` in a checkout, `~/.apksim` for a release, `/opt/apksim/work` in the image),
+DIR is the server's state folder (`work/` in a checkout, `~/Library/Application Support/apksim` for a release on a Mac, `/opt/apksim/work` in the image),
 where the check looks at the running app's data slot; with `--exec "docker exec NAME"` it looks inside that container. A session with `keep=KEY` gets files pushed into its app's data and /sdcard; once it ends, a
 session with the same key starts on them, one with another key does not, a second session on a key in use runs without
 them (or gets 409 with `keepBusy=refuse`), what a reopened session changes is kept in turn, and `DELETE /api/kept/KEY`

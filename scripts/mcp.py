@@ -11,8 +11,18 @@ Nothing but JSON-RPC goes to stdout.
 import argparse, atexit, stat, tempfile, base64, collections, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def installed_state():
+    """An installed release's state folder, as the launcher chooses it: ~/Library/Application Support/apksim on a Mac,
+    $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
+
+
 STATE = os.environ.get("APKSIM_HOME") or (
-    os.path.expanduser("~/.apksim") if os.path.exists(os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
+    installed_state() if os.path.exists(os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
 MODERN, LEGACY = "2026-07-28", ["2025-11-25", "2025-06-18"]
 SERVER_INFO = {"name": "apksim", "title": "apksim", "version": "1"}
 

@@ -3,8 +3,10 @@
 #   curl -fsSL https://raw.githubusercontent.com/aglose/apksim/main/install.sh | bash
 # It downloads the release for Apple Silicon Macs, checks it against the release's SHA256SUMS, unpacks it into
 # ~/.local/share/apksim/VERSION (APKSIM_PREFIX for another folder) and links ~/.local/bin/apksim (APKSIM_BIN) to it.
-# apksim keeps what it writes (caches, app data) in ~/.apksim, and `apksim use`'s releases in ~/.apksim-versions. To
-# uninstall, delete those four.
+# apksim keeps what it writes (caches, app data) in its state folder (~/Library/Application Support/apksim on a Mac,
+# $XDG_STATE_HOME/apksim, else ~/.local/state/apksim, elsewhere; ~/.apksim before 0.99.0, which the droidsim CLI also
+# uses: apksim moves its own files out of it once), and `apksim use`'s releases in ~/.apksim-versions. To uninstall,
+# delete those four.
 set -euo pipefail
 REPO=aglose/apksim
 PREFIX="${APKSIM_PREFIX:-$HOME/.local/share/apksim}"

@@ -79,7 +79,9 @@ rm -rf "$HOME/.apksim-versions/8.0.0"
 check "a missing pin falls back" "$(run --version)" "is missing"
 check "goes back" "$(run use default)" "Now using apksim 1.0.0"
 check "and the pin is gone" "$(run use)" "apksim 1.0.0 (installed)"
-mkdir -p "$HOME/.apksim"; echo 8.0.0 > "$HOME/.apksim/use"
+# The install's state folder (the launcher's STATE), and the pin in it: ignored.
+if [[ "$(uname -s)" == Darwin ]]; then SF="$HOME/Library/Application Support/apksim"; else SF="${XDG_STATE_HOME:-$HOME/.local/state}/apksim"; fi
+mkdir -p "$SF"; echo 8.0.0 > "$SF/use"
 check "a pin in the state folder is ignored" "$(run --version)" "1.0.0"
 
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -89,7 +91,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
   : > "$INST/work/runtime/lib/stand-in.jar"
   mkdir -p "$HOME/.apksim-versions"
   out="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST='
-    : > "$HOME/.apksim/probe" && echo state-writable
+    : > "$HOME/Library/Application Support/apksim/probe" && echo state-writable
     echo 8.0.0 > "$HOME/.apksim-versions/use" || echo pin-refused
     mkdir "$HOME/.apksim-versions/8.0.0" || echo release-refused' "$A" "$T/app.apk" 2>&1 || true)"
   # The launcher's link to the stand-in's libraries.

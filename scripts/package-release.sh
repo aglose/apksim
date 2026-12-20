@@ -5,8 +5,8 @@
 # Usage: scripts/package-release.sh VERSION [OUTDIR]   (after scripts/setup.sh, or its steps without training)
 # Writes OUTDIR/apksim-VERSION-macos-arm64.tar.gz and OUTDIR/apksim-testapp-VERSION.apk (default OUTDIR: dist) and
 # prints their SHA-256.
-# An installed release keeps what it writes in ~/.apksim, not in its own folder (see the launcher), so the folder can
-# be read-only, as under Homebrew.
+# An installed release keeps what it writes in its state folder (~/Library/Application Support/apksim on a Mac), not in
+# its own folder (see the launcher), so the folder can be read-only, as under Homebrew.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:?usage: package-release.sh VERSION [OUTDIR]}"
@@ -37,7 +37,7 @@ cp "$ROOT/apksim" "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/THIRD-PARTY-NOTICES.md" 
 # train.sh builds the startup cache; ctl.py and drive.py drive running instances; instrument.py (with affected.py) runs
 # test suites; snapshot.py screenshot tests; crawl.py reads an APK's package with subsystem-audit.py's manifest reader.
 # pr-evidence.py (docs/bug-to-pr.md) runs crawl.py and crawl-select.py beside it.
-cp "$ROOT/scripts/use.sh" "$ROOT/scripts/launch-config.sh" "$ROOT/scripts/finder.sh" "$ROOT/scripts/avd.sh" "$ROOT/scripts/train.sh" "$ROOT/scripts/ctl.py" "$ROOT/scripts/drive.py" "$ROOT/scripts/instrument.py" \
+cp "$ROOT/scripts/use.sh" "$ROOT/scripts/launch-config.sh" "$ROOT/scripts/finder.sh" "$ROOT/scripts/avd.sh" "$ROOT/scripts/migrate-state.sh" "$ROOT/scripts/train.sh" "$ROOT/scripts/ctl.py" "$ROOT/scripts/drive.py" "$ROOT/scripts/instrument.py" \
   "$ROOT/scripts/affected.py" "$ROOT/scripts/coverage.py" "$ROOT/scripts/baseline-profile.py" "$ROOT/scripts/snapshot.py" "$ROOT/scripts/crawl.py" "$ROOT/scripts/crawl-select.py" "$ROOT/scripts/pr-evidence.py" "$ROOT/scripts/device-profile.py" "$ROOT/scripts/device-profile-args.py" "$ROOT/scripts/replay-adb.py" "$ROOT/scripts/mcp.py" \
   "$ROOT/scripts/subsystem-audit.py" "$ROOT/scripts/compat.py" "$ROOT/scripts/compat-stubs.tsv" "$ROOT/scripts/so-imports.py" "$D/scripts/"
 python3 -I "$ROOT/scripts/so-imports.py" --loader-tables mac > "$D/scripts/compat-loader.json"

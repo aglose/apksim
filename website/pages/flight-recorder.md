@@ -44,7 +44,7 @@ title: "Flight recorder: record Android app sessions"
     rec clear                      # clear ring buffers
     ```
 
-    In the Mac window, press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>S</kbd> (**File > Save Replay**) anytime. Bundles save to `~/.apksim/screenshots/<package>-<time>.apkrec` (or `work/screenshots/` in a checkout) and auto-save when the app crashes.
+    In the Mac window, press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>S</kbd> (**File > Save Replay**) anytime. Bundles save to `~/Library/Application Support/apksim/screenshots/<package>-<time>.apkrec` (or `work/screenshots/` in a checkout) and auto-save when the app crashes.
 
 ## Channels
 

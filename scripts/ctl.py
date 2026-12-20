@@ -20,9 +20,19 @@ Instances need --control PORT or --control auto. Commands are those of the contr
 import fcntl, glob, os, shutil, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-# The launcher's state folder: work/ in a source checkout, ~/.apksim for an installed release, or $APKSIM_HOME.
+
+
+def installed_state():
+    """An installed release's state folder, as the launcher chooses it: ~/Library/Application Support/apksim on a Mac,
+    $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
+
+
+# The launcher's state folder: work/ in a source checkout, the install's state folder for an installed release, or $APKSIM_HOME.
 STATE = os.environ.get("APKSIM_HOME") or (
-    os.path.expanduser("~/.apksim") if os.path.exists(os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
+    installed_state() if os.path.exists(os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
 
 
 def instances():

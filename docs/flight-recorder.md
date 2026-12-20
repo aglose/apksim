@@ -38,7 +38,7 @@ done (`last save: FILE: 107 KB in 32 ms`). Each save writes its own part file an
 complete; a default name is reserved at once as an empty file (so two saves in the same second, even from two
 instances sharing the folder, get `-2`, `-3`... names), and `quit` (or closing the window) waits for saves still being
 written. Without FILE, bundles go to `work/screenshots/<package>-<time>.apkrec`
-(`~/.apksim/screenshots` for an installed release), next to screenshots and screen recordings. A FILE must be
+(`~/Library/Application Support/apksim/screenshots` for an installed release on a Mac), next to screenshots and screen recordings. A FILE must be
 somewhere the launcher's sandbox lets the app write, which means under the state folder.
 
 In the Mac window: **File > Save Replay** (Cmd+Shift+S) saves the window. File > Show Screenshots and Recordings

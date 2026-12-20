@@ -25,7 +25,8 @@ import javax.imageio.ImageIO;
 
 /**
  * `apksim skin`: the local skin store and its commands (docs/skins.md). Runs on a plain JVM with only apksim.jar.
- * The store is `~/.apksim/skins` (`APKSIM_SKINS_DIR` chooses another), and `APKSIM_SKINS` names more folders of skins
+ * The store is `STATE/skins` for an installed release (the launcher passes it as apksim.skinsDir), else `~/.apksim/skins`
+ * (`APKSIM_SKINS_DIR` chooses another), and `APKSIM_SKINS` names more folders of skins
  * (colon-separated) that are searched after it.
  */
 public final class Skins {

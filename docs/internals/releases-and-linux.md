@@ -15,7 +15,7 @@ names: six of the seven Noto Sans CJK weights and some Latin families are never 
 it into `STATE/testapp-VERSION.apk` (`APKSIM_DOWNLOAD_URL` for a mirror or `file://` folder) and checks it against
 that hash; offline, training fails with a line saying so and touches `STATE/train.failed` (so does a failed record or create stage of a background training): a launch tries again at most once an hour (the launcher passes `--background` and stays quiet meanwhile), `apksim --train` at once. 471 MB → ~312 MB (0.32.0 against this
 change, measured locally). `work/release` makes the launcher keep its state (`STATE`: AOT cache,
-`cache/`, `tmp/`, screenshots, autofill) in `~/.apksim` rather than `work/` (`APKSIM_HOME` overrides either way;
+`cache/`, `tmp/`, screenshots, autofill) in `~/Library/Application Support/apksim` (Linux: `$XDG_STATE_HOME/apksim`, else `~/.local/state/apksim`; `~/.apksim` before 0.99.0, moved once by `scripts/migrate-state.sh`: launch.md "State folders") rather than `work/` (`APKSIM_HOME` overrides either way;
 `train.sh` and `ctl.py` follow the same rule), so the install folder can be read-only. The sandbox allows writes to
 `STATE`, but never to what runs outside it (`scripts/check-sandbox-writes.sh`, Mac only, in CI's `startup-gate`
 job and the release's Mac job): the install folder (a Homebrew install is outside the home folder, which alone was

@@ -7,7 +7,7 @@ hand them to a browser tab, which draws the frame around its canvas (docs/serve.
 
 ## Format
 
-A skin is a folder, `~/.apksim/skins/NAME/`:
+A skin is a folder, `skins/NAME/` in the skin store (`~/Library/Application Support/apksim/skins/NAME/` for an installed release on a Mac):
 
 ```
 skin.json
@@ -156,8 +156,10 @@ panels must agree with `Fold.java`). In the Mac window a fold plays as the devic
 
 ## Where skins are
 
-`~/.apksim/skins` is the store: `add` and `remove` work there, whatever the install (`APKSIM_SKINS_DIR` names another
-folder). `APKSIM_SKINS` adds folders of skins (colon-separated), searched after the store, so a team can keep a
+The store is `skins/` in the state folder for an installed release (`~/Library/Application Support/apksim/skins` on a Mac,
+`$XDG_STATE_HOME/apksim/skins`, else `~/.local/state/apksim/skins`, on Linux) and `~/.apksim/skins` for a source
+checkout: `add` and `remove` work there, whatever the install (`APKSIM_SKINS_DIR` names another folder). A release
+before 0.99.0 kept skins in `~/.apksim/skins`; the first launch of a newer one moves them. `APKSIM_SKINS` adds folders of skins (colon-separated), searched after the store, so a team can keep a
 shared set in a repository; `skin list` shows them as `shared` and `skin remove` leaves them alone.
 
 ## Check

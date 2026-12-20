@@ -68,12 +68,20 @@ def launcher_root(apksim):
     return os.path.abspath(os.path.dirname(src) or ".")
 
 
+def installed_state():
+    """An installed release's state folder, as the launcher chooses it: ~/Library/Application Support/apksim on a Mac,
+    $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
+
+
 def launcher_state(apksim):
-    """The state folder the launcher uses by itself: APKSIM_HOME, else ~/.apksim for an installed release, else work/."""
+    """The state folder the launcher uses by itself: APKSIM_HOME, else the install's own for a release, else work/."""
     if os.environ.get("APKSIM_HOME"):
         return os.environ["APKSIM_HOME"]
     root = launcher_root(apksim)
-    return os.path.expanduser("~/.apksim") if os.path.isfile(os.path.join(root, "work", "release")) else os.path.join(root, "work")
+    return installed_state() if os.path.isfile(os.path.join(root, "work", "release")) else os.path.join(root, "work")
 
 
 def first_line(path):

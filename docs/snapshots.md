@@ -24,7 +24,7 @@ scripts/snapshot.py SPEC.json [--apk APK] [--update] [-j N] [--out DIR] [--scree
   combinations). Instances write captures and difference maps to a temporary folder, moved into OUT by the script:
   the control protocol splits on whitespace, and on the Mac the launcher's sandbox lets the app write under the home
   folder only in apksim's own state folder. So OUT and GOLDENS can be anywhere, spaces included.
-- `--out DIR` (default `work/snapshots/<time>`, `~/.apksim/snapshots/<time>` for a release; it must not overlap the
+- `--out DIR` (default `work/snapshots/<time>`, `~/Library/Application Support/apksim/snapshots/<time>` for a release on a Mac; it must not overlap the
   golden folder, since its `actual/`, `golden/` and `diff/` are emptied first): `report.html`, `actual/`, `golden/` (copies, so the folder is a
   self-contained CI artifact), `diff/`, `results.json`, and each instance's log.
 - `--screens a,b`: only these screens.

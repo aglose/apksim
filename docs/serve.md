@@ -31,7 +31,7 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
   not a built-in one. The page's Device menu lists each (`GET /api/devices`), and `/ws?device=NAME` and the tab's
   `device NAME` accept it. `device` stays a checked name: a size spelled out by a client, or any other name, is refused
   (`/ws` falls back to the app's default device, else the phone; a command is answered `r refused`).
-- `--skins DIR` (repeatable): more folders of skins (docs/skins.md), searched after the store (`~/.apksim/skins`,
+- `--skins DIR` (repeatable): more folders of skins (docs/skins.md), searched after the store (docs/skins.md "Where skins are",
   `APKSIM_SKINS_DIR`) and `APKSIM_SKINS`. See "Skins" below.
 - `--idle SECONDS` (default 600): a session with no input for that long is stopped and its tab told so.
 - `--rejoin-grace SECONDS` (default 15, at most 120, 0 for none): how long a session whose tab armed a hold outlives
@@ -538,7 +538,7 @@ inside itself:
 
 ### Skins
 
-serve hands out the device skins it has (docs/skins.md: `~/.apksim/skins`, `APKSIM_SKINS`, `--skins DIR`), so a page that
+serve hands out the device skins it has (docs/skins.md: the skin store, `APKSIM_SKINS`, `--skins DIR`), so a page that
 embeds apksim needs no frames or table of device sizes of its own (issue 246).
 
 - `GET /api/skins`: `[{name, title, device, kind, deviceResolved: {widthDp, heightDp, density, widthPx, heightPx},

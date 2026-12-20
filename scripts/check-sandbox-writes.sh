@@ -34,7 +34,7 @@ inside() {
 
 INST="$T/Caskroom/apksim/9.9.9/apksim-9.9.9-macos-arm64"
 standin "$INST"; echo 9.9.9 > "$INST/work/release"
-STATE="$HOME/.apksim"; mkdir -p "$STATE"; : > "$STATE/app.aot"; : > "$STATE/testapp-9.9.9.apk"
+STATE="$HOME/Library/Application Support/apksim"; mkdir -p "$STATE"; : > "$STATE/app.aot"; : > "$STATE/testapp-9.9.9.apk"
 # The temp folder outside the stand-in prefix (the prefix is $T, refused as a whole).
 TMPROBE="$(cd "${TMPDIR:-/tmp}" && pwd -P)/apksim-sandbox-probe.$$"
 trap 'rm -rf "$T" "$TMPROBE"' EXIT

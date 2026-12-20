@@ -21,6 +21,21 @@ import contextlib
 import html, itertools, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def installed_state():
+    """An installed release's state folder, as the launcher chooses it: ~/Library/Application Support/apksim on a Mac,
+    $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
+
+
+def state_dir():
+    """The launcher's state folder: APKSIM_HOME, else the install's own for a release (its folder may be read-only), else work/."""
+    return os.environ.get("APKSIM_HOME") or (installed_state() if os.path.exists(os.path.join(ROOT, "work", "release"))
+                                             else os.path.join(ROOT, "work"))
+
 AXES = ("device", "appearance", "locale", "fontscale")
 DEFAULTS = {"device": "phone", "appearance": "light", "locale": "en-US", "fontscale": 1.0}
 
@@ -476,9 +491,7 @@ def main():
     combos = [c for c in combos if applicable(screens, c)]
     if not combos:
         fail("no combination has a screen to capture")
-    # State as the launcher keeps it: APKSIM_HOME, else ~/.apksim for a release (its folder may be read-only), else work/.
-    state = os.environ.get("APKSIM_HOME") or (os.path.expanduser("~/.apksim") if os.path.exists(
-        os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
+    state = state_dir()  # as the launcher keeps it
     out = os.path.abspath(opts["out"] or os.path.join(state, "snapshots", time.strftime("%Y%m%d-%H%M%S")))
     # OUT's actual/, golden/ and diff/ are emptied below: never where the goldens are (a downloaded report's own
     # golden/ copy given back as --goldens, or --out inside the golden folder).

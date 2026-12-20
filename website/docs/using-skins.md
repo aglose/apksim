@@ -23,7 +23,7 @@ apksim skin remove pixel
 hole's corners; `skin add` prints what it found and `skin preview` shows it. With no `--device` it prints sizes that
 fit the hole and stops: the device is never guessed. A skin whose screen does not match its device's pixel aspect
 within 1%, whose images are missing or whose hole is not found is refused with the reason. Skins live in
-`~/.apksim/skins/NAME/`; `APKSIM_SKINS` (colon-separated folders) adds shared sets searched after it. The format is in
+`skins/NAME/` of the skin store (`~/Library/Application Support/apksim/skins` for an installed release on a Mac); `APKSIM_SKINS` (colon-separated folders) adds shared sets searched after it. The format is in
 [the device skins guide](skins.md).
 
 ```bash

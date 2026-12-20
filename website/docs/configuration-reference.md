@@ -9,7 +9,7 @@ title: "Environment variables, JVM switches and files"
 
 | Variable | Effect |
 |---|---|
-| `APKSIM_HOME` | Where apksim keeps its state: caches, app data, screenshots (default `~/.apksim` for a release, `work/` for a checkout) |
+| `APKSIM_HOME` | Where apksim keeps its state: caches, app data, screenshots (default `~/Library/Application Support/apksim` for a release on a Mac, `$XDG_STATE_HOME/apksim` or `~/.local/state/apksim` on Linux, `work/` for a checkout) |
 | `APKSIM_STANDBY=0` | Launch cold and start no warm-launch standby |
 | `APKSIM_STANDBY_REFILL=0` | A launch's instance doesn't start the next standby itself (`apksim serve` sets it for its sessions and refills the standby itself, none while its sessions are at `--max`) |
 | `APKSIM_STANDBYS=N` | Keep up to N warm-launch standbys ready (1 to 8, default 1), so several apps opened one after another all launch warm, each in its own process. Each waiting standby uses about 45 MB once idle (the test app's, measured for 0.92.0) |

@@ -50,6 +50,9 @@ import argparse, concurrent.futures, hashlib, json, os, re, shutil, signal, subp
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import snapshot  # noqa: E402  (state_dir: where the launcher keeps its state)
+
 CRAWL = os.path.join(ROOT, "scripts", "crawl.py")
 DEFAULT_APK = os.path.join(ROOT, "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
 failures = []
@@ -580,8 +583,7 @@ def main():
         else:
             if threading.current_thread() is threading.main_thread():
                 handlers = {s: signal.signal(s, lambda n, _f: sys.exit(128 + n)) for s in (signal.SIGTERM, signal.SIGHUP)}
-            state = os.environ.get("APKSIM_HOME") or (os.path.expanduser("~/.apksim") if os.path.exists(
-                os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
+            state = snapshot.state_dir()
             saved = os.path.join(state, "autofill", "dev.apksim.composeapp.properties")
             os.makedirs(os.path.dirname(saved), exist_ok=True)
             mounts = mounts_wrong = []
@@ -696,8 +698,7 @@ def main():
     # 12: --keep-data with two instances (Mac only)
     if not DOCKER:
         ref = state_ref.get("ref")
-        state = os.environ.get("APKSIM_HOME") or (os.path.expanduser("~/.apksim") if os.path.exists(
-            os.path.join(ROOT, "work", "release")) else os.path.join(ROOT, "work"))
+        state = snapshot.state_dir()
         data = os.path.join(state, "cache", "data", "dev.apksim.composeapp")
         prepared = os.path.join(data, "ckprep-0")
         prep = subprocess.Popen([os.path.join(ROOT, "apksim"), "--headless", "--fresh", "--control", "7487",

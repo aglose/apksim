@@ -21,6 +21,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   gives `apksim beam` the install's folder in `APKSIM_INSTALL`, kept across the hand-off, since a pinned release
   cannot find the install that pinned it, and the agent runs that install's `use.sh --check|--fetch|--pin X.Y.Z`, whose
   exit codes (3 unsupported, 4 download, 5 verification) are what the page is told.
+- **State folders** (`STATE` in the launcher; `scripts/check-state-folders.sh`, quick checks, `--e2e APK` on a Mac for a
+  real launch). A source checkout keeps its state in `work/`, `APKSIM_HOME` chooses any folder, and an installed release
+  (`work/release`) used `~/.apksim` until 0.99.0: the droidsim CLI uses that folder too (`run/`, `cache/webview/`), so it
+  is now `~/Library/Application Support/apksim` on a Mac and `${XDG_STATE_HOME:-~/.local/state}/apksim` on Linux (the image sets
+  `APKSIM_HOME`). Everything stays in that one folder, `cache/` (class caches, app data, `cds/`) and `app.aot*`
+  included: `cacheRoot`'s parent is the state folder in ~40 places (the sandbox's rules, `Standby`, `Autofill`, the
+  secrets, `BeamStore`, CI's gates), and `cache/data` is app data, which a Caches folder would let macOS purge. The path
+  has a space on a Mac, which the launcher quotes everywhere (sandbox rules by `subpath`, regex-escaped, the AOT flag,
+  the standby key `ROOT:STATE`); the crash report's `-XX:OnError` command, once left out for such a path, is built
+  with single quotes (it runs under `sh -c`; paths with other odd characters still get no hook). The launch that finds
+  `~/.apksim` and no `STATE/.migrated` runs `scripts/migrate-state.sh` once (one fork: the hot path
+  has only the two `[[ ]]` tests, and none of them forks once `~/.apksim` is gone or marked): it renames every apksim
+  entry of `~/.apksim` into `STATE` (a name already there wins and the old one stays; `tmp/`'s folders of live PIDs stay,
+  the dead ones' go), leaves droidsim's `run/` and `cache/webview/`, removes `~/.apksim` when nothing is left in it, and
+  writes the mark last (`.migrating` is its lock; another launch waits up to 60 s). Never inside a sandbox
+  (`APKSIM_SANDBOXED`) or for a link. A pinned older release (`apksim use`) still uses `~/.apksim`, so it starts with an empty cache
+  and keeps its own files there. The sandbox no longer lets an app write `~/.apksim` (droidsim's folder). The skin store
+  follows: `STATE/skins` for an installed release (the launcher's `-Dapksim.skinsDir`), `~/.apksim/skins` otherwise.
+  The scripts that mirror the rule: `train.sh`, `ctl.py`, `mcp.py`, `snapshot.py` (`state_dir()`, which `crawl.py` and
+  `crawl-check.py` use), `startup-gate.py`, `beam-bench.py`, `beam-parity.py`.
 - `apksim`: launcher (bash). Hands the launch to a standby when it can (`work/runtime/apksim-client`), otherwise
   builds the classpath, sandbox (`sandbox-exec`) and AOT cache flags, then runs `dev.apksim.Main`. Builtins only up
   to that hand-off: each fork there cost a few ms. Two of its settings are for memory (docs/perf-plan.md, "Memory,

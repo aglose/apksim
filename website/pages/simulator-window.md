@@ -78,7 +78,7 @@ Every common device action lives in the macOS menu bar with a keyboard shortcut.
 ![Screenshot saved with the Galaxy S25 device frame around the screen](site-assets/win-skin.png){ width=1174 height=2424 loading=lazy }
 </figure>
 <div class="menu-preview-meta" markdown>
-**Save Screen with Skin** composites the app's live pixels inside the active device frame and corner mask. Captures are saved to `work/screenshots` (or `~/.apksim/screenshots` in a release).
+**Save Screen with Skin** composites the app's live pixels inside the active device frame and corner mask. Captures are saved to `work/screenshots` (or `~/Library/Application Support/apksim/screenshots` in a release).
 </div>
 </div>
 </div>

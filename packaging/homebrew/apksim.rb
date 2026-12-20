@@ -33,10 +33,10 @@ cask "apksim" do
         "~/Library/LaunchAgents/dev.apksim.beam.plist",
         "~/Library/LaunchAgents/dev.apksim.beam.sweep.plist",
       ],
-      trash:     ["~/.apksim", "~/.apksim-versions"]
+      trash:     ["~/Library/Application Support/apksim", "~/.apksim-versions"]
 
   caveats <<~EOS
-    The first launch builds a startup cache in ~/.apksim in the background (1-2 minutes, once per version),
+    The first launch builds a startup cache in ~/Library/Application Support/apksim in the background (1-2 minutes, once per version),
     downloading the 22 MB test app it trains on; launches are faster after that. To build it now instead:
       apksim --train
     (Offline, apksim --train APP.apk trains on any APK.)
