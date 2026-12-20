@@ -36,6 +36,10 @@ least time so far, and names each shard's tests with `-e class`; `--shard I` run
 separate machines. See [affected-tests.md](affected-tests.md#balanced-shards), which also covers running only the
 tests a change reaches (`--record-deps`, `--affected-by`).
 
+**Let the machine decide.** `--shards auto` and `--isolate -j auto` choose the number from the machine's cores and
+memory and print it ("Sized to the machine" below); with `APKSIM_JOBS=auto` in the environment, runs started side by side
+share one budget of processes instead of each taking its own ("One budget for several runs").
+
 **Prefer one process per suite to one per test.** `--isolate` (a process per test, as the Orchestrator with
 `clearPackageData`) pays a JVM start, a cold JIT and an app start for every test. apksim already gives every test a
 fresh Application and data folder; only statics carry over. The app's 10 end-to-end tests: 16 s isolated, 4 at a
@@ -56,6 +60,132 @@ once took 175 s with a fresh volume and 159 s with a warm one, against 154 s wit
 a suite in one process (it shows only in tiny ones: the 6-test suite took 6.6 CPU-seconds cold, 4.1 warm). Many processes started
 together on an empty cache are another matter: "A machine's first run" below. Containers can share one
 safely (writes go through a temporary file and a rename, and each adds to what is there).
+
+## Sized to the machine
+
+```
+$ scripts/instrument.py app.apk test.apk --shards auto
+12 cores (4 of them efficiency cores), 24 GB: 8 shards
+$ scripts/instrument.py app.apk test.apk --isolate --group-size 10 -j auto
+12 cores (4 of them efficiency cores), 24 GB: 6 processes at a time, 12 booted ahead
+$ scripts/capacity.py          # the same, without running anything
+```
+
+A number given always wins: `--shards 4` is four shards anywhere. Without any, `--isolate` runs as with `-j auto`, 8 at most
+(no more was tried), and a run without `--isolate` is one process: shards decide which tests share a process, so they stay
+a choice.
+
+**What counts as the machine** (`scripts/capacity.py`): on Linux the CPU affinity, the cgroup's CPU quota (v2 `cpu.max`,
+v1 `cpu.cfs_quota_us`) and memory limit (`memory.max` or `memory.high`, v1 `memory.limit_in_bytes`), the tightest from the
+process's own group up to the top of what it sees, so `docker run --cpus 4` counts as 4 cores where `os.cpu_count()` says
+64; on a Mac, the performance cores and half of each efficiency core. Memory is what is free when the run starts, less 1
+GB (for `APKSIM_JOBS=auto`, all there is, less 1 GB). With `--apksim "docker run ..."` the tests run on the container engine's machine, on a Mac a VM with fewer cores than
+the Mac, so its size counts, as `docker info` gives it (podman and nerdctl are asked the same way): "4 cores, 8 GB (the
+container engine's): 2 processes at a time, 4 booted ahead". A `--cpus` or `--memory` in that command bounds one test
+process, each being a container, and does not change the number; a `--cpuset-cpus` there is not read: give a number. An engine that does not
+answer makes `auto` an error, and without `-j` the default is the old `min(4, cores / 3)`. A launcher that hides its
+`docker run` in a script, or reaches another machine some other way, is sized as this one: give a number there too.
+
+**What a process takes**, so how many fit:
+
+| | cores | memory | 3 cores, 7 GB | 4 cores, 16 GB | 12-core M4 Pro, 24 GB |
+|---|---|---|---|---|---|
+| `--shards auto` | 1.25 a shard | 800 MB a shard | 2 | 3 | 8 |
+| `--isolate -j auto` | 1.5 a test | 500 MB a test, 300 MB a process booted ahead | 2 | 2 | 6 |
+| `APKSIM_JOBS=auto` | 1 a process | 800 MB a process | 3 | 4 | 10 |
+
+With `-j auto` the pool ([test-pool.md](test-pool.md)) is twice `-j`, or fewer when memory holds fewer; `--prewarm N`
+still sets it. With `--timings XML`, `--shards auto` gives a short suite fewer shards: one per 10 s of tests.
+
+Measured on the test app's suite (887 tests, M4 Pro, 8 + 4 cores, 24 GB, 2026-12-19; arms interleaved, but other sessions
+loaded the Mac, load average 5-38, and 9 of the 13 runs of the two `auto` rows had other test runs beside them; medians and range):
+
+| | runs | wall | CPU | cores busy | resident memory of a process, all together | failures |
+|---|---|---|---|---|---|---|
+| `--shards 4` | 4 | 38 s (32-55) | 60 CPU-s (44-93) | 1.5 | 0.7 GB, 2.5 GB | 0 |
+| `--shards 6` | 3 | 30 s (30-39) | 51 CPU-s (48-87) | 1.7 | 0.6 GB, 3.3 GB | 0 |
+| `--shards 8` (auto) | 13 | 24 s (23-38) | 60 CPU-s (53-115) | 2.4 | 0.55 GB, 4.1 GB | 0 |
+| `--shards 12` | 3 | 25 s (25-36) | 76 CPU-s (75-139) | 3.0 | 0.5 GB, 5.1 GB | 0 |
+| `--isolate --group-size 10 -j 4` (the old default) | 5 | 46 s (45-60) | 276 CPU-s | 6.0 | 0.3 GB, 3.7 GB | 1 |
+| `--isolate --group-size 10 -j 6` (auto) | 13 | 41 s (38-56) | 285 CPU-s | 7.1 | 0.3 GB, 5.5 GB | 0 |
+| `--isolate --group-size 10 -j 8` | 3 | 39 s (38-40) | 290 CPU-s | 7.6 | 0.3 GB, 7.1 GB | 0 |
+
+The failure at `-j 4` is a GLES test whose process aborted (signal 6), once in the 116 runs of the suite made for this section
+and the next: not a matter of `-j`.
+Past 8 shards and 6 isolated processes the wall time hardly falls.
+
+On fewer cores than it was sized for, beside 12 spinning processes (the isolated runs then got 2.3 to 4.3 cores):
+
+| | runs | wall | failures |
+|---|---|---|---|
+| `--shards 4` | 2 | 43, 78 s | 0 |
+| `--shards 8` | 3 | 34 s (32-37) | 0 |
+| `--isolate --group-size 10 -j 4` | 3 | 77 s (73-113) | 0 |
+| `--isolate --group-size 10 -j 6` | 3 | 69 s (64-126) | 0 |
+
+That, and two runs of `-j 6` with an empty class cache (every process translating the app at once), all passing, JUnit `Timeout`
+rules included, is why `-j` is sized to the machine by default. Where the CPU is far scarcer than that, tests that count real
+time do fail: at macOS's background priority (0.3 cores for three shards, 1.2 for `-j 2`), `SensorsTest`'s rate tests
+did (and once a Bluetooth scan's wait), in all three runs.
+
+Not done: `auto` does not know the app. This suite's shards use only about 0.3 cores each, most of them waiting, so on 4
+cores it would gain from more than the 3 that suit a suite that computes ("What sets the limits"); give such a suite a
+number. An app whose process is larger than the table's 800 MB is not seen either. Not measured: a real 4-CPU container, and
+more than 12 cores. `docker info` was checked through a stand-in, not with a daemon.
+
+## One budget for several runs
+
+Suites started side by side (Gradle tasks, `&` and `wait`, a container each) each size themselves for the whole machine.
+With `APKSIM_JOBS=N` in the environment of all of them, they run at most N processes at once between them:
+
+```bash
+export APKSIM_JOBS=auto                   # or a number: the processes this machine runs at once
+scripts/instrument.py shared.apk shared-test.apk --xml out/shared.xml & shared=$!
+scripts/instrument.py app.apk app-test.apk --shards auto --xml out/app.xml & app=$!
+scripts/instrument.py e2e.apk e2e-test.apk --isolate --xml out/e2e.xml & e2e=$!
+status=0; for p in $shared $app $e2e; do wait $p || status=1; done; exit $status
+```
+
+- Every process that runs tests (a shard, an isolated test or group, a listing, a rerun) waits for a slot before it starts
+  and gives it back when it has ended. Waiting runs are served in the order they came and take turns: one with eight shards
+  waiting does not hold back one with a single process. A test's time and `--test-timeout` start once it has its slot.
+- `auto` is one process a core (the table above), or what the machine's memory holds. Memory in use does not count, so runs
+  that start one after another get the same N. With a number, `-j` is N unless given; with `auto` it is what it is without
+  a budget. `--shards auto` and `-j auto` are at most N.
+- Processes booted ahead (`--prewarm`) boot only on slots nobody waits for, always leaving one free. Booted, they use no core
+  and hold no slot, but a place among at most twice N waiting processes over all runs, for their memory. When tests
+  fill the budget nothing is booted ahead: the boot then happens on the test's slot, as with `--prewarm off`.
+- Give every run the same number: each compares the slots in use with its own N, so a run with a smaller one that is first
+  in line holds up all others until that few are in use. `auto` is the same for runs that see the same machine; for
+  containers with different limits, or runs inside and outside containers, give a number.
+- The slots are locked files in the `jobs` folder of apksim's state folder (`work/`, `~/.apksim`, or `$APKSIM_HOME`);
+  `APKSIM_JOBS_DIR` names another, for two installs of apksim or for containers: `-v jobs:/jobs -e APKSIM_JOBS_DIR=/jobs -e
+  APKSIM_JOBS=4`. The kernel frees a lock when its process ends, so a run that is killed, or a container that is removed,
+  leaves nothing to clean up. A run that is suspended (Ctrl-Z, a paused container) while it waits is passed by the others
+  after 5 s; slots it holds stay held. (It looks for 0.1 ms every 50 ms or more; stopped just then, about 1 time in 500, it
+  blocks the others until it goes on or is killed.) The folder must be on one kernel's file system: containers of one Docker VM share it, a
+  container and the Mac outside do not.
+- `scripts/capacity.py` with the same variables set prints how many slots are held and how many runs wait.
+
+Measured: three runs of the test app's suite at once, each `--shards 8` or `--isolate --group-size 10 -j 6`, wall time until the last
+one ended (same Mac and day as above; 1 to 6 rounds an arm, medians, range):
+
+| | no budget (24 shards; 18 tests and 36 booted ahead) | `APKSIM_JOBS=8` | `APKSIM_JOBS=10` (auto) | `APKSIM_JOBS=14` |
+|---|---|---|---|---|
+| shards, wall | 35 s (31-41) | 46 s (44-49) | 38, 40 s | 28 s (one round) |
+| shards, CPU | 220 CPU-s (206-241) | 179 CPU-s (165-192) | 179, 191 CPU-s | 187 CPU-s |
+| isolated, wall | 92, 136, 137 s | 121 s (one round) | 101, 203 s | |
+| isolated, CPU | 833-836 CPU-s | 714 CPU-s | 745, 793 CPU-s | |
+| failures | 1 in 27 runs | 0 in 15 | 0 in 12 | 0 in 3 |
+
+So the budget saves CPU (5-25%), and runs fewer JVMs at once (their memory was not measured). The one failure is a test that counts real time, with no budget and three isolated
+runs at once: what a budget is there to prevent, but one failure does not show that it does. And it does not make *this* app's shards faster: they use 0.3
+cores each, and a budget of processes holds back work that cores were free for. For suites like it give a number above the cores
+(14 here). The isolated walls are too noisy to compare: another session loaded the Mac during the slowest (load average
+158). Three runs at once on fewer cores were not measured.
+
+Runs that share a budget do not know each other's tests: a long suite started last still ends last, so start the longest
+first. Not done: counting cores rather than processes (`capacity.Gate` takes fractions and memory for it).
 
 ## Measured
 

@@ -37,7 +37,7 @@ a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`:
 `instrument.py` writes when it names tests; any other backslash is literal), and every `-e` reaches
 `InstrumentationRegistry.getArguments()`; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
 Each test gets a fresh Application and data folder (the app's persistent data is not used), but app statics carry over
-within a process. `scripts/instrument.py APP TEST [--isolate] [-j N] [--shards N [--timings XML] [--shard I]]
+within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
 [--xml FILE] [--record-deps FILE | --affected-by FILE --changed PATH...|--diff REV] [--test-timeout SEC]
 [--order interleave|longest-first|suite] [--exit-marks] [--reap-early SEC] [--run-ignored] [-- APKSIM_OPTS]` runs a
 suite and writes JUnit XML (with each test's time, from when its output arrived); `--isolate` gives every test its own
@@ -88,6 +88,26 @@ APKs' caches once first with apksim's `--prepare`: in the listing process with `
 `--workers` in the first worker (`--test-worker --prepare`: `Prepare.beside` from its start, `Prepare.await` before its
 listing's end line, and `Bundles.repro` leaves the option out: with it the launch would run nothing). For accounting.py a fill is a listing turn, so it comes before the tests and is in the floor
 (docs/parallel.md "A machine's first run", translator-and-caches.md `Prepare`; `instrument-check.py`'s `prepare-*`).
+`-j auto` and `--shards auto` (`size_run`) take their numbers from `scripts/capacity.py`: `machine()` (affinity, cgroup v2
+and v1 limits up to the visible root, sysctl's core kinds and `kern.memorystatus_level`; all through injectable paths),
+`shards()` and `jobs()` (the constants at the top are measured: docs/parallel.md "Sized to the machine"), each returning
+the reason that is printed. `-j` is `auto` unless given (`MOST_JOBS`, 8, at most; it was `min(4, cores // 3)`, which counted
+a limited container's host and gave 1 on 4 cores), `--shards` stays 1. With a container launcher in `--apksim`
+`tests_machine` asks the engine instead (`engine_machine`: `docker info`), and the old default is what is left when it does not answer. `APKSIM_JOBS=N|auto` is one budget of processes for every instrument.py whose state folder (or
+`APKSIM_JOBS_DIR`) is the same: `apksim()` runs `run_apksim()` on a slot of `GATES[0]`, so every process goes through
+that one place, and `Pool._start` boots ahead only on `try_take(spare=1)`, holding a place in `GATES[1]` (`jobs/pool`) until
+the hand-over. `capacity.Gate` is the interface: `take(slots, memory)` waits first come first served, `try_take` never
+waits nor passes a waiter, `Slot.release()`; weights may be fractions; with a folder it works over processes: each held
+slot and each waiting run is a `claim-N` file its owner keeps `flock`ed, its weight or ticket in it, all read and
+written under the `lock` file, so a killed owner's claim is free at once and no PID is read. A waiter touches its
+claim at each look; one not touched for 5 s (`ASLEEP`: a suspended run) is passed, and keeps its ticket (not one stopped while it
+holds `lock`, 0.1 ms of every look). `budget()` and
+`pool_gate()` size from the memory in all, never what is free, or runs started one after another would get different Ns
+and the smallest, first in line, would hold up the rest. A blocking `flock` as the queue
+was tried first: on macOS a process that releases and asks again often passes those already waiting (one ran four times
+in a row past five waiters), hence the tickets; the price is that the first in line looks every 50 ms (~1% of a core).
+Never `take()` while holding a slot. `scripts/capacity-check.py` (CI) checks all of it without a JVM, and
+`instrument-check.py`'s `auto-*` and `jobs-*` scenarios its use.
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'
 classes each test runs code of (`-Dapksim.deps=true`: the translator adds a probe to every method of the app's

@@ -54,6 +54,9 @@ processes boot, and when tests are long enough for the next process to boot mean
 `-j N` (issue 205's CI Macs) gains little: the boots then compete with the tests. Memory: up to `-j` plus the pool's
 size JVMs at once, 3 x `-j` by default (~400-500 MB each: `-j 4` is ~12 JVMs, ~5.5 GB).
 
+`-j auto` sizes the pool to the memory that is free (a booted process that waits: 300 MB resident, 165 MB of it its own), and
+with `APKSIM_JOBS` all runs together keep at most twice that many waiting ([parallel.md](parallel.md)).
+
 Why twice `-j`: a process taken for a test is replaced at once, so with a pool of `-j` the next process for a slot has
 only one test's time to boot. The test app's tests are short (median 0.1-0.6 s) and a boot takes 1-4 s on a busy Mac,
 so its next process was often still booting. With twice as many each has about two tests' time, and start-up fell to

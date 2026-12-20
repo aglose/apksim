@@ -68,10 +68,18 @@ def fake():
             sys.exit(134)
         if sc == "pool-hangs-waiting" and n == 2:
             hang(state, "p.Pool", "boot")
+        if sc.startswith("jobs"):
+            time.sleep(0.1)
+            busy("-")  # (booted: the slot it booted on is free again)
+            print("[apksim] pool: ready, 100 ms after the JVM started", file=sys.stderr, flush=True)
         data = sys.stdin.buffer.read()
+        if sc.startswith("jobs") and data:
+            busy("+")
         if not data:  # not needed: gone without a word, as TestPool does
             with open(os.path.join(state, "pool-unused"), "a") as f:
                 f.write(f"{os.getpid()}\n")
+            if sc.startswith("jobs"):
+                os._exit(0)
             return
         parts = data.decode("utf-8").split("\0")
         e.update(zip(parts[0:-1:2], parts[1::2]))
@@ -273,6 +281,8 @@ def fake_run(args, e, sc, state, worker=False):
                 print("dies in a test", file=sys.stderr)
                 sys.exit(134)
             hang(state, c, m)
+        if sc.startswith("jobs"):
+            time.sleep(0.05)
         if sc == "slow":  # slower in all than --test-timeout, but each test well within it
             sys.stdout.flush()
             time.sleep(0.6)
@@ -315,6 +325,20 @@ def burn(seconds):
     end = time.process_time() + seconds
     while time.process_time() < end:
         pass
+
+
+def busy(sign):
+    """jobs-*: a process starts (or goes on) using a core, or stops; the scenario's check adds them up."""
+    with open(os.environ["CHECK_BUSY"], "a") as f:
+        f.write(sign + "\n")
+
+
+def most_busy(path):
+    now = most = 0
+    for sign in read(path).split():
+        now += 1 if sign == "+" else -1
+        most = max(most, now)
+    return most
 
 
 def hang(state, c, m):
@@ -383,6 +407,9 @@ def fake_docker():
     hang-docker-client-exits the client ends at the SIGQUIT (no sig-proxy), and in docker-client-dies it is killed by
     something else once the container hangs: either way the container goes on running."""
     args, state = sys.argv[2:], os.environ["CHECK_DIR"]
+    if args[0] == "info":  # (a machine no test runs on: 5 cores, 11 GB)
+        print("5 11811160064")
+        return
     if args[:2] == ["rm", "-f"]:
         if os.environ["CHECK_SCENARIO"] == "interrupt-docker-cleanup":
             time.sleep(1)  # a slow stop, for the second SIGINT to land in
@@ -599,6 +626,18 @@ SCENARIOS = {
     # `--apksim "docker exec CONTAINER"` is a client too, though it starts no container.
     "exec-docker": (0, 1, 9, []),
     "group-at-exit": (1, 7, 12, [f"(run)#incomplete (the group starting at p.C00{c}#m0)" for c in range(3)]),
+    # -j auto and --shards auto: as many as the printed line says (checked against the processes started).
+    "auto-shards": (0, range(1, 10_000), 9, []),
+    "auto-isolate": (0, 10, 9, []),
+    # The same without any -j, and with a `docker run` launcher: sized for the engine's machine, not this one.
+    "default-isolate": (0, 10, 9, []),
+    "pool-docker-default": (0, 10, 9, []),
+    # APKSIM_JOBS: processes using a core at once, over the run's shards or its tests and its pool's boots.
+    "jobs-shards": (0, 3, 9, []),
+    "jobs-isolate": (0, 10, 9, []),
+    "jobs-one-isolate": (0, 10, 9, []),
+    # The same budget over two runs at once, and nothing for it to hold back with numbers given on the command line.
+    "jobs-two-runs": (0, 3, 9, []),
 }
 PREPARED = {"prepare-isolate": "list", "prepare-filled": "list", "prepare-stopped": "list", "prepare-slow": "list", "prepare-workers-slow": "worker", "prepare-shards": "fill", "prepare-container-volume": "list",
             "prepare-workers": "worker", "prepare-workers-filled": "worker", "prepare-workers-stopped": "worker", "prepare-workers-affected": "list"}
@@ -673,11 +712,12 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--workers 2 --exit": "--exit-marks does not go",
          "--workers 2 --group-seconds 3": "needs --timings", "--workers 2 --shards 2 --shard 0 -e numShards 3": "--shards sets",
          "--workers 2 --replay-worker x.xml p.C#m": "in one process"}
+JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2}  # APKSIM_JOBS
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
 SHARDS = {"prepare-shards": 3, "prepare-shards-off": 3, "prepare-old-shards": 3, "sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
           "cidfile-sharded": 2, "init-error-balanced": 3, "init-error-balanced-keep": 3, "init-error-only-balanced": 3,
-          "init-error-incomplete-balanced": 3}
+          "init-error-incomplete-balanced": 3, "auto-shards": "auto", "jobs-shards": 3, "jobs-two-runs": 3}
 # When an interrupt-* scenario sends its SIGINT: once a process hangs, or, for these, once the process being started
 # has noted its call (its first act), well inside the spawn delay.
 INTERRUPT_WHEN = {"interrupt-spawn": lambda d: os.path.exists(os.path.join(d, "calls")),
@@ -710,6 +750,10 @@ def extra_args(sc, d):
         return ["--isolate", "-j", "2"] + (["--test-timeout", "0"] if sc == "interrupt-pool" else [])
     if sc in ("pool-off", "pool-deep"):
         return ["--isolate", "-j", "3", "--prewarm", "off" if sc == "pool-off" else "5"]
+    if sc in ("auto-isolate", "jobs-one-isolate", "default-isolate", "pool-docker-default"):
+        return ["--isolate"] + (["-j", "auto"] if sc == "auto-isolate" else [])  # (-j is APKSIM_JOBS by default, else the machine's)
+    if sc == "jobs-isolate":
+        return ["--isolate", "-j", "4"]
     if sc == "isolate-phases":
         return ["--isolate", "-j", "3"]
     if sc == "descriptors":
@@ -953,7 +997,10 @@ def run_scenario(item):
     sc, (status, processes, entries, failed) = item
     with tempfile.TemporaryDirectory() as d:
         xml = os.path.join(d, "junit.xml")
-        env = dict(os.environ, CHECK_SCENARIO=sc, CHECK_DIR=d)
+        env = dict(os.environ, CHECK_SCENARIO=sc, CHECK_DIR=d, CHECK_BUSY=os.path.join(d, "busy"))
+        env.pop("APKSIM_JOBS", None)
+        if sc in JOBS:
+            env.update(APKSIM_JOBS=str(JOBS[sc]), APKSIM_JOBS_DIR=os.path.join(d, "jobs"))
         if sc in INTERRUPT_WHEN:
             env["INSTRUMENT_CHECK_SPAWN_DELAY"] = "1.5"
         if sc == "interrupt-docker-cleanup":
@@ -979,11 +1026,17 @@ def run_scenario(item):
             launcher = f.name
         start = time.time()
         xargs = extra_args(sc, d)
-        p = subprocess.Popen((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc.endswith("descriptors") else [])
-                             + [sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
-                              "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
-                             + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs,
-                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        cmd = ((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc.endswith("descriptors") else [])
+               + [sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
+                "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
+               + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs)
+        other = None
+        if sc == "jobs-two-runs":
+            os.makedirs(os.path.join(d, "other"))
+            other = subprocess.Popen([os.path.join(d, "other.xml") if w == xml else w for w in cmd],
+                                     env=dict(env, CHECK_DIR=os.path.join(d, "other")), stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if sc.startswith("interrupt") or sc == "workers-interrupt":
             ready = INTERRUPT_WHEN.get(sc, lambda d: os.path.exists(os.path.join(d, "pids")))
             while p.poll() is None and not ready(d) and time.time() - start < 120:
@@ -1007,6 +1060,7 @@ def run_scenario(item):
             out, err = p.communicate()
         r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
         took = time.time() - start
+        other = other.wait(60) if other else 0
         calls = read(os.path.join(d, "calls")).split()
         skipped = sorted(f"{c.get('classname')}#{c.get('name')}" for c in ET.parse(xml).iter("testcase")
                          if c.find("skipped") is not None) if os.path.exists(xml) else []
@@ -1110,7 +1164,7 @@ def run_scenario(item):
             (f"a limit named for a run this short: {run.get('apksim.run.limit')}", "apksim.run.limit" in run
              and float(run["apksim.run.wall_seconds"]) < 10),  # (an overloaded machine can make it a long one)
             (f"exit {r.returncode}, expected {status}", r.returncode != status),
-            (f"{len(calls) // 2} processes, expected {processes}", processes is not None and len(calls) // 2 not in (processes if isinstance(processes, tuple) else (processes,))),
+            (f"{len(calls) // 2} processes, expected {processes}", processes is not None and len(calls) // 2 not in (processes if isinstance(processes, (tuple, range)) else (processes,))),
             (f"{len(cases)} entries, expected {entries}", entries is not None and len(cases) != entries),
             ("an entry twice", len(set(names)) != len(names)),
             ("a test run twice", len(set(ran)) != len(ran)),
@@ -1127,7 +1181,7 @@ def run_scenario(item):
             ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not pids),
             ("no container ID in the user's --cidfile", sc.startswith("cidfile")
              and not read(os.path.join(d, "user.cid")).strip().isdigit()),
-            ("not ended by docker rm -f", ("docker" in sc and sc not in ("pool-docker", "workers-docker", "exec-docker") or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
+            ("not ended by docker rm -f", ("docker" in sc and not sc.startswith(("pool-docker", "workers-docker", "exec-docker")) or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
             ("no process.txt saying it timed out", sc == "hang" and not any(
                 "timed out after 2 s" in open(f).read() for f in process_txt if os.path.exists(f))),
             ("p.Empty's warning " + ("printed though kept" if sc.endswith("-keep") else "missing"),
@@ -1185,6 +1239,15 @@ def run_scenario(item):
             (f"{len(unused)} pooled processes closed unused, expected 6", sc == "init-error-only-isolate" and len(unused) != 6),
             ("the failure text lacks the dying process's stderr", sc == "pool-dies-waiting"
              and not any("dies while waiting for its test" in t for t in texts.values())),
+            ("the other run failed", other != 0),
+            (f"{most_busy(os.path.join(d, 'busy'))} processes busy at once, expected {JOBS.get(sc)}",
+             sc in JOBS and most_busy(os.path.join(d, "busy")) != JOBS[sc]),
+            (f"{len(calls) // 2} processes, not the number printed", sc == "auto-shards"
+             and not re.search(rf"^\d.* cores?\b.*: {len(calls) // 2} shards?$", err, re.M)),
+            ("the number of processes not printed", sc in ("auto-isolate", "default-isolate")
+             and not re.search(r"^\d.* cores?\b.*: \d+ process(es)? at a time, \d+ booted ahead$", err, re.M)),
+            ("not sized for the container engine's machine", sc == "pool-docker-default"
+             and "5 cores, 11 GB (the container engine's): 3 processes at a time, 6 booted ahead\n" not in err),
             ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
              and not any("timed out after 2 s" in t for t in texts.values())),
         ] if bad]
@@ -1400,7 +1463,15 @@ if sys.argv[1:2] in (["--fake"], ["--fake-docker"]):
     # system: a SIGQUIT that whatever started the check ignores, as a shell's `&` does, ends the stand-in too.)
     signal.signal(signal.SIGQUIT, lambda sig, _: os._exit(128 + sig))
 if len(sys.argv) > 1 and sys.argv[1] == "--fake":
-    fake()
+    counted = os.environ["CHECK_SCENARIO"].startswith("jobs")
+    if counted:
+        busy("+")
+    try:
+        fake()
+    finally:
+        if counted:
+            sys.stdout.flush()
+            busy("-")
 elif len(sys.argv) > 1 and sys.argv[1] == "--fake-docker":
     fake_docker()
 else:

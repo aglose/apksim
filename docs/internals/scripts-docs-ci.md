@@ -31,7 +31,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `workers.py` (instrument.py `--workers`: processes that stay up and take classes from one
   queue, docs/workers.md; `workers-check.py` checks them on the test app), `affected.py` (instrument.py's test-impact recording and selection and its
   time-balanced shards, see docs/affected-tests.md; `affected-check.py` checks them on the test app, breaking a file
-  and rebuilding it), `affected-ci.py` (a pull request's affected-tests plan from the default branch's published map:
+  and rebuilding it), `capacity.py` (the machine's usable cores and memory, what `-j auto` and `--shards auto` make of them, and
+  the slots runs share with `APKSIM_JOBS`; `capacity-check.py` in CI's tests leg, made-up `/proc` and `/sys` trees and real
+  processes), `affected-ci.py` (a pull request's affected-tests plan from the default branch's published map:
   `meta`, `plan` and `run`, falling back to the whole suite with a reason when the map is missing, foreign or stale;
   `affected-ci-check.py` checks it on a made-up repository in CI's quick checks; docs/examples/affected-tests.yml),
   `subsystem-audit.py APK...` (which device subsystems an APK refers to, against a status table at the top of the script:

@@ -2,8 +2,8 @@
 """Runs an app's androidTest APK on apksim, as `am instrument` (with the AndroidX Test Orchestrator, --isolate).
 
 Usage: instrument.py APP.apk TEST.apk [--isolate [--run-ignored] [--prewarm on|off|N]
-                      [--group-size N [--group-seconds T] [--isolate-classes REGEX]... [--retry-isolated N]]] [-j N] [--shards N [--timings XML]... [--shard I]] [--xml FILE]
-                     [--workers N [--recycle-tests N] [--recycle-seconds T] | --replay-worker XML CLASS#METHOD]
+                      [--group-size N [--group-seconds T] [--isolate-classes REGEX]... [--retry-isolated N]]] [-j N|auto] [--shards N|auto [--timings XML]... [--shard I]] [--xml FILE]
+                     [--workers N|auto [--recycle-tests N] [--recycle-seconds T] | --replay-worker XML CLASS#METHOD]
                      [--prepare on|off]
                      [--record-deps FILE | --affected-by FILE (--changed PATH... | --diff REV) [--ignore GLOB]...]
                      [-e KEY VALUE]... [--apksim CMD] [--bundles DIR [--bundles-local PATH] [--shard-label NAME]] [--test-timeout SEC]
@@ -37,6 +37,11 @@ and then waiting for its test, which it reads on stdin (apksim's --pooled; `dock
 for a test is replaced at once, so the next one boots while that test runs. Each still runs one test and exits, with
 the run's whole command line (-e arguments, --jvm options, bundles, recordings) as a cold one; start-up is then counted
 from the hand-over. A pooled process that dies or hangs is handled as a cold one would be (docs/test-pool.md).
+-j auto and --shards auto choose the number for this machine (its cores and memory, or the container's limits:
+capacity.py; with --apksim "docker run ...", the engine's machine, as `docker info` gives it), and print it with the reason;
+-j auto also keeps the pool to what fits in memory. -j is auto by default, 8 at most then; --shards is 1.
+APKSIM_JOBS=N (or auto) in the environment is one budget for every instrument.py on this machine that has it: at most N
+processes run at once over all of them, first come, first served, and with a number -j is N by default (docs/parallel.md "One budget for several runs").
 --reap-early SEC: the slot is free once a process has printed its result and exit status (apksim prints the status
 ahead of its teardown: class cache save, scratch removal), and the process ends in the background, killed after SEC s;
 nothing it writes after that counts, so it is for outputs written before the result (bundles, recordings, test outputs).
@@ -138,10 +143,11 @@ shard I's tests, balanced by the same rule (by count without timings), each in i
 long tests start early but not together (stacked at the start, a machine's heaviest tests can slow each other past a
 test's own timeout); `longest-first`; `suite` keeps the suite's order.
 """
-import argparse, collections, concurrent.futures, glob, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading
+import argparse, collections, concurrent.futures, functools, glob, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading
 import time
 import accounting
 import affected
+import capacity
 import coverage
 import workers
 from xml.sax.saxutils import escape, quoteattr
@@ -174,6 +180,8 @@ ACCOUNT = accounting.Account()  # every process's CPU, memory and time in a slot
 SPAWN_DELAY = float(os.environ.get("INSTRUMENT_CHECK_SPAWN_DELAY", 0))  # instrument-check.py: widen that window
 CLEANUP_DELAY = float(os.environ.get("INSTRUMENT_CHECK_CLEANUP_DELAY", 0))  # and the main thread's container cleanup
 IN_STOP = [False]  # stop() is under way: a second signal changes nothing
+WAITED = []  # with APKSIM_JOBS: the seconds each process waited for its slot
+GATES = []  # with APKSIM_JOBS: the budget every process takes its slot from, and the one its pools' waiting processes do
 CONTAINER_TOOLS = ("docker", "podman", "nerdctl")
 
 
@@ -214,12 +222,14 @@ def thread_dump_tests(dump):
     return text if kept == len(picked) else text + f"\n\n[... {len(picked) - kept} more threads]"
 
 
-def spawn(app, test, extra_args, apksim_opts, pooled=False):
+def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
     """Starts `apksim --instrument TEST [-e KEY VALUE]... OPTIONS APP` in a process group of its own, entered in LIVE,
     its stderr read as it comes. A namespace: .p (the Popen), .kill() (its group, and its container), .err (stderr's
     chunks so far), .reader (that thread), .after_exit(timed_out) (the container's and cidfile's cleanup once it has
     ended), .ready (an Event: a pooled process has booted, or its stderr ended). [pooled]: a process of the --prewarm
-    pool, started with `--pooled` (and `docker run -i`): it boots, then reads its test's -e pairs on stdin (hand_over); "--test-worker" for a process of --workers instead."""
+    pool, started with `--pooled` (and `docker run -i`): it boots, then reads its test's -e pairs on stdin (hand_over);
+    "--test-worker" for a process of --workers instead.
+    [booted]: called once it has, or has ended."""
     launcher, user_cidfile = list(LAUNCHER), None
     # A container outlives its client (SIGKILL is not passed on): each process gets a cidfile of its own, so that a
     # kill can end its container. Docker refuses to run with a cidfile that exists, so a --cidfile in --apksim would
@@ -315,7 +325,11 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False):
             err.append(chunk)
             if chunk.startswith("[apksim] pool: ready"):
                 ready.set()
+                if booted:
+                    booted()
         ready.set()
+        if booted:
+            booted()
 
     # (A daemon when pooled, too: a pooled process still waiting must not keep this script alive past a usage error; it
     # sees its stdin close when the script ends, and exits. apksim() joins the reader of one it handed a test.)
@@ -372,14 +386,26 @@ class Pool:
             for _ in range(size):
                 self._start()
 
-    def _start(self):
-        """Starts one more process, if tests are left for it: whether it did."""
+    def _start(self, ahead=True):
+        """Starts one more process, if tests are left for it: whether it did. With APKSIM_JOBS, one started [ahead] boots
+        only on a slot that would leave another free for a test, and holds a place among the waiting processes of every
+        run until it gets its test; one a test takes at once boots on the test's slot."""
         if self.left is not None and self.left <= 0:
             return False
+        slots = []
+        if GATES and ahead:
+            for gate, spare in zip(GATES, (1, 0)):
+                slots.append(gate.try_take(spare=spare))
+                if not slots[-1]:
+                    release(slots)
+                    return False
         try:
-            self.waiting.append(spawn(*self.args, pooled=True))
+            proc = spawn(*self.args, pooled=True, booted=slots[0].release if slots else None)
         except RuntimeError:  # stopping
+            release(slots)
             return False
+        proc.slots = slots
+        self.waiting.append(proc)
         self.started += 1
         if self.left is not None:
             self.left -= 1
@@ -397,10 +423,12 @@ class Pool:
         """A process for the next test (booting or booted), or None when the pool has none left to give."""
         with self.lock:
             if not self.waiting:
-                self._start()
+                self._start(ahead=False)
             proc = self.waiting.popleft() if self.waiting else None
             while len(self.waiting) < self.size and self._start():
                 pass
+        if proc:
+            release(proc.slots)  # (the test's own slot covers what is left of its boot)
         return proc
 
     def close(self, n=None):
@@ -419,9 +447,30 @@ class Pool:
                 wait_cpu(proc.p)
             proc.reader.join(5)
             proc.after_exit(False)
+            release(proc.slots)
+
+
+def release(slots):
+    for slot in slots:
+        if slot:
+            slot.release()
 
 
 def apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
+    """run_apksim, on a slot of the budget APKSIM_JOBS gives the machine's runs, when it is set. .waited: the seconds it
+    waited for the slot, before its process started (or was handed its test)."""
+    if not GATES:
+        r = run_apksim(app, test, extra_args, apksim_opts, pool, handed)
+        r.waited = 0.0
+        return r
+    with GATES[0].take() as slot:
+        r = run_apksim(app, test, extra_args, apksim_opts, pool, handed)
+        r.waited = slot.waited
+        WAITED.append(slot.waited)
+    return r
+
+
+def run_apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
     """Runs apksim --instrument; its output as subprocess.run's, plus .seconds: {(class, method): how long the test ran},
     .phases: {(class, method): (seconds from spawn to its start, its run, seconds from its end to the process exiting)},
     from when each test's start and end blocks arrived (the output is read as it comes), and, when --test-timeout
@@ -1466,6 +1515,82 @@ def prepare(a, passthrough):
         prepared(apksim(a.app, a.test, [], passthrough + ["--prepare"]))
 
 
+def count_or_auto(text):
+    return text if text == "auto" else int(text)
+
+
+def tests_machine(launcher):
+    """The capacity.Machine that [launcher]'s processes run on: this one, or the container engine's (on a Mac, its VM).
+    ValueError when the engine does not answer."""
+    tool = next((i for i, w in enumerate(launcher) if os.path.basename(w) in CONTAINER_TOOLS), None)
+    if tool is None:
+        return capacity.machine()
+    client = launcher[:next((i for i in range(tool, len(launcher)) if launcher[i] in ("run", "exec")), tool + 1)]
+    m = capacity.engine_machine(client)
+    if not m:
+        raise ValueError(f"`{shlex.join(client)} info` does not say how large the machine is that the tests run on: give a "
+                         "number instead of auto")
+    return m
+
+
+def size_run(a, error):
+    """-j, --shards and --prewarm as numbers: `auto` from the machine (capacity.py), saying what was chosen and why, and
+    the budget of APKSIM_JOBS, which every process of this run then takes its slot from."""
+    try:
+        size_run_on(a, error, functools.lru_cache(None)(lambda: tests_machine(shlex.split(a.apksim or ""))))
+    except ValueError as e:
+        error(str(e))
+
+
+def size_run_on(a, error, size):
+    """size_run, where [size]() gives the Machine: called only when something is to be sized."""
+    try:
+        gate = capacity.shared_gate(ROOT, size=size)
+        if gate:
+            try:
+                m = size() if a.isolate else None
+            except ValueError:
+                m = None
+            GATES[:] = [gate, capacity.pool_gate(gate, m)]
+    except OSError as e:
+        error(f"APKSIM_JOBS: {e}")
+    if a.shards == "auto":
+        if a.isolate or a.shard is not None:
+            error("--shards auto is for shards on this machine: with --isolate use -j auto, and with --shard I give the "
+                  "number of machines")
+        timed = affected.read_timings(a.timings)
+        a.shards, why = capacity.shards(size(), sum(timed.values()) if timed else None)
+        if gate and gate.slots < a.shards:
+            a.shards, why = int(gate.slots), f"{why}, APKSIM_JOBS={gate.slots:g}"
+        print(f"{why}: {a.shards} shard{'s' if a.shards > 1 else ''}", file=sys.stderr)
+    if a.j in (None, "auto") and not a.isolate:
+        a.j = 1  # (not used)
+    elif a.j is None and gate and os.environ["APKSIM_JOBS"] != "auto":
+        a.j = int(gate.slots)
+        print(f"APKSIM_JOBS={a.j}: {a.j} process{'es' if a.j > 1 else ''} at a time", file=sys.stderr)
+    elif a.j in (None, "auto"):
+        chosen = a.j
+        try:
+            a.j, pool, why = capacity.jobs(size())
+        except ValueError:
+            if chosen:
+                raise
+            # The default before there was an auto. (An engine that does not answer will not run the tests either.)
+            a.j = max(1, min(4, (os.cpu_count() or 2) // 3))
+            pool, why = 2 * a.j, "the size of the container engine's machine is not known"
+        if not chosen and a.j > capacity.MOST_JOBS:
+            a.j, pool = capacity.MOST_JOBS, min(pool, 2 * capacity.MOST_JOBS)
+            why += f", {a.j} at most without -j"
+        if gate and gate.slots < a.j:
+            a.j, pool, why = int(gate.slots), min(pool, 2 * int(gate.slots)), f"{why}, APKSIM_JOBS={gate.slots:g}"
+        if a.prewarm is None:
+            a.prewarm = str(pool)
+        print(f"{why}: {a.j} process{'es' if a.j > 1 else ''} at a time"
+              + (f", {a.prewarm} booted ahead" if a.prewarm.isdigit() else ""), file=sys.stderr)
+    if a.prewarm is None:
+        a.prewarm = "on"
+
+
 def start_pool(a, passthrough):
     """--isolate's pool of pre-warmed processes (--prewarm on), or None."""
     # Twice -j: a pool of -j often had its next process still booting when a short test ended (docs/test-pool.md).
@@ -1517,8 +1642,8 @@ def main():
     p.add_argument("--keep-class-errors", action="store_true",
                    help="keep listed initializationError entries in --isolate's and --shards' suites (the orchestrator drops "
                    "them; --workers always keeps them)")
-    p.add_argument("-j", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 3)))
-    p.add_argument("--shards", type=int, default=1)
+    p.add_argument("-j", type=count_or_auto, metavar="N|auto")  # (the default: size_run)
+    p.add_argument("--shards", type=count_or_auto, default=1, metavar="N|auto")
     p.add_argument("--xml")
     p.add_argument("--apksim")
     p.add_argument("-e", nargs=2, action="append", default=[], metavar=("KEY", "VALUE"))
@@ -1557,7 +1682,7 @@ def main():
     p.add_argument("--order", choices=("interleave", "longest-first", "suite"), default="interleave",
                    help="--isolate --timings: the order tests start in (default interleave: alternately the longest and shortest)")
     p.add_argument("--test-timeout", type=float, default=TEST_TIMEOUT, metavar="SEC")
-    p.add_argument("--prewarm", default="on", metavar="on|off|N",
+    p.add_argument("--prewarm", metavar="on|off|N",
                    help="--isolate: keep test processes booted ahead (2 x -j of them with on, the default, else N), each "
                         "booting what no test decides and then taking one test (docs/test-pool.md). --workers: processes booted "
                         "ahead for recycling and --isolate-classes (on: as many as workers)")
@@ -1581,6 +1706,7 @@ def main():
     p.add_argument("--replay-worker", nargs=2, metavar=("XML", "CLASS#METHOD"),
                    help="run a test of an earlier --workers run (its --xml) after the tests its worker ran before it")
     a = p.parse_args(argv)
+    size_run(a, p.error)
     workers.check(p, a, argv)
     if a.grant_permissions:
         if "--permissions" in passthrough:
@@ -1802,7 +1928,7 @@ def main():
             start = time.time()
             r = apksim(a.app, a.test, isolated_args(a), passthrough, pool,
                        [("class", ",".join(f"{escape_selector(c)}#{escape_selector(m)}" for c, m in unit))])
-            got = unit_results(unit, r, time.time() - start)
+            got = unit_results(unit, r, time.time() - start - r.waited)
             # A group's start-up and exit are its process's: shown with the tests that began and ended it.
             keys = sorted((t for t in unit if t in r.phases), key=lambda t: r.phases[t][0]) if len(unit) > 1 else []
             if r.exit_marks:
@@ -1905,6 +2031,9 @@ def main():
         print(f"\nFAILED {c}#{m}\n{st}", file=sys.stderr)
     counts = {s: sum(1 for r in results if r[2] == s) for s in sorted({r[2] for r in results})}
     print(f"{len(results)} tests in {time.time() - t0:.1f} s: " + ", ".join(f"{n} {s}" for s, n in counts.items()))
+    if GATES:
+        print(f"APKSIM_JOBS={GATES[0].slots:g}: {len(WAITED)} processes, which waited {sum(WAITED):.1f} s for their slots in all",
+              file=sys.stderr)
     account = what_bounded(a, bool(timings))
     bundles = collect_bundles(a.bundles_local or a.bundles, results, redact) if a.bundles else {}
     if a.bundles:
