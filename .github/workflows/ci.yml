@@ -127,7 +127,7 @@ jobs:
       packages: write  # GHCR BuildKit cache (written on push to main only)
     steps:
       - uses: actions/checkout@v4
-      - name: Build the runtime and the test app (debug, androidTest, uiserver, peer, minified)
+      - name: Build the runtime and the test app (debug, androidTest, uiserver, peer, probe, minified)
         uses: ./.github/actions/linux-build
         with:
           extra-app-tasks: ':app:assembleMinified'
@@ -145,6 +145,7 @@ jobs:
             testapks/composeapp/app/build-t28/outputs/apk
             testapks/composeapp/uiserver/build/outputs/apk
             testapks/composeapp/peer/build/outputs/apk
+            testapks/composeapp/probe/build/outputs/apk
             testapks/composeapp/webrtc/build/outputs/apk
           retention-days: 1
       - uses: docker/setup-buildx-action@v3
@@ -341,8 +342,9 @@ jobs:
           c = [t for t in ET.parse('tests28/junit.xml').iter('testcase') if 'Target28Test' in t.get('classname', '') and t.find('skipped') is None]
           assert len(c) >= 3, c
           print(len(c), 'Target28Test cases ran')"
-            # Device-difference probe
-            python3 scripts/device-probe-check.py app.apk test.apk --apksim "$INST"
+            # Device-difference probe: a test run, and a running instance of the probe app
+            cp testapks/composeapp/probe/build/outputs/apk/debug/probe-debug.apk tests/probe.apk
+            python3 scripts/device-probe-check.py app.apk test.apk probe.apk --apksim "$INST"
             # Network replay
             status=0
             python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \

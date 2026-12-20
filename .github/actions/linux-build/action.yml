@@ -58,7 +58,7 @@ runs:
         scripts/build.sh > "$TMP_BUILD/runtime.log" 2>&1 &
         pid_rt=$!
         (cd testapks/composeapp && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew -q \
-          :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug :webrtc:assembleDebug $EXTRA_APP_TASKS) \
+          :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug :probe:assembleDebug :webrtc:assembleDebug $EXTRA_APP_TASKS) \
           > "$TMP_BUILD/app.log" 2>&1 &
         pid_app=$!
         status=0
@@ -80,4 +80,4 @@ runs:
       env:
         JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         EXTRA_APP_TASKS: ${{ inputs.extra-app-tasks }}
-      run: ./gradlew -q :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug :webrtc:assembleDebug $EXTRA_APP_TASKS
+      run: ./gradlew -q :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug :probe:assembleDebug :webrtc:assembleDebug $EXTRA_APP_TASKS
