@@ -195,7 +195,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   against the runtime's whole class path ahead of the APK, as the launcher does, and `hidden by runtime` counts APK
   classes a runtime jar answers for instead), `corpus-run.py` (the launch half: each APK headless for 15 s, first frame
   or the failure's first line and its `kind` (vm, framework, native or other: regexes over the line and the trace's
-  `Caused by:` lines, counted per run, the figure gaps-plan.md's ART question waits for; docs/corpus.md "Failure kinds"),
+  `Caused by:` lines, counted per run, the figure the gaps plan's ART question waits for; docs/corpus.md "Failure kinds"),
   the app's `gaps`; `--apksim` for the image; `--fail-on-drop` with
   `corpus-run-baseline.json`; the `launch` job, weekly),
   `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the

@@ -138,14 +138,14 @@ runner are for comparing one week with the next, not with a Mac's.
 ### Failure kinds
 
 Every `fail` and `frame+exit` row has a `kind`, the answer to whose problem it is, read from its failure line (and, for
-a crash, the `Caused by:` lines of the exception, the root cause first: a wrapper such as `Unable to start activity`
+a crash, the `Caused by:` lines of its trace under `FATAL EXCEPTION` (not other traces of the log), the root cause first: a wrapper such as `Unable to start activity`
 names the framework whatever failed under it). The first rule that fits decides:
 
 | kind | what it is | lines that give it |
 |---|---|---|
-| `native` | the process was ended by a signal or an abort, or native code did not load or run | `killed by SIGSEGV/SIGBUS/SIGABRT/SIGSYS`, `native abort`, `exit 13x/14x`, `UnsatisfiedLinkError`, `dlopen`/`dlsym`, an ELF's `imports have no implementation`, a library that is not found (`Could not find 'libflutter.so'`), EGL and GLES |
+| `native` | the process was ended by a signal or an abort, or native code did not load or run | `killed by SIGSEGV/SIGBUS/SIGABRT/SIGSYS`, `native abort`, `exit 134/139` and the other signal codes (not 137, SIGKILL: an OOM kill), `UnsatisfiedLinkError`, `dlopen`/`dlsym`, an ELF's `imports have no implementation`, a library that is not found (`Could not find 'libflutter.so'`), EGL and GLES |
 | `vm` | the translator, the JVM or its class loading: what ART would do differently | `VerifyError`, `ClassFormatError`, `LinkageError`, `IncompatibleClassChangeError` and a missing class, method or field that is not android's (`NoClassDefFoundError`, `ClassNotFoundException`, `NoSuchMethodError`, `NoSuchFieldException`), `IllegalAccessException`, `InaccessibleObjectException`, the translator's own errors |
-| `framework` | an Android service, class, resource or Robolectric shadow behaves or is missing | an exception naming `android.*`, `com.android.*`, `libcore.*` or `org.robolectric.*`, including a missing class or method of those; `SecurityException`, `InflateException`, `Resources$NotFoundException`, `Unable to start activity`, a missing provider, WebView, `UnsupportedOperationException`, not implemented |
+| `framework` | an Android service, class, resource or Robolectric shadow behaves or is missing | an exception naming `android.*`, `com.android.*`, `libcore.*` or `org.robolectric.*` (a package that merely contains `android`, such as `com.google.android`, is not), including a missing class or method of those; `SecurityException`, `InflateException`, `Resources$NotFoundException`, `Unable to start activity`, a missing provider, WebView, `UnsupportedOperationException`, not implemented |
 | `other` | a timeout (`no first frame in 15 s`), a line that says nothing (`exit 10: uncaught exception`), an exception with no such name | |
 
 It is a reading of text, not a proof: a line naming nothing is `other`, and a wrapper with a misleading cause can land in the
@@ -153,10 +153,10 @@ wrong row, so read the failure line before counting on a kind. The table, the JS
 the counts), the markdown (a `kind` column and a last line `failures by kind: vm N, framework N, native N, other N`)
 and `corpus-run-baseline.json` (`kind` beside `detail`) carry it. A change of kind with the same state is printed as
 `ANOTHER KIND` and stays green, like `UP`; `--update-baseline` takes it. The classifier's own proof is `--selftest`
-(representative lines of each kind, the cause that decides, the counts, and that the committed baseline's kinds are the
-classifier's: after a rule changes, `--report REPORT.json --update-baseline` rewrites them).
+(representative lines of each kind, the cause that decides, the counts, and that each committed failure has a kind: after a
+rule changes, `--report REPORT.json --reclassify --update-baseline` takes the kinds again from the failure lines).
 
-The count is the figure `docs/gaps-plan.md` waits for before asking again whether apksim should run ART: a steady share of
+The count is the figure the plan for the gaps (`docs/gaps-plan.md`, pull request 772, not on main yet) waits for before asking again whether apksim should run ART: a steady share of
 `vm` among the failures (a class that will not translate or verify, reflection or class loading that differs from a
 device's), against the framework's and native code's. The first run's (2026-12-19, 6 failures of 16): `native` 6 (four
 Flutter apps that do not find `libflutter.so` for the ABI the process reports, and two Go libraries failing in

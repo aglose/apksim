@@ -4,7 +4,7 @@ docs/corpus.md.
 
   scripts/corpus-run.py [--list scripts/corpus.json] [--cache work/corpus] [--only NAME[,NAME]] [--seconds 15]
                         [--apksim "CMD"] [--json OUT] [--markdown OUT] [--fail-on-drop BASELINE]
-                        [--update-baseline BASELINE] [--report REPORT.json]
+                        [--update-baseline BASELINE] [--report REPORT.json [--reclassify]]
 
 Each app is fetched as corpus.py does (CACHE/NAME/SHA256.apk, hash-checked) and launched cold (APKSIM_STANDBY=0) with
 `--headless --no-network`, its output read for SECONDS seconds. The result per app is one of:
@@ -17,7 +17,7 @@ Each failure (`fail`, `frame+exit`) also has a `kind`, whose problem it is: `vm`
 LinkageError, a class or method the loader cannot find, reflection that differs from a device's), `native` (a signal or
 abort, the ELF loader, a missing library or import, EGL and GLES), `framework` (an android.* class, service, provider or
 Robolectric shadow) or `other` (a timeout, or a line that says nothing). The table, the JSON and the baseline carry it, and
-a line counts the failures by kind: the number docs/gaps-plan.md waits on to decide whether the VM is ever the problem.
+a line counts the failures by kind: the number the plan for the gaps (pull request 772) waits on to decide whether the VM is ever the problem.
 Each row also has the framework natives nobody answers that the app called (the `[apksim] gaps:` line).
 --fail-on-drop compares each result with the baseline's (scripts/corpus-run-baseline.json, per host): fail < frame+exit
 < ok. An app below its baseline is launched once more, and only if that run is below it too is it a drop: exit 3. An
@@ -41,21 +41,21 @@ RANK = {"fail": 0, "frame+exit": 1, "ok": 2}
 FAILURE = re.compile(r"(FATAL EXCEPTION|Exception|Error\b|UnsatisfiedLink|Abort|abort|Segmentation|SIGSEGV|failed to|cannot|Cannot)")
 
 
-# ---- failure kinds: whose problem a failed launch is. Counted per run: docs/gaps-plan.md waits on how many are the VM's.
+# ---- failure kinds: whose problem a failed launch is. Counted per run: the gaps plan (pull request 772) waits on how many are the VM's.
 KINDS = ("vm", "framework", "native", "other")
 # A process the C library or the kernel ended: native whatever a cause says.
-SIGNAL = re.compile(r"killed by SIG(?:SEGV|BUS|ABRT|ILL|FPE|SYS)\b|Segmentation|\bSIG(?:SEGV|BUS|ABRT)\b|native abort|\bexit 1(?:3[2-9]|4\d)\b")
+SIGNAL = re.compile(r"killed by SIG(?:SEGV|BUS|ABRT|ILL|FPE|SYS)\b|Segmentation|\bSIG(?:SEGV|BUS|ABRT)\b|native abort|\bexit (?:132|134|135|136|138|139|159)\b")
 # Or the native loader's own words.
 NATIVE = re.compile(SIGNAL.pattern + r"|UnsatisfiedLinkError|\bdlopen\b|\bdlsym\b|cannot open shared object|have no implementation|missing_stub|unimplemented syscall"
                     r"|Could not find 'lib[^']*\.so'|\bEGL|\bGLES|\begl[A-Z]|\bgl[A-Z][a-z]|\bELF\b|[Bb]ionic|JNI_OnLoad")
 # A class, method or field the app asks for and the platform lacks: the framework's when the name is android's, else the loader's.
 MISSING = re.compile(r"NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|AbstractMethodError|IncompatibleClassChangeError"
                      r"|IllegalAccessError|InstantiationError|NoSuchMethodException|NoSuchFieldException|Didn't find class")
-PLATFORM = re.compile(r"\b(?:android|com\.android|libcore|dalvik|org\.robolectric)\.[A-Za-z]")
+PLATFORM = re.compile(r"(?<![\w./])(?:android|com\.android|libcore|dalvik|org\.robolectric)[./][A-Za-z]")  # slashes too, as a JVM writes a name; com.google.android.* is not the platform's
 # The VM's: bytecode the translator wrote or the JVM refuses, a class that cannot be defined or linked, reflection a JVM answers differently.
 VM = re.compile(r"VerifyError|ClassFormatError|LinkageError|BootstrapMethodError|UnsupportedClassVersionError|ClassCircularityError|WrongMethodTypeException"
                 r"|\bClassTranslator|[Tt]ranslat(?:or|ion) (?:fail|error)|InaccessibleObjectException|IllegalAccessException|InvalidClassException")
-FRAMEWORK = re.compile(r"\b(?:android|com\.android|libcore|dalvik|org\.robolectric)\.[A-Za-z]|\bShadow[A-Z]|Robolectric|SecurityException|InflateException"
+FRAMEWORK = re.compile(PLATFORM.pattern + r"|\bShadow[A-Z]|Robolectric|SecurityException|InflateException"
                        r"|Resources\$NotFoundException|Unable to (?:start|instantiate|find|resolve)|ServiceNotFound|No (?:Content )?Provider|WebView|RemoteException"
                        r"|UnsupportedOperationException|[Nn]ot (?:yet )?implemented|unshadowed|ActivityNotFoundException")
 CAUSE = re.compile(r"^\s*Caused by: (.*)$")
@@ -75,12 +75,14 @@ def kind_of(text):
 
 def failure_kind(detail, lines=()):
     """The kind of a failed launch from its recorded failure line and the launch's output: the root cause (the last
-    "Caused by:" line of the exception) first, then the ones around it, then the line itself, taking the first that is
+    "Caused by:" line of the crash's trace, under FATAL EXCEPTION) first, then the ones around it, then the line itself, taking the first that is
     not `other`: a wrapper such as `Unable to start activity` names the framework whatever failed under it. A signal or
     native abort in the line itself decides before any of that."""
     if SIGNAL.search(detail or ""):
         return "native"
-    for text in [m[1] for m in map(CAUSE.match, reversed(list(lines))) if m] + [detail or ""]:
+    lines = list(lines)
+    crash = next((i for i, ln in enumerate(lines) if "FATAL EXCEPTION" in ln), None)  # only the crash's own trace: others in the log are handled ones
+    for text in [m[1] for m in map(CAUSE.match, reversed(lines[crash:] if crash is not None else [])) if m] + [detail or ""]:
         k = kind_of(text)
         if k != "other":
             return k
@@ -277,7 +279,10 @@ def selftest_kinds():
         ("java.lang.IncompatibleClassChangeError: Class a.B does not implement the requested interface c.D", "vm"),
         ("java.lang.NoSuchMethodError: com.google.common.base.Joiner.<init>(Ljava/lang/String;I)V", "vm"),
         ("java.lang.NoClassDefFoundError: org/webrtc/PeerConnection", "vm"),
-        ("java.lang.NoClassDefFoundError: android/webkit/WebView", "vm"),  # a JVM name with slashes: nothing says android.* (the loader's, as ever)
+        ("java.lang.NoClassDefFoundError: com/google/android/gms/common/api/Foo", "vm"),
+        ("java.lang.NoClassDefFoundError: com.google.android.gms.common.api.Foo", "vm"),  # a package containing "android" is not the platform
+        ("java.lang.NullPointerException: com.example.android.util.Foo.bar", "other"),
+        ("exit 137", "other"),  # SIGKILL: the container's OOM kill or the harness's, not native code's
         ("java.lang.ClassNotFoundException: Didn't find class \"x.Y\" on path: DexPathList", "vm"),
         ("java.lang.NoSuchFieldException: mBase", "vm"),
         ("java.lang.reflect.InaccessibleObjectException: Unable to make field private int a.B.c accessible", "vm"),
@@ -293,6 +298,7 @@ def selftest_kinds():
         ("eglCreatePbufferSurface: no config", "native"),
         # framework
         ("java.lang.NoClassDefFoundError: android.webkit.WebViewFactory", "framework"),
+        ("java.lang.NoClassDefFoundError: android/webkit/WebView", "framework"),
         ("java.lang.NoSuchMethodError: android.provider.MediaStore.restoreFileFromTrash", "framework"),
         ("java.lang.RuntimeException: Unable to start activity ComponentInfo{a/b.Main}: java.lang.NullPointerException", "framework"),
         ("android.view.InflateException: Binary XML file line #3: Error inflating class com.x.Y", "framework"),
@@ -311,21 +317,25 @@ def selftest_kinds():
         assert failure_kind(text) == want, (text, failure_kind(text), want)
     # The root cause decides over a wrapper; a signal over any cause; a cause that says nothing leaves the line.
     wrap = "java.lang.RuntimeException: Unable to start activity ComponentInfo{a/b.Main}"
-    assert failure_kind(wrap, ["FATAL EXCEPTION: main", "Caused by: java.lang.VerifyError: x"]) == "vm"
-    assert failure_kind(wrap, ["Caused by: java.lang.IllegalStateException: x", "Caused by: java.lang.NoSuchMethodError: a.b.C.m()V"]) == "vm"
-    assert failure_kind(wrap, ["Caused by: java.lang.NullPointerException"]) == "framework"
-    assert failure_kind("killed by SIGSEGV: x", ["Caused by: java.lang.VerifyError"]) == "native"
-    assert failure_kind("exit 10: uncaught exception", ["Caused by: java.lang.UnsatisfiedLinkError: dlopen failed"]) == "native"
+    fatal = ["FATAL EXCEPTION: main", "java.lang.RuntimeException: x"]
+    assert failure_kind(wrap, fatal + ["Caused by: java.lang.VerifyError: x"]) == "vm"
+    assert failure_kind(wrap, fatal + ["Caused by: java.lang.IllegalStateException: x", "Caused by: java.lang.NoSuchMethodError: a.b.C.m()V"]) == "vm"
+    assert failure_kind(wrap, fatal + ["Caused by: java.lang.NullPointerException"]) == "framework"
+    assert failure_kind("killed by SIGSEGV: x", fatal + ["Caused by: java.lang.VerifyError"]) == "native"
+    assert failure_kind("exit 10: uncaught exception", fatal + ["Caused by: java.lang.UnsatisfiedLinkError: dlopen failed"]) == "native"
+    # A handled exception logged earlier is not the failure: a timeout stays `other`, whatever the log says before.
+    assert failure_kind("no first frame in 15 s", ["Caused by: android.content.pm.PackageManager$NameNotFoundException: x"]) == "other"
+    assert failure_kind("no first frame in 15 s", ["Caused by: java.lang.VerifyError"] + fatal) == "other"
     assert failure_kind("exit 10: uncaught exception", ["I/foo: nothing"]) == "other"
     rows = [{"result": "ok"}, {"result": "skipped"}, {"result": "fail", "kind": "native"}, {"result": "fail", "kind": "native"},
             {"result": "frame+exit", "kind": "vm"}, {"result": "fail", "kind": "framework"}, {"result": "fail"}]
     assert kind_counts(rows) == {"vm": 1, "framework": 1, "native": 2, "other": 1}, kind_counts(rows)
     assert kind_summary(rows).endswith("vm 1, framework 1, native 2, other 1"), kind_summary(rows)
     assert "| kind |" in table([{"name": "a", "result": "fail", "kind": "vm", "detail": "x"}]).splitlines()[0]
-    # Every failure the committed baseline records has the kind the classifier gives it today.
-    stale = [(n, x["kind"], failure_kind(x.get("detail", ""))) for n, x in baseline(os.path.join(ROOT, "scripts/corpus-run-baseline.json"), CI_HOST).items()
-             if x["result"] != "ok" and x.get("kind") != failure_kind(x.get("detail", ""))]
-    assert not stale, "scripts/corpus-run-baseline.json kinds differ from the classifier's (--report REPORT --update-baseline): %s" % stale
+    # Every failure the committed baseline records has a kind. (Not recomputed from its detail: a run takes the kind from the
+    # crash's `Caused by:` lines too, which the baseline does not keep, and its detail is cut at 200 characters.)
+    bad = [n for n, x in baseline(os.path.join(ROOT, "scripts/corpus-run-baseline.json"), CI_HOST).items() if x["result"] != "ok" and x.get("kind") not in KINDS]
+    assert not bad, "scripts/corpus-run-baseline.json: no kind for %s (--report REPORT --update-baseline)" % ", ".join(bad)
 
 
 def selftest(stale_ok=False):
@@ -396,6 +406,7 @@ def main():
     ap.add_argument("--fail-on-drop", metavar="BASELINE", help="exit 3 when an app's state is below this baseline's, twice, or not in it")
     ap.add_argument("--update-baseline", metavar="BASELINE", help="write each app's state into the baseline")
     ap.add_argument("--report", metavar="REPORT", help="take an earlier run's --json file instead of launching")
+    ap.add_argument("--reclassify", action="store_true", help="with --report: take each failure's kind again from its failure line (without the trace's causes)")
     ap.add_argument("--host", help="the baseline's section (default: from --apksim and this machine; needed with --report)")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--stale-ok", action="store_true", help="for a --selftest: a baseline behind corpus.json is said, not failed (corpus.yml, whose report updates it)")
@@ -416,8 +427,8 @@ def main():
         host = a.host or rep.get("host") or sys.exit("corpus-run: %s does not say its host; give --host" % a.report)
         base = baseline(a.fail_on_drop, host) if a.fail_on_drop else {}
         rows = [r for r in rep["apps"] if not a.only or r["name"] in a.only.split(",")]
-        for r in rows:  # a report from before the kinds, or one that is reclassified
-            if r["result"] in ("fail", "frame+exit") and not r.get("kind"):
+        for r in rows:  # a report from before the kinds, or one reclassified after a rule changed
+            if r["result"] in ("fail", "frame+exit") and (a.reclassify or not r.get("kind")):
                 r["kind"] = failure_kind(r.get("detail"))
         return finish(a, rows, base, host, listed)
     rows = []
