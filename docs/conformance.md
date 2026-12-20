@@ -422,7 +422,7 @@ emulator and on apksim and compares them, in three contexts:
 | Context | What runs | Values |
 |---|---|---|
 | `test` | `DeviceProbeTest#probe` (test app, androidTest): a test run's target context, no runtime permissions | 1,936 |
-| `app` | the `:probe` app (`testapks/composeapp/probe`, no libraries), running: its application context, runtime permissions granted | 1,951 |
+| `app` | the `:probe` app (`testapks/composeapp/probe`, no libraries), running: its application context, the permissions an ordinary app can hold declared and granted | 1,951 |
 | `activity` | the same run, from its Activity once the window is up (its window, insets and Activity getters as well) | 2,154 |
 
 A running instance has other shadows and providers than a test run (Settings, /sdcard, codecs, networks), hence the second and third.
@@ -442,11 +442,19 @@ They are an app of its own, not a screen of the test app, which is the AOT train
 
 Values are normalised to a class (`>0`, `0`, `<0`, `empty`, `non-empty`, `non-null`, `null`, `1..100`, a boolean, a service's class name, `ok` for a Build
 field that is not empty, `unknown` or `robolectric`, `EXCEPTION:ClassName`), so the table is about behaviour, not about one
-emulator. Each getter runs on a worker thread with a Looper and has 3 s (`TIMEOUT`, and the next one gets a new thread).
+emulator. Each getter, and each lookup of a service or object the sweep goes on to, runs on a worker thread with a Looper and has 3 s (`TIMEOUT`,
+its thread is interrupted and the next one gets a new one). The workers quit their Loopers and end before the probe returns: one left alive, its
+Looper never looped, kept a test run from settling, and callbacks leaked by later tests went uncounted (`LeakedCallbacksTest` failed after it).
 `Sweep.SKIP` names the members left out with the reason: today one, `isDefaultNetworkActive`, which is true or false on the same
 emulator by the time since the last packet. No getter of the list was seen to change state or to block a device. Each value is one `probe.CONTEXT.KEY=VALUE` line: instrumentation
 status and stdout in a test run; stdout (apksim) and `files/probe.txt` (a device, read with `run-as`) from the app, which ends its process itself.
 
+- `DeviceProbeTest` is skipped without `-e deviceProbe true`, which both scripts pass: a whole-suite run pays nothing for it.
+- The emulator needs a navigation bar, as phones have: `hw.mainKeys=no` in the AVD's config.ini (an AVD made by hand has hardware keys
+  without the line: no bottom insets, and `hasPermanentMenuKey()` true). `gen-device-probe.py` refuses a device without one. The table's AVD:
+  google_apis, API 37, 822x1782 at density 320, `hw.keyboard=yes`, emulated cameras, gesture navigation.
+- The `:probe` app's manifest declares what its getters ask for and any app may hold, the normal `USE_EXACT_ALARM`, `READ_BASIC_PHONE_STATE`
+  and `MANAGE_OWN_CALLS` too: without them the table records the missing permission, and a gap behind it looks like a match.
 - `scripts/gen-device-probe.py -s SERIAL APP TEST PROBE [--runs N] [--reboot]` installs the three APKs, runs both, uninstalls them, N times (3), the last
   after a reboot, and writes `testapks/composeapp/device-probe-api37.tsv` (KEY, CONTEXTS, VALUE, sorted; CONTEXTS is `all` or the
   contexts with this value). A value that differs between runs is named and nothing is written: skip it or normalise it. Anything
@@ -457,10 +465,10 @@ status and stdout in a test run; stdout (apksim) and `files/probe.txt` (a device
   the rest. It exits 1 for a difference not in `testapks/composeapp/device-probe-known.tsv` (KEY, CONTEXTS, apksim's value, reason: `(a)` can
   crash or mislead an app, `(b)` cosmetic or by design), for a known one whose value moved and for a known one that no longer
   differs, so a fix removes its line or its context. A reason starting `linux:` or `mac:` binds a line to one OS. The members of
-  an object that is null or throws are not counted: the object's own line is. `--show-known` prints the known ones in the same
+  an object that is null or throws are not counted, and their known lines not called stale: the object's own line is the difference. `--show-known` prints the known ones in the same
   order, `--draft` lines for the new ones, `--save` and `--from` keep and reread a run.
-- CI's `tests-extra` leg runs it against the image. Under Rosetta the whole takes 20 s, of which the running app's part, new, is 11 s; 9 s of the 20 are three 3 s timeouts of one getter that
-  never returns (below) and go with its fix. On the Mac it takes 12 s.
+- CI's `tests-extra` leg runs it against the image, the only run that pays for the probe. Under Rosetta the whole takes 20 s, of which the
+  running app's part, new, is 11 s; 9 s of the 20 are three 3 s timeouts of one getter that blocks for 60 s (below) and go with its fix. On the Mac it takes 13 s.
 - The check expects the host to have a network interface: the `conn.*`, `wifi.*` and `obj.network*` keys come from the host's networks.
 - A new probe: add it to `CommonGetters.kt`, or a class to `gen-probe-sweep.py`'s lists, regenerate the table on an emulator, run the check and classify what it shows.
 
@@ -468,11 +476,11 @@ Today (Mac; three runs gave the same values):
 
 | Context | Differ | null, exception or no answer | empty default | other | in this context only | (a) |
 |---|---|---|---|---|---|---|
-| `test` | 514 | 148 | 233 | 133 | 28 | 215 |
-| `app` | 499 | 155 | 250 | 94 | 0 | 222 |
-| `activity` | 506 | 157 | 254 | 95 | 8 | 224 |
+| `test` | 517 | 148 | 235 | 134 | 31 | 216 |
+| `app` | 501 | 159 | 255 | 87 | 0 | 229 |
+| `activity` | 506 | 161 | 259 | 86 | 6 | 231 |
 
-535 keys differ in some context, 161 of them null, an exception or no answer. The Linux image has two more in every context,
+538 keys differ in some context, 165 of them null, an exception or no answer. The Linux image has two more (a) in every context, not in the table,
 `codec.hevc.decoder` and `codec.vp9.decoder` (VideoToolbox lists them on the Mac). Not fixed here, recorded: the list has each with its reason.
 A running instance is hardly better than a test run: only external storage (`getObbDirs`, `isExternalStorageManager`) is right there and wrong in a
 test run; most of the other test-only ones are permission checks apksim does not make.
@@ -482,19 +490,20 @@ test run; most of the other test-only ones are permission checks apksim does not
 | Area | Difference |
 |---|---|
 | Services | `getSystemService` null for 16 the device has: `app_function`, `app_search`, `blob_store`, `device_lock`, `domain_verification`, `file`, `game`, `hardware_properties`, `lights`, `midi`, `pcc_sandbox`, `people`, `performance_hint`, `sdk_sandbox`, `security_state`, `serial` |
-| Never returns | `TranslationManager.getOnDeviceTranslationSettingsActivityIntent()` |
-| Throws | NullPointerException: AutofillManager's field classification and user data, `getSession2Tokens` (two services), `getPendingJobsInAllNamespaces`, `getThermalHeadroomThresholds`, `getPasspointConfigurations`, `getAppTaskThumbnailSize`, PackageInstaller's staged sessions, `getOutgoingPersistedUriPermissions`, `getCacheQuotaBytes`; UnsupportedOperationException: `getInstantAppCookie`, `getSuspendedPackageAppExtras`, `getAllPackageInstallerSessions`; `getInstallSourceInfo(self)` NameNotFoundException |
+| Blocks | `TranslationManager.getOnDeviceTranslationSettingsActivityIntent()`, for the framework's own limit of 60 s (nothing answers its request), then null |
+| Throws | NullPointerException: AutofillManager's field classification and user data, `getSession2Tokens` (two services), `getPendingJobsInAllNamespaces`, `getThermalHeadroomThresholds`, `getPasspointConfigurations`, `getAppTaskThumbnailSize`, PackageInstaller's staged sessions, `getOutgoingPersistedUriPermissions`, `getCacheQuotaBytes`; UnsupportedOperationException: `getInstantAppCookie`, `getSuspendedPackageAppExtras`, `getAllPackageInstallerSessions`; `getInstallSourceInfo(self)` NameNotFoundException; with their permissions, `E2eeContactKeysManager`'s self keys (NullPointerException) and `getOwnSelfManagedPhoneAccounts` (IllegalStateException) |
 | Null | `getHdrCapabilities`, `Display.getShape`, `getDhcpInfo`, `getScanResults`, `getNotificationPolicy`, `getApplicationRestrictions`, `NetworkInfo.getTypeName`, `getGnssCapabilities`, the current input method, `AudioManager.getCommunicationDevice`, `getProperty(OUTPUT_SAMPLE_RATE / OUTPUT_FRAMES_PER_BUFFER)`; sticky `RINGER_MODE_CHANGED`, SCO and USB broadcasts |
 | Settings | 37 of the 52 probed keys absent (null: `getInt` throws `SettingNotFoundException`), in a running instance too |
 | Storage | 0 bytes free and in total on the internal and external paths (`StatFs`), in a running instance too; a test run has no external storage (`isExternalStorageManager` throws, no obb folder) |
 | Lists | no input method, no audio devices, no input devices, no app tasks (`.first()` throws) |
 | ActivityManager, Process | every `MemoryInfo` field 0; `deviceConfigurationInfo` all zeros; pid, start times and CPU time 0; `Activity.getTaskId()` 0, `isUiContext()` false |
 | Battery | `BatteryManager` properties at `MIN_VALUE`; the sticky broadcast lacks four extras or has their default |
-| Window | `WindowMetrics.getWindowInsets` without the bars (the activity's root insets are right); `fontWeightAdjustment` `Integer.MAX_VALUE` |
-| Telephony | no SIM: the operator's, voicemail's and service state's getters null with the permission granted |
+| Window | `WindowMetrics.getWindowInsets` without the bars (the activity's root insets are right); `ViewConfiguration.hasPermanentMenuKey()` true; `fontWeightAdjustment` `Integer.MAX_VALUE` |
+| Permissions held | `canScheduleExactAlarms` and `canUseFullScreenIntent` false for an app that declares `USE_EXACT_ALARM` and `USE_FULL_SCREEN_INTENT` |
+| Telephony | no SIM: the line's number, the operator's, voicemail's and service state's getters null with the permission granted |
 | Others | `TrafficStats` -1, `NotificationManager.getImportance()` 0 in a running instance with the permission, `Build.TIME` negative, no encoders, no Opus decoder |
 
-(b) Cosmetic or by design: 39 telephony, telecom and biometric getters, 7 Bluetooth ones and some 45 others that answer where a device throws SecurityException (apksim does not make
+(b) Cosmetic or by design: 48 telephony, telecom and biometric getters, 9 Bluetooth ones and some 38 others that answer where a device throws SecurityException (apksim does not make
 that permission check: an app that forgets to ask works here and crashes there); the `Build` fields (`robolectric`, `unknown`; `--build`); features not simulated (camera without `--camera fake`, microphone, telephony,
 webview, print, picture_in_picture); Wi-Fi, vibrator and Bluetooth capabilities at their default; UiModeManager's mode and night mode 0; accessibility,
 spell checking, widgets, accounts and bubbles, of which there are none; sensor ids; `Debug`'s heap statistics; link bandwidth, DNS servers and routes.

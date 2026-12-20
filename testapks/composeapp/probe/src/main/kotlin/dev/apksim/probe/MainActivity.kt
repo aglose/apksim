@@ -27,12 +27,18 @@ class MainActivity : Activity() {
   }
 
   private fun probe() {
-    val lines = DeviceProbe.lines("app", DeviceProbe(applicationContext).run()) + DeviceProbe.lines("activity", DeviceProbe(this).run())
+    val lines = ArrayList<String>()
+    // Each context's values as soon as they are read, so that a run that ends early says how far it came.
+    for ((name, context) in listOf("app" to applicationContext, "activity" to this)) {
+      val values = DeviceProbe.lines(name, DeviceProbe(context).run())
+      println(values.joinToString("\n"))
+      lines += values
+    }
+    println("probe.done=${lines.size}")
     val text = (lines + "probe.done=${lines.size}").joinToString("\n", postfix = "\n")
     val part = File(filesDir, "probe.part")
     part.writeText(text)
     part.renameTo(File(filesDir, "probe.txt"))
-    print(text)
     System.out.flush()
     runOnUiThread {
       finishAndRemoveTask()

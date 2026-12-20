@@ -13,41 +13,79 @@ import java.util.concurrent.TimeUnit
  * application context and an Activity of a running app: the `:probe` module's MainActivity).
  * [run] reads every value of [CommonGetters] and [Sweep] from [context] and returns KEY to value.
  * Each getter runs on a worker thread with a prepared Looper (some getters make a Handler) and gets [LIMIT_MS]; one that takes longer is
- * recorded as `TIMEOUT`, its thread is left behind, and the next getter gets a new one.
+ * recorded as `TIMEOUT`, its thread is interrupted and told to end, and the next getter gets a new one. No worker outlives [run]: a
+ * live thread whose Looper has messages nobody handles would keep a test run from settling (apksim's SystemLimits).
  */
 class DeviceProbe(private val context: Context) {
   private val values = sortedMapOf<String, String>()
-  private var worker = Worker()
+  private val workers = mutableListOf(Worker())
 
   fun run(): Map<String, String> {
-    CommonGetters(context, ::read).run()
-    Sweep(context, ::read).run()
-    worker.jobs.add { throw InterruptedException() }
+    try {
+      CommonGetters(context, ::read).run()
+      Sweep(context, this).run()
+    } finally {
+      workers.forEach { it.end() }
+      workers.forEach { it.thread.join(LIMIT_MS) }
+      // Such a getter cannot be interrupted: it belongs in Sweep.SKIP.
+      workers.filter { it.thread.isAlive }.forEach { w -> System.err.println("device probe: still running: " + w.thread.stackTrace.joinToString(" < ")) }
+    }
     return values
   }
 
   private fun read(key: String, getter: () -> Any?) {
+    fetch(key, { it }, getter)
+  }
+
+  /** Calls [get] once, under the limit, records what [show] makes of its answer, and gives the answer back: null if there is none. */
+  internal fun <T> fetch(key: String, show: (T) -> Any?, get: () -> T): T? {
+    val lock = Any()
     var value = "TIMEOUT"
+    var answer: T? = null
+    var waiting = true
     val done = CountDownLatch(1)
-    worker.jobs.add {
-      val v = try { getter().toString() } catch (e: Throwable) { "EXCEPTION:" + cause(e).javaClass.simpleName }
-      synchronized(done) { if (done.count > 0) value = v }
+    workers.last().jobs.add {
+      var a: T? = null
+      val v = try { show(get().also { a = it }).toString() } catch (e: Throwable) { "EXCEPTION:" + cause(e).javaClass.simpleName }
+      synchronized(lock) {
+        if (waiting) {
+          value = v
+          answer = a
+        }
+      }
       done.countDown()
     }
-    if (!done.await(LIMIT_MS, TimeUnit.MILLISECONDS)) worker = Worker()
-    val v = synchronized(done) { value }
-    check(values.put(key, v) == null) { "the probe reads $key twice" }
+    val late = !done.await(LIMIT_MS, TimeUnit.MILLISECONDS)
+    return synchronized(lock) {
+      waiting = false
+      if (late) {
+        workers.last().end()
+        workers.add(Worker())
+      }
+      check(values.put(key, value) == null) { "the probe reads $key twice" }
+      answer
+    }
   }
 
   private fun cause(e: Throwable): Throwable = if (e is InvocationTargetException) e.targetException else e
 
   private class Worker {
     val jobs = LinkedBlockingQueue<() -> Unit>()
-    init {
-      Thread({
-        Looper.prepare()
-        try { while (true) jobs.take()() } catch (e: InterruptedException) { }
-      }, "device-probe").apply { isDaemon = true; start() }
+    @Volatile private var ended = false
+    val thread = Thread({
+      Looper.prepare()
+      try {
+        while (!ended) jobs.take()()
+      } catch (e: InterruptedException) {
+        // end()
+      } finally {
+        Looper.myLooper()!!.quit()
+      }
+    }, "device-probe").apply { isDaemon = true; start() }
+
+    fun end() {
+      ended = true
+      thread.interrupt()
     }
   }
 

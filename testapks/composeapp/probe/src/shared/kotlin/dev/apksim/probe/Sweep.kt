@@ -40,15 +40,21 @@ import java.util.Optional
  * and `obj.LABEL.member` (an object the sweep went on to; `.field` without a getter's name), `static.CLASS.getter`, `sticky.NAME`.
  * Values: null, non-null, a boolean, `>0`, `0`, `<0`, `empty` and `non-empty` (text, arrays, collections), `EXCEPTION:Class`, `TIMEOUT`.
  */
-internal class Sweep(private val context: Context, private val read: (String, () -> Any?) -> Unit) {
+internal class Sweep(private val context: Context, private val probe: DeviceProbe) {
   private val members = SweepList.MEMBERS.associate { l -> l.split(' ').let { it[0] to it.drop(1) } }
 
+  private fun read(key: String, getter: () -> Any?) {
+    probe.fetch(key, { it }, getter)
+  }
+
+  // Everything the framework is asked goes through [DeviceProbe.fetch], the objects and services the sweep goes on to as well: each has
+  // the time limit, the worker's Looper and a key that says what became of it.
   fun run() {
-    for (c in SweepList.MANAGERS) read("svcname." + c.removePrefix("android.")) { context.getSystemServiceName(Class.forName(c)) }
-    val named = SweepList.MANAGERS.mapNotNull { c -> runCatching { context.getSystemServiceName(Class.forName(c)) }.getOrNull() }
+    val named = SweepList.MANAGERS.mapNotNull { c ->
+      probe.fetch("svcname." + c.removePrefix("android."), { it }) { context.getSystemServiceName(Class.forName(c)) }
+    }
     for (name in (SweepList.SERVICES.toList() + named).toSortedSet()) {
-      read("svc.$name") { context.getSystemService(name)?.javaClass?.name }
-      val service = runCatching { context.getSystemService(name) }.getOrNull() ?: continue
+      val service = probe.fetch("svc.$name", { it?.javaClass?.name }) { context.getSystemService(name) } ?: continue
       getters("svc.$name", service)
     }
     for (l in SweepList.STATICS) {
@@ -81,73 +87,63 @@ internal class Sweep(private val context: Context, private val read: (String, ()
   }
 
   private fun <T : Any> obj(label: String, get: () -> T?): T? {
-    val o = runCatching(get).getOrNull()
-    // Asked again where a value is recorded, for the exception's class: null, non-null or what it throws.
-    read("obj.$label") { if (get() == null) "null" else "non-null" }
+    val o = probe.fetch("obj.$label", { if (it == null) "null" else "non-null" }, get)
     if (o != null) getters("obj.$label", o)
     return o
   }
 
+  /** Called inside an [obj] or a [read], so that a missing service is that key's exception. */
   private inline fun <reified T : Any> service(): T = context.getSystemService(T::class.java)!!
 
   private fun objects() {
-    val pm = context.packageManager
     obj("context") { context }
     obj("resources") { context.resources }
     obj("configuration") { context.resources.configuration }
     obj("displayMetrics") { context.resources.displayMetrics }
     obj("assets") { context.assets }
     obj("contentResolver") { context.contentResolver }
-    obj("packageManager") { pm }
-    obj("packageInstaller") { pm.packageInstaller }
+    val pm = obj("packageManager") { context.packageManager }
+    obj("packageInstaller") { pm!!.packageInstaller }
     val all = PackageManager.GET_ACTIVITIES or PackageManager.GET_PERMISSIONS or PackageManager.GET_SIGNING_CERTIFICATES or
       PackageManager.GET_META_DATA or PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS or PackageManager.GET_RECEIVERS
-    val info = obj("packageInfo") { pm.getPackageInfo(context.packageName, all) }
+    val info = obj("packageInfo") { pm!!.getPackageInfo(context.packageName, all) }
     obj("signingInfo") { info!!.signingInfo }
     obj("applicationInfo") { context.applicationInfo }
-    obj("installSourceInfo") { pm.getInstallSourceInfo(context.packageName) }
+    obj("installSourceInfo") { pm!!.getInstallSourceInfo(context.packageName) }
 
     val display = obj("display") { service<DisplayManager>().getDisplay(Display.DEFAULT_DISPLAY) }
     obj("display.mode") { display!!.mode }
     obj("display.cutout") { display!!.cutout }
     obj("display.hdrCapabilities") { display!!.hdrCapabilities }
     obj("display.deviceProductInfo") { display!!.deviceProductInfo }
-    val wm = service<WindowManager>()
-    val metrics = obj("windowMetrics") { wm.currentWindowMetrics }
+    val metrics = obj("windowMetrics") { service<WindowManager>().currentWindowMetrics }
     obj("windowMetrics.insets") { metrics!!.windowInsets }
-    obj("maximumWindowMetrics") { wm.maximumWindowMetrics }
+    obj("maximumWindowMetrics") { service<WindowManager>().maximumWindowMetrics }
     obj("viewConfiguration") { ViewConfiguration.get(context) }
 
-    val cm = service<ConnectivityManager>()
-    obj("network") { cm.activeNetwork }
-    obj("networkCapabilities") { cm.getNetworkCapabilities(cm.activeNetwork) }
-    obj("linkProperties") { cm.getLinkProperties(cm.activeNetwork) }
-    @Suppress("DEPRECATION") obj("networkInfo") { cm.activeNetworkInfo }
-    val wifi = service<WifiManager>()
-    @Suppress("DEPRECATION") obj("wifiInfo") { wifi.connectionInfo }
-    @Suppress("DEPRECATION") obj("dhcpInfo") { wifi.dhcpInfo }
+    obj("network") { service<ConnectivityManager>().activeNetwork }
+    obj("networkCapabilities") { service<ConnectivityManager>().getNetworkCapabilities(service<ConnectivityManager>().activeNetwork) }
+    obj("linkProperties") { service<ConnectivityManager>().getLinkProperties(service<ConnectivityManager>().activeNetwork) }
+    @Suppress("DEPRECATION") obj("networkInfo") { service<ConnectivityManager>().activeNetworkInfo }
+    @Suppress("DEPRECATION") obj("wifiInfo") { service<WifiManager>().connectionInfo }
+    @Suppress("DEPRECATION") obj("dhcpInfo") { service<WifiManager>().dhcpInfo }
     obj("bluetoothAdapter") { service<BluetoothManager>().adapter }
-    val tm = service<TelephonyManager>()
-    obj("serviceState") { tm.serviceState }
-    obj("signalStrength") { tm.signalStrength }
+    obj("serviceState") { service<TelephonyManager>().serviceState }
+    obj("signalStrength") { service<TelephonyManager>().signalStrength }
 
-    val am = service<ActivityManager>()
-    obj("memoryInfo") { ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) } }
-    obj("myProcess") { am.runningAppProcesses!!.first { it.pid == Process.myPid() } }
-    obj("deviceConfigurationInfo") { am.deviceConfigurationInfo }
+    obj("memoryInfo") { ActivityManager.MemoryInfo().also { service<ActivityManager>().getMemoryInfo(it) } }
+    obj("myProcess") { service<ActivityManager>().runningAppProcesses!!.first { it.pid == Process.myPid() } }
+    obj("deviceConfigurationInfo") { service<ActivityManager>().deviceConfigurationInfo }
     obj("notificationPolicy") { service<NotificationManager>().notificationPolicy }
 
-    val audio = service<AudioManager>()
-    obj("audioOutput") { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).first() }
-    obj("audioInput") { audio.getDevices(AudioManager.GET_DEVICES_INPUTS).first() }
-    val sensors = service<SensorManager>()
+    obj("audioOutput") { service<AudioManager>().getDevices(AudioManager.GET_DEVICES_OUTPUTS).first() }
+    obj("audioInput") { service<AudioManager>().getDevices(AudioManager.GET_DEVICES_INPUTS).first() }
     for ((n, t) in listOf("accelerometer" to Sensor.TYPE_ACCELEROMETER, "gyroscope" to Sensor.TYPE_GYROSCOPE, "light" to Sensor.TYPE_LIGHT,
       "magneticField" to Sensor.TYPE_MAGNETIC_FIELD, "pressure" to Sensor.TYPE_PRESSURE, "proximity" to Sensor.TYPE_PROXIMITY,
       "rotationVector" to Sensor.TYPE_ROTATION_VECTOR, "gravity" to Sensor.TYPE_GRAVITY, "stepCounter" to Sensor.TYPE_STEP_COUNTER,
-    )) obj("sensor.$n") { sensors.getDefaultSensor(t) }
-    val location = service<LocationManager>()
-    obj("location.gps") { location.getProviderProperties(LocationManager.GPS_PROVIDER) }
-    obj("location.network") { location.getProviderProperties(LocationManager.NETWORK_PROVIDER) }
+    )) obj("sensor.$n") { service<SensorManager>().getDefaultSensor(t) }
+    obj("location.gps") { service<LocationManager>().getProviderProperties(LocationManager.GPS_PROVIDER) }
+    obj("location.network") { service<LocationManager>().getProviderProperties(LocationManager.NETWORK_PROVIDER) }
     obj("inputMethod") { service<InputMethodManager>().inputMethodList.first() }
     obj("inputDevice") { InputDevice.getDevice(InputDevice.getDeviceIds().first()) }
     obj("captionStyle") { service<CaptioningManager>().userStyle }
@@ -161,7 +157,7 @@ internal class Sweep(private val context: Context, private val read: (String, ()
       obj("window.attributes") { window!!.attributes }
       obj("window.insetsController") { window!!.insetsController }
       obj("window.rootInsets") { window!!.decorView.rootWindowInsets }
-      obj("activityInfo") { pm.getActivityInfo(context.componentName, 0) }
+      obj("activityInfo") { pm!!.getActivityInfo(context.componentName, 0) }
     }
   }
 

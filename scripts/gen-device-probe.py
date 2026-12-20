@@ -15,7 +15,9 @@ One line per value: KEY, CONTEXTS (`all`, or those of test, app and activity tha
 and sorted, so a regeneration diffs cleanly. Values are classes (`>0`, `non-null`, `1..100`, a boolean, a framework
 class's name, `EXCEPTION:ClassName`), never text: anything else is refused, so nothing that identifies a machine, a user
 or a network gets into the repository.
-Use an idle emulator on AC power, its screen on and unlocked: `battery.charging`, `conn.defaultNetworkActive`, `power.*` depend on it.
+Use an idle emulator on AC power, its screen on and unlocked: `battery.charging`, `power.*` depend on it. The AVD needs `hw.mainKeys=no` in
+its config.ini: without the line (an AVD made by hand) the emulator has hardware navigation keys, so no navigation bar, as no phone
+today, and the insets and ViewConfiguration.hasPermanentMenuKey say so. A device without a navigation bar is refused.
 """
 import argparse, pathlib, re, subprocess, sys, time
 
@@ -45,6 +47,10 @@ def main():
         while adb("shell", "getprop", "sys.boot_completed", check=False).strip() != "1":
             time.sleep(1)
 
+    def navigation_bar():
+        if not re.search(r"InsetsSource\b.*type=navigationBars", adb("shell", "dumpsys", "window", "displays")):
+            raise SystemExit("the device has no navigation bar: set hw.mainKeys=no in the AVD's config.ini and start it again")
+
     def package(apk):
         out = subprocess.run(["unzip", "-p", apk, "AndroidManifest.xml"], check=True, capture_output=True).stdout
         for name in ("dev.apksim.composeapp.test", "dev.apksim.composeapp", dp.PROBE_APP):
@@ -58,7 +64,7 @@ def main():
         adb("install", app), adb("install", test), adb("install", "-g", probe)
         adb("shell", "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
         ins = re.search(r"instrumentation:(dev\.apksim\.composeapp[^ ]*) ", adb("shell", "pm", "list", "instrumentation"))
-        text = adb("shell", "am", "instrument", "-w", "-r", "-e", "class", dp.TEST_CLASS, ins.group(1))
+        text = adb("shell", "am", "instrument", "-w", "-r", "-e", "class", dp.TEST_CLASS, "-e", "deviceProbe", "true", ins.group(1))
         adb("shell", "am", "start", "-W", "-n", dp.PROBE_APP + "/.MainActivity")
         for _ in range(180):
             out = adb("shell", "run-as", dp.PROBE_APP, "cat", "files/probe.txt", check=False)
@@ -77,6 +83,8 @@ def main():
     else:
         if len(a.apks) != 3:
             ap.error("APP.apk, TEST.apk and PROBE.apk are required (or --from)")
+        ready()
+        navigation_bar()
         for i in range(a.runs):
             if a.reboot and i == a.runs - 1:
                 adb("reboot")

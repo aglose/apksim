@@ -4,7 +4,7 @@
   scripts/device-probe-check.py APP.apk TEST.apk PROBE.apk [--apksim CMD] [--table FILE] [--known FILE] [--os mac|linux]
                                 [--show-known] [--draft] [--save FILE] [--from FILE] [-- APKSIM_OPTION...]
 
-Runs `CMD --instrument TEST.apk -e class dev.apksim.composeapp.DeviceProbeTest APP.apk` (context `test`: a test run's
+Runs `CMD --instrument TEST.apk -e class dev.apksim.composeapp.DeviceProbeTest -e deviceProbe true APP.apk` (context `test`: a test run's
 target context) and `CMD --headless --fresh --permissions grant PROBE.apk` (contexts `app` and `activity`: a running
 instance's application context and an Activity; it ends by itself). CMD is ./apksim, or a `docker run ...` line for the
 Linux image. Their `probe.CONTEXT.KEY=VALUE` lines are compared with testapks/composeapp/device-probe-api37.tsv (made
@@ -16,7 +16,8 @@ value), worst first:
 Exits 1 for
   - a difference that device-probe-known.tsv (KEY, CONTEXTS, apksim's value, reason) does not list with that value,
   - a known difference that no longer differs (a fix landed: delete its line or context, so the list only shrinks),
-  - a key missing from either side. The members of an object that is null or throws are not counted: the object's own key is.
+  - a key missing from either side. The members of an object that is null or throws are not counted, and their known lines
+    are not stale: the object's own key is the difference.
 A reason starts with its class: `(a)` can crash or mislead an app, `(b)` cosmetic or by design. Before it, `linux:` makes the line one of the
 Linux image only, `mac:` of the Mac only: on the other OS it is neither required to differ nor refused, and where both
 a plain line and one for this OS name a key, this OS's counts (--os says which one this run is: linux when this script
@@ -48,12 +49,12 @@ def rank(device, sim):
 
 
 def follows(values, key, ctx):
-    """Whether [key] is a member of an object that this side does not have (null, or its getter throws)."""
+    """The object that [key] is a member of, if this side does not have it (null, or its getter throws)."""
     while "." in key:
         key = key.rsplit(".", 1)[0]
         if (key, ctx) in values:
-            return nothing(values[key, ctx])
-    return False
+            return key if nothing(values[key, ctx]) else None
+    return None
 
 
 def differences(want, got):
@@ -116,11 +117,16 @@ def main():
         if len(a.apks) != 3:
             ap.error("APP.apk, TEST.apk and PROBE.apk are required")
         app, test, probe = a.apks
-        text = run("the test run's probe", ["--instrument", test, "-e", "class", dp.TEST_CLASS] + opts + [app])
+        text = run("the test run's probe", ["--instrument", test, "-e", "class", dp.TEST_CLASS, "-e", "deviceProbe", "true"] + opts + [app])
         text += run("the probe app", ["--headless", "--fresh", "--permissions", "grant", "--timeout", "240"] + opts + [probe])
     if a.save:
         pathlib.Path(a.save).write_text(text)
     got, want = dp.parse(text), dp.read_table(a.table)
+    for c in dp.CONTEXTS:
+        mine = [k for k in got if k[1] == c]
+        if not mine:
+            last = re.findall(r"^probe\.(.*)=", text, re.M)[-1]
+            raise SystemExit("no values from the %s context: its process ended after %s (--save FILE keeps its lines)" % (c, last))
     known, other = read_known(a.known, host)
     diff = differences(want, got)
 
@@ -158,10 +164,18 @@ def main():
         print()
         for k, cs, s in dp.merged(draft):
             print("\t".join([k, dp.context_field(cs), s, "?"]))
-    stale = {}
+    stale, hidden = {}, {}
     for (k, c) in known:
-        if (k, c) not in diff:
+        if (k, c) in diff:
+            continue
+        # A member of an object that a side does not have now says nothing: its line stays for when the object is back.
+        gone = next((o for side in (got, want) if (k, c) not in side for o in [follows(side, k, c)] if o), None)
+        if gone:
+            hidden.setdefault((gone, c), []).append(k)
+        else:
             stale.setdefault(k, []).append(c)
+    for (o, c), ks in sorted(hidden.items()):
+        print("  not compared: %d known lines of %s's members (%s), which is null or throws: keep them" % (len(ks), o, c))
     for k in sorted(stale):
         print("  STALE %-13s %s: no longer differs, delete its line or context from %s" % (dp.context_field(stale[k]), k, os.path.basename(a.known)))
     if bad or stale:
