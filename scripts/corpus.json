@@ -175,6 +175,414 @@
     "https://f-droid.org/repo/net.minetest.minetest_5180001.apk",
     "https://f-droid.org/archive/net.minetest.minetest_5180001.apk"
    ]
+  },
+  {
+   "name": "opencalculator",
+   "displayName": "OpenCalc",
+   "stack": "Arithmetic and expression history",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/com.darkempire78.opencalculator_53.apk",
+   "sha256": "2642613868a8a80f0ce963a4863bc153e7281b97b3bbdf36ca92a99dded7134a",
+   "urls": [
+    "https://f-droid.org/repo/com.darkempire78.opencalculator_53.apk",
+    "https://f-droid.org/archive/com.darkempire78.opencalculator_53.apk"
+   ]
+  },
+  {
+   "name": "notepad",
+   "displayName": "Notepad",
+   "stack": "Local note editor and storage, Compose",
+   "license": "Apache-2.0",
+   "url": "https://f-droid.org/repo/com.farmerbb.notepad_122.apk",
+   "sha256": "b7cf30c187a951203ecf06295653fab587c3e54f155cf54565eda9e27d1444fa",
+   "urls": [
+    "https://f-droid.org/repo/com.farmerbb.notepad_122.apk",
+    "https://f-droid.org/archive/com.farmerbb.notepad_122.apk"
+   ]
+  },
+  {
+   "name": "unitconverter",
+   "displayName": "Unit Converter Ultimate",
+   "stack": "Unit selection and numerical input",
+   "license": "Apache-2.0",
+   "url": "https://f-droid.org/repo/com.physphil.android.unitconverterultimate_50703.apk",
+   "sha256": "2569924fcb71d96699f48cbc06620bb5708b88b36624df72c4badb7a2c6ebbcb",
+   "urls": [
+    "https://f-droid.org/repo/com.physphil.android.unitconverterultimate_50703.apk",
+    "https://f-droid.org/archive/com.physphil.android.unitconverterultimate_50703.apk"
+   ]
+  },
+  {
+   "name": "antennapod",
+   "displayName": "AntennaPod",
+   "stack": "Podcast subscriptions and playback",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/de.danoeh.antennapod_3130095.apk",
+   "sha256": "61ebc5e7fba80c671e227363dd43b62ee0a1b572a5dcb66593877a9131765b95",
+   "urls": [
+    "https://f-droid.org/repo/de.danoeh.antennapod_3130095.apk",
+    "https://f-droid.org/archive/de.danoeh.antennapod_3130095.apk"
+   ]
+  },
+  {
+   "name": "binaryeye",
+   "displayName": "Binary Eye",
+   "stack": "Barcode scanner and camera",
+   "license": "MIT",
+   "url": "https://f-droid.org/repo/de.markusfisch.android.binaryeye_185.apk",
+   "sha256": "e2bcaf8af5764d143a0e297fd05dc6a33c13560199fde391908fc5b61fdb3e4a",
+   "urls": [
+    "https://f-droid.org/repo/de.markusfisch.android.binaryeye_185.apk",
+    "https://f-droid.org/archive/de.markusfisch.android.binaryeye_185.apk"
+   ]
+  },
+  {
+   "name": "opencamera",
+   "displayName": "Open Camera",
+   "stack": "Camera preview and capture",
+   "license": "GPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/net.sourceforge.opencamera_97.apk",
+   "sha256": "4a9c6d8c98d536e8858bb15c15aa405124e4190a23fe641e6e53cbeb35a930d9",
+   "urls": [
+    "https://f-droid.org/repo/net.sourceforge.opencamera_97.apk",
+    "https://f-droid.org/archive/net.sourceforge.opencamera_97.apk"
+   ]
+  },
+  {
+   "name": "loop",
+   "displayName": "Loop Habit Tracker",
+   "stack": "Recurring schedules and local history",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.isoron.uhabits_20302.apk",
+   "sha256": "8a702f85afe83385d5fb61cbcf40536411376f64bbb1712910d4ed00182b8303",
+   "urls": [
+    "https://f-droid.org/repo/org.isoron.uhabits_20302.apk",
+    "https://f-droid.org/archive/org.isoron.uhabits_20302.apk"
+   ]
+  },
+  {
+   "name": "newpipe",
+   "displayName": "NewPipe",
+   "stack": "Streaming video and subscriptions, Compose",
+   "license": "GPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/org.schabi.newpipe_1017.apk",
+   "sha256": "576228432fd261ab3d34b30ea9d5a23b3d53022e18c98f5b5e2e18b885988f05",
+   "urls": [
+    "https://f-droid.org/repo/org.schabi.newpipe_1017.apk",
+    "https://f-droid.org/archive/org.schabi.newpipe_1017.apk"
+   ]
+  },
+  {
+   "name": "fdroid",
+   "displayName": "F-Droid",
+   "stack": "Package catalog and installation, Compose",
+   "license": "GPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk",
+   "sha256": "dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959",
+   "urls": [
+    "https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk",
+    "https://f-droid.org/archive/org.fdroid.fdroid_2000053.apk"
+   ]
+  },
+  {
+   "name": "gadgetbridge",
+   "displayName": "Gadgetbridge",
+   "stack": "Bluetooth wearable companion",
+   "license": "AGPL-3.0-only",
+   "url": "https://f-droid.org/repo/nodomain.freeyourgadget.gadgetbridge_257_01cce93.apk",
+   "sha256": "514320f301c652549d42f1556b1ddd2761566194f046248a0b35e9be8f5aa0b3",
+   "urls": [
+    "https://f-droid.org/repo/nodomain.freeyourgadget.gadgetbridge_257_01cce93.apk",
+    "https://f-droid.org/archive/nodomain.freeyourgadget.gadgetbridge_257_01cce93.apk"
+   ]
+  },
+  {
+   "name": "kdeconnect",
+   "displayName": "KDE Connect",
+   "stack": "Device discovery and pairing, Compose",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.kde.kdeconnect_tp_13706.apk",
+   "sha256": "a92205901130f86ca66aaad1d01efe410f2b866282125a560ae2ea224c05df54",
+   "urls": [
+    "https://f-droid.org/repo/org.kde.kdeconnect_tp_13706.apk",
+    "https://f-droid.org/archive/org.kde.kdeconnect_tp_13706.apk"
+   ]
+  },
+  {
+   "name": "organicmaps",
+   "displayName": "Organic Maps",
+   "stack": "Offline maps and location",
+   "license": "Apache-2.0",
+   "url": "https://f-droid.org/repo/app.organicmaps_26120205.apk",
+   "sha256": "87c274574c7428bd7e6c8b9fe5d47645f9b877a00621570146e0f692b1ec20e1",
+   "urls": [
+    "https://f-droid.org/repo/app.organicmaps_26120205.apk",
+    "https://f-droid.org/archive/app.organicmaps_26120205.apk"
+   ]
+  },
+  {
+   "name": "koreader",
+   "displayName": "KOReader",
+   "stack": "E-book reader and native rendering",
+   "license": "AGPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.koreader.launcher.fdroid_119462.apk",
+   "sha256": "1e740b6a964032f67bd8235f98a3f12d229f3427d23e2486d6a0ede6dd3dba7c",
+   "urls": [
+    "https://f-droid.org/repo/org.koreader.launcher.fdroid_119462.apk",
+    "https://f-droid.org/archive/org.koreader.launcher.fdroid_119462.apk"
+   ]
+  },
+  {
+   "name": "connectbot",
+   "displayName": "ConnectBot",
+   "stack": "Terminal UI and key input, Compose",
+   "license": "Apache-2.0",
+   "url": "https://f-droid.org/repo/org.connectbot_11103000.apk",
+   "sha256": "2fd4b78f053844354fc257e8e657c7e5f3f102eed27c451ae319d50b149034e8",
+   "urls": [
+    "https://f-droid.org/repo/org.connectbot_11103000.apk",
+    "https://f-droid.org/archive/org.connectbot_11103000.apk"
+   ]
+  },
+  {
+   "name": "ntfy",
+   "displayName": "ntfy",
+   "stack": "Push notifications and subscriptions",
+   "license": "Apache-2.0",
+   "url": "https://f-droid.org/repo/io.heckel.ntfy_63.apk",
+   "sha256": "b4baa6f668bd57ad5df3b4e0e769165dcf25c5ee19fdb04f78077ee819616f2a",
+   "urls": [
+    "https://f-droid.org/repo/io.heckel.ntfy_63.apk",
+    "https://f-droid.org/archive/io.heckel.ntfy_63.apk"
+   ]
+  },
+  {
+   "name": "conversations",
+   "displayName": "Conversations",
+   "stack": "XMPP messaging and calls",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/eu.siacs.conversations_4218804.apk",
+   "sha256": "a50e5c89c66311079ff2ea6ced51bebf3c6e0dc29f45d52e5c14e69ae31a213a",
+   "urls": [
+    "https://f-droid.org/repo/eu.siacs.conversations_4218804.apk",
+    "https://f-droid.org/archive/eu.siacs.conversations_4218804.apk"
+   ]
+  },
+  {
+   "name": "breezyweather",
+   "displayName": "Breezy Weather",
+   "stack": "Location and weather widgets",
+   "license": "LGPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.breezyweather_60202.apk",
+   "sha256": "1369d817d426498715f8ccb6750baff19dadd78e85f707088e9bca43977570c0",
+   "urls": [
+    "https://f-droid.org/repo/org.breezyweather_60202.apk",
+    "https://f-droid.org/archive/org.breezyweather_60202.apk"
+   ]
+  },
+  {
+   "name": "mupdf",
+   "displayName": "MuPDF Viewer",
+   "stack": "Native PDF rendering",
+   "license": "AGPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/com.artifex.mupdf.viewer.app_270.apk",
+   "sha256": "18c1f0b47d89870ddbf3b93d4f4d444e479c686377c696ef54dbe0e73a7b0a0e",
+   "urls": [
+    "https://f-droid.org/repo/com.artifex.mupdf.viewer.app_270.apk",
+    "https://f-droid.org/archive/com.artifex.mupdf.viewer.app_270.apk"
+   ]
+  },
+  {
+   "name": "mindustry",
+   "displayName": "Mindustry",
+   "stack": "Game rendering and native audio",
+   "license": "GPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/io.anuke.mindustry_1116.apk",
+   "sha256": "fca4c9d9d2218eb6f9d0a810abb0f8bf66863abcc5362319882e5a7c3cee0290",
+   "urls": [
+    "https://f-droid.org/repo/io.anuke.mindustry_1116.apk",
+    "https://f-droid.org/archive/io.anuke.mindustry_1116.apk"
+   ]
+  },
+  {
+   "name": "godot-dice",
+   "displayName": "Godot Dice Roller",
+   "stack": "Godot 3D rendering",
+   "license": "AGPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/net.canvoki.godot_dice_roller_10503.apk",
+   "sha256": "dfb8ac75ef3f668e50c601552ced2fc5b178cd01c89df2b2cf6bc86e1a4dea6b",
+   "urls": [
+    "https://f-droid.org/repo/net.canvoki.godot_dice_roller_10503.apk",
+    "https://f-droid.org/archive/net.canvoki.godot_dice_roller_10503.apk"
+   ]
+  },
+  {
+   "name": "jellyfin",
+   "displayName": "Jellyfin",
+   "stack": "Media client and WebView, Compose",
+   "license": "GPL-2.0-or-later",
+   "url": "https://f-droid.org/repo/org.jellyfin.mobile_2070399.apk",
+   "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f",
+   "urls": [
+    "https://f-droid.org/repo/org.jellyfin.mobile_2070399.apk",
+    "https://f-droid.org/archive/org.jellyfin.mobile_2070399.apk"
+   ]
+  },
+  {
+   "name": "droidify",
+   "displayName": "Droid-ify",
+   "stack": "App repository browser",
+   "license": "GPL-3.0-or-later",
+   "url": "https://f-droid.org/repo/com.looker.droidify_780.apk",
+   "sha256": "bb23d12e8b82a5cba906e61def49dc39c11468d2333633a72e107ca422e8f879",
+   "urls": [
+    "https://f-droid.org/repo/com.looker.droidify_780.apk",
+    "https://f-droid.org/archive/com.looker.droidify_780.apk"
+   ]
+  },
+  {
+   "name": "davx5",
+   "displayName": "DAVx5",
+   "stack": "Account management and sync, Compose",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/at.bitfire.davdroid_405220004.apk",
+   "sha256": "9d79447bae0a6e184ff49c146e427e957f8ad3110bb13774a5417ada3af3a3d1",
+   "urls": [
+    "https://f-droid.org/repo/at.bitfire.davdroid_405220004.apk",
+    "https://f-droid.org/archive/at.bitfire.davdroid_405220004.apk"
+   ]
+  },
+  {
+   "name": "runnerup",
+   "displayName": "RunnerUp",
+   "stack": "GPS workout recording",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.runnerup.free_23000372.apk",
+   "sha256": "aea035d36c59cb7c88ad88a42f507054125cd18b97b06e5ce0b4b82ecf771824",
+   "urls": [
+    "https://f-droid.org/repo/org.runnerup.free_23000372.apk",
+    "https://f-droid.org/archive/org.runnerup.free_23000372.apk"
+   ]
+  },
+  {
+   "name": "calendar",
+   "displayName": "Fossify Calendar",
+   "stack": "Calendar provider and reminders, Compose",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.fossify.calendar_25.apk",
+   "sha256": "2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238",
+   "urls": [
+    "https://f-droid.org/repo/org.fossify.calendar_25.apk",
+    "https://f-droid.org/archive/org.fossify.calendar_25.apk"
+   ]
+  },
+  {
+   "name": "clock",
+   "displayName": "Fossify Clock",
+   "stack": "Timers, alarms and stopwatch, Compose",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.fossify.clock_10.apk",
+   "sha256": "43cf9f0ec45f1f1ff2df47286622e5b8f3acedaeb07b7f7641b5243dbedca079",
+   "urls": [
+    "https://f-droid.org/repo/org.fossify.clock_10.apk",
+    "https://f-droid.org/archive/org.fossify.clock_10.apk"
+   ]
+  },
+  {
+   "name": "filemanager",
+   "displayName": "Fossify File Manager",
+   "stack": "Storage browsing and file operations, Compose",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.fossify.filemanager_17.apk",
+   "sha256": "ba653eade09420992b7d0168febf2bf2b7c0b5392c0c1199a5c2a752d20dc9f4",
+   "urls": [
+    "https://f-droid.org/repo/org.fossify.filemanager_17.apk",
+    "https://f-droid.org/archive/org.fossify.filemanager_17.apk"
+   ]
+  },
+  {
+   "name": "contacts",
+   "displayName": "Fossify Contacts",
+   "stack": "Contacts provider and permissions, Compose",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.fossify.contacts_13.apk",
+   "sha256": "6a89be96b5ec39f5e2b11bd61dc7031f4b88261b324ab13af5743fbc62f0cddb",
+   "urls": [
+    "https://f-droid.org/repo/org.fossify.contacts_13.apk",
+    "https://f-droid.org/archive/org.fossify.contacts_13.apk"
+   ]
+  },
+  {
+   "name": "sudoku",
+   "displayName": "Privacy Friendly Sudoku",
+   "stack": "Puzzle grid and saved progress",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk",
+   "sha256": "1aff917f4ac9952bd956f2b19589787b015decc23b4c13268d19f1437c68b5b3",
+   "urls": [
+    "https://f-droid.org/repo/org.secuso.privacyfriendlysudoku_101.apk",
+    "https://f-droid.org/archive/org.secuso.privacyfriendlysudoku_101.apk"
+   ]
+  },
+  {
+   "name": "anuto",
+   "displayName": "Anuto",
+   "stack": "Tower defense and touch input",
+   "license": "GPL-2.0-only",
+   "url": "https://f-droid.org/repo/ch.logixisland.anuto_34.apk",
+   "sha256": "3b57a70201d631d081ff480e8b958a6a7dd6fdc116d611bd1b66e76e3f06ccd9",
+   "urls": [
+    "https://f-droid.org/repo/ch.logixisland.anuto_34.apk",
+    "https://f-droid.org/archive/ch.logixisland.anuto_34.apk"
+   ]
+  },
+  {
+   "name": "osmdroid",
+   "displayName": "OpenStreetMap Viewer",
+   "stack": "Map tiles and gestures",
+   "license": "Apache-2.0",
+   "url": "https://f-droid.org/repo/org.osmdroid_55.apk",
+   "sha256": "0cd567f8fd3cd28039f8edd2a785e0116776e91f43e96ac91994a33158f5c6fd",
+   "urls": [
+    "https://f-droid.org/repo/org.osmdroid_55.apk",
+    "https://f-droid.org/archive/org.osmdroid_55.apk"
+   ]
+  },
+  {
+   "name": "tuner",
+   "displayName": "Tuner",
+   "stack": "Microphone and pitch display",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.billthefarmer.tuner_158.apk",
+   "sha256": "7fbfaee87f3402f7c4b269ac42a36a2ff2c91b382655647efad23d631caff944",
+   "urls": [
+    "https://f-droid.org/repo/org.billthefarmer.tuner_158.apk",
+    "https://f-droid.org/archive/org.billthefarmer.tuner_158.apk"
+   ]
+  },
+  {
+   "name": "diary",
+   "displayName": "Diary",
+   "stack": "Date navigation and local text",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.billthefarmer.diary_1105.apk",
+   "sha256": "979e8cd8702ab5c0440c2cd094de0d6bdf109632857002966e62af5e9add93ef",
+   "urls": [
+    "https://f-droid.org/repo/org.billthefarmer.diary_1105.apk",
+    "https://f-droid.org/archive/org.billthefarmer.diary_1105.apk"
+   ]
+  },
+  {
+   "name": "crossword",
+   "displayName": "Crossword",
+   "stack": "Keyboard and crossword grid",
+   "license": "GPL-3.0-only",
+   "url": "https://f-droid.org/repo/org.billthefarmer.crossword_126.apk",
+   "sha256": "3f6c953a3113dc31f3f2f399f8b475513b9b0d7a7b992532bef91118ac1763e3",
+   "urls": [
+    "https://f-droid.org/repo/org.billthefarmer.crossword_126.apk",
+    "https://f-droid.org/archive/org.billthefarmer.crossword_126.apk"
+   ]
   }
  ]
 }
