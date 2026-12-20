@@ -170,7 +170,8 @@ status=0; for p in $shared $app $e2e; do wait $p || status=1; done; exit $status
 - Give every run the same number: each compares the slots in use with its own N, so a run with a smaller one that is first
   in line holds up all others until that few are in use. `auto` is the same for runs that see the same machine; for
   containers with different limits, or runs inside and outside containers, give a number.
-- The slots are locked files in the `jobs` folder of apksim's state folder (`work/`, `~/.apksim`, or `$APKSIM_HOME`);
+- The slots are locked files in the `jobs` folder of apksim's state folder (`work/` in a checkout; for a release `~/Library/Application
+  Support/apksim`, on Linux `~/.local/state/apksim`; or `$APKSIM_HOME`);
   `APKSIM_JOBS_DIR` names another, for two installs of apksim or for containers: `-v jobs:/jobs -e APKSIM_JOBS_DIR=/jobs -e
   APKSIM_JOBS=4`. The kernel frees a lock when its process ends, so a run that is killed, or a container that is removed,
   leaves nothing to clean up. A run that is suspended (Ctrl-Z, a paused container) while it waits is passed by the others

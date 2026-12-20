@@ -10,6 +10,7 @@ import argparse, fcntl, os, signal, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import capacity
+import ctl
 import instrument
 
 GB = 1 << 30
@@ -288,6 +289,11 @@ def settings(d):
         check(f"APKSIM_JOBS={bad}", got, "refused")
     g = capacity.shared_gate(d, "3")
     check("a checkout's folder", (g.slots, g.folder), (3, os.path.join(d, "work", "jobs")))
+    release = os.path.join(d, "installed")
+    os.makedirs(os.path.join(release, "work"))
+    open(os.path.join(release, "work", "release"), "w").close()
+    # (The launcher's rule, which ctl.py has too: scripts/check-state-folders.sh holds those two together.)
+    check("a release's folder", capacity.state_folder(release), ctl.installed_state())
     small = capacity.Machine(4, 4, 0, 5 * GB, GB, "")
     check("its pool: twice, or what memory holds", (capacity.pool_gate(g, None).slots, capacity.pool_gate(g, small).slots),
           (6, int((5 * GB - capacity.SPARE_MEMORY - 3 * capacity.SHARD_MEMORY) / capacity.POOLED_MEMORY)))

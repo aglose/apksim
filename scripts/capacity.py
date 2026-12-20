@@ -422,12 +422,15 @@ class Gate:
 
 
 def state_folder(root):
-    """Where the apksim launcher in [root] keeps its state (the launcher's own rule): $APKSIM_HOME, ~/.apksim for an
-    installed release, else the checkout's work/."""
+    """Where the apksim launcher in [root] keeps its state (the launcher's own rule): $APKSIM_HOME; for an installed
+    release ~/Library/Application Support/apksim on a Mac, $XDG_STATE_HOME/apksim (else ~/.local/state/apksim) elsewhere;
+    else the checkout's work/."""
     if os.environ.get("APKSIM_HOME"):
         return os.environ["APKSIM_HOME"]
     if os.path.isfile(os.path.join(root, "work", "release")):
-        return os.path.expanduser("~/.apksim")
+        if sys.platform == "darwin":
+            return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "apksim")
+        return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "apksim")
     return os.path.join(root, "work")
 
 
