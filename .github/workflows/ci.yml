@@ -478,14 +478,16 @@ jobs:
           cp tests/app.apk tests/test.apk tests-pool/
           cp tests/app.apk tests/test.apk tests-flake/
           cp tests/app.apk tests/test.apk tests-workers/
-          python3 scripts/pool-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci" \
-            --local tests-pool > "$LOGS/pool.log" 2>&1 & p1=$!
+          { python3 scripts/pool-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci" \
+              --local tests-pool \
+            && python3 scripts/exit-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci"
+          } > "$LOGS/pool.log" 2>&1 & p1=$!
           python3 scripts/flake-hunt-check.py app.apk test.apk -n 1 --perturb suite,shuffle,isolate,realtime \
             --apksim "docker run --rm -v $PWD/tests-flake:/work apksim:ci" --local tests-flake > "$LOGS/flake.log" 2>&1 & p2=$!
           python3 scripts/bundle-check.py app.apk test.apk bundle-check \
             --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" --local tests > "$LOGS/bundle.log" 2>&1 & p3=$!
           rc=0
-          wait "$p1" || rc=1; echo "=== Pre-warmed test processes ===" && cat "$LOGS/pool.log"
+          wait "$p1" || rc=1; echo "=== Pre-warmed test processes, how a test process exits ===" && cat "$LOGS/pool.log"
           wait "$p2" || rc=1; echo "=== Flake hunter ===" && cat "$LOGS/flake.log"
           wait "$p3" || rc=1; echo "=== Failure bundles ===" && cat "$LOGS/bundle.log"
           python3 scripts/workers-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-workers:/work apksim:ci" \

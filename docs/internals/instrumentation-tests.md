@@ -57,7 +57,8 @@ push one another past a `Timeout`; `longest-first` was the old order; docs/affec
 class cache, scratch removal, the non-daemon threads left; `halt marks` from `Standby.halt`: net flush, next standby,
 cache sweep; after them a test run leaves with `_exit`, `Standby.leave`, not through the JVM's exit, which slept up to
 0.4 s: perf-plan.md "Test processes, 2026-12-20"; `--jvm -Dapksim.quickExit=false` for the JVM's, set by the launcher
-with `--jvm` options that print or write as the JVM ends), and makes apksim print `APKSIM_EXIT: STATUS` right after `INSTRUMENTATION_CODE`; `--isolate --reap-early
+with `--debug` and `--jvm` options that print or write as the JVM ends; `leaving with ...` names the exit taken, checked
+by `scripts/exit-check.py`), and makes apksim print `APKSIM_EXIT: STATUS` right after `INSTRUMENTATION_CODE`; `--isolate --reap-early
 SEC` takes that line as the process's end, frees its `-j` slot and finishes the teardown in the background, killing the
 process group after SEC s; `--isolate --group-size N [--group-seconds T] [--isolate-classes REGEX] [--retry-isolated N]`
 runs up to N tests of a class per process (a group also ends at T s of `--timings` time), keeps classes matching REGEX on a

@@ -753,7 +753,10 @@ long run. The test app's suite but seven slow classes, one process, 4 interleave
 (Two holds of the lock, two runs of an arm in each; the walls are each hold's median.) The default build, after the
 change, against `-Dapksim.recreateGc=true`: 22.1 against 25.6 CPU-s (medians of 2). It costs ~150 MB of peak memory in
 a process that runs a whole suite. It matters less the shorter the process: `--shards 4`, whole suite, 38.9 against
-39.3 CPU-s and 30.5 against 30.7 s (3 rounds), with 2.44 against 2.33 GB resident together.
+39.3 CPU-s and 30.5 against 30.7 s (3 rounds), with 2.44 against 2.33 GB resident together. It also depends on how many
+tests recreate an activity: the 31 upgrade and conformance classes (393 tests) in one process, 3 interleaved rounds,
+took 144.0-145.2 G instructions against 153.5-156.0 G (7% fewer) and 16.0-17.8 against 17.4-20.6 CPU-s, and peaked at
+712-723 against 598-609 MB; the wall, 36.8-38.2 against 38.1-45.7 s, is mostly waiting in these tests.
 
 **Kept: a test run ends with `_exit`, not through the JVM's exit** (`Standby.leave`, `native/standby.c`). As it ends,
 HotSpot gives threads that are in native code 30 tries of 10 ms to stop, and a looper waiting for messages never does
@@ -773,7 +776,8 @@ and 102.1, 42.5 and 49.5, 64.2 and 58.8, 60.6 and 50.8 s. Lost with the JVM's ex
 device kills the process, so they do not run there either), the JVM's performance data file (the next JVM to start
 deletes it) and what JVM options print or write at the end, so the launcher keeps the JVM's exit
 (`-Dapksim.quickExit=false`) with `--jvm` options of that kind (`-Xlog*`, `-XX:+Print*`, `-XX:+CITime`, `-XX:AOT*`,
-JFR, agents). Not checked on Linux, where the same source is built.
+JFR, agents) and with `--debug`, whose debugger is told that the program ended. `scripts/exit-check.py` checks which
+exit a run takes. Not timed on Linux, where the same source is built.
 
 Every test of the suite has the same result as with an unchanged build: in one process, with `--shards 4` and with
 `--isolate -j 4 --group-size 10` (887 tests).

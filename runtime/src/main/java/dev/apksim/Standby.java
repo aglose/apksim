@@ -341,16 +341,27 @@ final class Standby {
    * after its last test (docs/perf-plan.md, "Test processes, 2026-12-20"). Everything a run leaves is written by now.
    * What only the JVM's exit does is lost: its performance data file stays until the next JVM deletes it, and options
    * that print or write as the JVM ends do nothing, so the launcher sets {@code -Dapksim.quickExit=false} with those.
-   * Returns when it is off, or when the native library is an older build's.
+   * Returns when it is off, or when the native library is an older build's: {@code -Dapksim.exitMarks=true} prints
+   * which exit it was (scripts/exit-check.py).
    */
   private static void leave(int code) {
-    if ("false".equals(System.getProperty("apksim.quickExit"))) return;
-    try {
-      System.load(HostOs.runtimeLib("libstandby").toString());
-      nativeLeave(code);
-    } catch (Throwable t) {
-      // The JVM's exit, then.
+    String why = "apksim.quickExit=false";
+    if (!"false".equals(System.getProperty("apksim.quickExit"))) {
+      try {
+        System.load(HostOs.runtimeLib("libstandby").toString());
+        leaveMark("_exit");
+        nativeLeave(code);
+      } catch (Throwable t) {
+        why = t.toString();
+      }
     }
+    leaveMark("the JVM's exit (" + why + ")");
+  }
+
+  private static void leaveMark(String how) {
+    if (!Boolean.getBoolean("apksim.exitMarks")) return;
+    System.err.println("[apksim] leaving with " + how);
+    System.err.flush();
   }
 
   /**

@@ -120,6 +120,8 @@ Not tried: a pool shared by several instrument.py runs.
   (one never reads its test: `--test-timeout` ends it), `pool-dies-in-test`, `pool-docker` (`docker run` gets `-i`),
   `pool-deep` (`--prewarm 5`), `pool-off` (no pooled process), `interrupt-pool` (Ctrl-C with processes waiting), and
   every other `--isolate` scenario now through the pool (`init-error-only-isolate`: six processes closed unused).
+- `scripts/exit-check.py APP TEST [--apksim CMD]` (CI, in the Linux image): a test run ends with `_exit`, passing or
+  failing, and with the JVM's exit where its options need that one.
 - `scripts/pool-check.py APP TEST [--apksim CMD --local DIR]` (CI, in the Linux image): the same tests with the pool on
   and off give the same results, every test ran pooled with it on and none with it off, a pooled process honoured `-e
   timezone` and `--timezone`, and a failing test's bundle came from its pooled process with a `repro.sh` that names the

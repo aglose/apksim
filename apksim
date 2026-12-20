@@ -642,8 +642,9 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       esac
       shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
-    # classes translated with line numbers and local variables (their own class cache).
-    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;
+    # classes translated with line numbers and local variables (their own class cache). The JVM's own exit, as with
+    # --jvm -agent*: it tells the debugger that the program ended (VMDeath).
+    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true" "-Dapksim.quickExit=false"); APK_AOT_OFF=1; shift 2 ;;
     --device) EXTRA+=("-Dapksim.device=$2"); shift 2 ;;
     # A folding device's posture at launch (pixel-10-pro-fold): closed starts on the cover display.
     --fold)
