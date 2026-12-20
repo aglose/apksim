@@ -277,14 +277,17 @@ def lateness(lines):
 
 # Watches raw PCM `u` lines on the instance's control port (`audiowatch`, bypassing OpusTap/Resampler/OpusEncoder/serve)
 # and prints only `TRACK PRESENTED_US DUR_US` per chunk, so silence_inside can verify independently whether the AudioTrack
-# itself wrote late at a stream break (issue 947). Exits as soon as stdin closes.
+# itself wrote late at a stream break (issue 947). Note: attaching a PCM listener makes AudioTap base64-encode 20 ms
+# chunks on the audio write thread during the Opus play (detached before the codec-switch checks). Exits on stdin EOF.
 PCM_WATCHER = r'''
 import base64, os, socket, sys, threading
 s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5)
 s.sendall(b"audiowatch\n")
 r = s.makefile("r", encoding="ascii", errors="replace")
 if (r.readline() or "").strip() != "ok audiowatch":
+    s.close()
     sys.exit(1)
+s.settimeout(None)  # audio may take >5 s to start on a slow runner (tab.play() + ExoPlayer startup)
 def watch_eof():
     try:
         sys.stdin.read()
@@ -313,12 +316,29 @@ for line in r:
 # Minimum gap between consecutive PCM chunks of one track that proves a real underrun (above 1 ms currentTimeMillis()
 # quantization on VirtualOut).
 PCM_GAP_US = 3000
+# Maximum offset between a PCM track gap and the corresponding Opus stream break: next_start equals the next chunk's
+# presented time (inBase = c.presented, lookahead 6.5 ms) to within a few ms; sound_end has resampler/edge slack.
+START_MATCH_US = 10000
+END_MATCH_US = 15000
+GAP_MATCH_US = 15000
+
+
+def _parse_u_chunk(line):
+    """Parses one `u PRESENTED_US TRACK RATE CHANNELS BASE64` line into (track, presented_us, dur_us), or None."""
+    if not line.startswith("u "):
+        return None
+    f = line.split(" ")
+    if len(f) < 6:
+        return None
+    rate, ch = int(f[3]), int(f[4])
+    nbytes = len(base64.b64decode(f[5]))
+    return f[2], int(f[1]), (nbytes // (2 * ch)) * 1_000_000 / rate
 
 
 class PcmWatch:
     """Parallel raw-PCM `audiowatch` on the same instance, recording (presented_us, dur_us) per track."""
 
-    def __init__(self, port, via_exec=None):
+    def __init__(self, port, via_exec=None, connect_timeout=5):
         self.by_track = {}
         self._proc = None
         self._sock = None
@@ -335,12 +355,16 @@ class PcmWatch:
             self._thread = threading.Thread(target=self._read_lines, args=(self._proc.stdout,), daemon=True)
             self._thread.start()
         else:
-            s = socket.create_connection(("127.0.0.1", int(port)), timeout=5)
-            s.sendall(b"audiowatch\n")
-            r = s.makefile("r", encoding="ascii", errors="replace")
-            if (r.readline() or "").strip() != "ok audiowatch":
+            s = socket.create_connection(("127.0.0.1", int(port)), timeout=connect_timeout)
+            try:
+                s.sendall(b"audiowatch\n")
+                r = s.makefile("r", encoding="ascii", errors="replace")
+                if (r.readline() or "").strip() != "ok audiowatch":
+                    raise RuntimeError("audiowatch refused")
+                s.settimeout(None)  # audio may take >5 s to start on a slow runner
+            except Exception:
                 s.close()
-                raise RuntimeError("audiowatch refused")
+                raise
             self._sock = s
             self._thread = threading.Thread(target=self._read_sock, args=(r,), daemon=True)
             self._thread.start()
@@ -354,15 +378,10 @@ class PcmWatch:
     def _read_sock(self, r):
         try:
             for line in r:
-                if not line.startswith("u "):
-                    continue
-                f = line.split(" ")
-                if len(f) < 6:
-                    continue
-                rate, ch = int(f[3]), int(f[4])
-                nbytes = len(base64.b64decode(f[5]))
-                dur_us = (nbytes // (2 * ch)) * 1_000_000 / rate
-                self.by_track.setdefault(f[2], []).append((int(f[1]), dur_us))
+                parsed = _parse_u_chunk(line)
+                if parsed is not None:
+                    tr, presented, dur_us = parsed
+                    self.by_track.setdefault(tr, []).append((presented, dur_us))
         except OSError:
             pass
 
@@ -395,12 +414,14 @@ class PcmWatch:
 
 
 def start_pcm_watch(sid):
-    """Attaches a raw-PCM `audiowatch` to this session's instance when reachable; else None."""
+    """Attaches a raw-PCM `audiowatch` to this session's instance when reachable; else None (printing why)."""
     if not sid:
+        print("     pcm side-channel skipped (no session id in i message); falling back to >30 ms gap rule")
         return None
     if not decode_exec:
         host = urllib.parse.urlparse(orig_url).hostname
         if host not in ("127.0.0.1", "localhost", "::1"):
+            print("     pcm side-channel skipped (non-loopback serve %s without --decode-exec); falling back to >30 ms gap rule" % host)
             return None
     port = None
     end = time.time() + 5
@@ -413,6 +434,7 @@ def start_pcm_watch(sid):
                 break
         time.sleep(0.1)
     if not port:
+        print("     pcm side-channel unavailable (no control port in session log within 5 s); falling back to >30 ms gap rule")
         return None
     try:
         return PcmWatch(port, decode_exec)
@@ -461,12 +483,17 @@ def silence_inside(mine, pcm, ch, pcm_gaps=None):
         gap = next_start - sound_end
         if pcm_gaps is not None:
             matched = None
+            best_err = None
             for idx, (g_end, g_start, g_us) in enumerate(pcm_gaps):
                 if idx in used_gaps:
                     continue
-                if abs(g_end - sound_end) <= 25000 and abs(g_start - next_start) <= 25000 and abs(gap - g_us) <= 25000:
-                    matched = (idx, g_us)
-                    break
+                d_start = abs(g_start - next_start)
+                d_end = abs(g_end - sound_end)
+                if d_start <= START_MATCH_US and d_end <= END_MATCH_US and abs(gap - g_us) <= GAP_MATCH_US:
+                    err = d_start + d_end
+                    if best_err is None or err < best_err:
+                        best_err = err
+                        matched = (idx, g_us)
             excuse = matched is not None
             if matched is not None:
                 used_gaps.add(matched[0])
@@ -578,6 +605,68 @@ def self_test():
     jitter = [(t0 + i * 20000 + (i % 2) * 1500, 20000.0) for i in range(10)]
     sc.check(pcm_track_gaps(jitter) == [], "self-test: 1.5 ms PCM clock jitter is not treated as an underrun (%s)" % (pcm_track_gaps(jitter),))
 
+    # 10. Tight tolerance: a 3.5 ms PCM jitter gap cannot excuse an unrelated 25 ms encoder/server break.
+    m_25, p_25, b25_end, b25_start = with_break(32000)  # ~25.5 ms gap after sound_end
+    counted, _, _ = silence_inside(m_25, p_25, 1, pcm_gaps=[(b25_end, b25_end + 3500, 3500.0)])
+    sc.check(counted >= 2, "self-test: 3.5 ms PCM gap cannot excuse a 25.5 ms break (%d silent windows)" % counted)
+
+    # 11. Best-fit matching: when two PCM gaps lie within the window, the closer one is consumed so the second break
+    #     still matches its own gap.
+    counted, _, exc = silence_inside(
+        m_short, p_short, 1,
+        pcm_gaps=[(g_end - 8000, g_start - 8000, g_start - g_end), (g_end, g_start, g_start - g_end)],
+    )
+    sc.check(counted == 0 and exc >= 2, "self-test: best-fit matching excuses break with closest PCM gap (%d, %d)" % (counted, exc))
+
+    # 12. Embedded PCM_WATCHER compiles cleanly and both PcmWatch paths (direct socket + subprocess) survive a quiet
+    #     start past connect_timeout (verifying s.settimeout(None) after handshake) and parse `u` lines cleanly.
+    compile(PCM_WATCHER, "<PCM_WATCHER>", "exec")
+    b64_20ms = base64.b64encode(b"\x00" * (960 * 2 * 2)).decode("ascii")
+
+    def run_fake_watch(via_exec, quiet_s, timeout_s):
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(2)
+        p_fake = ls.getsockname()[1]
+
+        def serve_one():
+            c, _ = ls.accept()
+            try:
+                req = c.makefile("r", encoding="ascii").readline().strip()
+                if req == "audiowatch":
+                    c.sendall(b"ok audiowatch\n")
+                    time.sleep(quiet_s)
+                    c.sendall(f"u {t0} 7 48000 2 {b64_20ms}\n".encode("ascii"))
+                    c.sendall(f"u {t0 + 40000} 7 48000 2 {b64_20ms}\n".encode("ascii"))
+                    time.sleep(0.5)
+            except OSError:
+                pass
+            finally:
+                c.close()
+                ls.close()
+
+        th = threading.Thread(target=serve_one, daemon=True)
+        th.start()
+        w_obj = PcmWatch(p_fake, via_exec=via_exec, connect_timeout=timeout_s)
+        try:
+            end_w = time.time() + 3
+            while time.time() < end_w and len(w_obj.by_track.get("7", [])) < 2:
+                time.sleep(0.02)
+            chunks = list(w_obj.by_track.get("7", []))
+        finally:
+            w_obj.stop()
+            th.join(timeout=2)
+        return chunks
+
+    # Direct socket: quiet_s=0.35 > connect_timeout=0.15 proves settimeout(None) took effect after handshake.
+    direct_chunks = run_fake_watch(None, quiet_s=0.35, timeout_s=0.15)
+    sc.check(len(direct_chunks) == 2 and pcm_track_gaps(direct_chunks) == [(t0 + 20000.0, t0 + 40000, 20000.0)],
+             "self-test: direct PcmWatch survives quiet start past connect_timeout and records gaps (%s)" % (direct_chunks,))
+    # Subprocess (PCM_WATCHER): exercises exact --decode-exec code path and clean EOF teardown.
+    sub_chunks = run_fake_watch("env", quiet_s=0.05, timeout_s=5)
+    sc.check(len(sub_chunks) == 2 and pcm_track_gaps(sub_chunks) == [(t0 + 20000.0, t0 + 40000, 20000.0)],
+             "self-test: subprocess PCM_WATCHER records gaps and exits cleanly on EOF (%s)" % (sub_chunks,))
+
 
 if "--self-test" in argv:
     self_test()
@@ -687,7 +776,15 @@ if opus_mode != "skip":
                 sc.check(abs(level - pcm_level) < 1, "its level is the PCM's within 1 dB (%.2f against %.2f dBFS)" % (level, pcm_level))
             sc.check(sinad >= 20, "its SINAD is at least 20 dB (%.1f)" % sinad)
             if not open_url:
-                pcm_gaps = pcm_track_gaps(pcm_watch.by_track[track]) if (pcm_watch is not None and track in pcm_watch.by_track) else None
+                if pcm_watch is not None and track in pcm_watch.by_track:
+                    pcm_gaps = pcm_track_gaps(pcm_watch.by_track[track])
+                else:
+                    pcm_gaps = None
+                    if pcm_watch is not None:
+                        print("     pcm side-channel saw no chunks for track %s (tracks seen: %s); falling back to >30 ms gap rule"
+                              % (track, sorted(pcm_watch.by_track)))
+                    if decode_exec:
+                        sc.check(False, "pcm side-channel observed track %s through --decode-exec" % track)
                 gaps, secs, underruns = silence_inside(mine, pcm, ch, pcm_gaps=pcm_gaps)
                 sc.check(gaps == 0, "no silence inside the sound (%d windows of 5 ms in %.2f s; %d streams; %d windows at the track's own underruns)"
                          % (gaps, secs, len(mine) - joined, underruns))

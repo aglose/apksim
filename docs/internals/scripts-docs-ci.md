@@ -157,7 +157,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `serve-audio-check.py URL APP_ID [--opus required] [--decode-exec CMD]` (a tab's sound, docs/serve.md "Sound": `u`
   messages for a tab that did not ask for Opus, `o` messages for one that did, their TOC bytes and 20 ms steps, the
   packets decoded with libopus, here or in the image through `--decode-exec "docker exec -i NAME"`, into the test app's
-  clip's tone against the PCM tab's, no silence inside the decoded sound but at the track's own underruns, no packet at
+  clip's tone against the PCM tab's, no silence inside the decoded sound except at stream breaks corroborated by a
+  parallel raw-PCM `audiowatch` on the same instance (gaps > 3 ms matched within 10/15 ms, falling back to > 30 ms when
+  the control port is unreachable; `--self-test` in CI's quick checks covers the matching and watcher paths), no packet at
   the tab past the page's 120 ms after its time (`--link-delay MS`: through a proxy holding each byte MS ms each way;
   by hand with 40), `audio codec
   pcm|opus`, and no `o` message once the server has answered a `t` sent after `audio codec pcm`, 12 times mid-sound;
