@@ -221,7 +221,7 @@ of its own kind):
 | | Runs | Wall, without | Wall, with | CPU | First worker out of work before the last |
 |---|---|---|---|---|---|
 | `--workers 4` | 5 of each | 39.1 s (26.8-47.2) | 27.6 s (24.1-45.1) | 55, 53 CPU-s | 4.2 s (1.6-5.9), then 0.1 s |
-| `--workers auto` (8) | 5 of each | 23.9 s (20.9-38.3) | 14.9 s (13.6-40.2) | 66, 64 CPU-s | 8.8 s (6.2-10.0), then 0.3 s (0.1-0.4) |
+| `--workers auto` (8, by the first sizing rule) | 5 of each | 23.9 s (20.9-38.3) | 14.9 s (13.6-40.2) | 66, 64 CPU-s | 8.8 s (6.2-10.0), then 0.3 s (0.1-0.4) |
 | `--isolate --group-size 10 -j 4` | 3 of each | 62.5 s (52.5-102.8) | 70.3 s (51.8-70.8) | 321, 325 CPU-s | (its tail) 1.4 s, then 0.9 s |
 
 - The last column is the steady one: it was shorter in every run with the times. What that saves of the wall depends on the rest of the machine: with
