@@ -1,0 +1,9 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Set a five-second camera timer",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Settings"}, "expect": ["Camera Controls"]},
+    {"n": 2, "do": "tap", "target": {"text": "Timer"}, "expect": ["5s", "10s"]},
+    {"n": 3, "do": "tap", "target": {"text": "5s"}, "expect": ["Camera Controls", "5s"]}
+  ]
+}

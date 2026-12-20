@@ -1,0 +1,10 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Verify the hex bytes of a barcode draft",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Advanced"}, "expect": ["Scan code"]},
+    {"n": 2, "do": "tap", "target": {"desc": "Compose barcode"}, "expect": ["Content Type"]},
+    {"n": 3, "do": "tap", "target": {"text": "Input content here"}},
+    {"n": 4, "do": "type", "text": "abc42", "expect": ["abc42", "61 62 63 34 32"]}
+  ]
+}

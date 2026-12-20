@@ -10,6 +10,12 @@
 # finding that is accepted, take the report and rewrite the baseline: docs/corpus.md "The baseline".
 name: corpus
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/corpus.json'
+      - 'scripts/journeys/**'
+      - 'scripts/corpus_journeys.py'
   schedule:
     - cron: '17 4 * * *'
     - cron: '17 5 * * 0'
@@ -24,7 +30,7 @@ permissions:
 
 jobs:
   corpus:
-    if: github.event.schedule != '17 5 * * 0'
+    if: github.event_name != 'push' && github.event.schedule != '17 5 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -75,7 +81,7 @@ jobs:
   # The Mac loader's shim (native/bionic.c and the tables it asks) and what the census takes from macOS, which the Linux
   # job says nothing about. Imports only: reads the APKs and native/*.c, so nothing is built.
   mac-imports:
-    if: github.event.schedule != '17 5 * * 0'
+    if: github.event_name != 'push' && github.event.schedule != '17 5 * * 0'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -115,7 +121,7 @@ jobs:
   # The test app's APKs (the image trains its startup cache on it): Google's Android build tools run on x86_64 Linux
   # only, so the arm64 launch job below takes them from here, as ci.yml's linux-smoke-arm64 does.
   testapp:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 5 * * 0'
+    if: github.event_name != 'schedule' || github.event.schedule == '17 5 * * 0'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -127,7 +133,7 @@ jobs:
           path: testapks/composeapp/app/build/outputs/apk
           retention-days: 1
 
-  # Weekly and by hand, not nightly: 16 launches of 15 s each (one more for an app below its baseline). On an arm64 runner and the linux/arm64 image: most of the
+  # Weekly, after catalog changes and by hand: 50 launches of 15 s each (one more for an app below its baseline). On an arm64 runner and the linux/arm64 image: most of the
   # list ships arm64-v8a libraries only, which an x86_64 image would not load, so the table would show the ABI, not the
   # apps. The result still differs from the Mac's (Linux's shim, Mesa): compare one week with the next.
   launch:
@@ -175,6 +181,16 @@ jobs:
           cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY" || true
           echo "status=$status" >> "$GITHUB_OUTPUT"
           [ "$status" = 3 ] || exit "$status"  # 3: apps below their baseline or not in it, for the last step, once the report is kept
+      # Advisory. Attach only a complete collection, leaving launch evidence intact on tool failures.
+      - name: Run reviewed journeys twice
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          ONLY: ${{ github.event.inputs.only }}
+        run: |
+          python3 scripts/corpus_journeys.py --image apksim:corpus --report out/corpus-run.json \
+            ${ONLY:+--only "$ONLY"} | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
         with:

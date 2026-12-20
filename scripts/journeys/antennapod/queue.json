@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Check the empty queue and inbox",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Queue"}, "expect": ["No queued episodes"]},
+    {"n": 2, "do": "tap", "target": {"text": "Inbox"}, "expect": ["No episodes in the inbox"]}
+  ]
+}

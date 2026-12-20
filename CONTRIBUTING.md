@@ -53,6 +53,18 @@ A journey is a task with a result another person can check. For example, in a no
 empty test data, create a note called `sample-42`, save, return to the list, reopen it and check the
 body. Seeing the editor appear would miss a failed save.
 
+For an app in the [corpus](scripts/corpus.json), you can submit a [runnable task](docs/corpus.md#app-journeys).
+People and agents can use this checklist for one small PR.
+
+1. Copy [one example](scripts/journeys/opencalculator/multiply.json) into `scripts/journeys/APP/TASK.json`.
+   Check that APP matches the pinned build. Choose stable labels and an observable final result.
+2. Run `python3 scripts/corpus_journeys.py --check`, then
+   `python3 scripts/corpus_journeys.py --image apksim:corpus --only APP` with the Linux arm64 image.
+3. Prove a deliberately wrong expectation fails. Restore it, run again and report both attempts,
+   the failed step if any, and whether you compared on Android. If you cannot run the image, say so.
+4. Commit the JSON alone for a new task. Leave binaries, logs and recordings out. Adding a new APK
+   also requires [reviewing the baselines](docs/corpus.md#adding-an-app).
+
 Copy this into an issue, or use the forms above. A report needs no source build.
 
 ```text
@@ -161,4 +173,4 @@ with those reports. Never fill gaps with guessed results or copy a Mac launch in
   approval. Maintainers handle the project review and merge. See [review rules](AGENTS.md#git-and-pull-requests).
 
 Interested in longer-term testing? See the [compatibility dashboard guide](docs/compatibility-plan.md)
-for the first journeys and how community evidence could become recurring checks.
+for how reviewed journeys reach the public results.

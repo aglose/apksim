@@ -1,0 +1,11 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Multiply 7 by 6 and verify 42",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "7"}},
+    {"n": 2, "do": "tap", "target": {"text": "×"}},
+    {"n": 3, "do": "tap", "target": {"text": "6"}, "expect": ["7×6"]},
+    {"n": 4, "do": "tap", "target": {"text": "="}, "expect": ["42"]},
+    {"n": 5, "do": "tap", "target": {"text": "+"}, "expect": ["42+"]}
+  ]
+}

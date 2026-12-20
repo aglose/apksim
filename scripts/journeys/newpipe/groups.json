@@ -1,0 +1,9 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Open and cancel a channel group draft",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Subscriptions"}, "expect": ["Channel groups"]},
+    {"n": 2, "do": "tap", "target": {"text": "NEW"}, "expect": ["0 selected", "SELECT SUBSCRIPTIONS"]},
+    {"n": 3, "do": "tap", "target": {"text": "CANCEL"}, "expect": ["Channel groups"]}
+  ]
+}

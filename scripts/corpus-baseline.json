@@ -1,6 +1,164 @@
 {
  "about": "Findings of scripts/corpus.py that are known (docs/corpus.md). Written by --update-baseline.",
  "apps": {
+  "antennapod": {
+   "code": [
+    "hidden by conscrypt-openjdk-uber-2.8.0.jar",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket$SSLInputStream.read([BII)I invokevirtual org/conscrypt/NativeSsl.read(Ljava/io/FileDescriptor;[BIII)I",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket$SSLOutputStream.write([BII)V invokevirtual org/conscrypt/NativeSsl.write(Ljava/io/FileDescriptor;[BIII)V",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.<init>(Ljava/lang/String;ILjava/net/InetAddress;ILorg/conscrypt/SSLParametersImpl;)V invokestatic org/conscrypt/Platform.closeGuardGet()Ldalvik/system/CloseGuard;",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.<init>(Ljava/lang/String;ILorg/conscrypt/SSLParametersImpl;)V invokestatic org/conscrypt/Platform.closeGuardGet()Ldalvik/system/CloseGuard;",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.<init>(Ljava/net/InetAddress;ILjava/net/InetAddress;ILorg/conscrypt/SSLParametersImpl;)V invokestatic org/conscrypt/Platform.closeGuardGet()Ldalvik/system/CloseGuard;",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.<init>(Ljava/net/InetAddress;ILorg/conscrypt/SSLParametersImpl;)V invokestatic org/conscrypt/Platform.closeGuardGet()Ldalvik/system/CloseGuard;",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.<init>(Ljava/net/Socket;Ljava/lang/String;IZLorg/conscrypt/SSLParametersImpl;)V invokestatic org/conscrypt/Platform.closeGuardGet()Ldalvik/system/CloseGuard;",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.<init>(Lorg/conscrypt/SSLParametersImpl;)V invokestatic org/conscrypt/Platform.closeGuardGet()Ldalvik/system/CloseGuard;",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.getChannelId()[B invokevirtual org/conscrypt/NativeSsl.getTlsChannelId()[B",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.shutdownAndFreeSslNative()V invokevirtual org/conscrypt/NativeSsl.shutdown(Ljava/io/FileDescriptor;)V",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.startHandshake()V invokestatic org/conscrypt/Platform.logEvent(Ljava/lang/String;)V",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.startHandshake()V invokevirtual org/conscrypt/NativeSsl.doHandshake(Ljava/io/FileDescriptor;I)V",
+    "link no-such-method org.conscrypt.ConscryptFileDescriptorSocket.startHandshake()V invokevirtual org/conscrypt/NativeSsl.initialize(Ljava/lang/String;Lorg/conscrypt/OpenSSLKey;)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.<init>(Lorg/conscrypt/AbstractConscryptSocket;)V invokespecial com/android/org/conscrypt/OpenSSLSocketImpl.<init>(Lcom/android/org/conscrypt/SSLParametersImpl;)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.getChannelId()[B invokevirtual org/conscrypt/AbstractConscryptSocket.getChannelId()[B",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.getNpnSelectedProtocol()[B invokevirtual org/conscrypt/AbstractConscryptSocket.getNpnSelectedProtocol()[B",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.setChannelIdEnabled(Z)V invokevirtual org/conscrypt/AbstractConscryptSocket.setChannelIdEnabled(Z)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.setChannelIdPrivateKey(Ljava/security/PrivateKey;)V invokevirtual org/conscrypt/AbstractConscryptSocket.setChannelIdPrivateKey(Ljava/security/PrivateKey;)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.setNpnProtocols([B)V invokevirtual org/conscrypt/AbstractConscryptSocket.setNpnProtocols([B)V",
+    "link no-such-method org.conscrypt.PreKitKatPlatformOpenSSLSocketImplAdapter.getChannelId()[B invokevirtual org/conscrypt/AbstractConscryptSocket.getChannelId()[B",
+    "link no-such-method org.conscrypt.PreKitKatPlatformOpenSSLSocketImplAdapter.getNpnSelectedProtocol()[B invokevirtual org/conscrypt/AbstractConscryptSocket.getNpnSelectedProtocol()[B",
+    "link no-such-method org.conscrypt.PreKitKatPlatformOpenSSLSocketImplAdapter.setChannelIdEnabled(Z)V invokevirtual org/conscrypt/AbstractConscryptSocket.setChannelIdEnabled(Z)V",
+    "link no-such-method org.conscrypt.PreKitKatPlatformOpenSSLSocketImplAdapter.setChannelIdPrivateKey(Ljava/security/PrivateKey;)V invokevirtual org/conscrypt/AbstractConscryptSocket.setChannelIdPrivateKey(Ljava/security/PrivateKey;)V",
+    "link no-such-method org.conscrypt.PreKitKatPlatformOpenSSLSocketImplAdapter.setNpnProtocols([B)V invokevirtual org/conscrypt/AbstractConscryptSocket.setNpnProtocols([B)V",
+    "link no-such-method org.conscrypt.ct.CTVerifier.getSCTsFromOCSPResponse([B[Lorg/conscrypt/OpenSSLX509Certificate;)Ljava/util/List; invokestatic org/conscrypt/ct/Serialization.readDEROctetString([B)[B",
+    "link no-such-method org.conscrypt.ct.CTVerifier.getSCTsFromX509Extension(Lorg/conscrypt/OpenSSLX509Certificate;)Ljava/util/List; invokestatic org/conscrypt/ct/Serialization.readDEROctetString([B)[B",
+    "link no-such-method org.conscrypt.ct.CTVerifier.markSCTsAsInvalid(Ljava/util/List;Lorg/conscrypt/ct/CTVerificationResult;)V invokespecial org/conscrypt/ct/VerifiedSCT.<init>(Lorg/conscrypt/ct/SignedCertificateTimestamp;Lorg/conscrypt/ct/VerifiedSCT$Status;)V",
+    "link no-such-method org.conscrypt.ct.CTVerifier.verifyEmbeddedSCTs(Ljava/util/List;[Lorg/conscrypt/OpenSSLX509Certificate;Lorg/conscrypt/ct/CTVerificationResult;)V invokespecial org/conscrypt/ct/VerifiedSCT.<init>(Lorg/conscrypt/ct/SignedCertificateTimestamp;Lorg/conscrypt/ct/VerifiedSCT$Status;)V",
+    "link no-such-method org.conscrypt.ct.CTVerifier.verifyExternalSCTs(Ljava/util/List;Lorg/conscrypt/OpenSSLX509Certificate;Lorg/conscrypt/ct/CTVerificationResult;)V invokespecial org/conscrypt/ct/VerifiedSCT.<init>(Lorg/conscrypt/ct/SignedCertificateTimestamp;Lorg/conscrypt/ct/VerifiedSCT$Status;)V"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "61ebc5e7fba80c671e227363dd43b62ee0a1b572a5dcb66593877a9131765b95",
+   "unreadable": []
+  },
+  "anuto": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "3b57a70201d631d081ff480e8b958a6a7dd6fdc116d611bd1b66e76e3f06ccd9",
+   "unreadable": []
+  },
+  "binaryeye": {
+   "code": [],
+   "imports": {
+    "darwin": {
+     "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
+     "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
+    },
+    "linux": {
+     "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
+     "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
+    }
+   },
+   "sha256": "e2bcaf8af5764d143a0e297fd05dc6a33c13560199fde391908fc5b61fdb3e4a",
+   "unreadable": []
+  },
+  "breezyweather": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "1369d817d426498715f8ccb6750baff19dadd78e85f707088e9bca43977570c0",
+   "unreadable": []
+  },
+  "calendar": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238",
+   "unreadable": []
+  },
+  "clock": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "43cf9f0ec45f1f1ff2df47286622e5b8f3acedaeb07b7f7641b5243dbedca079",
+   "unreadable": []
+  },
+  "connectbot": {
+   "code": [
+    "hidden by conscrypt-openjdk-uber-2.8.0.jar",
+    "link no-such-method org.connectbot.transport.Local$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$OQuWYm__zPPq9kShEglo_NxnAbU(Lorg/conscrypt/metrics/StatsLogImpl;)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.<init>(Lorg/conscrypt/AbstractConscryptSocket;)V invokespecial com/android/org/conscrypt/OpenSSLSocketImpl.<init>(Lcom/android/org/conscrypt/SSLParametersImpl;)V",
+    "link no-such-method org.conscrypt.metrics.StatsLogImpl$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$I-3lzyF6kWnYekRwXrV5YH1mo-I(IZIIII[I)V"
+   ],
+   "imports": {
+    "darwin": {
+     "libcom_google_ase_Exec.so": ["ptsname_r"],
+     "libmoshclient.so": ["ptsname_r"],
+     "libmoshexec.so": ["__libc_init", "pselect"]
+    },
+    "linux": {
+     "libmoshexec.so": ["__libc_init"]
+    }
+   },
+   "sha256": "2fd4b78f053844354fc257e8e657c7e5f3f102eed27c451ae319d50b149034e8",
+   "unreadable": []
+  },
+  "contacts": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "6a89be96b5ec39f5e2b11bd61dc7031f4b88261b324ab13af5743fbc62f0cddb",
+   "unreadable": []
+  },
+  "conversations": {
+   "code": [
+    "hidden by conscrypt-openjdk-uber-2.8.0.jar",
+    "link no-such-method de.gultsch.minidns.DNSSocket$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$OQuWYm__zPPq9kShEglo_NxnAbU(Lorg/conscrypt/metrics/StatsLogImpl;)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.<init>(Lorg/conscrypt/AbstractConscryptSocket;)V invokespecial com/android/org/conscrypt/OpenSSLSocketImpl.<init>(Lcom/android/org/conscrypt/SSLParametersImpl;)V",
+    "link no-such-method org.conscrypt.metrics.StatsLogImpl$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$I-3lzyF6kWnYekRwXrV5YH1mo-I(IZIIII[I)V",
+    "translate Lgnu/inet/encoding/NFKC;"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "a50e5c89c66311079ff2ea6ced51bebf3c6e0dc29f45d52e5c14e69ae31a213a",
+   "unreadable": []
+  },
+  "crossword": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "3f6c953a3113dc31f3f2f399f8b475513b9b0d7a7b992532bef91118ac1763e3",
+   "unreadable": []
+  },
+  "davx5": {
+   "code": [
+    "hidden by conscrypt-openjdk-uber-2.8.0.jar",
+    "link no-such-method androidx.core.app.ActivityCompat$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$OQuWYm__zPPq9kShEglo_NxnAbU(Lorg/conscrypt/metrics/StatsLogImpl;)V",
+    "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.<init>(Lorg/conscrypt/AbstractConscryptSocket;)V invokespecial com/android/org/conscrypt/OpenSSLSocketImpl.<init>(Lcom/android/org/conscrypt/SSLParametersImpl;)V",
+    "link no-such-method org.conscrypt.metrics.StatsLogImpl$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$I-3lzyF6kWnYekRwXrV5YH1mo-I(IZIIII[I)V"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "9d79447bae0a6e184ff49c146e427e957f8ad3110bb13774a5417ada3af3a3d1",
+   "unreadable": []
+  },
   "demodulate": {
    "code": [
     "hidden by javax.inject-1.jar",
@@ -11,6 +169,50 @@
     "linux": {}
    },
    "sha256": "8ab1670e85e8439494413af8347c373ff7e32845a22855e59a82b5d5c601d49d",
+   "unreadable": []
+  },
+  "diary": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "979e8cd8702ab5c0440c2cd094de0d6bdf109632857002966e62af5e9add93ef",
+   "unreadable": []
+  },
+  "droidify": {
+   "code": [],
+   "imports": {
+    "darwin": {
+     "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
+     "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
+    },
+    "linux": {
+     "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
+     "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
+    }
+   },
+   "sha256": "bb23d12e8b82a5cba906e61def49dc39c11468d2333633a72e107ca422e8f879",
+   "unreadable": []
+  },
+  "fdroid": {
+   "code": [
+    "hidden by javax.inject-1.jar"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959",
+   "unreadable": []
+  },
+  "filemanager": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "ba653eade09420992b7d0168febf2bf2b7c0b5392c0c1199a5c2a752d20dc9f4",
    "unreadable": []
   },
   "florisboard": {
@@ -33,6 +235,141 @@
     }
    },
    "sha256": "ff3e6122ccf1873620e9e8e374b9c9dec4d7eb3a8f42559135bd82562c65f41f",
+   "unreadable": []
+  },
+  "gadgetbridge": {
+   "code": [
+    "hidden by javax.inject-1.jar",
+    "link no-such-method androidx.appcompat.app.AppCompatDelegateImpl$AutoTimeNightModeManager.<init>(Landroidx/appcompat/app/AppCompatDelegateImpl;Landroid/content/Context;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Landroidx/appcompat/app/AppCompatDelegateImpl;)V",
+    "link no-such-method androidx.appcompat.app.AppCompatDelegateImpl$AutoTimeNightModeManager.<init>(Landroidx/appcompat/app/AppCompatDelegateImpl;Lcom/caverock/androidsvg/SVG;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Landroidx/appcompat/app/AppCompatDelegateImpl;)V",
+    "link no-such-method androidx.appcompat.app.AppCompatDelegateImpl.applyApplicationSpecificConfig(ZZ)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.cleanup()V",
+    "link no-such-method androidx.appcompat.app.AppCompatDelegateImpl.applyApplicationSpecificConfig(ZZ)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.setup()V",
+    "link no-such-method androidx.appcompat.app.AppCompatDelegateImpl.mapNightMode(Landroid/content/Context;I)I invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getApplyableNightMode()I",
+    "link no-such-method androidx.appcompat.app.AppCompatDelegateImpl.onDestroy()V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.cleanup()V",
+    "link no-such-method androidx.appcompat.view.menu.MenuItemWrapperICS$OnActionExpandListenerWrapper.onMenuItemActionCollapse(Landroid/view/MenuItem;)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuItemWrapperICS$OnActionExpandListenerWrapper.onMenuItemActionExpand(Landroid/view/MenuItem;)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuItemWrapperICS$OnMenuItemClickListenerWrapper.onMenuItemClick(Landroid/view/MenuItem;)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuItemWrapperICS.<init>(Landroid/content/Context;Landroidx/core/internal/view/SupportMenuItem;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Landroid/content/Context;)V",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.<init>(Landroid/content/Context;Landroidx/appcompat/view/menu/MenuBuilder;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Landroid/content/Context;)V",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.add(I)Landroid/view/MenuItem; invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.add(IIII)Landroid/view/MenuItem; invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.add(IIILjava/lang/CharSequence;)Landroid/view/MenuItem; invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.add(Ljava/lang/CharSequence;)Landroid/view/MenuItem; invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.addIntentOptions(IIILandroid/content/ComponentName;[Landroid/content/Intent;Landroid/content/Intent;I[Landroid/view/MenuItem;)I invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.findItem(I)Landroid/view/MenuItem; invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.appcompat.view.menu.MenuWrapperICS.getItem(I)Landroid/view/MenuItem; invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getMenuItemWrapper(Landroid/view/MenuItem;)Landroid/view/MenuItem;",
+    "link no-such-method androidx.camera.camera2.adapter.CoroutineAdaptersKt$$ExternalSyntheticLambda4.invoke(Ljava/lang/Object;)Ljava/lang/Object; invokevirtual co/nstant/in/cbor/CborEncoder.initInternal(Landroidx/camera/core/CameraX;Landroid/content/Context;)V",
+    "link no-such-method androidx.camera.camera2.pipe.compat.CameraStateOpener$tryOpenCamera$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object; invokevirtual co/nstant/in/cbor/CborEncoder.tryOpenCamera-7pD7j80$camera_camera2_pipe(Ljava/lang/String;IJLandroidx/camera/camera2/pipe/compat/Camera2DeviceCloserImpl;Landroidx/camera/camera2/pipe/compat/AudioRestrictionControllerImpl;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;",
+    "link no-such-method androidx.camera.camera2.pipe.compat.RetryingCameraStateOpenerImpl.openCameraWithRetry-aeCOTgg(Ljava/lang/String;Landroidx/camera/camera2/pipe/compat/Camera2DeviceCloserImpl;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object; invokevirtual co/nstant/in/cbor/CborEncoder.tryOpenCamera-7pD7j80$camera_camera2_pipe(Ljava/lang/String;IJLandroidx/camera/camera2/pipe/compat/Camera2DeviceCloserImpl;Landroidx/camera/camera2/pipe/compat/AudioRestrictionControllerImpl;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;",
+    "link no-such-method androidx.camera.camera2.pipe.internal.FrameState$FrameInfoOutput.<init>(Landroidx/camera/camera2/pipe/internal/FrameState;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(B)V",
+    "link no-such-method androidx.camera.camera2.pipe.internal.FrameState$ImageOutput.<init>(Landroidx/camera/camera2/pipe/internal/FrameState;IILkotlinx/atomicfu/AtomicInt;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(B)V",
+    "link no-such-method androidx.camera.core.Preview$$ExternalSyntheticLambda0.run()V invokevirtual co/nstant/in/cbor/CborEncoder.unbindAll()V",
+    "link no-such-method androidx.camera.lifecycle.ProcessCameraProvider.<clinit>()V invokespecial co/nstant/in/cbor/CborEncoder.<init>(B)V",
+    "link no-such-method androidx.constraintlayout.core.PriorityGoalRow.addToGoal(Landroidx/constraintlayout/core/SolverVariable;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.coordinatorlayout.widget.CoordinatorLayout.<clinit>()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.health.connect.client.records.ExerciseRoute.<init>(Ljava/util/ArrayList;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.lifecycle.WeakReference.onFailure(Ljava/lang/Throwable;)V invokevirtual co/nstant/in/cbor/CborEncoder.initInternal(Landroidx/camera/core/CameraX;Landroid/content/Context;)V",
+    "link no-such-method androidx.palette.graphics.ColorCutQuantizer.<clinit>()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.recyclerview.widget.DiffUtil.<clinit>()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.recyclerview.widget.GapWorker.<clinit>()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.<init>(I)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(B)V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.<init>(II)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(B)V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.<init>(Landroid/content/Context;Landroid/util/AttributeSet;II)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(B)V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.collectPrefetchPositionsForLayoutState(Landroidx/recyclerview/widget/RecyclerView$State;Landroidx/recyclerview/widget/LinearLayoutManager$LayoutState;Landroidx/media3/common/util/CircularIntArray;)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getSpanSize(I)I",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.getSpanGroupIndex(ILandroidx/recyclerview/widget/RecyclerView$Recycler;Landroidx/recyclerview/widget/RecyclerView$State;)I invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getSpanGroupIndex(II)I",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.getSpanIndex(ILandroidx/recyclerview/widget/RecyclerView$Recycler;Landroidx/recyclerview/widget/RecyclerView$State;)I invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getSpanIndex(II)I",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.getSpanSize(ILandroidx/recyclerview/widget/RecyclerView$Recycler;Landroidx/recyclerview/widget/RecyclerView$State;)I invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.getSpanSize(I)I",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.onItemsAdded(II)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpanIndexCache()V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.onItemsChanged()V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpanIndexCache()V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.onItemsMoved(II)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpanIndexCache()V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.onItemsRemoved(II)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpanIndexCache()V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.onItemsUpdated(Landroidx/recyclerview/widget/RecyclerView;II)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpanIndexCache()V",
+    "link no-such-method androidx.recyclerview.widget.GridLayoutManager.setSpanCount(I)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpanIndexCache()V",
+    "link no-such-method androidx.room.util.TableInfo.toString()Ljava/lang/String; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.transition.ViewUtils$1.set(Ljava/lang/Object;Ljava/lang/Object;)V invokestatic co/nstant/in/cbor/encoder/AbstractEncoder.getFractionInRange(III)F",
+    "link no-such-method androidx.viewpager2.widget.ScrollEventAdapter.updateScrollEventValues()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method androidx.work.impl.Processor$$ExternalSyntheticLambda1.run()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method coil3.util.UtilsKt.readIndex(Landroidx/sqlite/SQLiteConnection;Ljava/lang/String;Z)Landroidx/room/util/TableInfo$Index; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method com.google.android.material.datepicker.MaterialCalendar.onCreateView(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View; invokespecial co/nstant/in/cbor/CborEncoder.<init>(Landroid/content/Context;)V",
+    "link no-such-method com.google.android.material.datepicker.MonthAdapter.getView(ILandroid/view/View;Landroid/view/ViewGroup;)Landroid/view/View; invokespecial co/nstant/in/cbor/CborEncoder.<init>(Landroid/content/Context;)V",
+    "link no-such-method com.google.android.material.internal.ViewUtils.<clinit>()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method com.google.android.material.progressindicator.BaseProgressIndicator.onDetachedFromWindow()V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.unregisterAnimatorsCompleteCallback()V",
+    "link no-such-method com.google.android.material.progressindicator.BaseProgressIndicator.registerSwitchIndeterminateModeCallback()V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.registerAnimatorsCompleteCallback(Lcom/google/android/material/checkbox/MaterialCheckBox$1;)V",
+    "link no-such-method com.google.android.material.progressindicator.BaseProgressIndicator.setIndeterminate(Z)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.startAnimator()V",
+    "link no-such-method com.google.android.material.progressindicator.BaseProgressIndicator.setIndeterminateAnimatorDurationScale(F)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpecValues()V",
+    "link no-such-method com.google.android.material.progressindicator.BaseProgressIndicator.setIndicatorColor([I)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.invalidateSpecValues()V",
+    "link no-such-method com.google.android.material.progressindicator.BaseProgressIndicator.setProgressCompat(IZ)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.requestCancelAnimatorAfterCurrentCycle()V",
+    "link no-such-method com.google.android.material.progressindicator.CircularIndeterminateAdvanceAnimatorDelegate.<init>(Lcom/google/android/material/progressindicator/CircularProgressIndicatorSpec;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(I)V",
+    "link no-such-method com.google.android.material.progressindicator.CircularIndeterminateRetreatAnimatorDelegate.<init>(Landroid/content/Context;Lcom/google/android/material/progressindicator/CircularProgressIndicatorSpec;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(I)V",
+    "link no-such-method com.google.android.material.progressindicator.IndeterminateDrawable.setVisibleInternal(ZZZ)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.cancelAnimatorImmediately()V",
+    "link no-such-method com.google.android.material.progressindicator.IndeterminateDrawable.setVisibleInternal(ZZZ)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.startAnimator()V",
+    "link no-such-method com.google.android.material.progressindicator.LinearIndeterminateContiguousAnimatorDelegate.<init>(Lcom/google/android/material/progressindicator/LinearProgressIndicatorSpec;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(I)V",
+    "link no-such-method com.google.android.material.progressindicator.LinearIndeterminateDisjointAnimatorDelegate.<init>(Landroid/content/Context;Lcom/google/android/material/progressindicator/LinearProgressIndicatorSpec;)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(I)V",
+    "link no-such-method com.google.crypto.tink.aead.internal.InsecureNonceChaCha20Poly1305.<init>(B[B)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.newChaCha20Instance([BI)Landroidx/appcompat/view/ActionMode;",
+    "link no-such-method com.google.crypto.tink.subtle.AesGcmJce.decrypt([B[B)[B invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.decrypt(Ljava/nio/ByteBuffer;[B[B)[B",
+    "link no-such-method com.google.crypto.tink.subtle.AesGcmJce.encrypt([B[B)[B invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.encrypt(Ljava/nio/ByteBuffer;[B[B[B)V",
+    "link no-such-method com.google.zxing.qrcode.decoder.Version$ECBlocks.get()Ljava/lang/Object; invokespecial co/nstant/in/cbor/CborEncoder.<init>(Landroidx/camera/camera2/pipe/compat/Camera2CameraOpener;Landroidx/camera/camera2/pipe/compat/Camera2MetadataProvider;Landroidx/camera/camera2/pipe/compat/Camera2ErrorProcessor;Landroidx/camera/camera2/pipe/compat/Camera2Quirks;Landroidx/camera/camera2/pipe/core/SystemTimeSource;Landroidx/camera/camera2/pipe/CameraPipe$CameraInteropConfig;Landroidx/camera/camera2/pipe/core/Threads;)V",
+    "link no-such-method cyanogenmod.providers.CMSettings$NameValueCache.getStringForUser(Landroid/content/ContentResolver;I)Ljava/lang/String; invokeinterface android/content/IContentProvider.query(Ljava/lang/String;Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Landroid/os/ICancellationSignal;)Landroid/database/Cursor; [itf]",
+    "link no-such-method kotlin.io.TextStreamsKt.appendParameters(Ljava/lang/StringBuilder;Ljava/lang/String;Ljava/util/Map;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method kotlin.time.Duration$Companion.encode(Ljava/lang/String;Lcom/google/zxing/BarcodeFormat;Ljava/util/EnumMap;)Lcom/google/zxing/common/BitMatrix; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method kotlinx.coroutines.InterruptibleKt$runInterruptible$2.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.Widget$1.onReceive(Landroid/content/Context;Landroid/content/Intent;)V invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.onChange()V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.CameraActivity.bindCamera()V invokestatic co/nstant/in/cbor/CborEncoder.bindToLifecycleInternal$default(Lco/nstant/in/cbor/CborEncoder;Lnodomain/freeyourgadget/gadgetbridge/activities/CameraActivity;Landroidx/camera/core/CameraSelector;Lde/greenrobot/dao/query/QueryBuilder;)Landroidx/camera/lifecycle/LifecycleCamera;",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.CameraActivity.bindCamera()V invokevirtual co/nstant/in/cbor/CborEncoder.setCameraOperatingMode(I)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.CameraActivity.bindCamera()V invokevirtual co/nstant/in/cbor/CborEncoder.unbindAll()V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.automations.AbstractAutoExportSettingsFragment.onStart$lambda$0(Landroidx/preference/Preference;Lnodomain/freeyourgadget/gadgetbridge/activities/automations/AbstractAutoExportSettingsFragment;Lnodomain/freeyourgadget/gadgetbridge/util/GBPrefs;Ljava/lang/String;Landroidx/preference/Preference;Landroidx/preference/Preference;Ljava/util/List;)Lkotlin/Unit; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.charts.HRVStatusFragment.updateChartsnUIThread(Lnodomain/freeyourgadget/gadgetbridge/activities/charts/ChartsData;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.charts.SleepDailyFragment.onCreateView(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View; invokespecial co/nstant/in/cbor/CborEncoder.<init>(Landroid/widget/ScrollView;Landroid/view/View;Landroid/widget/TextView;Landroid/widget/LinearLayout;Landroid/view/View;Landroid/widget/LinearLayout;Landroid/view/ViewGroup;Landroid/view/View;Lnodomain/freeyourgadget/gadgetbridge/activities/charts/mpchart/ChartLegendView;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.charts.SleepDailyFragment.updateChartsnUIThread(Lnodomain/freeyourgadget/gadgetbridge/activities/charts/ChartsData;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.charts.SleepPeriodFragment.onCreateView(Landroid/view/LayoutInflater;Landroid/view/ViewGroup;Landroid/os/Bundle;)Landroid/view/View; invokespecial co/nstant/in/cbor/CborEncoder.<init>(Landroid/widget/ScrollView;Landroid/view/View;Landroid/widget/TextView;Landroid/widget/LinearLayout;Landroid/view/View;Landroid/widget/LinearLayout;Landroid/view/ViewGroup;Landroid/view/View;Lnodomain/freeyourgadget/gadgetbridge/activities/charts/mpchart/ChartLegendView;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.charts.mpchart.GbChartView$$ExternalSyntheticLambda1.invoke(Ljava/lang/Object;)Ljava/lang/Object; invokevirtual co/nstant/in/cbor/CborEncoder.rowPixels(Lcom/github/mikephil/charting/utils/Transformer;I)Lkotlin/Pair;",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.charts.mpchart.GbChartView.<init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V invokespecial co/nstant/in/cbor/CborEncoder.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.AbstractDebugFragment.runOnDebugDevices(Ljava/lang/String;ZLkotlin/jvm/functions/Function1;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.CompanionDebugFragment.reloadDevices()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.DatabaseTableDebugFragment.showImportDevicePicker(Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.DeviceDebugFragment.onCreatePreferences(Landroid/os/Bundle;Ljava/lang/String;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.DeviceListDebugFragment.reloadDevices()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.HealthConnectDebugFragment.reloadSyncStates()V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.debug.PreferencesDebugFragment.onCreatePreferences(Landroid/os/Bundle;Ljava/lang/String;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.gallery.GalleryActivity$onCreate$6.<init>(Lnodomain/freeyourgadget/gadgetbridge/activities/gallery/GalleryActivity;I)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.gallery.GalleryActivity.onCreate(Landroid/os/Bundle;)V invokespecial co/nstant/in/cbor/CborEncoder.<init>(Landroid/widget/LinearLayout;Landroid/widget/TextView;Landroid/widget/LinearLayout;Landroid/widget/TextView;Lcom/google/android/material/chip/ChipGroup;Landroid/widget/HorizontalScrollView;Landroidx/recyclerview/widget/RecyclerView;Lcom/google/android/material/button/MaterialButton;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.activities.vendorimport.VendorDataImportDeviceActivity.onCreate(Landroid/os/Bundle;)V invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.install.InstallManager$prepare$parsedFiles$1.invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.huami.zeppos.services.http.ZeppOsWeatherHandlerV6.handleHttpRequest(Ljava/lang/String;Ljava/util/Map;)[B invokespecial co/nstant/in/cbor/CborEncoder.<init>(Ljava/io/ByteArrayOutputStream;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.pinetime.PineTimeJFSupport.onSendWeather()V invokespecial co/nstant/in/cbor/CborEncoder.<init>(Ljava/io/ByteArrayOutputStream;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.pinetime.PineTimeJFSupport.onSendWeather()V invokevirtual co/nstant/in/cbor/CborEncoder.encode(Ljava/util/LinkedList;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.pinetime.PineTimeJFSupport.onSendWeather()V invokevirtual co/nstant/in/cbor/builder/MapBuilder.put(Ljava/lang/String;J)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.withingssteelhr.WithingsSteelHRDeviceSupport.doSync()V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Lnodomain/freeyourgadget/gadgetbridge/service/devices/withingssteelhr/WithingsSteelHRDeviceSupport;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.withingssteelhr.WithingsSteelHRDeviceSupport.onCharacteristicChanged(Landroid/bluetooth/BluetoothGatt;Landroid/bluetooth/BluetoothGattCharacteristic;[B)Z invokevirtual co/nstant/in/cbor/encoder/AbstractEncoder.handleResponse(Lnodomain/freeyourgadget/gadgetbridge/service/devices/withingssteelhr/communication/message/WithingsMessage;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.withingssteelhr.WithingsSteelHRDeviceSupport.onHeartRateTest()V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Lnodomain/freeyourgadget/gadgetbridge/service/devices/withingssteelhr/WithingsSteelHRDeviceSupport;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.withingssteelhr.WithingsSteelHRDeviceSupport.onMtuChanged(Landroid/bluetooth/BluetoothGatt;II)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Lnodomain/freeyourgadget/gadgetbridge/service/devices/withingssteelhr/WithingsSteelHRDeviceSupport;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.service.devices.withingssteelhr.communication.conversation.BatteryStateHandler.<init>(Lnodomain/freeyourgadget/gadgetbridge/service/devices/withingssteelhr/WithingsSteelHRDeviceSupport;B)V invokespecial co/nstant/in/cbor/encoder/AbstractEncoder.<init>(Lnodomain/freeyourgadget/gadgetbridge/service/devices/withingssteelhr/WithingsSteelHRDeviceSupport;)V",
+    "link no-such-method nodomain.freeyourgadget.gadgetbridge.util.GBChangeLog.getChangeLog(Z)Ljava/util/ArrayList; invokespecial co/nstant/in/cbor/encoder/MapEncoder$1.<init>(B)V"
+   ],
+   "imports": {
+    "darwin": {
+     "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
+     "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
+    },
+    "linux": {
+     "libimage_processing_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost"],
+     "libsurface_util_jni.so": ["ANativeWindow_fromSurface", "ANativeWindow_getFormat", "ANativeWindow_getHeight", "ANativeWindow_getWidth", "ANativeWindow_release"]
+    }
+   },
+   "sha256": "514320f301c652549d42f1556b1ddd2761566194f046248a0b35e9be8f5aa0b3",
+   "unreadable": []
+  },
+  "godot-dice": {
+   "code": [],
+   "imports": {
+    "darwin": {
+     "libgodot_android.so": ["ANativeWindow_fromSurface", "SL_IID_ANDROIDCONFIGURATION", "SL_IID_ANDROIDSIMPLEBUFFERQUEUE", "SL_IID_BUFFERQUEUE", "SL_IID_EFFECTSEND", "SL_IID_ENGINE", "SL_IID_ENVIRONMENTALREVERB", "SL_IID_PLAY", "SL_IID_RECORD", "eglGetCurrentDisplay", "eglGetProcAddress", "glActiveTexture", "glAttachShader", "glBeginTransformFeedback", "glBindBuffer", "glBindBufferBase", "glBindBufferRange", "glBindFramebuffer", "glBindRenderbuffer", "glBindTexture", "glBindVertexArray", "glBlendColor", "glBlendEquation", "glBlendFunc", "glBlendFuncSeparate", "glBlitFramebuffer", "glBufferData", "glBufferSubData", "glCheckFramebufferStatus", "glClear", "glClearBufferfv", "glClearColor", "glClearDepthf", "glClientWaitSync", "glColorMask", "glCompileShader", "glCompressedTexImage2D", "glCompressedTexImage3D", "glCompressedTexSubImage3D", "glCopyBufferSubData", "glCreateProgram", "glCreateShader", "glCullFace", "glDeleteBuffers", "glDeleteFramebuffers", "glDeleteProgram", "glDeleteQueries", "glDeleteRenderbuffers", "glDeleteShader", "glDeleteSync", "glDeleteTextures", "glDeleteVertexArrays", "glDepthFunc", "glDepthMask", "glDisable", "glDisableVertexAttribArray", "glDrawArrays", "glDrawArraysInstanced", "glDrawBuffers", "glDrawElements", "glDrawElementsInstanced", "glEnable", "glEnableVertexAttribArray", "glEndTransformFeedback", "glFenceSync", "glFinish", "glFramebufferRenderbuffer", "glFramebufferTexture2D", "glFramebufferTextureLayer", "glFrontFace", "glGenBuffers", "glGenFramebuffers", "glGenQueries", "glGenRenderbuffers", "glGenTextures", "glGenVertexArrays", "glGenerateMipmap", "glGetFloatv", "glGetInteger64v", "glGetIntegerv", "glGetProgramBinary", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog", "glGetShaderiv", "glGetStringi", "glGetSynciv", "glGetUniformBlockIndex", "glGetUniformLocation", "glLinkProgram", "glMapBufferRange", "glPixelStorei", "glProgramBinary", "glReadBuffer", "glReadPixels", "glRenderbufferStorage", "glRenderbufferStorageMultisample", "glScissor", "glShaderSource", "glTexImage2D", "glTexImage3D", "glTexParameterf", "glTexParameteri", "glTexStorage2D", "glTexSubImage3D", "glTransformFeedbackVaryings", "glUniform1f", "glUniform1i", "glUniform1iv", "glUniform1ui", "glUniform1uiv", "glUniform2f", "glUniform2fv", "glUniform2iv", "glUniform3fv", "glUniform4f", "glUniform4fv", "glUniformBlockBinding", "glUniformMatrix3fv", "glUniformMatrix4fv", "glUnmapBuffer", "glUseProgram", "glVertexAttrib4f", "glVertexAttribDivisor", "glVertexAttribI4ui", "glVertexAttribIPointer", "glVertexAttribPointer", "glViewport", "log10l", "pthread_gettid_np", "slCreateEngine"]
+    },
+    "linux": {
+     "libgodot_android.so": ["ANativeWindow_fromSurface", "SL_IID_ANDROIDCONFIGURATION", "SL_IID_ANDROIDSIMPLEBUFFERQUEUE", "SL_IID_BUFFERQUEUE", "SL_IID_EFFECTSEND", "SL_IID_ENGINE", "SL_IID_ENVIRONMENTALREVERB", "SL_IID_PLAY", "SL_IID_RECORD", "eglGetCurrentDisplay", "eglGetProcAddress", "fgetpos", "fsetpos", "glActiveTexture", "glAttachShader", "glBeginTransformFeedback", "glBindBuffer", "glBindBufferBase", "glBindBufferRange", "glBindFramebuffer", "glBindRenderbuffer", "glBindTexture", "glBindVertexArray", "glBlendColor", "glBlendEquation", "glBlendFunc", "glBlendFuncSeparate", "glBlitFramebuffer", "glBufferData", "glBufferSubData", "glCheckFramebufferStatus", "glClear", "glClearBufferfv", "glClearColor", "glClearDepthf", "glClientWaitSync", "glColorMask", "glCompileShader", "glCompressedTexImage2D", "glCompressedTexImage3D", "glCompressedTexSubImage3D", "glCopyBufferSubData", "glCreateProgram", "glCreateShader", "glCullFace", "glDeleteBuffers", "glDeleteFramebuffers", "glDeleteProgram", "glDeleteQueries", "glDeleteRenderbuffers", "glDeleteShader", "glDeleteSync", "glDeleteTextures", "glDeleteVertexArrays", "glDepthFunc", "glDepthMask", "glDisable", "glDisableVertexAttribArray", "glDrawArrays", "glDrawArraysInstanced", "glDrawBuffers", "glDrawElements", "glDrawElementsInstanced", "glEnable", "glEnableVertexAttribArray", "glEndTransformFeedback", "glFenceSync", "glFinish", "glFramebufferRenderbuffer", "glFramebufferTexture2D", "glFramebufferTextureLayer", "glFrontFace", "glGenBuffers", "glGenFramebuffers", "glGenQueries", "glGenRenderbuffers", "glGenTextures", "glGenVertexArrays", "glGenerateMipmap", "glGetFloatv", "glGetInteger64v", "glGetIntegerv", "glGetProgramBinary", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog", "glGetShaderiv", "glGetStringi", "glGetSynciv", "glGetUniformBlockIndex", "glGetUniformLocation", "glLinkProgram", "glMapBufferRange", "glPixelStorei", "glProgramBinary", "glReadBuffer", "glReadPixels", "glRenderbufferStorage", "glRenderbufferStorageMultisample", "glScissor", "glShaderSource", "glTexImage2D", "glTexImage3D", "glTexParameterf", "glTexParameteri", "glTexStorage2D", "glTexSubImage3D", "glTransformFeedbackVaryings", "glUniform1f", "glUniform1i", "glUniform1iv", "glUniform1ui", "glUniform1uiv", "glUniform2f", "glUniform2fv", "glUniform2iv", "glUniform3fv", "glUniform4f", "glUniform4fv", "glUniformBlockBinding", "glUniformMatrix3fv", "glUniformMatrix4fv", "glUnmapBuffer", "glUseProgram", "glVertexAttrib4f", "glVertexAttribDivisor", "glVertexAttribI4ui", "glVertexAttribIPointer", "glVertexAttribPointer", "glViewport", "pthread_gettid_np", "slCreateEngine"]
+    }
+   },
+   "sha256": "dfb8ac75ef3f668e50c601552ced2fc5b178cd01c89df2b2cf6bc86e1a4dea6b",
    "unreadable": []
   },
   "gramophone": {
@@ -86,6 +423,15 @@
    "sha256": "61d96f4bcfb1f890aa10dd66dbeba55ffcdea8d98be56989360dbbffd0e81f49",
    "unreadable": []
   },
+  "jellyfin": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f",
+   "unreadable": []
+  },
   "jitsi": {
    "code": [
     "hidden by javax.inject-1.jar"
@@ -101,6 +447,33 @@
    "sha256": "72a89e53ca532b3ab44e9204644edeef282d7d66a366939ea55f062057c47df4",
    "unreadable": []
   },
+  "kdeconnect": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "a92205901130f86ca66aaad1d01efe410f2b866282125a560ae2ea224c05df54",
+   "unreadable": []
+  },
+  "koreader": {
+   "code": [],
+   "imports": {
+    "darwin": {
+     "libkoreader-monolibtic.so": ["gethostbyaddr", "mknod", "mkstemp64", "posix_fallocate", "readdir64"],
+     "libluajit-launcher.so": ["AConfiguration_delete", "AConfiguration_fromAssetManager", "AConfiguration_new", "AInputQueue_attachLooper", "AInputQueue_detachLooper", "AInputQueue_finishEvent", "AInputQueue_getEvent", "AInputQueue_preDispatchEvent", "ANativeActivity_finish"],
+     "libluajit.so": ["setitimer"],
+     "libsdcv.so": ["__libc_init", "frexpl"]
+    },
+    "linux": {
+     "libluajit-launcher.so": ["AConfiguration_delete", "AConfiguration_fromAssetManager", "AConfiguration_new", "AInputQueue_attachLooper", "AInputQueue_detachLooper", "AInputQueue_finishEvent", "AInputQueue_getEvent", "AInputQueue_preDispatchEvent", "ANativeActivity_finish"],
+     "libluajit.so": ["setitimer"],
+     "libsdcv.so": ["__libc_init"]
+    }
+   },
+   "sha256": "1e740b6a964032f67bd8235f98a3f12d229f3427d23e2486d6a0ede6dd3dba7c",
+   "unreadable": []
+  },
   "localsend": {
    "code": [],
    "imports": {
@@ -112,6 +485,17 @@
     }
    },
    "sha256": "82ec3568fba2aa5295b9aae8b76f701d7a4703d86b9f8bad749472038fbaeab3",
+   "unreadable": []
+  },
+  "loop": {
+   "code": [
+    "hidden by javax.inject-1.jar"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "8a702f85afe83385d5fb61cbcf40536411376f64bbb1712910d4ed00182b8303",
    "unreadable": []
   },
   "luanti": {
@@ -139,6 +523,19 @@
    "sha256": "c29412e02d03e4f0511746a1bcef48c6b73fc1f70c1024fbf04903b0b3f4c485",
    "unreadable": []
   },
+  "mindustry": {
+   "code": [],
+   "imports": {
+    "darwin": {
+     "libarc.so": ["SL_IID_ANDROIDSIMPLEBUFFERQUEUE", "SL_IID_ENGINE", "SL_IID_PLAY", "SL_IID_VOLUME", "slCreateEngine"]
+    },
+    "linux": {
+     "libarc.so": ["SL_IID_ANDROIDSIMPLEBUFFERQUEUE", "SL_IID_ENGINE", "SL_IID_PLAY", "SL_IID_VOLUME", "slCreateEngine"]
+    }
+   },
+   "sha256": "fca4c9d9d2218eb6f9d0a810abb0f8bf66863abcc5362319882e5a7c3cee0290",
+   "unreadable": []
+  },
   "mpv": {
    "code": [],
    "imports": {
@@ -156,6 +553,103 @@
    "sha256": "5cba2237b20ba34b79eaccfbd39bdb5b09d2a9a774bdccee09ca450eac4edd34",
    "unreadable": []
   },
+  "mupdf": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "18c1f0b47d89870ddbf3b93d4f4d444e479c686377c696ef54dbe0e73a7b0a0e",
+   "unreadable": []
+  },
+  "newpipe": {
+   "code": [
+    "link no-such-method org.brotli.dec.HuffmanTreeGroup.decode(Lorg/brotli/dec/HuffmanTreeGroup;Lorg/brotli/dec/BitReader;)V invokestatic org/brotli/dec/Utils.readHuffmanCode(I[IILorg/brotli/dec/BitReader;)V"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "576228432fd261ab3d34b30ea9d5a23b3d53022e18c98f5b5e2e18b885988f05",
+   "unreadable": []
+  },
+  "notepad": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "b7cf30c187a951203ecf06295653fab587c3e54f155cf54565eda9e27d1444fa",
+   "unreadable": []
+  },
+  "ntfy": {
+   "code": [
+    "link no-such-method androidx.window.embedding.EmbeddingCompat$Companion.embeddingComponent()Landroidx/window/extensions/embedding/ActivityEmbeddingComponent; invokeinterface androidx/window/extensions/WindowExtensions.getActivityEmbeddingComponent()Landroidx/window/extensions/embedding/ActivityEmbeddingComponent; [itf]",
+    "link no-such-method androidx.window.embedding.EmbeddingCompat$Companion.isEmbeddingAvailable()Z invokeinterface androidx/window/extensions/WindowExtensions.getActivityEmbeddingComponent()Landroidx/window/extensions/embedding/ActivityEmbeddingComponent; [itf]"
+   ],
+   "imports": {
+    "darwin": {
+     "libpl_droidsonroids_gif.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost", "glTexImage2D", "glTexSubImage2D"]
+    },
+    "linux": {
+     "libpl_droidsonroids_gif.so": ["ANativeWindow_fromSurface", "ANativeWindow_lock", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "ANativeWindow_unlockAndPost", "glTexImage2D", "glTexSubImage2D"]
+    }
+   },
+   "sha256": "b4baa6f668bd57ad5df3b4e0e769165dcf25c5ee19fdb04f78077ee819616f2a",
+   "unreadable": []
+  },
+  "opencalculator": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "2642613868a8a80f0ce963a4863bc153e7281b97b3bbdf36ca92a99dded7134a",
+   "unreadable": []
+  },
+  "opencamera": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "4a9c6d8c98d536e8858bb15c15aa405124e4190a23fe641e6e53cbeb35a930d9",
+   "unreadable": []
+  },
+  "organicmaps": {
+   "code": [],
+   "imports": {
+    "darwin": {
+     "liborganicmaps.so": ["ANativeWindow_fromSurface", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "eglChooseConfig", "eglCreateContext", "eglCreatePbufferSurface", "eglCreateWindowSurface", "eglDestroyContext", "eglDestroySurface", "eglGetConfigAttrib", "eglGetCurrentDisplay", "eglGetCurrentSurface", "eglGetDisplay", "eglGetError", "eglGetProcAddress", "eglInitialize", "eglMakeCurrent", "eglQuerySurface", "eglSwapBuffers", "eglTerminate", "glActiveTexture", "glAttachShader", "glBindBuffer", "glBindFramebuffer", "glBindTexture", "glBlendEquation", "glBlendFunc", "glBufferData", "glBufferSubData", "glCheckFramebufferStatus", "glClear", "glClearColor", "glClearDepthf", "glCompileShader", "glCreateProgram", "glCreateShader", "glCullFace", "glDeleteBuffers", "glDeleteFramebuffers", "glDeleteProgram", "glDeleteShader", "glDeleteTextures", "glDepthFunc", "glDepthMask", "glDetachShader", "glDisable", "glDrawArrays", "glDrawElements", "glEnable", "glEnableVertexAttribArray", "glFinish", "glFlush", "glFramebufferTexture2D", "glFrontFace", "glGenBuffers", "glGenFramebuffers", "glGenTextures", "glGetActiveUniform", "glGetAttribLocation", "glGetIntegerv", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog", "glGetShaderiv", "glGetUniformLocation", "glLineWidth", "glLinkProgram", "glPixelStorei", "glScissor", "glShaderSource", "glStencilFuncSeparate", "glStencilOpSeparate", "glTexImage2D", "glTexParameteri", "glTexSubImage2D", "glUniform1f", "glUniform1i", "glUniform1iv", "glUniform2f", "glUniform4f", "glUniform4fv", "glUniformMatrix4fv", "glUseProgram", "glVertexAttribPointer", "glViewport"]
+    },
+    "linux": {
+     "liborganicmaps.so": ["ANativeWindow_fromSurface", "ANativeWindow_release", "ANativeWindow_setBuffersGeometry", "eglChooseConfig", "eglCreateContext", "eglCreatePbufferSurface", "eglCreateWindowSurface", "eglDestroyContext", "eglDestroySurface", "eglGetConfigAttrib", "eglGetCurrentDisplay", "eglGetCurrentSurface", "eglGetDisplay", "eglGetError", "eglGetProcAddress", "eglInitialize", "eglMakeCurrent", "eglQuerySurface", "eglSwapBuffers", "eglTerminate", "glActiveTexture", "glAttachShader", "glBindBuffer", "glBindFramebuffer", "glBindTexture", "glBlendEquation", "glBlendFunc", "glBufferData", "glBufferSubData", "glCheckFramebufferStatus", "glClear", "glClearColor", "glClearDepthf", "glCompileShader", "glCreateProgram", "glCreateShader", "glCullFace", "glDeleteBuffers", "glDeleteFramebuffers", "glDeleteProgram", "glDeleteShader", "glDeleteTextures", "glDepthFunc", "glDepthMask", "glDetachShader", "glDisable", "glDrawArrays", "glDrawElements", "glEnable", "glEnableVertexAttribArray", "glFinish", "glFlush", "glFramebufferTexture2D", "glFrontFace", "glGenBuffers", "glGenFramebuffers", "glGenTextures", "glGetActiveUniform", "glGetAttribLocation", "glGetIntegerv", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog", "glGetShaderiv", "glGetUniformLocation", "glLineWidth", "glLinkProgram", "glPixelStorei", "glScissor", "glShaderSource", "glStencilFuncSeparate", "glStencilOpSeparate", "glTexImage2D", "glTexParameteri", "glTexSubImage2D", "glUniform1f", "glUniform1i", "glUniform1iv", "glUniform2f", "glUniform4f", "glUniform4fv", "glUniformMatrix4fv", "glUseProgram", "glVertexAttribPointer", "glViewport"]
+    }
+   },
+   "sha256": "87c274574c7428bd7e6c8b9fe5d47645f9b877a00621570146e0f692b1ec20e1",
+   "unreadable": []
+  },
+  "osmdroid": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "0cd567f8fd3cd28039f8edd2a785e0116776e91f43e96ac91994a33158f5c6fd",
+   "unreadable": []
+  },
+  "runnerup": {
+   "code": [
+    "link no-such-method androidx.window.embedding.EmbeddingCompat$Companion.embeddingComponent()Landroidx/window/extensions/embedding/ActivityEmbeddingComponent; invokeinterface androidx/window/extensions/WindowExtensions.getActivityEmbeddingComponent()Landroidx/window/extensions/embedding/ActivityEmbeddingComponent; [itf]",
+    "link no-such-method androidx.window.embedding.EmbeddingCompat$Companion.isEmbeddingAvailable()Z invokeinterface androidx/window/extensions/WindowExtensions.getActivityEmbeddingComponent()Landroidx/window/extensions/embedding/ActivityEmbeddingComponent; [itf]"
+   ],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "aea035d36c59cb7c88ad88a42f507054125cd18b97b06e5ce0b4b82ecf771824",
+   "unreadable": []
+  },
   "sossoldi": {
    "code": [],
    "imports": {
@@ -167,6 +661,15 @@
     }
    },
    "sha256": "0f840076fbfc0054c1878629e328348470d3d3cf68a6b4e3ca884097ea29d37f",
+   "unreadable": []
+  },
+  "sudoku": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "1aff917f4ac9952bd956f2b19589787b015decc23b4c13268d19f1437c68b5b3",
    "unreadable": []
   },
   "syncup": {
@@ -221,6 +724,24 @@
     }
    },
    "sha256": "6de353e16783f405c77741f7665f3f0376e01dba4d7180c7cc9efc7e1bc7e70b",
+   "unreadable": []
+  },
+  "tuner": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "7fbfaee87f3402f7c4b269ac42a36a2ff2c91b382655647efad23d631caff944",
+   "unreadable": []
+  },
+  "unitconverter": {
+   "code": [],
+   "imports": {
+    "darwin": {},
+    "linux": {}
+   },
+   "sha256": "2569924fcb71d96699f48cbc06620bb5708b88b36624df72c4badb7a2c6ebbcb",
    "unreadable": []
   },
   "wikipedia": {

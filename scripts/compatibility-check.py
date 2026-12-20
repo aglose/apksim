@@ -52,6 +52,7 @@ class DashboardTest(unittest.TestCase):
 
     def test_trust(self):
         self.assertTrue(c.eligible(self.run))
+        self.assertTrue(c.eligible(dict(self.run, event="push")))
         for field, value in [("event", "workflow_dispatch"), ("head_branch", "topic"),
                              ("head_repository", {"full_name": "fork"}), ("path", "other"),
                              ("status", "queued"), ("conclusion", "cancelled")]:
@@ -105,6 +106,74 @@ class DashboardTest(unittest.TestCase):
             c.main()
             previous.assert_not_called()
 
+    def test_journey_evidence(self):
+        raw = (c.journeys.SPECS / "jitsi/room.json").read_bytes()
+        task = dict(id="room", revision=c.journeys.validate(raw)["revision"], title="UNPUBLISHED",
+                    attempts=[dict(result="failed", step=2, log="UNPUBLISHED"), dict(result="passed")])
+        row = next(a for a in self.report["apps"] if a["name"] == "jitsi")
+        row["journeys"] = [task]
+        with patch.object(c.subprocess, "check_output", return_value=raw) as show:
+            result = self.normalize()
+            self.assertIn(self.seed["apksim"] + ":scripts/journeys/jitsi/room.json", show.call_args.args[0])
+            self.assertNotIn("UNPUBLISHED", json.dumps(result))
+            html = c.render(result, None, [result], "./")
+            self.assertIn('data-journey="mixed"', html)
+            self.assertIn("Failed at step 2 / Passed", html)
+            self.assertIn("0 of 1 journey passed twice", html)
+            for fields in [dict(id="../secret"), dict(revision="0"*64), dict(attempts=[]),
+                           dict(attempts=[dict(result="failed", step=5)]*2),
+                           dict(attempts=[dict(result="skipped")]*2)]:
+                with self.subTest(fields=fields), patch.dict(task, fields), self.assertRaises(ValueError):
+                    self.normalize()
+            row["journeys"].append(task)
+            with self.assertRaises(ValueError):
+                self.normalize()
+
+    def test_journey_specs(self):
+        apps = json.loads((c.ROOT / "scripts/corpus.json").read_text())["apps"]
+        tasks = c.journeys.catalog({a["name"] for a in apps})
+        self.assertIn(("opencalculator", "multiply"), tasks)
+        raw = (c.journeys.SPECS / "jitsi/room.json").read_bytes()
+        spec = json.loads(raw)
+        for bad in [dict(do="command", command=["quit"]), dict(at=[2, 3]), dict(n=True),
+                    dict(target={"text": "Settings", "id": "x"}), dict(target={"text": "x\ny"})]:
+            with patch.dict(spec["steps"][0], bad), self.assertRaises(ValueError):
+                c.journeys.validate(json.dumps(spec).encode())
+        del spec["steps"][-1]["expect"]
+        with self.assertRaises(ValueError):
+            c.journeys.validate(json.dumps(spec).encode())
+
+    def test_junit(self):
+        def suite(failed):
+            return (f'<testsuite tests="2" failures="{int(failed)}" skipped="{int(failed)}">'
+                    '<testcase name="01 tap">' + ('<failure/>' if failed else '') + '</testcase>'
+                    '<testcase name="02 back">' + ('<skipped/>' if failed else '') + '</testcase></testsuite>').encode()
+        check = c.journeys.classify
+        self.assertEqual(check(0, suite(False), 2), dict(result="passed"))
+        self.assertEqual(check(1, suite(True), 2), dict(result="failed", step=1))
+        for code, xml in [(1, b""), (2, suite(False)), (0, b"broken"), (1, suite(False)),
+                          (1, suite(True).replace(b"<skipped/>", b"")), (0, suite(True)),
+                          (0, suite(False).replace(b"02 back", b"01 back")), (0, b"x"*65537)]:
+            self.assertEqual(check(code, xml, 2), dict(result="blocked"))
+
+    def test_attach_only_after_collection(self):
+        app = next(a for a in self.apps if a["name"] == "jitsi")
+        original = json.dumps(dict(host="linux-arm64", apps=[app]))
+        with tempfile.TemporaryDirectory() as d, patch.object(c.journeys.corpus, "fetch", return_value=("app.apk", None)), \
+                patch.object(c.journeys, "attempt") as attempt, patch("sys.stdout", new_callable=io.StringIO):
+            path = Path(d) / "launch.json"
+            path.write_text(original)
+            with patch("sys.argv", ["corpus_journeys.py", "--only", "jitsi", "--report", str(path)]):
+                attempt.side_effect = [dict(result="passed"), OSError("interrupted")]
+                with self.assertRaises(OSError):
+                    c.journeys.main()
+                self.assertEqual(path.read_text(), original)
+                attempt.side_effect = [dict(result="blocked"), dict(result="passed")]
+                c.journeys.main()
+                row = json.loads(path.read_text())["apps"][0]
+                self.assertEqual(c.journey_state(row["journeys"][0]), "mixed")
+                self.assertEqual(row["result"], app["result"])
+
     def test_history_limit_and_changed_build(self):
         runs = c.history([dict(self.seed, run=i, generated=f"2027-02-{i:02}T00:00:00Z") for i in range(1, 13)])
         self.assertEqual([r["run"] for r in runs], list(range(12, 4, -1)))
@@ -126,11 +195,14 @@ class DashboardTest(unittest.TestCase):
             self.assertIn('rel="canonical" href="https://apksim.dev/compatibility/"', page)
             self.assertIn('&lt;b&gt;example&lt;/b&gt;', page)
             self.assertNotIn('@@', page)
-            self.assertEqual(page.count('<details id='), len(self.apps))
+            catalog = json.loads((c.ROOT / "scripts/corpus.json").read_text())["apps"]
+            self.assertEqual(page.count('<details id='), len(catalog))
+            self.assertIn('id="opencalculator" data-state="pending"', page)
             self.assertEqual(json.loads((out / "results.json").read_text())["runs"], runs)
             archived = (out / "runs" / str(self.seed["run"]) / "index.html").read_text()
             self.assertIn('../../style.css', archived)
             self.assertIn('Archived run', archived)
+            self.assertNotIn('data-state="pending"', archived)
             self.assertIn(f'rel="canonical" href="https://apksim.dev/compatibility/runs/{self.seed["run"]}/"', archived)
             self.assertNotIn('Previously launched', archived)
 

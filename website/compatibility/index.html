@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="@@robots@@,follow">
-<meta name="description" content="Find Android APK launch results on apksim, check the exact builds tested in Linux arm64 CI and contribute a repeatable app journey.">
+<meta name="description" content="Find Android APK launch and journey results on apksim, check the exact builds tested in Linux arm64 CI and contribute a repeatable app journey.">
 <title>App compatibility · apksim</title>
 <link rel="canonical" href="@@canonical@@">
 <link rel="icon" href="@@root@@logo.svg">
@@ -18,7 +18,8 @@
 <div class="top"><div><p class="eyebrow">LINUX ARM64 &nbsp; / &nbsp; MAIN</p>
 <h1>App compatibility</h1></div>
 <div class="date"><strong data-stale="@@stale@@">@@freshness@@</strong><br>@@generated@@</div></div>
-<p class="intro">@@count@@ pinned APKs, each launched cold, headless and offline. A launch means the app drew a frame and was still running 15 seconds after startup. Interactions are untested.</p>
+<p class="intro">This run tested @@count@@ pinned APKs cold, headless and offline. A launch means the app drew a frame and was still running 15 seconds after startup. Each journey checks one task on a fresh install.@@waiting@@</p>
+<p class="coverage">@@coverage@@</p>
 <div class="chart" aria-hidden="true">@@bars@@</div>
 <div class="cards" aria-label="Filter by result">@@cards@@</div>
 <div class="meta"><nav><a href="@@repo@@/actions/runs/@@run@@/attempts/@@attempt@@">CI run ↗</a>
@@ -30,18 +31,22 @@
 <input type="search" placeholder="Search apps or frameworks" aria-label="Search apps or frameworks">
 <select aria-label="Launch outcome" id="outcome">
 <option value="">All results</option><option value="ok">Launched</option><option value="frame+exit">Exited after frame</option>
-<option value="fail">No frame</option><option value="mixed">Mixed</option></select>
+<option value="fail">No frame</option><option value="mixed">Mixed</option><option value="pending">Pending</option></select>
 <select id="kind" aria-label="Suspected cause"><option value="">All causes</option><option value="native">Native</option>
 <option value="vm">VM</option><option value="framework">Framework</option><option value="other">Other</option>
 <option value="unknown">Unclassified failures</option></select>
+<select id="journey" aria-label="Journey outcome"><option value="">All journeys</option>
+<option value="passed">Passed twice</option><option value="failed">Failed twice</option>
+<option value="mixed">Mixed attempts</option><option value="blocked">Blocked</option>
+<option value="untested">Untested</option></select>
 <label><input type="checkbox"> Starter journeys</label><button type="reset">Reset</button>
 </form>
-<div class="heading grid"><span id="total" role="status">@@count@@ apps</span><span>Framework / stack</span><span>Launch</span><span>First frame</span></div>
+<div class="heading grid"><span id="total" role="status">@@total@@ apps</span><span>App features / stack</span><span>Launch</span><span>First frame</span><span>Journey</span></div>
 <div class="list">@@rows@@</div>
 <p id="empty" role="status" hidden>No apps match. Reset the filters or try another name.</p>
 </section>
 <section class="notes"><div><h2>Reading the results</h2>
-<p>A process can exit after drawing, or show no frame before the deadline. Mixed means the two attempts differed. Shared runner times vary. Each result covers only the listed build and host.</p>
+<p>A process can exit after drawing, or show no frame before the deadline. Mixed means the two attempts differed. A blocked attempt produced no usable step report. Untested means no journey was run. A pass covers only the linked steps. Each result covers only the listed build and host.</p>
 <a href="@@repo@@/blob/main/docs/corpus.md#the-launch-run">How we test →</a></div>
 <div><h2>Help test a journey</h2><p>Open a row to find a task. Share the starting state, one observable outcome and the first difference you saw on Android. Use synthetic data.</p>
 <a href="@@repo@@/issues/new?template=journey.yml">Suggest a journey →</a></div></section>

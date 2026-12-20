@@ -1,0 +1,10 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Check settings and enter a room name offline",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Settings"}, "expect": ["Language", "Start with audio muted"]},
+    {"n": 2, "do": "tap", "target": {"text": "Recent"}, "expect": ["Enter room name", "Jitsi Meet"]},
+    {"n": 3, "do": "tap", "target": {"desc": "Enter room name"}},
+    {"n": 4, "do": "type", "text": "apksim-test-42", "expect": ["apksim-test-42"]}
+  ]
+}

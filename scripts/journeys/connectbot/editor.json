@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Inspect the default protocol and port in a new host draft",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Add host"}, "expect": ["Protocol", "ssh", "Port", "22"]}
+  ]
+}

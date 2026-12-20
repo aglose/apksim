@@ -1,10 +1,10 @@
-# App corpus (offline and launch halves)
+# App corpus and journeys
 
 Of the first 171 issues, 77 were found by a real app and 2 by the project's own tests. The translator crashed three
 times on one shape (a super call to a default method: issues 275, 299, 522), each time found by an app at run time as an
 `IncompatibleClassChangeError` or `NoSuchMethodError`; missing native symbols were found the same way. The corpus finds
-such things without running anything: sixteen open-source APKs (`scripts/corpus.json`: name, URL, SHA-256, no APK is
-committed) are fetched, translated and checked statically. The launch half (below) starts each one.
+such things without running anything: 50 open-source APKs (`scripts/corpus.json`: name, URL, SHA-256, no APK is
+committed) are fetched, translated and checked statically. The launch run starts each one. Reviewed journeys check specific tasks in separate fresh installs.
 
 ```
 scripts/corpus.py [--list FILE] [--cache DIR] [--only NAME[,NAME]] [--json OUT] [--imports-only]
@@ -17,7 +17,7 @@ baseline" below).
 Needs `scripts/build.sh` (work/apksim.jar, work/runtime/lib) first. Downloads (curl, a generic user agent) go to
 `work/corpus/NAME/SHA256.apk` (https only, 300 MB at most per file; each app's `urls` are tried in order, F-Droid's `/repo/`
 then `/archive/`, where a superseded build moves), are checked against the list and are only ever read as ZIP and DEX files, never
-installed or launched. A full run takes ~1 minute after the downloads (~420 MB).
+installed or launched. The 50 pinned downloads total about 1.1 GB.
 
 ## What it checks
 
@@ -99,8 +99,8 @@ fixtures (`SuperCall$Impl`, `SuperCall2$Impl`) and 1 in `multidex` (`MultiImpl$I
 
 The launch baseline cannot be made on a Mac (its section is the image's, `linux-arm64`): a new app goes in with the
 offline baselines from the `corpus` and `mac-imports` jobs and the launch one from a `launch` run on the branch, and
-the `--selftest` fails until each has it. Stacks the list lacks (2026-12-20): an app that loads DEX at run time
-(`DexClassLoader`, the `vm` kind's likeliest source), Cordova or Capacitor (needs a WebView), libGDX, Godot, Qt, Unity.
+the `--selftest` fails until each has it. Look for additional coverage such as an app that loads DEX at run time
+(`DexClassLoader`, the `vm` kind's likeliest source), Cordova or Capacitor (needs a WebView), libGDX, Qt or Unity.
 Choose one with a stack the list lacks (the launch run then says whether it draws), a URL that stays valid for that exact build (F-Droid moves a superseded build from `/repo/` to `/archive/`: list both
 in `urls`, `/repo/` first; one APK per ABI where the app splits, take the arm64 one) and a licence that allows reading it. Download it once, `shasum -a 256`, add the
 entry, dispatch the workflow on the branch (`gh workflow run corpus.yml --ref BRANCH`; it goes red for the new app) and
@@ -108,7 +108,7 @@ take its findings into the baseline (above). The cache is keyed by hash.
 
 ## The launch run
 
-The [public dashboard](https://apksim.dev/compatibility/) uses scheduled main results.
+The [public dashboard](https://apksim.dev/compatibility/) uses scheduled main results and complete main runs after catalog changes.
 See [the dashboard guide](compatibility-plan.md) for import rules, history and local checks.
 
 ```
@@ -133,10 +133,43 @@ where the work folder stays, a second run still gets each app's own startup cach
 job's is `linux-arm64`, the only one committed; a Mac needs an `--update-baseline` run of its own first).
 `--selftest` (no download, no launch) checks how the script reads a launch's output.
 
-`.github/workflows/corpus.yml`'s `launch` job runs it weekly (Sunday) and by hand, in the linux/arm64 image on an arm64
+`.github/workflows/corpus.yml`'s `launch` job runs it weekly (Sunday), on catalog changes to main and by hand, in the linux/arm64 image on an arm64
 runner (the apps ship arm64-v8a libraries: an x86_64 image would load none of them), writes the table
 to the job summary, keeps the JSON as `corpus-run-report` and fails when an app dropped below its state in the baseline. Not a required check; a hand dispatch runs the nightly jobs too (its `only` input narrows all). Times from a shared
 runner are for comparing one week with the next, not with a Mac's.
+
+### App journeys
+
+After the launch check, CI runs [reviewed tasks](https://github.com/aglose/apksim/tree/main/scripts/journeys)
+on pinned APKs. The results are advisory. A journey starts independently even if the launch check failed.
+Each attempt gets a fresh headless Linux arm64 container, no network or autofill, a phone in `en-US`,
+and read-only mounts for its verified APK and JSON. No app data survives between attempts.
+
+To contribute, copy [the calculator example](../scripts/journeys/opencalculator/multiply.json) to
+`scripts/journeys/APP/TASK.json`. Use the exact corpus name, a lowercase task slug and a short title.
+Use only synthetic data. Number steps from 1, up to 16. Tap a single exact `text`, `desc` or `id`,
+`type` text, or go `back`. An `expect` list contains one to four exact visible text values. The final step
+must have one. Pick a result that would be missing if the action failed. Avoid a label already on the
+screen, localized dates, coordinates, arbitrary commands, credentials and recording bundles.
+
+```bash
+python3 scripts/corpus_journeys.py --check
+# Use an arm64 image built from this checkout, as in the launch job.
+python3 scripts/corpus_journeys.py --image apksim:corpus --only opencalculator
+```
+
+The second command fetches and verifies the APK. It exits nonzero unless both attempts pass.
+To debug one attempt, run `scripts/journey.py` in the image with the APK and task mounted, using
+`--start launch --apk /work/app.apk --timeout 5 --xml /tmp/task.xml -- --no-network --device phone --locale en-US`
+after the JSON path. Inspect JUnit and the adjacent app log privately. Change the expected text locally
+to an impossible value, confirm the right step fails, then restore and rerun. Give both outcomes and
+any Android comparison in the PR. A device comparison is optional and must be identified separately.
+
+Each attempt has a 100-second wall limit. The first failed step ends that attempt and later steps are
+skipped. Missing or inconsistent JUnit, including startup failures, yields **Blocked**. Different outcomes
+or different failed steps yield **Mixed**. CI uses `--report out/corpus-run.json` to attach both outcomes
+atomically. Journey failures leave the launch comparison unchanged. A tool error before attachment keeps
+the original launch report. See [the dashboard guide](compatibility-plan.md) for publication rules.
 
 ### Failure kinds
 

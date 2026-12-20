@@ -15,6 +15,11 @@
 name: docs
 
 on:
+  # Publish the first complete main run for new apps and journeys without waiting for Monday.
+  workflow_run:
+    workflows: [corpus]
+    branches: [main]
+    types: [completed]
   # The Sunday linux-arm64 launch job publishes an artifact, including for regressions.
   # Refresh on Monday even when no new docs or releases have landed.
   schedule:
@@ -26,6 +31,9 @@ on:
       - 'website/**'
       - 'scripts/docs-site.py'
       - 'scripts/compatibility*.py'
+      - 'scripts/corpus_journeys.py'
+      - 'scripts/journeys/**'
+      - 'scripts/corpus.json'
       - 'scripts/playground-check.py'
       - 'scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
@@ -35,6 +43,9 @@ on:
       - 'website/**'
       - 'scripts/docs-site.py'
       - 'scripts/compatibility*.py'
+      - 'scripts/corpus_journeys.py'
+      - 'scripts/journeys/**'
+      - 'scripts/corpus.json'
       - 'scripts/playground-check.py'
       - 'scripts/playground-live-check.cjs'
       - '.github/workflows/docs.yml'
@@ -58,6 +69,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     env:
       # reads the release notes for the changelog page (public data; the token only lifts the rate limit)
@@ -83,7 +95,7 @@ jobs:
       # when it cannot be read.
       - name: Build every version, and fail on a broken link between pages
         run: scripts/docs-site.py --strict --all-versions
-      - name: Refresh the app dashboard from scheduled main runs
+      - name: Refresh the app dashboard from trusted main runs
         if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
         env:
           REBUILD: ${{ inputs.rebuild_history }}

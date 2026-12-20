@@ -200,7 +200,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gen-gles-shadows.py` (writes `gl/ShadowSimGLES20/30`), `jdi/Trace.java` and `jdi/Ret.java` (breakpoints and return
   values over JDWP), `translate-class.java` (one class's translation, for javap), `translate-all.java` (every class of
   an APK: time per pass and a hash per class, to profile the translator and check a change leaves output identical),
-  `corpus.py` + `corpus.json` + `link-check.java` (the app corpus, offline half, docs/corpus.md: sixteen open-source APKs
+  `corpus.py` + `corpus.json` + `link-check.java` (the app corpus, offline half, docs/corpus.md: 50 open-source APKs
   by URL and SHA-256, never run; each class translated, the translated output's every invoke resolved as HotSpot would
   at its first run (IncompatibleClassChangeError, NoSuchMethodError, IllegalAccessError, AbstractMethodError: the shape
   of issues 275, 299, 522), and the arm64 libraries' imports no library, shim table or host provides; `--json`,
@@ -462,7 +462,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The all-versions build runs `scripts/compatibility.py` once after the root copy. Its template and
   initial public report live in `website/compatibility/`. The docs job refreshes the generated directory
   before deploy with Actions read access, including on Mondays after the weekly launch job. Only complete
-  scheduled main reports reach it. The previous public JSON retains up to eight runs across full deploys.
+  scheduled and catalog-triggered main reports reach it. The previous public JSON retains up to eight runs across full deploys.
   A manual dispatch with `rebuild_history` (`--refresh --rebuild-history`) skips damaged live history.
   An Actions outage allows a normal deployment to use the previous results or the first-run seed.
   `python3 scripts/compatibility-check.py` exercises the report handling offline. See
@@ -551,9 +551,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   whoever is on the ruleset's bypass list can still merge without it.
   `.github/workflows/corpus.yml` (docs/corpus.md "The baseline"): nightly and by hand, `linux-build` (no test app),
   `corpus.py --selftest`, then `corpus.py` over `scripts/corpus.json`, red for a finding `corpus-baseline.json` lacks;
-  beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly and by hand): the image
+  beside it `mac-imports`, the imports alone against the Mac's shim. The `launch` job (weekly, on main catalog pushes and by hand): the image
   built, `corpus-run.py --selftest`, then every app launched in it, red when one drops below `corpus-run-baseline.json`
-  twice or is not there. None is a required check; the reports are artifacts either way.
+  twice or is not there. `corpus_journeys.py` validates `scripts/journeys/APP/TASK.json`, invokes the image's
+  `journey.py` twice with fresh offline installs and folds bounded JUnit outcomes into the launch JSON. The
+  launch baseline is independent. `docs.yml` refreshes on completion of the upstream main push run.
+  None is a required check; the reports are artifacts either way.
   `.github/workflows/throughput.yml` (by hand only: `gh workflow run throughput.yml -f rounds=3 -f arms='one shards groups'`):
   `testapp` builds the two APKs, then `linux` (`ubuntu-24.04` and `ubuntu-24.04-arm`, the image built from ci.yml's BuildKit
   cache, `throughput.py` in one container beside `instrument.py`) and `mac` (`macos-15`, built and cached as `mac-native`,

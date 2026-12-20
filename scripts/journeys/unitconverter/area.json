@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Convert one hectare and one square kilometre to square metres",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Hectare"}, "expect": ["10000"]},
+    {"n": 2, "do": "tap", "target": {"text": "Sq Kilometre"}, "expect": ["1000000"]}
+  ]
+}

@@ -1,9 +1,71 @@
 {
  "about": "What scripts/corpus-run.py is known to find of each app (docs/corpus.md). Written by --update-baseline.",
  "linux-arm64": {
+  "antennapod": {
+   "result": "ok",
+   "sha256": "61ebc5e7fba80c671e227363dd43b62ee0a1b572a5dcb66593877a9131765b95"
+  },
+  "anuto": {
+   "result": "ok",
+   "sha256": "3b57a70201d631d081ff480e8b958a6a7dd6fdc116d611bd1b66e76e3f06ccd9"
+  },
+  "binaryeye": {
+   "result": "ok",
+   "sha256": "e2bcaf8af5764d143a0e297fd05dc6a33c13560199fde391908fc5b61fdb3e4a"
+  },
+  "breezyweather": {
+   "result": "ok",
+   "sha256": "1369d817d426498715f8ccb6750baff19dadd78e85f707088e9bca43977570c0"
+  },
+  "calendar": {
+   "result": "ok",
+   "sha256": "2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238"
+  },
+  "clock": {
+   "result": "ok",
+   "sha256": "43cf9f0ec45f1f1ff2df47286622e5b8f3acedaeb07b7f7641b5243dbedca079"
+  },
+  "connectbot": {
+   "result": "ok",
+   "sha256": "2fd4b78f053844354fc257e8e657c7e5f3f102eed27c451ae319d50b149034e8"
+  },
+  "contacts": {
+   "result": "ok",
+   "sha256": "6a89be96b5ec39f5e2b11bd61dc7031f4b88261b324ab13af5743fbc62f0cddb"
+  },
+  "conversations": {
+   "detail": "java.lang.IllegalStateException: java.security.KeyStoreException: AndroidCAStore not found at okhttp3.internal._UtilJvmKt$$ExternalSyntheticLambda0.get(SourceFile)",
+   "kind": "other",
+   "result": "fail",
+   "sha256": "a50e5c89c66311079ff2ea6ced51bebf3c6e0dc29f45d52e5c14e69ae31a213a"
+  },
+  "crossword": {
+   "result": "ok",
+   "sha256": "3f6c953a3113dc31f3f2f399f8b475513b9b0d7a7b992532bef91118ac1763e3"
+  },
+  "davx5": {
+   "result": "ok",
+   "sha256": "9d79447bae0a6e184ff49c146e427e957f8ad3110bb13774a5417ada3af3a3d1"
+  },
   "demodulate": {
    "result": "ok",
    "sha256": "8ab1670e85e8439494413af8347c373ff7e32845a22855e59a82b5d5c601d49d"
+  },
+  "diary": {
+   "result": "ok",
+   "sha256": "979e8cd8702ab5c0440c2cd094de0d6bdf109632857002966e62af5e9add93ef"
+  },
+  "droidify": {
+   "result": "ok",
+   "sha256": "bb23d12e8b82a5cba906e61def49dc39c11468d2333633a72e107ca422e8f879"
+  },
+  "fdroid": {
+   "result": "ok",
+   "sha256": "dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959"
+  },
+  "filemanager": {
+   "result": "ok",
+   "sha256": "ba653eade09420992b7d0168febf2bf2b7c0b5392c0c1199a5c2a752d20dc9f4"
   },
   "florisboard": {
    "result": "ok",
@@ -13,6 +75,18 @@
    "result": "ok",
    "sha256": "ff3e6122ccf1873620e9e8e374b9c9dec4d7eb3a8f42559135bd82562c65f41f"
   },
+  "gadgetbridge": {
+   "detail": "android.view.InflateException: Binary XML file line #15 in nodomain.freeyourgadget.gadgetbridge:layout/activity_main: Binary XML file line #16 in nodomain.freeyourgadget.gadgetbridge:layout/activity_m",
+   "kind": "vm",
+   "result": "fail",
+   "sha256": "514320f301c652549d42f1556b1ddd2761566194f046248a0b35e9be8f5aa0b3"
+  },
+  "godot-dice": {
+   "detail": "[apksim] exit 137: the app called Process.killProcess(myPid()) on thread SDK 37 Main Thread from org.godotengine.godot.utils.ProcessPhoenix.forceQuit(ProcessPhoenix.java)",
+   "kind": "other",
+   "result": "frame+exit",
+   "sha256": "dfb8ac75ef3f668e50c601552ced2fc5b178cd01c89df2b2cf6bc86e1a4dea6b"
+  },
   "gramophone": {
    "result": "ok",
    "sha256": "fe36158a4ba3829f74aa43c50f3048c26f0a9e15635460b9d823cf01dbff034c"
@@ -21,15 +95,33 @@
    "result": "ok",
    "sha256": "61d96f4bcfb1f890aa10dd66dbeba55ffcdea8d98be56989360dbbffd0e81f49"
   },
+  "jellyfin": {
+   "result": "ok",
+   "sha256": "f9f4b3ab46cc9434df811194c2d4351417f4db83a4c1a0facd0a662d69533f7f"
+  },
   "jitsi": {
    "result": "ok",
    "sha256": "72a89e53ca532b3ab44e9204644edeef282d7d66a366939ea55f062057c47df4"
+  },
+  "kdeconnect": {
+   "result": "ok",
+   "sha256": "a92205901130f86ca66aaad1d01efe410f2b866282125a560ae2ea224c05df54"
+  },
+  "koreader": {
+   "detail": "[apksim] exit 1: the app called System.exit(1) on thread SDK 37 Main Thread from org.koreader.launcher.MainApp.onCreate$lambda$0(SourceFile)",
+   "kind": "other",
+   "result": "fail",
+   "sha256": "1e740b6a964032f67bd8235f98a3f12d229f3427d23e2486d6a0ede6dd3dba7c"
   },
   "localsend": {
    "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: C2.a: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at A3.f.a(r8-map-id-3f2adc2b04caa742f",
    "kind": "native",
    "result": "fail",
    "sha256": "82ec3568fba2aa5295b9aae8b76f701d7a4703d86b9f8bad749472038fbaeab3"
+  },
+  "loop": {
+   "result": "ok",
+   "sha256": "8a702f85afe83385d5fb61cbcf40536411376f64bbb1712910d4ed00182b8303"
   },
   "luanti": {
    "result": "ok",
@@ -39,15 +131,65 @@
    "result": "ok",
    "sha256": "c29412e02d03e4f0511746a1bcef48c6b73fc1f70c1024fbf04903b0b3f4c485"
   },
+  "mindustry": {
+   "detail": "java.lang.ExceptionInInitializerError at java.base/java.lang.Class.forName0(Native Method)",
+   "kind": "other",
+   "result": "fail",
+   "sha256": "fca4c9d9d2218eb6f9d0a810abb0f8bf66863abcc5362319882e5a7c3cee0290"
+  },
   "mpv": {
    "result": "ok",
    "sha256": "5cba2237b20ba34b79eaccfbd39bdb5b09d2a9a774bdccee09ca450eac4edd34"
+  },
+  "mupdf": {
+   "result": "ok",
+   "sha256": "18c1f0b47d89870ddbf3b93d4f4d444e479c686377c696ef54dbe0e73a7b0a0e"
+  },
+  "newpipe": {
+   "result": "ok",
+   "sha256": "576228432fd261ab3d34b30ea9d5a23b3d53022e18c98f5b5e2e18b885988f05"
+  },
+  "notepad": {
+   "result": "ok",
+   "sha256": "b7cf30c187a951203ecf06295653fab587c3e54f155cf54565eda9e27d1444fa"
+  },
+  "ntfy": {
+   "result": "ok",
+   "sha256": "b4baa6f668bd57ad5df3b4e0e769165dcf25c5ee19fdb04f78077ee819616f2a"
+  },
+  "opencalculator": {
+   "result": "ok",
+   "sha256": "2642613868a8a80f0ce963a4863bc153e7281b97b3bbdf36ca92a99dded7134a"
+  },
+  "opencamera": {
+   "result": "ok",
+   "sha256": "4a9c6d8c98d536e8858bb15c15aa405124e4190a23fe641e6e53cbeb35a930d9"
+  },
+  "organicmaps": {
+   "result": "ok",
+   "sha256": "87c274574c7428bd7e6c8b9fe5d47645f9b877a00621570146e0f692b1ec20e1"
+  },
+  "osmdroid": {
+   "result": "ok",
+   "sha256": "0cd567f8fd3cd28039f8edd2a785e0116776e91f43e96ac91994a33158f5c6fd"
+  },
+  "runnerup": {
+   "detail": "android.view.InflateException: Binary XML file line #70 in org.runnerup.free:layout/start: Binary XML file line #42 in org.runnerup.free:layout/start_basic: Error inflating class <unknown> Caused by: ",
+   "kind": "framework",
+   "result": "fail",
+   "sha256": "aea035d36c59cb7c88ad88a42f507054125cd18b97b06e5ce0b4b82ecf771824"
   },
   "sossoldi": {
    "detail": "java.lang.RuntimeException: java.util.concurrent.ExecutionException: C0.b: Could not find 'libflutter.so'. Looked for: [armeabi-v7a], but only found: [arm64-v8a]. at a1.d.f(SourceFile)",
    "kind": "native",
    "result": "fail",
    "sha256": "0f840076fbfc0054c1878629e328348470d3d3cf68a6b4e3ca884097ea29d37f"
+  },
+  "sudoku": {
+   "detail": "java.lang.IllegalStateException: You need to use a Theme.AppCompat theme (or descendant) with this activity. at androidx.appcompat.app.AppCompatDelegateImpl.createSubDecor(AppCompatDelegateImpl.java)",
+   "kind": "other",
+   "result": "fail",
+   "sha256": "1aff917f4ac9952bd956f2b19589787b015decc23b4c13268d19f1437c68b5b3"
   },
   "syncup": {
    "detail": "exit 134: runtime/cgo: inittls: failed to dlopen main program",
@@ -66,6 +208,14 @@
    "kind": "native",
    "result": "fail",
    "sha256": "6de353e16783f405c77741f7665f3f0376e01dba4d7180c7cc9efc7e1bc7e70b"
+  },
+  "tuner": {
+   "result": "ok",
+   "sha256": "7fbfaee87f3402f7c4b269ac42a36a2ff2c91b382655647efad23d631caff944"
+  },
+  "unitconverter": {
+   "result": "ok",
+   "sha256": "2569924fcb71d96699f48cbc06620bb5708b88b36624df72c4badb7a2c6ebbcb"
   },
   "wikipedia": {
    "result": "ok",

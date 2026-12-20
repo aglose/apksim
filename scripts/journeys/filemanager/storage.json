@@ -1,0 +1,7 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Check internal storage categories",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Storage"}, "expect": ["Internal", "Images", "Documents", "Archives"]}
+  ]
+}

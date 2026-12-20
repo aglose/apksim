@@ -1,0 +1,9 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Switch the display theme to dark",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "Settings"}, "expect": ["Theme", "Follow system"]},
+    {"n": 2, "do": "tap", "target": {"text": "Theme"}, "expect": ["Light", "Dark"]},
+    {"n": 3, "do": "tap", "target": {"text": "Dark"}, "expect": ["Display", "Dark", "App icon"]}
+  ]
+}

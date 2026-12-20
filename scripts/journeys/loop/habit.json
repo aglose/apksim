@@ -1,0 +1,11 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Create a daily habit and find it in the list",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"desc": "SKIP"}, "expect": ["You have no active habits"]},
+    {"n": 2, "do": "tap", "target": {"desc": "Add habit"}, "expect": ["Yes or No"]},
+    {"n": 3, "do": "tap", "target": {"text": "Yes or No"}, "expect": ["Every day"]},
+    {"n": 4, "do": "type", "text": "Walk", "expect": ["Walk"]},
+    {"n": 5, "do": "tap", "target": {"text": "SAVE"}, "expect": ["Habits", "Walk"]}
+  ]
+}

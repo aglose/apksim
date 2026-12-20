@@ -1,0 +1,8 @@
+{
+  "format": "apksim-journey/1",
+  "title": "Check the reset stopwatch and default alarm schedules",
+  "steps": [
+    {"n": 1, "do": "tap", "target": {"text": "Stopwatch"}, "expect": ["0.0"]},
+    {"n": 2, "do": "tap", "target": {"text": "Alarm"}, "expect": ["Mon, Tue, Wed, Thu, Fri", "Sun, Sat"]}
+  ]
+}
