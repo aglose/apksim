@@ -133,7 +133,9 @@ Recording and synchronisation (issue 940):
   or cookies. MediaPlayer still plays silently and without pictures.
 - `MediaCaptureTest` reads recorded sound, decodes a Canvas recording, checks MediaSync's audio callback
   and clock, and serves a movie with a required header on loopback. `CameraTest` checks profiles and
-  Camera2 recording with `--camera fake`.
+  Camera2 recording with `--camera fake`. A separate Mac check sent one decoded H.264 picture through
+  MediaSync to a TextureView. It stayed off screen while paused. With a timestamp 100 ms after the
+  first audio sample, the picture arrived when the audio playback head was 107 ms into the track.
 
 On Linux (issue 229) the video decoder is libavcodec (FFmpeg 7.1.5, only the decoders in the Dockerfile's
 `VIDEO_DECODERS` and swscale: H.264 alone by default, so the published image lists no HEVC decoder and logs one line
