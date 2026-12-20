@@ -190,7 +190,13 @@ number of performance cores; the large app above, at 1-1.5 cores a process, fill
 Every `instrument.py` run ends (on stderr) with what kept it from being shorter:
 
 ```
-BLOCK
+what bounded this run:
+  slots   4 (--shards) on 12 cores: 89 slot-seconds busy, 35 idle
+  CPU     41 CPU-s in 4 processes, 0.05 a test; 1.3 cores busy (11%), 2.7 with the machine's other work
+  memory  769 MB resident in the largest process (977 MB footprint), at most 2.9 GB together of 24 GB
+  time    0.7 s before the first test, 15.9 s at the end without work for every slot
+  floor   no shorter than 12 s: p.WorkManagerConformanceTest#aRetryRunsAgainAfterItsBackoff took 10.3 s
+  limit   waiting for the longest shard: for the last 15.9 s some had already finished; --timings with this run's --xml evens them out
 ```
 
 | Line | What it counts |
@@ -210,7 +216,7 @@ in between (say 8 of 12 cores busy).
   fewer at once; `--prewarm` holds processes too.
 - **CPU-bound** (`cpu`): at least 85% of the cores were busy while every slot had work, most of them with this run. More
   slots only slow each test down. Fewer, longer processes cost less CPU a test (shards, larger groups).
-- **waiting for the longest test** (`longest-test`): the floor is at least 85% of the wall time.
+- **waiting for the longest test** (`longest-test`): the floor is at least 80% of the wall time.
 - **CPU-bound by other work** (`other-load`): the cores were busy, and not with this run.
 - **waiting for the longest shard, or the last processes** (`longest-shard`, `tail`): evenly filled slots would have ended at
   least a tenth of the run sooner. `--timings` with an earlier run's `--xml` evens out shards.
@@ -230,7 +236,22 @@ kernel keeps anyway, read when a process ends; nothing is started and nothing po
 the CPU and memory lines and properties are left out (they would be the client's); the slots, times and floor stay.
 Running `instrument.py` inside the image has them all.
 
-MEASURED
+Measured 2026-12-19 on the test app's suite (887 tests, M4 Pro, 12 cores, 24 GB, beside other work on the Mac,
+mostly 1 to 4 cores of it), following the last line from run to run (medians):
+
+| Run | Wall | CPU | Its limit |
+|---|---|---|---|
+| `--shards 4` (5 runs) | 30.9 s (30.7-31.8) | 41 CPU-s | the longest shard: `--timings` |
+| `--shards 4 --timings` (3) | 23.5 s (23.2-23.7) | 41 CPU-s | too few slots: `--shards 8` |
+| `--shards 8 --timings` (3) | 13.8 s (13.6-14.1) | 54 CPU-s | the longest test (a floor of 12 s) |
+| `--shards 8` (3) | 23.2 s (22.9-25.3) | 55 CPU-s | the longest shard |
+| `--isolate -j 4 --group-size 10 --retry-isolated 1` (3) | 48.0 s (45.5-48.0) | 280 CPU-s | none named: ~9.5 of 12 cores busy |
+| the same, `-j 6` (2) | 38.6 and 39.5 s | 285 CPU-s | CPU-bound |
+| the same, `-j 8` (1) | 41.2 s | 295 CPU-s | CPU-bound |
+
+The CPU-seconds added up to 99.5-99.8% of what `time` gave for the whole command in all 21 runs; the rest is
+`instrument.py`'s own. (The machine's other work moves wall times: one `--shards 4` run beside 9 cores of it took 49 s and
+93 CPU-s, and named that as its limit.)
 
 Not covered: the memory bound is not a sample, so it cannot say what was really held at once; a Mac's efficiency cores
 count as cores; and a container whose host is overcommitted sees only its own quota.

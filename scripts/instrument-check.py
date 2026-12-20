@@ -826,6 +826,7 @@ def check_limits():
     for name, want, word, report in [
         ("full slots, full cores", "cpu", "11.0 of 12 cores", made_up(full, 4, "-j", FakeMachine(busy=11.0), 14)),
         ("full cores, most of it others'", "other-load", "3.0 of them", made_up(full, 4, "-j", FakeMachine(busy=11.0), 129 / 32)),
+        ("full cores, over half of it this run's", "cpu", "6.3 with this run", made_up(full, 4, "-j", FakeMachine(busy=11.0), 8.5)),
         ("full slots, free cores", "slots", "try -j 7", made_up(full, 4, "-j", FakeMachine(busy=6.2), 6)),
         ("the same, cores used by others", None, "", made_up(full, 4, "-j", FakeMachine(busy=9.6), 6)),
         ("the same, memory for no more", None, "", made_up(full, 4, "-j", FakeMachine(busy=6.2, memory=3), 6)),
@@ -838,6 +839,7 @@ def check_limits():
          made_up([(3.0, 34.5, 30.0), (3.0, 20.0, 2.0)], 2, "-j", FakeMachine(), 9)),
         ("shards ending far apart", "longest-shard", "--timings", made_up(shards, 4, "--shards", FakeMachine(busy=9.5), 20, listing=0)),
         ("the same, by --timings", "longest-shard", "already finished", made_up(shards, 4, "--shards", FakeMachine(busy=9.5), 20, listing=0, timings=True)),
+        ("the same, with cores free too", "longest-shard", "", made_up([(0.0, 15.0, 1.0)] * 3 + [(0.0, 31.0, 1.0)], 4, "--shards", FakeMachine(busy=3.5), 10, listing=0)),
         ("processes killed for memory", "memory", "ended 2 of", made_up(full, 4, "-j", FakeMachine(memory=2, stress={"killed": 2}), 6)),
         ("a machine that swapped", "memory", "swapped 9.0 GB", made_up(full, 4, "-j", FakeMachine(memory=4, stress={"swapped": 9 * G}), 6, 900)),
         ("a machine that swapped for others", "slots", "", made_up(full, 4, "-j", FakeMachine(busy=6.2, stress={"swapped": 9 * G}), 6)),

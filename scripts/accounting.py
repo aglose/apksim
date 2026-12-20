@@ -346,12 +346,12 @@ def limit(r):
     busy, ours = r.get("middle_busy"), r.get("cores_busy")
     known = busy is not None and ours is not None and r.get("uncounted", 0) * 20 <= r["processes"]
     full = known and busy >= BUSY * cores
-    if full and ours >= 0.6 * cores:
-        return "cpu", (f"CPU-bound: {busy:.1f} of {cores:g} cores were busy while every slot had work; more slots will not "
-                       "help, more cores or fewer processes (shards, larger groups) will")
-    if r["floor"] >= 0.85 * wall:
+    if full and ours >= 0.5 * busy:
+        return "cpu", (f"CPU-bound: {busy:.1f} of {cores:g} cores were busy while every slot had work, {ours:.1f} with this "
+                       "run; more slots will hardly help, more cores or fewer processes (shards, larger groups) will")
+    if r["floor"] >= 0.8 * wall:
         return "longest-test", (f"waiting for the longest test: {r['longest_test']} took {r['longest']:.1f} s of the run's "
-                                f"{wall:.1f} s, so more slots will not help")
+                                f"{wall:.1f} s, so more slots will hardly help")
     if full:
         return "other-load", (f"CPU-bound by other work: {busy:.1f} of {cores:g} cores were busy, {ours:.1f} of them with this run; "
                               "time it on a quieter machine")
@@ -369,7 +369,7 @@ def limit(r):
     if known and r["busy"] >= 0.7 * slots * wall and cores - busy >= max(1.5, 0.25 * cores):
         n = more_slots(r)
         if n and (r["turns"] >= 2 * n or r["flag"] != "-j"):
-            gain = min(wall * (1 - slots / n), wall - r["floor"])
+            gain = min((wall - r["tail"]) * (1 - slots / n), wall - r["floor"])  # (more slots do not mend the tail)
             if gain >= max(3.0, GAIN * wall) and (best is None or gain > best[0]):
                 free = f"about {cores - busy:.0f} of {cores:g} cores were free"
                 text = (f"too few slots: {free} while this shard ran; this machine can run more of the shards at once"
