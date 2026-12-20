@@ -14,7 +14,7 @@ so a script or a CI job can tell a finished run from a crashed one from a hung o
 | 130 | The launcher's client went away: Ctrl-C, its terminal closed, or it was killed | a warm launch's client |
 | 134 | A native crash (a JVM fatal error or a library's abort): `[apksim] exit 134: native crash: SIGNAL in LIBRARY+OFFSET`, or `native crash: stack overflow (SIGNAL) in ...` when native code ran out of stack | `--crash-summary`, from the JVM's crash handler |
 | 137 | The app killed its own process (`Process.killProcess(myPid())`), as a device does | `Exits` |
-| other | The app's own `System.exit(N)` or `Runtime.halt(N)`, with `N` as the app gave it; a test run's (`--instrument`) status is its result | the line says `the app called System.exit(N) on thread ...` |
+| other | The app's own `System.exit(N)` or `Runtime.halt(N)`, with `N` as the app gave it; a test run's (`--instrument`) status is its result | the line says `the app called System.exit(N) on thread ...`, or `native code ended the process` for a Go library's own exit |
 
 A status over 128 is also what a shell reports for a process a signal killed (`kill -9`: 137, SIGTERM: 143); apksim
 does not rewrite those.

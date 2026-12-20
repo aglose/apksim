@@ -1121,7 +1121,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     if (!raw_ready()) {
       close(fd);
       munmap(file, st.st_size);
-      snprintf(err, errlen, APK_ENTRY " makes its own system calls (Go's runtime), and this system's threads have no place for its thread data", base_name);
+      snprintf(err, errlen, APK_ENTRY " makes its own system calls (svc), as Go code does, and this system's threads have no place for its thread data", base_name);
       goto done;
     }
     total += (raw_thunks_size(calls, reads) + page - 1) & ~(page - 1);
@@ -1353,7 +1353,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     }
     __builtin___clear_cache((char *)(base + thunks_at), (char *)(base + total));
     if (failed || mprotect((void *)(base + thunks_at), total - thunks_at, PROT_READ | PROT_EXEC)) {
-      snprintf(err, errlen, APK_ENTRY " makes its own system calls (Go's runtime), which cannot be redirected: %s", base_name,
+      snprintf(err, errlen, APK_ENTRY " makes its own system calls (svc), as Go code does, which cannot be redirected: %s", base_name,
                failed ? "it is larger than 128 MB" : strerror(errno));
       munmap(file, st.st_size);
       if (modules == m) {

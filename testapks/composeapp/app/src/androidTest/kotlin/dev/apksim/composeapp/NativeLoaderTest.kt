@@ -414,6 +414,7 @@ class NativeLoaderTest {
     raw("fault")
     val none: Array<String?> = arrayOfNulls(1)
     repeat(20_000) { assertThrows(NullPointerException::class.java) { none[0]!!.length } }
+    raw("rawFault")
     raw("fault")
   }
 

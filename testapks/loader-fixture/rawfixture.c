@@ -216,6 +216,7 @@ static const char *files(const char *dir) {
       long copy = RAW(__NR_dup3, fd, 200, O_CLOEXEC);
       CHECK(copy == 200 && fcntl(200, F_GETFD) == FD_CLOEXEC && RAW(__NR_close, 200) == 0);
       CHECK(RAW(__NR_dup3, fd, fd, 0) == -EINVAL);
+      CHECK(RAW(__NR_dup3, 1, 1, 0) == -EINVAL && RAW(__NR_dup3, 9999, 2, 0) == -EBADF);
       CHECK((RAW(__NR_fcntl, fd, F_GETFL) & O_ACCMODE) == O_RDWR && RAW(__NR_fcntl, 987, F_GETFL) == -EBADF);
     }
     CHECK(RAW(__NR_close, fd) == 0);
@@ -304,24 +305,28 @@ static void on_fault(int sig, siginfo_t *info, void *context) {
   uc->uc_mcontext.regs[1] = 4321;
   uc->uc_mcontext.pc = (uintptr_t)raw_fault_handled;
 }
-static const char *fault(void) {
+static const char *fault(int own_call) {  // Go sets its handler with a system call of its own
   stack_t stack = {.ss_sp = handler_stack, .ss_size = sizeof handler_stack}, old;
   struct sigaction act, before;
   memset(&act, 0, sizeof act);
   act.sa_sigaction = on_fault;
   act.sa_flags = SA_SIGINFO | SA_ONSTACK;
-  CHECK(!sigaltstack(&stack, &old) && !sigaction(SIGSEGV, &act, &before));
+  struct { void *handler; unsigned long flags; void *restorer; uint64_t mask; } raw_act = {on_fault, SA_SIGINFO | SA_ONSTACK, 0, 0}, raw_before;
+  CHECK(!sigaltstack(&stack, &old));
+  if (own_call) CHECK(RAW(__NR_rt_sigaction, SIGSEGV, (long)&raw_act, (long)&raw_before, 8) == 0);
+  else CHECK(!sigaction(SIGSEGV, &act, &before));
   for (int i = 0; i < 100; i++) {
     long r = raw_fault((void *)16);
     if (r != 4321 || handler_failed) FAIL("round %d: returned %ld, %s", i, r, handler_failed ? handler_failed : "the handler found nothing wrong");
   }
-  CHECK(!sigaction(SIGSEGV, &before, NULL));
+  if (own_call) CHECK(RAW(__NR_rt_sigaction, SIGSEGV, (long)&raw_before, 0, 8) == 0);
+  else CHECK(!sigaction(SIGSEGV, &before, NULL));
   old.ss_flags &= ~SS_ONSTACK;
   CHECK(!sigaltstack(&old, NULL));
   return "ok";
 }
 #else
-static const char *fault(void) { return "ok"; }
+static const char *fault(int own_call) { (void)own_call; return "ok"; }
 #endif
 
 // Go's network poller.
@@ -365,7 +370,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *en
   if (!strcmp(name, "futex")) r = futex();
   if (!strcmp(name, "files")) r = files(dir);
   if (!strcmp(name, "kernel")) r = kernel();
-  if (!strcmp(name, "fault")) r = fault();
+  if (!strcmp(name, "fault")) r = fault(0);
+  if (!strcmp(name, "rawFault")) r = fault(1);
   if (!strcmp(name, "events")) r = events();
   if (!strcmp(name, "output")) r = output();
   (*env)->ReleaseStringUTFChars(env, jname, name);

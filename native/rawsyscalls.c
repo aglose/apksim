@@ -39,13 +39,13 @@ typedef struct {
   uint64_t slot[32];   // tp: TLS_SLOT_APP is 2, TLS_SLOT_STACK_GUARD 5
   uint64_t x[16];      // 256: x0 to x15 at the system call
   uint64_t x19, x30, nzcv, sp, stack, back;  // 384; stack: where linux_syscall's begins, back: the thunk's end
-  uint64_t pad[2];
+  uint64_t in_call, pad;  // in raw_syscall: `back` says where the call was made
   __uint128_t q[32];   // 448
 } Block;
 #define TP_OFFSET 128
 _Static_assert(offsetof(Block, slot) == TP_OFFSET && offsetof(Block, x) - TP_OFFSET == 256 && offsetof(Block, x19) - TP_OFFSET == 384
                && offsetof(Block, stack) - TP_OFFSET == 416 && offsetof(Block, back) - TP_OFFSET == 424
-               && offsetof(Block, q) - TP_OFFSET == 448 && sizeof(Block) == 1088, "raw_enter's offsets");
+               && offsetof(Block, in_call) - TP_OFFSET == 432 && offsetof(Block, q) - TP_OFFSET == 448 && sizeof(Block) == 1088, "raw_enter's offsets");
 
 enum { GUARD = 16384, STACK = 128 * 1024 };  // sendfile's shim alone has a 16 KB buffer; only touched pages cost
 
@@ -166,20 +166,24 @@ __attribute__((visibility("hidden"), used)) void raw_syscall(uint64_t *tp) {
   uint64_t *x = tp + 256 / 8;
   // A system call reports in x0 alone. Android's errno first: asking for it brings the host's up to date with it.
   int android_saved = *bionic_errno_location(), saved = errno;
+  tp[432 / 8] = 1;
   x[0] = (uint64_t)linux_syscall((long)x[8], (long)x[0], (long)x[1], (long)x[2], (long)x[3], (long)x[4], (long)x[5]);
+  tp[432 / 8] = 0;
   bionic_errno_restore(saved, android_saved);
 }
 #endif
 
 #ifndef __APPLE__
 // A dup3 of the code's own: to x17 for the kernel to do it, 12 bytes after it when it has its answer, which over 1 and 2
-// in this process is "done" (bionic_keeps_output). Not in a child Go has cloned, whose output the two are. Uses x16 and
-// 16 bytes of the code's stack, and no flags.
+// in this process is "done" (bionic_keeps_output). Not in a child Go has cloned, whose output the two are, nor for an fd
+// that is not open or the same one, whose errors are the kernel's. Uses x16 and 32 bytes of the code's stack, no flags.
 void raw_dup3(void);
 __asm__(".text\n.globl raw_dup3\n.hidden raw_dup3\n.type raw_dup3, %function\n.p2align 2\nraw_dup3:\n"
-    "  sub w16, w1, #1\n  lsr w16, w16, #1\n  cbnz w16, 1f\n"
-    "  stp x0, x8, [sp, #-16]!\n  mov x8, #172\n  svc #0\n"  // getpid
-    "  adrp x16, raw_own_pid\n  ldr w16, [x16, :lo12:raw_own_pid]\n  sub w16, w16, w0\n  ldp x0, x8, [sp], #16\n"
+    "  sub w16, w1, #1\n  lsr w16, w16, #1\n  cbnz w16, 1f\n  sub w16, w0, w1\n  cbz w16, 1f\n"
+    "  stp x0, x8, [sp, #-32]!\n  str x1, [sp, #16]\n  mov x8, #172\n  svc #0\n"  // getpid
+    "  adrp x16, raw_own_pid\n  ldr w16, [x16, :lo12:raw_own_pid]\n  sub w16, w16, w0\n  cbnz w16, 2f\n"
+    "  ldr x0, [sp]\n  mov x1, #1\n  mov x8, #25\n  svc #0\n  lsr w16, w0, #31\n"  // fcntl(F_GETFD)
+    "2:\n  ldr x1, [sp, #16]\n  ldp x0, x8, [sp], #32\n"
     "  cbnz w16, 1f\n  mov w0, w1\n  add x17, x17, #12\n1:\n  br x17\n");
 #endif
 
@@ -362,13 +366,14 @@ static void in_front(void) {
   }
 }
 
-// caller: the code that asks; inside this library for a system call of the thread's own, whose thunk says where it was.
+// caller: the code that asks; in apksim's own library for a system call, whose thunk says where it was made (nothing
+// does for one through bionic's syscall(), which is not taken).
 void raw_handler(int sig, void *handler, const void *caller) {
   static pthread_once_t installed = PTHREAD_ONCE_INIT;
   Module *m = elf_module_for(caller);
   if (!m && usable) {
     const uint64_t *tp = pthread_getspecific(key);
-    m = tp ? elf_module_for((const void *)tp[424 / 8]) : NULL;
+    m = tp && tp[432 / 8] ? elf_module_for((const void *)tp[424 / 8]) : NULL;
   }
   if (!m || !m->raw) return;
   atomic_store(sig == 7 ? &m->on_bus : &m->on_segv, (uintptr_t)handler > 1 ? handler : NULL);  // not SIG_DFL or SIG_IGN
