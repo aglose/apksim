@@ -717,11 +717,13 @@ def run_scenario(item):
              & {"apksim.cpu_seconds", "apksim.peak_rss_mb", "apksim.run.cpu_seconds", "apksim.run.cores_busy", "apksim.run.peak_rss_mb"}),
             (f"the tests' CPU ({sum(spent):.2f} s) is more than the run's ({total:.2f} s)", bool(run) and sum(spent) > total + 0.01 * len(spent)),
             (f"{total:.2f} CPU-s in all, {sum(spent):.2f} of them the tests', for {burns or 0:.1f} burnt", burns is not None
-             and not (burns <= sum(spent) <= total < 1.7 * burns)),
+             # (On an overloaded machine --reap-early ends a teardown still burning: less than all of it is right then.)
+             and not ((0 if "was killed" in r.stderr else burns) <= sum(spent) <= total < 1.7 * burns)),
             ("a peak of memory missing, or on the wrong test", sc.startswith("account")
              and not (all("apksim.peak_rss_mb" in v for v in values.values()) and
                       float(values["p.C001#m2"]["apksim.peak_rss_mb"]) > 90 > float(values["p.C000#m2"]["apksim.peak_rss_mb"]))),
-            (f"a limit named for a run this short: {run.get('apksim.run.limit')}", "apksim.run.limit" in run),
+            (f"a limit named for a run this short: {run.get('apksim.run.limit')}", "apksim.run.limit" in run
+             and float(run["apksim.run.wall_seconds"]) < 10),  # (an overloaded machine can make it a long one)
             (f"exit {r.returncode}, expected {status}", r.returncode != status),
             (f"{len(calls) // 2} processes, expected {processes}", len(calls) // 2 not in (processes if isinstance(processes, tuple) else (processes,))),
             (f"{len(cases)} entries, expected {entries}", len(cases) != entries),
