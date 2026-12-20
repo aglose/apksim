@@ -22,7 +22,7 @@ processes spin for SEC CPU-seconds before it starts: a regression made on purpos
 further pair starts, and a shape that still needed one says so.
 
 Exit status: 0 within budget, 1 over budget, 2 a shape could not be judged (runs failed, the two did not run the same
-tests, no time left). With --advisory always 0: what would have failed is in the report and a warning on the pull request."""
+tests, no time left). With --advisory always 0: what would have failed is in the report and a warning annotation on the job."""
 import argparse, ctypes, json, os, random, re, shlex, shutil, signal, statistics, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
 
@@ -74,7 +74,10 @@ def end_tree(p):
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    p.communicate()
+    try:  # (a process that left the tree before the look may still hold the pipes: not waited for)
+        p.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def measure(empty, xml, cmd):
@@ -174,8 +177,9 @@ class Arm:
             stdout, stderr = p.communicate(timeout=self.timeout)
         except subprocess.TimeoutExpired:
             end_tree(p)
-            if self.container:  # what `docker exec` started lives on without it
-                subprocess.run(["docker", "restart", "-t", "0", self.container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if self.container:  # what `docker exec` started lives on without it: all of it but the init, killed in there
+                subprocess.run(["docker", "exec", self.container, "sh", "-c", "kill -9 -1"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=60)
             return {"error": f"no end after {self.timeout:g} s"}
         try:
             out = json.loads(stdout.splitlines()[-1])
@@ -237,13 +241,15 @@ def gate(arms, shapes, pairs, max_more, figure=None, minutes=None, rnd=random):
         for side in arms:
             # A shape on an empty cache needs no filling, but the first run after a build reads its files from the disk.
             for _ in range(2):
+                if time.monotonic() > until:
+                    break
                 r = take(name, side)
                 if "error" not in r:
                     firsts[side] = r
                     break
             out[name]["runs"][-1]["warm-up"] = True
         if len(firsts) < 2:
-            out[name]["verdict"] = "failed"
+            out[name]["verdict"] = "out of time" if time.monotonic() > until else "failed"
             continue
         if not figure and all(r["instructions"] for r in firsts.values()):
             out[name]["figure"] = "instructions"
@@ -347,6 +353,8 @@ def main():
     ap.add_argument("--summary", help="append the Markdown report here (GITHUB_STEP_SUMMARY)")
     ap.add_argument("--advisory", action="store_true")
     a = ap.parse_args()
+    if a.pairs is not None and a.pairs < 2:
+        ap.error("--pairs N: 2 or more (a batch is judged on at least two pairs)")
     with open(a.config) as f:
         cfg = json.load(f)
     unknown = sorted(set(a.shape or ()) - set(cfg["shapes"]))
@@ -423,15 +431,15 @@ if a[0] == "run":
     image, mounts = a[-2], [a[i + 1] for i, x in enumerate(a) if x == "-v"]
     open(os.path.join(here, image), "w").write("\\n".join(m.split(":")[0] for m in mounts))
     print(image)
+elif a[0] == "exec" and a[2:] == ["sh", "-c", "kill -9 -1"]:  # everything in the container but its init
+    for pid in open(os.path.join(here, "installs", a[1], "scripts", "hung")).read().split():
+        os.kill(int(pid), signal.SIGKILL)
 elif a[0] == "exec":
     work, gate = open(os.path.join(here, a[1])).read().split("\\n")
     image = os.path.join(here, "installs", a[1])
     cmd = [w.replace("/work", work).replace("/opt/apksim", image).replace("/gate.py", gate) if w != "instrument.py" else image + "/scripts/instrument.py" for w in a[2:]]
     os.environ["APKSIM_HOME"] = image + "/work"
     os.execvp(cmd[0], cmd)
-elif a[0] == "restart":
-    for pid in open(os.path.join(here, "installs", a[-1], "scripts", "hung")).read().split():
-        os.kill(int(pid), signal.SIGKILL)
 else:
     os.remove(os.path.join(here, a[-1]))
 """

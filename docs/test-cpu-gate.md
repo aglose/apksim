@@ -5,7 +5,7 @@ wait. Issue 602 is the example: 0.58 spent 16 CPU-seconds more than 0.54 in ever
 cache, and nobody noticed until it was released. [startup-gate.md](startup-gate.md) times launches; the `test-cpu-gate`
 job in `.github/workflows/ci.yml` (`scripts/test-cpu-gate.py`) does the same for what a test run costs in CPU.
 
-**It is advisory for now**: it writes its table to the job's summary and a warning on the pull request, and passes ("Making
+**It is advisory for now**: it writes its table to the job's summary and a warning annotation on the job, and passes ("Making
 it required" below).
 
 ## What it measures
@@ -30,11 +30,13 @@ release, the anchor:
 The job has the Linux image that `build` made and pulls the anchor's from GHCR, each in one container. It runs beside the
 `linux` legs, so a pull request waits no longer for `linux-smoke`, and is skipped, as they are, when only docs changed.
 With one batch of each shape it took 4.2 minutes on the Mac below at a load average of
-31-40 (the same build in both arms, which passed: -12.7%, +3.7%, +1.5%); a second batch of every shape doubles that. The
-runner's time is not known yet, so the job gives it `--minutes 20` of its 30: after that no pair starts, and a shape that
+31-40 (the same build in both arms, which passed: -12.7%, +3.7%, +1.5%); a second batch of every shape doubles that. On GitHub's `ubuntu-latest` its first run (this
+PR's, the same tests with v0.98.0 against a build of 0.98.0 and these changes) took 3.6 minutes in all, one batch
+of each shape within budget: +2.7%, +0.7%, +0.5%. One run says little of its spread there, so the job gives it `--minutes 20` of its 30 (loading this build's image and pulling the anchor's come before, out of
+the other 10): after that no run starts, and a shape that
 still needed one is reported as out of time rather than judged. A run of a slice that takes longer than `--timeout`
 (180 s) is a hang: its whole process tree is killed (by parent, not process group, since `instrument.py` gives each test
-process a group of its own), and a first run killed that way has its state folder's cache put back before the next run.
+process a group of its own; in a container, everything in it but its init), and a first run killed that way has its state folder's cache put back before the next run.
 A run whose tests end differently from that build's first run of the shape is an error, not a figure.
 
 ## How it decides

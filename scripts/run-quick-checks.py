@@ -13,6 +13,7 @@ MINIFIED_APK = "testapks/composeapp/app/build/outputs/apk/minified/app-minified.
 
 # Ordered roughly slowest-first so the parallel pool finishes with minimal tail latency.
 CHECKS = [
+    ("Test-run CPU gate self-test", [sys.executable, "scripts/test-cpu-gate.py", "--self-test"]),
     ("throughput.py check", [sys.executable, "scripts/throughput-check.py"]),
     ("network tap check", ["scripts/check-net-tap.sh"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),
@@ -69,7 +70,6 @@ CHECKS = [
     ("crawl.py screen ids", [sys.executable, "scripts/crawl-ids-check.py"]),
     ("crawl.py --freeze-network recording", [sys.executable, "scripts/crawl-freeze-check.py"]),
     ("droidsim engine, without the Android CLI", [sys.executable, "scripts/droidsim-engine-check.py", "--offline", DEBUG_APK]),
-    ("Test-run CPU gate self-test", [sys.executable, "scripts/test-cpu-gate.py", "--self-test"]),
     ("Launch options", [sys.executable, "scripts/check-launch-options.py"]),
     ("Native census", [sys.executable, "scripts/native-census.py"]),
     ("Bundle index", [sys.executable, "scripts/bundle-index-check.py"]),
