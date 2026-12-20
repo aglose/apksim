@@ -249,7 +249,9 @@ mostly 1 to 4 cores of it), following the last line from run to run (medians):
 | the same, `-j 6` (2) | 38.6 and 39.5 s | 285 CPU-s | CPU-bound |
 | the same, `-j 8` (1) | 41.2 s | 295 CPU-s | CPU-bound |
 
-The CPU-seconds added up to 99.5-99.8% of what `time` gave for the whole command in all 21 runs; the rest is
+The limits are the present rules' on the figures of those runs: three of the rules were changed after some of them (more slots are
+not credited with the tail, half the busy cores make a run CPU-bound itself, the longest test counts from 80%).
+The CPU-seconds added up to 99.5-99.8% of what `time` gave for the whole command in every one of these runs; the rest is
 `instrument.py`'s own. (The machine's other work moves wall times: one `--shards 4` run beside 9 cores of it took 49 s and
 93 CPU-s, and named that as its limit.)
 
