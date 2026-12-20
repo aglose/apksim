@@ -74,7 +74,7 @@ share. --recycle-tests N or --recycle-seconds T ends a process after that many t
 queue. A class that cannot run (initializationError) fails, as in one process. Each JUnit entry says where
 the test ran (apksim.worker, worker_process, worker_unit, worker_position), and
 --replay-worker XML CLASS#METHOD runs that test again after the tests its worker ran before it, in one process.
---prepare on|off (default on; only where processes run at once, --isolate with -j over 1 or --shards): the APKs' caches
+--prepare on|off (default on; only where processes run at once: --isolate with -j over 1, --shards, --workers over 1): the APKs' caches
 (translated classes, libraries, resources) are filled once before the tests, by the process that lists the suite or one
 of its own (apksim --prepare), and the run says so when there was something to fill. Left to the tests, processes
 started together on an empty cache each translate the same classes, on their first tests' clocks. With `--apksim "docker run
@@ -501,7 +501,7 @@ def apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
     if not early:
         cpu[:] = wait_cpu(p), ACCOUNT.peak_mb(p)
     exited = time.time()
-    ACCOUNT.ran(spawned, exited, marks, ("log", "true") in extra_args)
+    ACCOUNT.ran(spawned, exited, marks, ("log", "true") in extra_args or "--prepare" in apksim_opts)  # (a fill is no test's turn either)
     done.set()
     if dog:
         dog.join()  # (a kill under way reads the cidfile: the client's end, closing its output, comes first)
@@ -1410,7 +1410,8 @@ def prepares(a):
     empty cache would each translate the same classes on their first test's clock (docs/parallel.md "A machine's first
     run"). Not for a `--apksim "docker run ..."` with no folder mounted over the image's cache: what one container fills,
     the next does not have. That is said once, when there will be many."""
-    if a.prepare == "off" or not (a.isolate and a.j > 1 or a.shards > 1 and a.shard is None):
+    if a.prepare == "off" or not (a.isolate and a.j > 1 or a.workers and a.workers > 1
+                                  or a.shards > 1 and a.shard is None):
         return False
     run = container_run(LAUNCHER)
     if run is None or any(CACHE_IN_IMAGE in w and (":" in w or "=" in w) for w in LAUNCHER[run:]):
@@ -1447,7 +1448,8 @@ def list_process(a, passthrough):
 
 
 def prepare(a, passthrough):
-    """The same in a process of its own, for shards no listing comes before."""
+    """The same in a process of its own, for shards no listing comes before. (--workers lists in its first worker, which
+    fills the caches as list_process's does: workers.Run.list_suite.)"""
     if prepares(a):
         prepared(apksim(a.app, a.test, [], passthrough + ["--prepare"]))
 

@@ -67,7 +67,7 @@ Two more properties are there only where the figure says something about the tes
 
 - **`apksim.cpu_seconds`** is an average, not a measurement of one test: its unit's CPU time (as the process itself counts
   it) divided over the unit's tests, plus an even share of what the process used outside its units: the boot, the app's start,
-  the suite's listing, the exit (from the `wait4` that reaps it). A unit in which the process ended has all the process used
+  the suite's listing (and on a machine's first run the caches' fill), the exit (from the `wait4` that reaps it). A unit in which the process ended has all the process used
   since the unit before. A retried test's attempts are added up. The entries add up to the CPU of every process that ran a test;
   the run's own figure also has the processes booted ahead that no test got, and units whose process ended before any of their tests started. `--group-size 1` gives each test its own.
 - **`apksim.peak_rss_mb`** is a whole process's peak, so only a test that had a process to itself has it: an
@@ -79,8 +79,8 @@ Neither is there with `--apksim "docker ..."`, or for a process whose CPU time i
 
 Every run ends by saying so ([parallel.md](parallel.md#what-bounded-a-run)); for `--workers N` the slots are the N workers.
 A worker's slot is busy from its process's first unit (a process booting then included) to that process's exit, and passes to
-the next process at once when one is recycled: the old one's teardown is in the CPU and memory, not in the slots. The listing is a
-turn of the first worker's. Every process is in the CPU and memory once: retries, recycled ones, ones that died or were
+the next process at once when one is recycled: the old one's teardown is in the CPU and memory, not in the slots. The listing, with
+the caches' fill it waits for, is a turn of the first worker's, before any test. Every process is in the CPU and memory once: retries, recycled ones, ones that died or were
 killed, and those booted ahead that no unit came for. The memory line counts those waiting and those still ending as well, so with
 recycling or isolated classes it can be that of more than N processes; at most N recycled ones end at a time.
 
@@ -108,7 +108,9 @@ tests before it (`worker.txt`), beside `repro.sh`, which runs the test alone. If
   report library would open and close its report between any two classes, which no device does. What differs from a
   shard: at `testRunStarted` the run's `Description` holds the first unit only (`testCount` too), since nobody knows yet what
   the process will be given; it grows as units arrive.
-- **The first worker lists the suite** before its first unit, so listing costs no process and the others boot meanwhile.
+- **The first worker lists the suite** before its first unit, so listing costs no process and the others boot meanwhile. With
+  more than one worker it also fills the APKs' caches as it boots (`--prepare on`, the default; [parallel.md](parallel.md#a-machines-first-run)):
+  on a machine's first run of these APKs no unit is handed out before every class is translated, or 30 s have passed.
 - **instrument.py** (`scripts/workers.py`): a thread per worker takes units from the queue, writes one to its process and
   reads the output up to the unit's end line. The process is told to finish as soon as the queue is empty.
 

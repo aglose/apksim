@@ -17,7 +17,7 @@ public final class Main {
 
   public static void main(String[] args) throws Exception {
     ClassCache.JarNote.note();  // before anything else: the jar this process runs, which a build may replace (runtimeHash)
-    if (Prepare.requested() && !Boolean.getBoolean("apksim.instrument.log")) {
+    if (Prepare.requested() && !Boolean.getBoolean("apksim.instrument.log") && !TestWorker.requested()) {
       try {
         Prepare.main(args);
       } catch (Throwable t) {

@@ -151,7 +151,7 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 </div>
 </div>
 
-**First run on a machine:** before tests run in several processes, `instrument.py` fills the two APKs' caches once (it prints `first run of these APKs here`), so the first tests don't each pay for it; `--prepare off` turns it off, and `apksim --prepare APP.apk TEST.apk` does it ahead. What to keep between CI jobs is in [Parallel runs](parallel.md#a-machines-first-run).
+**First run on a machine:** before tests run in several processes (`--isolate`, `--shards`, `--workers`), `instrument.py` fills the two APKs' caches once (it prints `first run of these APKs here`), so the first tests don't each pay for it; `--prepare off` turns it off, and `apksim --prepare APP.apk TEST.apk` does it ahead. What to keep between CI jobs is in [Parallel runs](parallel.md#a-machines-first-run).
 
 ### What the tests of one process share
 

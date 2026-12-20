@@ -9,7 +9,7 @@ system call on a Mac and a few /proc files on Linux.
 What the figures are:
 - cores: what this process may use: the machine's, less what the affinity mask or a container's CPU quota takes away.
 - slots: -j, the workers, or the shards running here, or one. A slot is busy from a process getting its test (a pooled
-  one's hand-over, a cold one's start) to its exit, the listing included; --reap-early frees it at the result. A process
+  one's hand-over, a cold one's start) to its exit, the listing and a fill of the APKs' caches included; --reap-early frees it at the result. A process
   of --workers has its worker's from its first unit to its exit, or until the next one takes over from it.
 - CPU: user + system seconds of every process reaped, pooled ones that got no test too, each counted once. A
   docker client's CPU and memory are not its container's, so with one there are no such figures at all.
@@ -19,7 +19,7 @@ What the figures are:
   same moment, is an upper bound of what they held together: the peaks need not coincide, and file pages they share
   (the JVM, the startup cache, the framework) count in each one's resident size.
 - tail: from the last moment every slot was busy to the end (docs/parallel.md "What bounded a run").
-- floor: the longest test with its process's start-up and exit, after the listing if there was one.
+- floor: the longest test with its process's start-up and exit, after the listing or the fill if there was one.
 
 limit() names the limit only when the figures are clear, and says nothing otherwise: run shorter than 10 s, fewer than
 five tests, cores neither busy nor free, a machine whose counters cannot be read.
@@ -196,7 +196,8 @@ class Process:
 
 
 class Turn:
-    """A process in a slot. tests: {(class, method): [start, end or None]}."""
+    """A process in a slot. tests: {(class, method): [start, end or None]}. listing: it only lists the suite, or fills
+    the APKs' caches (--prepare), before the tests."""
     def __init__(self, start, end, tests, listing):
         self.start, self.end, self.tests, self.listing = start, end, tests, listing
 

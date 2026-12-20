@@ -24,7 +24,7 @@ final class Prepare {
 
   private static volatile Thread filling;
 
-  /** {@code --prepare}. With {@code -e log true} the process lists the suite as well ({@link #beside}). */
+  /** {@code --prepare}. With {@code -e log true}, or as a worker that lists it first, the process lists the suite as well ({@link #beside}). */
   static boolean requested() {
     return Boolean.getBoolean("apksim.prepare");
   }

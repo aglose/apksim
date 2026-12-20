@@ -207,11 +207,11 @@ what bounded this run:
 
 | Line | What it counts |
 |---|---|
-| slots | `-j`, `--workers`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing included; a worker's process has its slot from its first unit to its exit, or until the next process takes over |
-| CPU | user + system seconds of every process the run started, each counted once: retries, the listing, processes started after a crash, and pooled ones that got no test. "With the machine's other work" is the whole machine's, from its own counters |
+| slots | `-j`, `--workers`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing and a fill of the APKs' caches included; a worker's process has its slot from its first unit to its exit, or until the next process takes over |
+| CPU | user + system seconds of every process the run started, each counted once: retries, the listing, the caches' fill, processes started after a crash, and pooled ones that got no test. "With the machine's other work" is the whole machine's, from its own counters |
 | memory | the largest process's peak resident size (on a Mac its peak footprint too, which still counts the pages the system compressed), and the sum of the peaks of the processes alive at one time. That sum is an upper bound: the peaks need not coincide, and file pages the processes share count in each |
-| time | from the start to the first test (listing and boot), and the tail: from the last moment every slot was busy to the end |
-| floor | the listing, if there was one, and the longest test with its process's start-up and exit: no number of slots makes the run shorter than that |
+| time | from the start to the first test (listing, a first run's fill, and boot), and the tail: from the last moment every slot was busy to the end |
+| floor | the listing and the fill, if there were any, and the longest test with its process's start-up and exit: no number of slots makes the run shorter than that |
 | limit | one line, printed only when the figures are clear (below) |
 
 The limit is the first of these that holds. A run under 10 s or with fewer than five tests names none, and neither does one
@@ -328,9 +328,9 @@ apksim translates an APK's classes to JVM bytecode and keeps them (`STATE/cache/
 machine that has not run the APK pair yet, test processes started together each translated the same classes, in JVMs that had
 compiled nothing yet, on their first tests' clocks, and lost part of one another's work when they saved it.
 
-`instrument.py` now fills the caches once, before several processes run tests (`--isolate` with `-j` over 1, or
-`--shards`): the process that lists the suite translates every class of both APKs meanwhile, on two thirds of the cores
-(`--shards` without `--timings` has no listing, so a process of its own does it), and says so when there was something to do:
+`instrument.py` now fills the caches once, before several processes run tests (`--isolate` with `-j` over 1,
+`--shards`, `--workers` over 1): the process that lists the suite translates every class of both APKs meanwhile, on two thirds of the cores
+(with `--workers` that is the first worker; `--shards` without `--timings` has no listing, so a process of its own does it), and says so when there was something to do:
 
 ```
 first run of these APKs here: 60989 classes of 24 of 48 DEX files translated (1473 ms) before the tests (--prepare off leaves it to them)

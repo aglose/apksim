@@ -835,7 +835,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # A long-lived test process (instrument.py --workers): boots, then reads one part of the suite after another from stdin.
     --test-worker) EXTRA+=("-Dapksim.testWorker=true"); shift ;;
     # Fills the APK's caches (with --instrument, the pair's) as a first run would, running none of their code
-    # (Prepare.java, docs/parallel.md); with -e log true the process lists the suite as well.
+    # (Prepare.java, docs/parallel.md); with -e log true or --test-worker the process lists the suite as well.
     --prepare) EXTRA+=("-Dapksim.prepare=true" "-Dapksim.headless=true"); APK_AOT_OFF=1; shift ;;
     # In a test run, the simulated clock follows real time instead of skipping idle time (timed UI as on a device).
     --realtime-clock) EXTRA+=("-Dapksim.realtimeClock=true"); shift ;;

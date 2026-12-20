@@ -58,7 +58,7 @@ final class Instrument {
       return 2;
     }
     AppClasses tests = AppClasses.installTest(testApk, app);
-    if (Prepare.requested()) Prepare.beside(app, tests);  // (a listing, -e log true: Main ran any other --prepare itself)
+    if (Prepare.requested()) Prepare.beside(app, tests);  // (a listing, -e log true or a worker's: Main ran any other --prepare itself)
     // For each test's InstrumentationRegistry.getInstrumentation().getContext(): the test APK's own (SimRunner).
     System.setProperty("apksim.testApk", testApk.toAbsolutePath().toString());
     System.setProperty("apksim.testPackage", testPackage(testApk));

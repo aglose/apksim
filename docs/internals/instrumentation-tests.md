@@ -83,8 +83,10 @@ the pipes at once (a recycling run goes through hundreds of processes), and `Run
 suite for `--shards N --shard I` by N only (never by `--workers`, which may differ between machines: tests then fell out of every
 share) and cuts the share again for the workers here. Listed `initializationError`s are kept (`workers.check` sets
 `keep_class_errors`): the listing and the units use the same runners (`ErrorReportingRunner`), so each fails as in one process.
-Where processes run tests at once (`--isolate` with `-j` over 1, `--shards`), `--prepare on` (the default) fills the
-APKs' caches once first with apksim's `--prepare`: in the listing process with `--isolate`, else in one of its own
+Where processes run tests at once (`--isolate` with `-j` over 1, `--shards`, `--workers` over 1), `--prepare on` (the default) fills the
+APKs' caches once first with apksim's `--prepare`: in the listing process with `--isolate`, else in one of its own; with
+`--workers` in the first worker (`--test-worker --prepare`: `Prepare.beside` from its start, `Prepare.await` before its
+listing's end line, and `Bundles.repro` leaves the option out: with it the launch would run nothing). For accounting.py a fill is a listing turn, so it comes before the tests and is in the floor
 (docs/parallel.md "A machine's first run", translator-and-caches.md `Prepare`; `instrument-check.py`'s `prepare-*`).
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'

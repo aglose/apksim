@@ -272,19 +272,21 @@ class Run:
 
     # ------------------------------------------------------------ processes
 
-    def start(self):
-        proc = Worker(self.core, self.args)
+    def start(self, fills=False):
+        """Starts a process. [fills]: it fills the APKs' caches (--prepare) while it boots, and lists the suite."""
+        app, test, pairs, options = self.args
+        proc = Worker(self.core, (app, test, pairs, options + ["--prepare"] if fills else options))
         with self.lock:
             self.processes += 1
             self.started.append(proc)
         return proc
 
-    def take_process(self, w):
-        """A process for worker [w]: one booted ahead, else a new one."""
+    def take_process(self, w, fills=False):
+        """A process for worker [w]: one booted ahead, else a new one (which [fills] the caches: start())."""
         with self.lock:
             proc = self.spares.popleft() if self.spares else None
             self.numbers[w] += 1
-        proc = proc or self.start()
+        proc = proc or self.start(fills)
         proc.name = (w + 1, self.numbers[w])
         return proc
 
@@ -526,11 +528,21 @@ class Run:
             if not self.run_unit(proc, unit):
                 self.live[w] = None
 
-    def list_suite(self):
+    def list_suite(self, fills):
         """The suite's tests, listed by the first worker before its first unit: no process for that alone, and the
-        others boot meanwhile. None (with a failed entry) if it did not list them."""
+        others boot meanwhile. [fills]: it was started to fill the APKs' caches too, which its listing waits for, so both
+        are one turn for accounting.py. None (with a failed entry) if it did not list them."""
         core, a, proc = self.core, self.a, self.live[0]
-        r = proc.request([kv for kv in a.e if kv[0] in ("class", "package")] + [("log", "true"), ("apksimListIgnored", "true")], listing=True)
+        pairs = [kv for kv in a.e if kv[0] in ("class", "package")] + [("log", "true"), ("apksimListIgnored", "true")]
+        r = proc.request(pairs, listing=True)
+        if fills:
+            late = time.monotonic() + 2  # (what it says of the fill comes before the listing's end, but on stderr)
+            while "[apksim] prepare: " not in r.stderr and not r.died and time.monotonic() < late:
+                time.sleep(0.01)
+            if not core.prepared(r):  # an apksim that does not know --prepare: without it
+                self.end(proc)
+                proc = self.live[0] = self.take_process(0)
+                r = proc.request(pairs, listing=True)
         listed = core.parse(r.stdout)
         why = core.incomplete(r, listed)
         if why:
@@ -549,13 +561,14 @@ class Run:
             units = units or plan(self.core, tests, timings, a, alone)
             if not units:  # (no test affected, or a machine's share that is empty)
                 return []
+        fills = tests is None and self.core.prepares(a)  # (else the process that listed them has filled the caches)
         try:
             for w in range(min(a.workers, len(units)) if units else a.workers):
-                self.live[w] = self.take_process(w)
+                self.live[w] = self.take_process(w, fills and w == 0)
         except Exception as e:  # (no launcher, or no processes or files left: reported as a later start's failure is)
             self.fail(e)
         if tests is None and not self.broken:
-            tests = self.list_suite()
+            tests = self.list_suite(fills)
             units = plan(self.core, tests, timings, a, alone) if tests is not None else []
             print(f"the suite was listed after {time.time() - start:.1f} s", file=sys.stderr)
         if units:

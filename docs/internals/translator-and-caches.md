@@ -52,7 +52,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   translated into its pack (`AppClasses.translateAll`: a DEX file at a time, on two thirds of the cores,
   `-Dapksim.prepareThreads`), under `prepare.lock`, so a second one beside it waits and finds the packs (60 s at most, then it goes on without the lock; a listing gives up after 5 s). A pack filled so
   says it is whole, and the next call only opens the files (~0.15 s, the JVM's start included). It works out no content
-  index (an index entry costs as much as translating). Exit 0, also when there was nothing to do. With `-e log true` a process lists the suite and fills
+  index (an index entry costs as much as translating). Exit 0, also when there was nothing to do. With `-e log true`, or as `--workers`' first `--test-worker`, a process lists the suite and fills
   the caches on a thread beside it (`Prepare.beside`), ending when both are done, or 30 s after the listing (`Prepare.await`: a stuck fill once failed the listing by its `--test-timeout`): what `instrument.py` does
   (docs/parallel.md "A machine's first run"). It starts cold (not handed to a standby) and takes the launch options that change the
   translation (`--debug`, `--coverage`), which have packs of their own.

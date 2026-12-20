@@ -2,7 +2,8 @@
 # Checks filling an APK pair's caches ahead (apksim --prepare, Prepare.java, docs/parallel.md "A machine's first run") and
 # the packs test processes share (ClassCache): two fills at once translate once and both exit 0; a third does nothing;
 # the app is not run; a test run after it translates nothing; a damaged pack is reported once by a test run and filled again;
-# a suite is listed although a process that holds the folder's locks never lets go; and of test processes that start
+# a suite is listed although a process that holds the folder's locks never lets go; instrument.py --workers fills an empty
+# cache in its first worker; and of test processes that start
 # together on an empty cache, none loses what another saved.
 #   scripts/class-cache-fill-check.sh STATE APP.apk TEST.apk APKSIM
 # STATE is a state folder whose cache/classes it moves aside and puts back (in the Linux image /opt/apksim/work, with
@@ -82,6 +83,18 @@ kill $HOLDER; wait $HOLDER 2>/dev/null || true
 wait $L || fail "the listing's status"
 grep -q 'INSTRUMENTATION_CODE: -1' "$OUT/l1.log" || fail "the listing did not end"
 grep -q 'prepare: stopped' "$OUT/l1.log" || fail "the fill did not say that it stopped"
+
+echo "== instrument.py --workers on an empty cache: the first worker fills it, then runs tests like the others"
+rm -rf "$CLASSES"
+# (One unit of work, so that the first worker gets it: two of its tests fail on purpose and leave a bundle.)
+python3 "$(dirname "$0")/instrument.py" "$APP" "$TEST" --apksim "$APKSIM" --workers 2 --group-size 100 -e failOnPurpose true \
+  -e class dev.apksim.composeapp.FailureBundleTest --bundles "$OUT/bundles" > "$OUT/w1.log" 2>&1 && fail "no test of the workers' run failed"
+grep -q 'first run of these APKs here: [0-9]* classes of' "$OUT/w1.log" || fail "the workers' run did not fill the caches"
+grep -q 'ran 1 units in 2 processes' "$OUT/w1.log" || fail "the first worker did not go on to run the tests"
+REPRO="$(find "$OUT/bundles" -name repro.sh | head -1)"
+[[ -n "$REPRO" ]] && ! grep -q -e '--prepare' "$REPRO" || fail "no repro.sh from the worker that filled the caches, or one that only fills them"
+"$APKSIM" --prepare "$APP" "$TEST" > "$OUT/p5.log" 2>&1 || fail "the status of a fill after it"
+grep -q 'prepare: .* filled already' "$OUT/p5.log" || fail "the workers' run left caches to fill"
 
 echo "== four test processes together on an empty cache keep what each translated"
 rm -rf "$CLASSES"

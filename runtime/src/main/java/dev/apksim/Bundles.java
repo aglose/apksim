@@ -1006,8 +1006,8 @@ public final class Bundles {
       String[] a = argv.split("\u001f", -1);
       for (int i = 0; i < a.length; i++) {
         String s = a[i];
-        if (s.equals("--pooled") || s.equals("--test-worker")) {
-          continue;  // (a pooled process or a worker got its test on stdin: the repro names it below)
+        if (s.equals("--pooled") || s.equals("--test-worker") || s.equals("--prepare")) {
+          continue;  // (a pooled process or a worker got its test on stdin: the repro names it below; --prepare would run nothing)
         } else if (s.startsWith("--bundles") || List.of("--record", "--record-dir", "--record-size", "--record-fps", "--record-format").contains(s)) {
           i++;
         } else if (s.equals("-e") && i + 2 < a.length

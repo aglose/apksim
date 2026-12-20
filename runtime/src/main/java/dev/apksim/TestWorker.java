@@ -66,6 +66,11 @@ final class TestWorker {
       Description all = Description.createSuiteDescription("listing");
       for (Runner r : runners(tests, args)) all.addChild(r.getDescription());
       if (!all.getChildren().isEmpty()) Instrument.list(all, raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
+      try {
+        Prepare.await();  // (with --prepare: the units the other processes get after this need the caches)
+      } catch (InterruptedException e) {
+        throw new IOException("interrupted");
+      }
       done(out, first, cpuMillis());
       first = read(in);
     }
