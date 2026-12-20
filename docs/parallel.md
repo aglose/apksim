@@ -190,7 +190,7 @@ Times are kept from every kind of run, but only `--workers` uses them:
 A first run says nothing and runs as ever. A later one prints the line above, and its XML has the property `apksim.run.timings`
 = `remembered`. With `--workers` which tests share a process changes from run to run with or without times; the times also move the
 cuts inside a class. The XML says where each test ran, and `--replay-worker` runs a failed one after the same tests again. To plan
-several runs alike, give them one `--timings XML`, or `--timings off`.
+several runs alike, give them one `--timings XML` (it is never topped up with remembered times), or `--timings off`.
 
 **What is kept:** one JSON file a suite, `timings/TESTPACKAGE-HASH.times.json` in the state folder (`work/`, `~/.apksim`, or
 `$APKSIM_HOME`).
@@ -199,7 +199,7 @@ several runs alike, give them one `--timings XML`, or `--timings off`.
   shard) add to the same record. It is used once it knows four fifths of the tests about to run: the others count as the median, and from few tests that
   would be a guess.
 - A test's own seconds, its CPU seconds and, where it had a process to itself, that process's peak memory, apart for tests that shared a process and
-  tests that ran alone (cold code runs slower). A run takes the figure of its own kind, else the other. Only the seconds are used so far.
+  tests that ran alone, a single test rerun with `-e class C#m` too (cold code runs slower). A run takes the figure of its own kind, else the other. Only the seconds are used so far.
 - A test measured again moves halfway to the new figure: a run on a busy machine does not upset the plan, and a test that did change is
   three quarters known after two runs.
 - Passed and skipped tests only. One that failed ended early or waited out a timeout, so its last good time stays, and one that has

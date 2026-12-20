@@ -1374,20 +1374,27 @@ def check_remembered():
         here, count = os.path.join(d, "times"), [0]
         kept = suitetimes.Suite(here, "p.app", "p.app.test")
 
-        def run(what, *args, times=here, sc="remember", planned=False, status=0):
+        # instrument.py, saying what it tells accounting.py of the next run (check_limits checks the line that makes of it).
+        spy = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import accounting, instrument; was = accounting.Account.report\n"
+               "def report(*a, **k):\n    print('promised:', k['kept'], file=sys.stderr)\n    return was(*a, **k)\n"
+               "accounting.Account.report = report; sys.exit(instrument.main())")
+
+        def run(what, *args, times=here, sc="remember", planned=False, status=0, promised=None):
             """One run: the tests in the order they ran, each process's on a line of its own in `calls`. [planned]: whether
-            the last times are to plan it."""
+            the last times are to plan it. [promised]: whether it may say that they plan the next."""
             count[0] += 1
             state = os.path.join(d, str(count[0]))
             os.mkdir(state)
             xml = os.path.join(state, "out.xml")
             env = dict(os.environ, CHECK_SCENARIO=sc, CHECK_DIR=state, APKSIM_TIMINGS=times)
             env.pop("APKSIM_JOBS", None)
-            r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim",
+            r = subprocess.run([sys.executable, "-c", spy, HERE, "--apksim",
                                 f"{sys.executable} {os.path.abspath(sys.argv[0])} --fake", *apks, "--xml", xml, *args],
                                env=env, cwd=d, capture_output=True, text=True, timeout=240)
             if r.returncode != status or "Traceback" in r.stderr:
                 out.append(f"{what}: exit {r.returncode}: {r.stderr[-600:]}")
+            if promised is not None and f"promised: {promised}\n" not in r.stderr:
+                out.append(f"{what}: should {'' if promised else 'not '}say that the next run is planned by its times")
             if r.stderr.count(line) != planned or ('"apksim.run.timings" value="remembered"' in read(xml)) != planned:
                 out.append(f"{what}: {'not ' if planned else ''}planned by the last times: {r.stderr[:600]}")
             return read(os.path.join(state, "ran")).split(), read(os.path.join(state, "calls")).splitlines()
@@ -1400,11 +1407,16 @@ def check_remembered():
         first = ["p.C002"] * 3
         classes = lambda tests: [t.split("#")[0] for t in tests]
         one = ("--workers", "1")
-        check("the first run", run("the first run", *one)[0], suite)
+        check("the first run", run("the first run", *one, promised=True)[0], suite)
         check("tests remembered", sorted("#".join(t) for t in kept.read()), suite)
         check("the second run starts with", classes(run("the second run", *one, planned=True)[0])[:3], first)
         was = read(kept.path)
-        check("--timings off", run("--timings off", *one, "--timings", "off")[0], suite)
+        check("--timings off", run("--timings off", *one, "--timings", "off", promised=False)[0], suite)
+        with open(os.path.join(d, "empty.xml"), "w") as f:
+            f.write("<testsuite/>")
+        check("--timings with no times in it",
+              run("--timings with no times in it", *one, "--timings", os.path.join(d, "empty.xml"), promised=False)[0], suite)
+        was = read(kept.path)
         check("APKSIM_TIMINGS=off", run("APKSIM_TIMINGS=off", *one, times="off")[0], suite)
         check("the record after runs without", (read(kept.path), os.path.exists(os.path.join(d, "off"))), (was, False))
         check("--isolate", run("--isolate", "--isolate", "-j", "1")[0], suite)  # (it keeps them, and does not use them)
@@ -1413,14 +1425,17 @@ def check_remembered():
             out.append(f"a test's own seconds, its CPU and memory: {known}")
         # What must be cut the same everywhere: a matrix's machines (one with times of its own, one without), hash shards.
         for how in (("--workers", "1"), ("--isolate", "-j", "1"), ("--isolate", "-j", "1", "--group-size", "2")):
-            parts = [run(f"{how[0]} --shard {i}", *how, "--shards", "2", "--shard", str(i), times=t)[0]
+            parts = [run(f"{how[0]} --shard {i}", *how, "--shards", "2", "--shard", str(i), times=t, promised=False)[0]
                      for i, t in enumerate((here, os.path.join(d, "other")))]
             check(f"{' '.join(how)} on two machines", sorted(parts[0] + parts[1]), suite)
         check("--shards 3", len(run("--shards 3", "--shards", "3")[1]), 3)  # (and no listing)
         run("one process")
         # A failed test's time is not kept, and few times known plan nothing.
         few = suitetimes.Suite(os.path.join(d, "few"), "p.app", "p.app.test")
-        run("a failure", *one, "-e", "class", "p.C002", times=few.where, sc="remember-fails", status=1)
+        run("a failure", *one, "-e", "class", "p.C002", times=few.where, sc="remember-fails", status=1, promised=False)
+        run("one test", "-e", "class", "p.C001#m0", times=os.path.join(d, "single"))
+        check("one test in a process is alone", [sorted(v) for v in suitetimes.Suite(os.path.join(d, "single"), "p.app", "p.app.test")
+                                                 .read().values()], [["alone", "day"]])
         check("a failed test's time", sorted(m for _, m in few.read()), ["m0", "m2"])
         check("with two times known", run("with two times known", *one, times=few.where)[0], suite)
         run("with every time known", *one, times=few.where, planned=True)
@@ -1457,6 +1472,12 @@ def check_remembered():
                                     HERE, many.where, str(n)]) for n in range(8)]
         check("eight runs at once", [p.wait(60) for p in adders], [0] * 8)
         check("their tests", len(many.read()), 80)
+        made, mkdir = suitetimes.Suite(os.path.join(d, "made"), "p.app", "p.app.test"), os.mkdir
+        os.mkdir = lambda path, *a: (mkdir(path, *a), mkdir(path, *a))  # (another run makes the folder just before this one)
+        try:
+            check("a folder made by another run meanwhile", made.add({("p.C0", "m0"): ("shared", [1.0, None, None])}), True)
+        finally:
+            os.mkdir = mkdir
         t = ("p.C0", "m0")
         many.add({t: ("shared", [2.0, 4.0, None])})
         many.add({t: ("alone", [9.0, None, 300.0])})

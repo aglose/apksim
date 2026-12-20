@@ -103,8 +103,10 @@ class Suite:
         kept."""
         today = int(time.time() // 86400) if today is None else today
         try:
-            if not os.path.isdir(self.where):
+            try:
                 os.mkdir(self.where)  # (not the state folder itself: a checkout that only holds the scripts has none)
+            except FileExistsError:  # (asking first would lose the times of one of two runs that both make it)
+                pass
             with open(os.path.join(self.where, "lock"), "a") as lock:
                 late = time.monotonic() + LOCK_SECONDS
                 while True:  # (not a blocking flock: a run stopped with the lock must not hold up this one's end)

@@ -1625,13 +1625,19 @@ def size_run_on(a, error, size):
 KNOWN_SHARE = 0.8  # of the tests to run: with fewer known, remembered times plan nothing
 
 
+def enough(known, tests):
+    """Whether remembered times know enough of [tests] to plan them."""
+    return sum(t in known for t in tests) >= max(1, KNOWN_SHARE * len(tests))
+
+
 def recalled(a, tests, alone):
     """The times --workers plans [tests] by when no --timings were given: what earlier runs of this suite took, as --timings
     would have them, {(class, method): seconds}; or {}. [alone]: whether a test gets a process of its own.
 
     Not for --shards N --shard I: the machines of a CI matrix must all cut the suite alike, and each remembers times of its
-    own, so tests would be lost. Nor do --shards and --isolate ask (docs/parallel.md "Remembered times" says why)."""
-    if a.shards > 1 or not REMEMBERED[0]:
+    own, so tests would be lost. Nor do --shards and --isolate ask (docs/parallel.md "Remembered times" says why). Nor when
+    the --timings given have no time in them: they pin the plan all the same."""
+    if a.shards > 1 or a.timings or not REMEMBERED[0]:
         return {}
     known, out = REMEMBERED[0].read(), {}
     tests = [t for t in tests if t not in IGNORED]
@@ -1639,7 +1645,7 @@ def recalled(a, tests, alone):
         if t in known:  # (a figure of the other kind when there is none of this one: better than the median)
             of = known[t].get("alone" if alone(t) else "shared") or known[t].get("shared") or known[t]["alone"]
             out[t] = of[0] + (workers.ALONE_SECONDS if alone(t) else 0)
-    if len(out) < max(1, KNOWN_SHARE * len(tests)):
+    if not enough(out, tests):
         return {}
     RECALLED[0] = True
     print("balanced by this suite's last times (--timings off: in the suite's order)", file=sys.stderr)
@@ -1647,11 +1653,13 @@ def recalled(a, tests, alone):
 
 
 def remember(a, results):
-    """Adds this run's test times to the suite's record: whether it did. Those of tests that passed or were skipped: one
-    that failed ended early, or waited out a timeout."""
+    """Adds this run's test times to the suite's record: whether the same --workers run would now be planned by it. Those of
+    tests that passed or were skipped: one that failed ended early, or waited out a timeout."""
     if not REMEMBERED[0] or any(k == "log" for k, _ in a.e):  # (-e log true only lists)
         return False
     apart, ran = [re.compile(rx) for rx in a.isolate_classes], {}
+    # A plain run's or a shard's process that ran one test (`-e class C#m`): its code was cold too.
+    single = {t for turn in ACCOUNT.turns if len(turn.tests) == 1 for t in turn.tests} if not a.isolate and not a.workers else ()
     for c, m, status, _, seconds in results:
         t = (c, m)
         if status not in ("passed", "skipped") or seconds is None or not c or m in (None, "null"):
@@ -1663,9 +1671,10 @@ def remember(a, results):
             seconds = PHASES[t][1]
         cells = [(cell, n) for cell, n in CPU.get(t, ()) if cell[0] is not None and t not in RETRIED]  # (all its attempts')
         peaks = [cell[1] for cell, _ in cells if alone and cell[1] is not None]
-        ran[t] = ("alone" if alone else "shared",
+        ran[t] = ("alone" if alone or t in single else "shared",
                   [seconds, sum(cell[0] / n for cell, n in cells) if cells else None, max(peaks, default=None)])
-    return bool(ran) and REMEMBERED[0].add(ran)
+    return bool(ran) and REMEMBERED[0].add(ran) and a.shards == 1 and not a.timings \
+        and enough(REMEMBERED[0].read(), {r[:2] for r in results} - IGNORED)
 
 
 def start_pool(a, passthrough):
@@ -1679,7 +1688,7 @@ def start_pool(a, passthrough):
 
 def what_bounded(a, timings, kept=False):
     """Prints the block that says what bounded the run (accounting.py) on stderr: its figures as (name, value)
-    pairs, for the XML, or None when no test ran. [kept]: the next run is planned by this one's times. It only observes: an
+    pairs, for the XML, or None when no test ran. [kept]: the same run again is planned by this one's times. It only observes: an
     error in it is reported, and the run's result stands."""
     if a.isolate:
         slots, flag = a.j, "-j"
