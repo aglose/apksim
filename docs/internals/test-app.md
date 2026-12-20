@@ -37,6 +37,11 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   Its `probe` module (`dev.apksim.probe`, no libraries) is the device-difference probe as a running app: it reads the getters of
   `probe/src/shared`, which `:app`'s androidTest compiles too, from its application context and its Activity, prints them and
   exits (`./gradlew :probe:assembleDebug`; `scripts/device-probe-check.py`, docs/conformance.md).
+  Its `plugin` module (`dev.apksim.plugin`, plain Java) is code loaded at run time: `:app`'s `pluginAsset` task puts its
+  APK into the test APK's assets as `plugin.apk`, and `DexLoadingTest` hands it to each of Android's DEX class loaders
+  as an APK, as bare `.dex` files and as buffers (translator-and-caches.md "Code loaded at run time"). The test APK has
+  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. Building `:app:assembleDebugAndroidTest`
+  builds it; it is never installed.
   Its `webrtc` module (`dev.apksim.webrtc`, stream-webrtc-android) is an app of its own because the test app must stay
   without org.webrtc (media.md "Video"): one peer connection sends another H.264 (`ClipEncoder`, a Java encoder that
   hands out the frames of `pattern.h264`, as libwebrtc has no software H.264), or `webrtc://whep?url=URL` plays a WHEP

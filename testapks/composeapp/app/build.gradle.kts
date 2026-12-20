@@ -80,6 +80,35 @@ kotlin {
   jvmToolchain(17)
 }
 
+// The :plugin module's APK as the test APK's asset "plugin.apk": code that DexLoadingTest loads at run time.
+abstract class PluginAsset : DefaultTask() {
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val apk: RegularFileProperty
+
+  @get:OutputDirectory
+  abstract val out: DirectoryProperty
+
+  @TaskAction
+  fun copy() {
+    val dir = out.get().asFile
+    dir.deleteRecursively()
+    dir.mkdirs()
+    apk.get().asFile.copyTo(dir.resolve("plugin.apk"))
+  }
+}
+
+val pluginAsset = tasks.register<PluginAsset>("pluginAsset") {
+  dependsOn(":plugin:assembleDebug")
+  apk.set(project(":plugin").layout.buildDirectory.file("outputs/apk/debug/plugin-debug.apk"))
+}
+
+androidComponents {
+  onVariants { variant ->
+    variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(pluginAsset, PluginAsset::out)
+  }
+}
+
 dependencies {
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)

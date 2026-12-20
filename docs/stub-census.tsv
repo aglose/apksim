@@ -5827,20 +5827,20 @@ com.google.security.cryptauth.lib.securegcm.ukey2.D2DHandshakeContext	is_handsha
 com.google.security.cryptauth.lib.securegcm.ukey2.D2DHandshakeContext	parse_handshake_message	(J[B)V	unshadowed	internal
 com.google.security.cryptauth.lib.securegcm.ukey2.D2DHandshakeContext	to_connection_context	(J)J	unshadowed	internal
 dalvik.system.BaseDexClassLoader	computeClassLoaderContextsNative	()[Ljava/lang/String;	unshadowed	internal
-dalvik.system.DexFile	closeDexFile	(Ljava/lang/Object;)Z	unshadowed	internal
-dalvik.system.DexFile	defineClassNative	(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;Ldalvik/system/DexFile;)Ljava/lang/Class;	unshadowed	internal
-dalvik.system.DexFile	getClassNameList	(Ljava/lang/Object;)[Ljava/lang/String;	unshadowed	internal
+dalvik.system.DexFile	closeDexFile	(Ljava/lang/Object;)Z	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
+dalvik.system.DexFile	defineClassNative	(Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/Object;Ldalvik/system/DexFile;)Ljava/lang/Class;	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
+dalvik.system.DexFile	getClassNameList	(Ljava/lang/Object;)[Ljava/lang/String;	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
 dalvik.system.DexFile	getDexFileOptimizationStatus	(Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;	unshadowed	internal
 dalvik.system.DexFile	getDexFileOutputPaths	(Ljava/lang/String;Ljava/lang/String;)[Ljava/lang/String;	unshadowed	public
 dalvik.system.DexFile	getDexOptNeeded	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)I	unshadowed	public
 dalvik.system.DexFile	getNonProfileGuidedCompilerFilter	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 dalvik.system.DexFile	getSafeModeCompilerFilter	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
-dalvik.system.DexFile	getStaticSizeOfDexFile	(Ljava/lang/Object;)J	unshadowed	internal
+dalvik.system.DexFile	getStaticSizeOfDexFile	(Ljava/lang/Object;)J	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
 dalvik.system.DexFile	isBackedByOatFile	(Ljava/lang/Object;)Z	unshadowed	internal
-dalvik.system.DexFile	isDexOptNeeded	(Ljava/lang/String;)Z	shadowed-by org.robolectric.shadows.ShadowDexFile	public
+dalvik.system.DexFile	isDexOptNeeded	(Ljava/lang/String;)Z	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	public
 dalvik.system.DexFile	isOptimizedCompilerFilter	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.DexFile	isProfileGuidedCompilerFilter	(Ljava/lang/String;)Z	unshadowed	public
-dalvik.system.DexFile	isReadOnlyJavaDclEnforced	()Z	unshadowed	public
+dalvik.system.DexFile	isReadOnlyJavaDclEnforced	()Z	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	public
 dalvik.system.DexFile	isValidCompilerFilter	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.DexFile	isVerifiedCompilerFilter	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.DexFile	openDexFileNative	(Ljava/lang/String;Ljava/lang/String;ILjava/lang/ClassLoader;[Ldalvik/system/DexPathList$Element;)Ljava/lang/Object;	unshadowed	internal

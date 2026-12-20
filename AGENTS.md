@@ -62,8 +62,8 @@ comment that sends you to AGENTS.md for something not in this file means these n
 - `instrumentation-tests.md`: "Instrumentation tests": `--instrument`, `scripts/instrument.py` (shards, isolation,
   timeouts, affected tests), failure bundles, test movies, UiAutomator, the device behaviours a test run needs
   (clocks, `--realtime-clock`, Compose, Room, Mockito...), the UiAutomator engine, the device-difference probe.
-- `translator-and-caches.md`: `AppClasses`, `ApkCache`, `ClassCache`, the `dex/` translator, "Debugging app code"
-  (`--debug`, JDI traces).
+- `translator-and-caches.md`: `AppClasses`, `ApkCache`, `ClassCache`, the `dex/` translator, "Code loaded at run
+  time" (`DexLoading`: DexClassLoader and the like), "Debugging app code" (`--debug`, JDI traces).
 - `robolectric-overrides.md`: direct call sites (`InvokeDynamicSupport`), the gap tripwire (`Gaps`), apksim's copies
   of `ActivityController`, `CppAssetManager2`, `CppApkAssets`, `MappedResources`.
 - `rendering.md`: `HwRenderer`, AGSL→Metal (`gpu/`), `GpuRenderNode`, `GpuBitmaps`, "GLES" (offscreen, EGL).
