@@ -8,6 +8,7 @@ import dalvik.system.DexFile
 import dalvik.system.InMemoryDexClassLoader
 import dalvik.system.PathClassLoader
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
 import java.util.concurrent.Callable
@@ -31,7 +32,9 @@ import org.junit.runner.RunWith
  * delivery, dexmaker and SDKs that download their code all end in one of these. The expectations were read on an
  * API 37 emulator, but for those added once it had gone, which are libcore's source read: the form of a resource's
  * URL, DelegateLastClassLoader's platform, parent and resource lookups, the app's own APK as a DexFile, files of one
- * path that need each other, a buffer's position, a broken file, and a plugin's own copy of a library.
+ * path that need each other, a buffer's position, a broken file, and a plugin's own copy of a library; and all of what
+ * follows: files put on the app's own path by reflection, native libraries of a loader's own, the system class loader,
+ * checksums, containers (the DEX format's specification) and close().
  */
 @RunWith(AndroidJUnit4::class)
 class DexLoadingTest {
@@ -54,6 +57,7 @@ class DexLoadingTest {
   /** The plugin's APK as a file. Read-only, as Android 14 asks of code loaded at run time. */
   private fun pluginApk(name: String = "plugin.apk", readOnly: Boolean = true): File {
     val file = File(dir, name)
+    if (file.exists()) return file  // asked for twice in a test, and not to be written again
     instrumentation.context.assets.open("plugin.apk").use { from -> file.outputStream().use { from.copyTo(it) } }
     if (readOnly) assertTrue(file.setReadOnly())
     return file
@@ -284,12 +288,314 @@ class DexLoadingTest {
     assertTrue(refused.message, refused.message!!.contains("Writable dex file"))
   }
 
+  // ---- Files put on the app's own loader's path by reflection (SplitCompat, hot fixes, the old MultiDex library)
+
+  private fun field(of: Any, name: String): java.lang.reflect.Field {
+    var c: Class<*>? = of.javaClass
+    while (c != null) {
+      c.declaredFields.firstOrNull { it.name == name }?.let { return it.apply { isAccessible = true } }
+      c = c.superclass
+    }
+    throw NoSuchFieldException("$name in ${of.javaClass}")
+  }
+
+  /** The loader an app patches: its Context's. */
+  private val appLoader: ClassLoader get() = instrumentation.targetContext.classLoader
+
+  /** The plugin's path elements, as these libraries make them: those of a loader over its file. */
+  private fun pluginElements(): Array<*> {
+    val loader = DexClassLoader(pluginApk().path, null, null, host)
+    val pathList = field(loader, "pathList").get(loader)!!
+    return field(pathList, "dexElements").get(pathList) as Array<*>
+  }
+
+  /** The app's loader's elements with [change] made, until [block] is done. */
+  private fun <T> patched(change: (Array<*>) -> List<Any?>, block: () -> T): T {
+    val pathList = field(appLoader, "pathList").get(appLoader)!!
+    val elements = field(pathList, "dexElements")
+    val before = elements.get(pathList) as Array<*>
+    val after = change(before)
+    val array = java.lang.reflect.Array.newInstance(before.javaClass.componentType!!, after.size)
+    after.forEachIndexed { i, e -> java.lang.reflect.Array.set(array, i, e) }
+    elements.set(pathList, array)
+    try {
+      return block()
+    } finally {
+      elements.set(pathList, before)
+    }
+  }
+
+  @Test
+  fun theAppsLoaderIsAPathClassLoader() {
+    val loader = appLoader
+    assertEquals(PathClassLoader::class.java, loader.javaClass)
+    assertSame(loader, instrumentation.targetContext.applicationContext.classLoader)
+    assertSame("the app's classes are the ones its code uses", MainActivity::class.java, loader.loadClass(MainActivity::class.java.name))
+    assertThrows(ClassNotFoundException::class.java) { loader.loadClass("dev.apksim.plugin.Missing") }
+    val pathList = field(loader, "pathList").get(loader)!!
+    val elements = field(pathList, "dexElements").get(pathList) as Array<*>
+    assertTrue("$pathList", elements.isNotEmpty())
+    assertTrue("$pathList", "$pathList".contains(instrumentation.targetContext.packageCodePath))
+    // The libraries' folder, which hot fixes put theirs before.
+    val directories = field(pathList, "nativeLibraryDirectories").get(pathList) as List<*>
+    assertTrue("$directories", directories.contains(File(instrumentation.targetContext.applicationInfo.nativeLibraryDir)))
+    assertNotNull((loader as PathClassLoader).findLibrary("loaderfixture"))
+    assertNull(loader.findLibrary("nosuchlibrary"))
+    // The app's APK is on one path, not two: its service file is listed once (the test APK has another of that name).
+    val services = loader.getResources("META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory").toList()
+    val texts = services.map { url -> url.openStream().use { it.reader().readText() } }
+    assertTrue("$services", texts.isNotEmpty())
+    assertEquals("$services", texts.distinct(), texts)
+  }
+
+  @Test
+  fun filesPutOnTheAppsPathAreFound() {
+    val plugin = pluginElements()
+    assertThrows(ClassNotFoundException::class.java) { appLoader.loadClass(ADDED) }
+    patched({ own -> own.toList() + plugin }) {
+      // Through the Context's loader...
+      val added = appLoader.loadClass(ADDED)
+      @Suppress("UNCHECKED_CAST")
+      assertEquals("added+helper", (added.getDeclaredConstructor().newInstance() as Callable<String>).call())
+      assertSame("the app's own loader defines it", MainActivity::class.java.classLoader, added.classLoader)
+      assertSame(added, appLoader.loadClass(ADDED))
+      // ...and from the app's code, which names no loader.
+      assertEquals("plugin", Class.forName(BY_NAME).getMethod("who").invoke(null))
+      // Last on the path, so the app's own class of a name wins.
+      assertEquals("host", Class.forName(KEPT).getMethod("who").invoke(null))
+      assertEquals("plugin resource", appLoader.getResourceAsStream(RESOURCE)!!.use { it.reader().readText() }.trim())
+    }
+    assertNull(appLoader.getResource(RESOURCE))
+  }
+
+  @Test
+  fun multiDexHasNothingToInstall() {
+    // What androidx.multidex reads before it unpacks an APK's DEX files onto the app's path.
+    val version = DexClassLoader(pluginApk().path, null, null, host).loadClass("androidx.multidex.VmVersion").getMethod("get").invoke(null)
+    assertEquals("2.1.0", version)
+  }
+
+  @Test
+  fun filesPutFirstReplaceClasses() {
+    val plugin = pluginElements()
+    patched({ own -> plugin.toList() + own }) {
+      assertEquals("plugin", Class.forName(REPLACED).getMethod("who").invoke(null))
+    }
+  }
+
+  // ---- Native libraries on a loader's path
+
+  /** The plugin APK's libraries for this machine in a folder, as a plugin framework unpacks them. */
+  private fun pluginLibraries(folder: String): File {
+    val out = File(dir, folder)
+    assertTrue(out.mkdirs())
+    ZipFile(pluginApk("$folder.apk")).use { zip ->
+      zip.entries().asSequence().filter { it.name.startsWith("lib/${ABI}/") }.forEach { entry ->
+        File(out, entry.name.substringAfterLast('/')).outputStream().use { to -> zip.getInputStream(entry).use { it.copyTo(to) } }
+      }
+    }
+    assertTrue("${out.list()?.toList()}", File(out, "libpluginfixture.so").exists())
+    return out
+  }
+
+  private fun native(loader: ClassLoader) = loader.loadClass("dev.apksim.plugin.PluginNative")
+
+  private fun load(natives: Class<*>, name: String, method: String = "load") {
+    try {
+      natives.getMethod(method, String::class.java).invoke(null, name)
+    } catch (e: InvocationTargetException) {
+      throw e.cause!!
+    }
+  }
+
+  private fun assertPluginNatives(natives: Class<*>) {
+    // 2 of its own, 40 of the library it needs: the plugin's libonloadgrand.so, though the app has one of that name.
+    assertEquals(42, natives.getMethod("answer").invoke(null))
+    assertEquals(14, natives.getMethod("registered", Int::class.java).invoke(null, 7))
+    assertEquals(1, natives.getMethod("loads").invoke(null))
+  }
+
+  @Test
+  fun aLoadersLibraryPathIsLookedIn() {
+    val libraries = pluginLibraries("libs1")
+    val loader = DexClassLoader(pluginApk().path, null, libraries.path, host)
+    assertEquals(File(libraries, "libpluginfixture.so").path, loader.findLibrary("pluginfixture"))
+    assertNull(loader.findLibrary("nosuchlibrary"))
+    val natives = native(loader)
+    load(natives, "pluginfixture")
+    assertPluginNatives(natives)
+    // Loaded once, however often it is asked for.
+    load(natives, "pluginfixture", "loadThroughRuntime")
+    assertEquals(1, natives.getMethod("loads").invoke(null))
+    // The app's own library of the name the plugin's other one has is still the app's.
+    System.loadLibrary("onloadgrand")
+  }
+
+  @Test
+  fun aLibraryInsideTheApkIsLoaded() {
+    val apk = pluginApk("inside.apk")
+    val path = "${apk.path}!/lib/${ABI}"
+    val loader = PathClassLoader(apk.path, path, host)
+    assertEquals("$path/libpluginfixture.so", loader.findLibrary("pluginfixture"))
+    val natives = native(loader)
+    load(natives, "pluginfixture")
+    assertPluginNatives(natives)
+  }
+
+  @Test
+  fun aLibraryIsLoadedByItsPath() {
+    val libraries = pluginLibraries("libs2")
+    // No library path: the plugin gives the file itself.
+    val natives = native(DexClassLoader(pluginApk().path, null, null, host))
+    // (The library it needs first: without a library path nothing says where that is.)
+    load(natives, File(libraries, "libonloadgrand.so").path, "loadFile")
+    load(natives, File(libraries, "libpluginfixture.so").path, "loadFile")
+    assertPluginNatives(natives)
+  }
+
+  @Test
+  fun aLibraryNotOnTheLoadersPathIsNotFound() {
+    val loader = DexClassLoader(pluginApk().path, null, null, host)
+    // The app has libloaderfixture.so, and a loader is not asked for its parent's libraries.
+    val error = assertThrows(UnsatisfiedLinkError::class.java) { load(native(loader), "loaderfixture") }
+    assertTrue(error.message, error.message!!.endsWith("couldn't find \"libloaderfixture.so\""))
+  }
+
+  @Test
+  fun oneLoaderHasALibraryAtATime() {
+    val libraries = pluginLibraries("libs3")
+    val first = native(DexClassLoader(pluginApk().path, null, libraries.path, host))
+    val second = native(DexClassLoader(pluginApk("second.apk").path, null, libraries.path, host))
+    load(first, "pluginfixture")
+    val error = assertThrows(UnsatisfiedLinkError::class.java) { load(second, "pluginfixture") }
+    assertTrue(error.message, error.message!!.contains("already opened by ClassLoader"))
+    // A copy of its own is another library, with its own state.
+    val copy = native(DexClassLoader(pluginApk("third.apk").path, null, pluginLibraries("libs4").path, host))
+    load(copy, "pluginfixture")
+    assertPluginNatives(copy)
+    assertPluginNatives(first)
+  }
+
+  // ---- What a loader sees through its parent
+
+  @Test
+  fun theSystemLoaderHasNothingOfTheApp() {
+    val system = ClassLoader.getSystemClassLoader()
+    assertSame(system, ClassLoader.getSystemClassLoader())
+    assertNotSame(system, appLoader)
+    assertSame(android.util.Base64::class.java, system.loadClass("android.util.Base64"))
+    assertSame(String::class.java, system.loadClass("java.lang.String"))
+    assertThrows(ClassNotFoundException::class.java) { system.loadClass(MainActivity::class.java.name) }
+    assertThrows(ClassNotFoundException::class.java) { system.loadClass(DexLoadingTest::class.java.name) }
+    val loader = DexClassLoader(pluginApk().path, null, null, system)
+    assertEquals("the test APK's class of that name is not seen", "plugin", who(loader))
+    assertThrows(ClassNotFoundException::class.java) { loader.loadClass(MainActivity::class.java.name) }
+    assertEquals(GREETING, greet(loader))
+    val last = DelegateLastClassLoader(pluginApk().path, system)
+    assertThrows(ClassNotFoundException::class.java) { last.loadClass(MainActivity::class.java.name) }
+    assertEquals(GREETING, greet(last))
+  }
+
+  @Test
+  fun aPluginsOwnCopyOfALibrary() {
+    // Which copy a loader answers with. Its own, for a loader that looks in its own files before its parent, and for
+    // one whose parents do not lead to the app.
+    val apk = pluginApk().path
+    val own = listOf(DelegateLastClassLoader(apk, host), DelegateLastClassLoader(apk, ClassLoader.getSystemClassLoader()),
+      DexClassLoader(apk, null, null, ClassLoader.getSystemClassLoader()), PathClassLoader(apk, ClassLoader.getSystemClassLoader()))
+    for (loader in own) assertEquals("$loader", "plugin", loader.loadClass(LIBRARY).getMethod("who").invoke(null))
+    // Its parent's, when that has one, for one that asks the app's loader first. No device's app has this one unless it
+    // brings it; apksim's runtime does (docs/internals/translator-and-caches.md), and then the two are the same class.
+    for (loader in listOf(DexClassLoader(apk, null, null, host), PathClassLoader(apk, host))) {
+      val found = loader.loadClass(LIBRARY)
+      val parents = runCatching { host.loadClass(LIBRARY) }.getOrNull()
+      if (parents != null) assertSame(parents, found) else assertEquals("plugin", found.getMethod("who").invoke(null))
+    }
+  }
+
+  // ---- The files themselves
+
+  @Test
+  fun aDamagedFileIsRefused() {
+    val whole = pluginDex().last()
+    // One byte of the data, the header and its tables untouched: only the checksum tells.
+    val damaged = whole.copyOf().also { it[it.size - 100] = (it[it.size - 100] + 1).toByte() }
+    val file = File(dir, "damaged.dex").apply {
+      writeBytes(damaged)
+      assertTrue(setReadOnly())
+    }
+    @Suppress("DEPRECATION")
+    val refused = assertThrows(IOException::class.java) { DexFile(file) }
+    assertTrue(refused.message, refused.message!!.contains("Bad checksum"))
+    assertThrows(ClassNotFoundException::class.java) { InMemoryDexClassLoader(ByteBuffer.wrap(damaged), host).loadClass(GREETER) }
+    // The path's other files still answer.
+    assertEquals(GREETING, greet(DexClassLoader(file.path + File.pathSeparator + pluginApk().path, null, null, host)))
+  }
+
+  @Test
+  fun aContainerHoldsSeveralFiles() {
+    val container = DexContainer.of("dev.apksim.container.One" to "one", "dev.apksim.container.Two" to "two")
+    val file = File(dir, "container.dex").apply {
+      writeBytes(container)
+      assertTrue(setReadOnly())
+    }
+    fun said(loader: ClassLoader, name: String) = loader.loadClass("dev.apksim.container.$name").getMethod("who").invoke(null)
+    for (loader in listOf(DexClassLoader(file.path, null, null, host), InMemoryDexClassLoader(ByteBuffer.wrap(container), host))) {
+      assertEquals("one", said(loader, "One"))
+      assertEquals("two", said(loader, "Two"))
+      val missing = assertThrows(ClassNotFoundException::class.java) { loader.loadClass("dev.apksim.container.Three") }
+      assertTrue("$missing", "$missing".contains("DexPathList["))  // the path's files, one from memory too
+    }
+    @Suppress("DEPRECATION")
+    val names = DexFile(file).run { entries().toList().also { close() } }
+    assertEquals(listOf("dev.apksim.container.One", "dev.apksim.container.Two"), names)
+    // Each file of it has its own checksum: the second's is not covered by the first's.
+    val damaged = container.copyOf().also { it[it.size - 6] = (it[it.size - 6] + 1).toByte() }
+    assertThrows(ClassNotFoundException::class.java) {
+      InMemoryDexClassLoader(ByteBuffer.wrap(damaged), host).loadClass("dev.apksim.container.One")
+    }
+  }
+
+  @Test
+  @Suppress("DEPRECATION")
+  fun aClosedFile() {
+    // Opened to be listed, and closed: nothing holds it any more.
+    val listed = DexFile(pluginApk())
+    assertTrue(listed.entries().toList().contains(GREETER))
+    listed.close()
+    assertNull(field(listed, "mInternalCookie").get(listed))
+    listed.close()
+    // Closed with classes loaded from it: they go on working.
+    val used = DexFile(pluginApk("used.apk"))
+    val loader = object : ClassLoader(host) {
+      override fun findClass(name: String): Class<*> = used.loadClass(name, this) ?: throw ClassNotFoundException(name)
+    }
+    val added = loader.loadClass("dev.apksim.plugin.Greeter")
+    assertSame(loader, added.classLoader)
+    assertEquals(GREETING, greet(loader))
+    used.close()
+    assertNotNull("in use: ART keeps it", field(used, "mInternalCookie").get(used))
+    assertEquals(GREETING.replace("inner1", "inner2"), greet(loader))
+    // A loader over the same file is not touched by any of it.
+    val other = DexClassLoader(pluginApk("other.apk").path, null, null, host)
+    val third = DexFile(File(dir, "other.apk"))
+    third.close()
+    assertEquals(GREETING, greet(other))
+  }
+
   private companion object {
     const val GREETER = "dev.apksim.plugin.Greeter"
     const val WHICH = "dev.apksim.plugin.Which"
     const val PING = "dev.apksim.plugin.Ping"
     const val PONG = "dev.apksim.plugin.part.Pong"
     const val LIBRARY = "org.objectweb.asm.Type"
+    /** The classes only the tests of the app's own path load (the plugin's `patch` package). */
+    /** This machine's, as the APK's lib/ folders name it. */
+    val ABI = if (System.getProperty("os.arch") == "aarch64") "arm64-v8a" else "x86_64"
+    const val ADDED = "dev.apksim.plugin.patch.Added"
+    const val BY_NAME = "dev.apksim.plugin.patch.ByName"
+    const val KEPT = "dev.apksim.plugin.patch.Kept"
+    const val REPLACED = "dev.apksim.plugin.patch.Replaced"
     const val RESOURCE = "dev/apksim/plugin/plugin.txt"
     /** static initializer, default-method super call, lambda and enum, inner class and static count, framework class. */
     const val GREETING = "static plugin:named warm inner1 ZGV4"

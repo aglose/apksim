@@ -3227,11 +3227,22 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", m.name(), m.descriptor(), false);
       return;
     }
-    if (opcode == INVOKESTATIC && owner.startsWith("com/sun/jna/") && "java/lang/System".equals(ownerName)
+    if (opcode == INVOKESTATIC && "java/lang/ClassLoader".equals(ownerName) && "getSystemClassLoader".equals(m.name())
+        && !owner.startsWith("net/bytebuddy/") && !owner.startsWith("org/mockito/")) {
+      // Android's has the platform's classes only, the JVM's the app's too (SystemLoader). Byte Buddy and Mockito run as
+      // they do on a JVM here (MockMakers) and look for their agent's classes in the JVM's.
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/SystemLoader", "get", m.descriptor(), false);
+      return;
+    }
+    if (opcode == INVOKESTATIC
+        && (owner.startsWith("com/sun/jna/") || owner.startsWith("androidx/multidex/") || owner.startsWith("android/support/multidex/"))
+        && "java/lang/System".equals(ownerName)
         && "getProperty".equals(m.name())
         && ("(Ljava/lang/String;)Ljava/lang/String;".equals(m.descriptor())
             || "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".equals(m.descriptor()))) {
-      // Android os.name/java.vm.name for JNA (Platform.isAndroid()); non-JNA code (e.g. Objenesis/Mockito) keeps HotSpot values.
+      // Android os.name/java.vm.name for JNA (Platform.isAndroid()), and java.vm.version for MultiDex, which unpacks the
+      // APK's DEX files onto the app's path (AppLoader) for a VM before 2.1; other code (e.g. Objenesis/Mockito) keeps
+      // HotSpot values.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
       return;
     }

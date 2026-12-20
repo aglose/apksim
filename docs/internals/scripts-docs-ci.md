@@ -63,6 +63,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ClassCacheKeyCheck` on the built jar, that what the key leaves out outside `dev/apksim/` are same-kind copies of
   keyed jars' classes and that the key changes with the Android jar's name and the JDK's release;
   translator-and-caches.md),
+  `dex-cache-check.sh` (ci.yml's `tests` leg; `APP TEST OUT [IMAGE]`: two launches of `DexLoadingTest` tests on one
+  state folder, where the second translates no class the app loads at run time and a class a hot fix replaced stays
+  replaced; a run that loads no code opens no cache for it; translator-and-caches.md "Code loaded at run time"),
   `check-class-cache-hints.sh` (CI quick check, `ClassCacheHintsCheck`: which load-hint lists `AppClasses.hintsUsable`
   takes, both rules at their bounds; a cache with no list of its own borrows the newest under another key by the
   list's own time, read only, its first save writes it, and its own list wins; opening sets its folder's and its

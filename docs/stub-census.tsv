@@ -5836,7 +5836,7 @@ dalvik.system.DexFile	getDexOptNeeded	(Ljava/lang/String;Ljava/lang/String;Ljava
 dalvik.system.DexFile	getNonProfileGuidedCompilerFilter	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 dalvik.system.DexFile	getSafeModeCompilerFilter	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 dalvik.system.DexFile	getStaticSizeOfDexFile	(Ljava/lang/Object;)J	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
-dalvik.system.DexFile	isBackedByOatFile	(Ljava/lang/Object;)Z	unshadowed	internal
+dalvik.system.DexFile	isBackedByOatFile	(Ljava/lang/Object;)Z	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
 dalvik.system.DexFile	isDexOptNeeded	(Ljava/lang/String;)Z	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	public
 dalvik.system.DexFile	isOptimizedCompilerFilter	(Ljava/lang/String;)Z	unshadowed	public
 dalvik.system.DexFile	isProfileGuidedCompilerFilter	(Ljava/lang/String;)Z	unshadowed	public
@@ -5846,7 +5846,7 @@ dalvik.system.DexFile	isVerifiedCompilerFilter	(Ljava/lang/String;)Z	unshadowed	
 dalvik.system.DexFile	openDexFileNative	(Ljava/lang/String;Ljava/lang/String;ILjava/lang/ClassLoader;[Ldalvik/system/DexPathList$Element;)Ljava/lang/Object;	unshadowed	internal
 dalvik.system.DexFile	openInMemoryDexFilesNative	([Ljava/nio/ByteBuffer;[[B[I[ILjava/lang/ClassLoader;[Ldalvik/system/DexPathList$Element;)Ljava/lang/Object;	unshadowed	internal
 dalvik.system.DexFile	setTrusted	(Ljava/lang/Object;)V	unshadowed	internal
-dalvik.system.DexFile	verifyInBackgroundNative	(Ljava/lang/Object;Ljava/lang/ClassLoader;)V	unshadowed	internal
+dalvik.system.DexFile	verifyInBackgroundNative	(Ljava/lang/Object;Ljava/lang/ClassLoader;)V	shadowed-by dev.apksim.DexLoading$ShadowSimDexFile	internal
 dalvik.system.NativeStart	main	([Ljava/lang/String;)V	unshadowed	internal
 dalvik.system.NativeStart	run	()V	unshadowed	internal
 dalvik.system.VMDebug	addApplication	(Ljava/lang/String;)V	unshadowed	public

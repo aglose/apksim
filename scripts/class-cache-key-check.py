@@ -38,9 +38,13 @@ TRANSLATOR = "dev/apksim/dex/"
 # translation or whether a kept one is used.
 ALLOWED = {
     "dev/apksim/AppClasses": {
+        "dev/apksim/AppLoader": "files the app put on its own path: whose classes answer, each file translated under its"
+                                " own key with what it asked about the others recorded (AppClasses.answer)",
+        "dev/apksim/AppLoader$Added": "the same",
         "dev/apksim/AppInfo": "the manifest's classes and the activity a launch starts: which classes to translate ahead",
         "dev/apksim/BaselineProfile": "the APK's baseline profile: which classes to translate ahead",
         "dev/apksim/MockMakers": "rewrites a resource the app's class loader serves, not a class",
+        "dev/apksim/ReplacedClasses": "names of classes not to load ahead",
         "dev/apksim/Splits": "which APKs' DEX files there are (a set of splits): each is keyed by its own CRC",
         "dev/apksim/Storage": "names temporary files",
     },

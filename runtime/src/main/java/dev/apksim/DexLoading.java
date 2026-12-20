@@ -32,10 +32,10 @@ import org.robolectric.annotation.RealObject;
  * defines the result in the loader the app made. Until this, the natives answered nothing and every class of such a
  * loader was "not found".
  *
- * <p>Not done: a class cache (each launch translates again what it loads of such files); native libraries from a
- * loader's library path; a loader whose parent is {@code ClassLoader.getSystemClassLoader()} sees the app's classes
- * here, and only the platform's on a device; a file is checked for its header and tables when it is opened, not for
- * its checksum or by ART's verifier; an opened file's bytes are freed when it is collected, not when it is closed.
+ * <p>The app's own loader, and files an app puts on its path, are {@link AppLoader}'s; the loader
+ * {@code ClassLoader.getSystemClassLoader()} gives the app is {@link SystemLoader}. Loaded classes are kept between
+ * launches ({@link ClassCache#atRunTime}). Not done: what ART's verifier would refuse beyond a file's header, tables and
+ * checksum; a file opened for a loader is freed with the loader, whatever is closed before.
  */
 final class DexLoading {
   private DexLoading() {}
@@ -44,29 +44,59 @@ final class DexLoading {
 
   /** What a {@code dalvik.system.DexFile} holds as its cookie: the DEX files of one path element, or of one loader's buffers. */
   static final class Opened {
-    private final List<ByteBuffer> dex;
+    /** The logical DEX files, each a view of the bytes with its header at the position; null until read, and once closed. */
+    private List<ByteBuffer> dex;
+    /** The bytes as they were mapped or allocated, to free. */
+    private List<ByteBuffer> whole;
     private final String name;
+    private final boolean cached;
+    private boolean closed;
     /** The translations by the loader that defines them: nearly always one, the loader that opened the file. */
     private final Map<ClassLoader, AppClasses> byLoader = new WeakHashMap<>();
 
-    Opened(List<ByteBuffer> dex, String name) {
+    private Opened(List<ByteBuffer> whole, List<ByteBuffer> dex, String name, boolean cached) {
+      this.whole = whole;
       this.dex = dex;
       this.name = name;
+      this.cached = cached;
     }
 
+    /** The app's own APK on its own loader's path: read only if something asks, which the loader itself never does. */
+    static Opened later(String name) {
+      return new Opened(null, null, name, true);
+    }
+
+    private List<ByteBuffer> dex() {
+      if (dex == null && !closed) {
+        try {
+          whole = read(name);
+          dex = logicalFiles(whole, name);
+        } catch (IOException e) {
+          throw new java.io.UncheckedIOException(e);
+        }
+      }
+      return dex;
+    }
+
+    /** The files' classes for that loader, or null: closed. */
     synchronized AppClasses classes(ClassLoader loader) {
-      // Each loader gets buffers of its own: a DEX reader keeps a position of its own, the bytes are shared.
-      return byLoader.computeIfAbsent(loader, l -> {
-        List<ByteBuffer> views = new ArrayList<>(dex.size());
+      if (closed) return null;
+      AppClasses c = byLoader.get(loader);
+      if (c == null) {
+        if (loader != SYSTEM) Natives.otherLoaders = true;
+        // Each loader gets buffers of its own: a DEX reader keeps a position of its own, the bytes are shared.
+        List<ByteBuffer> views = new ArrayList<>(dex().size());
         for (ByteBuffer b : dex) views.add(b.duplicate());
-        return AppClasses.loadedAtRunTime(views, l);
-      });
+        byLoader.put(loader, c = AppClasses.loadedAtRunTime(views, loader, cached));
+      }
+      return c;
     }
 
     /** Every class of the files, "a.b.C", in the files' order. */
-    String[] classNames() {
+    synchronized String[] classNames() {
+      if (closed) return new String[0];
       List<String> out = new ArrayList<>();
-      for (ByteBuffer b : dex) {
+      for (ByteBuffer b : dex()) {
         dev.apksim.dex.DexFile d = new dev.apksim.dex.DexFile(b.duplicate());
         for (int i = 0; i < d.classDefsSize; i++) {
           String type = d.className(i);
@@ -76,10 +106,27 @@ final class DexLoading {
       return out.toArray(new String[0]);
     }
 
-    long size() {
+    synchronized long size() {
       long n = 0;
-      for (ByteBuffer b : dex) n += b.capacity();
+      if (!closed && dex() != null) for (ByteBuffer b : whole) n += b.capacity();
       return n;
+    }
+
+    /**
+     * Frees the bytes, which HotSpot does not count towards collecting (an APK a class path scanner opens is tens of
+     * MB), unless a loader has read them: its classes go on being translated from them, and the bytes go with the
+     * loader. True when nothing holds them any more, as ART answers for a file no class was loaded from. Every other
+     * reader holds this lock for as long as it reads.
+     */
+    synchronized boolean close() {
+      if (closed) return true;
+      if (!byLoader.isEmpty()) return false;
+      closed = true;
+      List<ByteBuffer> buffers = whole;
+      whole = dex = null;
+      // These are the buffers allocated or mapped here: no view of them is left, and none was handed out.
+      if (buffers != null) for (ByteBuffer b : buffers) DirectBuffers.free(b);
+      return true;
     }
 
     @Override
@@ -89,7 +136,7 @@ final class DexLoading {
   }
 
   /** The DEX files of an APK or jar (classes.dex, classes2.dex, ... up to the first missing number, as ART reads them) or the file itself. */
-  private static Opened open(String sourceName, ClassLoader loader) throws IOException {
+  private static List<ByteBuffer> read(String sourceName) throws IOException {
     Path file = Path.of(sourceName);
     byte[] magic = new byte[4];
     try (InputStream in = Files.newInputStream(file)) {
@@ -115,7 +162,22 @@ final class DexLoading {
     } else {
       throw new IOException("Failed to open dex file '" + sourceName + "': neither a DEX file nor an archive");
     }
-    return opened(dex, sourceName, loader);
+    return dex;
+  }
+
+  /** The logical DEX files in these, or the IOException ART has for a file it cannot read. */
+  private static List<ByteBuffer> logicalFiles(List<ByteBuffer> whole, String name) throws IOException {
+    List<ByteBuffer> out = new ArrayList<>(whole.size());
+    for (ByteBuffer b : whole) {
+      String wrong;
+      try {
+        wrong = split(b, out);
+      } catch (RuntimeException e) {
+        throw new IOException("Failed to open dex file '" + name + "': " + e, e);
+      }
+      if (wrong != null) throw new IOException("Failed to open dex file '" + name + "': " + wrong);
+    }
+    return out;
   }
 
   /**
@@ -123,13 +185,9 @@ final class DexLoading {
    * (a download cut short, a file that is not DEX after its first bytes). With the loader that opens them, they are
    * its files from here on: a path's files are asked about each other's classes ({@link AppClasses#loadedAtRunTime}).
    */
-  private static Opened opened(List<ByteBuffer> dex, String name, ClassLoader loader) throws IOException {
+  private static Opened opened(List<ByteBuffer> whole, String name, ClassLoader loader, boolean cached) throws IOException {
     try {
-      for (ByteBuffer b : dex) {
-        String wrong = wrongWith(b);
-        if (wrong != null) throw new IOException("Failed to open dex file '" + name + "': " + wrong);
-      }
-      Opened opened = new Opened(dex, name);
+      Opened opened = new Opened(whole, logicalFiles(whole, name), name, cached);
       if (loader != null) opened.classes(loader);
       return opened;
     } catch (RuntimeException e) {
@@ -137,24 +195,66 @@ final class DexLoading {
     }
   }
 
-  /** What is wrong with a DEX file's header or where it says its tables are, or null. */
-  private static String wrongWith(ByteBuffer dex) {
-    ByteBuffer d = dex.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
-    long size = d.limit();
-    if (size < 0x70) return "shorter than a header";
-    if (d.get(0) != 'd' || d.get(1) != 'e' || d.get(2) != 'x' || d.get(3) != '\n' || d.get(7) != 0) return "bad magic";
-    if (d.getInt(0x28) != 0x12345678) return "bad endian tag";
-    if (Integer.toUnsignedLong(d.getInt(0x24)) < 0x70) return "bad header size";
-    long fileSize = Integer.toUnsignedLong(d.getInt(0x20));
-    if (fileSize > size) return "the header says " + fileSize + " bytes, the file has " + size;
+  /**
+   * Adds the logical DEX files in {@code whole} to {@code out}, each a view with its header at the position; what is
+   * wrong with one, or null. Up to version 040 a file is one; a container (version 041) is several, one behind the
+   * other, each {@code file_size} long and with offsets that all count from the container's start.
+   */
+  private static String split(ByteBuffer whole, List<ByteBuffer> out) {
+    ByteBuffer d = whole.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    d.clear();
+    for (int at = 0; ; ) {
+      String wrong = wrongWith(d, at);
+      if (wrong != null) return wrong;
+      ByteBuffer one = whole.duplicate().clear().position(at);
+      out.add(one);
+      if (version(d, at) < CONTAINER) return null;
+      long next = at + Integer.toUnsignedLong(d.getInt(at + 0x20));
+      if (next >= Integer.toUnsignedLong(d.getInt(at + 0x70))) return null;
+      at = (int) next;
+    }
+  }
+
+  private static final int CONTAINER = 41;
+
+  private static int version(ByteBuffer d, int at) {
+    int v = 0;
+    for (int i = 4; i < 7; i++) v = v * 10 + d.get(at + i) - '0';
+    return v;
+  }
+
+  /** What is wrong with a logical DEX file's header, where it says its tables are, or its checksum; or null. */
+  private static String wrongWith(ByteBuffer d, int at) {
+    long limit = d.limit();
+    if (limit - at < 0x70) return "shorter than a header";
+    if (d.get(at) != 'd' || d.get(at + 1) != 'e' || d.get(at + 2) != 'x' || d.get(at + 3) != '\n' || d.get(at + 7) != 0) return "bad magic";
+    if (d.getInt(at + 0x28) != 0x12345678) return "bad endian tag";
+    boolean container = version(d, at) >= CONTAINER;
+    int header = container ? 0x78 : 0x70;
+    if (Integer.toUnsignedLong(d.getInt(at + 0x24)) < header) return "bad header size";
+    long size = Integer.toUnsignedLong(d.getInt(at + 0x20));
+    if (size < header) return "bad file size (" + size + ")";
+    if (size > limit - at) return "the header says " + size + " bytes, the file has " + (limit - at);
+    if (container) {
+      if (limit - at < header) return "shorter than a header";
+      long all = Integer.toUnsignedLong(d.getInt(at + 0x70));
+      if (all > limit) return "the header says a container of " + all + " bytes, the file has " + limit;
+      if (at + size > all) return "a file ends after its container";
+      if (d.getInt(at + 0x74) != at) return "bad header offset";
+      limit = all;
+    }
     // {offset of the count, offset of the table's offset, bytes an item}: strings, types, protos, fields, methods, classes
     int[][] tables = {{0x38, 0x3c, 4}, {0x40, 0x44, 4}, {0x48, 0x4c, 12}, {0x50, 0x54, 8}, {0x58, 0x5c, 8}, {0x60, 0x64, 32}};
     for (int[] t : tables) {
-      long count = Integer.toUnsignedLong(d.getInt(t[0])), at = Integer.toUnsignedLong(d.getInt(t[1]));
-      if (count != 0 && at + count * t[2] > size) return "a table ends after the file";
+      long count = Integer.toUnsignedLong(d.getInt(at + t[0])), from = Integer.toUnsignedLong(d.getInt(at + t[1]));
+      if (count != 0 && from + count * t[2] > limit) return "a table ends after the file";
     }
-    if (Integer.toUnsignedLong(d.getInt(0x34)) + 4 > size) return "the map is after the file";
-    return null;
+    if (Integer.toUnsignedLong(d.getInt(at + 0x34)) + 4 > limit) return "the map is after the file";
+    // Adler-32 of all but the magic and itself. ART has no exception for a zero, or for a file it has seen before.
+    java.util.zip.Adler32 sum = new java.util.zip.Adler32();
+    sum.update(d.duplicate().limit((int) (at + size)).position(at + 12));
+    int said = d.getInt(at + 8);
+    return (int) sum.getValue() == said ? null : String.format("Bad checksum (%08x, expected %08x)", (int) sum.getValue(), said);
   }
 
   /** Off the heap: a DEX file can be tens of MB, and it is read for as long as its loader lives. */
@@ -207,7 +307,7 @@ final class DexLoading {
     }
   }
 
-  /** Whether the app's own loader (what {@code Context.getClassLoader()} is here) is among the loader's parents. */
+  /** Whether the loader of the app's classes is among the loader's parents ({@link AppLoader} has it for one). */
   private static boolean reachesApp(ClassLoader loader) {
     for (ClassLoader l = loader.getParent(); l != null; l = l.getParent()) {
       if (l == SYSTEM) return true;
@@ -218,7 +318,7 @@ final class DexLoading {
   /**
    * The platform's class of that name, or null: what Android's boot class loader would answer. Here the JDK's classes,
    * the framework's, and apksim's own with Robolectric's, which translated code and the framework call into. Not the
-   * app's or its test APK's, and not the libraries the runtime runs on (ASM, Bouncy Castle, ICU4J, JUnit...): no
+   * app's or its test APK's, and not the libraries the runtime runs on (ASM, ICU4J, JUnit...): no
    * device has those, and a plugin that brings its own copy must get its own.
    */
   static Class<?> platformClass(String name) {
@@ -279,13 +379,24 @@ final class DexLoading {
 
   @Implements(className = "dalvik.system.DexFile")
   public static class ShadowSimDexFile extends org.robolectric.shadows.ShadowDexFile {
+    @RealObject private dalvik.system.DexFile self;
+
+    /** A path's message for a class it lacks names its files; one from memory prints its cookie there, as a long[]. */
+    @Implementation
+    @Override
+    public String toString() {
+      String name = self.getName();
+      return name != null ? name : "InMemoryDexFile[cookie=[0, " + System.identityHashCode(self) + "]]";
+    }
+
     @Implementation
     protected static Object openDexFileNative(String sourceName, String outputName, int flags, ClassLoader loader,
         @ClassName("[Ldalvik.system.DexPathList$Element;") Object elements) throws IOException {
+      if (AppLoader.making()) return Opened.later(sourceName);
       if (isReadOnlyJavaDclEnforced() && !installedApk(sourceName) && writable(Path.of(sourceName))) {
         throw new SecurityException("Writable dex file '" + sourceName + "' is not allowed.");
       }
-      return open(sourceName, loader);
+      return opened(read(sourceName), sourceName, loader, true);
     }
 
     /**
@@ -315,7 +426,9 @@ final class DexLoading {
           dex.add(copy);
         }
       }
-      return opened(dex, "InMemoryDexFile", loader);
+      long bytes = 0;
+      for (ByteBuffer b : dex) bytes += b.capacity();
+      return opened(dex, "InMemoryDexFile", loader, bytes >= KEPT_FROM_MEMORY);
     }
 
     @Implementation
@@ -323,13 +436,16 @@ final class DexLoading {
         throws ClassNotFoundException, NoClassDefFoundError {
       if (!(cookie instanceof Opened opened) || loader == null) return null;
       String binary = name.replace('/', '.');
-      // A loader that does not lead to the app's asks the boot class loader first on a device, which has the platform.
-      // Here its last parent is the JDK's, which has none of the framework: answer for it.
-      if (!reachesApp(loader)) {
-        Class<?> platform = platformClass(binary);
-        if (platform != null) return platform;
+      if (AppLoader.hasOnPath(loader, opened)) {
+        // The app's path is the JVM's application loader's here (AppLoader): a class of it is that one's.
+        try {
+          return Class.forName(binary, false, SYSTEM);
+        } catch (ClassNotFoundException e) {
+          return null;
+        }
       }
-      byte[] bytes = opened.classes(loader).translate(binary.replace('.', '/'));
+      AppClasses classes = opened.classes(loader);
+      byte[] bytes = classes == null ? null : classes.translate(binary.replace('.', '/'));
       if (bytes == null) return null;
       try {
         return DexLoading.<Class<?>, LinkageError>call(DEFINE, loader, binary, bytes, 0, bytes.length);
@@ -348,8 +464,17 @@ final class DexLoading {
 
     @Implementation
     protected static boolean closeDexFile(Object cookie) {
-      return true;
+      return !(cookie instanceof Opened opened) || opened.close();
     }
+
+    /** No odex or vdex file beside it: libcore then asks for the file to be verified in the background, which is nothing here. */
+    @Implementation
+    protected static boolean isBackedByOatFile(Object cookie) {
+      return false;
+    }
+
+    @Implementation
+    protected static void verifyInBackgroundNative(Object cookie, ClassLoader loader) {}
 
     @Implementation
     protected static long getStaticSizeOfDexFile(Object cookie) {
@@ -358,11 +483,84 @@ final class DexLoading {
   }
 
   /**
+   * The least DEX code from memory worth keeping translated: less is mostly a class or two a library has just written
+   * (dexmaker's), another one at each run, and would leave a file behind each time.
+   */
+  private static final int KEPT_FROM_MEMORY = 64 << 10;
+
+  /**
+   * A loader that does not lead to the app's asks the boot class loader first on a device, which has the platform. Here
+   * its last parent is the JDK's, which has none of the framework: answer for it.
+   */
+  @Implements(className = "dalvik.system.BaseDexClassLoader")
+  public static class ShadowSimBaseDexClassLoader {
+    @RealObject private dalvik.system.BaseDexClassLoader self;
+
+    @Implementation
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      if (!reachesApp(self)) {
+        Class<?> platform = platformClass(name);
+        if (platform != null) return platform;
+      }
+      return org.robolectric.util.reflector.Reflector.reflector(BaseDexClassLoaderReflector.class, self).findClass(name);
+    }
+  }
+
+  @org.robolectric.util.reflector.ForType(dalvik.system.BaseDexClassLoader.class)
+  interface BaseDexClassLoaderReflector {
+    @org.robolectric.util.reflector.Direct
+    Class<?> findClass(String name) throws ClassNotFoundException;
+  }
+
+  /** A loader's library path: {@code System.mapLibraryName} in libcore's own code is the JDK's here, "libNAME.dylib" on a Mac. */
+  @Implements(className = "dalvik.system.DexPathList", isInAndroidSdk = false)
+  public static class ShadowSimDexPathList {
+    @RealObject private Object self;
+
+    @Implementation
+    public String findLibrary(String libraryName) {
+      String file = Natives.mapLibraryName(libraryName);
+      try {
+        for (Object element : (Object[]) Libraries.ELEMENTS.get(self)) {
+          String path = (String) Libraries.FIND.invoke(element, file);
+          if (path != null) return path;
+        }
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException(e);
+      }
+      return null;
+    }
+  }
+
+  private static final class Libraries {
+    static final java.lang.reflect.Field ELEMENTS;
+    static final Method FIND, OF_LOADER;
+
+    static {
+      try {
+        ELEMENTS = Class.forName("dalvik.system.DexPathList", false, SYSTEM).getDeclaredField("nativeLibraryPathElements");
+        FIND = Class.forName("dalvik.system.DexPathList$NativeLibraryElement", false, SYSTEM).getMethod("findNativeLibrary", String.class);
+        OF_LOADER = ClassLoader.class.getDeclaredMethod("findLibrary", String.class);
+        ELEMENTS.setAccessible(true);
+        FIND.setAccessible(true);
+        OF_LOADER.setAccessible(true);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+  }
+
+  /** {@code loader.findLibrary(name)}, protected for a loader of the app's own class: a file's path, or null. */
+  static String findLibrary(ClassLoader loader, String name) {
+    return DexLoading.<String, RuntimeException>call(Libraries.OF_LOADER, loader, name);
+  }
+
+  /**
    * DelegateLastClassLoader asks the boot class loader first by way of {@code Object.class.getClassLoader()}, which is
    * null on a JVM. The same order here: the platform, the loader's own files, then its parent.
    */
   @Implements(className = "dalvik.system.DelegateLastClassLoader")
-  public static class ShadowSimDelegateLastClassLoader {
+  public static class ShadowSimDelegateLastClassLoader extends ShadowSimBaseDexClassLoader {
     @RealObject private ClassLoader self;
 
     @Implementation

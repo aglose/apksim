@@ -151,11 +151,12 @@ final class AppClasses {
   }
 
   /**
-   * DEX files the app handed a class loader at run time, already read: no APK, no class cache (each launch translates
-   * what it loads of them again) and nothing on the class path. {@link DexLoading} defines what {@link #translate}
-   * returns in the app's own loader.
+   * DEX files the app handed a class loader at run time, already read: no APK and nothing on the class path.
+   * {@link DexLoading} defines what {@link #translate} returns in the app's own loader. Translated classes are kept
+   * between launches as the APK's are ({@link ClassCache#atRunTime}), unless {@code cached} says the files are not
+   * worth it.
    */
-  private AppClasses(List<ByteBuffer> dexData, ClassLoader resolver) {
+  private AppClasses(List<ByteBuffer> dexData, ClassLoader resolver, boolean cached) {
     this.apkPath = null;
     this.apks = List.of();
     this.root = "/isolated/";
@@ -167,7 +168,7 @@ final class AppClasses {
       dexes.add(dex);
       defsByType.add(dex.classDefsByType());
       dexNames.add("classes" + (dexes.size() == 1 ? "" : dexes.size()) + ".dex");
-      dexCrcs.add(dex.i32(8));
+      dexCrcs.add(dex.checksum());
     }
     // What the app's own classes keep (kotlin-reflect reads it), these keep too: the app may reflect on them.
     AppClasses app = activeApp;
@@ -176,13 +177,59 @@ final class AppClasses {
       app.ensureReady();
       appStrips = app.stripKotlinMetadata;
     }
-    stripKotlinMetadata = appStrips && shouldStripKotlinMetadata();
     ready.countDown();
+    stripKotlinMetadata = appStrips && shouldStripKotlinMetadata();
+    cache = cached ? ClassCache.atRunTime(stripKotlinMetadata) : null;
+    if (cache != null) {
+      slots = new int[dexes.size()];
+      for (int i = 0; i < slots.length; i++) slots[i] = cache.slot(runTimeKey(dexData.get(i)));
+    }
     LOADED_BY.computeIfAbsent(resolver, l -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(this);
   }
 
-  static AppClasses loadedAtRunTime(List<ByteBuffer> dexData, ClassLoader resolver) {
-    return new AppClasses(dexData, resolver);
+  static AppClasses loadedAtRunTime(List<ByteBuffer> dexData, ClassLoader resolver, boolean cached) {
+    return new AppClasses(dexData, resolver, cached);
+  }
+
+  /**
+   * The class cache's name for a file loaded at run time: its bytes' CRC and size, as for an APK's DEX files, under a
+   * prefix of their own (what is recorded with a class of theirs is more, {@link #answer}). A container's files, which
+   * share their bytes, have their place in it besides.
+   */
+  private static String runTimeKey(ByteBuffer dex) {
+    java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+    crc.update(dex.duplicate().clear());
+    return String.format("rt-%08x-%d", crc.getValue(), dex.capacity()) + (dex.position() == 0 ? "" : "-" + dex.position());
+  }
+
+  /** For files loaded at run time, where each DEX file's classes are in the cache they all share; null: in their order. */
+  private int[] slots;
+
+  private int slot(int dex) {
+    return slots == null ? dex : slots[dex];
+  }
+
+  /** Classes of files loaded at run time that were translated, and that the class cache had. */
+  private static final AtomicInteger RUN_TIME_TRANSLATED = new AtomicInteger(), RUN_TIME_CACHED = new AtomicInteger();
+
+  /** One line for a run that loaded code at run time, or null. */
+  static String runTimeReport() {
+    int t = RUN_TIME_TRANSLATED.get(), c = RUN_TIME_CACHED.get();
+    return t + c == 0 ? null : "[apksim] code loaded at run time: " + t + " classes translated, " + c + " from the class cache";
+  }
+
+  /** The cached translation of a class, if what it was made from still holds. */
+  private byte[] cached(int[] at, String name) {
+    if (resolver == null) return cache.get(at[0], name, this::answer, hashOf(at, name));
+    // Answered before the cache is asked, not under its lock: an answer here can load a class of a parent loader's,
+    // with that loader's lock, which another thread may hold while it waits for the cache.
+    String[] owners = cache.owners(slot(at[0]), name);
+    if (owners == null) return null;
+    Map<String, Integer> now = new java.util.HashMap<>();
+    for (String o : owners) now.put(o, answer(o));
+    byte[] hit = cache.get(slot(at[0]), name, o -> now.getOrDefault(o, -1), () -> null);
+    if (hit != null) RUN_TIME_CACHED.incrementAndGet();
+    return hit;
   }
 
   /**
@@ -196,7 +243,8 @@ final class AppClasses {
   /** Another file of the same loader that defines the class ("a/b/C"), or null. */
   private AppClasses sibling(String internalName) {
     ClassLoader of = resolver == null ? null : resolver.get();
-    List<AppClasses> all = of == null ? null : LOADED_BY.get(of);
+    // (Files on the app's own path, by the path: it can change.)
+    List<AppClasses> all = of == null ? null : of == loader ? AppLoader.addedClasses() : LOADED_BY.get(of);
     if (all == null) return null;
     for (AppClasses a : all) {
       if (a != this && a.find(internalName) != null) return a;
@@ -272,6 +320,7 @@ final class AppClasses {
     for (DexFile dex : a.dexes) dex.clearCaches();
     ClassCache c = a.cache;
     if (c != null) c.trimIdle();
+    ClassCache.trimRunTime();
   }
 
   /** Waits briefly for any in-flight background DEX cache writes before the process halts. */
@@ -715,6 +764,10 @@ final class AppClasses {
     if (target != null && target.find(owner) != null) return target.isInterface(owner);
     AppClasses sibling = sibling(owner);
     if (sibling != null) return sibling.isInterface(owner);
+    if (resolver != null && resolver.get() == loader) {
+      // On the app's own path: asked of the APKs, not by loading the class, which may extend the one being translated.
+      for (AppClasses a : INSTALLED) if (a.find(owner) != null) return a.isInterface(owner);
+    }
     Boolean known = otherInterfaces.get(owner);
     if (known != null) return known;
     // Not computeIfAbsent: loading a class while holding the map's lock could deadlock with another thread.
@@ -786,7 +839,11 @@ final class AppClasses {
   private int answer(String owner) {
     if (!owner.isEmpty() && owner.charAt(0) == HIERARCHY) return shapeAnswer(owner);
     int[] at = find(owner);
-    if (at == null) return target != null ? target.answer(owner) : ClassCache.NOT_APP;
+    if (at == null) {
+      // For a file loaded at run time nothing around it is fixed: the app, or another file, may be another next time.
+      if (resolver != null) return isInterface(owner) ? ClassCache.INTERFACE : ClassCache.CLASS;
+      return target != null ? target.answer(owner) : ClassCache.NOT_APP;
+    }
     return (dexes.get(at[0]).classAccess(at[1]) & ACC_INTERFACE) != 0 ? ClassCache.INTERFACE : ClassCache.CLASS;
   }
 
@@ -811,7 +868,7 @@ final class AppClasses {
   String fingerprint() {
     ensureReady();
     StringBuilder b = new StringBuilder();
-    for (DexFile d : dexes) b.append(Integer.toHexString(d.i32(8))).append('.').append(d.classDefsSize).append(';');
+    for (DexFile d : dexes) b.append(Integer.toHexString(d.checksum())).append('.').append(d.classDefsSize).append(';');
     return b.toString();
   }
 
@@ -820,7 +877,7 @@ final class AppClasses {
     int[] at = find(internalName);
     if (at == null) return null;
     if (cache != null) {
-      byte[] hit = cache.get(at[0], internalName, this::answer, hashOf(at, internalName));
+      byte[] hit = cached(at, internalName);
       if (hit != null) return hit;
     }
     Ahead a = translateOne(dexView(at[0]), at, internalName, false, true);
@@ -830,7 +887,7 @@ final class AppClasses {
   private void commitAhead(String internalName, int[] at, Ahead a) {
     if (a == null) return;
     if (cache != null && a.answers != null) {
-      cache.put(a.dex, internalName, a.bytes, a.answers, hashOf(at, internalName));
+      cache.put(slot(a.dex), internalName, a.bytes, a.answers, hashOf(at, internalName));
     }
     if (specActive && !firstFrame && a.refs != null) {
       enqueueUrgentBatch(a.refs);
@@ -853,7 +910,7 @@ final class AppClasses {
         commitAhead(internalName, at, done);
         return done.bytes;
       }
-      byte[] hit = cache.get(at[0], internalName, this::answer, hashOf(at, internalName));
+      byte[] hit = cached(at, internalName);
       if (hit != null) return hit;
     }
     // Per-class coordination: if a worker is already translating this class, wait only for it.
@@ -885,6 +942,7 @@ final class AppClasses {
       translateNanos = translateNanosCount.addAndGet(elapsed);
       int n = translatedCount.incrementAndGet();
       translated = n;
+      if (resolver != null) RUN_TIME_TRANSLATED.incrementAndGet();
       // serve shows this to a tab waiting on a first launch (a large app takes minutes to translate on a few CPUs).
       if (n % 500 == 0 && !Boolean.getBoolean("apksim.quiet")) {
         System.err.printf("[apksim] translated %d classes so far%n", n);
@@ -919,7 +977,7 @@ final class AppClasses {
       e.printStackTrace();
       return null;
     }
-    if (putCache && cache != null) cache.put(at[0], internalName, out, answers, hashOf(at, internalName));
+    if (putCache && cache != null) cache.put(slot(at[0]), internalName, out, answers, hashOf(at, internalName));
     String[] refArr = refs == null || refs.isEmpty() ? null : refs.toArray(new String[0]);
     return new Ahead(out, refArr, putCache ? null : answers, at[0], at[1]);
   }
@@ -1125,9 +1183,9 @@ final class AppClasses {
         if (i < 0) continue;
         if (dexCrcs.get(i) != p.checksum()) continue;  // made for another build of this DEX file (ART keeps its zip CRC)
         DexFile d = dexes.get(i).view();
-        int types = d.i32(0x40), methods = d.i32(0x58), methodIds = d.i32(0x5c);
+        int types = d.typeIdsSize(), methods = d.methodIdsSize;
         java.util.BitSet early = new java.util.BitSet();
-        for (int m : p.startupMethods()) if (m < methods) early.set(d.u16(methodIds + m * 8));
+        for (int m : p.startupMethods()) if (m < methods) early.set(d.methodOwner(m));
         for (int t = early.nextSetBit(0); t >= 0 && t < types; t = early.nextSetBit(t + 1)) startup.add(d.internalType(t));
         for (int t : p.classTypes()) if (t < types) rest.add(d.internalType(t));
       }
@@ -1272,6 +1330,7 @@ final class AppClasses {
     }
     List<String> names = hints();
     if (names.isEmpty()) return;
+    Set<String> replaced = ReplacedClasses.known();
     AtomicInteger next = new AtomicInteger();
     int threads = Integer.getInteger("apksim.loadAheadThreads", Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)));
     for (int t = 0; t < threads; t++) {
@@ -1279,7 +1338,7 @@ final class AppClasses {
         // Historical hints include later screens. Finish in-flight work, then yield to demand.
         for (int i; !firstFrame && (i = next.getAndIncrement()) < names.size(); ) {
           String name = names.get(i);
-          if (find(name) == null) continue;
+          if (find(name) == null || replaced.contains(name)) continue;
           try {
             Class.forName(name.replace('/', '.'), false, loader);
           } catch (Throwable e) {
@@ -1304,7 +1363,11 @@ final class AppClasses {
     if (path.startsWith(root)) path = path.substring(root.length());
     if (path.endsWith(".class")) {
       String name = path.substring(0, path.length() - 6);
-      byte[] b = find(name) != null ? translate(name) : null;
+      // Files the app put on its own path while it runs (AppLoader): nearly always none.
+      AppLoader.Added added = "/app/".equals(root) ? AppLoader.added() : null;
+      byte[] b = added == null ? null : added.first(name);
+      if (b == null && find(name) != null) b = translate(name);
+      if (b == null && added != null && !installedHas(name)) b = added.last(name);
       if (b != null) return new ByteArrayInputStream(b);
     } else {
       ZipFile zip = zipFile();
@@ -1321,6 +1384,9 @@ final class AppClasses {
           if (e != null) return split.getInputStream(e);
         }
       }
+      AppLoader.Added added = "/app/".equals(root) ? AppLoader.added() : null;
+      InputStream in = added == null ? null : added.resource(path);
+      if (in != null) return in;
     }
     throw NOT_FOUND;
   }

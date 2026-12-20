@@ -39,6 +39,7 @@ public class StandbyWarmup {
       SimKeyStore.install();
       ClassCache.runtimeHash();
       InstallState.warm(app);
+      AppLoader.warm();
       conscrypt();
     } catch (Exception e) {
       System.err.println("[apksim] standby: warm-up step failed: " + e);

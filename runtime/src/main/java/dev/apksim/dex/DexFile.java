@@ -9,6 +9,8 @@ import java.nio.ByteOrder;
  */
 public final class DexFile {
   private final ByteBuffer d;
+  /** Where the header is: 0, but for the second and later files of a container (format 041). */
+  private final int header;
   private final int stringIds;
   private final int typeIds;
   private final int protoIds;
@@ -36,22 +38,27 @@ public final class DexFile {
     volatile int[] defsByType;
   }
 
+  /**
+   * The DEX file whose header is at {@code data}'s position: its start, unless the bytes are a container of several.
+   * Every offset counts from the first byte either way.
+   */
   public DexFile(ByteBuffer data) {
     this(data, null);
   }
 
   private DexFile(ByteBuffer data, Shared shared) {
     d = data.order(ByteOrder.LITTLE_ENDIAN);
-    if (d.get(0) != 'd' || d.get(1) != 'e' || d.get(2) != 'x') throw new IllegalArgumentException("not a dex file");
-    stringIdsSize = i32(0x38);
-    stringIds = i32(0x3c);
-    typeIds = i32(0x44);
-    protoIds = i32(0x4c);
-    fieldIds = i32(0x54);
-    methodIdsSize = i32(0x58);
-    methodIds = i32(0x5c);
-    classDefsSize = i32(0x60);
-    classDefs = i32(0x64);
+    header = d.position();
+    if (d.get(header) != 'd' || d.get(header + 1) != 'e' || d.get(header + 2) != 'x') throw new IllegalArgumentException("not a dex file");
+    stringIdsSize = field32(0x38);
+    stringIds = field32(0x3c);
+    typeIds = field32(0x44);
+    protoIds = field32(0x4c);
+    fieldIds = field32(0x54);
+    methodIdsSize = field32(0x58);
+    methodIds = field32(0x5c);
+    classDefsSize = field32(0x60);
+    classDefs = field32(0x64);
     this.shared = shared != null ? shared : new Shared();
     methodHandles = findMethodHandles();
   }
@@ -72,13 +79,33 @@ public final class DexFile {
   }
 
   private int findMethodHandles() {
-    int map = i32(0x34);
+    int map = field32(0x34);
     int n = i32(map);
     for (int i = 0; i < n; i++) {
       int item = map + 4 + i * 12;
       if (u16(item) == 0x0008) return i32(item + 8);
     }
     return 0;
+  }
+
+  /** A field of the header, by its offset there. */
+  private int field32(int at) {
+    return d.getInt(header + at);
+  }
+
+  /** The checksum the header gives. */
+  public int checksum() {
+    return field32(0x08);
+  }
+
+  /** How many types the file names. */
+  public int typeIdsSize() {
+    return field32(0x40);
+  }
+
+  /** The type index of the class a method of the file's table belongs to. */
+  public int methodOwner(int methodIdx) {
+    return u16(methodIds + methodIdx * 8);
   }
 
   public int u8(int p) {
@@ -154,7 +181,7 @@ public final class DexFile {
    * by name read and decoded each name (~80 ms for 20k classes).
    */
   public int[] classDefsByType() {
-    int[] out = new int[i32(0x40)];
+    int[] out = new int[field32(0x40)];
     java.util.Arrays.fill(out, -1);
     for (int i = 0; i < classDefsSize; i++) {
       int t = i32(classDefOffset(i));
@@ -222,7 +249,7 @@ public final class DexFile {
    */
   public int findClassType(String internalName) {
     int lo = 0;
-    int hi = i32(0x40) - 1;
+    int hi = field32(0x40) - 1;
     while (lo <= hi) {
       int mid = (lo + hi) >>> 1;
       int c = compareClassDescriptor(i32(typeIds + mid * 4), internalName);
@@ -310,7 +337,7 @@ public final class DexFile {
 
   public FieldRef field(int idx) {
     FieldRef[] all = shared.fields;
-    if (all == null) shared.fields = all = new FieldRef[i32(0x50)];
+    if (all == null) shared.fields = all = new FieldRef[field32(0x50)];
     FieldRef f = all[idx];
     if (f != null) return f;
     int p = fieldIds + idx * 8;
@@ -346,7 +373,7 @@ public final class DexFile {
 
   public MethodRef method(int idx) {
     MethodRef[] all = shared.methods;
-    if (all == null) shared.methods = all = new MethodRef[i32(0x58)];
+    if (all == null) shared.methods = all = new MethodRef[field32(0x58)];
     MethodRef m = all[idx];
     if (m != null) return m;
     int p = methodIds + idx * 8;
@@ -357,7 +384,7 @@ public final class DexFile {
   /** Type [idx] as an internal name: com/example/Foo for Lcom/example/Foo;, an array's descriptor as it is. */
   public String internalType(int idx) {
     String[] all = shared.internalTypes;
-    if (all == null) shared.internalTypes = all = new String[i32(0x40)];
+    if (all == null) shared.internalTypes = all = new String[field32(0x40)];
     String t = all[idx];
     return t != null ? t : (all[idx] = internal(type(idx)));
   }
@@ -391,7 +418,7 @@ public final class DexFile {
   }
 
   public int callSiteOffset(int idx) {
-    int map = i32(0x34);
+    int map = field32(0x34);
     int n = i32(map);
     for (int i = 0; i < n; i++) {
       int item = map + 4 + i * 12;

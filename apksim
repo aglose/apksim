@@ -1423,7 +1423,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
           APK_AOT_OK=""; break ;;
       esac
     done
-    if [[ -n "$APK_AOT_OK" ]] && apk_cds_info "$APK"; then
+    # (Nor for an APK whose classes a hot fix replaces while it runs: the fix must come before the class. ReplacedClasses.)
+    if [[ -n "$APK_AOT_OK" ]] && apk_cds_info "$APK" && [[ ! -f "$STATE/cache/replaced/$APK_CDS_KEY" ]]; then
       CDS_DIR="$STATE/cache/cds"
       CDS_STAMP="$CDS_DIR/$APK_CDS_KEY.stamp"
       CDS_JAR="$CDS_DIR/$APK_CDS_KEY.jar"

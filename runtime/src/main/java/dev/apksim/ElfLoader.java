@@ -27,6 +27,11 @@ final class ElfLoader {
     return loader.loadClass(name);
   }
 
+  // FindClass in the JNI_OnLoad of a library loaded for a class loader the app made: by JNI name, in that loader.
+  private static Class<?> findFromNative(ClassLoader loader, String name) throws ClassNotFoundException {
+    return Class.forName(name.replace('/', '.'), false, loader);
+  }
+
   /** The folder the APK's libraries were extracted to, once per process. */
   private static Path filesDir;
 
@@ -118,17 +123,103 @@ final class ElfLoader {
         extractAll(dir);
       }
       if (!Files.exists(so)) throw new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
-      // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
-      if (HostOs.MAC) nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));
-      // An import the native census does not know is a missing one (native.md "The native census"); for one release this
-      // takes it from the host's libraries again.
-      nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
-      long handle = nativeLoad(so.toString(), dir.toString());
-      bindJavaSymbols(handle);
+      open(so.toString(), so, dir, null);
     } catch (IOException e) {
       throw new UnsatisfiedLinkError(e.toString());
     }
   }
+
+  /** Whether the file is a library this machine can load: 64-bit ELF of its architecture. */
+  static boolean loadable(Path file) {
+    byte[] h = new byte[20];
+    try (InputStream in = Files.newInputStream(file)) {
+      if (in.readNBytes(h, 0, h.length) < h.length) return false;
+    } catch (IOException e) {
+      return false;
+    }
+    int machine = (h[18] & 0xff) | (h[19] & 0xff) << 8;
+    return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[4] == 2
+        && machine == ("x86_64".equals(HostOs.apkAbi()) ? 62 : 183);
+  }
+
+  /**
+   * Loads the library at {@code file}, "/a/b/libx.so" or "/a/b.apk!/lib/ABI/libx.so" (stored, not compressed), for the
+   * code of {@code loader}: null for the app's own, else a class loader the app made (DexLoading), whose libraries are
+   * its own: it may have one of the name of the app's, or of another loader's, and its classes' natives are bound to
+   * its copy. As ART has it, a file one loader has open cannot be opened by another while that one lives.
+   */
+  static synchronized void loadFile(String file, ClassLoader loader) {
+    Path at = Path.of(file);
+    String name = at.getFileName().toString();
+    if (skipped(name)) throw new UnsatisfiedLinkError(file + " is skipped (--skip-library)");
+    try {
+      Path dir = extracted();
+      int zip = file.indexOf("!/");
+      open(file, zip < 0 ? at : fromZip(file.substring(0, zip), file.substring(zip + 2)), dir, loader);
+    } catch (IOException e) {
+      throw new UnsatisfiedLinkError("dlopen failed: " + e);
+    }
+  }
+
+  /** The loader that has each library file open ({@code libraries_} in ART's JavaVMExt), by the path it was given as. */
+  private static final java.util.Map<String, java.lang.ref.WeakReference<ClassLoader>> OPENED_BY = new java.util.HashMap<>();
+  /** The number the native loader knows each loader's libraries by ({@code Module.space}); the app's own is 0. */
+  private static final java.util.Map<ClassLoader, Long> SPACES = new java.util.WeakHashMap<>();
+  private static long spaces;
+
+  private static void open(String name, Path so, Path dir, ClassLoader loader) {
+    ClassLoader of = loader == null ? ElfLoader.class.getClassLoader() : loader;
+    java.lang.ref.WeakReference<ClassLoader> ref = OPENED_BY.get(name);
+    ClassLoader had = ref == null ? null : ref.get();
+    if (had != null && had != of) {
+      throw new UnsatisfiedLinkError("Shared library \"" + name + "\" already opened by ClassLoader " + id(had)
+          + "; can't open in ClassLoader " + id(of));
+    }
+    // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
+    if (HostOs.MAC) nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));
+    // An import the native census does not know is a missing one (native.md "The native census"); for one release this
+    // takes it from the host's libraries again.
+    nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
+    long space = loader == null ? 0 : SPACES.computeIfAbsent(loader, l -> ++spaces);
+    long handle = nativeLoad(so.toString(), dir.toString(), space, loader);
+    OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
+    bindJavaSymbols(handle, of);
+  }
+
+  private static String id(ClassLoader l) {
+    return "0x" + Integer.toHexString(System.identityHashCode(l)) + "(" + l.getClass().getName() + ")";
+  }
+
+  /**
+   * A library inside an archive, as a file: copied with its neighbours (what it needs is among them) into this
+   * process's scratch folder, once per folder of an archive as it is now. Only stored entries, as Android can map no other.
+   */
+  private static Path fromZip(String archive, String entry) throws IOException {
+    Path zipFile = Path.of(archive);
+    String folder = entry.substring(0, entry.lastIndexOf('/') + 1);
+    java.nio.file.attribute.BasicFileAttributes a =
+        Files.readAttributes(zipFile, java.nio.file.attribute.BasicFileAttributes.class);
+    String key = archive + "!/" + folder + " " + a.size() + " " + a.lastModifiedTime().toMillis() + " " + a.fileKey();
+    Path out = FROM_ZIP.get(key);
+    if (out == null) {
+      out = Files.createTempDirectory("apksim-libs");  // java.io.tmpdir: work/tmp/PID, deleted as the process ends
+      try (ZipFile zip = new ZipFile(zipFile.toFile())) {
+        for (ZipEntry e : java.util.Collections.list(zip.entries())) {
+          String n = e.getName();
+          if (!n.startsWith(folder) || !n.endsWith(".so") || n.indexOf('/', folder.length()) >= 0 || e.getMethod() != ZipEntry.STORED) continue;
+          try (InputStream in = zip.getInputStream(e)) {
+            Files.copy(in, out.resolve(n.substring(folder.length())));
+          }
+        }
+      }
+      FROM_ZIP.put(key, out);
+    }
+    Path so = out.resolve(entry.substring(folder.length()));
+    if (!Files.exists(so)) throw new UnsatisfiedLinkError("dlopen failed: library \"" + archive + "!/" + entry + "\" not found");
+    return so;
+  }
+
+  private static final java.util.Map<String, Path> FROM_ZIP = new java.util.HashMap<>();
 
   /**
    * Whether -Dapksim.skipLibraries (comma-separated) names this library: as System.loadLibrary would ("foo" is
@@ -146,19 +237,19 @@ final class ElfLoader {
   }
 
   /** JNI's by-name lookup cannot see ELF symbols, so register each exported Java_* function explicitly. */
-  private static void bindJavaSymbols(long handle) {
+  private static void bindJavaSymbols(long handle, ClassLoader loader) {
     String all = nativeJavaSymbols(handle);
     if (all.isEmpty()) return;
     for (String sym : all.split("\n")) {
       try {
-        bindOne(handle, sym);
+        bindOne(handle, sym, loader);
       } catch (ClassNotFoundException | LinkageError e) {
         // The class is not in this APK, or was stripped: nothing can call this symbol.
       }
     }
   }
 
-  private static void bindOne(long handle, String sym) throws ClassNotFoundException {
+  private static void bindOne(long handle, String sym, ClassLoader loader) throws ClassNotFoundException {
     String body = sym.substring("Java_".length());
     String signaturePart = null;
     int dbl = signatureSeparator(body);
@@ -170,7 +261,8 @@ final class ElfLoader {
     if (lastSep < 0) return;
     String className = demangle(body.substring(0, lastSep)).replace('/', '.');
     String methodName = demangle(body.substring(lastSep + 1));
-    Class<?> cls = Class.forName(className, false, ElfLoader.class.getClassLoader());
+    Class<?> cls = Class.forName(className, false, loader);
+    if (loader != ElfLoader.class.getClassLoader() && cls.getClassLoader() != loader) return;  // a parent's class: its natives come from its own loader's libraries
     for (Method m : cls.getDeclaredMethods()) {
       if (!Modifier.isNative(m.getModifiers()) || !m.getName().equals(methodName)) continue;
       String desc = descriptor(m);
@@ -268,7 +360,8 @@ final class ElfLoader {
     return b.append(')').append(m.getReturnType().descriptorString()).toString();
   }
 
-  private static native long nativeLoad(String path, String searchDir);
+  /** For {@code space} 0 {@code loader} is null: the app's own libraries. */
+  private static native long nativeLoad(String path, String searchDir, long space, ClassLoader loader);
 
   private static native void nativeSetOffline(boolean offline);
 

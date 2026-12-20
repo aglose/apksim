@@ -72,7 +72,7 @@ jobs:
           docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
           linux_only='^(testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus|retry-hosted-runner)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
           arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
-          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(ElfLoader|FastNativeLoader|Native[A-Za-z]*|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|testapks/(loader|bitmap)-fixture/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/Native[A-Za-z]*Test\.kt$|\.github/workflows/ci\.yml$)'
+          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(ElfLoader|FastNativeLoader|Native[A-Za-z]*|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|testapks/(loader|bitmap)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading)Test\.kt$|\.github/workflows/ci\.yml$)'
           if [ -n "$files" ]; then
             printf '%s\n' "$files" | grep -qvE "$docs" || code=false
             mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
@@ -251,6 +251,9 @@ jobs:
           test -s tests/outputs/googletest/test_outputfiles/storage-check/out.txt
           # Opening a missing file to read made nothing.
           test ! -e tests/outputs/googletest/test_outputfiles/never-written
+      - name: Code loaded at run time is translated once (two launches)
+        if: matrix.leg == 'tests'
+        run: scripts/dex-cache-check.sh tests/app.apk tests/test.apk tests/dex-cache apksim:ci
       # The same suite split over 3 processes at once (-e numShards/shardIndex): every test once, the same results.
       - name: Test run in shards
         if: matrix.leg == 'tests'

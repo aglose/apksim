@@ -75,9 +75,10 @@ final class ClassCache {
   /** Read only: earlier builds' class folders (a beamed instance's, issue 578), the content lookup's other source. */
   private final List<Path> siblings;
   private final Object saving = new Object();
-  private final String[] keys;
-  private final Map<String, Entry>[] loaded;
-  private final Map<String, Fresh>[] fresh;
+  /** The packs, one per DEX file. Only {@link #slot} changes these, by putting longer copies in their place. */
+  private String[] keys;
+  private Map<String, Entry>[] loaded;
+  private Map<String, Fresh>[] fresh;
   private final Path hintFile;
   private final LinkedHashSet<String> hints = new LinkedHashSet<>();
   private volatile List<String> previous;
@@ -224,6 +225,59 @@ final class ClassCache {
     saver.start();
     OPEN.add(cache);
     return cache;
+  }
+
+  /**
+   * The caches of DEX files the app's class loaders open while it runs (DexLoading), by whether Kotlin's metadata is left
+   * out: one for all files, as an app may open hundreds. Opened with the first such file, so a launch that loads no code
+   * pays nothing. No load hints and no lookup by content: a file that changed is translated again.
+   */
+  private static final Map<Boolean, ClassCache> AT_RUN_TIME = new HashMap<>();
+
+  /** The cache for DEX files loaded at run time, or null as {@link #open}. */
+  static ClassCache atRunTime(boolean stripKotlinMetadata) {
+    synchronized (AT_RUN_TIME) {
+      ClassCache c = AT_RUN_TIME.get(stripKotlinMetadata);
+      if (c == null && (c = open(new String[0], null, stripKotlinMetadata)) != null) AT_RUN_TIME.put(stripKotlinMetadata, c);
+      return c;
+    }
+  }
+
+  /** {@link #trimIdle} for those caches. */
+  static void trimRunTime() {
+    List<ClassCache> all;
+    synchronized (AT_RUN_TIME) {
+      all = List.copyOf(AT_RUN_TIME.values());
+    }
+    for (ClassCache c : all) c.trimIdle();
+  }
+
+  /** The index of the pack of this key, added if it is new. */
+  @SuppressWarnings("unchecked")
+  synchronized int slot(String key) {
+    for (int i = 0; i < keys.length; i++) if (keys[i].equals(key)) return i;
+    int n = keys.length;
+    String[] k = java.util.Arrays.copyOf(keys, n + 1);
+    Map<String, Entry>[] l = java.util.Arrays.copyOf(loaded, n + 1);
+    Map<String, Fresh>[] f = java.util.Arrays.copyOf(fresh, n + 1);
+    k[n] = key;
+    f[n] = new HashMap<>();
+    keys = k;
+    loaded = l;
+    fresh = f;
+    return n;
+  }
+
+  /** What the cached translation of a class was made from (its recorded questions), or null: there is none. */
+  synchronized String[] owners(int dex, String name) {
+    if (loaded[dex] == null) loaded[dex] = load(packFile(keys[dex] + ".pack"));
+    Entry e = loaded[dex].get(name);
+    Fresh f = fresh[dex].get(name);
+    if (e == null || f == null) return f != null ? f.owners : e != null ? e.owners : null;
+    // Translated again in this run, as the kept one no longer held: get() looks at both.
+    LinkedHashSet<String> both = new LinkedHashSet<>(List.of(e.owners));
+    both.addAll(List.of(f.owners));
+    return both.toArray(new String[0]);
   }
 
   /** The newest file of this name in another folder of these (each holds a folder per translator), or null. */
@@ -432,6 +486,8 @@ final class ClassCache {
 
   /** Saves what this process translated since the last save, before it exits (it halts, so no daemon gets to). */
   static void flush() {
+    String loadedCode = AppClasses.runTimeReport();
+    if (loadedCode != null && !Boolean.getBoolean("apksim.quiet")) System.err.println(loadedCode);
     for (ClassCache cache : OPEN) cache.exiting = true;  // a saver in the middle of hashing lets go of `saving`
     for (ClassCache cache : OPEN) {
       synchronized (cache.saving) {

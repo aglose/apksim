@@ -949,6 +949,14 @@ public final class TestActivities {
   public static class ShadowSimContextImpl extends org.robolectric.shadows.ShadowContextImpl {
     @org.robolectric.annotation.RealObject private Context self;
 
+    /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */
+    @Implementation
+    @Override
+    protected ClassLoader getClassLoader() {
+      android.app.LoadedApk apk = org.robolectric.util.reflector.Reflector.reflector(ContextImplReflector.class, self).getPackageInfo();
+      return apk == null ? super.getClassLoader() : apk.getClassLoader();
+    }
+
     // Under `apksim os`, a broadcast also goes to the other apps (RemoteBroadcasts), after this app's own receivers
     // have it queued.
     @Implementation
@@ -1103,6 +1111,9 @@ public final class TestActivities {
 
       @org.robolectric.util.reflector.Direct
       android.view.Display getDisplayNoVerify();
+
+      @org.robolectric.util.reflector.Accessor("mPackageInfo")
+      android.app.LoadedApk getPackageInfo();
     }
   }
 

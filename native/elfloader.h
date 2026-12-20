@@ -28,6 +28,11 @@ static inline size_t apksim_strlcat(char *d, const char *s, size_t n) {
 typedef struct Module {
   struct Module *next;
   char name[128];
+  // The class loader it was loaded for (ElfLoader numbers them; 0 is the app's own), as Android's linker keeps a
+  // namespace for each: libraries of one name may be in several, and a loader's see their own and then the app's.
+  uint64_t space;
+  char *dir;  // the folder it came from, where what it needs is looked for first; NULL for the app's
+  uint64_t file_dev, file_ino;
   uintptr_t base;
   size_t size;
   const void *symtab;
@@ -67,15 +72,18 @@ typedef struct Module {
 extern uintptr_t elf_arena_lo, elf_arena_hi;
 
 Module *elf_load(const char *path, char *err, size_t errlen);
+// For a class loader of the app's own making (space, not 0): its libraries are told apart by file, not by name alone.
+Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen);
 void elf_set_search_dir(const char *dir);
 #ifdef __APPLE__
 void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif
 Module *elf_modules(void);
-Module *elf_loaded(const char *basename);
+Module *elf_loaded(const char *basename);  // of the app's own libraries
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
-void *elf_find_global(const char *name);
+void *elf_find_global(const char *name);  // in the app's own libraries
+void *elf_find_visible(Module *from, const char *name);  // what from's code sees: its loader's libraries, the app's
 void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) from code at caller
 
 void tlsdesc_resolver(void);

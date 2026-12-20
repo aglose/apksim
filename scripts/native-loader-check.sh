@@ -1,8 +1,8 @@
 #!/bin/bash
 # The Mac's ELF loader and bionic shim (native/, ElfLoader) on the test app's fixture libraries: NativeLoaderTest and
-# NativeBitmapTest as they are, the loader tests again with --move-shared-data, --skip-library and
-# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, and native code that overflows
-# its stack (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have
+# NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made), the loader tests again
+# with --move-shared-data, --skip-library and -Dapksim.nativeFallthrough=true, which they need for the rest, two of them
+# in French, and native code that overflows its stack (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have
 # run: one that is skipped in all of them fails the check. The Linux image runs the same classes in ci.yml's `tests`
 # leg, on Linux's shim; this is ci.yml's `mac-native` job.
 #   scripts/native-loader-check.sh [APP.apk TEST.apk]   (default: the test app's debug build and its androidTest APK)
@@ -23,7 +23,7 @@ run() {  # NAME CLASSES [instrument.py options] -- [apksim options]
 }
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
-run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest"
+run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest"
 run moved "$LOADER" -- --move-shared-data
 # In a user's language, whose names of days and order of letters are not Android's.
 LC_ALL=fr_FR.UTF-8 run french "$LOADER#localeFunctionsAreAndroids,$LOADER#globAndOtherHostFunctionsAreAndroids"
@@ -39,6 +39,6 @@ name = lambda c: c.get("classname").split(".")[-1] + "." + c.get("name")
 ran = {name(c) for c in cases if c.find("skipped") is None}
 never = {name(c) for c in cases} - ran - {"NativeLoaderTest.nativeStackOverflowIsReported"}  # native-overflow-check.sh's
 assert len(ran) >= 40 and not never, f"{len(ran)} tests ran; skipped in every run: {sorted(never)}"
-print(f"{len(ran)} loader and bitmap tests ran on the Mac")
+print(f"{len(ran)} loader, bitmap and run-time code tests ran on the Mac")
 EOF
 exit $fail

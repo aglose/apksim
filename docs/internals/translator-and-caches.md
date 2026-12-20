@@ -391,13 +391,57 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
 - A file is checked when it is opened (`wrongWith`: the magic, the endian tag, the header's own size, a file shorter
   than its header says, a table that ends after the file) and refused with an IOException, as ART refuses it. libcore's
   `DexPathList` logs that and goes on to the path's next file, so a download cut short is a class not found rather
-  than an IndexOutOfBoundsException out of `loadClass`. The checksum is not checked, nor anything ART's verifier would.
+  than an IndexOutOfBoundsException out of `loadClass`. The Adler-32 checksum is checked too, so a file with a byte
+  changed is refused. Not checked: anything ART's verifier would find in the code itself.
+- **DEX containers** (format 041, several DEX files behind each other in one `classes.dex`, sharing their strings):
+  `split` cuts one into its logical files, each a view of the whole with its header at the buffer's position, which is
+  where `dex.DexFile` reads the header; every offset in a container counts from its start. Its extra header fields
+  (container size, header offset) and each file's own checksum are checked. Only for code loaded at run time: an app's
+  own APK with such a `classes.dex` is still read as its first file (no build tool writes them by default).
+- **The app's own loader** (`AppLoader`): `Context.getClassLoader()` is a real `PathClassLoader` over the app's APKs,
+  its splits and `nativeLibraryDir`, made when the package's Context is first asked (`ShadowSimLoadedApk`,
+  `TestActivities.ShadowSimContextImpl`, as Robolectric's answers the JVM's without asking `LoadedApk`). Its parent is
+  the JVM's application loader, which defines the app's classes as before, so both give the same classes. It is there
+  for code that puts files on the app's path by reflection on `pathList` (Play Core's SplitCompat, hot-fix libraries,
+  the old MultiDex): `AppClasses.open`, which the JVM asks for each class of the app's, looks at `dexElements`
+  (`AppLoader.added`, two field reads and an array comparison while nothing was added). A file ahead of the APK's own
+  elements answers before the APK, one behind them after it, whether the class is asked of the Context's loader, by
+  `Class.forName` or by the app's code naming it; the class is defined in the application loader, beside the app's.
+  The added files' Java resources and native library folders are found too.
+  MultiDex itself has nothing to add: code in its package is told the VM's version is 2.1.0, as on a device
+  (`AppProperties`), where a JDK's "25+36" had it unpack the APK's DEX files onto that path.
+  Making it takes about 2 ms of a launch, less in a warm one (`AppLoader.warm` in a standby's warm-up). Its two natives
+  about oat files (`isBackedByOatFile`, `verifyInBackgroundNative`), which every `PathClassLoader` calls, are answered:
+  none, and nothing to verify.
+- **Hot fixes at the next launch** (`ReplacedClasses`): load-ahead and the per-APK AOT cache give the JVM the classes
+  an app used last time before the app's code runs, so a fix installed in `attachBaseContext` would come too late from
+  the second launch on. The names a file ahead of the APK replaces are written to
+  `cache/replaced/INODE_SIZE_MTIME` (the launcher's name for the APK); load-ahead leaves them out, and the launcher
+  takes no per-APK AOT cache while the list is there. A beamed instance keeps no such list.
+- **The class cache** (`ClassCache.atRunTime`): one cache for all files loaded at run time, opened with the first
+  (a launch that loads none opens nothing), a pack per DEX file named `rt-CRC32-SIZE` (and a container file's position).
+  What a translation asked about classes outside its file is recorded with it and asked again before it is used, as
+  nothing around such a file is fixed (`AppClasses.answer`); asked before the cache's lock is taken, since the answer
+  may load a parent's class. No load hints, and no lookup by content: a changed file is translated again. DEX code from
+  memory under 64 KB is not kept: that is dexmaker's, another at each run. A process that loaded such code says on exit
+  `[apksim] code loaded at run time: N classes translated, M from the class cache`.
+- **Native libraries** of a loader the app made: `System.loadLibrary` in its classes asks the loader's
+  `findLibrary` (its library path, then its archive's `!/lib/ABI/`) and fails as ART does when it is not there; it does
+  not fall back to the app's. `System.load(path)` loads the file at the path. The caller's loader comes from
+  `StackWalker`, looked for only once the app has made a loader. native.md "Libraries of a loader the app made".
+- **`ClassLoader.getSystemClassLoader()`** in the APK's code is `SystemLoader`'s (the translator rewrites the call): a
+  loader that has the platform's classes and none of the app's, as a device's. Byte Buddy and Mockito are left the
+  JVM's: they look for their agent's classes there. A loader with it as parent is kept apart from the app.
+- **`DexFile.close()`** frees the bytes (a class path scanner opens the app's whole APK) when no loader ever took the
+  file; one a loader reads is kept, and `close()` leaves the internal cookie set, as ART does for a file in use. Both
+  under the `Opened`'s lock, which every reader holds. Only buffers `DexLoading` made or mapped are freed, never one of
+  the app's; what was refused is freed by the collector.
 - A loader with no parent, or one that does not lead to the app's loader, sees the platform on a device (the boot
   class loader) and nothing of the app. On a JVM its last parent is the JDK's, which has no `android.*`: there
   `defineClassNative` answers first with `DexLoading.platformClass`: the JDK's classes, the framework jar's, and
   apksim's own with Robolectric's, which translated code calls into. Not the app's or the test APK's
   (`AppClasses.installedHas`), and not the libraries the runtime runs on that are not relocated ("The runtime's
-  libraries": ASM, Bouncy Castle, ICU4J, JUnit...), told by the jar a class came from: a plugin that brings its own
+  libraries": ASM, ICU4J, JUnit...), told by the jar a class came from: a plugin that brings its own
   copy gets its own, as on a device, which has none of them.
 - `ShadowSimDelegateLastClassLoader`: libcore's `loadClass`, `getResource` and `getResources` start at
   `Object.class.getClassLoader()`, null on a JVM (a NullPointerException). The same order here: the platform, the
@@ -410,20 +454,24 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   '…' is not allowed." The mode's bits are read, not `access(W_OK)`: root in a container may write any file. The
   app's own APK, its test APK and its splits are exempt (`installedApk`): on a device they are the system's files,
   which class path scanners open as a `DexFile`; here they are the user's, writable.
-- Checked: `DexLoadingTest` (testapks/composeapp, 18 tests over the `:plugin` module's APK, test-app.md), 13 of its
-  first 14 failing before and all passing after, and those 14 passing on an API 37 emulator. The later ones are
-  libcore's source read, not a device: `filesOfOnePathNeedEachOther` (it hung before the files answered for each
-  other), a buffer's position and limit, a broken file, and the plugin's own `org.objectweb.asm.Type`.
-- Not done: a class cache (each launch translates again the classes it loads from such files); native libraries on
-  a loader's library path (`System.loadLibrary` in loaded code looks in the app's APK, as before; not tested); a
-  loader whose parent is `ClassLoader.getSystemClassLoader()` sees the app's classes here and only the platform's on
-  a device (both are the JVM's application loader), and through such a parent a plugin's copy of a library the
-  runtime runs on is the runtime's; the super-call retargeting does not see classes of another run-time loader; an
-  opened file's bytes (an archive's DEX files inflated off the heap, the app's own APK included when a class path
-  scanner opens it) are freed when the `DexFile` is collected, not at `close()`; code that adds DEX files to the app's own loader by reflection on its `pathList` (Play Core's
-  SplitCompat, hot-fix libraries: the app's loader is the JVM's here, not a `PathClassLoader`); DEX containers
-  (format 41); `DexFile.loadClass` with a null loader. A running instance outside a test run was not exercised: no
-  screen of the test app loads code (the shadows are the same list in both).
+- **A library the runtime has too** (ASM, ICU4J, JUnit: "The runtime's libraries"): a plugin's own
+  copy is what its classes get from a `DelegateLastClassLoader`, and from a `PathClassLoader` or `DexClassLoader` whose
+  parent is null or `getSystemClassLoader()`. With the app's loader as parent, a parent-first loader gives the
+  runtime's copy, where a device, whose app has none, gives the plugin's.
+- Checked: `DexLoadingTest` (testapks/composeapp, 32 tests over the `:plugin` module's APK, test-app.md). The first 14
+  also passed on an API 37 emulator; the later ones follow libcore's source and the DEX format's specification, not a
+  device. `scripts/dex-cache-check.sh` (CI): a second launch translates none of the classes the first did, and a
+  replaced class stays replaced. The container reader, once by hand, on what R8 9.6.0-alpha16 writes with
+  `-Dcom.android.tools.r8.dexContainerExperiment=1` for the test app: 5 files in one, all 34,850 classes translated,
+  34,585 byte for byte as from the same D8's ordinary DEX files and 265 with the same instructions but their exception
+  handlers laid out in another order.
+- Not done: `SomeClass.class.getClassLoader()` is the JVM's application loader, not the object
+  `Context.getClassLoader()` answers, so code that looks for `pathList` in that one finds no such field; a
+  `ClassLoader` subclass made with no parent argument has the app as its parent; a class the app has already used is
+  not replaced (nor on a device); the super-call retargeting does not see classes of another run-time loader; an app's
+  own APK whose `classes.dex` is a container; native libraries are never unloaded; `DexFile.loadClass` with a null
+  loader. Hot fixes and loaded code were exercised in test runs only: no screen of the test app loads code (the shadows
+  are the same list in both).
 
 ## Debugging app code
 `./apksim --debug 5005 --control 7400 app.apk`, then IntelliJ/Android Studio "Remote JVM Debug" (Attach, localhost,

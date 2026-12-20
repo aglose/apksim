@@ -29,6 +29,7 @@ public final class AppProperties {
       case "os.name" -> "Linux";
       case "os.arch" -> "x86_64".equals(HostOs.apkAbi()) ? "x86_64" : "aarch64";
       case "java.vm.name" -> "Dalvik";
+      case "java.vm.version" -> "2.1.0";
       case "java.vm.vendor" -> "The Android Project";
       case "java.specification.name" -> "Dalvik Core Library";
       default -> null;

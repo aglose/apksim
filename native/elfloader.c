@@ -177,6 +177,7 @@ void *elf_find(Module *m, const char *name) { return lookup_in(m, name); }
 
 void *elf_find_global(const char *name) {
   for (Module *m = modules; m; m = m->next) {
+    if (m->space) continue;  // a plugin's library never answers for the app's
     void *p = lookup_in(m, name);
     if (p) return p;
   }
@@ -187,6 +188,19 @@ void *elf_find_global(const char *name) {
 // with no Module (system ones) are left out: the shim has their symbols. At most GROUP_MAX: a group past that (no
 // app comes near it) is cut short, and a symbol only its tail defines falls through to the shim and host libraries.
 enum { GROUP_MAX = 256 };
+static Module *loaded_in(uint64_t space, const char *basename) {
+  for (Module *m = modules; m; m = m->next) {
+    if (m->space == space && !strcmp(m->name, basename)) return m;
+  }
+  return NULL;
+}
+
+// The library a DT_NEEDED name of m's means: its own loader's, else the app's.
+static Module *needed_by(const Module *m, const char *name) {
+  Module *d = m->space ? loaded_in(m->space, name) : NULL;
+  return d ? d : loaded_in(0, name);
+}
+
 static int local_group(Module *root, Module **group) {
   int n = 0;
   group[n++] = root;
@@ -195,7 +209,7 @@ static int local_group(Module *root, Module **group) {
     if (!g->dynamic) continue;
     for (const uint64_t *e = g->dynamic; e[0] != DT_NULL; e += 2) {
       if (e[0] != DT_NEEDED) continue;
-      Module *dep = elf_loaded(g->strtab + e[1]);
+      Module *dep = needed_by(g, g->strtab + e[1]);
       if (!dep) continue;
       int seen = 0;
       for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
@@ -222,6 +236,7 @@ void *elf_find_next(const void *caller, const char *name) {
   if (self) {
     Module *group[GROUP_MAX];
     for (Module *m = modules; m && m != self; m = m->next) {
+      if (m->space != self->space) continue;
       void *q = lookup_in(m, name);
       if (!q) continue;
       int n = local_group(m, group), needs_caller = 0;
@@ -245,11 +260,23 @@ Module *elf_module_for(const void *addr) {
   return NULL;
 }
 
+void *elf_find_visible(Module *from, const char *name) {
+  if (from && from->space) {
+    Module *group[GROUP_MAX];
+    int n = local_group(from, group);
+    for (int i = 0; i < n; i++) {
+      void *p = lookup_in(group[i], name);
+      if (p) return p;
+    }
+  }
+  return elf_find_global(name);
+}
+
 /** Resolves an import: other loaded libraries, then the C library shim, then the host. */
 static void *resolve(Module *self, const Sym *sym, int is_call) {
   const char *name = self->strtab + sym->name;
   if (sym->shndx != 0) return (void *)symbol_address(self, sym);
-  void *p = elf_find_global(name);
+  void *p = elf_find_visible(self, name);
   if (p) return p;
   p = bionic_lookup(name);
   if (p) return p;
@@ -959,19 +986,36 @@ void elf_set_move_shared_data(int on) { move_shared_data = on; }
 
 void elf_set_search_dir(const char *dir) { strlcpy(search_dir, dir, sizeof search_dir); }
 
-Module *elf_loaded(const char *basename) {
-  for (Module *m = modules; m; m = m->next) {
-    if (!strcmp(m->name, basename)) return m;
-  }
-  return NULL;
+Module *elf_loaded(const char *basename) { return loaded_in(0, basename); }
+
+static Module *load_in(uint64_t space, const char *path, char *err, size_t errlen);
+
+Module *elf_load(const char *path, char *err, size_t errlen) { return load_in(0, path, err, errlen); }
+
+Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen) { return load_in(space, path, err, errlen); }
+
+static void free_module(Module *m) {
+  free(m->dir);
+  free(m->phdr_copy);
+  free(m);
 }
 
-Module *elf_load(const char *path, char *err, size_t errlen) {
+static Module *load_in(uint64_t space, const char *path, char *err, size_t errlen) {
   pthread_mutex_lock(&load_lock);
   Module *result = NULL;
   const char *base_name = strrchr(path, '/');
   base_name = base_name ? base_name + 1 : path;
-  if ((result = elf_loaded(base_name))) goto done;
+  struct stat st;
+  if (!space) {
+    if ((result = elf_loaded(base_name))) goto done;
+  } else if (!stat(path, &st)) {
+    for (Module *m = modules; m; m = m->next) {
+      if (m->space == space && m->file_dev == (uint64_t)st.st_dev && m->file_ino == (uint64_t)st.st_ino) {
+        result = m;
+        goto done;
+      }
+    }
+  }
   if (init_arena()) {
     snprintf(err, errlen, "cannot reserve address space");
     goto done;
@@ -982,7 +1026,6 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
     else snprintf(err, errlen, APK_ENTRY " cannot be opened: %s", base_name, strerror(errno));
     goto done;
   }
-  struct stat st;
   fstat(fd, &st);
   uint8_t *file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   if (file == MAP_FAILED || memcmp(file, "\177ELF", 4) || file[4] != 2 || *(uint16_t *)(file + 18) != ELF_MACHINE) {
@@ -1053,6 +1096,10 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   close(fd);
   Module *m = calloc(1, sizeof(Module));
   strlcpy(m->name, base_name, sizeof m->name);
+  m->space = space;
+  if (space) m->dir = strndup(path, base_name > path ? (size_t)(base_name - path - 1) : 0);
+  m->file_dev = (uint64_t)st.st_dev;
+  m->file_ino = (uint64_t)st.st_ino;
   m->base = base;
   m->size = total;
 #ifdef __APPLE__
@@ -1071,7 +1118,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
     long patched = patch_moved_refs(m, file, st.st_size, ph, phnum, &bad_at);
     if (patched < 0) {
       munmap(file, st.st_size);
-      free(m);
+      free_module(m);
       release_range(base, total, page);
       snprintf(err, errlen,
                APK_ENTRY " is 4 KB aligned with writable data on a 16 KB page with code, which macOS cannot map; moving"
@@ -1082,7 +1129,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
     }
     if (move_eh_frame(m, file, st.st_size, ph, phnum, &bad_at) < 0) {
       munmap(file, st.st_size);
-      free(m);
+      free_module(m);
       release_range(base, total, page);
       snprintf(err, errlen,
                APK_ENTRY " is 4 KB aligned with writable data on a 16 KB page with code, which macOS cannot map; moving"
@@ -1100,7 +1147,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   m->tp = base + total;  // after any moved data, before relocations (TLSDESC)
   if (map_tp_page(m, page)) {
     munmap(file, st.st_size);
-    free(m);
+    free_module(m);
     release_range(base, total, page);
     snprintf(err, errlen, APK_ENTRY ": cannot set up the stack guard", base_name);
     goto done;
@@ -1179,16 +1226,25 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
       fprintf(stderr, "[apksim] %s\n", err);
     } else {
       char dep_path[1200];
-      snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
       int system = elf_system_lib(dep);
+      if (space && system != ELF_SYSTEM) {
+        // A loader's library needs its neighbours first, whatever the app has of that name.
+        if (loaded_in(space, dep)) continue;
+        snprintf(dep_path, sizeof dep_path, "%s/%s", m->dir, dep);
+        if (!access(dep_path, F_OK)) {
+          if (load_in(space, dep_path, err, errlen)) continue;
+          goto dep_failed;
+        }
+      }
+      snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
       // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
       if (system == ELF_SYSTEM || elf_loaded(dep) || (system && access(dep_path, F_OK))) continue;
       if (elf_load(dep_path, err, errlen)) continue;
     }
+  dep_failed:
     // A required dependency failed. Leave err intact for the caller.
     munmap(file, st.st_size);
-    free(m->phdr_copy);
-    free(m);
+    free_module(m);
     release_range(base, total, page);
     goto done;
   }
@@ -1266,8 +1322,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
         // Not loaded after all: out of the list (it is the newest unless a relocation loaded more) and the range back.
         if (modules == m) {
           modules = m->next;
-          free(m->phdr_copy);
-          free(m);
+          free_module(m);
           release_range(base, total, page);
         }
         goto done;

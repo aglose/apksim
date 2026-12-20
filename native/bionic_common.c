@@ -278,8 +278,19 @@ static void *s_dlopen(const char *name, int flags) {
   if (!name) return &all_libraries;
   const char *base = strrchr(name, '/');
   base = base ? base + 1 : name;
-  Module *m = elf_loaded(base);
-  if (m) return m;
+  Module *m;
+  // From a library of a class loader the app made (a plugin's): the file it names, or its neighbour, before the app's.
+  Module *caller = elf_module_for(__builtin_return_address(0));
+  if (caller && caller->space && elf_system_lib(base) != ELF_SYSTEM) {
+    char own[1200], why[400] = "";
+    if (base != name) strlcpy(own, name, sizeof own);
+    else snprintf(own, sizeof own, "%s/%s", caller->dir, base);
+    if (!access(own, F_OK)) {
+      if ((m = elf_load_for(caller->space, own, why, sizeof why))) return m;
+      return DL_FAIL("dlopen failed: %s", why);
+    }
+  }
+  if ((m = elf_loaded(base))) return m;
   // A system library, by name or from where a device keeps them. One apksim has nothing of is not there: an app that
   // asks for libvulkan.so or libaaudio.so this way takes another path when it gets NULL (Oboe: OpenSL ES), where a
   // handle without one working function left it calling NULL.
@@ -312,10 +323,10 @@ static void *symbol(void *handle, const char *name, const void *caller) {
   } else if (handle == &system_library) {
     // The library's own function ahead of one an app's library defines by that name (an interposer looks up libc's).
     p = bionic_lookup(name);
-    if (!p) p = elf_find_global(name);
+    if (!p) p = elf_find_visible(elf_module_for(caller), name);
   } else {
     if (handle && handle != &all_libraries) p = elf_find(handle, name);
-    if (!p) p = elf_find_global(name);
+    if (!p) p = elf_find_visible(elf_module_for(caller), name);
   }
   if (!p) p = bionic_lookup(name);
   return p ? p : DL_FAIL("undefined symbol: %s", name);

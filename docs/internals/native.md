@@ -9,11 +9,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`ShadowSimPackageParser` for the launch's own APK, `ElfLoader.libraryDir`), extracted when the package is parsed,
   before the Application exists. Robolectric left it null: SoLoader (React Native) makes a `File` of it in
   `Application.onCreate` and threw a NullPointerException. A device leaves it empty when the APK keeps its libraries
-  uncompressed; a full folder only lets SoLoader find them by path, and its `System.load(path)` reaches `ElfLoader` by
+  uncompressed; a full folder only lets SoLoader find them by path, and its `System.load(path)` of one reaches `ElfLoader` by
   file name. The cache folder is named for the APK's contents (`ApkCache.key`), so `lib/.extracted`, written once every
   library is out, makes a later launch one stat (extracting cost the test app's cold launch 2-4 ms on the main thread);
   a library missing from a marked folder is extracted again, once a process. `System.mapLibraryName` in app code is
   `Natives.mapLibraryName`, `libNAME.so` as on Android (the JDK's gives `libNAME.dylib`; SoLoader looked for that).
+- **Libraries of a loader the app made** (a `DexClassLoader`'s library path, "Code loaded at run time" in
+  translator-and-caches.md): each such loader has a number (`ElfLoader.SPACES`, `Module.space`; 0 is the app's own), as
+  Android's linker keeps a namespace for each. Its libraries are told apart by file and not by name, so a plugin may
+  have a `libfoo.so` beside the app's; what one needs (`DT_NEEDED`, `dlopen` by name, imports) is its loader's first
+  and then the app's, and nothing of a plugin's answers for the app (`elf_find_visible`, `needed_by`). Its classes'
+  natives are bound in that loader, and `FindClass` in its `JNI_OnLoad` asks that loader (`s_find_class`, both JNI
+  tables). A file one living loader has open is refused to another with ART's words, "Shared library … already opened by
+  ClassLoader …". A library inside an archive (`plugin.apk!/lib/ABI/libfoo.so`) must be stored, as on a device, and is
+  copied with its neighbours to the process's scratch folder. Nothing is unloaded. Checked by `DexLoadingTest` on
+  `pluginfixture.c`.
+- `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
+  the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
 - `JNI_OnLoad` runs at a library's first `System.load`/`loadLibrary`, even when it is already in the process as another
   library's DT_NEEDED (`Module.jni_onload_done`), as ART keeps its own list of libraries loaded from Java. Before it
   ran only for a library not loaded yet: libfbjni, which React Native's libreactnative needs and `HybridData` then loads,

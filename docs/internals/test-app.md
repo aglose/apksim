@@ -44,7 +44,11 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   `:plugin` depends on) is there for the APK's DEX files: a debug build puts a module's classes and its dependencies'
   in different files, so `Ping` (`:plugin`) and `Pong` (`:plugin-part`, compiled against a stub `Ping` of a source set
   that is in no jar) are two files that call each other. `org.objectweb.asm.Type` in `:plugin` is a plugin's own copy
-  of a library the runtime has on its class path. Building `:app:assembleDebugAndroidTest` builds both; neither is
+  of a library the runtime has on its class path. `PluginNative` and the two libraries in `plugin/src/main/jniLibs`
+  (`testapks/loader-fixture/pluginfixture.c`, built by its `build.sh`) are a plugin's native code: a library of the
+  plugin's own, one it needs, and a `JNI_OnLoad` that looks up a plugin class. The classes of `dev.apksim.plugin.patch` are for files put
+  on the app's own path: `Replaced` and `Kept` are in the test APK too, `Added`, `Helper` and `ByName` only in the
+  plugin. `DexContainer.kt` writes a DEX 041 container of two classes, as no build tool does by default. Building `:app:assembleDebugAndroidTest` builds both; neither is
   installed.
   Its `webrtc` module (`dev.apksim.webrtc`, stream-webrtc-android) is an app of its own because the test app must stay
   without org.webrtc (media.md "Video"): one peer connection sends another H.264 (`ClipEncoder`, a Java encoder that

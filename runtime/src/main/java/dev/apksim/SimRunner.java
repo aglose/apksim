@@ -704,6 +704,9 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.os.PerformanceHintManager", "dev.apksim.ServiceAnswers$ShadowSimPerformanceHint", "0"},
       // DEX code loaded at run time (DexClassLoader and the like)
       {"dalvik.system.DexFile", "dev.apksim.DexLoading$ShadowSimDexFile", "0"},
+      {"dalvik.system.BaseDexClassLoader", "dev.apksim.DexLoading$ShadowSimBaseDexClassLoader", "0"},
+      {"dalvik.system.DexPathList", "dev.apksim.DexLoading$ShadowSimDexPathList", "0"},
+      {"android.app.LoadedApk", "dev.apksim.AppLoader$ShadowSimLoadedApk", "0"},
       {"dalvik.system.DelegateLastClassLoader", "dev.apksim.DexLoading$ShadowSimDelegateLastClassLoader", "0"},
       {"libcore.io.ClassPathURLStreamHandler", "dev.apksim.DexLoading$ShadowSimClassPathUrls", "0"},
   };

@@ -391,6 +391,23 @@ static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *met
   return r;
 }
 
+// FindClass in a library's JNI_OnLoad asks the class loader the library is loaded for (ART does; HotSpot asks that of the
+// Java code calling, which is ElfLoader's, the app's). Set only while a library of another loader's runs its JNI_OnLoad.
+static __thread jobject onload_loader;
+static jmethodID find_from_elf;
+static jclass (JNICALL *find_class)(JNIEnv *, const char *);
+
+static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
+  if (onload_loader && name) {
+    jstring n = (*env)->NewStringUTF(env, name);
+    jclass found = n ? (*env)->CallStaticObjectMethod(env, elf_loader, find_from_elf, onload_loader, n) : NULL;
+    (*env)->DeleteLocalRef(env, n);
+    if (found) return found;
+    (*env)->ExceptionClear(env);
+  }
+  return find_class(env, name);
+}
+
 static void install_table(JNIEnv *env, jclass cls) {
   static int done;
   if (done) return;
@@ -415,6 +432,9 @@ static void install_table(JNIEnv *env, jclass cls) {
     }
   }
   copy->RegisterNatives = s_register_natives;
+  find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
+  find_class = orig->FindClass;
+  copy->FindClass = s_find_class;
   (*jvmti)->SetJNIFunctionTable(jvmti, copy);
 }
 
@@ -435,7 +455,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
   native_fallthrough = on;
 }
 
-JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir) {
+JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass c, jstring jpath, jstring jdir, jlong space, jobject loader) {
   if (!jt_alt_ready) jt_alt_install();  // initializers and JNI_OnLoad run ELF code on this thread
   install_table(env, c);
   jnigraphics_init(env);
@@ -447,7 +467,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
   const char *path = (*env)->GetStringUTFChars(env, jpath, NULL);
   char err[512] = "";
-  Module *m = elf_load(path, err, sizeof err);
+  Module *m = space ? elf_load_for((uint64_t)space, path, err, sizeof err) : elf_load(path, err, sizeof err);
   (*env)->ReleaseStringUTFChars(env, jpath, path);
   if (!m) {
     (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"), err);
@@ -458,7 +478,12 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   if (!m->jni_onload_done) {
     m->jni_onload_done = 1;
     jint (*onload)(JavaVM *, void *) = elf_find(m, "JNI_OnLoad");
-    if (onload) onload(vm, NULL);
+    if (onload) {
+      jobject outer = onload_loader;
+      onload_loader = space ? loader : NULL;
+      onload(vm, NULL);
+      onload_loader = outer;
+    }
   }
   return (jlong)m;
 }
