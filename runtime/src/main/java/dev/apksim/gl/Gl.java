@@ -124,6 +124,7 @@ public final class Gl {
       // These wait for the GPU, perhaps for what another thread has yet to submit: only their flush takes the lock.
       // (A flush after a glWaitSync on a fence nobody flushed yet waits too, with the lock: rendering.md.)
       if (finish || ((int) args[1] & 1 /* GL_SYNC_FLUSH_COMMANDS_BIT */) != 0) call("glFlush", "V");
+      if (!finish) args[1] = (int) args[1] & ~1;  // (flushed: the wait itself is to touch nothing shared)
       return invoke(name, sig, args);
     }
     synchronized (CALLS) {
@@ -132,7 +133,7 @@ public final class Gl {
   }
 
   /**
-   * Held by every call on a Mac. ANGLE's Metal display keeps its sampler states in a map that all of its contexts fill
+   * Held by every call made here on a Mac (native glGetString, jnigraphics.c, goes past it). ANGLE's Metal display keeps its sampler states in a map that all of its contexts fill
    * without a lock: two threads whose contexts cleared for the first time at once each grew the map, and the process
    * died (freeing a pointer that was not allocated, or a segmentation fault). Only glClear and that map were seen to
    * fail; the lock is on every call because others (draws, say) may well reach it or its like.

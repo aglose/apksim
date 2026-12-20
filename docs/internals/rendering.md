@@ -133,7 +133,8 @@ once in 116 runs of the suite, less than half a second after its process first u
 without it: `glFinish` and `glClientWaitSync` flush under the lock and then wait outside it (the flush can use those maps
 too). Measured 2026-12-20 with three threads that clear at once on a new display, through `Gl`, 60 rounds a process, old and new interleaved:
 22 of 500 processes died before, 0 of 500 after. In C, with GuardMalloc (`DYLD_INSERT_LIBRARIES=/usr/lib/libgmalloc.dylib`), one round a process: 38 of 100 without a
-lock around `glClear`, 0 of 100 with it. Not done: `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too,
+lock around `glClear`, 0 of 100 with it. `scripts/check-gles-race.sh` (by hand, on a Mac) runs the first of these. Outside the lock: native
+`glGetString` (below), which only reads strings ANGLE made with the context. Not done: `eglWaitClient` and `eglWaitGL` keep the lock, for as long as ANGLE waits in them (not measured); `glReadPixels` holds the lock while it waits for the GPU, so other GL threads wait too,
 and so does a `glFlush` (also the one before `glFinish`) after a `glWaitSync` on a fence whose context has not flushed it: ANGLE gives up on that after 5 s,
 with or without the lock, but with it an unrelated context's `glClear` waits those 5 s too (without it, it returned at once). On Linux Mesa is called without a lock.
 macOS stops writing a program's crash reports when there are many of them (that run's abort left none): what it found is then only in the unified log
