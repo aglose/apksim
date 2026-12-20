@@ -40,8 +40,12 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   Its `plugin` module (`dev.apksim.plugin`, plain Java) is code loaded at run time: `:app`'s `pluginAsset` task puts its
   APK into the test APK's assets as `plugin.apk`, and `DexLoadingTest` hands it to each of Android's DEX class loaders
   as an APK, as bare `.dex` files and as buffers (translator-and-caches.md "Code loaded at run time"). The test APK has
-  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. Building `:app:assembleDebugAndroidTest`
-  builds it; it is never installed.
+  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. Its `plugin-part` module (a Java library
+  `:plugin` depends on) is there for the APK's DEX files: a debug build puts a module's classes and its dependencies'
+  in different files, so `Ping` (`:plugin`) and `Pong` (`:plugin-part`, compiled against a stub `Ping` of a source set
+  that is in no jar) are two files that call each other. `org.objectweb.asm.Type` in `:plugin` is a plugin's own copy
+  of a library the runtime has on its class path. Building `:app:assembleDebugAndroidTest` builds both; neither is
+  installed.
   Its `webrtc` module (`dev.apksim.webrtc`, stream-webrtc-android) is an app of its own because the test app must stay
   without org.webrtc (media.md "Video"): one peer connection sends another H.264 (`ClipEncoder`, a Java encoder that
   hands out the frames of `pattern.h264`, as libwebrtc has no software H.264), or `webrtc://whep?url=URL` plays a WHEP

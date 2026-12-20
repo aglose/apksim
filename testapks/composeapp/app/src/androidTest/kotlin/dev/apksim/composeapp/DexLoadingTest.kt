@@ -29,8 +29,9 @@ import org.junit.runner.RunWith
  * Code loaded at run time: the `:plugin` module's APK (an asset of this test APK, "plugin.apk") through each of
  * Android's loaders of DEX code, from an APK, from a bare .dex file and from memory. Plugin frameworks, feature
  * delivery, dexmaker and SDKs that download their code all end in one of these. The expectations were read on an
- * API 37 emulator, but for three added once it had gone, which are libcore's source read: the form of a resource's
- * URL, DelegateLastClassLoader's platform, parent and resource lookups, and the app's own APK as a DexFile.
+ * API 37 emulator, but for those added once it had gone, which are libcore's source read: the form of a resource's
+ * URL, DelegateLastClassLoader's platform, parent and resource lookups, the app's own APK as a DexFile, files of one
+ * path that need each other, a buffer's position, a broken file, and a plugin's own copy of a library.
  */
 @RunWith(AndroidJUnit4::class)
 class DexLoadingTest {
@@ -101,6 +102,23 @@ class DexLoadingTest {
     assertEquals(GREETING, greet(DexClassLoader(files.joinToString(File.pathSeparator) { it.path }, null, null, host)))
   }
 
+  @Test(timeout = 30_000)
+  fun filesOfOnePathNeedEachOther() {
+    // Ping (the plugin module's) and Pong (a module it depends on) are in two DEX files and call each other.
+    val files = pluginDex().mapIndexed { i, bytes ->
+      File(dir, "part$i.dex").apply {
+        writeBytes(bytes)
+        assertTrue(setReadOnly())
+      }
+    }
+    @Suppress("DEPRECATION")
+    fun fileOf(name: String) = files.single { file -> DexFile(file).run { entries().toList().also { close() } }.contains(name) }
+    assertFalse("Ping and Pong are in one DEX file: nothing is tested", fileOf(PING) == fileOf(PONG))
+    val loader = DexClassLoader(files.joinToString(File.pathSeparator) { it.path }, null, null, host)
+    assertEquals("pong>ping>pong>ping", loader.loadClass(PING).getMethod("ping", Int::class.java).invoke(null, 3))
+    assertSame(loader, loader.loadClass(PONG).classLoader)
+  }
+
   @Test
   fun inMemoryLoaderLoadsHeapBuffers() {
     val buffers = pluginDex().map { ByteBuffer.wrap(it) }.toTypedArray()
@@ -111,6 +129,44 @@ class DexLoadingTest {
   fun inMemoryLoaderLoadsDirectBuffers() {
     val buffers = pluginDex().map { bytes -> ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { flip() } }.toTypedArray()
     assertEquals(GREETING, greet(InMemoryDexClassLoader(buffers, host)))
+  }
+
+  @Test
+  fun inMemoryLoaderReadsFromABuffersPosition() {
+    // The DEX file is the bytes between the buffer's position and its limit, and the buffer is the caller's still.
+    val dex = pluginDex()
+    val heap = dex.map { bytes -> ByteBuffer.wrap(ByteArray(7) + bytes + ByteArray(9), 7, bytes.size) }.toTypedArray()
+    assertEquals(GREETING, greet(InMemoryDexClassLoader(heap, host)))
+    val direct = dex.map { bytes ->
+      ByteBuffer.allocateDirect(bytes.size + 16).apply {
+        position(5)
+        put(bytes)
+        limit(5 + bytes.size)
+        position(5)
+      }
+    }.toTypedArray()
+    assertEquals(GREETING, greet(InMemoryDexClassLoader(direct, host)))
+    for ((buffers, start) in listOf(heap to 7, direct to 5)) {
+      buffers.forEachIndexed { i, buffer ->
+        assertEquals(start, buffer.position())
+        assertEquals(start + dex[i].size, buffer.limit())
+      }
+    }
+  }
+
+  @Test
+  fun aBrokenFileIsPassedOver() {
+    // A download cut short: the loader is made all the same, and the path's other files still answer.
+    val whole = pluginDex().last()
+    val broken = File(dir, "broken.dex").apply {
+      writeBytes(whole.copyOf(whole.size / 2))
+      assertTrue(setReadOnly())
+    }
+    assertThrows(ClassNotFoundException::class.java) { DexClassLoader(broken.path, null, null, host).loadClass(GREETER) }
+    val path = broken.path + File.pathSeparator + pluginApk().path
+    assertEquals(GREETING, greet(DexClassLoader(path, null, null, host)))
+    val half = ByteBuffer.wrap(whole.copyOf(whole.size / 2))
+    assertThrows(ClassNotFoundException::class.java) { InMemoryDexClassLoader(half, host).loadClass(GREETER) }
   }
 
   @Test
@@ -147,12 +203,15 @@ class DexLoadingTest {
     assertSame(android.util.Base64::class.java, loader.loadClass("android.util.Base64"))
     assertSame(MainActivity::class.java, loader.loadClass(MainActivity::class.java.name))
     assertEquals("plugin resource", loader.getResourceAsStream(RESOURCE)!!.use { it.reader().readText() }.trim())
+    // The plugin's own copy of a library (no device has ASM on its own): the plugin's, whatever this runtime runs on.
+    assertEquals("plugin", loader.loadClass(LIBRARY).getMethod("who").invoke(null))
   }
 
   @Test
   fun withoutAParentOnlyThePlatformIsSeen() {
     val loader = DexClassLoader(pluginApk().path, null, null, null)
     assertEquals("plugin", who(loader))
+    assertEquals("plugin", loader.loadClass(LIBRARY).getMethod("who").invoke(null))
     // Greeter uses android.util.Base64 and java.util.concurrent.Callable: the platform's, which every loader sees.
     assertEquals(GREETING, greet(loader))
     assertSame(android.util.Base64::class.java, loader.loadClass("android.util.Base64"))
@@ -228,6 +287,9 @@ class DexLoadingTest {
   private companion object {
     const val GREETER = "dev.apksim.plugin.Greeter"
     const val WHICH = "dev.apksim.plugin.Which"
+    const val PING = "dev.apksim.plugin.Ping"
+    const val PONG = "dev.apksim.plugin.part.Pong"
+    const val LIBRARY = "org.objectweb.asm.Type"
     const val RESOURCE = "dev/apksim/plugin/plugin.txt"
     /** static initializer, default-method super call, lambda and enum, inner class and static count, framework class. */
     const val GREETING = "static plugin:named warm inner1 ZGV4"

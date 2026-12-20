@@ -178,10 +178,30 @@ final class AppClasses {
     }
     stripKotlinMetadata = appStrips && shouldStripKotlinMetadata();
     ready.countDown();
+    LOADED_BY.computeIfAbsent(resolver, l -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(this);
   }
 
   static AppClasses loadedAtRunTime(List<ByteBuffer> dexData, ClassLoader resolver) {
     return new AppClasses(dexData, resolver);
+  }
+
+  /**
+   * The files loaded at run time by the loader that defines their classes, in its path's order. A path's files name
+   * each other's classes, and one is asked about another's here, without loading the class: loading it translates it,
+   * which asks about the class that is being translated, and that waited for itself. Weak, as the loader owns them.
+   */
+  private static final Map<ClassLoader, List<AppClasses>> LOADED_BY =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  /** Another file of the same loader that defines the class ("a/b/C"), or null. */
+  private AppClasses sibling(String internalName) {
+    ClassLoader of = resolver == null ? null : resolver.get();
+    List<AppClasses> all = of == null ? null : LOADED_BY.get(of);
+    if (all == null) return null;
+    for (AppClasses a : all) {
+      if (a != this && a.find(internalName) != null) return a;
+    }
+    return null;
   }
 
   private static volatile AppClasses activeApp;
@@ -693,6 +713,8 @@ final class AppClasses {
     int[] at = find(owner);
     if (at != null) return (dexes.get(at[0]).classAccess(at[1]) & ACC_INTERFACE) != 0;
     if (target != null && target.find(owner) != null) return target.isInterface(owner);
+    AppClasses sibling = sibling(owner);
+    if (sibling != null) return sibling.isInterface(owner);
     Boolean known = otherInterfaces.get(owner);
     if (known != null) return known;
     // Not computeIfAbsent: loading a class while holding the map's lock could deadlock with another thread.
@@ -715,8 +737,11 @@ final class AppClasses {
     int[] at = find(cls);
     if (at == null) {
       if (target != null) return target.shape(cls, name, desc);
-      // Code loaded at run time: the app's own classes are the ones its loader's parents usually hold.
-      return resolver != null ? installedShape(cls, name, desc) : null;
+      if (resolver == null) return null;
+      // Code loaded at run time: another file of its path, or the app's own classes, which its loader's parents
+      // usually hold.
+      AppClasses sibling = sibling(cls);
+      return sibling != null ? sibling.shape(cls, name, desc) : installedShape(cls, name, desc);
     }
     DexFile d = dexView(at[0]);
     return new dev.apksim.dex.Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));

@@ -34,7 +34,8 @@ import org.robolectric.annotation.RealObject;
  *
  * <p>Not done: a class cache (each launch translates again what it loads of such files); native libraries from a
  * loader's library path; a loader whose parent is {@code ClassLoader.getSystemClassLoader()} sees the app's classes
- * here, and only the platform's on a device.
+ * here, and only the platform's on a device; a file is checked for its header and tables when it is opened, not for
+ * its checksum or by ART's verifier; an opened file's bytes are freed when it is collected, not when it is closed.
  */
 final class DexLoading {
   private DexLoading() {}
@@ -88,7 +89,7 @@ final class DexLoading {
   }
 
   /** The DEX files of an APK or jar (classes.dex, classes2.dex, ... up to the first missing number, as ART reads them) or the file itself. */
-  private static Opened open(String sourceName) throws IOException {
+  private static Opened open(String sourceName, ClassLoader loader) throws IOException {
     Path file = Path.of(sourceName);
     byte[] magic = new byte[4];
     try (InputStream in = Files.newInputStream(file)) {
@@ -105,7 +106,8 @@ final class DexLoading {
           ZipEntry e = zip.getEntry(i == 1 ? "classes.dex" : "classes" + i + ".dex");
           if (e == null) break;
           try (InputStream in = zip.getInputStream(e)) {
-            dex.add(direct(in.readAllBytes(), 0, (int) e.getSize()));
+            byte[] bytes = in.readAllBytes();
+            dex.add(direct(bytes, 0, bytes.length));
           }
         }
       }
@@ -113,7 +115,46 @@ final class DexLoading {
     } else {
       throw new IOException("Failed to open dex file '" + sourceName + "': neither a DEX file nor an archive");
     }
-    return new Opened(dex, sourceName);
+    return opened(dex, sourceName, loader);
+  }
+
+  /**
+   * The files as a cookie, or the IOException ART has for a file it cannot read, which a loader's path passes over
+   * (a download cut short, a file that is not DEX after its first bytes). With the loader that opens them, they are
+   * its files from here on: a path's files are asked about each other's classes ({@link AppClasses#loadedAtRunTime}).
+   */
+  private static Opened opened(List<ByteBuffer> dex, String name, ClassLoader loader) throws IOException {
+    try {
+      for (ByteBuffer b : dex) {
+        String wrong = wrongWith(b);
+        if (wrong != null) throw new IOException("Failed to open dex file '" + name + "': " + wrong);
+      }
+      Opened opened = new Opened(dex, name);
+      if (loader != null) opened.classes(loader);
+      return opened;
+    } catch (RuntimeException e) {
+      throw new IOException("Failed to open dex file '" + name + "': " + e, e);
+    }
+  }
+
+  /** What is wrong with a DEX file's header or where it says its tables are, or null. */
+  private static String wrongWith(ByteBuffer dex) {
+    ByteBuffer d = dex.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    long size = d.limit();
+    if (size < 0x70) return "shorter than a header";
+    if (d.get(0) != 'd' || d.get(1) != 'e' || d.get(2) != 'x' || d.get(3) != '\n' || d.get(7) != 0) return "bad magic";
+    if (d.getInt(0x28) != 0x12345678) return "bad endian tag";
+    if (Integer.toUnsignedLong(d.getInt(0x24)) < 0x70) return "bad header size";
+    long fileSize = Integer.toUnsignedLong(d.getInt(0x20));
+    if (fileSize > size) return "the header says " + fileSize + " bytes, the file has " + size;
+    // {offset of the count, offset of the table's offset, bytes an item}: strings, types, protos, fields, methods, classes
+    int[][] tables = {{0x38, 0x3c, 4}, {0x40, 0x44, 4}, {0x48, 0x4c, 12}, {0x50, 0x54, 8}, {0x58, 0x5c, 8}, {0x60, 0x64, 32}};
+    for (int[] t : tables) {
+      long count = Integer.toUnsignedLong(d.getInt(t[0])), at = Integer.toUnsignedLong(d.getInt(t[1]));
+      if (count != 0 && at + count * t[2] > size) return "a table ends after the file";
+    }
+    if (Integer.toUnsignedLong(d.getInt(0x34)) + 4 > size) return "the map is after the file";
+    return null;
   }
 
   /** Off the heap: a DEX file can be tens of MB, and it is read for as long as its loader lives. */
@@ -175,9 +216,10 @@ final class DexLoading {
   }
 
   /**
-   * The platform's class of that name, or null: what Android's boot class loader would answer. Here the JDK's classes
-   * and whatever the class path has that is not the app's or its test APK's (the framework, and apksim's runtime, which
-   * translated code calls into).
+   * The platform's class of that name, or null: what Android's boot class loader would answer. Here the JDK's classes,
+   * the framework's, and apksim's own with Robolectric's, which translated code and the framework call into. Not the
+   * app's or its test APK's, and not the libraries the runtime runs on (ASM, Bouncy Castle, ICU4J, JUnit...): no
+   * device has those, and a plugin that brings its own copy must get its own.
    */
   static Class<?> platformClass(String name) {
     try {
@@ -186,11 +228,26 @@ final class DexLoading {
       // not the JDK's
     }
     if (AppClasses.installedHas(name.replace('.', '/'))) return null;
+    Class<?> found;
     try {
-      return Class.forName(name, false, SYSTEM);
+      found = Class.forName(name, false, SYSTEM);
     } catch (ClassNotFoundException | LinkageError e) {
       return null;
     }
+    if (name.startsWith("dev.apksim.") || name.startsWith("org.robolectric.")) return found;
+    String jar = jarOf(found);
+    // (A class whose jar cannot be told is taken for the platform's, as all of the class path was before.)
+    return jar == null || Jars.FRAMEWORK == null || jar.equals(Jars.FRAMEWORK) || jar.equals(Jars.RUNTIME) ? found : null;
+  }
+
+  /** The jars a device's boot class path stands for here, found when a loader first needs them. */
+  private static final class Jars {
+    static final String FRAMEWORK = jarOf(android.app.Activity.class), RUNTIME = jarOf(DexLoading.class);
+  }
+
+  private static String jarOf(Class<?> c) {
+    java.security.CodeSource source = c.getProtectionDomain().getCodeSource();
+    return source == null || source.getLocation() == null ? null : source.getLocation().toString();
   }
 
   private static final Method DEFINE, FIND_LOADED, FIND_CLASS, FIND_RESOURCE, FIND_RESOURCES;
@@ -228,7 +285,7 @@ final class DexLoading {
       if (isReadOnlyJavaDclEnforced() && !installedApk(sourceName) && writable(Path.of(sourceName))) {
         throw new SecurityException("Writable dex file '" + sourceName + "' is not allowed.");
       }
-      return open(sourceName);
+      return open(sourceName, loader);
     }
 
     /**
@@ -242,7 +299,7 @@ final class DexLoading {
 
     @Implementation
     protected static Object openInMemoryDexFilesNative(ByteBuffer[] bufs, byte[][] arrays, int[] starts, int[] ends,
-        ClassLoader loader, @ClassName("[Ldalvik.system.DexPathList$Element;") Object elements) {
+        ClassLoader loader, @ClassName("[Ldalvik.system.DexPathList$Element;") Object elements) throws IOException {
       // Copies, as ART takes: the app may reuse its buffers.
       List<ByteBuffer> dex = new ArrayList<>(bufs.length);
       for (int i = 0; i < bufs.length; i++) {
@@ -258,7 +315,7 @@ final class DexLoading {
           dex.add(copy);
         }
       }
-      return new Opened(dex, "InMemoryDexFile");
+      return opened(dex, "InMemoryDexFile", loader);
     }
 
     @Implementation
@@ -310,22 +367,25 @@ final class DexLoading {
 
     @Implementation
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-      Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(FIND_LOADED, self, name);
-      if (loaded != null) return loaded;
-      Class<?> platform = platformClass(name);
-      if (platform != null) return platform;
-      ClassNotFoundException fromOwnFiles;
-      try {
-        return DexLoading.<Class<?>, ClassNotFoundException>call(FIND_CLASS, self, name);
-      } catch (ClassNotFoundException e) {
-        fromOwnFiles = e;
-      }
-      ClassLoader parent = self.getParent();
-      if (parent == null) throw fromOwnFiles;
-      try {
-        return parent.loadClass(name);
-      } catch (ClassNotFoundException e) {
-        throw fromOwnFiles;
+      // The loader's own lock, as ClassLoader.loadClass takes it for a loader that is not parallel capable.
+      synchronized (self) {
+        Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(FIND_LOADED, self, name);
+        if (loaded != null) return loaded;
+        Class<?> platform = platformClass(name);
+        if (platform != null) return platform;
+        ClassNotFoundException fromOwnFiles;
+        try {
+          return DexLoading.<Class<?>, ClassNotFoundException>call(FIND_CLASS, self, name);
+        } catch (ClassNotFoundException e) {
+          fromOwnFiles = e;
+        }
+        ClassLoader parent = self.getParent();
+        if (parent == null) throw fromOwnFiles;
+        try {
+          return parent.loadClass(name);
+        } catch (ClassNotFoundException e) {
+          throw fromOwnFiles;
+        }
       }
     }
 
