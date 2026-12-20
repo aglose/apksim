@@ -64,7 +64,7 @@ once a second.log
 echo "ok: one entry, $A"
 
 echo "== eviction keeps the entry a running instance holds"
-if drive ping 2>/dev/null | grep -q pong; then
+if APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong; then
   echo "port $PORT already has an apksim instance on it; set APKCACHECHECK_PORT to a free one" >&2
   exit 1
 fi
@@ -75,8 +75,8 @@ else
     -v "$CACHE:/opt/apksim/work/cache" "$IMAGE" --control "$PORT" --control-bind 0.0.0.0 app.apk >/dev/null
 fi
 LAUNCHED=1
-for _ in $(seq 1 120); do drive ping 2>/dev/null | grep -q pong && break; sleep 1; done
-drive ping | grep -q pong || { echo "the held instance never answered" >&2; exit 1; }
+for _ in $(seq 1 480); do APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong && break; sleep 0.25; done
+APKSIM_DRIVE_TRIES=1 drive ping | grep -q pong || { echo "the held instance never answered" >&2; exit 1; }
 sleep 4  # past its own sweep (skipped: the earlier launches swept within the hour)
 # Old enough to go, but in use; an entry from an older apksim (no markers) unused for 15 days and a left-over in the
 # trash, both to go; and one from an older apksim used 2 hours ago, which may be running and stays even over the cap.
@@ -99,7 +99,7 @@ echo "ok: kept $NOW, evicted the unused ones"
 drive quit >/dev/null 2>&1 || true
 LAUNCHED=""
 if [[ -n "$IMAGE" ]]; then docker wait "$NAME" >/dev/null 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true
-else for _ in $(seq 1 20); do drive ping >/dev/null 2>&1 || break; sleep 0.5; done; fi
+else for _ in $(seq 1 40); do APKSIM_DRIVE_TRIES=1 drive ping >/dev/null 2>&1 || break; sleep 0.25; done; fi
 
 echo "== once it has quit, its entry goes"
 B="${NOW/${A% }/}"; B="${B// /}"

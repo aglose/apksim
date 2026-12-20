@@ -191,6 +191,22 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      - name: Cache JDK 24
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            mac-arm64-gradle-
       - name: Version
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="0.0.0-ci.${GITHUB_SHA::7}"; fi
@@ -237,16 +253,23 @@ jobs:
           APKSIM_DOWNLOAD_URL="file://$PWD/dist" "$RUNNER_TEMP/bin/apksim" --train --headless
           "$RUNNER_TEMP/bin/apksim" --headless --no-network --exit-after-first-frame "$APKSIM_HOME/testapp-$VERSION.apk" 2>&1 | tee launch.log
           grep -q first-frame launch.log
-          # The shipped scripts run from the installed tree, not the repository: a crawl from the slot that launch
-          # prepared (--keep-data reads the APK's package with subsystem-audit.py, which 0.60.0 did not ship).
+          # The shipped scripts run from the installed tree, not the repository: run crawl.py and pr-evidence.py
+          # in parallel (disjoint --out dirs and data-slot namespaces).
           set -o pipefail
-          python3 "$D/scripts/crawl.py" "$APKSIM_HOME/testapp-$VERSION.apk" --out "$RUNNER_TEMP/crawl" --keep-data \
-            --max-screens 2 --max-seconds 180 -- --no-network 2>&1 | tee crawl.log
-          python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); assert c["screens"], c' "$RUNNER_TEMP/crawl/crawl.json"
-          # pr-evidence.py (docs/bug-to-pr.md) finds crawl.py and the launcher beside it in the installed tree.
-          python3 "$D/scripts/pr-evidence.py" baseline "$APKSIM_HOME/testapp-$VERSION.apk" --out "$RUNNER_TEMP/evidence-map" \
-            --depth 1 --max-seconds 180 --no-captures -- --no-network 2>&1 | tee evidence.log
-          grep -qE ', [1-9][0-9]* with recorded dependencies' evidence.log
+          (
+            python3 "$D/scripts/crawl.py" "$APKSIM_HOME/testapp-$VERSION.apk" --out "$RUNNER_TEMP/crawl" --keep-data \
+              --max-screens 2 --max-seconds 180 -- --no-network > crawl.log 2>&1
+            python3 -c 'import json, sys; c = json.load(open(sys.argv[1])); assert c["screens"], c' "$RUNNER_TEMP/crawl/crawl.json"
+          ) & p_crawl=$!
+          (
+            python3 "$D/scripts/pr-evidence.py" baseline "$APKSIM_HOME/testapp-$VERSION.apk" --out "$RUNNER_TEMP/evidence-map" \
+              --depth 1 --max-seconds 180 --no-captures -- --no-network > evidence.log 2>&1
+            grep -qE ', [1-9][0-9]* with recorded dependencies' evidence.log
+          ) & p_ev=$!
+          rc=0
+          wait "$p_crawl" || rc=1; echo "=== crawl.py ===" && cat crawl.log
+          wait "$p_ev" || rc=1; echo "=== pr-evidence.py ===" && cat evidence.log
+          exit "$rc"
       - name: Pinned releases (apksim use, with the Mac sandbox)
         run: scripts/check-use.sh
       - name: Sandbox writes (nothing that runs outside the sandbox is writable from it)
@@ -337,8 +360,22 @@ jobs:
         with:
           name: testapp
           path: testapks/composeapp
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read/write
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin || true
       - name: Build the image
-        run: scripts/docker-build.sh "$IMAGE:$VERSION-${{ matrix.arch }}" --platform linux/${{ matrix.arch }} --build-arg VERSION="$VERSION"
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          args=(--platform "linux/$ARCH" --build-arg "VERSION=$VERSION" --cache-from "type=registry,ref=$IMAGE-candidate:buildcache-$ARCH")
+          if [ "$CANDIDATE" = true ]; then args+=(--cache-to "type=registry,ref=$IMAGE-candidate:buildcache-$ARCH,mode=max,ignore-error=true"); fi
+          scripts/docker-build.sh "$IMAGE:$VERSION-$ARCH" "${args[@]}"
       - name: Check its version
         run: docker run --rm "$IMAGE:$VERSION-${{ matrix.arch }}" --version | grep -qx "apksim $VERSION"
       - name: Push the candidate
@@ -371,7 +408,7 @@ jobs:
         shell: bash  # -o pipefail: a failed save must fail here
         run: |
           command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
-          docker save "$IMAGE:$VERSION-${{ matrix.arch }}" | zstd -T0 -3 -q -o "$RUNNER_TEMP/image.tar.zst"
+          docker save "$IMAGE:$VERSION-${{ matrix.arch }}" | zstd -T0 -1 -q -o "$RUNNER_TEMP/image.tar.zst"
       - uses: actions/upload-artifact@v4
         if: env.CANDIDATE != 'true'
         with:
@@ -380,11 +417,10 @@ jobs:
           compression-level: 0
           retention-days: 2
 
-  # Each image's checks in legs side by side (ci.yml's split; ~5-14 min each): app (an instance over the control channel,
-  # the adb device on amd64, where the runner has adb; serve), device (network record/replay, data slots, the APK cache),
-  # replay (replay, bisect, journeys, coverage, screenshot tests), crawl, and the androidTest suite in two shards, run as
-  # another repository's CI would run it: one container, the image's own instrument.py. After a promotion they check the
-  # released images themselves, pulled by digest, with the candidate's test app; not on main (candidates).
+  # Each image's checks in six balanced legs side by side (~4-6.5 min each): app, serve, device-replay, crawl, and
+  # the androidTest suite in two shards (--isolate -j 2 --shards 2, run as another repository's CI would run it:
+  # one container, the image's own instrument.py). After a promotion they check the released images themselves, pulled
+  # by digest, with the candidate's test app; not on main (candidates).
   check:
     if: ${{ !cancelled() && github.event_name != 'release' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (needs.image.result == 'success' || needs.promote.outputs.promoted == 'true') }}
     needs: [changes, promote, image]
@@ -398,7 +434,7 @@ jobs:
       fail-fast: false  # every leg's failures from one run
       matrix:
         arch: [amd64, arm64]
-        leg: [app, device, replay, crawl, tests-0, tests-1]
+        leg: [app, serve, device-replay, crawl, tests-0, tests-1]
     env:
       IMAGE: ghcr.io/${{ github.repository }}
       PROMOTED: ${{ needs.promote.outputs.promoted == 'true' }}
@@ -444,9 +480,9 @@ jobs:
             zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
           fi
       - name: Smoke test (${{ matrix.leg }})
-        if: ${{ !startsWith(matrix.leg, 'tests-') }}
+        if: "!startsWith(matrix.leg, 'tests-')"
         env:
-          SMOKE_PARTS: ${{ fromJSON('{"app":"app serve","device":"device","replay":"replay","crawl":"crawl"}')[matrix.leg] }}
+          SMOKE_PARTS: ${{ matrix.leg == 'device-replay' && 'device replay' || matrix.leg }}
         run: |
           APK=testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           if [ "${{ matrix.arch }}" = amd64 ]; then
@@ -457,15 +493,14 @@ jobs:
           else
             scripts/ci-smoke.sh "$IMAGE:$VERSION-arm64" "$APK" smoke
           fi
-      - name: androidTest suite (shard ${{ matrix.leg }} of 2)
+      - name: androidTest suite (--isolate -j 2, shard ${{ matrix.leg == 'tests-0' && 0 || 1 }}/2)
         if: startsWith(matrix.leg, 'tests-')
         run: |
           mkdir -p tests
           cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk tests/app.apk
           cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk tests/test.apk
-          SHARD="${{ matrix.leg }}"
           docker run --rm -v "$PWD/tests:/work" --entrypoint instrument.py "$IMAGE:$VERSION-${{ matrix.arch }}" app.apk test.apk \
-            --isolate -j 2 --shards 2 --shard "${SHARD#tests-}" --xml junit.xml
+            --isolate -j 2 --shards 2 --shard "${{ matrix.leg == 'tests-0' && 0 || 1 }}" --xml junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

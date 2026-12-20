@@ -52,7 +52,7 @@ expect() {  # expect WHAT ACTUAL PATTERN
 # start LOG APKSIM_ARGS...: the app on its slot, then the slot screen.
 start() {
   local log="$1"; shift
-  if drive ping 2>/dev/null | grep -q pong; then
+  if APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong; then
     echo "port $PORT already has an apksim instance on it; set SLOTCHECK_PORT to a free one" >&2
     exit 1
   fi
@@ -66,15 +66,15 @@ start() {
       --control "$PORT" --control-bind 0.0.0.0 ${ADB_ARGS[@]+"${ADB_ARGS[@]}"} --data-slots slotcheck "$@" app.apk >/dev/null
   fi
   LAUNCHED=1
-  for _ in $(seq 1 120); do drive ping 2>/dev/null | grep -q pong && break; sleep 1; done
-  drive ping | grep -q pong || { echo "the app never answered on the control channel" >&2; tail -20 "$OUT/$log" >&2; exit 1; }
+  for _ in $(seq 1 480); do APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong && break; sleep 0.25; done
+  APKSIM_DRIVE_TRIES=1 drive ping | grep -q pong || { echo "the app never answered on the control channel" >&2; tail -20 "$OUT/$log" >&2; exit 1; }
   drive 'wait 1500' 'open apksim://slot' 'wait 2000' >/dev/null
 }
 stop() {
   drive quit >/dev/null 2>&1 || true
   LAUNCHED=""
   if [[ -n "$IMAGE" ]]; then docker wait "$NAME" >/dev/null 2>&1 || true; docker logs "$NAME" > "$OUT/container-$1.log" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true
-  else for _ in $(seq 1 20); do drive ping >/dev/null 2>&1 || break; sleep 0.5; done; fi
+  else for _ in $(seq 1 40); do APKSIM_DRIVE_TRIES=1 drive ping >/dev/null 2>&1 || break; sleep 0.25; done; fi
 }
 
 echo "== a fresh slot, seeded"
@@ -134,7 +134,7 @@ sleep 1
 expect "changed by the app" "$(text 'own data now:')" '^own data now: pref=by-app file=by-app$'
 drive 'open apksim://exit?kind=restart' >/dev/null
 sleep 3
-for _ in $(seq 1 60); do drive ping 2>/dev/null | grep -q pong && break; sleep 1; done
+for _ in $(seq 1 240); do APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong && break; sleep 0.25; done
 drive 'wait 1500' 'open apksim://slot' 'wait 2000' >/dev/null
 expect "written again after the app's restart" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=again$'
 stop data-restart

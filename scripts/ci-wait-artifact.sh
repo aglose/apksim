@@ -23,6 +23,6 @@ while ! have; do
     "") echo "ci-wait-artifact.sh: this run has no job $JOB" >&2; exit 1 ;;
   esac
   [ "$SECONDS" -lt "$LIMIT" ] || { echo "ci-wait-artifact.sh: no $NAME after $LIMIT s" >&2; exit 1; }
-  sleep 10
+  sleep 5
 done
 echo "$NAME is ready (waited $SECONDS s)"

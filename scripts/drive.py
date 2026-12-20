@@ -3,11 +3,13 @@
 APKSIM_CONTROL_TOKEN_FILE names the token file of an instance started with --control-token-file."""
 import os, socket, sys, time
 port = int(sys.argv[1])
-for _ in range(400):
+tries = max(1, int(os.environ.get("APKSIM_DRIVE_TRIES", "400")))
+for i in range(tries):
     try:
         s = socket.create_connection(("127.0.0.1", port), timeout=1); break
     except OSError:
-        time.sleep(0.05)
+        if i + 1 < tries:
+            time.sleep(0.05)
 else:
     sys.exit(f"drive.py: nothing is listening on 127.0.0.1:{port} (is the instance running?)")
 f = s.makefile("rw")

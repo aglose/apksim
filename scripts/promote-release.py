@@ -48,6 +48,7 @@ tarball's work/testapp.sha256 (the first launch's training checks the download a
 """
 import argparse
 import base64
+import concurrent.futures
 import gzip
 import hashlib
 import http.client
@@ -140,35 +141,34 @@ def restamp_tarball(src, dst, old, new, readme):
         fail(f"{name} is outside the tarball's top folder {old_top}")
 
     with tarfile.open(src, "r:gz") as tin, open(dst + ".tmp", "wb") as raw:
-        # gzip at level 6, as bsdtar and gzip default to; no name or time in its header.
-        with gzip.GzipFile(filename="", fileobj=raw, mode="wb", compresslevel=6, mtime=0) as gz, \
-                tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as tout:
-            for m in tin:
-                out = m.replace(name=rename(m.name), deep=False)
-                # A name or link in a pax record would win over the header's: let tarfile write the new ones.
-                out.pax_headers = {k: v for k, v in m.pax_headers.items() if k not in ("path", "linkpath")}
-                if m.islnk():
-                    out.linkname = rename(m.linkname)
-                elif m.issym() and old_top in m.linkname:
-                    fail(f"{m.name} links to {m.linkname}, by the top folder's name")
-                if not m.isfile():
-                    tout.addfile(out)
-                    continue
-                data = tin.extractfile(m).read()
-                if m.name == release:
-                    seen.add(m.name)
-                    if data != (old + "\n").encode():
-                        fail(f"{m.name} says {data!r}, not the candidate's version {old!r}")
-                    data = (new + "\n").encode()
-                elif m.name == readme_name and readme is not None:
-                    seen.add(m.name)
-                    data = readme
-                elif old.encode() in data:
-                    fail(f"{m.name} names the candidate's version {old}: teach promote-release.py to stamp it")
-                if m.name == f"{old_top}/work/testapp.sha256":
-                    testapp_sha = data.decode().strip()
-                out.size = len(data)
-                tout.addfile(out, io.BytesIO(data))
+        with gzip.GzipFile(filename="", fileobj=raw, mode="wb", compresslevel=6, mtime=0) as gz:
+            with tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as tout:
+                for m in tin:
+                    out = m.replace(name=rename(m.name), deep=False)
+                    # A name or link in a pax record would win over the header's: let tarfile write the new ones.
+                    out.pax_headers = {k: v for k, v in m.pax_headers.items() if k not in ("path", "linkpath")}
+                    if m.islnk():
+                        out.linkname = rename(m.linkname)
+                    elif m.issym() and old_top in m.linkname:
+                        fail(f"{m.name} links to {m.linkname}, by the top folder's name")
+                    if not m.isfile():
+                        tout.addfile(out)
+                        continue
+                    data = tin.extractfile(m).read()
+                    if m.name == release:
+                        seen.add(m.name)
+                        if data != (old + "\n").encode():
+                            fail(f"{m.name} says {data!r}, not the candidate's version {old!r}")
+                        data = (new + "\n").encode()
+                    elif m.name == readme_name and readme is not None:
+                        seen.add(m.name)
+                        data = readme
+                    elif old.encode() in data:
+                        fail(f"{m.name} names the candidate's version {old}: teach promote-release.py to stamp it")
+                    if m.name == f"{old_top}/work/testapp.sha256":
+                        testapp_sha = data.decode().strip()
+                    out.size = len(data)
+                    tout.addfile(out, io.BytesIO(data))
     if release not in seen:
         fail(f"the tarball has no {release}")
     if readme is not None and readme_name not in seen:
@@ -644,7 +644,7 @@ def wait_artifact(repo, run, name, deadline):
         if not shown:
             print(f"waiting for run {run['id']}'s {name} ({state['status']})", flush=True)
             shown = True
-        time.sleep(10)
+        time.sleep(5)
 
 
 def download(repo, run, name, dest):
@@ -697,20 +697,33 @@ def cmd_promote(a):
     readme = open(a.readme, "rb").read() if a.readme else None
     deadline = time.time() + a.timeout
     with tempfile.TemporaryDirectory() as work:
-        # The Mac files first: the tarball is re-packed (~15 s) while the images may still be building.
-        waited = wait_artifact(a.repo, run, "dist", deadline)
-        download(a.repo, run, "dist", os.path.join(work, "dist"))
-        promote_mac(os.path.join(work, "dist"), a.version, a.out, readme, from_version=old)
-        images = {}
-        for arch in ("amd64", "arm64"):
-            waited += wait_artifact(a.repo, run, f"candidate-{arch}", deadline)
+        # Promote the Mac tarball and both architecture images in parallel (disjoint downloads and registry pushes).
+        def do_mac():
+            w = wait_artifact(a.repo, run, "dist", deadline)
+            download(a.repo, run, "dist", os.path.join(work, "dist"))
+            promote_mac(os.path.join(work, "dist"), a.version, a.out, readme, from_version=old)
+            return w
+
+        def do_arch(arch):
+            w = wait_artifact(a.repo, run, f"candidate-{arch}", deadline)
             download(a.repo, run, f"candidate-{arch}", os.path.join(work, arch))
             with open(os.path.join(work, arch, "digest")) as f:
                 candidate = f.read().strip()
-            images[arch] = promote_image(candidate, a.version, a.image, f"linux/{arch}", from_version=old)
+            ref = promote_image(candidate, a.version, a.image, f"linux/{arch}", from_version=old)
+            return w, ref
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+            f_mac = ex.submit(do_mac)
+            f_amd = ex.submit(do_arch, "amd64")
+            f_arm = ex.submit(do_arch, "arm64")
+            w_mac = f_mac.result()
+            w_amd, ref_amd = f_amd.result()
+            w_arm, ref_arm = f_arm.result()
+        waited = max(w_mac, w_amd, w_arm)
+        images = {"amd64": ref_amd, "arm64": ref_arm}
     index = make_index(a.image, list(images.values()))
-    for arch in images:
-        check_image(index, a.version, f"linux/{arch}")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+        list(ex.map(lambda arch: check_image(index, a.version, f"linux/{arch}"), images))
     print(f"promoted {old} as {a.version} in {time.time() - started:.0f} s, {waited:.0f} s of it waiting for the "
           f"candidate's build", flush=True)
     set_outputs(candidate_run=run["id"], candidate_sha=run["head_sha"], index=index.split("@")[1],

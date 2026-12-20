@@ -8,15 +8,31 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
 CONSCRYPT="$(ls "$ROOT"/work/lib/conscrypt-openjdk-uber-*.jar 2>/dev/null | head -1 || true)"
+TMPDIR_H2="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR_H2"' EXIT
+pids=() labels=() logs=()
+run_pass() {
+  local label="$1" log="$2"; shift 2
+  labels+=("$label") logs+=("$log")
+  "$@" > "$log" 2>&1 &
+  pids+=("$!")
+}
 for mem in false true; do
-  echo "== in memory: $mem, JDK TLS"
-  "$JDK/bin/java" -Dapksim.netInMemory=$mem -cp "$ROOT/work/apksim.jar" dev.apksim.net.H2TunnelCheck
+  run_pass "== in memory: $mem, JDK TLS" "$TMPDIR_H2/jdk-$mem.log" \
+    "$JDK/bin/java" -Dapksim.netInMemory=$mem -cp "$ROOT/work/apksim.jar" dev.apksim.net.H2TunnelCheck
   if [ -z "$CONSCRYPT" ]; then
     echo "no Conscrypt jar in work/lib: its passes cannot run" >&2
     [ -z "${CI:-}" ] || exit 1
   else
-    echo "== in memory: $mem, Conscrypt"
-    "$JDK/bin/java" --enable-native-access=ALL-UNNAMED -Dapksim.check.conscrypt=true -Dapksim.netInMemory=$mem \
+    run_pass "== in memory: $mem, Conscrypt" "$TMPDIR_H2/conscrypt-$mem.log" \
+      "$JDK/bin/java" --enable-native-access=ALL-UNNAMED -Dapksim.check.conscrypt=true -Dapksim.netInMemory=$mem \
       -cp "$ROOT/work/apksim.jar:$CONSCRYPT" dev.apksim.net.H2TunnelCheck
   fi
 done
+status=0
+for i in "${!pids[@]}"; do
+  wait "${pids[$i]}" || status=1
+  echo "${labels[$i]}"
+  cat "${logs[$i]}"
+done
+exit "$status"

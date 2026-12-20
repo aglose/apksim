@@ -123,9 +123,20 @@ printf 'work/jre\n' > "$D/work/jdk.path"
 # Marks an installed release: state goes to ~/.apksim. Also what --version prints.
 printf '%s\n' "$VERSION" > "$D/work/release"
 
-TAR="$OUTDIR/$NAME.tar.gz"
-tar -C "$STAGE" -czf "$TAR.tmp" "$NAME"
-mv -f "$TAR.tmp" "$TAR"
 cp "$TESTAPK" "$OUTDIR/apksim-testapp-$VERSION.apk"
+if [[ "${APKSIM_PACKAGE_DIR_ONLY:-0}" == 1 ]]; then
+  rm -rf "$OUTDIR/$NAME"
+  mv "$D" "$OUTDIR/$NAME"
+  echo "$OUTDIR/$NAME"
+  exit 0
+fi
+
+TAR="$OUTDIR/$NAME.tar.gz"
+if command -v pigz >/dev/null 2>&1; then
+  tar -C "$STAGE" -cf - "$NAME" | pigz -6 > "$TAR.tmp"
+else
+  tar -C "$STAGE" -czf "$TAR.tmp" "$NAME"
+fi
+mv -f "$TAR.tmp" "$TAR"
 (cd "$OUTDIR" && shasum -a 256 "$NAME.tar.gz" "apksim-testapp-$VERSION.apk")
 du -h "$TAR" | cut -f1

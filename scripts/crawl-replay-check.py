@@ -25,6 +25,10 @@ import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crawl  # noqa: E402
 
+# The stand-in transitions synchronously on each command, so polling sleeps in wait_waypoint/read_stable add
+# ~60 s of pure wall time without changing which code paths run.
+crawl.time.sleep = lambda _s: None
+
 failures = []
 
 
@@ -140,7 +144,7 @@ class StandIn(crawl.Instance):
 
 def main():
     out = tempfile.mkdtemp(prefix="crawl-replay-check-")
-    args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "6"])
+    args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "6", "--stable-ms", "0"])
     ex = crawl.Explorer("new", "stand-in.apk", args, out, [])
     ex.ctx.update(patience_s=0, stable_ms=0)
     ex.instances = [StandIn(ex.ctx)]
@@ -215,7 +219,7 @@ def main():
 def deterministic():
     """The same app walked with --deterministic: only routes that replay to the same screen are walked."""
     out = tempfile.mkdtemp(prefix="crawl-replay-check-det-")
-    args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "6", "--deterministic"])
+    args = crawl.parse(["stand-in.apk", "--out", out, "-j", "1", "--max-depth", "6", "--stable-ms", "0", "--deterministic"])
     ex = crawl.Explorer("new", "stand-in.apk", args, out, [])
     ex.ctx.update(patience_s=0, stable_ms=0)
     ex.instances = [StandIn(ex.ctx)]

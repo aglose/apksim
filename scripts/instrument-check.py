@@ -13,7 +13,7 @@ group, as a real one is, and so ends only by `docker rm -f`; interrupt-* send in
 init-error-* list a class's initializationError, which --isolate and list-based shards leave out (--keep-class-errors).
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 """
-import fcntl, gzip, json, math, os, re, signal, subprocess, sys, tempfile, threading, time
+import concurrent.futures, fcntl, gzip, json, math, os, re, signal, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
@@ -540,201 +540,207 @@ def extra_args(sc, d):
     return []
 
 
+def run_scenario(item):
+    sc, (status, processes, entries, failed) = item
+    with tempfile.TemporaryDirectory() as d:
+        xml = os.path.join(d, "junit.xml")
+        env = dict(os.environ, CHECK_SCENARIO=sc, CHECK_DIR=d)
+        if sc in INTERRUPT_WHEN:
+            env["INSTRUMENT_CHECK_SPAWN_DELAY"] = "1.5"
+        if sc == "interrupt-docker-cleanup":
+            env["INSTRUMENT_CHECK_CLEANUP_DELAY"] = "2"
+        launcher = f"{sys.executable} {os.path.abspath(sys.argv[0])} --fake"
+        if "docker" in sc or sc.startswith("cidfile"):  # (pool-docker too)
+            os.makedirs(os.path.join(d, "bin"))
+            docker = os.path.join(d, "bin", "docker")
+            with open(docker, "w") as f:
+                f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.abspath(sys.argv[0])}" --fake-docker "$@"\n')
+            os.chmod(docker, 0o755)
+            launcher = f"{docker} run --rm -v {d}:/work apksim:check"
+            if sc.startswith("cidfile"):
+                launcher = f"{docker} run --cidfile {d}/user.cid --rm -v {d}:/work apksim:check"
+        start = time.time()
+        xargs = extra_args(sc, d)
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
+                              "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
+                             + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs,
+                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if sc.startswith("interrupt"):
+            ready = INTERRUPT_WHEN.get(sc, lambda d: os.path.exists(os.path.join(d, "pids")))
+            while p.poll() is None and not ready(d) and time.time() - start < 20:
+                time.sleep(0.02)
+            first, second = INTERRUPT_AFTER.get(sc, (0.3, None))
+            time.sleep(first)
+            p.send_signal(signal.SIGINT)
+            if second is not None:
+                time.sleep(second)
+                if p.poll() is None:
+                    p.send_signal(signal.SIGINT)
+        try:
+            out, err = p.communicate(timeout=60)
+        except subprocess.TimeoutExpired:  # (a hang that was not killed: end what it left, and say so)
+            p.kill()
+            for n in (open(os.path.join(d, "pids")).read().split() if os.path.exists(os.path.join(d, "pids")) else []):
+                try:
+                    os.killpg(int(n), signal.SIGKILL)
+                except OSError:
+                    pass
+            out, err = p.communicate()
+        r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
+        took = time.time() - start
+        calls = open(os.path.join(d, "calls")).read().split()
+        skipped = sorted(f"{c.get('classname')}#{c.get('name')}" for c in ET.parse(xml).iter("testcase")
+                         if c.find("skipped") is not None) if os.path.exists(xml) else []
+        cases = [(c.get("classname"), c.get("name"), c.find("failure") is not None,
+                  (c.find("failure").text or "") if c.find("failure") is not None else "")
+                 for c in ET.parse(xml).iter("testcase")] if os.path.exists(xml) else []
+        texts = {f"{c}#{m}": t for c, m, _, t in cases}
+        props = {f"{c.get('classname')}#{c.get('name')}": {q.get("name") for q in c.iter("property")}
+                 for c in ET.parse(xml).iter("testcase")} if os.path.exists(xml) else {}
+        values = {f"{c.get('classname')}#{c.get('name')}": {q.get("name"): q.get("value") for q in c.iter("property")}
+                  for c in ET.parse(xml).iter("testcase")} if os.path.exists(xml) else {}
+        cases = [(c, m, f) for c, m, f, _ in cases]
+        got_failed = sorted(f"{c}#{m}" for c, m, f in cases if f)
+        if failed == ["*"] and len(got_failed) == 1 and not got_failed[0].startswith("("):
+            failed = got_failed  # (one test, whichever)
+        hung = ([t for t in ("p.C000#m1", "(run)#incomplete") if t in failed]
+                if sc.startswith(("hang", "cidfile-hang")) else [])
+        # (A client that ends at the SIGQUIT passes on no thread dump.)
+        wanted = TIMED_OUT if "client-exits" not in sc else [w for w in TIMED_OUT if "java:" not in w]
+        if sc == "hang-long-stack":
+            wanted = TIMED_OUT[:2] + LONG_STACK
+        elif sc == "hang-long-frame":
+            wanted = TIMED_OUT[:2] + LONG_STACK[:2]
+        elif sc == "hang-long-frame-log":
+            wanted = TIMED_OUT[:2] + LONG_STACK[:2] + ["[apksim] a short line after the stack\n"]
+        elif sc == "hang-deep-cause":
+            wanted = TIMED_OUT[:1] + DEEP_CAUSE
+        elif sc == "hang-long-frame-cause":
+            wanted = TIMED_OUT[:1] + DEEP_CAUSE + ["\tat p.Waiter.wrap(Waiter.java:7)\n",
+                                                   "[apksim] a short line after the stack\n"]
+        elif sc == "hang-long-message":
+            wanted = TIMED_OUT[:2] + [LONG_MESSAGE + "\tat p.Waiter.stuckHere(Waiter.java:7)\n",
+                                      "more lines of this stack]"]
+        elif sc == "hang-long-chars":
+            wanted = TIMED_OUT[:1] + ["more lines of this stack]"]
+        missing = [w for t in hung for w in (wanted if t == "p.C000#m1" else wanted[:1]) if w not in texts.get(t, "")]
+        pids_file = os.path.join(d, "pids")
+        pids = [int(n) for n in open(pids_file).read().split()] if os.path.exists(pids_file) else []
+        pooled = [int(n) for n in read(os.path.join(d, "pooled")).split()]
+        unused = read(os.path.join(d, "pool-unused")).split()
+        isolated = "--isolate" in xargs and "off" not in xargs
+        pids += [n for n in pooled if n not in pids]  # (every pooled process must be gone too, used or not)
+        alive = [n for n in pids if still_alive(n)]
+        for n in alive:  # (a failure: end them, here only)
+            try:
+                os.kill(n, signal.SIGKILL)
+            except OSError:
+                pass
+        bundle = os.path.join(d, "bundles", "p.C000")
+        process_txt = [os.path.join(bundle, b, "process.txt") for b in (os.listdir(bundle) if os.path.isdir(bundle) else [])]
+        names = [(c, m) for c, m, _ in cases]
+        longest = max(int(n) for n in calls[1::2])
+        ran_log = os.path.join(d, "ran")
+        ran = open(ran_log).read().splitlines() if os.path.exists(ran_log) else []
+        expected_order = None
+        if sc.startswith("balanced-isolate") and ran:
+            tm = {(c, m): float(t) for c, m, t in re.findall(r'classname="([^"]+)" name="([^"]+)" time="([^"]+)"', open(os.path.join(d, "timings.xml")).read())}
+            got = [tuple(x.split("#")) for x in ran]
+            srt = sorted(got, key=lambda t: -tm[t])  # longest first
+            suite = sorted(got)
+            if sc.endswith("longest"):
+                expected_order = srt
+            elif sc.endswith("suite"):
+                expected_order = suite
+            else:  # the default: alternately the longest and the shortest
+                expected_order, lo, hi = [], 0, len(srt) - 1
+                while lo <= hi:
+                    expected_order.append(srt[lo]); lo += 1
+                    if lo <= hi:
+                        expected_order.append(srt[hi]); hi -= 1
+            expected_order = ["#".join(t) for t in expected_order]
+        problems = [p for p, bad in [
+            (f"exit {r.returncode}, expected {status}", r.returncode != status),
+            (f"{len(calls) // 2} processes, expected {processes}", len(calls) // 2 not in (processes if isinstance(processes, tuple) else (processes,))),
+            (f"{len(cases)} entries, expected {entries}", len(cases) != entries),
+            ("an entry twice", len(set(names)) != len(names)),
+            ("a test run twice", len(set(ran)) != len(ran)),
+            (f"ran {ran}, expected the 5 s test first", sc == "balanced-isolate" and not ran[0].startswith("p.C002#")),
+            (f"ran {ran}, expected {expected_order}", bool(expected_order) and ran != expected_order),
+            (f"failed {got_failed}, expected {sorted(failed)}", got_failed != sorted(failed)),
+            (f"an argument of {longest} bytes", longest > 100_000),
+            (f"the failure text lacks {missing}", bool(missing)),
+            ("the stderr tail before the thread dump's JUnit threads", sc == "hang-long-stack" and not missing
+             and texts["p.C000#m1"].find("at p.C000.m1(") > texts["p.C000#m1"].find("listener waited here")),
+            ("the first thread's text over 30,000 characters", sc == "hang-long-chars"
+             and len(texts["p.C000#m1"].split("\n\nthe end of the process")[0]) > 31_000),
+            (f"processes left running: {alive}", bool(alive)),
+            ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not pids),
+            ("no container ID in the user's --cidfile", sc.startswith("cidfile")
+             and not read(os.path.join(d, "user.cid")).strip().isdigit()),
+            ("not ended by docker rm -f", ("docker" in sc and sc != "pool-docker" or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
+            ("no process.txt saying it timed out", sc == "hang" and not any(
+                "timed out after 2 s" in open(f).read() for f in process_txt if os.path.exists(f))),
+            ("p.Empty's warning " + ("printed though kept" if sc.endswith("-keep") else "missing"),
+             sc.startswith("init-error") and sc != "init-error-incomplete-balanced"  # (that one stops at the listing)
+             and ("leaving out p.Empty#initializationError" in r.stderr) == sc.endswith("-keep")),
+            ("an entry for p.Empty", sc.startswith("init-error") and not sc.endswith("isolate-keep")
+             and any(c == "p.Empty" for c, _ in names)),
+            ("start-up and exit seconds missing", sc == "isolate-phases" and any(
+                {"apksim.startup_seconds", "apksim.exit_seconds"} - v for v in props.values())),
+            (f"skipped {skipped}, expected the 4 @Ignore'd tests", sc.startswith("isolate-ignored")
+             and skipped != (["p.C002#m0", "p.C002#m2"] if sc.endswith("-sharded-group")
+                             else sorted(f"{c}#{m}" for c, m in IGNORED_TESTS[sc]))),
+            ("an @Ignore'd test given a process", sc == "isolate-ignored"
+             and os.path.exists(os.path.join(d, "ignored-ran"))),
+            ("no process for each @Ignore'd test", sc == "isolate-ignored-run"
+             and len(read(os.path.join(d, "ignored-ran")).split()) != 4),
+            ("no teardown that hung", sc == "reap-early-hang" and len(pids) < 18),
+            (f"took {took:.0f} s", took > (30 if sc != "reap-early-hang" else 20)),
+            ("a pooled process with --prewarm off", sc == "pool-off" and bool(pooled)),
+            (f"{len(pooled) - len(unused)} pooled processes given a test, expected one a test",
+             isolated and not sc.startswith(("interrupt", "pool-dies-waiting", "pool-hangs-waiting", "init-error-incomplete"))
+             and len(pooled) - len(unused) != max(0, len(calls) // 2 - 1 - (1 if sc.startswith("group-retry") or sc == "group-dies-rest" else 0))),  # (a retry starts cold)
+            (f"group sizes {[(t, v.get('apksim.group_tests')) for t, v in sorted(values.items())]}", sc in ("group", "group-seconds", "group-alone")
+             and any(v.get("apksim.group_tests") != (None if t.endswith("#m2") or (sc == "group-alone" and "C001" in t) else "2")
+                     for t, v in values.items())),
+            ("CPU seconds missing", sc.startswith("group") and any("apksim.cpu_seconds" not in v for t, v in values.items()
+                                                                   if not t.startswith("(run)"))),
+            (f"retry marks {[(t, v) for t, v in sorted(values.items()) if 'apksim.retried' in v]}", sc.startswith("group")
+             and {t: (v.get("apksim.retried"), v.get("apksim.shared_failure")) for t, v in values.items() if "apksim.retried" in v}
+             != ({"p.C001#m1": ("1", "java.lang.AssertionError: a neighbour's state")} if sc in ("group-retry", "group-retry-fails")
+                 else {"p.C000#m1": ("1", "apksim exited (134) while this test was running:")} if sc == "group-retry-dies" else {})),
+            ("the retried test did not fail in a shared process first", sc in ("group-retry", "group-retry-fails")
+             and read(os.path.join(d, "failed-shared")).split() != ["p.C001#m1"]),
+            ("the second failure is not the one reported", sc == "group-retry-fails"
+             and (read(os.path.join(d, "failed-alone")).split() != ["p.C001#m1"] or values["p.C001#m1"].get("apksim.group_tests"))),
+            ("a group's other test lost its result", sc in ("group-retry-dies", "group-dies") and ("p.C000", "m0", False) not in cases),
+            ("the test that never started has no passing entry of its own", sc == "group-dies-rest"
+             and (("p.C000", "m2", False) not in cases or values["p.C000#m2"].get("apksim.group_tests")
+                  or ran.count("p.C000#m2") != 1)),
+            ("the failure does not say the process died", sc.startswith("group-dies")
+             and "apksim exited (134) while this test was running" not in texts.get("p.C000#m1", "")),
+            ("no pooled process", isolated and sc != "init-error-incomplete-isolate" and not pooled),
+            (f"{len(unused)} pooled processes closed unused, expected 6", sc == "init-error-only-isolate" and len(unused) != 6),
+            ("the failure text lacks the dying process's stderr", sc == "pool-dies-waiting"
+             and not any("dies while waiting for its test" in t for t in texts.values())),
+            ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
+             and not any("timed out after 2 s" in t for t in texts.values())),
+        ] if bad]
+        return sc, problems, r.stdout.strip(), r.stderr[-3000:]
+
+
 def main():
     ok = True
     only = sys.argv[1:]  # scenarios named on the command line run alone
-    for sc, (status, processes, entries, failed) in SCENARIOS.items():
-        if only and sc not in only:
-            continue
-        with tempfile.TemporaryDirectory() as d:
-            xml = os.path.join(d, "junit.xml")
-            env = dict(os.environ, CHECK_SCENARIO=sc, CHECK_DIR=d)
-            if sc in INTERRUPT_WHEN:
-                env["INSTRUMENT_CHECK_SPAWN_DELAY"] = "1.5"
-            if sc == "interrupt-docker-cleanup":
-                env["INSTRUMENT_CHECK_CLEANUP_DELAY"] = "2"
-            launcher = f"{sys.executable} {os.path.abspath(sys.argv[0])} --fake"
-            if "docker" in sc or sc.startswith("cidfile"):  # (pool-docker too)
-                os.makedirs(os.path.join(d, "bin"))
-                docker = os.path.join(d, "bin", "docker")
-                with open(docker, "w") as f:
-                    f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.abspath(sys.argv[0])}" --fake-docker "$@"\n')
-                os.chmod(docker, 0o755)
-                launcher = f"{docker} run --rm -v {d}:/work apksim:check"
-                if sc.startswith("cidfile"):
-                    launcher = f"{docker} run --cidfile {d}/user.cid --rm -v {d}:/work apksim:check"
-            start = time.time()
-            xargs = extra_args(sc, d)
-            p = subprocess.Popen([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
-                                  "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
-                                 + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs,
-                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if sc.startswith("interrupt"):
-                ready = INTERRUPT_WHEN.get(sc, lambda d: os.path.exists(os.path.join(d, "pids")))
-                while p.poll() is None and not ready(d) and time.time() - start < 20:
-                    time.sleep(0.02)
-                first, second = INTERRUPT_AFTER.get(sc, (0.3, None))
-                time.sleep(first)
-                p.send_signal(signal.SIGINT)
-                if second is not None:
-                    time.sleep(second)
-                    if p.poll() is None:
-                        p.send_signal(signal.SIGINT)
-            try:
-                out, err = p.communicate(timeout=60)
-            except subprocess.TimeoutExpired:  # (a hang that was not killed: end what it left, and say so)
-                p.kill()
-                for n in (open(os.path.join(d, "pids")).read().split() if os.path.exists(os.path.join(d, "pids")) else []):
-                    try:
-                        os.killpg(int(n), signal.SIGKILL)
-                    except OSError:
-                        pass
-                out, err = p.communicate()
-            r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
-            took = time.time() - start
-            calls = open(os.path.join(d, "calls")).read().split()
-            skipped = sorted(f"{c.get('classname')}#{c.get('name')}" for c in ET.parse(xml).iter("testcase")
-                             if c.find("skipped") is not None) if os.path.exists(xml) else []
-            cases = [(c.get("classname"), c.get("name"), c.find("failure") is not None,
-                      (c.find("failure").text or "") if c.find("failure") is not None else "")
-                     for c in ET.parse(xml).iter("testcase")] if os.path.exists(xml) else []
-            texts = {f"{c}#{m}": t for c, m, _, t in cases}
-            props = {f"{c.get('classname')}#{c.get('name')}": {q.get("name") for q in c.iter("property")}
-                     for c in ET.parse(xml).iter("testcase")} if os.path.exists(xml) else {}
-            values = {f"{c.get('classname')}#{c.get('name')}": {q.get("name"): q.get("value") for q in c.iter("property")}
-                      for c in ET.parse(xml).iter("testcase")} if os.path.exists(xml) else {}
-            cases = [(c, m, f) for c, m, f, _ in cases]
-            got_failed = sorted(f"{c}#{m}" for c, m, f in cases if f)
-            if failed == ["*"] and len(got_failed) == 1 and not got_failed[0].startswith("("):
-                failed = got_failed  # (one test, whichever)
-            hung = ([t for t in ("p.C000#m1", "(run)#incomplete") if t in failed]
-                    if sc.startswith(("hang", "cidfile-hang")) else [])
-            # (A client that ends at the SIGQUIT passes on no thread dump.)
-            wanted = TIMED_OUT if "client-exits" not in sc else [w for w in TIMED_OUT if "java:" not in w]
-            if sc == "hang-long-stack":
-                wanted = TIMED_OUT[:2] + LONG_STACK
-            elif sc == "hang-long-frame":
-                wanted = TIMED_OUT[:2] + LONG_STACK[:2]
-            elif sc == "hang-long-frame-log":
-                wanted = TIMED_OUT[:2] + LONG_STACK[:2] + ["[apksim] a short line after the stack\n"]
-            elif sc == "hang-deep-cause":
-                wanted = TIMED_OUT[:1] + DEEP_CAUSE
-            elif sc == "hang-long-frame-cause":
-                wanted = TIMED_OUT[:1] + DEEP_CAUSE + ["\tat p.Waiter.wrap(Waiter.java:7)\n",
-                                                       "[apksim] a short line after the stack\n"]
-            elif sc == "hang-long-message":
-                wanted = TIMED_OUT[:2] + [LONG_MESSAGE + "\tat p.Waiter.stuckHere(Waiter.java:7)\n",
-                                          "more lines of this stack]"]
-            elif sc == "hang-long-chars":
-                wanted = TIMED_OUT[:1] + ["more lines of this stack]"]
-            missing = [w for t in hung for w in (wanted if t == "p.C000#m1" else wanted[:1]) if w not in texts.get(t, "")]
-            pids_file = os.path.join(d, "pids")
-            pids = [int(n) for n in open(pids_file).read().split()] if os.path.exists(pids_file) else []
-            pooled = [int(n) for n in read(os.path.join(d, "pooled")).split()]
-            unused = read(os.path.join(d, "pool-unused")).split()
-            isolated = "--isolate" in xargs and "off" not in xargs
-            pids += [n for n in pooled if n not in pids]  # (every pooled process must be gone too, used or not)
-            alive = [n for n in pids if still_alive(n)]
-            for n in alive:  # (a failure: end them, here only)
-                try:
-                    os.kill(n, signal.SIGKILL)
-                except OSError:
-                    pass
-            bundle = os.path.join(d, "bundles", "p.C000")
-            process_txt = [os.path.join(bundle, b, "process.txt") for b in (os.listdir(bundle) if os.path.isdir(bundle) else [])]
-            names = [(c, m) for c, m, _ in cases]
-            longest = max(int(n) for n in calls[1::2])
-            ran_log = os.path.join(d, "ran")
-            ran = open(ran_log).read().splitlines() if os.path.exists(ran_log) else []
-            expected_order = None
-            if sc.startswith("balanced-isolate") and ran:
-                tm = {(c, m): float(t) for c, m, t in re.findall(r'classname="([^"]+)" name="([^"]+)" time="([^"]+)"', open(os.path.join(d, "timings.xml")).read())}
-                got = [tuple(x.split("#")) for x in ran]
-                srt = sorted(got, key=lambda t: -tm[t])  # longest first
-                suite = sorted(got)
-                if sc.endswith("longest"):
-                    expected_order = srt
-                elif sc.endswith("suite"):
-                    expected_order = suite
-                else:  # the default: alternately the longest and the shortest
-                    expected_order, lo, hi = [], 0, len(srt) - 1
-                    while lo <= hi:
-                        expected_order.append(srt[lo]); lo += 1
-                        if lo <= hi:
-                            expected_order.append(srt[hi]); hi -= 1
-                expected_order = ["#".join(t) for t in expected_order]
-            problems = [p for p, bad in [
-                (f"exit {r.returncode}, expected {status}", r.returncode != status),
-                (f"{len(calls) // 2} processes, expected {processes}", len(calls) // 2 not in (processes if isinstance(processes, tuple) else (processes,))),
-                (f"{len(cases)} entries, expected {entries}", len(cases) != entries),
-                ("an entry twice", len(set(names)) != len(names)),
-                ("a test run twice", len(set(ran)) != len(ran)),
-                (f"ran {ran}, expected the 5 s test first", sc == "balanced-isolate" and not ran[0].startswith("p.C002#")),
-                (f"ran {ran}, expected {expected_order}", bool(expected_order) and ran != expected_order),
-                (f"failed {got_failed}, expected {sorted(failed)}", got_failed != sorted(failed)),
-                (f"an argument of {longest} bytes", longest > 100_000),
-                (f"the failure text lacks {missing}", bool(missing)),
-                ("the stderr tail before the thread dump's JUnit threads", sc == "hang-long-stack" and not missing
-                 and texts["p.C000#m1"].find("at p.C000.m1(") > texts["p.C000#m1"].find("listener waited here")),
-                ("the first thread's text over 30,000 characters", sc == "hang-long-chars"
-                 and len(texts["p.C000#m1"].split("\n\nthe end of the process")[0]) > 31_000),
-                (f"processes left running: {alive}", bool(alive)),
-                ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not pids),
-                ("no container ID in the user's --cidfile", sc.startswith("cidfile")
-                 and not read(os.path.join(d, "user.cid")).strip().isdigit()),
-                ("not ended by docker rm -f", ("docker" in sc and sc != "pool-docker" or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
-                ("no process.txt saying it timed out", sc == "hang" and not any(
-                    "timed out after 2 s" in open(f).read() for f in process_txt if os.path.exists(f))),
-                ("p.Empty's warning " + ("printed though kept" if sc.endswith("-keep") else "missing"),
-                 sc.startswith("init-error") and sc != "init-error-incomplete-balanced"  # (that one stops at the listing)
-                 and ("leaving out p.Empty#initializationError" in r.stderr) == sc.endswith("-keep")),
-                ("an entry for p.Empty", sc.startswith("init-error") and not sc.endswith("isolate-keep")
-                 and any(c == "p.Empty" for c, _ in names)),
-                ("start-up and exit seconds missing", sc == "isolate-phases" and any(
-                    {"apksim.startup_seconds", "apksim.exit_seconds"} - v for v in props.values())),
-                (f"skipped {skipped}, expected the 4 @Ignore'd tests", sc.startswith("isolate-ignored")
-                 and skipped != (["p.C002#m0", "p.C002#m2"] if sc.endswith("-sharded-group")
-                                 else sorted(f"{c}#{m}" for c, m in IGNORED_TESTS[sc]))),
-                ("an @Ignore'd test given a process", sc == "isolate-ignored"
-                 and os.path.exists(os.path.join(d, "ignored-ran"))),
-                ("no process for each @Ignore'd test", sc == "isolate-ignored-run"
-                 and len(read(os.path.join(d, "ignored-ran")).split()) != 4),
-                ("no teardown that hung", sc == "reap-early-hang" and len(pids) < 18),
-                (f"took {took:.0f} s", took > (30 if sc != "reap-early-hang" else 20)),
-                ("a pooled process with --prewarm off", sc == "pool-off" and bool(pooled)),
-                (f"{len(pooled) - len(unused)} pooled processes given a test, expected one a test",
-                 isolated and not sc.startswith(("interrupt", "pool-dies-waiting", "pool-hangs-waiting", "init-error-incomplete"))
-                 and len(pooled) - len(unused) != max(0, len(calls) // 2 - 1 - (1 if sc.startswith("group-retry") or sc == "group-dies-rest" else 0))),  # (a retry starts cold)
-                (f"group sizes {[(t, v.get('apksim.group_tests')) for t, v in sorted(values.items())]}", sc in ("group", "group-seconds", "group-alone")
-                 and any(v.get("apksim.group_tests") != (None if t.endswith("#m2") or (sc == "group-alone" and "C001" in t) else "2")
-                         for t, v in values.items())),
-                ("CPU seconds missing", sc.startswith("group") and any("apksim.cpu_seconds" not in v for t, v in values.items()
-                                                                       if not t.startswith("(run)"))),
-                (f"retry marks {[(t, v) for t, v in sorted(values.items()) if 'apksim.retried' in v]}", sc.startswith("group")
-                 and {t: (v.get("apksim.retried"), v.get("apksim.shared_failure")) for t, v in values.items() if "apksim.retried" in v}
-                 != ({"p.C001#m1": ("1", "java.lang.AssertionError: a neighbour's state")} if sc in ("group-retry", "group-retry-fails")
-                     else {"p.C000#m1": ("1", "apksim exited (134) while this test was running:")} if sc == "group-retry-dies" else {})),
-                ("the retried test did not fail in a shared process first", sc in ("group-retry", "group-retry-fails")
-                 and read(os.path.join(d, "failed-shared")).split() != ["p.C001#m1"]),
-                ("the second failure is not the one reported", sc == "group-retry-fails"
-                 and (read(os.path.join(d, "failed-alone")).split() != ["p.C001#m1"] or values["p.C001#m1"].get("apksim.group_tests"))),
-                ("a group's other test lost its result", sc in ("group-retry-dies", "group-dies") and ("p.C000", "m0", False) not in cases),
-                ("the test that never started has no passing entry of its own", sc == "group-dies-rest"
-                 and (("p.C000", "m2", False) not in cases or values["p.C000#m2"].get("apksim.group_tests")
-                      or ran.count("p.C000#m2") != 1)),
-                ("the failure does not say the process died", sc.startswith("group-dies")
-                 and "apksim exited (134) while this test was running" not in texts.get("p.C000#m1", "")),
-                ("no pooled process", isolated and sc != "init-error-incomplete-isolate" and not pooled),
-                (f"{len(unused)} pooled processes closed unused, expected 6", sc == "init-error-only-isolate" and len(unused) != 6),
-                ("the failure text lacks the dying process's stderr", sc == "pool-dies-waiting"
-                 and not any("dies while waiting for its test" in t for t in texts.values())),
-                ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
-                 and not any("timed out after 2 s" in t for t in texts.values())),
-            ] if bad]
-            print(f"{'ok  ' if not problems else 'FAIL'} {sc}: " + ("; ".join(problems) or r.stdout.strip()))
+    items = [(sc, spec) for sc, spec in SCENARIOS.items() if not only or sc in only]
+    workers = min(4, len(items), max(1, os.cpu_count() or 4))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        for sc, problems, stdout, stderr in ex.map(run_scenario, items):
+            print(f"{'ok  ' if not problems else 'FAIL'} {sc}: " + ("; ".join(problems) or stdout))
             if problems:
                 ok = False
-                sys.stderr.write(r.stderr[-3000:])
+                sys.stderr.write(stderr)
     sys.exit(0 if ok else 1)
 
 

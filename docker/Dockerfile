@@ -5,11 +5,14 @@ FROM eclipse-temurin:24-jdk AS build
 # Opt-in libx264 High Profile H.264 encoder (`--build-arg ENABLE_X264=1`, GPL; off in the public Apache-2.0 image).
 ARG ENABLE_X264=0
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
+# Installed in one step (including FFmpeg build tools) so apt-get update runs once and stays cached across code changes.
 RUN for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
+        gcc libc6-dev unzip zip libopenh264-dev libvpx-dev libopus-dev \
+        curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) \
+        $([ "$ENABLE_X264" = 1 ] && echo libx264-dev) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \
@@ -27,16 +30,7 @@ ARG VIDEO_DECODERS=h264
 ARG AUDIO_DECODERS=aac,mp3float
 ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
-RUN for i in 1 2 3 4 5 6; do \
-      rm -rf /var/lib/apt/lists/* && \
-      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
-      apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        curl ca-certificates xz-utils make $([ "$(uname -m)" = x86_64 ] && echo nasm) && break; \
-      [ "$i" -lt 6 ] || exit 1; \
-      sleep 5; \
-    done && \
-    rm -rf /var/lib/apt/lists/* && \
-    mkdir /tmp/ffmpeg && cd /tmp/ffmpeg && \
+RUN mkdir /tmp/ffmpeg && cd /tmp/ffmpeg && \
     curl -fsSL -o ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" && \
     echo "$FFMPEG_SHA256  ffmpeg.tar.xz" | sha256sum -c - && \
     tar xf ffmpeg.tar.xz && cd "ffmpeg-$FFMPEG_VERSION" && \
@@ -48,8 +42,6 @@ RUN for i in 1 2 3 4 5 6; do \
     cd / && rm -rf /tmp/ffmpeg
 WORKDIR /src
 COPY native native
-# The runtime's class path: work/lib with the runtime's own libraries relocated (scripts/build.sh, relocate-libs.java).
-COPY lib /opt/apksim/work/runtime/lib
 # Natives: the ELF loader and bionic shim (the window, Metal and VideoToolbox parts are macOS-only).
 RUN mkdir -p /opt/apksim/work/runtime/icu && \
     gcc -O2 -shared -fPIC -D_GNU_SOURCE -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
@@ -159,6 +151,9 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libsimaudio.so && \
       ls -l $L; \
     fi && \
     rm -rf /tmp/media /tmp/avaudio_check
+# The runtime's class path: work/lib with the runtime's own libraries relocated (scripts/build.sh, relocate-libs.java).
+# Copied after native builds so Java/lib changes keep every C and FFmpeg layer cached.
+COPY lib /opt/apksim/work/runtime/lib
 # Robolectric's native runtime (Android's HWUI, Skia, SQLite for Linux), fonts and ICU data, unpacked once.
 # The newest of each, should an older one be left in work/runtime/lib; the others go.
 RUN cd /opt/apksim/work && ALL="$(ls runtime/lib/android-all-instrumented-*.jar | sort -V | tail -1)" && \
@@ -203,7 +198,10 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # libvpx for its VP9 stream, libopus for its sound as Opus.
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
-RUN for i in 1 2 3 4 5 6; do \
+# APT_CACHE_WEEK (ISO week, passed by docker-build.sh) busts this layer weekly so cached builds do not ship stale packages.
+ARG APT_CACHE_WEEK=0
+RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
+    for i in 1 2 3 4 5 6; do \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \

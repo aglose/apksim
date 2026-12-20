@@ -12,6 +12,9 @@ inputs:
   runtime:
     description: Fetch the libraries and compile the runtime (release.yml's `apks` builds only the test app)
     default: 'true'
+  extra-app-tasks:
+    description: Extra Gradle tasks to include in the test app build (e.g. ':app:assembleMinified')
+    default: ''
 runs:
   using: composite
   steps:
@@ -43,14 +46,39 @@ runs:
         fetch deps
         for a in work/lib/*.aar; do unzip -p "$a" classes.jar > "${a%.aar}.jar"; done
         if [ "$RUNNER_ARCH" = ARM64 ]; then fetch linuxArm64Runtime; fi
+    - name: Compile the runtime and build the test app
+      if: inputs.runtime == 'true' && inputs.test-app == 'true'
+      shell: bash
+      env:
+        EXTRA_APP_TASKS: ${{ inputs.extra-app-tasks }}
+      run: |
+        # scripts/build.sh uses JDK 24 on runtime/ and work/, while ./gradlew uses JDK 17 on testapks/composeapp/.
+        # Running them in parallel overlaps runtime javac/relocation/flattening with the Android Gradle build.
+        TMP_BUILD="$(mktemp -d)"
+        trap 'rm -rf "$TMP_BUILD"' EXIT
+        scripts/build.sh > "$TMP_BUILD/runtime.log" 2>&1 &
+        pid_rt=$!
+        (cd testapks/composeapp && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew -q \
+          :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug $EXTRA_APP_TASKS) \
+          > "$TMP_BUILD/app.log" 2>&1 &
+        pid_app=$!
+        status=0
+        wait "$pid_rt" || status=1
+        echo "=== Compile the runtime ==="
+        cat "$TMP_BUILD/runtime.log"
+        wait "$pid_app" || status=1
+        echo "=== Build the test app ==="
+        cat "$TMP_BUILD/app.log"
+        exit "$status"
     - name: Compile the runtime
-      if: inputs.runtime == 'true'
+      if: inputs.runtime == 'true' && inputs.test-app != 'true'
       shell: bash
       run: scripts/build.sh
     - name: Build the test app
-      if: inputs.test-app == 'true'
+      if: inputs.runtime != 'true' && inputs.test-app == 'true'
       shell: bash
       working-directory: testapks/composeapp
       env:
         JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-      run: ./gradlew -q :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug
+        EXTRA_APP_TASKS: ${{ inputs.extra-app-tasks }}
+      run: ./gradlew -q :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug $EXTRA_APP_TASKS

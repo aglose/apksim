@@ -1,10 +1,11 @@
-# `build` builds the runtime, the test app and the Linux image once and runs the quick checks (the DEX translator on
-# R8 and D8 fixtures, call sites, pacing...); then five `linux` legs load that image and run, side by side, the test app
-# headless in it (scripts/ci-smoke.sh, split by SMOKE_PARTS: the adb device, network, data slots, replay, screenshot
-# tests, the crawler, serve) and its androidTest suite with --instrument (JUnit XML in the artifacts), and check
-# test-impact selection and balanced shards (scripts/affected-check.py). `linux-smoke`, the required check, passes when
-# all of them did, and holds the privacy check's result. One runner did all of it in turn before: ~38 min against ~15.
-# `linux-smoke-arm64` builds the arm64 image on an arm64 runner and runs the smoke test and the suite in it.
+# `build` builds the runtime, the test app and the Linux image once (with a GHCR BuildKit cache); `quick-checks` runs
+# the fast, image-free checks (the DEX translator on R8 and D8 fixtures, call sites, pacing...) in parallel alongside
+# seven `linux` legs that load that image and run, side by side, the test app headless in it (scripts/ci-smoke.sh, split
+# by SMOKE_PARTS: app, serve, device+replay, crawl), test-impact selection and balanced shards (scripts/affected-check.py),
+# and its androidTest suite with --instrument (JUnit XML in the artifacts). `linux-smoke`, the required check, passes
+# when all of them did, and holds the privacy check's result.
+# `build-arm64` + `linux-arm64` + `linux-smoke-arm64` build the arm64 image on an arm64 runner (waiting only for
+# `build`'s testapp artifact) and run its smoke parts and androidTest suite in parallel legs.
 # `mac-native` runs the native loader's tests on a Mac runner when they can be affected (not required). The rest of the
 # Mac-only parts (window, Metal, VideoToolbox) is not covered here. `startup-gate` times launches on an Apple
 # Silicon runner against a fixed anchor release and fails when startup gets slower than its budget, then the test app's
@@ -115,28 +116,27 @@ jobs:
           python3 scripts/visual-conformance-check.py
 
   # The runtime, the test app and the image, once; the image goes to the legs as an artifact (~0.5 GB with zstd).
+  # Quick checks run in their own job (`quick-checks`) alongside the `linux` legs so they never block the image legs.
   build:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}  # also when `changes` failed: then it is a code change
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write  # GHCR BuildKit cache (written on push to main only)
     steps:
       - uses: actions/checkout@v4
-      - name: Build the runtime and the test app
+      - name: Build the runtime and the test app (debug, androidTest, uiserver, peer, minified)
         uses: ./.github/actions/linux-build
-      # The same app targeting SDK 28 (app/build-t28/, docs/conformance.md): the `tests` leg runs the target-dependent classes on it.
+        with:
+          extra-app-tasks: ':app:assembleMinified'
+      # The same app targeting SDK 28 (app/build-t28/, docs/conformance.md): the `tests-extra` leg runs the target-dependent classes on it.
       - name: Build the test app for target 28
         working-directory: testapks/composeapp
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         run: ./gradlew -q -Papksim.targetSdk=28 :app:assembleDebug :app:assembleDebugAndroidTest
-      # The app through R8 (app/build/outputs/apk/minified): the `app` leg checks what the `ui` inspection says of an
-      # app whose Compose classes are renamed (scripts/ui-inspect-check.py --minified).
-      - name: Build the test app's minified build
-        working-directory: testapks/composeapp
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
-        run: ./gradlew -q :app:assembleMinified
       - uses: actions/upload-artifact@v4
         with:
           name: testapp
@@ -146,131 +146,23 @@ jobs:
             testapks/composeapp/uiserver/build/outputs/apk
             testapks/composeapp/peer/build/outputs/apk
           retention-days: 1
-      - name: Translator check (R8 and D8 fixtures)
-        run: scripts/check-translator.sh
-      - name: Affected-test CI planner check (focused change selects some tests; a manifest change and a missing, foreign or stale map run everything)
-        run: python3 scripts/affected-ci-check.py
-      - name: Class cache key check (the translator and the keyed classes use nothing outside the key translations are kept by; what it leaves out are same-kind copies)
-        run: python3 scripts/class-cache-key-check.py
-      - name: Corpus check's own proof (the link check fails on the translator fixtures without the hierarchy)
-        run: python3 scripts/corpus.py --selftest && python3 scripts/corpus-run.py --selftest
-      - name: Library fixture check (an app's own Guava is the one its code gets, not the runtime's)
-        run: scripts/library-fixture-check.sh
-      - name: Call-site check (direct binding, re-binding after invalidation, the binding race)
-        run: scripts/check-call-sites.sh
-      - name: Compat-table check (changes by the app's targetSdk, no allocation)
-        run: scripts/check-compat-table.sh
-      - name: Class-cache siblings check (a beamed build reads earlier builds' translated classes by content, read only)
-        run: scripts/check-class-cache-siblings.sh
-      - name: Class-cache hints check (load hints outlive a new key, borrowed read only and linked over by the sweep, never over a folder's own; folders and lists marked in use; the key ignores the jar's folder, entry order and times; a replaced jar keeps no classes)
-        run: scripts/check-class-cache-hints.sh
-      - name: Baseline profile check (ART's V010_P read field for field; malformed files refused in time; the minified test app's profile names its DEX files by zip CRC)
-        run: scripts/check-baseline-profile.sh testapks/composeapp/app/build/outputs/apk/minified/app-minified.apk
-      - name: Upload digest check (an upload hashed while it is written is stored as its SHA-256; a wrong expected SHA-256 and every failure leave no part file and no thread)
-        run: scripts/check-upload-digest.sh
-      - name: Stub census check (docs/stub-census.tsv current against the framework and shadow jars; every shadow below a class apksim replaces extends the replacement)
-        run: scripts/stub-census.sh
-      - name: Media probe check (MediaPlayer durations by container; the app's descriptor left open)
-        run: scripts/check-media-probe.sh
-      - name: Download credentials check (--header and --netrc reach a URL's first origin only, curl and Java paths)
-        run: scripts/check-download-auth.sh
-      - name: Ranged APK entry reuse check (HTTP Range reuse of stored ZIP entries, digest headers, fallbacks, policies)
-        run: scripts/check-range-reuse.sh
-      - name: Heap trim check (the heap's spaces found on this JDK; objects intact through trims at every collection)
-        run: scripts/check-heap-trim.sh
-      - name: Mapped resource tables check (every string the same as from an array; stored, deflated, cached)
-        run: scripts/check-mapped-resources.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
-      - name: Asset listing check (AssetManager.list names a directory's own files and directories, from an index)
-        run: scripts/check-asset-list.sh
-      - name: Mapped ZIP and class path check (ZipArchiveHandle ZIP64 EOCD, MappedClassPath multi-release & services)
-        run: scripts/check-mapped-zip.sh
-      - name: journey check (texts a journey may expect, double taps, a crash mid-press; a stand-in screen)
-        run: scripts/check-journey.sh
-      - name: Launch selection check (resource intent-filter priorities)
-        run: scripts/launch-priority-check.sh
-      - name: serve pacing check (an H.264 tab slower than the app, on a simulated clock)
-        run: scripts/check-pacer.sh
-      - name: Browser frame playout under simulated jitter
-        run: node scripts/playout-check.cjs
-      - name: serve adaptive bitrate check (ramp-up, congestion step-down, probe backoff, on a simulated clock)
-        run: scripts/check-bitrate.sh
-      - name: control channel gate check (a web page's POST refused, the token wanted first)
-        run: scripts/check-control-auth.sh
-      - name: virtual audio output check (a track's head as a clock, blocking writes, underruns)
-        run: scripts/check-virtual-out.sh
-      - name: Opus packet check (serve's sound as Opus, resampling, 20 ms packets, their times, the end of a sound)
-        run: scripts/check-opus-tap.sh
-      - name: crash report check (an hs_err report's header and crashing thread into the log, nothing else)
-        run: scripts/check-crash.sh
-      - name: tab relay check (a stand-in tab, both clients, bodies, limits, timeouts)
-        run: scripts/check-tab-relay.sh
-      - name: forward link check (a beam agent's stand-in sends a forward rule's request; answer, refusal, no agent, link lost)
-        run: scripts/check-forward-link.sh
-      - name: serve ttl check (added apps expire; a running session keeps its APK)
-        run: scripts/check-ttl.sh
-      - name: inspector rule patterns (no regex backtracking)
-        run: scripts/check-inspector-rules.sh
-      - name: network host allow list (serve and beam launch options)
-        run: scripts/check-host-allow.sh
-      - name: device cat check (the files a device session's limited shell may read)
-        run: scripts/check-device-cat.sh
-      - name: network tap check (the app's own connections read as they pass; HTTP/1.1, HTTP/2, WebSocket, failures, routing)
-        run: scripts/check-net-tap.sh
-      - name: h2 check (a client offering h2 gets the server's ALPN choice, and inspector rules reach its streams)
-        run: scripts/check-h2-tunnel.sh
-      - name: device inspector check (the proxy a device session's inspector uses; the device's proxy setting put back on every end, against a stand-in adb)
-        run: scripts/check-device-proxy.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk=yes
-      - name: network fetch check (a replay fetches and records what its recording lacks; repeats fetched once; failures unmatched)
-        run: scripts/check-net-fetch.sh
-      - name: replay match check (left-out input in requests, loose query values, failed connects, the per-request report)
-        run: scripts/check-replay-match.sh
-      - name: recording passwords check (sealing, what a sealed file is bound to, apksim rec secrets)
-        run: scripts/check-secrets.sh
-      - name: Pinned releases (apksim use)
-        run: scripts/check-use.sh
-      - name: Saved launch options (apksim config, --config, --no-defaults)
-        run: scripts/check-launch-config.sh
-      - name: journey.py check (its start, and steps' timing, against a stand-in apksim)
-        run: python3 scripts/journey-start-check.py
-      - name: visual-diff.py check (unchanged run, changed screen, missing baseline, threshold, main or master, goldens guard)
-        run: python3 scripts/visual-diff-check.py
-      - name: crawl.py replay check (flaky screens explored, steps retried; a stand-in app, no apksim)
-        run: python3 scripts/crawl-replay-check.py
-      - name: crawl-select.py and --diff-seed check (source/resource/KMP selection, ui_diff; no apksim)
-        run: python3 scripts/crawl-select-check.py
-      - name: crawl.py --diff-seed gone screens and edge changes (synthetic graph; no apksim)
-        run: python3 scripts/crawl-diff-seed-check.py
-      - name: crawl.py data comparison (SQLite by content, --data-ignore; no apksim)
-        run: python3 scripts/crawl-data-check.py
-      - name: crawl.py screen ids (a label's length does not make another screen; a seed's id rule kept; no apksim)
-        run: python3 scripts/crawl-ids-check.py
-      - name: crawl.py --freeze-network recording (one recording, first answer kept, seeds copied; no apksim)
-        run: python3 scripts/crawl-freeze-check.py
-      - name: Subsystem audit (what the test app refers to, against apksim's status table)
-        run: python3 scripts/subsystem-audit-check.py
-      - name: Known gaps (apksim compat words what a manifest declares and apksim ignores as a launch does; no launch)
-        run: python3 scripts/known-gaps-check.py --static
-      - name: Launch options (every launcher option decided for serve, beam and mcp)
-        run: python3 scripts/check-launch-options.py
-      - name: Native census (every NDK symbol classified, as the shim's tables and the loader's generated one have it)
-        run: python3 scripts/native-census.py
-      - name: apksim avd (install, Studio's Start flags, Wipe Data, uninstall; a stand-in launcher, no Studio or SDK)
-        run: scripts/check-avd.sh
-      - name: Bundle index (index.json per shard, the merge, partial evidence for a dead process; no apksim)
-        run: python3 scripts/bundle-index-check.py
-      - name: Coverage of changed lines (coverage-diff.py on made-up coverage files and diffs; no apksim)
-        run: python3 scripts/coverage-diff-check.py
-      - name: Device profile converter (JSON profiles to launcher options; no JVM)
-        run: python3 scripts/device-profile-json-check.py --converter-only
-      - name: Release promotion (promote-release.py on a fake registry and made-up runs; INERT against paths-ignore)
-        run: python3 scripts/promote-release-check.py
-      - name: Approval of outside pull requests (outside-approval.py on made-up reviews)
-        run: python3 scripts/outside-approval.py --self-test
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read/write
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
       - name: Build the image
-        run: scripts/docker-build.sh apksim:ci
+        env:
+          CACHE_REF: ghcr.io/${{ github.repository }}-candidate:buildcache-amd64
+          WRITE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          args=(--cache-from "type=registry,ref=$CACHE_REF")
+          if [ "$WRITE_CACHE" = true ]; then args+=(--cache-to "type=registry,ref=$CACHE_REF,mode=max,ignore-error=true"); fi
+          scripts/docker-build.sh apksim:ci "${args[@]}"
       - name: Save the image
         shell: bash  # -o pipefail: a failed save or a truncated download must fail here
-        run: docker save apksim:ci | zstd -T0 -3 -q -o "$RUNNER_TEMP/image.tar.zst"
+        run: docker save apksim:ci | zstd -T0 -1 -q -o "$RUNNER_TEMP/image.tar.zst"
       - uses: actions/upload-artifact@v4
         with:
           name: image
@@ -278,10 +170,34 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # The checks that need the image, in five legs of ~5-8 min each (the crawler's alone is ~7):
-  # app: one instance driven over the control channel, the adb device, --activity, the camera, crashes, exits; serve.
-  # data: network record/replay, data slots, the APK cache; test impact (affected-check, which rebuilds the test app).
-  # replay: replay, bisect, journeys, coverage, screenshot tests.  crawl: the crawler.  tests: the androidTest suite.
+  # Fast, image-free checks (DEX translator, call sites, H2/tap, crawler unit checks, stub census...) run in parallel
+  # across 4 cores alongside the `linux` legs so they do not delay building or starting the Docker image legs.
+  quick-checks:
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
+      - name: Build the runtime
+        uses: ./.github/actions/linux-build
+        with:
+          test-app: 'false'
+      - name: Quick checks
+        run: python3 scripts/run-quick-checks.py -j 4
+
+  # The checks that need the image, in seven balanced legs (~3-5 min each):
+  # app: one instance driven over the control channel, the adb device, --activity, the camera, crashes, exits.
+  # serve: apksim serve, audio, compare, kept, share, standby limits, read-only cache.
+  # device-replay: network record/replay, data slots, APK cache, standbys, cross-app; replay, bisect, journeys, coverage, scenes, snapshots.
+  # crawl: the crawler, pr-evidence, skins.
+  # affected: test impact (affected-check, which rebuilds the test app).
+  # tests: instrument.py check, normal androidTest suite, sharded suite, process-death suite.
+  # tests-extra: realtime-clock suite (sharded), mode/option tests, hang, pool, flake hunter, failure bundles, observer gate.
   linux:
     needs: [changes, build]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.build.result == 'success' }}
@@ -290,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false  # every leg's failures from one run
       matrix:
-        leg: [app, data, replay, crawl, tests]
+        leg: [app, serve, device-replay, crawl, affected, tests, tests-extra]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -305,9 +221,9 @@ jobs:
         shell: bash  # -o pipefail: a failed save or a truncated download must fail here
         run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
       - name: Smoke test (${{ matrix.leg }})
-        if: matrix.leg != 'tests'
+        if: matrix.leg == 'app' || matrix.leg == 'serve' || matrix.leg == 'device-replay' || matrix.leg == 'crawl'
         env:
-          SMOKE_PARTS: ${{ fromJSON('{"app":"app serve","data":"device","replay":"replay","crawl":"crawl"}')[matrix.leg] }}
+          SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           SMOKE_MINIFIED: required  # the app leg's ui-inspect-check --minified: the build job's :app:assembleMinified
           GAPS_CHECK: strict  # the app leg: a framework native nobody answers, neither in the baseline nor a known open gap
         run: |
@@ -332,185 +248,20 @@ jobs:
           test -s tests/outputs/googletest/test_outputfiles/storage-check/out.txt
           # Opening a missing file to read made nothing.
           test ! -e tests/outputs/googletest/test_outputfiles/never-written
-          # Again with the clock following real time (opt-in), which RealTimeClockTest needs.
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-realtime.xml -e timezone America/New_York -e realtimeClock true \
-            -- --timezone America/New_York --realtime-clock
-      # Runner listeners named with -e listener: an InstrumentationRunListener gets the instrumentation, as
-      # AndroidJUnitRunner gives it, and a listener that cannot be made fails the run.
-      - name: Test run with extra runner listeners
+      # The same suite split over 3 processes at once (-e numShards/shardIndex): every test once, the same results.
+      - name: Test run in shards
         if: matrix.leg == 'tests'
         run: |
           python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-listeners.xml -e class dev.apksim.composeapp.RunnerListenersTest \
-            -e listener androidx.test.internal.runner.listener.SuiteAssignmentPrinter
-          status=0
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-badlistener.xml -e class dev.apksim.composeapp.RunnerListenersTest \
-            -e listener does.not.Exist || status=$?
-          test "$status" = 1
-      # The test app built for target 28: the classes whose behaviour follows the target (the legacy Bluetooth permissions
-      # of ble/Ble.java among them), `-e expectTarget 28` making Target28Test run.
-      - name: Test run for target 28
-        if: matrix.leg == 'tests'
-        run: |
-          mkdir -p tests28
-          cp testapks/composeapp/app/build-t28/outputs/apk/debug/app-t28-debug.apk tests28/app.apk
-          cp testapks/composeapp/app/build-t28/outputs/apk/androidTest/debug/app-t28-debug-androidTest.apk tests28/test.apk
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests28:/work apksim:ci" app.apk test.apk \
-            --xml tests28/junit.xml -e expectTarget 28 \
-            -e class dev.apksim.composeapp.Target28Test,dev.apksim.composeapp.BleTest,dev.apksim.composeapp.BluetoothTest,dev.apksim.composeapp.InstallPermissionsTest
-          # Target28Test must have run (an assumption would skip it silently).
-          python3 -c "
+            --xml tests/junit-sharded.xml --shards 3 -e timezone America/New_York -- --timezone America/New_York
+          python3 - tests/junit.xml tests/junit-sharded.xml <<'EOF'
           import sys, xml.etree.ElementTree as ET
-          c = [t for t in ET.parse('tests28/junit.xml').iter('testcase') if 'Target28Test' in t.get('classname', '') and t.find('skipped') is None]
-          assert len(c) >= 3, c
-          print(len(c), 'Target28Test cases ran')"
-      # The device-difference probe (docs/conformance.md): ~300 simple framework getters against an API 36 emulator's
-      # committed table; fails for a difference the known list lacks and for a known one that no longer differs.
-      - name: Device-difference probe
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/device-probe-check.py app.apk test.apk \
-            --apksim "docker run --rm -v $PWD/tests:/work apksim:ci"
-      # --uia engine (opt-in, docs/uiautomator-engine.md): UiAutomator's idle waits, gesture time and accessibility
-      # events decided in-process. Every UiAutomator test with it, on both clocks; UiaEngineTest's engine-only tests
-      # run with -e uiaEngine true.
-      - name: Test run with the UiAutomator engine
-        if: matrix.leg == 'tests'
-        run: |
-          classes=dev.apksim.composeapp.UiAutomatorTest,dev.apksim.composeapp.conformance.UiAutomatorConformanceTest,dev.apksim.composeapp.UiaEngineTest
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-uia-engine.xml -e class "$classes" -e uiaEngine true -- --uia engine
-          python3 scripts/ci-no-skips.py tests/junit-uia-engine.xml 23
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-uia-engine-realtime.xml -e class "$classes" -e uiaEngine true -e realtimeClock true \
-            -- --uia engine --realtime-clock
-          python3 scripts/ci-no-skips.py tests/junit-uia-engine-realtime.xml 23
-      # --start-activities (opt-in): an activity the app starts comes up, and the one below it is stopped with its
-      # window hidden until it is back on top.
-      - name: Test run with activities started
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-start.xml -e startActivities true \
-            -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest \
-            -- --start-activities
-          # The Android upgrade suite's tests of activities over each other (skipped in the whole-suite run).
-          up=dev.apksim.composeapp.upgrade
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-upgrade-start.xml -e startActivities true \
-            -e class "$up.LifecycleUpgradeTest#oneActivityOverAnotherInterleavesAsDocumented,$up.LifecycleUpgradeTest#aSingleTaskActivityIsReusedFromAbove,$up.AppUiAutomatorUpgradeTest#theAccountScreenCoversTheSignedInOneUntilBack" \
-            -- --start-activities
-          python3 scripts/ci-no-skips.py tests/junit-upgrade-start.xml 3
-      # Health Connect (docs/health-connect.md): with --health week every HealthConnectTest runs, the seeded week's too.
-      - name: Test run with Health Connect seeded
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-health.xml -e class dev.apksim.composeapp.HealthConnectTest -e healthSeed week -- --health week
-          python3 scripts/ci-no-skips.py tests/junit-health.xml 18
-      # The simulated camera: --camera fake declares the camera features, lists a back and a front camera, and delivers
-      # frames (Camera2 into an ImageReader, CameraX's Preview and ImageAnalysis); off (the default) neither.
-      - name: Test run with a simulated camera
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-camera-fake.xml -e class dev.apksim.composeapp.CameraTest -e camera fake -- --camera fake
-          python3 scripts/ci-no-skips.py tests/junit-camera-fake.xml 8
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-camera-off.xml -e camera off \
-            -e class dev.apksim.composeapp.CameraTest#theCameraFeaturesFollowTheOption,dev.apksim.composeapp.CameraTest#cameraManagerListsABackAndAFrontCameraOrNone \
-            -- --camera off
-          python3 scripts/ci-no-skips.py tests/junit-camera-off.xml 2
-      # Device identity given at launch (--serial, --feature, --build, --bluetooth) and a Settings value (--setting) are what the app
-      # sees from Application.onCreate, and --feature NAME=false takes a default feature away.
-      - name: Test run with a device identity
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-identity.xml -e class dev.apksim.composeapp.DeviceIdentityTest,dev.apksim.composeapp.SlotStateTest \
-            -e serial R5CT20ABCDE -e feature android.hardware.camera.any -e model SimPhone9 \
-            -e absentFeature android.hardware.fingerprint -e bluetooth off -e settingSeed seeded \
-            -e animSeed 0.5 -e fontSeed 1.3 \
-            -- --serial R5CT20ABCDE --feature android.hardware.camera.any --build MODEL=SimPhone9 \
-            --feature android.hardware.fingerprint=false --bluetooth off \
-            --setting global:apksim_slot_seed=seeded --setting global:animator_duration_scale=0.5 \
-            --setting system:font_scale=1.15 --setting system:font_scale=1.3
-          python3 - tests/junit-identity.xml <<'EOF'
-          import sys, xml.etree.ElementTree as ET
-          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
-          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
-          assert len(cases) == 11 and not skipped, f"tests: {[c.get('name') for c in cases]}, skipped {skipped}"
-          print(f"{len(cases)} device identity and setting tests")
-          EOF
-      # The radios at launch (--cellular on, --wifi-signal): RadiosTest's launch check, then a test switching Wi-Fi off.
-      - name: Test run with mobile data and a weak Wi-Fi signal
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-radios.xml -e radios launch \
-            -e class dev.apksim.composeapp.RadiosTest#y_theLaunchOptionsSetTheRadios \
-            -- --cellular on --wifi-signal level:1
-          python3 scripts/ci-no-skips.py tests/junit-radios.xml 1
-      # A folding device open and closed, as Jetpack WindowManager reports it (FoldTest).
-      - name: Test run on a folding device
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-fold-open.xml -e class dev.apksim.composeapp.FoldTest -e fold open \
-            -- --device pixel-10-pro-fold
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-fold-closed.xml -e class dev.apksim.composeapp.FoldTest -e fold closed \
-            -- --device pixel-10-pro-fold --fold closed
-          # Samsung's clamshell (a fold across the screen) and tri-fold (two folds), open (Fold.Hinge).
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-fold-flip.xml -e class dev.apksim.composeapp.FoldTest -e fold open -e foldDevice galaxy-z-flip7 \
-            -- --device galaxy-z-flip7
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-fold-trifold.xml -e class dev.apksim.composeapp.FoldTest -e fold open -e foldDevice galaxy-z-trifold \
-            -- --device galaxy-z-trifold
-          python3 - tests/junit-fold-open.xml tests/junit-fold-closed.xml tests/junit-fold-flip.xml tests/junit-fold-trifold.xml <<'EOF'
-          import sys, xml.etree.ElementTree as ET
-          for f, want in zip(sys.argv[1:], (2, 1, 2, 2)):
-              cases = list(ET.parse(f).iter("testcase"))
-              ran = [c for c in cases if c.find("skipped") is None]
-              assert len(ran) == want, f"{f}: {len(ran)} tests ran, expected {want}"
-          print("fold tests ran open and closed")
-          EOF
-      # --anim-scale given at launch is the animator scale every test starts with (AnimScaleOptionTest).
-      - name: Test run with animations off
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-animscale.xml -e class dev.apksim.composeapp.AnimScaleOptionTest -e animScale 0 \
-            -- --anim-scale 0
-          python3 - tests/junit-animscale.xml <<'EOF'
-          import sys, xml.etree.ElementTree as ET
-          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
-          bad = [c.get("name") for c in cases if c.find("skipped") is not None or c.find("failure") is not None]
-          assert len(cases) == 2 and not bad, f"tests: {[c.get('name') for c in cases]}, skipped or failed {bad}"
-          print(f"{len(cases)} animation scale tests")
-          EOF
-      # NetworkReplayTest against the committed recording (docs/network.md): every test but the one that leaves an
-      # unmatched request on purpose passes, and that one fails with the request named.
-      - name: Test run with the network replayed
-        if: matrix.leg == 'tests'
-        run: |
-          cp testapks/composeapp/app/src/androidTest/network/greeting.har tests/greeting.har
-          status=0
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-network.xml -e class dev.apksim.composeapp.NetworkReplayTest -e networkReplay true \
-            -e unmatchedOnPurpose true -- --network replay /work/greeting.har || status=$?
-          test "$status" = 1
-          python3 - tests/junit-network.xml <<'EOF'
-          import sys, xml.etree.ElementTree as ET
-          cases = {c.get("name"): c.find("failure") for c in ET.parse(sys.argv[1]).iter("testcase")}
-          failed = sorted(n for n, f in cases.items() if f is not None)
-          assert len(cases) == 7, f"tests: {sorted(cases)}"
-          assert failed == ["z_anUnmatchedRequestLeftUnclearedFailsItsTest"], f"failed: {failed}"
-          assert "POST https://api.apksim.test/v1/elsewhere" in cases[failed[0]].text, cases[failed[0]].text
-          print(f"{len(cases)} network replay tests, failed as meant: {failed}")
+          def cases(f):
+              return [(c.get("classname"), c.get("name"), c.find("failure") is not None) for c in ET.parse(f).iter("testcase")]
+          whole, sharded = cases(sys.argv[1]), cases(sys.argv[2])
+          assert len(set(sharded)) == len(sharded), "a test ran twice"
+          assert sorted(sharded) == sorted(whole), f"results differ: {set(sharded) ^ set(whole)}"
+          print(f"{len(sharded)} tests in 3 shards, as in one process")
           EOF
       # ProcessDeathTest's two crashing tests end the process (a halt, the Timeout watchdog): instrument.py must
       # report those two failed and still run every other test, in new processes.
@@ -531,10 +282,195 @@ jobs:
           assert failed == ["b_haltsTheProcess", "d_ignoresInterruptsPastItsTimeout"], f"failed: {failed}"
           print(f"{len(crash)} tests, failed as meant: {failed}")
           EOF
+      # Again with the clock following real time (opt-in), which RealTimeClockTest needs. Sharded across 4 cores.
+      - name: Test run with --realtime-clock (4 shards)
+        if: matrix.leg == 'tests-extra'
+        run: |
+          mkdir -p tests
+          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk tests/app.apk
+          cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk tests/test.apk
+          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
+            --shards 4 --xml tests/junit-realtime.xml -e timezone America/New_York -e realtimeClock true \
+            -- --timezone America/New_York --realtime-clock
+      # Focused option/mode suites run in 3 parallel lanes (independent containers and JUnit XML files).
+      - name: Mode and option test runs
+        if: matrix.leg == 'tests-extra'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tests28
+          cp testapks/composeapp/app/build-t28/outputs/apk/debug/app-t28-debug.apk tests28/app.apk
+          cp testapks/composeapp/app/build-t28/outputs/apk/androidTest/debug/app-t28-debug-androidTest.apk tests28/test.apk
+          cp testapks/composeapp/app/src/androidTest/network/greeting.har tests/greeting.har
+          INST="docker run --rm -v $PWD/tests:/work apksim:ci"
+          LOGS="$(mktemp -d)"
+          trap 'rm -rf "$LOGS"' EXIT
+
+          lane1() {
+            # Runner listeners (-e listener)
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-listeners.xml -e class dev.apksim.composeapp.RunnerListenersTest \
+              -e listener androidx.test.internal.runner.listener.SuiteAssignmentPrinter
+            status=0
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-badlistener.xml -e class dev.apksim.composeapp.RunnerListenersTest \
+              -e listener does.not.Exist || status=$?
+            test "$status" = 1
+            # Target 28
+            python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests28:/work apksim:ci" app.apk test.apk \
+              --xml tests28/junit.xml -e expectTarget 28 \
+              -e class dev.apksim.composeapp.Target28Test,dev.apksim.composeapp.BleTest,dev.apksim.composeapp.BluetoothTest,dev.apksim.composeapp.InstallPermissionsTest
+            python3 -c "
+          import xml.etree.ElementTree as ET
+          c = [t for t in ET.parse('tests28/junit.xml').iter('testcase') if 'Target28Test' in t.get('classname', '') and t.find('skipped') is None]
+          assert len(c) >= 3, c
+          print(len(c), 'Target28Test cases ran')"
+            # Device-difference probe
+            python3 scripts/device-probe-check.py app.apk test.apk --apksim "$INST"
+            # Network replay
+            status=0
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-network.xml -e class dev.apksim.composeapp.NetworkReplayTest -e networkReplay true \
+              -e unmatchedOnPurpose true -- --network replay /work/greeting.har || status=$?
+            test "$status" = 1
+            python3 - tests/junit-network.xml <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          cases = {c.get("name"): c.find("failure") for c in ET.parse(sys.argv[1]).iter("testcase")}
+          failed = sorted(n for n, f in cases.items() if f is not None)
+          assert len(cases) == 7, f"tests: {sorted(cases)}"
+          assert failed == ["z_anUnmatchedRequestLeftUnclearedFailsItsTest"], f"failed: {failed}"
+          assert "POST https://api.apksim.test/v1/elsewhere" in cases[failed[0]].text, cases[failed[0]].text
+          print(f"{len(cases)} network replay tests, failed as meant: {failed}")
+          EOF
+          }
+
+          lane2() {
+            # --uia engine (both clocks)
+            classes=dev.apksim.composeapp.UiAutomatorTest,dev.apksim.composeapp.conformance.UiAutomatorConformanceTest,dev.apksim.composeapp.UiaEngineTest
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-uia-engine.xml -e class "$classes" -e uiaEngine true -- --uia engine
+            python3 scripts/ci-no-skips.py tests/junit-uia-engine.xml 23
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-uia-engine-realtime.xml -e class "$classes" -e uiaEngine true -e realtimeClock true \
+              -- --uia engine --realtime-clock
+            python3 scripts/ci-no-skips.py tests/junit-uia-engine-realtime.xml 23
+            # --start-activities
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-start.xml -e startActivities true \
+              -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest \
+              -- --start-activities
+            up=dev.apksim.composeapp.upgrade
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-upgrade-start.xml -e startActivities true \
+              -e class "$up.LifecycleUpgradeTest#oneActivityOverAnotherInterleavesAsDocumented,$up.LifecycleUpgradeTest#aSingleTaskActivityIsReusedFromAbove,$up.AppUiAutomatorUpgradeTest#theAccountScreenCoversTheSignedInOneUntilBack" \
+              -- --start-activities
+            python3 scripts/ci-no-skips.py tests/junit-upgrade-start.xml 3
+          }
+
+          lane3() {
+            # Health Connect seeded
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-health.xml -e class dev.apksim.composeapp.HealthConnectTest -e healthSeed week -- --health week
+            python3 scripts/ci-no-skips.py tests/junit-health.xml 18
+            # Simulated camera
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-camera-fake.xml -e class dev.apksim.composeapp.CameraTest -e camera fake -- --camera fake
+            python3 scripts/ci-no-skips.py tests/junit-camera-fake.xml 8
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-camera-off.xml -e camera off \
+              -e class dev.apksim.composeapp.CameraTest#theCameraFeaturesFollowTheOption,dev.apksim.composeapp.CameraTest#cameraManagerListsABackAndAFrontCameraOrNone \
+              -- --camera off
+            python3 scripts/ci-no-skips.py tests/junit-camera-off.xml 2
+            # Device identity & settings
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-identity.xml -e class dev.apksim.composeapp.DeviceIdentityTest,dev.apksim.composeapp.SlotStateTest \
+              -e serial R5CT20ABCDE -e feature android.hardware.camera.any -e model SimPhone9 \
+              -e absentFeature android.hardware.fingerprint -e bluetooth off -e settingSeed seeded \
+              -e animSeed 0.5 -e fontSeed 1.3 \
+              -- --serial R5CT20ABCDE --feature android.hardware.camera.any --build MODEL=SimPhone9 \
+              --feature android.hardware.fingerprint=false --bluetooth off \
+              --setting global:apksim_slot_seed=seeded --setting global:animator_duration_scale=0.5 \
+              --setting system:font_scale=1.15 --setting system:font_scale=1.3
+            python3 - tests/junit-identity.xml <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+          skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
+          assert len(cases) == 11 and not skipped, f"tests: {[c.get('name') for c in cases]}, skipped {skipped}"
+          print(f"{len(cases)} device identity and setting tests")
+          EOF
+            # Radios at launch
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-radios.xml -e radios launch \
+              -e class dev.apksim.composeapp.RadiosTest#y_theLaunchOptionsSetTheRadios \
+              -- --cellular on --wifi-signal level:1
+            python3 scripts/ci-no-skips.py tests/junit-radios.xml 1
+            # Folding devices
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-fold-open.xml -e class dev.apksim.composeapp.FoldTest -e fold open -- --device pixel-10-pro-fold
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-fold-closed.xml -e class dev.apksim.composeapp.FoldTest -e fold closed -- --device pixel-10-pro-fold --fold closed
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-fold-flip.xml -e class dev.apksim.composeapp.FoldTest -e fold open -e foldDevice galaxy-z-flip7 -- --device galaxy-z-flip7
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-fold-trifold.xml -e class dev.apksim.composeapp.FoldTest -e fold open -e foldDevice galaxy-z-trifold -- --device galaxy-z-trifold
+            python3 - tests/junit-fold-open.xml tests/junit-fold-closed.xml tests/junit-fold-flip.xml tests/junit-fold-trifold.xml <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          for f, want in zip(sys.argv[1:], (2, 1, 2, 2)):
+              cases = list(ET.parse(f).iter("testcase"))
+              ran = [c for c in cases if c.find("skipped") is None]
+              assert len(ran) == want, f"{f}: {len(ran)} tests ran, expected {want}"
+          print("fold tests ran open and closed")
+          EOF
+            # Animation scale
+            python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+              --xml tests/junit-animscale.xml -e class dev.apksim.composeapp.AnimScaleOptionTest -e animScale 0 -- --anim-scale 0
+            python3 - tests/junit-animscale.xml <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
+          bad = [c.get("name") for c in cases if c.find("skipped") is not None or c.find("failure") is not None]
+          assert len(cases) == 2 and not bad, f"tests: {[c.get('name') for c in cases]}, skipped or failed {bad}"
+          print(f"{len(cases)} animation scale tests")
+          EOF
+          }
+
+          lane1 > "$LOGS/lane1.log" 2>&1 & p1=$!
+          lane2 > "$LOGS/lane2.log" 2>&1 & p2=$!
+          lane3 > "$LOGS/lane3.log" 2>&1 & p3=$!
+          rc=0
+          wait "$p1" || rc=1
+          echo "=== Lane 1 (listeners, target28, probe, network) ===" && cat "$LOGS/lane1.log"
+          wait "$p2" || rc=1
+          echo "=== Lane 2 (uia-engine, start-activities) ===" && cat "$LOGS/lane2.log"
+          wait "$p3" || rc=1
+          echo "=== Lane 3 (health, camera, identity, radios, fold, animscale) ===" && cat "$LOGS/lane3.log"
+          exit "$rc"
+      # Pre-warmed pool, flake hunter, and failure bundles run side by side in separate working directories.
+      - name: Pool, flake hunter, and failure bundles
+        if: matrix.leg == 'tests-extra'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOGS="$(mktemp -d)"
+          trap 'rm -rf "$LOGS"' EXIT
+          mkdir -p tests-pool tests-flake
+          cp tests/app.apk tests/test.apk tests-pool/
+          cp tests/app.apk tests/test.apk tests-flake/
+          python3 scripts/pool-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci" \
+            --local tests-pool > "$LOGS/pool.log" 2>&1 & p1=$!
+          python3 scripts/flake-hunt-check.py app.apk test.apk -n 1 --perturb suite,shuffle,isolate,realtime \
+            --apksim "docker run --rm -v $PWD/tests-flake:/work apksim:ci" --local tests-flake > "$LOGS/flake.log" 2>&1 & p2=$!
+          python3 scripts/bundle-check.py app.apk test.apk bundle-check \
+            --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" --local tests > "$LOGS/bundle.log" 2>&1 & p3=$!
+          rc=0
+          wait "$p1" || rc=1; echo "=== Pre-warmed test processes ===" && cat "$LOGS/pool.log"
+          wait "$p2" || rc=1; echo "=== Flake hunter ===" && cat "$LOGS/flake.log"
+          wait "$p3" || rc=1; echo "=== Failure bundles ===" && cat "$LOGS/bundle.log"
+          exit "$rc"
       # ProcessDeathTest's hanging test has nothing in the process to end it: --test-timeout must kill the container
       # (not just the docker client), report that test timed out with its stack, and run the one after it.
+      # Runs alone so `docker ps --filter ancestor=apksim:ci` sees no sibling containers.
       - name: Test run that hangs on purpose
-        if: matrix.leg == 'tests'
+        if: matrix.leg == 'tests-extra'
         run: |
           status=0
           python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
@@ -552,47 +488,9 @@ jobs:
           assert "g_runsAfterTheHang" in cases, f"tests: {sorted(cases)}"
           print(f"{len(cases)} tests, the hang killed and reported: {failed}")
           EOF
-      # The same suite split over 3 processes at once (-e numShards/shardIndex): every test once, the same results.
-      - name: Test run in shards
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit-sharded.xml --shards 3 -e timezone America/New_York -- --timezone America/New_York
-          python3 - tests/junit.xml tests/junit-sharded.xml <<'EOF'
-          import sys, xml.etree.ElementTree as ET
-          def cases(f):
-              return [(c.get("classname"), c.get("name"), c.find("failure") is not None) for c in ET.parse(f).iter("testcase")]
-          whole, sharded = cases(sys.argv[1]), cases(sys.argv[2])
-          assert len(set(sharded)) == len(sharded), "a test ran twice"
-          assert sorted(sharded) == sorted(whole), f"results differ: {set(sharded) ^ set(whole)}"
-          print(f"{len(sharded)} tests in 3 shards, as in one process")
-          EOF
-      # Pre-warmed test processes (--isolate's pool, docs/test-pool.md): the same tests with the pool on and off.
-      - name: Pre-warmed test processes
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/pool-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" \
-            --local tests
-      # The flake hunter (docs/flake-hunt.md): the test app's flaky-on-purpose tests found, the order-dependent one blamed
-      # on its culprit and reproduced, the timing-dependent one told apart.
-      - name: Flake hunter
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/flake-hunt-check.py app.apk test.apk -n 1 --perturb suite,shuffle,isolate,realtime \
-            --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" --local tests
-      # Failure bundles (--bundles): the test app's FailureBundle*Test classes fail on purpose, and each failure must
-      # leave its screen, tree, log, threads and repro.sh (scripts/bundle-check.py says what it checks).
-      - name: Failure bundles
-        if: matrix.leg == 'tests'
-        run: |
-          python3 scripts/bundle-check.py app.apk test.apk bundle-check \
-            --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" --local tests
-      # Observer gate (scripts/observer-gate.py): the UI-heavy classes (Compose, Espresso, UiAutomator, dialogs, popups,
-      # windows, rotation) and the FailureBundle* ones that fail on purpose, run plain and with every observer on (bundles
-      # of all tests, movies, the flight recorder's net and db channels, coverage): same tests, same outcomes, the
-      # observed run within 3x the plain one's time. A subset, as the whole suite twice more does not fit this leg.
+      # Observer gate (scripts/observer-gate.py): runs alone so --time-factor 3 compares uncontended runs.
       - name: Observer gate
-        if: matrix.leg == 'tests'
+        if: matrix.leg == 'tests-extra'
         run: |
           p=dev.apksim.composeapp
           classes=$p.MainActivityTest,$p.conformance.ComposeUiConformanceTest,$p.conformance.EspressoConformanceTest,$p.UiAutomatorTest,$p.DialogFocusTest,$p.PopupTouchTest,$p.CoveredWindowsTest,$p.WindowDrawTest,$p.ComposeEspressoIdleTest,$p.conformance.RotationConformanceTest,$p.StackWindowsTest,$p.conformance.Material3ConformanceTest,$p.conformance.ComposeFoundationConformanceTest,$p.FailureBundleTest,$p.FailureBundleEspressoTest,$p.FailureBundleAfterTest,$p.FailureBundleExpectedTest,$p.FailureBundleHandledTest
@@ -600,11 +498,11 @@ jobs:
             --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" --local tests/observer-gate \
             -- -e timezone America/New_York -e failOnPurpose true -e class "$classes" -- --timezone America/New_York
       - uses: gradle/actions/setup-gradle@v4  # the Gradle cache, for affected-check's rebuilds of the test app
-        if: matrix.leg == 'data'
+        if: matrix.leg == 'affected'
       # Test impact (docs/affected-tests.md): record the suite, break a source file and rebuild it, and check that the
       # tests --affected-by picks include every test the break fails and leave others out; then balanced shards.
       - name: Affected tests and balanced shards
-        if: matrix.leg == 'data'
+        if: matrix.leg == 'affected'
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}  # Gradle, for the rebuilds
         run: python3 scripts/affected-check.py --image apksim:ci
@@ -689,9 +587,9 @@ jobs:
           path: coverage-diff/
 
   # The required check (the ruleset names it): passes when `changes` (with the privacy check) passed and, for a code
-  # change, the build and every leg did. A docs-only change needs only the privacy check.
+  # change, the build, quick-checks and every leg did. A docs-only change needs only the privacy check.
   linux-smoke:
-    needs: [changes, build, linux]
+    needs: [changes, build, quick-checks, linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -701,48 +599,106 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           BUILD: ${{ needs.build.result }}
+          QUICK: ${{ needs.quick-checks.result }}
           LEGS: ${{ needs.linux.result }}
         run: |
-          echo "changes and privacy: $CHANGES, code change: ${CODE:-unknown}, build: $BUILD, legs: $LEGS"
+          echo "changes and privacy: $CHANGES, code change: ${CODE:-unknown}, build: $BUILD, quick-checks: $QUICK, legs: $LEGS"
           test "$CHANGES" = success
-          [ "$CODE" = false ] || { test "$BUILD" = success && test "$LEGS" = success; }
+          [ "$CODE" = false ] || { test "$BUILD" = success && test "$QUICK" = success && test "$LEGS" = success; }
 
-  # The arm64 image (linux/arm64: the APK's arm64-v8a libraries, no Rosetta on Apple Silicon) on an arm64 runner. Google's
-  # Android build tools are x86_64-only on Linux, so the test app's APKs come from `build`. No adb on arm64 Linux
-  # either (platform-tools are x86_64), so the smoke test leaves out the adb device check that the `app` leg runs. Not a
-  # required check; on pull requests only for changes that can differ on arm64 (see `changes`), always on main.
-  linux-smoke-arm64:
-    needs: [changes, build]
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.arm64 != 'false' && needs.build.result == 'success' }}
+  # The arm64 image (linux/arm64: the APK's arm64-v8a libraries, no Rosetta on Apple Silicon) built on an arm64 runner
+  # in parallel with `build` (waiting only for `build`'s testapp artifact), then checked in four parallel legs.
+  build-arm64:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.arm64 != 'false' }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 30
+    permissions:
+      actions: read    # scripts/ci-wait-artifact.sh
+      contents: read
+      packages: write  # GHCR BuildKit cache (written on push to main only)
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the runtime
+        uses: ./.github/actions/linux-build
+        with:
+          test-app: 'false'
+      - name: Wait for the test app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-wait-artifact.sh testapp build
+      - uses: actions/download-artifact@v4
+        with:
+          name: testapp
+          path: testapks/composeapp
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read/write
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
+      - name: Build the image
+        env:
+          CACHE_REF: ghcr.io/${{ github.repository }}-candidate:buildcache-arm64
+          WRITE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          args=(--platform linux/arm64 --cache-from "type=registry,ref=$CACHE_REF")
+          if [ "$WRITE_CACHE" = true ]; then args+=(--cache-to "type=registry,ref=$CACHE_REF,mode=max,ignore-error=true"); fi
+          scripts/docker-build.sh apksim:ci "${args[@]}"
+      - name: Save the image
+        shell: bash
+        run: |
+          command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
+          docker save apksim:ci | zstd -T0 -1 -q -o "$RUNNER_TEMP/image.tar.zst"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-arm64
+          path: ${{ runner.temp }}/image.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  linux-arm64:
+    needs: [changes, build-arm64]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.arm64 != 'false' && needs.build-arm64.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [app, serve-tests, device-replay, crawl]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: testapp
           path: testapks/composeapp
-      - name: Build the runtime
-        uses: ./.github/actions/linux-build
+      - uses: actions/download-artifact@v4
         with:
-          test-app: 'false'
-      - name: Build the image
-        run: scripts/docker-build.sh apksim:ci --platform linux/arm64
-      - name: Smoke test
+          name: image-arm64
+          path: ${{ runner.temp }}
+      - name: Load the image
+        shell: bash
+        run: |
+          command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
+          zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
+      - name: Smoke test (${{ matrix.leg }})
         env:
+          SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve-tests":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           GAPS_CHECK: strict  # as the x86_64 app leg
         run: scripts/ci-smoke.sh apksim:ci testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk smoke
-      - name: Test run (androidTest suite, GLES on Mesa)
+      - name: Test run (androidTest suite, GLES on Mesa, 2 shards)
+        if: matrix.leg == 'serve-tests'
         run: |
           mkdir -p tests
           cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk tests/app.apk
           cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk tests/test.apk
           python3 scripts/instrument.py --apksim "docker run --rm -v $PWD/tests:/work apksim:ci" app.apk test.apk \
-            --xml tests/junit.xml -e timezone America/New_York -- --timezone America/New_York --test-outputs /work/outputs
+            --shards 2 --xml tests/junit.xml -e timezone America/New_York -- --timezone America/New_York --test-outputs /work/outputs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-arm64
+          name: smoke-arm64-${{ matrix.leg }}
+          if-no-files-found: ignore
           path: |
             smoke/*.png
             smoke/*.log
@@ -750,6 +706,20 @@ jobs:
             smoke/snapshots/*/report.html
             smoke/snapshots/*/results.json
             tests/junit.xml
+
+  linux-smoke-arm64:
+    needs: [changes, build-arm64, linux-arm64]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.arm64 != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every arm64 check passed
+        env:
+          BUILD: ${{ needs.build-arm64.result }}
+          LEGS: ${{ needs.linux-arm64.result }}
+        run: |
+          echo "build-arm64: $BUILD, linux-arm64: $LEGS"
+          test "$BUILD" = success && test "$LEGS" = success
 
   # The Mac's ELF loader and bionic shim (native/) on the fixture libraries of the test app: NativeLoaderTest and
   # NativeBitmapTest, which the `tests` leg runs on Linux's shim only, and a native stack overflow's report
@@ -763,6 +733,22 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Cache JDK 24
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            mac-arm64-gradle-
       - name: Build
         env:
           ANDROID_HOME: ${{ runner.temp }}/no-sdk
@@ -808,6 +794,22 @@ jobs:
       - name: Keep the Mac awake
         if: runner.environment == 'self-hosted'
         run: nohup caffeinate -dims -t 3600 >/dev/null 2>&1 &
+      - name: Cache JDK 24
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: work/jdk-24
+          key: mac-arm64-jdk-${{ hashFiles('scripts/fetch-jdk.sh') }}
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: mac-arm64-gradle-${{ hashFiles('build.gradle.kts', 'testapks/composeapp/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            mac-arm64-gradle-
       - name: Sandbox writes (nothing that runs outside the sandbox is writable from it)
         run: scripts/check-sandbox-writes.sh
       - name: Fetch the anchor release
@@ -833,28 +835,50 @@ jobs:
           ANDROID_SDK_ROOT: ''
         run: scripts/setup.sh --no-train
       - name: Package this commit
+        env:
+          APKSIM_PACKAGE_DIR_ONLY: '1'
         run: |
-          scripts/package-release.sh 0.0.0-gate "$RUNNER_TEMP/dist"
-          tar -xzf "$RUNNER_TEMP/dist/apksim-0.0.0-gate-macos-arm64.tar.gz" -C "$RUNNER_TEMP/inst"
+          scripts/package-release.sh 0.0.0-gate "$RUNNER_TEMP/inst"
           echo "HEAD_DIR=$RUNNER_TEMP/inst/apksim-0.0.0-gate-macos-arm64" >> "$GITHUB_ENV"
       # On the benchmark APK, not each install's own test app (this commit's may differ from the anchor's): the cache
-      # holds what training touched, so the workload must be the same on both sides.
+      # holds what training touched, so the workload must be the same on both sides. Trained in parallel (disjoint
+      # APKSIM_HOME folders and temp dirs).
       - name: Train both startup caches
+        shell: bash
         run: |
-          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-anchor" "$ANCHOR_DIR/apksim" --train --headless "$BENCH_APK"
-          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-head" "$HEAD_DIR/apksim" --train --headless "$BENCH_APK"
+          set -euo pipefail
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-anchor" "$ANCHOR_DIR/apksim" --train --headless "$BENCH_APK" &
+          p1=$!
+          APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-head" "$HEAD_DIR/apksim" --train --headless "$BENCH_APK" &
+          p2=$!
+          rc=0
+          wait "$p1" || rc=1
+          wait "$p2" || rc=1
+          [ "$rc" = 0 ]
+          # Snapshot untouched copies of the newly trained homes before Startup gate populates class caches and slots,
+          # so Footprint gate measures fresh homes when both gates share the same anchor release.
+          cp -Rc "$RUNNER_TEMP/state-anchor" "$RUNNER_TEMP/state-mem-anchor"
+          cp -Rc "$RUNNER_TEMP/state-head" "$RUNNER_TEMP/state-mem-head"
       - name: Startup gate
         run: |
           python3 scripts/startup-gate.py --self-test
           python3 scripts/startup-gate.py --base "$ANCHOR_DIR" --base-home "$RUNNER_TEMP/state-anchor" \
             --head "$HEAD_DIR" --head-home "$RUNNER_TEMP/state-head" --apk "$BENCH_APK" --base-name "$ANCHOR" \
             --head-name "${GITHUB_SHA::7}" --json startup-gate.json --summary "$GITHUB_STEP_SUMMARY"
-      # Its own anchor: the startup anchor predates the heap trims and is twice as large, so a 5% budget against it
-      # would hold nothing. Both sides trained on that anchor's test app, in state folders of their own.
+      # Its own anchor: reuse the startup anchor and trained caches directly when both configs name the same release.
       - name: Fetch the memory anchor release
         if: ${{ !cancelled() && env.HEAD_DIR != '' }}
+        shell: bash
         run: |
+          set -euo pipefail
           MEM_ANCHOR="$(python3 -c 'import json; print(json.load(open("scripts/footprint-gate.json"))["anchor"])')"
+          if [ "$MEM_ANCHOR" = "$ANCHOR" ]; then
+            echo "Reusing startup anchor $ANCHOR and fresh snapshots of its trained startup caches for footprint gate"
+            { echo "MEM_ANCHOR=$ANCHOR"; echo "MEM_ANCHOR_DIR=$ANCHOR_DIR"; echo "MEM_APK=$BENCH_APK"
+              echo "MEM_BASE_HOME=$RUNNER_TEMP/state-mem-anchor"; echo "MEM_HEAD_HOME=$RUNNER_TEMP/state-mem-head"; } >> "$GITHUB_ENV"
+            exit 0
+          fi
+          rm -rf "$RUNNER_TEMP/state-mem-anchor" "$RUNNER_TEMP/state-mem-head"
           V="${MEM_ANCHOR#v}"
           D="$RUNNER_TEMP/mem-anchor"
           mkdir -p "$D"
@@ -863,16 +887,18 @@ jobs:
           (cd "$D" && shasum -a 256 -c SHA256SUMS)
           tar -xzf "$D/apksim-$V-macos-arm64.tar.gz" -C "$D"
           APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-anchor" "$D/apksim-$V-macos-arm64/apksim" --train \
-            --headless "$D/apksim-testapp-$V.apk"
+            --headless "$D/apksim-testapp-$V.apk" & p1=$!
           APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-head" "$HEAD_DIR/apksim" --train --headless \
-            "$D/apksim-testapp-$V.apk"
+            "$D/apksim-testapp-$V.apk" & p2=$!
+          rc=0; wait "$p1" || rc=1; wait "$p2" || rc=1; [ "$rc" = 0 ]
           { echo "MEM_ANCHOR=$MEM_ANCHOR"; echo "MEM_ANCHOR_DIR=$D/apksim-$V-macos-arm64"
-            echo "MEM_APK=$D/apksim-testapp-$V.apk"; } >> "$GITHUB_ENV"
+            echo "MEM_APK=$D/apksim-testapp-$V.apk"
+            echo "MEM_BASE_HOME=$RUNNER_TEMP/state-mem-anchor"; echo "MEM_HEAD_HOME=$RUNNER_TEMP/state-mem-head"; } >> "$GITHUB_ENV"
       - name: Footprint gate
         if: ${{ !cancelled() && env.MEM_APK != '' }}
         run: |
           python3 scripts/startup-gate.py --config scripts/footprint-gate.json --base "$MEM_ANCHOR_DIR" \
-            --base-home "$RUNNER_TEMP/state-mem-anchor" --head "$HEAD_DIR" --head-home "$RUNNER_TEMP/state-mem-head" \
+            --base-home "$MEM_BASE_HOME" --head "$HEAD_DIR" --head-home "$MEM_HEAD_HOME" \
             --apk "$MEM_APK" --base-name "$MEM_ANCHOR" --head-name "${GITHUB_SHA::7}" --json footprint-gate.json \
             --summary "$GITHUB_STEP_SUMMARY"
       # The gate stops its standbys itself; a cancelled or failed run may not have. A self-hosted Mac keeps running

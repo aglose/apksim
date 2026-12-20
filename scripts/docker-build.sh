@@ -45,14 +45,27 @@ fi
 cp "$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk" "$CTX/train.apk"
 # CI runners: the build's RUN steps use the host's network. In the build's own network apt-get could not resolve
 # Ubuntu's package servers ("Could not resolve 'archive.ubuntu.com'") while the runner itself could.
+# With a docker-container buildx builder (docker/setup-buildx-action), `--allow network.host` is required alongside `--network host`.
 NETWORK=()
 for a in "$@"; do [[ "$a" == --network* ]] && NETWORK=(skip); done
-[[ -n "${CI:-}" && ${#NETWORK[@]} -eq 0 ]] && NETWORK=(--network host) || NETWORK=()
+if [[ -n "${CI:-}" && ${#NETWORK[@]} -eq 0 ]]; then
+  if docker buildx inspect 2>/dev/null | grep -q 'Driver:.*docker-container'; then
+    NETWORK=(--network host --allow network.host)
+  else
+    NETWORK=(--network host)
+  fi
+else
+  NETWORK=()
+fi
 # In CI, retry transient registry/network failures (e.g. Docker Hub OAuth 401 or mirror hiccups) before failing.
+APT_WEEK=()
+if [[ " $* " != *"APT_CACHE_WEEK="* ]]; then
+  APT_WEEK=(--build-arg "APT_CACHE_WEEK=${APT_CACHE_WEEK:-$(date -u +%G-W%V)}")
+fi
 attempts=1
 [[ -n "${CI:-}" ]] && attempts=3
 for i in $(seq 1 "$attempts"); do
-  if "${BUILD[@]}" "$@" ${NETWORK[@]+"${NETWORK[@]}"} --load ${PLATFORM[@]+"${PLATFORM[@]}"} -t "$TAG" -f "$ROOT/docker/Dockerfile" "$CTX"; then
+  if "${BUILD[@]}" "$@" ${APT_WEEK[@]+"${APT_WEEK[@]}"} ${NETWORK[@]+"${NETWORK[@]}"} --load ${PLATFORM[@]+"${PLATFORM[@]}"} -t "$TAG" -f "$ROOT/docker/Dockerfile" "$CTX"; then
     break
   fi
   if [[ "$i" -eq "$attempts" ]]; then

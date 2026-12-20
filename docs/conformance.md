@@ -382,7 +382,7 @@ mutability, `areNotificationsEnabled()` in test runs at target 33+, and the Work
 
 ### CI
 
-The `build` job builds the target-28 pair after the default one and the `tests` leg runs `Target28Test`, `BleTest`,
+The `build` job builds the target-28 pair after the default one and the `tests-extra` leg runs `Target28Test`, `BleTest`,
 `BluetoothTest` and `InstallPermissionsTest` on it (`-e expectTarget 28`). Cost, measured: the target-28 build is ~10 s warm
 on the Mac (cold in CI an estimate of 30-60 s on the 93 s build step, one more Gradle invocation); the whole 418-test suite
 on apksim is 48 s on the Mac and the default suite's CI step 281 s under Rosetta, so this subset is estimated at 30-60 s in

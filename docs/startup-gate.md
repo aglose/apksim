@@ -22,12 +22,15 @@ Both headless and with `--no-network`. The two installs are:
 
 - **the anchor**: a published release, named in `scripts/startup-gate.json` (`anchor`), downloaded from GitHub
   Releases and checked against its `SHA256SUMS`;
-- **this commit**, built (`scripts/setup.sh --no-train`) and packaged (`scripts/package-release.sh`) as a release
-  would be. If Gradle gets HTTP 429 fetching dependencies, setup retries after 20 and 60 seconds before failing.
+- **this commit**, built (`scripts/setup.sh --no-train`) and packaged (`scripts/package-release.sh` with
+  `APKSIM_PACKAGE_DIR_ONLY=1` so the gate skips tarring and untarring) as a release would be. If Gradle gets HTTP 429
+  fetching dependencies, setup retries after 20 and 60 seconds before failing.
 
-Both are trained the same way, on the same APK (`apksim --train --headless APK`, each with its own `APKSIM_HOME`), and
-both launch the anchor's own test app (`apksim-testapp-VERSION.apk` from the same release), so the APK never changes under the
-numbers: only the runtime does.
+Both are trained the same way in parallel, on the same APK (`apksim --train --headless APK`, each with its own
+`APKSIM_HOME`), and both launch the anchor's own test app (`apksim-testapp-VERSION.apk` from the same release), so the
+APK never changes under the numbers: only the runtime does. Fresh APFS clones (`cp -Rc`) of the two trained homes are
+saved right after training so the memory gate below runs on untouched homes without re-downloading or re-training when
+`scripts/footprint-gate.json` pins the same anchor release.
 
 ## Why against an anchor, and why it is reliable
 

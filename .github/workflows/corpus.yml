@@ -134,6 +134,9 @@ jobs:
     needs: testapp
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -150,8 +153,14 @@ jobs:
           key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
       - name: The runner's own proof (its parsing of a launch's output)
         run: python3 scripts/corpus-run.py --selftest --stale-ok
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
       - name: Build the image
-        run: scripts/docker-build.sh apksim:corpus --platform linux/arm64
+        run: scripts/docker-build.sh apksim:corpus --platform linux/arm64 --cache-from "type=registry,ref=ghcr.io/${{ github.repository }}-candidate:buildcache-arm64"
       - name: Launch every app
         id: launch
         shell: bash

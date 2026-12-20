@@ -21,16 +21,15 @@ env:
   GOLDENS_DIR: testapks/composeapp/snapshots/goldens
 
 permissions:
+  actions: read
   contents: read
+  packages: read
 
 jobs:
-  # The default branch, built and drawn: its goldens are the baseline.
+  # The default branch, built and drawn in parallel with `candidate`: its goldens are the baseline.
   baseline:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    outputs:
-      available: ${{ steps.record.outputs.available }}
-      branch: ${{ steps.branch.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,29 +44,40 @@ jobs:
         run: |
           # The pull request's spec draws both revisions, so a change to the spec itself is not read as a regression.
           git checkout "$GITHUB_SHA" -- "$SPEC" 2>/dev/null || true
-          if [ -f scripts/snapshot.py ] && [ -f "$SPEC" ]; then echo available=true >> "$GITHUB_OUTPUT"
-          else echo available=false >> "$GITHUB_OUTPUT"; echo "::notice::the default branch has no $SPEC: every capture will be reported as having no baseline"; fi
+          mkdir -p base/goldens
+          echo "${{ steps.branch.outputs.name }}" > base/branch.txt
+          if [ -f scripts/snapshot.py ] && [ -f "$SPEC" ]; then echo available=true >> "$GITHUB_OUTPUT"; echo true > base/available.txt
+          else echo available=false >> "$GITHUB_OUTPUT"; echo false > base/available.txt; echo "::notice::the default branch has no $SPEC: every capture will be reported as having no baseline"; fi
       - uses: ./.github/actions/linux-build
         if: steps.record.outputs.available == 'true'
+      - uses: docker/setup-buildx-action@v3
+        if: steps.record.outputs.available == 'true'
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read
+        if: steps.record.outputs.available == 'true'
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
       - name: Build the image
         if: steps.record.outputs.available == 'true'
-        run: scripts/docker-build.sh apksim:visual
+        run: scripts/docker-build.sh apksim:visual --allow network.host --cache-from "type=registry,ref=ghcr.io/${{ github.repository }}-candidate:buildcache-amd64"
       - name: Record the baseline
         if: steps.record.outputs.available == 'true'
         run: |
-          mkdir -p base && cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk base/app.apk && cp "$SPEC" base/spec.json
+          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk base/app.apk && cp "$SPEC" base/spec.json
           docker run --rm -v "$PWD/base:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens goldens --update --out record > base/record.log 2>&1 || test $? -eq 1 || { cat base/record.log; exit 1; }
           tail -3 base/record.log
       - uses: actions/upload-artifact@v4
-        if: steps.record.outputs.available == 'true'
         with:
           name: baseline
-          path: base/goldens
+          path: |
+            base/goldens
+            base/available.txt
+            base/branch.txt
           retention-days: 1
 
-  # The pull request's build, drawn and compared with the baseline.
+  # The pull request's build, built in parallel with `baseline`, then compared once baseline goldens are uploaded.
   candidate:
-    needs: baseline
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -84,16 +94,27 @@ jobs:
           git diff --no-renames --name-only "$BASE...$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
           python3 scripts/visual-diff.py guard --changed "$RUNNER_TEMP/changed.txt" --goldens "${{ vars.VISUAL_DIFF_GOLDENS || env.GOLDENS_DIR }}" --labels "$LABELS"
       - uses: ./.github/actions/linux-build
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-flags: --allow-insecure-entitlement network.host
+      - name: Log in to GHCR for cache read
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin || true
       - name: Build the image
-        run: scripts/docker-build.sh apksim:visual
+        run: scripts/docker-build.sh apksim:visual --allow network.host --cache-from "type=registry,ref=ghcr.io/${{ github.repository }}-candidate:buildcache-amd64"
+      - name: Wait for the baseline goldens
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-wait-artifact.sh baseline baseline
       - uses: actions/download-artifact@v4
-        if: needs.baseline.outputs.available == 'true'
         with:
           name: baseline
-          path: cand/baseline
+          path: cand/baseline-art
       - name: Draw the candidate against the baseline
         run: |
-          mkdir -p cand/baseline && cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk cand/app.apk && cp "$SPEC" cand/spec.json
+          mkdir -p cand/baseline
+          if [ -d cand/baseline-art/goldens ]; then cp -R cand/baseline-art/goldens/. cand/baseline/; fi
+          cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk cand/app.apk && cp "$SPEC" cand/spec.json
           # Same spec, same image recipe, same options as the baseline. No baseline picture means `missing`, not a regression.
           docker run --rm -v "$PWD/cand:/work" --entrypoint snapshot.py apksim:visual spec.json --apk app.apk --goldens baseline --out run \
             > cand/run.log 2>&1 || test $? -eq 1 || { cat cand/run.log; exit 1; }
@@ -101,9 +122,9 @@ jobs:
       - name: Report
         env:
           THRESHOLD: ${{ vars.VISUAL_DIFF_THRESHOLD }}
-          BASE_BRANCH: ${{ needs.baseline.outputs.branch }}
         run: |
           set +e
+          BASE_BRANCH="$(cat cand/baseline-art/branch.txt 2>/dev/null || echo main)"
           python3 scripts/visual-diff.py report cand/run --out visual-diff --title "Visual diff against $BASE_BRANCH" ${THRESHOLD:+--fail-threshold "$THRESHOLD"} > /dev/null
           status=$?
           { echo "Pictures: the \`visual-diff\` artifact of [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."; echo; sed 's/(changes\/[^)]*)/(#)/g' visual-diff/report.md; } >> "$GITHUB_STEP_SUMMARY"

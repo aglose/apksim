@@ -79,7 +79,7 @@ def main():
     os.makedirs(work + "/base")
     shutil.copy(work + "/base-out/debug/app-debug.apk", work + "/base/app.apk")
     shutil.copy(work + "/base-out/androidTest/debug/app-debug-androidTest.apk", work + "/base/test.apk")
-    code, err = instrument(work, "base", "--record-deps", "deps.json.gz", "--xml", "base.xml")
+    code, err = instrument(work, "base", "--shards", "3", "--record-deps", "deps.json.gz", "--xml", "base.xml")
     check(code == 0, "the suite passes while recording")
     base = cases(work + "/base.xml")
     doc = affected.read_deps(work + "/deps.json.gz")
@@ -107,7 +107,7 @@ def main():
         finally:
             with open(full, "w") as f:
                 f.write(original)
-        instrument(work, case, "--xml", f"{case}-all.xml")
+        instrument(work, case, "--shards", "3", "--xml", f"{case}-all.xml")
         code, err = instrument(work, case, "--affected-by", "deps.json.gz", "--changed", full, "--xml", f"{case}-sel.xml")
         whole, chosen = cases(f"{work}/{case}-all.xml"), cases(f"{work}/{case}-sel.xml")
         broke = {t for t, failed in whole.items() if failed}
