@@ -127,12 +127,11 @@ Recording and synchronisation (issue 940):
   view, each copied before the decoder reuses its bitmap. Normal speed and pause only, no resampling.
   `createAudioThread` runs the framework's method with `mAudioLock` already held. The framework starts the audio
   thread, then takes the lock and waits with no condition, so on a busy machine the thread could notify before
-  the wait and `setAudioTrack` never returned (a suite with `--shards 4` hung there). Proven with JDI: with the
-  caller parked between `start()` and the lock, the test hung before the change and passes after it. Android has the
+  the wait and `setAudioTrack` never returned (a suite with `--shards 4` hung there). A debugger holding the caller between
+  `start()` and the lock made `setAudioTrack` hang before the change; it returns after it. Android has the
   same framework code, so a device can hang there too.
   `MediaCaptureTest#theAudioThreadCannotNotifyBeforeItsCallerWaits` holds `mAudioLock` and checks that no audio
-  thread starts until the caller gets it: 10 of 10 runs failed without the change. (A stress test, six callers per
-  core, hung in only some runs, and loaded every core.)
+  thread starts until the caller gets it: 10 of 10 runs failed without the change.
 - `MediaHttp` fetches finite HTTP(S) sources through `Net.openConnection` into an unlinked temporary file,
   so extractor, retriever and player see the same bytes as for local files. The download runs during
   `setDataSource` for the extractor and retriever, and during playback preparation for MediaPlayer

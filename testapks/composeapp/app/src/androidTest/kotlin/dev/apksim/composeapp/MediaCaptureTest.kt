@@ -197,26 +197,29 @@ class MediaCaptureTest {
     assumeTrue("apksim's MediaSync", Build.FINGERPRINT == "robolectric")
     val track = audioTrack()
     val sync = MediaSync()
-    val lock = MediaSync::class.java.getDeclaredField("mAudioLock").run { isAccessible = true; get(sync)!! }
-    fun audioThreads() = Thread.getAllStackTraces().keys.filter { it.javaClass.name.startsWith("android.media.MediaSync") }
-    val before = audioThreads()
-    val caller = thread(start = false, isDaemon = true) { sync.setAudioTrack(track) }
-    synchronized(lock) {
-      caller.start()
-      val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-      fun atTheLock() = caller.state == Thread.State.BLOCKED &&
-        caller.stackTrace.firstOrNull()?.methodName.orEmpty().contains("createAudioThread")
-      while (!atTheLock()) {
-        assertTrue("never reached the lock: ${caller.state} ${caller.stackTrace.take(5)}", System.nanoTime() < end)
-        Thread.sleep(1)
+    try {
+      val lock = MediaSync::class.java.getDeclaredField("mAudioLock").run { isAccessible = true; get(sync)!! }
+      fun audioThreads() = Thread.getAllStackTraces().keys.filter { it.javaClass.name.startsWith("android.media.MediaSync") }
+      val before = audioThreads()
+      val caller = thread(start = false, isDaemon = true) { sync.setAudioTrack(track) }
+      synchronized(lock) {
+        caller.start()
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        fun atTheLock() = caller.state == Thread.State.BLOCKED &&
+          caller.stackTrace.firstOrNull()?.methodName.orEmpty().contains("createAudioThread")
+        while (!atTheLock()) {
+          assertTrue("never reached the lock: ${caller.state} ${caller.stackTrace.take(5)}", System.nanoTime() < end)
+          Thread.sleep(1)
+        }
+        assertEquals("started before its caller held the lock", emptyList<Thread>(), audioThreads() - before)
       }
-      assertEquals("started before its caller held the lock", emptyList<Thread>(), audioThreads() - before)
+      caller.join(10000)
+      assertFalse("setAudioTrack never returned", caller.isAlive)
+      assertEquals(1, (audioThreads() - before).size)
+    } finally {
+      sync.release()
+      track.release()
     }
-    caller.join(10000)
-    assertFalse("setAudioTrack never returned", caller.isAlive)
-    assertEquals(1, (audioThreads() - before).size)
-    sync.release()
-    track.release()
   }
 
   private fun audioTrack() = AudioTrack.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
