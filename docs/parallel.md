@@ -111,6 +111,74 @@ FAB three times and checked the count, opened Trips and checked a trip, then ran
 Throughput levels off between 16 and 24 instances on 12 cores (about 38 scripts a minute); 32 still all pass, each
 more slowly. Memory is not the limit: ~220-340 MB resident each.
 
+## Measuring a machine
+
+`scripts/throughput.py APP.apk TEST.apk` (from a checkout) runs a suite over a grid of `instrument.py` configurations, the arms
+interleaved over `--rounds`, and prints for each how many tests a minute it gives, what a test costs in CPU-seconds,
+how many of the usable cores were busy, the peak memory, and which tests ended differently:
+
+```bash
+scripts/throughput.py app.apk app-androidTest.apk --json out.json               # one process, shards, groups, --isolate
+scripts/throughput.py app.apk app-androidTest.apk --arms 'one shards-4 shards-8 groups-6' \
+  --arm 'timed-8=--shards 8 --timings last.xml' -- -e package com.example.checkout -- --device tablet
+# in the Linux image: one container, so the test processes are its own and share the class cache
+docker run --rm --init -v "$PWD:/work" -v "$APKSIM_CHECKOUT/scripts:/opt/apksim/scripts:ro" --entrypoint python3 \
+  ghcr.io/aglose/apksim:VERSION /opt/apksim/scripts/throughput.py app.apk app-androidTest.apk --arms 'one shards groups'
+```
+
+`shards-N` is `--shards N`, `groups-N` is `--isolate -j N --group-size 10 --retry-isolated 1`, `isolate-N` is `--isolate
+-j N`; without a number each is several sizes for the machine. Cores are the CPU affinity's and the container's quota, not
+the host's. `others` is the CPU the rest of the machine used meanwhile: compare runs where it is small
+(`--max-others CORES` leaves the rest out). `--wrap CMD` runs each under a lock or `nice`. `--help` has the
+rest, and what each column is made of. `.github/workflows/throughput.yml` (by hand) measures the test app's suite on
+GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners; it has not been run yet, so there are no figures for
+them here.
+
+**The test app's suite, this Mac** (M4 Pro, 8 performance and 4 efficiency cores, 24 GB; 2026-12-19, main at 84189314,
+887 tests; medians of 3 runs, 6 for `shards-8` and `shards-12`; our own runs one at a time, but other sessions used 1 to 9
+cores throughout, with a load average of 6 to 42, so wall times are upper bounds):
+
+| | wall (range) | tests/min | CPU-s | CPU-s a test | cores busy of 12 | peak memory, private | processes |
+|---|---|---|---|---|---|---|---|
+| one process | 84 s (84-126) | 631 | 32 | 0.036 | 0.4 | 1.0 GB | 1 |
+| `--shards 2` | 51 s (51-52) | 1,042 | 34 | 0.039 | 0.7 | 1.2 GB | 2 |
+| `--shards 3` | 41 s (41-44) | 1,302 | 41 | 0.046 | 1.0 | 1.7 GB | 3 |
+| `--shards 4` | 33 s (32-36) | 1,622 | 47 | 0.053 | 1.5 | 2.0 GB | 4 |
+| `--shards 6` | 31 s (30-35) | 1,735 | 55 | 0.062 | 1.8 | 2.4 GB | 6 |
+| `--shards 8` | 24 s (23-32) | 2,242 | 63 | 0.071 | 2.6 | 2.9 GB | 8 |
+| `--shards 10` | 23 s (23-24) | 2,274 | 72 | 0.081 | 3.0 | 3.2 GB | 10 |
+| `--shards 12` | 27 s (25-31) | 1,999 | 81 | 0.091 | 2.9 | 3.7 GB | 12 |
+| `--shards 4 --timings` | 25 s (25-25) | 2,109 | 42 | 0.048 | 1.7 | 1.7 GB | 4 |
+| `--shards 8 --timings` | 16 s (16-18) | 3,401 | 57 | 0.064 | 3.7 | 3.0 GB | 8 |
+| **`--shards 12 --timings`** | **14 s (13-15)** | **3,905** | 73 | 0.082 | 5.3 | 3.4 GB | 12 |
+| groups of 10, `-j 2` | 89 s (80-93) | 601 | 279 | 0.314 | 3.2 | 1.2 GB | 6 |
+| groups of 10, `-j 4` | 51 s (47-60) | 1,051 | 286 | 0.322 | 5.6 | 2.2 GB | 12 |
+| groups of 10, `-j 6` | 39 s (38-43) | 1,365 | 286 | 0.323 | 7.3 | 2.9 GB | 18 |
+| groups of 10, `-j 8` | 42 s (38-44) | 1,278 | 292 | 0.330 | 7.0 | 3.7 GB | 24 |
+
+(`--timings` from an earlier one-process run. "Private" leaves out the pages the processes share; resident sizes added
+up, which count those once a process, are 1.1-5.0 GB for shards and 1.7-6.6 GB for groups. `processes` counts the pool.)
+
+- **Hash shards stop paying at 8 to 10 processes, and not for want of CPU**: never more than 3 of the 12 cores were busy. The
+  slowest shard decides: at 12 shards it took 27 s where the median one took 11 s, and the shards' processes ran for 45% of
+  the time they could have (83% at 2, 58% at 8). Which one is slowest is the luck of the hash: it holds the suite's longest
+  test (WorkManager's 10 s of real back-off) and others besides, and 6 shards were hardly better than 4.
+- **Balancing by measured time is worth more than more processes**: `--timings` took about a quarter off at 4 shards,
+  25-34% at 8 and half at 12 (those two compared back to back), at about the same CPU. 4 balanced shards matched 8 unbalanced ones at two thirds of the CPU. At 12 the run is within 4 s of
+  the longest test, which no schedule can beat.
+- **A process costs about 4 CPU-seconds**, its start-up and its own cold code: CPU a test climbs from the first shard on, in
+  step with their number (32 + 4 for each further one), with no cliff up to 12. So more shards buy wall time with
+  CPU, until the longest test is the floor.
+- **Groups cost about nine times the CPU of one process**, the same at `-j 2` as at `-j 8`, and stop improving at `-j 6`, with
+  7 cores busy besides the 2 to 5 others used: `-j 8` was no faster and held 24 processes. Past today's default, `-j 4`, two more took a quarter off.
+- **No test failed in any of the 50 runs.** Shards skip 5 to 9 tests more than one process (101), groups 1 more: 9 tests
+  of the pattern "a later test finds what an earlier one left" (`LeakedCallbacksTest`, `LeftOpenActivityTest`,
+  `LeftUndestroyedActivityTest`, `SensorsTest#kept2...`, five of `AppCallbacksConformanceTest`), which skip when the earlier
+  test ran in another process or after them.
+
+This suite waits more than it computes (one process keeps 0.4 of a core busy), which is why its shards can pass the
+number of performance cores; the large app above, at 1-1.5 cores a process, fills a 4-CPU machine with three.
+
 ## Groups: between a process per test and a process per shard
 
 `--isolate` gives every test a JVM that has never run the app's code; a shard's process is warm but shares everything.
