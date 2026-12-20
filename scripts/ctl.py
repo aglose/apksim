@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives running apksim instances without knowing their ports, like `xcrun simctl`.
 
-  ctl.py list                      running instances with a control port: PID, port, APK, device
+  ctl.py list                      running instances with a control port: PID, port, APK, device, owner
   ctl.py CMD [ARG...]              one command to the only running instance (e.g. ctl.py appearance dark)
   ctl.py @SEL CMD [ARG...]         to the instance whose PID, port or APK name contains SEL
   ctl.py @SEL claim                get a write lease (claim --force to take over)
@@ -35,15 +35,17 @@ def instances():
             continue
         port = int(open(f).read().strip())
         info = os.path.join(os.path.dirname(f), "launch.info")
+        owner = ""
         if os.path.exists(info):
             # Written by the instance: one from a standby has no APK on its command line.
             kv = dict(l.split("=", 1) for l in open(info).read().splitlines() if "=" in l)
+            owner = kv.get("owner", "")
             apk, device = os.path.basename(kv.get("apk", "?")), kv.get("device", "phone")
         else:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout.split()
             apk = os.path.basename(cmd[-1]) if cmd else "?"
             device = next((a.split("=", 1)[1] for a in cmd if a.startswith("-Dapksim.device=")), "phone")
-        found.append((pid, port, apk, device))
+        found.append((pid, port, apk, device, owner))
     return sorted(found)
 
 
@@ -100,8 +102,8 @@ def main(argv):
         return data_command(argv)
     live = instances()
     if argv[0] == "list":
-        for pid, port, apk, device in live:
-            print(f"{pid:>7}  port {port:<6} {device:<9} {apk}")
+        for pid, port, apk, device, owner in live:
+            print(f"{pid:>7}  port {port:<6} {device:<9} {apk}" + (f"  [{owner}]" if owner else ""))
         return 0
     sel = None
     if argv[0].startswith("@"):

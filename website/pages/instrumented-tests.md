@@ -190,7 +190,7 @@ A run without `--isolate` is one process, as `am instrument` is on a device: tes
 
 ## Watching a run
 
-Test runs are headless. On a Mac, add `--window MODE` (`front`, `nofocus`, `background`, `minimized`) to `apksim --instrument` to watch the tests in a window titled with the running test. The window only watches: the tests see the same headless device either way, input to the window is ignored, and its frames are what the app's windows drew themselves (no view is drawn again for it), so results do not change. The window keeps the device's size.
+Test runs are headless. On a Mac, add `--window MODE` (`canvas` for the menu bar, `front`, `nofocus`, `background`, `minimized`, `hidden`) to `apksim --instrument` to watch the tests in a window titled with the running test. The window only watches: the tests see the same headless device either way, input to the window is ignored, and its frames are what the app's windows drew themselves (no view is drawn again for it), so results do not change. The window keeps the device's size.
 
 ```bash
 ./apksim --window nofocus --instrument app-debug-androidTest.apk app-debug.apk

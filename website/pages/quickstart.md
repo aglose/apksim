@@ -45,7 +45,9 @@ Go from zero to running an Android APK on your Apple Silicon Mac, driving it fro
 apksim app-debug.apk
 ```
 
-The app opens in a phone-sized window — click to tap, drag to scroll, type on your Mac keyboard, and press `⌘V` to paste. Nothing is installed globally, and app data persists across launches (pass `--fresh` for a clean device).
+Click the **stack icon** in the Mac menu bar and choose your APK. New launches stay in this [menu](simulator-window.md#canvas) until you select them, so they leave your keyboard focus alone. For a standalone window that opens immediately, use `apksim --window front app-debug.apk`.
+
+In the phone-sized window, click to tap, drag to scroll, type on your Mac keyboard, and press `⌘V` to paste. Nothing is installed globally, and app data persists across launches (pass `--fresh` for a clean device).
 
 ## 3. Switch devices & appearance
 

@@ -188,10 +188,12 @@ project and point `APKSIM_DEVICE_PROFILE` at it, and a team's runs and CI all se
 |---|---|
 | `--headless` | No window; the app still runs and renders. Its windows have focus as on a device, and a focused field's caret is drawn but does not blink (`--jvm -Dapksim.caretBlink=true` makes it blink) |
 | `--window-x N` | The window's horizontal position on screen |
-| `--window front\|nofocus\|background\|minimized\|hidden` | How the window shows itself; `front` is the default. Typed with `--instrument`, a window that only watches the tests (a saved `--window` does not open one) |
+| `--window canvas\|front\|nofocus\|background\|minimized\|hidden` | How the window shows itself. The default is `canvas`. Typed with `--instrument`, a window that only watches the tests (a saved `--window` does not open one) |
 | `--float-on-top` | Keeps the Mac window above other apps' windows (Window > Float on Top) |
 
-**`--window`** modes: `front` takes focus like any app, and the others never take focus from the app you are in.
+The default **`--window canvas`** keeps new launches in one [menu-bar switcher](simulator-window.md#canvas) without taking focus. Set `APKSIM_OWNER` to label a run.
+
+For a standalone window, `front` opens it with focus.
 `nofocus` shows the window on top, `background` behind your other windows, `minimized` in the Dock, and `hidden` not
 at all. The app runs and renders the same in each; click the Dock icon to bring the window forward.
 `APKSIM_WINDOW=MODE` sets a default for every launch, and `APKSIM_FLOAT_ON_TOP=1` makes every window float on top.

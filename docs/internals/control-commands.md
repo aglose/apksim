@@ -14,7 +14,7 @@ Robolectric's VelocityTracker reads its last 20 samples in 200 ms, so a 120 ms h
 drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves take longer than MS (a turn each: a
 300 ms drag at 20 fps ~1.8 s), and a drag under the touch slop stays down ~0.5 s, near a long press; `scripts/drag-check.py`, in ci-smoke.sh),
 `wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta]` (e.g. `key A 1 ctrl`, `key DEL 5`), `back`,
-`paste`, `shot file.png` (app pixels), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
+`paste`, `shot file.png` (app pixels), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
 (each window's position, size, focus, visibility and owning activity with its lifecycle flags, e.g.
 `.MainActivity{stopped}`), `viewtree [FILE]` (`ViewTree`: every view of every window, indented: class, id name, screen
 position and size, and only what differs from a plain view: invisible/gone, alpha, translate, z, scale, rotation,
@@ -54,10 +54,10 @@ bars, and for TV UI_MODE_TYPE_TELEVISION, no touchscreen and a D-pad), `size WxH
 `window WxH [MS]` (the Mac window's content in points, as dragging its corner would: checks the drag path; with MS a
 live drag over that much real time, 120 steps a second: `scripts/window-resize-check.py PORT`, run by hand on the Mac),
 `window front|show|background|minimize|hide` (as `--window`, mac-window.md; `window` alone reports visible/minimized/hidden,
-whether the app is active, "floating" while it floats on top, the content's size in points and the device pixels per point), `window float on|off|toggle` (Window > Float on Top, as `--float-on-top`), `window click X Y` (a left
+whether the app is active, "floating" while it floats on top, the content's size in points and the device pixels per point and, on the canvas, menu count or membership), `window float on|off|toggle` (Window > Float on Top, as `--float-on-top`), `window click X Y` (a left
 click at a point of the window's content, in points from its top left, sent through the window as a real one: checks
 which view takes it), `skin [NAME|off]` (`Skinning`: a stored skin around the screen; alone, where it falls), `window close` (as the close button: while a stream viewer is attached, apksim beam's
-tab, it only hides the window),
+tab, or in canvas mode, it only hides the window),
 `animscale 10|1|0|toggle`, `memory [moderate|low|critical]`, `home`/`resume`, `lock`/`unlock` (a click on the window
 also returns), `open URL` (deep link into the app), `clipboard [set TEXT]`, `record start [file.mov|file.mp4]|stop|toggle` (Mac
 window only; a `.mp4` name gets MP4, else QuickTime; the last picture is held to the stop time, so the file lasts as long as the recording), `reveal`, `pinch CX CY FROM TO [ms]` (two fingers), `rotate left|right|portrait|landscape`,
@@ -320,7 +320,7 @@ beside a spinning ProgressBar, a node after 1.5 s and a label going away (`apksi
 `ctl.py apps|container PKG|erase PKG` lists, locates and deletes app data (erase refuses while an instance holds it),
 erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotDevice`).
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
-(each writes `work/tmp/<pid>/control.port`); `--control auto` takes a free port.
+(each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
 ran as commands (checked: `clipboard set` from a `curl` POST with an Origin header). `--control-token-file FILE`

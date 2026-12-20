@@ -4,6 +4,15 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Simulator features (Mac window)
+`--window canvas` (default) stays an accessory app with its window ordered out. The first instance hosts one
+NSStatusItem (stack icon and count) in `native/canvas.m`. Other instances join over a session-local CFMessagePort,
+with a random return port for show and hide. No control port, extra process, polling or surface copies. Losing
+a return port drops that row. Losing the menu's port makes the survivors register again, one hosting. If registration
+keeps failing, a window gets a menu of its own. Only choosing a row asks for activation. It restores the window's
+native menus and hides the other canvas windows. The close button puts it back, Cmd+Q quits. No Dock bounce
+for a parked permission sheet. `--headless`, explicit standalone modes and `apksim os` stay separate.
+The launch label (`APKSIM_OWNER`, launch.md) is also the window subtitle. This identifies the caller at launch,
+independent of the control channel's write leases. Checked with simultaneous launches and a warm hand-off.
 The window is resizable: dragging an edge resizes the display (`Device` rewrites the whole qualifier string:
 smallest width, size bucket and orientation follow), applied at most every 100 ms while dragging and once at the end;
 meanwhile the last frame stays pinned top left. A resize waiting in the window's input queue takes the next one's size
@@ -55,7 +64,7 @@ filter it gets MAIN and that filter's LAUNCHER or HOME category, else the compon
 component and its targetActivity is made (the test app's `.SecondAlias`). `restart` starts it again
 and `process-death` rebuilds it; one the manifest lacks stops the launch with exit 2 and the list; not in test runs.
 With no LAUNCHER activity the first MAIN/HOME one starts), `--appearance dark`, `--locale de-DE`, `--timezone America/New_York`, `--clock 2026-01-01T09:41:00Z`, `--font-scale 1.3`, `--permissions ask|grant|deny` (grant = `adb install -g`),
-`--biometrics enrolled`, `--bluetooth on|off`, `--sensor NAME=VALUE`, `--status-bar on|off`, `--nav-bar gesture|buttons|off` (`buttons`: three-button navigation, a 48 dp bar with Back, Home and Recents drawn in the window, which take its touches: Back and Home act, Recents does nothing in a single app; `SystemBars.buttonTouch`), `--snapshot` (screenshot tests: cold launch), `--window front|nofocus|background|minimized|hidden` (default for every launch:
+`--biometrics enrolled`, `--bluetooth on|off`, `--sensor NAME=VALUE`, `--status-bar on|off`, `--nav-bar gesture|buttons|off` (`buttons`: three-button navigation, a 48 dp bar with Back, Home and Recents drawn in the window, which take its touches: Back and Home act, Recents does nothing in a single app; `SystemBars.buttonTouch`), `--snapshot` (screenshot tests: cold launch), `--window canvas|front|nofocus|background|minimized|hidden` (default for every launch:
 `APKSIM_WINDOW`; typed with `--instrument`, a viewer of the test run: instrumentation-tests.md "Watching a test run"), `--float-on-top` (every launch: `APKSIM_FLOAT_ON_TOP=1`; `floatOnTop`/`applyFloat` in `simwindow.m`,
 issue 701: the window at NSFloatingWindowLevel, on every Space, with FullScreenAuxiliary and CanJoinAllApplications, in
 every `--window` mode, so `background` then only puts it behind other floating windows and `hidden` stays hidden; toggled
@@ -91,7 +100,7 @@ native library, which OkHttp's startup initializer asks for (~125 ms of a warm l
 (`InstallStateActivity`) shows what onCreate saw (and "installed: set": the app's PackageInfo firstInstallTime and lastUpdateTime are the launch time on the app's clock, `--clock` included, stamped by `InstallState` on every launch, not kept with a data slot; issue 505) and binds to a service nothing provides (`ci-smoke.sh` checks it). `ShadowSimPackageManager` also populates the app's own `PackageInfo.signatures` (`GET_SIGNATURES`), `signingInfo` (`GET_SIGNING_CERTIFICATES`), and `hasSigningCertificate` lazily from the APK's signing block or v1 META-INF certificates (`ApkSigners.certificatesOf`, without content hashing; v3 key-rotation lineage and `getInstalledPackages`/`getPackageArchiveInfo` are not covered; issue 800; `PackageSignaturesTest`). Window modes (`applyWindowMode` in `simwindow.m`): only `front` takes focus; `nofocus` shows the
 window on top, `background` behind every other window (orderBack), `minimized` in the Dock, `hidden` not at all; a
 Dock icon click shows it focused. The window server activates a newly launched regular app just after it finishes
-launching, asked or not, so the other modes start as an accessory app and turn regular (Dock icon) in
+launching, asked or not, so the other standalone modes start as an accessory app and turn regular (Dock icon) in
 applicationDidFinishLaunching. Hidden or minimized, there is no display vsync and Host paces on its grid; App Nap is
 held off (`beginActivityWithOptions`) in every mode, since it throttles the timers of covered or hidden apps. A
 permission or biometric sheet on a window the user cannot see bounces the Dock icon. Test-app Settings tab (scroll down) has a pinch area and, under "Device features", "Background and keys" and "Media", Camera/Locate/Notify/Copy/Unlock/

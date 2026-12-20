@@ -6,8 +6,8 @@
 # when all of them did, and holds the privacy check's result.
 # `build-arm64` + `linux-arm64` + `linux-smoke-arm64` build the arm64 image on an arm64 runner (waiting only for
 # `build`'s testapp artifact) and run its smoke parts and androidTest suite in parallel legs.
-# `mac-native` runs the native loader's tests on a Mac runner when they can be affected (not required). The rest of the
-# Mac-only parts (window, Metal, VideoToolbox) is not covered here. `startup-gate` times launches on an Apple
+# `mac-native` runs the native loader and canvas tests on a Mac runner when they can be affected (not required). The rest of the
+# Mac-only parts (visible window, Metal, VideoToolbox) is not covered here. `startup-gate` times launches on an Apple
 # Silicon runner against a fixed anchor release and fails when startup gets slower than its budget, then the test app's
 # idle footprint against another (docs/startup-gate.md).
 name: ci
@@ -780,6 +780,8 @@ jobs:
         with:
           name: testapp
           path: testapks/composeapp
+      - name: Hidden simulator windows and menu handoff
+        run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       - name: Native loader check
         run: scripts/native-loader-check.sh
       - uses: actions/upload-artifact@v4

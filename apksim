@@ -207,7 +207,9 @@ Common options (each is listed with its values in the README, "Devices and launc
   --adb PORT|auto|emulator      adb device (adb connect localhost:PORT); emulator: listed as emulator-N, adb emu works
   --avd NAME --avd-path DIR     the AVD this instance is, for Android Studio (`apksim avd install` sets it up)
   --avd-wipe ID                 its last Wipe Data: the app's data is erased once per ID
-  --headless, --window front|nofocus|background|minimized|hidden   (with --instrument: watch the tests in a window)
+  --headless, --window canvas|front|nofocus|background|minimized|hidden
+                                canvas (Mac default) waits in the menu bar. APKSIM_OWNER labels the launch.
+                                With --instrument, type --window MODE to watch the tests.
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
   --ui-inspect names,recompositions,attributes   the `ui` inspection's switches on from the first screen (docs/ui-inspection.md)
@@ -765,7 +767,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       EXTRA+=("-Dapksim.gles=$([[ "$2" == on ]] && echo true || echo false)"); shift 2 ;;
     --window-x) EXTRA+=("-Dapksim.windowX=$2"); shift 2 ;;
     --headless) EXTRA+=("-Dapksim.headless=true"); shift ;;
-    # How the Mac window shows itself: front (default), nofocus, background, minimized, hidden. APKSIM_WINDOW sets a
+    # How the Mac window shows itself: canvas (default), front, nofocus, background, minimized, hidden. APKSIM_WINDOW sets a
     # default for every launch.
     --window) WINDOW_MODE="$2"; (($# <= TYPED_ARGS)) && TYPED_WINDOW=1 || TYPED_WINDOW=""; shift 2 ;;
     # Window > Float on Top from the start: the Mac window stays above other apps'. APKSIM_FLOAT_ON_TOP=1 makes it every
@@ -968,7 +970,24 @@ if [[ -n "${BUNDLES:-}" ]]; then
   EXTRA+=("-Dapksim.argv=$ARGV" "-Dapksim.cwd=$PWD" "-Dapksim.launcherScript=$ROOT/apksim")
 fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
-EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-front}}")
+EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}")
+# Label the caller here, before a warm launch changes processes. Pass only a short hint from an agent's ID.
+OWNER="${APKSIM_OWNER:-}"
+if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then OWNER=""
+elif [[ -z "$OWNER" ]]; then
+  THREAD="${T3CODE_THREAD_ID:-}"
+  if [[ -n "${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}" ]]; then
+    OWNER=Codex; THREAD="${THREAD:-${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}}"
+  elif [[ -n "${CLAUDECODE:-${CLAUDE_CODE_SESSION_ID:-}}" ]]; then
+    OWNER="Claude Code"; THREAD="${THREAD:-${CLAUDE_CODE_SESSION_ID:-}}"
+  elif [[ -n "${CURSOR_AGENT:-}" ]]; then OWNER=Cursor
+  fi
+  if [[ -n "${T3CODE_THREAD_ID:-}" ]]; then OWNER="T3 Code${OWNER:+ / $OWNER}"; fi
+  if [[ "$THREAD" =~ ^[a-zA-Z0-9_-]{8,}$ ]]; then OWNER="$OWNER #${THREAD: -8}"; fi
+  OWNER="${OWNER:-Local}"
+fi
+OWNER=${OWNER//[[:cntrl:]]/ }
+EXTRA+=("-Dapksim.owner=${OWNER:0:64}")
 # A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
 # window that only watches (TestRecorder's frames; issue 881, docs/instrumentation-tests.md).
 [[ -n "${TEST_RUN:-}" && -n "$TYPED_WINDOW" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")
@@ -1045,7 +1064,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
       -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.noBoost=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).

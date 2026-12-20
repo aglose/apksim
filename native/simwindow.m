@@ -11,6 +11,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
+#import "canvas.h"
 
 enum { EV_DOWN = 0, EV_UP = 1, EV_MOVE = 2, EV_WHEEL = 3, EV_BACK = 4, EV_CLOSE = 5, EV_CHAR = 6, EV_KEY = 7, EV_COMMAND = 8,
        EV_TOUCH2_CENTRE = 9, EV_TOUCH2_DOWN = 10, EV_TOUCH2_MOVE = 11, EV_TOUCH2_UP = 12, EV_RESIZE = 13 };
@@ -141,12 +142,18 @@ static NSRunningApplication *launchedOver;  // the app that was frontmost when t
 // take focus from the app the user is in: NOFOCUS shows the window on top, BACKGROUND behind every other window,
 // MINIMIZED in the Dock, HIDDEN not at all. The app runs the same in all of them (frames go to the window's layer;
 // with no vsync from a hidden window Host paces on its 120 Hz grid). A click on the Dock icon shows it, focused.
-enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN };
+enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN, WIN_CANVAS };
+static NSString *canvasOwner;
+static int canvasPort;
 static BOOL hideWhenDeminiaturized, minimizeWhenUnhidden;
 static void applyWindowMode(int mode) {
   hideWhenDeminiaturized = minimizeWhenUnhidden = NO;
   NSWindow *w = simWindow;
   if (!w) return;
+  // A parked instance has no Dock tile and never becomes a regular app at launch. Bring the
+  // native menus back with the selected window, and retire its Dock tile when it is put away.
+  if (launchMode == WIN_CANVAS && mode == WIN_FRONT)
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
   // After Hide (Cmd+H) the whole app is hidden, its minimized windows' Dock tiles too. Unhiding finishes
   // asynchronously, and a window minimized meanwhile comes back visible: minimize it once the app is back
   // (applicationDidUnhide).
@@ -180,6 +187,7 @@ static void applyWindowMode(int mode) {
         [w deminiaturize:nil];
       } else {
         [w orderOut:nil];
+        if (launchMode == WIN_CANVAS) [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
       }
       break;
   }
@@ -222,6 +230,14 @@ static void setZoom(int how);
 // whether or not it asks. So in a mode that must not take focus the app starts as an accessory app, which is not
 // activated, and becomes a regular one here; should it be active anyway, it hands activation back.
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
+  if (launchMode == WIN_CANVAS) {
+    NSString *port = canvasPort ? [NSString stringWithFormat:@"  ·  port %d", canvasPort] : @"";
+    NSString *label = [NSString stringWithFormat:@"%@  ·  %@  ·  pid %d%@", canvasOwner, simWindow.title, getpid(), port];
+    canvasJoin(label, ^(BOOL show) {
+      if (show || simWindow.visible || simWindow.miniaturized || NSApp.hidden) applyWindowMode(show ? WIN_FRONT : WIN_HIDDEN);
+    });
+    return;
+  }
   if (launchMode != WIN_FRONT) [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
   applyWindowMode(launchMode);
   if (launchMode != WIN_FRONT && NSApp.active && launchedOver && !launchedOver.terminated) {
@@ -605,17 +621,17 @@ static int androidMeta(NSEventModifierFlags f) {
   for (NSUInteger i = 0; i < s.length; i++) post(EV_CHAR, 0, 0, (float)[s characterAtIndex:i]);
 }
 // While a viewer elsewhere is attached (a browser tab streaming this instance: apksim beam's "Show in Simulator"), the
-// close button hides the window and the app runs on in the tab; Quit (Cmd+Q) still ends it.
+// close button hides the window and the app runs on in the tab. Likewise for a canvas window. Cmd+Q still ends it.
 - (BOOL)windowShouldClose:(NSWindow *)w {
-  if (closeHides) {
-    [w orderOut:nil];
+  if (closeHides || launchMode == WIN_CANVAS) {
+    applyWindowMode(WIN_HIDDEN);
     return NO;
   }
   return YES;
 }
 - (void)windowWillClose:(NSNotification *)n { post(EV_CLOSE, 0, 0, 0); }
 - (void)windowDidDeminiaturize:(NSNotification *)n {
-  if (hideWhenDeminiaturized) [self.window orderOut:nil];
+  if (hideWhenDeminiaturized) applyWindowMode(WIN_HIDDEN);
   hideWhenDeminiaturized = NO;
 }
 // Dragging the window's edges (or full screen) resizes the device's display, as a resizable emulator does: the new
@@ -725,6 +741,7 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
   window.title = title;
+  if (canvasOwner) window.subtitle = canvasOwner;
   window.releasedWhenClosed = NO;
   window.contentMinSize = NSMakeSize(160, 160);
   // A display bigger than the Mac's screen (desktop, TV) opens zoomed out to fit, as Fit Screen would.
@@ -757,6 +774,13 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   applyFloat();
   // Shown now in front mode, as before; the others wait for applicationDidFinishLaunching (above).
   if (mode == WIN_FRONT) applyWindowMode(mode);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jint port) {
+  const jchar *u = (*env)->GetStringChars(env, owner, NULL);
+  canvasOwner = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, owner)];
+  (*env)->ReleaseStringChars(env, owner, u);
+  canvasPort = port;
 }
 
 // Before nativeOpen: the window opens floating (--float-on-top).
@@ -2148,7 +2172,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeAsk(JNIEnv *env, jclass c
     a.informativeText = message;
     for (NSString *b in buttons) [a addButtonWithTitle:b];
     askAlert = a;
-    if (!simWindow.visible) [NSApp requestUserAttention:NSInformationalRequest];  // hidden or minimized: bounce the Dock icon
+    if (!simWindow.visible && launchMode != WIN_CANVAS) [NSApp requestUserAttention:NSInformationalRequest];
     [a beginSheetModalForWindow:simWindow completionHandler:^(NSModalResponse r) {
       askAnswer = (int)(r - NSAlertFirstButtonReturn);
       askAlert = nil;
@@ -2409,6 +2433,23 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeWindowSnapshot(JNIEnv *en
     CaptureFn capture = (CaptureFn)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
     NSWindow *win = simWindow;
     CGImageRef img = capture ? capture(CGRectNull, 1 << 3 /* IncludingWindow */, (uint32_t)win.windowNumber, 1 << 0 /* IgnoreFraming */) : NULL;
+    // WindowServer has no image for a canvas window that has never been ordered in. Capture the
+    // content (including bars and any skin) from its layers without showing it, even for one frame.
+    if (!img && launchMode == WIN_CANVAS && !win.visible) {
+      CALayer *layer = win.contentView.layer;
+      CGFloat scale = win.backingScaleFactor;
+      size_t width = lround(layer.bounds.size.width * scale), height = lround(layer.bounds.size.height * scale);
+      CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+      CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+      if (ctx) {
+        CGContextTranslateCTM(ctx, 0, height);
+        CGContextScaleCTM(ctx, scale, -scale);
+        [layer renderInContext:ctx];
+        img = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+      }
+      CGColorSpaceRelease(cs);
+    }
     if (!img) {
       NSLog(@"capture failed: fn=%p window=%ld", capture, (long)win.windowNumber);
     } else {
@@ -2418,10 +2459,12 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeWindowSnapshot(JNIEnv *en
       CGContextRef ctx = CGBitmapContextCreate(px.mutableBytes, w, h, 8, w * 4, cs, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
       CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
       FILE *f = fopen(path.UTF8String, "wb");
-      fprintf(f, "P6\n%zu %zu\n255\n", w, h);
-      const uint8_t *b = px.bytes;
-      for (size_t i = 0; i < w * h; i++) fwrite(b + i * 4, 1, 3, f);
-      fclose(f);
+      if (f) {
+        fprintf(f, "P6\n%zu %zu\n255\n", w, h);
+        const uint8_t *b = px.bytes;
+        for (size_t i = 0; i < w * h; i++) fwrite(b + i * 4, 1, 3, f);
+        fclose(f);
+      }
       CGContextRelease(ctx);
       CGColorSpaceRelease(cs);
       CGImageRelease(img);
@@ -2586,6 +2629,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeWindowState(JNIEnv *en
                                          w.visible && w.isKeyWindow && NSApp.active ? @", key" : @"",
                                          w.level == NSFloatingWindowLevel ? @", floating" : @"", content.width, content.height,
                                          deviceScale];
+      state = [state stringByAppendingString:canvasState()];
     }
     dispatch_semaphore_signal(done);
   });

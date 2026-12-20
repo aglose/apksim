@@ -53,17 +53,13 @@ final class SimWindow {
     headless = Boolean.getBoolean("apksim.headless") || !HostOs.MAC;
     if (headless) return;
     System.load(HostOs.runtimeLib("libsimwindow").toString());
-    String mode = System.getProperty("apksim.window", "front");
-    int m = mode(mode);
-    if (m < 0) {
-      System.err.println("apksim: unknown --window " + mode + " (" + String.join("|", MODES) + "), using front");
-      m = 0;
-    }
+    String mode = System.getProperty("apksim.window", "canvas");
+    int m = launchMode(mode);
     int[] at = Restarts.windowAt();  // an app that restarted its process comes back where its window was
     if (at != null) nativeSetOpenOrigin(at[0], at[1]);
     Boolean floating = Restarts.floating();  // and floating, or not, as it was
     if (floating != null ? floating : Boolean.getBoolean("apksim.floatOnTop")) nativeOpenFloating();
-    nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), m);
+    openWindow(w, h, scale, title, m);
     synchronized (SimWindow.class) {
       windowOpen = true;
       nativeSetCloseHides(closeHidesWanted);  // a stream viewer may have come before the window (a cold launch)
@@ -105,14 +101,10 @@ final class SimWindow {
    */
   static synchronized boolean openViewer(int w, int h, float scale, String title, String modeName) {
     if (!HostOs.MAC || viewerOpen) return viewerOpen;
-    int m = mode(modeName);
-    if (m < 0) {
-      System.err.println("apksim: unknown --window " + modeName + " (" + String.join("|", MODES) + "), using front");
-      m = 0;
-    }
+    int m = launchMode(modeName);
     System.load(HostOs.runtimeLib("libsimwindow").toString());
     nativeOpenFixed();  // not resizable: a resize would reallocate surfaces and wait on Cocoa from the test's thread
-    nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), m);
+    openWindow(w, h, scale, title, m);
     viewerW = w;
     viewerH = h;
     viewerOpen = true;
@@ -332,6 +324,33 @@ final class SimWindow {
   private static native String nativeOrigin();
 
   private static native void nativeOpen(int w, int h, float scale, String title, int xOffset, int mode);
+
+  private static native void nativeCanvas(String owner, int port);
+
+  private static void openWindow(int w, int h, float scale, String title, int mode) {
+    if (mode == CANVAS) {
+      nativeCanvas(owner(), Control.port());
+      if (!Boolean.getBoolean("apksim.quiet")) {
+        System.err.println("[apksim] Choose this instance from the stack icon in the Mac menu bar (" + owner() + ")");
+      }
+    }
+    nativeOpen(w, h, scale, title, Integer.getInteger("apksim.windowX", 0), mode);
+  }
+
+  static String owner() {
+    return System.getProperty("apksim.owner", "Local");
+  }
+
+  // Canvas membership lasts for the process. A later window command only changes visibility.
+  private static final int CANVAS = 5;
+
+  private static int launchMode(String name) {
+    if (name.equals("canvas")) return CANVAS;
+    int m = mode(name);
+    if (m >= 0) return m;
+    System.err.println("apksim: unknown --window " + name + " (canvas|" + String.join("|", MODES) + "), using canvas");
+    return CANVAS;
+  }
 
   /**
    * How the window shows itself, as native/simwindow.m's WIN_*: front takes focus as a normal app does; nofocus shows

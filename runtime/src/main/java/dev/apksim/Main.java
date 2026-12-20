@@ -324,7 +324,7 @@ public final class Main {
   private static AppClasses prepareApk(Path apk, ApkCache.Taking taking) throws Exception {
     // For scripts/ctl.py: an instance from a standby has no APK on its command line.
     java.nio.file.Files.writeString(Path.of(System.getProperty("java.io.tmpdir"), "launch.info"),
-        "apk=" + apk + "\ndevice=" + System.getProperty("apksim.device", "phone") + "\n");
+        "apk=" + apk + "\ndevice=" + System.getProperty("apksim.device", "phone") + "\nowner=" + SimWindow.owner() + "\n");
     try {
       Path entry;
       try {
