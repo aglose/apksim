@@ -27,7 +27,7 @@ one process passes sharded unless its tests depend on running after one another.
 
 **Workers that take work from a queue.** `instrument.py --workers N` keeps N processes up too, and hands each the next
 class, or slice of one, when it finishes one. The processes then end together without an earlier run's timings (and
-closer still with them), so prefer it to `--shards N` on one machine (the test app's suite: 26 s against 32 s with four
+closer still with them), so prefer it to `--shards N` on one machine (the test app's suite: 26 s against 31 s with four
 processes, 23 s against 30 s with six): [workers.md](workers.md).
 
 **Shards balanced by measured time.** Hash sharding gives shards equal numbers of tests, not equal times.

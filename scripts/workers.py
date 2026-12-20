@@ -7,13 +7,14 @@ until the queue is empty. What a worker shares is what a shard shares: the app's
 instrument.py passes itself in as [core]: it runs as __main__, so an import of it here would be a second copy with
 locks and process lists of its own. Standard library only, and shipped beside instrument.py.
 """
-import collections, os, re, shutil, signal, sys, threading, time
+import collections, os, re, shutil, signal, sys, threading, time, traceback
 import xml.etree.ElementTree as ET
 import affected
 
 PLACED = {}  # (class, method) -> (worker, process, unit, position): where it first ran, all from 1, for the report
 UNIT_TESTS = 10  # a unit's largest size when nothing measured says how long its tests take
 UNITS_PER_WORKER = 12  # with --timings: a unit is at most this share of a worker's part of the run
+UNITS_PER_MACHINE = 48  # --shards with --timings: the same for a machine's part, whatever its --workers is
 ALONE_SECONDS = 3.0  # what a process of its own costs over a test in a worker, where no timing says it
 
 
@@ -196,34 +197,40 @@ def plan(core, tests, timings, a, alone):
     --group-size tests (10 when nothing is measured) or, with --timings, at --group-seconds (default: a twelfth of a
     worker's share of the run), so that no single class holds the end of the run. With timings the longest come first;
     without, the suite's order. A test of --isolate-classes is a unit and a process of its own; those cost a boot each,
-    so without timings they come first."""
+    so without timings they come first.
+
+    --shards N --shard I: the suite is cut and shared out first, by nothing that is this machine's own (--workers and
+    --recycle-tests may differ between machines, and a test must still be in exactly one share), and the share is then
+    cut again for the workers here."""
     single = [t for t in tests if any(rx.search(t[0] or "") for rx in alone) and t not in core.IGNORED]
     apart = set(single)
     rest = [t for t in tests if t not in apart]
     known = sorted(timings.values())
     median = known[len(known) // 2] if known else 1.0
-    seconds, size = a.group_seconds, a.group_size
-    if timings and not seconds:
-        seconds = max(1.0, sum(timings.get(t, median) for t in rest) / (a.workers * a.shards * UNITS_PER_WORKER))
-    if size < 2:
-        size = len(rest) + 2 if timings else UNIT_TESTS
-    if a.recycle_tests:
-        size = min(size, a.recycle_tests)
-    shared = core.plan_units(rest, timings, size, seconds, []) if size > 1 else [[t] for t in rest]
-    units = [Unit(u, alone=True) for u in ([t] for t in single)] + [Unit(u) for u in shared]
+
+    def cut(of, parts, most=0):
+        """[of] in units of at most a [parts]th of their time (with --timings) and [most] tests (0: any number)."""
+        seconds = a.group_seconds or (max(1.0, sum(timings.get(t, median) for t in of) / parts) if timings else 0)
+        size = a.unit_tests or (len(of) + 2 if timings else UNIT_TESTS)
+        size = min(size, most) if most else size
+        return core.plan_units(of, timings, size, seconds, []) if size > 1 else [[t] for t in of]
 
     def cost(u):
         return sum(timings.get(t, median + (ALONE_SECONDS if u.alone else 0)) for t in u.tests)
 
     if a.shards > 1:  # this machine's share: whole units, by measured time (by count without)
+        units = [Unit([t], alone=True) for t in single] + [Unit(u) for u in cut(rest, a.shards * UNITS_PER_MACHINE)]
         lists, totals = [[] for _ in range(a.shards)], [0.0] * a.shards
-        for n in sorted(range(len(units)), key=lambda n: (-cost(units[n]), n)):
+        for u in sorted(units, key=lambda u: -cost(u)):  # (stable: ties in suite order, the same on every machine)
             i = min(range(a.shards), key=lambda k: (totals[k], k))
-            lists[i].append(n)
-            totals[i] += cost(units[n])
-        units = [units[n] for n in sorted(lists[a.shard])]
+            lists[i].append(u)
+            totals[i] += cost(u)
+        mine = {t for u in lists[a.shard] for t in u.tests}
+        single, rest = [t for t in single if t in mine], [t for t in rest if t in mine]
         print(f"{a.shards} shards of whole units by " + ("measured time" if timings else "count") + ", predicted "
               + ", ".join(f"{t:.0f} s" for t in totals) + f"; running shard {a.shard}", file=sys.stderr)
+    units = [Unit([t], alone=True) for t in single] \
+        + [Unit(u) for u in cut(rest, a.workers * UNITS_PER_WORKER, a.recycle_tests)]
     return sorted(units, key=lambda u: -cost(u)) if timings else units  # (stable: ties in suite order)
 
 
@@ -237,17 +244,21 @@ class Run:
         self.first_failure = {}  # --retry-isolated: {test: the first line of its failure in a shared process}
         self.live = [None] * a.workers  # each worker's process now
         self.numbers = [0] * a.workers  # how many processes each has had
-        self.spares, self.processes, self.units, self.barren = collections.deque(), 0, 0, 0
-        self.broken = None
+        self.spares, self.processes, self.units, self.started = collections.deque(), 0, 0, []
+        self.barren = {}  # {class: how many processes ended in it with no result, since it gave one}
+        self.silent = set()  # the classes of the processes that ended with no result, since any unit gave one
+        self.broken = None  # the error of this script's own (a process that could not be started) that ended the run
         self.enders, self.idle_at = [], [None] * a.workers
         self.spare_limit = a.workers if a.prewarm == "on" else 0 if a.prewarm == "off" else int(a.prewarm)
 
     # ------------------------------------------------------------ processes
 
     def start(self):
+        proc = Worker(self.core, self.args)
         with self.lock:
             self.processes += 1
-        return Worker(self.core, self.args)
+            self.started.append(proc)
+        return proc
 
     def take_process(self, w):
         """A process for worker [w]: one booted ahead, else a new one."""
@@ -282,11 +293,21 @@ class Run:
                 half = min(half, max(0, -(-(rest - room) // a.recycle_tests)))
             want = min(self.spare_limit, soon + (half if rest else 0)) - len(self.spares)
             for _ in range(max(0, want)):
-                self.spares.append(self.start())
+                try:
+                    self.spares.append(self.start())
+                except OSError as e:  # (no room for one more process now: the run can do without it)
+                    self.spare_limit = 0
+                    self.core.warn(f"instrument.py: no process could be started ahead ({e}): each starts when it is needed")
+                    return
 
     def retire(self, proc):
         """Ends [proc] (it finishes its run and exits) while its worker goes on with the next one."""
-        t = threading.Thread(target=self.close, args=(proc,))
+        def close():
+            try:
+                self.close(proc)
+            except BaseException as e:
+                self.fail(e)
+        t = threading.Thread(target=close)
         t.start()
         with self.lock:
             self.enders.append(t)
@@ -317,8 +338,8 @@ class Run:
         """The next unit, or None: at the end of the run with [wait], else when the queue is empty now (a unit being run
         may still put one back)."""
         with self.lock:
-            while not self.queue:
-                if not wait or not self.flying:
+            while self.broken or not self.queue:
+                if self.broken or not wait or not self.flying:
                     return None
                 self.lock.wait()
             self.flying += 1
@@ -326,7 +347,7 @@ class Run:
 
     def settle(self, unit, results, left, proc, r):
         """Files a unit's [results]; what is [left] of it, and its failures to retry, go back in the queue."""
-        a = self.a
+        a, cls, limit = self.a, unit.tests[0][0], max(2, self.a.workers)
         with self.lock:
             for res in results:
                 t = (res[0], res[1])
@@ -345,21 +366,32 @@ class Run:
                         forget_failure(self.core, a, t)
                 self.results[t] = res
             if results:
-                self.barren = 0
+                self.barren.pop(cls, None)
+                self.silent.clear()
             elif r.died:
-                self.barren += 1
-            if self.barren > max(2, a.workers):  # no process of this run gets as far as a test any more
-                left = left + [t for u in self.queue for t in u.tests if t not in self.results]
-                self.queue.clear()
-            if left:
+                self.barren[cls] = self.barren.get(cls, 0) + 1
+                self.silent.add(cls)
+            # What is given up: every test left once processes end with no result in one class after another (none gets
+            # as far as a test any more), or only this class's, if they do in it alone (an exit in its @BeforeClass).
+            everything = len(self.silent) > limit
+            if everything or self.barren.get(cls, 0) > limit:
+                given_up = [u for u in self.queue if everything or u.tests[0][0] == cls]
+                left = left + [t for u in given_up for t in u.tests if t not in self.results]
+                self.queue = collections.deque(u for u in self.queue if u not in given_up)
+                tries = 2
+            else:
                 tries = 0 if results else unit.tries + 1
-                if tries >= 2 or self.barren > max(2, a.workers):  # (given to two processes and never run)
-                    why = self.core.incomplete(r, self.core.parse(r.stdout)) or f"exit {r.returncode}"
-                    for t in left:
-                        self.results[t] = (t[0], t[1], "failed", f"not run: the apksim process started for it gave it no "
-                                                                 f"result ({why}):\n" + self.core.tail(r), 0.0)
-                else:
-                    self.queue.appendleft(Unit(left, unit.alone, tries, unit.retry))
+            if left and tries >= 2:  # (given to two processes and never run, or given up)
+                why = self.core.incomplete(r, self.core.parse(r.stdout)) or f"exit {r.returncode}"
+                for t in left:
+                    self.results[t] = (t[0], t[1], "failed", f"not run: the apksim process started for it gave it no "
+                                                             f"result ({why}):\n" + self.core.tail(r), 0.0)
+            elif left:
+                again = Unit(left, unit.alone, tries, unit.retry)
+                if results:
+                    self.queue.appendleft(again)
+                else:  # (at the end: if other classes' processes end the same way, that shows sooner)
+                    self.queue.append(again)
             self.flying -= 1
             self.lock.notify_all()
 
@@ -396,16 +428,33 @@ class Run:
         self.settle(unit, results, left, proc, r)
         return not r.died
 
+    def fail(self, e):
+        """An error of this script's own, such as a process that cannot be started: no unit is handed out any more, the
+        ones being run are finished, and go() reports the tests that then have no result as failed."""
+        with self.lock:
+            self.broken = self.broken or e
+            self.lock.notify_all()
+
     def work(self, w):
-        """Worker [w]'s thread. A failure of this script's own ends the run, rather than leave the others waiting."""
+        """Worker [w]'s thread."""
         try:
             self.take_units(w)
         except BaseException as e:
-            with self.lock:
-                self.broken = self.broken or e
-                self.queue.clear()
-                self.flying = 0
-                self.lock.notify_all()
+            self.fail(e)
+
+    def give_up(self, tests):
+        """After fail(): ends every process still up, and files a failed entry for the error and for each of [tests]
+        that has no result, so that the ones reported before it are kept."""
+        e = self.broken
+        for proc in self.started:
+            if not proc.ended:
+                proc.proc.kill()
+        said = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+        self.extra.append(("(run)", "incomplete (workers)", "failed", f"instrument.py could not go on: {e}:\n{said}", None))
+        for t in tests:
+            if t not in self.results:
+                self.results[t] = (t[0], t[1], "failed", f"not run: instrument.py could not go on: {e}", 0.0)
+        self.core.warn(f"the run ended early: {e}")
 
     def take_units(self, w):
         while True:
@@ -452,7 +501,7 @@ class Run:
             self.extra.append(("(listing)", "incomplete", "failed", why + ":\n" + r.stderr[-4000:], None))
             return None
         core.IGNORED.update((c, m) for c, m, s, _ in listed if s == "ignored")
-        return core.drop_class_errors(a, [(c, m) for c, m, _, _ in listed])
+        return list(dict.fromkeys((c, m) for c, m, _, _ in listed))  # (a class with two errors lists two of one name)
 
     def go(self, tests, timings, units=None):
         """Runs [tests] (None: the suite, listed here), or [units] as they are."""
@@ -480,11 +529,13 @@ class Run:
                 t.start()
             for t in threads:
                 t.join()
-            if self.broken:
-                raise self.broken
-            ends = [t for t in self.idle_at if t]
+            ends = [t for t in self.idle_at if t] or [time.time()]
             print(f"{a.workers} workers ran {self.units} units in {self.processes} processes; the first was out of work "
                   f"{max(ends) - min(ends):.1f} s before the last ({time.time() - start:.1f} s in all)", file=sys.stderr)
+        for t in self.enders:
+            t.join()
+        if self.broken:
+            self.give_up(tests)
         unused = [p for p in self.live if p] + list(self.spares)
         for proc in unused:  # (all told at once, then waited for)
             try:
@@ -493,8 +544,6 @@ class Run:
                 pass
         for proc in unused:
             proc.end()
-        for t in self.enders:
-            t.join()
         order = {t: i for i, t in enumerate(tests or ())}
         return [self.results[t] for t in sorted(self.results, key=lambda t: order.get(t, len(order)))] + self.extra
 
@@ -514,6 +563,7 @@ def forget_failure(core, a, t):
 
 def check(p, a, argv):
     """What --workers cannot be combined with (before any process starts); ends with a usage error."""
+    a.unit_tests, a.group_size = a.group_size, 1 if a.group_size is None else a.group_size  # (None: the cut is ours)
     given = [x.split("=")[0] for x in argv if x.startswith("-")]
     if a.replay_worker and not a.workers:
         a.workers = 1
@@ -523,6 +573,9 @@ def check(p, a, argv):
         if a.recycle_tests or a.recycle_seconds:
             p.error("--recycle-tests and --recycle-seconds need --workers N")
         return
+    # A class that cannot run (initializationError) fails the run, as in one process or in --shards: a worker shares its
+    # process as they do. (--isolate and the balanced shards leave it out, as the orchestrator does.)
+    a.keep_class_errors = True
     if a.workers < 0 or a.recycle_tests < 0 or a.recycle_seconds < 0:
         p.error("--workers, --recycle-tests and --recycle-seconds: not negative")
     if a.isolate:

@@ -13,7 +13,9 @@ scripts/instrument.py app.apk app-androidTest.apk --workers 4 --recycle-tests 20
 ```
 
 What a worker shares is what a shard shares: Robolectric resets the framework and the app's data between tests, the
-app's statics carry over. So a suite that passes with `--shards` passes with workers, unless a test depends on which
+app's statics carry over. A class that cannot run at all (`initializationError`: a `@BeforeClass` that is not static, say) fails
+the run as it does in one process and with `--shards N`; `--isolate` and `--shards N --timings` leave such a class out, with a warning,
+unless given `--keep-class-errors`. So a suite that passes with `--shards` passes with workers, unless a test depends on which
 tests ran before it; with workers that order is not the same from run to run (see "Which worker ran a test").
 
 ## Options
@@ -22,7 +24,7 @@ tests ran before it; with workers that order is not the same from run to run (se
 - **Units.** A class's tests in the suite's order, cut every 10 tests, so a class of hundreds does not hold the end of
   the run. With `--timings XML` (an earlier run's `--xml`) the cut is by time instead: a unit is at most a twelfth of a
   worker's share of the run (at least 1 s), and the longest units start first. `--group-size N` and `--group-seconds T`
-  set the cut themselves. A class's `@BeforeClass` and `@AfterClass` run once per unit of it, as they run in every shard that
+  set the cut themselves (`--group-size 1`: a unit a test). A class's `@BeforeClass` and `@AfterClass` run once per unit of it, as they run in every shard that
   has some of its tests; `--group-size` larger than the class keeps it whole.
 - **`--recycle-tests N`, `--recycle-seconds T`**: a process ends before it would pass N tests, or at the first unit's end after
   T s, and a fresh one takes over: for a suite whose statics, threads or memory pile up. The next process boots ahead, once
@@ -32,7 +34,10 @@ tests ran before it; with workers that order is not the same from run to run (se
 - **`--retry-isolated N`**: a test that failed beside others runs again in a process of its own, up to N times; the last
   attempt wins, marked as a group's is ([parallel.md](parallel.md), "Groups"). Retries go in the queue as they come, so
   they run beside the rest of the suite.
-- **`--shards N --shard I`**: this machine's share, in whole units, by measured time (by count without `--timings`).
+- **`--shards N --shard I`**: this machine's share, in whole units, by measured time (by count without `--timings`). The
+  suite is cut for the shares in a way that depends on N and not on `--workers` or `--recycle-tests`, so machines of different
+  sizes can share a suite; each then cuts its own share again for its workers. Give every machine the same `--timings` file,
+  filters, `--group-size`, `--group-seconds` and `--isolate-classes`: with different ones tests can be in two shares or in none.
 - `--affected-by`, `--test-timeout`, `--bundles`, `--record`, `--record-deps`, `--coverage`, `-e class|notClass|package|
   notPackage`, `--grant-permissions` and the options after `--` work as without workers.
 - Refused, with the reason: `--isolate`, `-j`, `--reap-early`, `--exit-marks`, `--run-ignored`, `--order`, `--shards`
@@ -44,8 +49,13 @@ A crash, an exit (`System.exit`, a native abort), a `Timeout` the watchdog has t
 `--test-timeout` costs the test that was running: it fails with the exit status (or the hung threads' stacks) and the
 end of the process's stderr. Results already reported stay. The unit's tests that had not started go back to the head of the
 queue, and the worker goes on in a new process. A process that dies with no test running (while it waits, at start-up, at exit)
-fails the run with a `(run)` entry naming the worker, though its tests may pass elsewhere, as it does in a one-process run. A test
-that two processes were given and never started, or a run in which no process gets as far as a test, is reported failed as "not run".
+fails the run with a `(run)` entry naming the worker, though its tests may pass elsewhere, as it does in a one-process run.
+
+Tests are reported failed as "not run" when two processes were given them and neither started one; when process after process
+(more than `--workers`, at least 3) ends in the same class with no result, for the rest of that class (an exit in its
+`@BeforeClass`); and when that happens in as many classes in a row, for the rest of the suite. If instrument.py cannot start a
+process (the machine is out of processes or files), the units being run are finished, a `(run)` entry has the error, and the tests
+left are "not run": the report is still written. A process that only could not be booted ahead is started when it is needed.
 
 ## Which worker ran a test
 
@@ -100,10 +110,20 @@ columns that have it. CPU is every process's user + system time.
 | **`--workers 6 --timings`** | 16.1, 16.9, 16.1 s | 16.1 s | 47 CPU-s |
 | `--isolate -j 4 --group-size 10 --retry-isolated 1` | 45.9, 50.6, 43.5 s | 45.9 s | 276 CPU-s |
 
-- Against hash shards, workers end a fifth to a quarter sooner with no timings to keep. What is left at the end is the suite's order:
-  one test waits 10 s of real time (a work request's backoff) and comes late, so the first worker was out of work 6 s (of 4) or 9 s (of 6) before
+The same four-process arms on a quieter Mac (load average 1 to 4, 2026-12-20, two interleaved runs each):
+
+| | wall | CPU |
+|---|---|---|
+| `--shards 4` | 30.5, 30.8 s | 39.3, 39.7 CPU-s |
+| **`--workers 4`** | 26.1, 26.6 s | 38.0, 39.2 CPU-s |
+| `--shards 4 --timings` | 22.5, 23.3 s | 39.8, 41.9 CPU-s |
+| **`--workers 4 --timings`** | 22.2, 22.4 s | 38.7, 39.4 CPU-s |
+
+- Against hash shards, workers end sooner with no timings to keep: with four, by 14% on the quiet Mac and 19% on the loaded one; with
+  six, by 25% on the loaded one (not measured on the quiet one). What is left at the end is the suite's order: one test waits 10 s of real time (a work request's backoff) and comes late, so the first worker was out of work 6 s (of 4) or 9 s (of 6) before
   the last. With `--timings` that is 0.1 s.
-- Against shards that have good timings the gain is small (about 1 to 2 s, most of it the listing process that workers do without).
+- Against shards that have good timings there is little to gain: 0.6 s of 23 (3%) on the quiet Mac. The 1 to 2 s of the first table are
+  within what its load explains, and so is its CPU difference: workers and shards cost the same CPU (1 to 2 s apart, the listing process).
   Timings from the same suite and machine are the best case for shards; workers do not depend on them being right.
 - The tests of this suite wait as much as they compute (84 to 93 s of tests for ~45 CPU-seconds), so six processes are far from filling 12 cores.
 - `--workers 4 --timings --recycle-tests 100` (two rounds): 12 to 13 processes, 23.6 and 23.3 s and 53 CPU-s, ~13 CPU-seconds more than 4 processes;
@@ -112,7 +132,8 @@ columns that have it. CPU is every process's user + system time.
 Results: no test failed in any of these runs, and each run's XML has the 887 tests once. The skips differ by
 mode because some tests check what an earlier test of their class left in the process and skip when it ran elsewhere: one process skips
 99, workers the same 99 (100 when a slice boundary or a group of 10 falls between two such tests), shards 105 to 108, since a
-shard gets a class's tests piecemeal.
+shard gets a class's tests piecemeal. A day later one process skipped 101 and two `--workers 4` runs the very same 101; which two
+of the 101 are new was not traced.
 
 Not measured: the Linux image (its CI job runs `workers-check.py`), and machines with fewer cores.
 
@@ -122,7 +143,9 @@ Not done: remembering a run's times by itself, so that the next one needs no `--
 
 - `scripts/instrument-check.py`'s `workers*` scenarios (CI, no JVM) play the processes: a crash, a hang, a process that
   dies before its first test or at exit, every process dying, lines that look like a unit's end, recycling, isolated
-  classes, retries, class-level failures, timings, a machine's share, a replay, Ctrl-C, and the refused options.
+  classes, retries, class-level failures (a class that cannot run, one that ends every process), a process that cannot be
+  started, timings, a machine's share, a replay, Ctrl-C, and the refused options; `shares` cuts a suite for machines with different
+  `--workers` and checks that each test is in one share.
 - `scripts/workers-check.py APP TEST [--apksim CMD --local DIR]` (CI, in the Linux image): the test app's classes give the same
   results in one process and with recycled workers, two tests ending their process on purpose among them; the suite's run
   listener hears one start per process; the failing test fails again in its replay.

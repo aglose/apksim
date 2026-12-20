@@ -11,11 +11,12 @@ and stays alive (with a child, and a JVM-style thread dump on SIGQUIT), and ever
 the end; *-docker ones run it through a stand-in `docker run` whose "container" is outside instrument.py's process
 group, as a real one is, and so ends only by `docker rm -f`; interrupt-* send instrument.py a SIGINT (Ctrl-C) instead;
 init-error-* list a class's initializationError, which --isolate and list-based shards leave out (--keep-class-errors).
+workers-* are --workers (docs/workers.md); "shares" plans its --shards split in this process.
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
 for docker clients (exec-docker: `docker exec`); descriptors runs more processes than it may have files open; account and account-reap check the sums, and `limits` the line naming the limit, on made-up runs.
 """
-import concurrent.futures, fcntl, gzip, json, math, os, re, signal, subprocess, sys, tempfile, threading, time
+import argparse, concurrent.futures, contextlib, fcntl, gzip, io, json, math, os, random, re, signal, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
@@ -106,8 +107,22 @@ def fake_worker(args, e, sc, state):
             open(os.path.join(state, "died"), "w").close()  # (worker 2's: worker 1's process has listed the suite)
             print("dies before its first test", file=sys.stderr)
             sys.exit(134)
+        if sc == "workers-start-fails" and not listing:  # no process can be started after the first two
+            while len(read(os.path.join(state, "workers")).split()) < 2:
+                time.sleep(0.01)
+            try:
+                os.remove(os.path.join(state, "launcher"))
+            except FileNotFoundError:
+                pass
+            time.sleep(0.5 if "," in unit["class"] else 0)  # (one worker's start fails while the other's unit is out)
         with open(os.path.join(state, "units"), "a") as f:
             f.write(f"{me} {'list' if listing else unit['class']}\n")
+        # What these scenarios expect of both processes needs both to be given a unit, however late one of them is.
+        both = {"workers-at-exit": lambda: len({line.split()[0] for line in read(os.path.join(state, "units")).splitlines()
+                                                if not line.endswith(" list")}) == 2,
+                "workers-dies-waiting": lambda: os.path.exists(os.path.join(state, "died"))}.get(sc)
+        while both and not listing and not both():
+            time.sleep(0.01)
         fake_run(args, unit, sc, state, worker=True)
         ran += not listing
         if sc == "workers-noise":  # an app that prints another unit's end, its own with a wrong nonce, and half a line
@@ -144,7 +159,7 @@ def fake_run(args, e, sc, state, worker=False):
     keep, drop = selectors(e.get("class", "")), selectors(e.get("notClass", ""))
     # init-error-*: p.Empty, a Parameterized class with no parameters, lists as one initializationError and runs nothing.
     empty = ("p.Empty", "initializationError")
-    lists_empty = sc.startswith("init-error") and (not keep or empty[0] in keep or "#".join(empty) in keep)
+    lists_empty = sc.startswith(("init-error", "workers-init-error")) and (not keep or empty[0] in keep or "#".join(empty) in keep)
     tests = [(c, m) for c, m in universe
              if c not in drop and f"{c}#{m}" not in drop and (not keep or c in keep or f"{c}#{m}" in keep)]
     if "numShards" in e:  # Instrument's shard: abs(description.hashCode() % numShards), Java's sign-of-dividend remainder
@@ -188,7 +203,13 @@ def fake_run(args, e, sc, state, worker=False):
     if sc.startswith("account"):  # a known amount of CPU, and for one test's process of memory
         blob = b"x" * (96 << 20) if ("p.C001", "m2") in tests else b""
         burn(BURNT)
+    if sc == "workers-init-error" and lists_empty:  # (a worker runs it as one process does: it fails)
+        block(*empty, 1, 1)
+        block(*empty, 1, -2, "java.lang.Exception: Method notPublic() should be public")
     for n, (c, m) in enumerate(tests):
+        if sc == "workers-bad-class" and c == "p.C001":
+            print("exits in @BeforeClass", file=sys.stderr)
+            sys.exit(134)
         if sc.startswith(("before-class", "workers-before-class")) and c == "p.C001":
             if n == 0 or tests[n - 1][0] != c:
                 block(c, "null", n + 1, 1)
@@ -570,6 +591,13 @@ WORKERS = {
     "workers-before-class": (1, 2, 6, 9, ["p.C001#m0", "p.C001#m1", "p.C001#m2"]),
     # In @AfterClass: one Class#null for the class, though each of its two slices fails.
     "workers-after-class": (1, 2, 6, 10, ["p.C001#null"]),
+    # A class that cannot run (initializationError) fails, as in one process; --isolate would leave it out.
+    "workers-init-error": (1, 2, 7, 10, ["p.Empty#initializationError"]),
+    # --workers 1 --group-size 1: every process given C001 exits before a test. That class is given up, and C002 runs.
+    "workers-bad-class": (1, 4, 9, 12, [f"p.C001#m{m}" for m in range(3)]
+                          + [f"(run)#incomplete (worker 1, process {n})" for n in (1, 2, 3)]),
+    # --recycle-tests 2, and no process can be started after the first two: the run ends, with what was reported.
+    "workers-start-fails": (1, 2, (1, 2, 3, 4), 10, None),
     "workers-ignored": (0, 2, 6, 9, []),
     # --timings: units of at most 2 s (--group-seconds), longest first (checked).
     "workers-timings": (0, 1, 7, 9, []),
@@ -701,6 +729,10 @@ def worker_args(sc, d):
         out += ["--recycle-seconds", "0.0001"] if sc.endswith("seconds") else ["--recycle-tests", "3"]
     if sc == "workers-alone":
         out += ["--isolate-classes", "C001$"]
+    if sc == "workers-bad-class":
+        out[1], out[3] = "1", "1"
+    if sc == "workers-start-fails":
+        out += ["--recycle-tests", "2"]
     if sc == "workers-shard":
         out += ["--shards", "2", "--shard", "1"]
     if sc == "workers-timings":
@@ -723,13 +755,13 @@ def check_workers(sc, d, texts, values, stderr):
     if sc == "workers-interrupt":
         return []
     out = [] if len(started) in (processes if isinstance(processes, tuple) else (processes,)) else [f"{len(started)} processes, expected {processes}"]
-    if len(units_run) != units:
+    if len(units_run) not in (units if isinstance(units, tuple) else (units,)):
         out.append(f"{len(units_run)} units, expected {units}: {units_run}")
     if [u for _, u in ran].count("list") != (0 if sc in ("workers-replay", "workers-affected") else 1):
         out.append(f"listed {ran}")
     places = {t: tuple(v.get("apksim." + k) for k in ("worker", "worker_process", "worker_position")) for t, v in values.items()
               if not t.startswith("(") and not t.endswith("#null")}
-    if sc not in ("workers-startup", "workers-before-class") and any(None in p for p in places.values()):
+    if sc not in ("workers-startup", "workers-before-class", "workers-bad-class", "workers-start-fails") and any(None in p for p in places.values()):
         out.append(f"a test with no worker in its entry: {places}")
     if sc != "workers-startup" and len(set(places.values()) - {(None,) * 3}) != len([p for p in places.values() if None not in p]):
         out.append(f"two tests in one place: {places}")
@@ -756,6 +788,10 @@ def check_workers(sc, d, texts, values, stderr):
         out.append(f"{len(places)} tests of 9 in one of two shards")
     if sc == "workers-replay" and [u for _, u in units_run] != ["p.C002#m0,p.C002#m1", "p.C001#m1"]:
         out.append(f"replayed {units_run}")
+    if sc == "workers-start-fails":
+        not_run = [t for t in places if "not run: instrument.py could not go on" in texts[t]]
+        if len(not_run) + sum(len(u.split(",")) for _, u in units_run) != 9 or "No such file" not in texts.get("(run)#incomplete (workers)", ""):
+            out.append(f"{not_run} reported not run after {units_run}: {sorted(texts)}")
     if sc == "workers-dies" and "--replay-worker" not in stderr:
         out.append("no word of how to replay the failed test")
     return out
@@ -770,6 +806,42 @@ def check_usage(item):
         said = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ""
         return [p for p, bad in [(f"exit {r.returncode}, expected 2", r.returncode != 2), (f"said {said!r}", words not in said),
                                  ("a process was started", os.path.exists(f"{d}/started"))] if bad]
+
+
+def check_shares():
+    """--workers --shards N --shard I on machines with different --workers (and --recycle-tests): each test is in exactly
+    one share, whatever the options; and --group-size 1 means units of one test."""
+    sys.path.insert(0, HERE)
+    import instrument, workers
+    rnd, problems = random.Random(1), []
+    tests = [(f"p.C{c}", f"m{m}") for c in range(40) for m in range(rnd.choice((1, 3, 12, 60)))]
+    measured = {t: rnd.expovariate(2) for t in tests if rnd.random() < 0.9}
+    for options in ("", "--group-size 7", "--group-size 1", "--isolate-classes C1", "--group-seconds 3"):
+        for timings in ({}, measured):
+            if "seconds" in options and not timings:
+                continue
+            for shards in (1, 2, 5):
+                got = []
+                for i in range(shards):
+                    p = argparse.ArgumentParser()
+                    for o in ("--workers", "--shards", "--group-size", "--recycle-tests", "--retry-isolated"):
+                        p.add_argument(o, type=int, default=None if o == "--group-size" else 0)
+                    for o in ("--group-seconds", "--recycle-seconds"):
+                        p.add_argument(o, type=float, default=0)
+                    p.add_argument("--isolate-classes", action="append", default=[])
+                    p.set_defaults(shard=i, isolate=False, replay_worker=None, e=[])
+                    argv = f"--workers {(4, 6, 1, 32, 2)[i]} --shards {shards} --recycle-tests {(0, 5, 100, 0, 3)[i]} {options}".split()
+                    a = p.parse_args(argv)
+                    workers.check(p, a, argv)
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        units = workers.plan(instrument, tests, timings, a, [re.compile(rx) for rx in a.isolate_classes])
+                    got += [t for u in units for t in u.tests]
+                    if options == "--group-size 1" and any(len(u.tests) > 1 for u in units):
+                        problems.append("--group-size 1 gave a unit of several tests")
+                if sorted(got) != sorted(tests):
+                    problems.append(f"{shards} shards, {'timed' if timings else 'no timings'}, {options or 'no options'}: {len(got)} "
+                                    f"tests given out, {len(set(got))} of the suite's {len(tests)}")
+    return problems
 
 
 def run_scenario(item):
@@ -793,6 +865,11 @@ def run_scenario(item):
                 launcher = f"{docker} exec check"
             if sc.startswith("cidfile"):
                 launcher = f"{docker} run --cidfile {d}/user.cid --rm -v {d}:/work apksim:check"
+        if sc == "workers-start-fails":  # (a launcher that the stand-in can remove)
+            with open(os.path.join(d, "launcher"), "w") as f:
+                f.write(f'#!/bin/sh\nexec {launcher} "$@"\n')
+            os.chmod(f.name, 0o755)
+            launcher = f.name
         start = time.time()
         xargs = extra_args(sc, d)
         p = subprocess.Popen((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc == "descriptors" else [])
@@ -1146,6 +1223,10 @@ def main():
         for (given, _), problems in zip(USAGE.items(), ex.map(check_usage, USAGE.items()) if not only or "usage" in only else ()):
             print(f"{'ok  ' if not problems else 'FAIL'} refused: {given}" + ("".join(": " + p for p in problems)))
             ok = ok and not problems
+    if not only or "shares" in only:
+        problems = check_shares()
+        print(f"{'ok  ' if not problems else 'FAIL'} shares of machines with different --workers" + "".join(": " + p for p in problems))
+        ok = ok and not problems
     sys.exit(0 if ok else 1)
 
 

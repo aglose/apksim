@@ -76,7 +76,10 @@ unit, so instrument.py's `incomplete()` reads a unit's output as it reads a proc
 in a frame, never as a property: `Bundles.ON` and `TestRecorder` read that property once) after its warm-up, since making
 runners parses annotations, which must not happen before the sandbox is set up (see `isTestClass`). `--recycle-tests`
 and `--recycle-seconds` are instrument.py's doing: it closes a process's stdin and gives its worker the next one, booted
-ahead. `--replay-worker XML CLASS#METHOD` runs a test after the tests its process ran before it.
+ahead. `--replay-worker XML CLASS#METHOD` runs a test after the tests its process ran before it. `workers.plan` cuts the
+suite for `--shards N --shard I` by N only (never by `--workers`, which may differ between machines: tests then fell out of every
+share) and cuts the share again for the workers here. Listed `initializationError`s are kept (`workers.check` sets
+`keep_class_errors`): the listing and the units use the same runners (`ErrorReportingRunner`), so each fails as in one process.
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'
 classes each test runs code of (`-Dapksim.deps=true`: the translator adds a probe to every method of the app's

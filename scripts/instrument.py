@@ -69,7 +69,8 @@ shares is what a shard shares. --timings starts the longest units first and cuts
 --group-seconds set the cut; --isolate-classes and --retry-isolated are as for groups; --shards N --shard I gives this machine its
 share. --recycle-tests N or --recycle-seconds T ends a process after that many tests or seconds, and one booted ahead
 (--prewarm) takes over. A process that dies or hangs fails the test it was running; the tests it had not started go back in the
-queue. Each JUnit entry says where the test ran (apksim.worker, worker_process, worker_unit, worker_position), and
+queue. A class that cannot run (initializationError) fails, as in one process. Each JUnit entry says where
+the test ran (apksim.worker, worker_process, worker_unit, worker_position), and
 --replay-worker XML CLASS#METHOD runs that test again after the tests its worker ran before it, in one process.
 --grant-permissions: every test starts with the runtime permissions the app's manifest asks for granted, as after the
 `adb install -g` Android Gradle's connected tests do (apksim's --permissions grant); without it they start denied.
@@ -1441,7 +1442,8 @@ def main():
                    help="--isolate: give @Ignore'd tests a process each, as the Orchestrator does (by default they "
                    "are reported ignored without one)")
     p.add_argument("--keep-class-errors", action="store_true",
-                   help="keep listed initializationError entries in --isolate's and --shards' suites (the orchestrator drops them)")
+                   help="keep listed initializationError entries in --isolate's and --shards' suites (the orchestrator drops "
+                   "them; --workers always keeps them)")
     p.add_argument("-j", type=int, default=max(1, min(4, (os.cpu_count() or 2) // 3)))
     p.add_argument("--shards", type=int, default=1)
     p.add_argument("--xml")
@@ -1485,8 +1487,9 @@ def main():
     p.add_argument("--prewarm", default="on", metavar="on|off|N",
                    help="--isolate: keep test processes booted ahead (2 x -j of them with on, the default, else N), each "
                         "booting what no test decides and then taking one test (docs/test-pool.md)")
-    p.add_argument("--group-size", type=int, default=1, metavar="N",
-                   help="--isolate: a process runs up to N tests of one class, then exits (default 1: a process per test)")
+    p.add_argument("--group-size", type=int, metavar="N",  # (None becomes 1 in workers.check)
+                   help="--isolate: a process runs up to N tests of one class, then exits (default 1: a process per test); "
+                        "--workers: a unit's largest size")
     p.add_argument("--group-seconds", type=float, default=0, metavar="T",
                    help="--group-size with --timings: a group also ends before its tests' measured times pass T s")
     p.add_argument("--isolate-classes", action="append", default=[], metavar="REGEX",
