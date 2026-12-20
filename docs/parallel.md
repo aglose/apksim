@@ -206,7 +206,7 @@ what bounded this run:
 
 | Line | What it counts |
 |---|---|
-| slots | `-j`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing included |
+| slots | `-j`, `--workers`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing included; a worker's process has its slot from its first unit to its exit, or until the next process takes over |
 | CPU | user + system seconds of every process the run started, each counted once: retries, the listing, processes started after a crash, and pooled ones that got no test. "With the machine's other work" is the whole machine's, from its own counters |
 | memory | the largest process's peak resident size (on a Mac its peak footprint too, which still counts the pages the system compressed), and the sum of the peaks of the processes alive at one time. That sum is an upper bound: the peaks need not coincide, and file pages the processes share count in each |
 | time | from the start to the first test (listing and boot), and the tail: from the last moment every slot was busy to the end |
@@ -221,13 +221,17 @@ in between (say 8 of 12 cores busy).
   machine's memory, and meanwhile the kernel ended some process for want of it, the machine swapped (over 1 GB, at 20
   MB/s or more) or, on Linux, its tasks waited for memory a tenth of the time.
 - **CPU-bound** (`cpu`): at least 85% of the cores were busy while every slot had work, most of them with this run. More
-  slots only slow each test down. Fewer, longer processes cost less CPU a test (shards, larger groups).
+  slots only slow each test down. Fewer, longer processes cost less CPU a test (shards, larger groups; with `--workers`
+  less recycling and isolating, if there was any).
 - **waiting for the longest test** (`longest-test`): the floor is at least 80% of the wall time.
 - **CPU-bound by other work** (`other-load`): the cores were busy, and not with this run.
 - **waiting for the longest shard, or the last processes** (`longest-shard`, `tail`): evenly filled slots would have ended at
-  least a tenth of the run sooner. `--timings` with an earlier run's `--xml` evens out shards.
+  least a tenth of the run sooner. `--timings` with an earlier run's `--xml` evens out shards. Workers even themselves
+  out, so a `--workers` run is told of `--timings` (which starts the longest classes first) only when it had none, no process
+  started in the tail (a retry, or the rest of a unit whose process died) and the longest test leaves something to gain.
 - **too few slots** (`slots`): the slots were full while at least a quarter of the cores were free. It says which `-j` or
-  `--shards` to try: one step, at most double, and no more than the memory bound allows. Look at the failures of the
+  `--shards` or `--workers` to try: one step, at most double, and no more than the memory bound allows (for `-j` and
+  `--workers`, only when there were at least twice as many groups or units to hand out). Look at the failures of the
   next run too: more at once makes a test's own timeout more likely to pass.
 
 The JUnit XML's `<testsuite>` has the same as `<properties>`: `apksim.run.cores`, `.slots`, `.processes`, `.wall_seconds`,
@@ -235,7 +239,7 @@ The JUnit XML's `<testsuite>` has the same as `<properties>`: `apksim.run.cores`
 `.machine_cores_busy`, `.peak_rss_mb`, `.peak_footprint_mb` (Mac), `.together_mb_max`, `.memory_mb`,
 `.first_test_seconds`, `.tail_seconds`, `.floor_seconds`, `.longest_test`, `.longest_test_seconds`, and, when a limit was
 named, `.limit` (the word in brackets above) and `.limit_text`. Of `--isolate`'s tests each also has its process's
-`apksim.peak_rss_mb` (below).
+`apksim.peak_rss_mb` (below); of `--workers`' tests those that had a process to themselves ([workers.md](workers.md)).
 
 It only observes: the processes' own figures come from the `wait4` that reaps them, the machine's from counters the
 kernel keeps anyway, read when a process ends; nothing is started and nothing polls. With a `docker`, `podman` or

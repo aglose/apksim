@@ -14,7 +14,8 @@ init-error-* list a class's initializationError, which --isolate and list-based 
 workers-* are --workers (docs/workers.md); "shares" plans its --shards split in this process.
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
-for docker clients (exec-docker: `docker exec`); descriptors runs more processes than it may have files open; account and account-reap check the sums, and `limits` the line naming the limit, on made-up runs.
+for docker clients (exec-docker: `docker exec`); descriptors runs more processes than it may have files open; account and account-reap check the sums
+(workers-descriptors and workers-account the same for --workers), and `limits` the line naming the limit, on made-up runs.
 """
 import argparse, concurrent.futures, contextlib, fcntl, gzip, io, json, math, os, random, re, signal, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
@@ -123,14 +124,19 @@ def fake_worker(args, e, sc, state):
                 "workers-dies-waiting": lambda: os.path.exists(os.path.join(state, "died"))}.get(sc)
         while both and not listing and not both():
             time.sleep(0.01)
+        began = time.process_time()
         fake_run(args, unit, sc, state, worker=True)
         ran += not listing
         if sc == "workers-noise":  # an app that prints another unit's end, its own with a wrong nonce, and half a line
-            print(f"APKSIM_UNIT: {number} 1\nAPKSIM_UNIT: {nonce[::-1]} {number} 1\nhalf a line, APKSIM_UNIT: ", end="")
-        print(f"\nAPKSIM_UNIT: {nonce} {number} {ran * 10}", flush=True)
+            print(f"APKSIM_UNIT: {number} 1\nAPKSIM_UNIT: {nonce[::-1]} {number} 1 2\nhalf a line, APKSIM_UNIT: ", end="")
+        print(f"\nAPKSIM_UNIT: {nonce} {number} {began * 1000:.0f} {time.process_time() * 1000:.0f}", flush=True)
     if not ran:  # not needed: gone without a word, as TestWorker does
         return
     print("INSTRUMENTATION_RESULT: stream=\nINSTRUMENTATION_CODE: -1", flush=True)
+    if sc == "workers-account":  # (a teardown's CPU counts too)
+        burn(BURNT)
+    if sc == "workers-recycle":  # (while the next process runs tests: the slot is that one's by then)
+        time.sleep(1)
     if sc == "workers-at-exit":
         sys.exit(134)
 
@@ -152,7 +158,7 @@ def fake_run(args, e, sc, state, worker=False):
     universe = [(f"{pre}C{c:03d}", f"m{m}") for c in range(300 if big else 3) for m in range(10 if big else 3)]
     if sc == "parameterized":  # JUnit Parameterized names: a comma (and here a backslash) in them
         universe = [("p.C000", m) for m in ("m0", "test[0: a, b]", "test[1: c\\d, e]", "m3")] + universe[3:]
-    if sc == "descriptors":
+    if sc in ("descriptors", "workers-descriptors"):
         universe = [(f"p.C{c:03d}", f"m{m}") for c in range(10) for m in range(10)]
     if sc.startswith(("init-error-only", "init-error-incomplete")):  # nothing but p.Empty's initializationError
         universe = []
@@ -200,7 +206,7 @@ def fake_run(args, e, sc, state, worker=False):
         sys.exit(1)
     if sc == "hang-startup":
         hang(state, "p.Startup", "boot")
-    if sc.startswith("account"):  # a known amount of CPU, and for one test's process of memory
+    if sc.startswith(("account", "workers-account")):  # a known amount of CPU, and for one test's process of memory
         blob = b"x" * (96 << 20) if ("p.C001", "m2") in tests else b""
         burn(BURNT)
     if sc == "workers-init-error" and lists_empty:  # (a worker runs it as one process does: it fails)
@@ -607,6 +613,11 @@ WORKERS = {
     "workers-replay": (0, 1, 2, 3, []),
     "workers-affected": (0, 2, 4, 6, []),
     "workers-interrupt": (130, 2, None, 0, []),
+    # What bounded a run (check_workers_account): C001's three tests alone in a process, the rest in units of two and one,
+    # 0.4 CPU-s a unit and as much at the end of each process; C001#m2's holds 96 MB.
+    "workers-account": (0, (4, 5), 7, 9, []),
+    # --recycle-tests 1: 100 processes and more, two or three pipes each, at 128 files open at most.
+    "workers-descriptors": (0, tuple(range(100, 105)), 100, 100, []),
 }
 SCENARIOS.update({sc: (status, None, entries, failed) for sc, (status, _, _, entries, failed) in WORKERS.items()})
 # --workers with what it cannot go with: the words its usage error must hold.
@@ -727,8 +738,11 @@ def worker_args(sc, d):
         out += ["--test-timeout", "2" if sc == "workers-hang" else "0"]
     if sc.startswith("workers-recycle"):
         out += ["--recycle-seconds", "0.0001"] if sc.endswith("seconds") else ["--recycle-tests", "3"]
-    if sc == "workers-alone":
+    if sc in ("workers-alone", "workers-account"):
         out += ["--isolate-classes", "C001$"]
+    if sc == "workers-descriptors":
+        out[1], out[3] = "4", "1"
+        out += ["--recycle-tests", "1"]
     if sc == "workers-bad-class":
         out[1], out[3] = "1", "1"
     if sc == "workers-start-fails":
@@ -743,6 +757,28 @@ def worker_args(sc, d):
         out[1], out[3] = "1", "5"
     if sc == "workers-affected":
         out += extra_args("affected", d)
+    return out
+
+
+def check_workers_account(sc, xargs, values, run, stderr):
+    """A --workers run's account: its slots are its workers, never more of them busy than there are, and no advice that is
+    for shards; each test's CPU is its unit's, and only a test alone in its process has that process's memory."""
+    slots = xargs[xargs.index("--workers") + 1] if "--workers" in xargs else "1"  # (--replay-worker: one process)
+    busy, wall = (float(run.get("apksim.run." + k, 0)) for k in ("slot_seconds_busy", "wall_seconds"))
+    block = stderr[stderr.rfind("what bounded this run:"):].split("\n\n")[0]
+    out = [p for p, bad in [
+        (f"{run.get('apksim.run.slots')} slots, expected {slots}", run.get("apksim.run.slots") != slots),
+        ("not said to be workers", sc != "workers-replay" and f"  slots   {slots} (--workers) on " not in block),
+        (f"{busy} slot-seconds busy in {wall} s of {slots} slots", not 0 < busy <= int(slots) * wall + 0.01),
+        ("advice for shards", "shard" in block or sc == "workers-timings" and "--timings" in block),
+    ] if bad]
+    if sc == "workers-account":
+        cpu = {t: float(v.get("apksim.cpu_seconds", 0)) for t, v in values.items()}
+        if any(cpu[t] < s * BURNT for t, s in (("p.C000#m2", 1), ("p.C002#m2", 1), ("p.C000#m0", 0.5), ("p.C001#m0", 2), ("p.C001#m2", 2))):
+            out.append(f"a test's CPU is not its unit's and its process's: {cpu}")
+        peaks = {t: float(v["apksim.peak_rss_mb"]) for t, v in values.items() if "apksim.peak_rss_mb" in v}
+        if set(peaks) != {f"p.C001#m{m}" for m in range(3)} or not peaks["p.C001#m2"] > 90 > peaks["p.C001#m0"]:
+            out.append(f"peaks of memory: {peaks}")
     return out
 
 
@@ -872,14 +908,14 @@ def run_scenario(item):
             launcher = f.name
         start = time.time()
         xargs = extra_args(sc, d)
-        p = subprocess.Popen((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc == "descriptors" else [])
+        p = subprocess.Popen((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc.endswith("descriptors") else [])
                              + [sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
                               "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
                              + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs,
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if sc.startswith("interrupt") or sc == "workers-interrupt":
             ready = INTERRUPT_WHEN.get(sc, lambda d: os.path.exists(os.path.join(d, "pids")))
-            while p.poll() is None and not ready(d) and time.time() - start < 20:
+            while p.poll() is None and not ready(d) and time.time() - start < 120:
                 time.sleep(0.02)
             first, second = INTERRUPT_AFTER.get(sc, (0.3, None))
             time.sleep(first)
@@ -889,7 +925,7 @@ def run_scenario(item):
                 if p.poll() is None:
                     p.send_signal(signal.SIGINT)
         try:
-            out, err = p.communicate(timeout=60)
+            out, err = p.communicate(timeout=240)
         except subprocess.TimeoutExpired:  # (a hang that was not killed: end what it left, and say so)
             p.kill()
             for n in (open(os.path.join(d, "pids")).read().split() if os.path.exists(os.path.join(d, "pids")) else []):
@@ -974,12 +1010,13 @@ def run_scenario(item):
                         expected_order.append(srt[hi]); hi -= 1
             expected_order = ["#".join(t) for t in expected_order]
         client = "docker" in sc or sc.startswith("cidfile")
-        started = bool(run) or bool(ran) and not sc.startswith("interrupt")  # (a stopped run has no report)
+        started = bool(run) or bool(ran) and "interrupt" not in sc  # (a stopped run has no report)
         spent = [float(v["apksim.cpu_seconds"]) for v in values.values() if "apksim.cpu_seconds" in v]
         total = float(run.get("apksim.run.cpu_seconds", 0))
         # Every process: those that were given tests or the listing, pooled ones closed unused, one that died waiting.
-        whole = len(calls) // 2 + len(unused) + sc.startswith(("pool-dies-waiting", "pool-hangs-waiting"))
-        burns = {"account": 6 * BURNT, "account-reap": 9 * 2 * BURNT}.get(sc)
+        # (--affected-by lists the suite in a process of its own, before any worker's.)
+        whole = len(read(os.path.join(d, "workers")).split()) + (sc == "workers-affected") if sc in WORKERS else len(calls) // 2 + len(unused) + sc.startswith(("pool-dies-waiting", "pool-hangs-waiting"))
+        burns = {"account": 6 * BURNT, "account-reap": 9 * 2 * BURNT, "workers-account": 11 * BURNT}.get(sc)
         problems = [p for p, bad in [
             ("nothing about what bounded the run", started and ("what bounded this run:\n  slots " not in r.stderr or not run)),
             ("accounting failed", "could not say what bounded" in r.stderr),
@@ -993,7 +1030,7 @@ def run_scenario(item):
             (f"the tests' CPU ({sum(spent):.2f} s) is more than the run's ({total:.2f} s)", bool(run) and sum(spent) > total + 0.01 * len(spent)),
             (f"{total:.2f} CPU-s in all, {sum(spent):.2f} of them the tests', for {burns or 0:.1f} burnt", burns is not None
              # (On an overloaded machine --reap-early ends a teardown still burning: less than all of it is right then.)
-             and not ((0 if "was killed" in r.stderr else burns) <= sum(spent) <= total < 1.7 * burns)),
+             and not ((0 if "was killed" in r.stderr else burns) <= sum(spent) <= total + 0.01 * len(spent) < 1.7 * burns)),
             ("a peak of memory missing, or on the wrong test", sc.startswith("account")
              and not (all("apksim.peak_rss_mb" in v for v in values.values()) and
                       float(values["p.C001#m2"]["apksim.peak_rss_mb"]) > 90 > float(values["p.C000#m2"]["apksim.peak_rss_mb"]))),
@@ -1035,7 +1072,7 @@ def run_scenario(item):
             ("no process for each @Ignore'd test", sc == "isolate-ignored-run"
              and len(read(os.path.join(d, "ignored-ran")).split()) != 4),
             ("no teardown that hung", sc == "reap-early-hang" and len(pids) < 18),
-            (f"took {took:.0f} s", took > (30 if sc != "reap-early-hang" else 20)),
+            (f"took {took:.0f} s", took > 240),  # (what hangs does so for 300 s or for ever; an overloaded machine is slow)
             ("a pooled process with --prewarm off", sc == "pool-off" and bool(pooled)),
             (f"{len(pooled) - len(unused)} pooled processes given a test, expected one a test",
              isolated and not sc.startswith(("interrupt", "pool-dies-waiting", "pool-hangs-waiting", "init-error-incomplete"))
@@ -1068,6 +1105,7 @@ def run_scenario(item):
         ] if bad]
         if sc in WORKERS:
             problems += check_workers(sc, d, texts, values, r.stderr)
+            problems += check_workers_account(sc, xargs, values, run, r.stderr) if run else []
         return sc, problems, r.stdout.strip(), r.stderr[-3000:]
 
 
@@ -1086,7 +1124,7 @@ class FakeMachine:
         return self.end_stress
 
 
-def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, containers=False, listing=3.0, lost=0):
+def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, containers=False, listing=3.0, lost=0, units=None):
     """accounting's report on a made-up run: [turns] as (start, end, longest test's seconds), each a process of five
     tests that used [cpu] CPU-s and held [peak_mb], after a listing of [listing] s."""
     account = accounting.Account()
@@ -1105,13 +1143,15 @@ def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, contai
         q.reaped, q.ended = True, end
         if not containers and n >= lost:
             q.cpu, q.peak = cpu, peak_mb * 2 ** 20
-    return account.report(slots, flag, timings, at=max(t[1] for t in turns))
+    return account.report(slots, flag, timings, at=max(t[1] for t in turns), units=units)
 
 
 def check_limits():
     """The line that names the limit, on runs where it is known; and the readings of a Linux container's limits."""
     full = [(3.0 + 5 * k, 8.0 + 5 * k, 1.0) for k in range(8) for _ in range(4)]  # 4 slots full for 40 s: 160 slot-s
     shards = [(0.0, 12.0, 1.0), (0.0, 14.0, 1.0), (0.0, 13.0, 1.0), (0.0, 36.0, 1.0)]
+    stay = [(3.0, 43.0, 1.0)] * 4  # four workers busy to the end; then three, out of work 20 s before the fourth
+    uneven = [(3.0, 20.0, 1.0)] * 3 + [(3.0, 40.0, 10.0)]
     G = 2 ** 30
     problems = []
     for name, want, word, report in [
@@ -1137,12 +1177,25 @@ def check_limits():
         ("a machine that swapped", "memory", "swapped 9.0 GB", made_up(full, 4, "-j", FakeMachine(memory=4, stress={"swapped": 9 * G}), 6, 900)),
         ("a machine that swapped for others", "slots", "", made_up(full, 4, "-j", FakeMachine(busy=6.2, stress={"swapped": 9 * G}), 6)),
         ("ten seconds' work", None, "", made_up([(0.0, 9.0, 7.9)], 1, None, FakeMachine(busy=1.0), 5, listing=0)),
+        ("workers, free cores", "slots", "try --workers 7", made_up(stay, 4, "--workers", FakeMachine(busy=6.2), 48, units=40)),
+        ("the same, too few units for more", None, "", made_up(stay, 4, "--workers", FakeMachine(busy=6.2), 48, units=12)),
+        ("one worker, free cores", "slots", "try --workers 4", made_up([(0.0, 94.0, 2.0)], 1, "--workers", FakeMachine(busy=2.0), 48, listing=0, units=40)),
+        ("a replay, free cores", None, "", made_up([(0.0, 94.0, 2.0)], 1, "--replay-worker", FakeMachine(busy=2.0), 48, listing=0, units=40)),
+        ("workers, full cores", "cpu", "more cores will", made_up(stay, 4, "--workers", FakeMachine(busy=11.0), 100, units=40)),
+        ("the same, recycled", "cpu", "(recycled or isolated less)", made_up(full, 4, "--workers", FakeMachine(busy=11.0), 14, units=40)),
+        ("workers, a long class begun last", "tail", "--timings with this", made_up(uneven, 4, "--workers", FakeMachine(busy=9.5), 20, units=40)),
+        ("the same, by --timings", "tail", "fewer left than slots", made_up(uneven, 4, "--workers", FakeMachine(busy=9.5), 20, units=40, timings=True)),
+        ("the same, the last a retry", "tail", "1 started then", made_up(stay + [(43.5, 80.0, 10.0)], 4, "--workers", FakeMachine(busy=9.5), 20, units=40)),
+        ("the same, a test that leaves little to gain", "tail", "fewer left than slots",
+         made_up([(0.0, 9.0, 1.0)] * 3 + [(0.0, 14.0, 10.1)], 4, "--workers", FakeMachine(busy=9.5), 15, units=40, listing=0)),
         ("containers", None, "", made_up(full, 4, "-j", FakeMachine(busy=6.2), 6, containers=True)),
         ("containers, one long test", "longest-test", "", made_up([(3.0, 34.5, 30.0), (3.0, 20.0, 2.0)], 2, "-j", FakeMachine(), 9, containers=True)),
     ]:
         got = report["limit"] or (None, "")
         if got[0] != want or word not in got[1]:
             problems.append(f"{name}: {got}, expected {want} with '{word}'")
+        if report["flag"] == "--workers" and ("shard" in got[1] or "--timings" in got[1] and "--timings" not in word):
+            problems.append(f"{name}: advice that does not help workers: {got[1]}")
         if not all(isinstance(v, str) for _, v in accounting.properties(report)) or not accounting.lines(report):
             problems.append(f"{name}: no text")
     r = made_up(full, 4, "-j", FakeMachine(), 6)

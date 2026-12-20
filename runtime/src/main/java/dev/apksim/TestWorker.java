@@ -31,7 +31,8 @@ import org.junit.runner.notification.RunNotifier;
  * <p>stdin is a row of frames: a line {@code UNIT <nonce> <number> <length>}, then that many bytes of {@code
  * KEY\0VALUE\0} pairs, the unit's {@code -e} arguments. The end of stdin ends the run (a frame cut short counts as the
  * end: instrument.py is gone). {@code log true} lists what the arguments select instead of running it. After each unit stdout gets a
- * line of its own, {@code APKSIM_UNIT: <nonce> <number> <CPU ms so far>}, written in one write. The nonce is
+ * line of its own, {@code APKSIM_UNIT: <nonce> <number> <CPU ms at its start> <CPU ms at its end>} (this process's, all it
+ * used so far; -1 when the system does not say), written in one write. The nonce is
  * instrument.py's, new for each process and never given to app code, so nothing a test prints can be taken for the line.
  */
 final class TestWorker {
@@ -65,7 +66,7 @@ final class TestWorker {
       Description all = Description.createSuiteDescription("listing");
       for (Runner r : runners(tests, args)) all.addChild(r.getDescription());
       if (!all.getChildren().isEmpty()) Instrument.list(all, raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
-      done(out, first);
+      done(out, first, cpuMillis());
       first = read(in);
     }
     if (first == null) TestPool.endUnused();
@@ -109,6 +110,7 @@ final class TestWorker {
     @Override
     public void run(RunNotifier notifier) {
       notifier.fireTestSuiteStarted(all);
+      long from = cpuMillis();  // (what came before, the boot and the app's start, is no unit's)
       while (unit != null) {
         raw.expect(runners.stream().mapToInt(Runner::testCount).sum());
         for (Runner r : runners) {
@@ -120,7 +122,7 @@ final class TestWorker {
             notifier.fireTestFailure(new Failure(r.getDescription(), t));  // (as Suite reports it; the next unit still runs)
           }
         }
-        done(out, unit);
+        from = done(out, unit, from);
         take(read(in));
       }
       notifier.fireTestSuiteFinished(all);
@@ -161,14 +163,20 @@ final class TestWorker {
     u.args.forEach((k, v) -> System.setProperty("apksim.instrument." + k, v));
   }
 
-  /** Ends a unit: one write, after a line break, so that it is a line of its own whatever the app printed. */
-  private static void done(PrintStream out, Unit u) {
-    long cpu = ProcessHandle.current().info().totalCpuDuration().map(java.time.Duration::toMillis).orElse(-1L);
-    byte[] line = ("\nAPKSIM_UNIT: " + u.nonce + " " + u.number + " " + cpu + "\n").getBytes(StandardCharsets.UTF_8);
+  private static long cpuMillis() {
+    return ProcessHandle.current().info().totalCpuDuration().map(java.time.Duration::toMillis).orElse(-1L);
+  }
+
+  /** Ends a unit that began at [from] CPU ms: one write, after a line break, so that it is a line of its own whatever the
+   *  app printed. The CPU ms now, where the next one begins. */
+  private static long done(PrintStream out, Unit u, long from) {
+    long cpu = cpuMillis();
+    byte[] line = ("\nAPKSIM_UNIT: " + u.nonce + " " + u.number + " " + from + " " + cpu + "\n").getBytes(StandardCharsets.UTF_8);
     System.out.flush();
     out.flush();
     out.write(line, 0, line.length);
     out.flush();
+    return cpu;
   }
 
   /** The next frame, or null at the end of stdin. */

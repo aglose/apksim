@@ -11,6 +11,7 @@ import collections, os, re, shutil, signal, sys, threading, time, traceback
 import xml.etree.ElementTree as ET
 import affected
 
+HANDED = [0]  # how many units processes were given, for accounting.py
 PLACED = {}  # (class, method) -> (worker, process, unit, position): where it first ran, all from 1, for the report
 UNIT_TESTS = 10  # a unit's largest size when nothing measured says how long its tests take
 UNITS_PER_WORKER = 12  # with --timings: a unit is at most this share of a worker's part of the run
@@ -42,7 +43,9 @@ class Output:
 
 class Worker:
     """One --test-worker process: request() gives it a unit and reads what it prints until that unit's end line (or
-    the end of its output, if it died), end() closes its stdin and waits for it."""
+    the end of its output, if it died), end() closes its stdin and waits for it. For accounting.py a process has its
+    worker's slot from its first unit (or the listing, a turn of its own) to leave(): its exit, or sooner when the worker
+    goes on with the next process while this one finishes."""
 
     def __init__(self, core, args):
         self.core, self.nonce = core, os.urandom(12).hex()
@@ -50,7 +53,8 @@ class Worker:
         self.units = self.tests = 0  # units finished; tests started
         self.first = None  # when it was given its first unit (monotonic)
         self.ran, self.failed = [], []  # every test it was given, and its failed results
-        self.cpu_ms, self.shares = 0, []  # its CPU at the last unit's end; [(tests, CPU seconds)] of each unit
+        self.cpu_ms, self.shares = None, []  # its CPU at the last unit's end; [(tests it ran, CPU seconds)] of each unit
+        self.turn, self.listed = None, False  # its turn in a slot: [since, {test: [start, end]}, listing]; it listed the suite
         self.deps, self.lines = [], []
         self.seconds, self.marks = {}, {}
         self.timed_out, self.dump, self.in_dump = None, [], False
@@ -111,8 +115,14 @@ class Worker:
         self.dumped.set()
         return None
 
-    def request(self, pairs):
-        """Runs one unit, its -e arguments [pairs]: its output as instrument.py reads a process's (.stdout, .seconds,
+    def leave(self):
+        """The process has a slot no longer."""
+        if self.turn:
+            (since, tests, listing), self.turn = self.turn, None
+            self.core.ACCOUNT.ran(since, time.time(), tests, listing)
+
+    def request(self, pairs, listing=False):
+        """Runs one unit, its -e arguments [pairs] (or lists the suite: [listing]): its output as instrument.py reads a process's (.stdout, .seconds,
         .returncode ...). One that the process finished ends as a run does (INSTRUMENTATION_CODE), so it accounts for its
         tests in the same way; else the process is over, and .died."""
         self.lines, self.seconds, self.marks = [], {}, {}
@@ -121,6 +131,7 @@ class Worker:
         self.progress, self.busy = time.monotonic(), True
         self.first = self.first or self.progress
         self.sent = time.time()
+        self.turn, self.listed = self.turn or [self.sent, {}, listing], self.listed or listing
         try:  # (a process still booting reads it later; one that died is seen as its output ends)
             self.proc.p.stdin.buffer.write(f"UNIT {self.nonce} {number} {len(body)}\n".encode() + body)
             self.proc.p.stdin.buffer.flush()
@@ -128,10 +139,15 @@ class Worker:
             pass
         done = self.read(f"APKSIM_UNIT: {self.nonce} {number} ")
         if done is None:
+            self.turn[1].update(self.marks)  # (a test still running: to the process's end)
             return self.end()
         self.busy, self.units = False, number
-        cpu = int(done) if done.isdigit() else self.cpu_ms
-        self.unit_cpu, self.cpu_ms = (cpu - self.cpu_ms) / 1000, cpu
+        cpu = [int(n) for n in done.split() if n.isdigit()]  # (-1: not known)
+        self.unit_cpu, self.cpu_ms = ((cpu[1] - cpu[0]) / 1000, cpu[1]) if len(cpu) == 2 else (None, None)
+        now = time.time()
+        self.turn[1].update({t: [m[0], m[1] or now] for t, m in self.marks.items()})
+        if listing:
+            self.leave()
         return Output(self, 0, False, "".join(self.lines).rstrip("\n") + "\nINSTRUMENTATION_CODE: -1\n")
 
     def end(self):
@@ -147,8 +163,11 @@ class Worker:
             pass
         self.read()
         cpu = core.wait_cpu(p)
+        self.leave()
         self.over.set()
         self.proc.reader.join()
+        for pipe in (p.stdout, p.stderr):  # (now, not when this object is collected: a run may go through hundreds)
+            pipe.close()
         self.proc.after_exit([self.timed_out] if self.timed_out else [])
         r = self.ended = Output(self, p.returncode, True, "".join(self.lines))
         r.cpu = cpu
@@ -244,11 +263,11 @@ class Run:
         self.first_failure = {}  # --retry-isolated: {test: the first line of its failure in a shared process}
         self.live = [None] * a.workers  # each worker's process now
         self.numbers = [0] * a.workers  # how many processes each has had
-        self.spares, self.processes, self.units, self.started = collections.deque(), 0, 0, []
+        self.spares, self.processes, self.started = collections.deque(), 0, []  # .started: those not ended yet
         self.barren = {}  # {class: how many processes ended in it with no result, since it gave one}
         self.silent = set()  # the classes of the processes that ended with no result, since any unit gave one
         self.broken = None  # the error of this script's own (a process that could not be started) that ended the run
-        self.enders, self.idle_at = [], [None] * a.workers
+        self.enders, self.idle_at = collections.deque(), [None] * a.workers
         self.spare_limit = a.workers if a.prewarm == "on" else 0 if a.prewarm == "off" else int(a.prewarm)
 
     # ------------------------------------------------------------ processes
@@ -300,8 +319,18 @@ class Run:
                     self.core.warn(f"instrument.py: no process could be started ahead ({e}): each starts when it is needed")
                     return
 
+    def end(self, proc):
+        r = proc.end()
+        with self.lock:
+            if proc in self.started:
+                self.started.remove(proc)
+        return r
+
     def retire(self, proc):
-        """Ends [proc] (it finishes its run and exits) while its worker goes on with the next one."""
+        """Ends [proc] (it finishes its run and exits) while its worker goes on with the next one, unless as many as
+        there are workers are still at that: then the one that has been longest is waited for."""
+        proc.leave()
+
         def close():
             try:
                 self.close(proc)
@@ -311,18 +340,23 @@ class Run:
         t.start()
         with self.lock:
             self.enders.append(t)
+            first = self.enders.popleft() if len(self.enders) > self.a.workers else None
+        if first:
+            first.join()
 
     def close(self, proc, blamed=False):
         """Waits for [proc] to end, and settles what is the process's and no unit's: its CPU seconds (a unit's over its
-        tests, the boot's and the exit's over all it ran), and, when it did not end well with no test to put that on
+        tests, the rest, the boot's, listing's and exit's, over all it ran; none when the process's are not known, as a
+        container's), its peak memory when it ran one test and nothing else, and, when it did not end well with no test to put that on
         ([blamed]: there is one), a failed "(run)" entry, as one process gets."""
-        core, r = self.core, proc.end()
-        spent = sum(sec for _, sec in proc.shares)
-        if r.cpu is not None and proc.ran:
-            proc.shares.append((list(proc.ran), max(0.0, r.cpu - spent)))
-        for tests, sec in proc.shares:
-            for t in tests:
-                core.CPU.setdefault(t, []).append(([sec], len(tests)))
+        core, r = self.core, self.end(proc)
+        did = [t for tests, _ in proc.shares for t in tests]
+        if r.cpu is not None and did:
+            peak = core.ACCOUNT.peak_mb(proc.proc.p) if len(did) == 1 and not proc.listed else None
+            rest = max(0.0, r.cpu - sum(sec for _, sec in proc.shares))
+            for tests, sec in proc.shares + [(did, rest)]:
+                for t in tests:
+                    core.CPU.setdefault(t, []).append(([sec, peak], len(tests)))
         if blamed or not proc.ran:
             return
         why = core.incomplete(r, proc.failed)
@@ -411,8 +445,13 @@ class Run:
         if fresh and began and r.marks[began[0]][1]:
             core.PHASES[began[0]] = (r.marks[began[0]][0] - r.sent, r.seconds[began[0]], 0.0)
         proc.ran += unit.tests
+        ran = [t for t in unit.tests if t not in left]
         if not r.died:
-            proc.shares.append((unit.tests, proc.unit_cpu))
+            proc.shares.append((ran, proc.unit_cpu or 0.0))
+        elif r.cpu is not None and (proc.cpu_ms is not None or not proc.shares):  # all since the last unit: this one's
+            proc.shares.append((ran, max(0.0, r.cpu - (proc.cpu_ms or 0) / 1000)))
+        else:
+            proc.shares.append((ran, 0.0))
         failed = [res for res in results if res[2] == "failed"]
         proc.failed += failed
         n = len(results)
@@ -468,7 +507,7 @@ class Run:
                 if unit is None:
                     return
             with self.lock:
-                self.units += 1
+                HANDED[0] += 1
             proc = self.live[w]
             if unit.alone:
                 if proc and not proc.units:  # its own has done nothing yet, not even the listing
@@ -491,12 +530,12 @@ class Run:
         """The suite's tests, listed by the first worker before its first unit: no process for that alone, and the
         others boot meanwhile. None (with a failed entry) if it did not list them."""
         core, a, proc = self.core, self.a, self.live[0]
-        r = proc.request([kv for kv in a.e if kv[0] in ("class", "package")] + [("log", "true"), ("apksimListIgnored", "true")])
+        r = proc.request([kv for kv in a.e if kv[0] in ("class", "package")] + [("log", "true"), ("apksimListIgnored", "true")], listing=True)
         listed = core.parse(r.stdout)
         why = core.incomplete(r, listed)
         if why:
             self.live[0] = None
-            proc.end()
+            self.end(proc)
             sys.stderr.write(r.stderr[-4000:])
             self.extra.append(("(listing)", "incomplete", "failed", why + ":\n" + r.stderr[-4000:], None))
             return None
@@ -530,20 +569,20 @@ class Run:
             for t in threads:
                 t.join()
             ends = [t for t in self.idle_at if t] or [time.time()]
-            print(f"{a.workers} workers ran {self.units} units in {self.processes} processes; the first was out of work "
+            print(f"{a.workers} workers ran {HANDED[0]} units in {self.processes} processes; the first was out of work "
                   f"{max(ends) - min(ends):.1f} s before the last ({time.time() - start:.1f} s in all)", file=sys.stderr)
-        for t in self.enders:
+        for t in list(self.enders):
             t.join()
         if self.broken:
             self.give_up(tests)
-        unused = [p for p in self.live if p] + list(self.spares)
+        unused = list(self.started)  # (and, after fail(), any that nobody waited for)
         for proc in unused:  # (all told at once, then waited for)
             try:
                 proc.proc.p.stdin.close()
             except (OSError, ValueError):
                 pass
         for proc in unused:
-            proc.end()
+            self.end(proc)
         order = {t: i for i, t in enumerate(tests or ())}
         return [self.results[t] for t in sorted(self.results, key=lambda t: order.get(t, len(order)))] + self.extra
 

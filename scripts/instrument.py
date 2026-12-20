@@ -51,9 +51,10 @@ in a process of its own, up to N times, and the last attempt wins (a group's tes
 always get a process each: that is their first run, not a retry); the JUnit entry has `apksim.retried` (attempts) and
 `apksim.shared_failure` (the first failure's message), and a retry that passes removes the first attempt's bundle and movie. A
 test that fails in a process of its own is not retried. Each process's CPU seconds (user + system) are in the JUnit XML
-as `apksim.cpu_seconds`, a group's divided over its tests with `apksim.group_tests` (its size) beside it, a retried
+as `apksim.cpu_seconds`, a group's divided over its tests with `apksim.group_tests` (its size) beside it, a worker's
+by unit (docs/workers.md), a retried
 test's attempts added up, and its peak resident memory as `apksim.peak_rss_mb` (a group's is its process's; the largest
-attempt's). Neither is there with an `--apksim "docker ..."`: they would be the client's, not the container's. A group's process that dies, hangs or
+attempt's; of --workers' tests only those that had a process to themselves). Neither is there with an `--apksim "docker ..."`: they would be the client's, not the container's. A group's process that dies, hangs or
 fails at exit after its tests all reported gets a failed "(run)" entry, and a class-level failure beside them (@AfterClass)
 a Class#null entry; neither is retried. A grouped test's time in the XML is the test's own; a test alone in its process
 has the whole process's (start-up and exit included), so take --timings from a run of the same mode. Each test's line on stderr, and its JUnit entry (properties `apksim.startup_seconds`: spawn, or a
@@ -149,7 +150,7 @@ RECORDED = []  # --record-deps: each process's dependency lines, taken out of it
 
 MARKS = {}  # --exit-marks: (class, method) -> what apksim reported of its exit
 PHASES = {}  # --isolate: (class, method) -> (start-up, test, exit) seconds of its process, for the report
-CPU = {}  # --isolate: (class, method) -> [(a process's CPU cell, how many tests shared that process)], one per attempt
+CPU = {}  # --isolate, --workers: (class, method) -> [([CPU seconds, peak MB] or Nones, how many tests share them)]: parts to add up
 GROUPED = {}  # --isolate --group-size: (class, method) -> how many tests ran in its process
 RETRIED = {}  # --retry-isolated: (class, method) -> (attempts, the first failure's message)
 POOLED = set()  # --isolate: (class, method) of the tests a pre-warmed process (--prewarm) ran
@@ -1409,6 +1410,8 @@ def what_bounded(a, timings):
     pairs, for the XML, or None when no test ran. It only observes: an error in it is reported, and the run's result stands."""
     if a.isolate:
         slots, flag = a.j, "-j"
+    elif a.workers:
+        slots, flag = a.workers, "--replay-worker" if a.replay_worker else "--workers"
     else:
         slots = a.shards if a.shard is None else 1
         flag = "--shard" if a.shard is not None else "--shards" if a.shards > 1 else None
@@ -1416,7 +1419,7 @@ def what_bounded(a, timings):
         warn(f"instrument.py: could not say what bounded the run ({ACCOUNT.error})")
         return None
     try:
-        account = ACCOUNT.report(slots, flag, timings)
+        account = ACCOUNT.report(slots, flag, timings, units=workers.HANDED[0] if a.workers else None)
         if account:
             figures = list(accounting.properties(account))  # (here, so that an error in it cannot cut the XML short)
             print("\n".join(accounting.lines(account)), file=sys.stderr)

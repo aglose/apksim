@@ -61,8 +61,28 @@ left are "not run": the report is still written. A process that only could not b
 
 Each test's JUnit entry has `apksim.worker` (1 to N), `apksim.worker_process` (which of that worker's processes),
 `apksim.worker_unit` and `apksim.worker_position` (the test's place among all that ran in that process, from 1). A retried test
-keeps the place of its first attempt. `apksim.cpu_seconds` is its unit's CPU time divided over the unit's tests, plus an
-even share of the process's boot and exit, so the entries add up to the run's.
+keeps the place of its first attempt.
+
+Two more properties are there only where the figure says something about the test:
+
+- **`apksim.cpu_seconds`** is an average, not a measurement of one test: its unit's CPU time (as the process itself counts
+  it) divided over the unit's tests, plus an even share of what the process used outside its units: the boot, the app's start,
+  the suite's listing, the exit (from the `wait4` that reaps it). A unit in which the process ended has all the process used
+  since the unit before. A retried test's attempts are added up. The entries add up to the CPU of every process that ran a test;
+  the run's own figure also has the processes booted ahead that no test got, and units whose process ended before any of their tests started. `--group-size 1` gives each test its own.
+- **`apksim.peak_rss_mb`** is a whole process's peak, so only a test that had a process to itself has it: an
+  `--isolate-classes` test, or a retried one (its retry's). For the others it would be the peak of whatever ran before them.
+
+Neither is there with `--apksim "docker ..."`, or for a process whose CPU time is not known.
+
+## What bounded the run
+
+Every run ends by saying so ([parallel.md](parallel.md#what-bounded-a-run)); for `--workers N` the slots are the N workers.
+A worker's slot is busy from its process's first unit (a process booting then included) to that process's exit, and passes to
+the next process at once when one is recycled: the old one's teardown is in the CPU and memory, not in the slots. The listing is a
+turn of the first worker's. Every process is in the CPU and memory once: retries, recycled ones, ones that died or were
+killed, and those booted ahead that no unit came for. The memory line counts those waiting and those still ending as well, so with
+recycling or isolated classes it can be that of more than N processes; at most N recycled ones end at a time.
 
 A test that fails only after others can be run after the same ones again:
 
@@ -80,7 +100,7 @@ tests before it (`worker.txt`), beside `repro.sh`, which runs the test alone. If
 - **The process** is a pooled one ([test-pool.md](test-pool.md)) that keeps its stdin open: the launcher's
   `--test-worker`, `TestWorker`. It boots what no test decides, then reads units: a line `UNIT <nonce> <number> <length>` and
   that many bytes of `KEY NUL VALUE NUL` pairs, the unit's `-e class`. After each it prints `APKSIM_UNIT: <nonce> <number>
-  <CPU ms>` on a line of its own, in one write. The nonce is new for each process and app code never sees it, so nothing a
+  <CPU ms at its start> <CPU ms at its end>` on a line of its own, in one write. The nonce is new for each process and app code never sees it, so nothing a
   test prints can end a unit. stdin's end ends the run; that is also what happens if instrument.py is killed.
 - **One JUnit run spans the process's life**, its children arriving from the queue, rather than a run per unit. The
   suite's run listeners then hear one start and one finish per process, as with a shard, the runner's `onCreate` and
@@ -144,7 +164,8 @@ Not done: remembering a run's times by itself, so that the next one needs no `--
 - `scripts/instrument-check.py`'s `workers*` scenarios (CI, no JVM) play the processes: a crash, a hang, a process that
   dies before its first test or at exit, every process dying, lines that look like a unit's end, recycling, isolated
   classes, retries, class-level failures (a class that cannot run, one that ends every process), a process that cannot be
-  started, timings, a machine's share, a replay, Ctrl-C, and the refused options; `shares` cuts a suite for machines with different
+  started, timings, a machine's share, a replay, Ctrl-C, the refused options, and what a run says bounded it (`workers-account`: each
+  process's CPU once, each test's its unit's; `workers-descriptors`: over 100 processes with 128 files open at most; `limits`: the advice); `shares` cuts a suite for machines with different
   `--workers` and checks that each test is in one share.
 - `scripts/workers-check.py APP TEST [--apksim CMD --local DIR]` (CI, in the Linux image): the test app's classes give the same
   results in one process and with recycled workers, two tests ending their process on purpose among them; the suite's run

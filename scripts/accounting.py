@@ -8,8 +8,9 @@ system call on a Mac and a few /proc files on Linux.
 
 What the figures are:
 - cores: what this process may use: the machine's, less what the affinity mask or a container's CPU quota takes away.
-- slots: -j, or the shards running here, or one. A slot is busy from a process getting its test (a pooled one's
-  hand-over, a cold one's start) to its exit, the listing included; --reap-early frees it at the result.
+- slots: -j, the workers, or the shards running here, or one. A slot is busy from a process getting its test (a pooled
+  one's hand-over, a cold one's start) to its exit, the listing included; --reap-early frees it at the result. A process
+  of --workers has its worker's from its first unit to its exit, or until the next one takes over from it.
 - CPU: user + system seconds of every process reaped, pooled ones that got no test too, each counted once. A
   docker client's CPU and memory are not its container's, so with one there are no such figures at all.
 - memory: ru_maxrss, a process's peak resident size, and on a Mac its peak footprint too (what Activity Monitor calls
@@ -293,9 +294,11 @@ class Account:
             if mark:
                 self.cpu_marks.append(mark)
 
-    def report(self, slots, flag, timings=False, at=None):
-        """The run's figures as a dict, or None when no test started. [flag]: what sets the slots ("-j", "--shards", or
-        None for one process, "--shard" for one shard of several machines'). [timings]: --timings was given."""
+    def report(self, slots, flag, timings=False, at=None, units=None):
+        """The run's figures as a dict, or None when no test started. [flag]: what sets the slots ("-j", "--shards",
+        "--workers", or None for one process, "--shard" for one shard of several machines', "--replay-worker" for the one
+        process of a replay). [timings]: --timings was given. [units]: how many pieces of work the processes were handed,
+        where that is not one each (--workers)."""
         end = time.time() if at is None else at
         with self.lock:
             turns, procs = list(self.turns), list(self.processes)
@@ -308,7 +311,7 @@ class Account:
             marks.append(self.machine.cpu())
         wall = max(0.001, end - self.at)
         r = {"wall": wall, "slots": slots, "flag": flag, "timings": timings, "tests": len(tests), "processes": len(procs),
-             "turns": len(runs), "containers": self.containers}
+             "units": len(runs) if units is None else units, "containers": self.containers}
         r["cores"] = self.machine.cores if self.machine else float(os.cpu_count() or 1)
         r["busy"] = sum(t.end - t.start for t in turns)
         r["idle"] = max(0.0, slots * wall - r["busy"])
@@ -394,8 +397,12 @@ def limit(r):
     known = busy is not None and ours is not None and r.get("uncounted", 0) * 20 <= r["processes"]
     full = known and busy >= BUSY * cores
     if full and ours >= 0.5 * busy:
+        if r["flag"] not in ("--workers", "--replay-worker"):
+            fewer = " or fewer processes (shards, larger groups)"
+        else:  # (as few as there can be, unless some were replaced)
+            fewer = " or fewer processes (recycled or isolated less)" if r["processes"] > slots else ""
         return "cpu", (f"CPU-bound: {busy:.1f} of {cores:g} cores were busy while every slot had work, {ours:.1f} with this "
-                       "run; more slots will hardly help, more cores or fewer processes (shards, larger groups) will")
+                       f"run; more slots will hardly help, more cores{fewer} will")
     if r["floor"] >= 0.8 * wall:
         return "longest-test", (f"waiting for the longest test: {r['longest_test']} took {r['longest']:.1f} s of the run's "
                                 f"{wall:.1f} s, so more slots will hardly help")
@@ -408,28 +415,32 @@ def limit(r):
         gain = max(0.0, r["tail"] - r["tail_busy"] / slots)
         if gain >= max(3.0, GAIN * wall):
             shards = r["flag"] == "--shards"
+            # Workers even themselves out: only a long unit begun late, and not one put back in the queue, is --timings' to mend.
+            order = r["flag"] == "--workers" and not r["timings"] and not r["late"] \
+                and min(gain, wall - r["floor"]) >= max(3.0, GAIN * wall)
             text = (f"waiting for the longest shard: for the last {r['tail']:.1f} s some had already finished"
                     + ("" if r["timings"] else "; --timings with this run's --xml evens them out") if shards else
                     f"waiting for the last processes: in the last {r['tail']:.1f} s there were fewer left than slots"
-                    + (f" ({r['late']} started then, retries included)" if r["late"] else ""))
+                    + (f" ({r['late']} started then, retries included)" if r["late"] else "")
+                    + ("; --timings with this run's --xml starts the longest classes first" if order else ""))
             best = (gain, "longest-shard" if shards else "tail", text)
-    if known and r["busy"] >= 0.7 * slots * wall and cores - busy >= max(1.5, 0.25 * cores):
+    if known and r["flag"] != "--replay-worker" and r["busy"] >= 0.7 * slots * wall and cores - busy >= max(1.5, 0.25 * cores):
         n = more_slots(r)
-        if n and (r["turns"] >= 2 * n or r["flag"] != "-j"):
+        if n and (r["units"] >= 2 * n or r["flag"] not in ("-j", "--workers")):
             gain = min((wall - r["tail"]) * (1 - slots / n), wall - r["floor"])  # (more slots do not mend the tail)
             if gain >= max(3.0, GAIN * wall) and (best is None or gain > best[0]):
                 free = f"about {cores - busy:.0f} of {cores:g} cores were free"
                 text = (f"too few slots: {free} while this shard ran; this machine can run more of the shards at once"
                         if r["flag"] == "--shard" else
                         f"too few slots: {free} while one process ran; try --shards {n}" if r["flag"] is None else
-                        f"too few slots: {free} while all {slots} were busy; try {r['flag']} {n}")
+                        f"too few slots: {free} while {f'all {slots} were' if slots > 1 else 'the one was'} busy; try {r['flag']} {n}")
                 best = (gain, "slots", text)
     return best and best[1:]
 
 
 def lines(r):
     """The report as the block instrument.py prints."""
-    cores, what = r["cores"], {"-j": " (-j)", "--shards": " (--shards)"}.get(r["flag"], "")
+    cores, what = r["cores"], {"-j": " (-j)", "--shards": " (--shards)", "--workers": " (--workers)"}.get(r["flag"], "")
     out = ["what bounded this run:",
            f"  slots   {r['slots']}{what} on {cores:g} cores: {r['busy']:.0f} slot-seconds busy, {r['idle']:.0f} idle"
            + (f"; never more than {r['most']} at once" if r["most"] < r["slots"] else "")]

@@ -69,14 +69,17 @@ written before it; only the class cache save, scratch removal and cache sweep co
 `--workers N` (`scripts/workers.py`, which instrument.py passes itself to: it runs as `__main__`; launcher
 `--test-worker`, `TestWorker`; docs/workers.md) keeps N processes up, each handed the next unit (a class or a slice of
 one) when it finishes one. stdin holds frames (`UNIT <nonce> <number> <length>` and `KEY NUL VALUE NUL` pairs), stdout gets
-`APKSIM_UNIT: <nonce> <number> <CPU ms>` after each unit. One JUnit run spans the process: `TestWorker.Queue` is a Runner whose
+`APKSIM_UNIT: <nonce> <number> <CPU ms at its start> <CPU ms at its end>` after each unit. One JUnit run spans the process: `TestWorker.Queue` is a Runner whose
 children are the units, so the run's listeners, the runner's onCreate and newApplication, `SystemLimits.runEnded` and the coverage
 dump happen once a process, and `Description` grows as units come. `RawListener.expect` makes numtests/current count per
 unit, so instrument.py's `incomplete()` reads a unit's output as it reads a process's. The first process lists the suite (`log true`
 in a frame, never as a property: `Bundles.ON` and `TestRecorder` read that property once) after its warm-up, since making
 runners parses annotations, which must not happen before the sandbox is set up (see `isTestClass`). `--recycle-tests`
 and `--recycle-seconds` are instrument.py's doing: it closes a process's stdin and gives its worker the next one, booted
-ahead. `--replay-worker XML CLASS#METHOD` runs a test after the tests its process ran before it. `workers.plan` cuts the
+ahead. For accounting.py a process's turn in its worker's slot (`Worker.turn`, `leave`) runs
+from its first unit to its exit or its retirement, the listing a turn of its own; `Worker.end` reaps through `core.wait_cpu` and closes
+the pipes at once (a recycling run goes through hundreds of processes), and `Run.started` holds only processes not ended yet.
+`--replay-worker XML CLASS#METHOD` runs a test after the tests its process ran before it. `workers.plan` cuts the
 suite for `--shards N --shard I` by N only (never by `--workers`, which may differ between machines: tests then fell out of every
 share) and cuts the share again for the workers here. Listed `initializationError`s are kept (`workers.check` sets
 `keep_class_errors`): the listing and the units use the same runners (`ErrorReportingRunner`), so each fails as in one process.
@@ -112,7 +115,7 @@ the process, one ignores interrupts past its timeout, and the tests after each s
 true` one more hangs with nothing to end it but `--test-timeout`. `instrument-check.py` covers both against a stand-in
 (hangs one process, sharded, isolated, through a stand-in docker, and Ctrl-C, also while a process starts).
 **What bounded a run** (`scripts/accounting.py`, docs/parallel.md "What bounded a run"): `instrument.py` tells its
-`ACCOUNT` about each process started (`spawn`), each turn in a slot (`apksim()`, with the tests' start and end marks it
+`ACCOUNT` about each process started (`spawn`), each turn in a slot (`apksim()`, or `Worker.leave` in workers.py, with the tests' start and end marks it
 already had) and each reap (`wait_cpu`, the one place that waits for a process, the pool's leftovers and
 `--reap-early`'s killed ones too, so none is counted twice or missed; one the watchdog's `send_signal` reaped first counts
 as `uncounted`). On a Mac `peek` reads the peak footprint of a process that has ended and not been reaped yet (`waitid` with
