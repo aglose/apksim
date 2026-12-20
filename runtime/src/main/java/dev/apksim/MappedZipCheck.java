@@ -164,7 +164,7 @@ public final class MappedZipCheck {
       }
     }
     // Load an unreferenced class from the merged lib group (BouncyCastle multi-release jar).
-    Class<?> bc = Class.forName("org.bouncycastle.jce.provider.BouncyCastleProvider", false, cl);
+    Class<?> bc = Class.forName("apksim.relocated.org.bouncycastle.jce.provider.BouncyCastleProvider", false, cl);
     if (bc == null) throw new AssertionError("failed to load BouncyCastleProvider through MappedClassPath");
   }
 

@@ -641,7 +641,8 @@ final class MappedClassPath {
       String cacheRoot = System.getProperty("apksim.cacheRoot");
       if (cacheRoot == null || cacheRoot.isEmpty()) return null;
       try {
-        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+        // The JDK's, by name: this runs at a group's first class load, which may be inside an app's provider's (ClassHash).
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256", "SUN");
         md.update((byte) IDX_VERSION);
         md.update(Integer.toString(RUNTIME_VERSION).getBytes(StandardCharsets.UTF_8));
         for (File f : files) {

@@ -17,6 +17,9 @@ import java.util.Set;
  * real {@code BouncyCastleProvider} only if an algorithm falls through to {@code "BC"} (for example {@code BKS}
  * keystores or explicit {@code "BC"} provider requests).
  *
+ * <p>The provider it loads is the runtime's, relocated (scripts/relocate-libs.java): an app's own
+ * {@code org.bouncycastle} classes are never the ones behind this one.
+ *
  * <p>Off with {@code -Dapksim.lazyBouncyCastle=false} (A/B).
  */
 public final class LazyBouncyCastle extends Provider {
@@ -46,7 +49,7 @@ public final class LazyBouncyCastle extends Provider {
 
   private static Provider loadReal() {
     try {
-      return (Provider) Class.forName("org.bouncycastle.jce.provider.BouncyCastleProvider", true,
+      return (Provider) Class.forName("apksim.relocated.org.bouncycastle.jce.provider.BouncyCastleProvider", true,
           LazyBouncyCastle.class.getClassLoader()).getDeclaredConstructor().newInstance();
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("BouncyCastleProvider unavailable", e);

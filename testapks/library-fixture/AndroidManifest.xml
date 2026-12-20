@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Library fixture (scripts/library-fixture-check.sh), built by build.sh beside it: the app brings its own
-     com.google.common.base.Joiner, which must answer instead of the Guava the runtime runs on. -->
+     com.google.common.base.Joiner and org.bouncycastle provider, which must answer instead of the runtime's. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.libfixture">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <application android:label="library fixture">

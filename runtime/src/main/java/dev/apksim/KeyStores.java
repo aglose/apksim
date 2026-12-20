@@ -8,7 +8,8 @@ import java.security.Security;
  * JDK's "pkcs12". One app opens the BKS client keystore it ships with KeyStore.getInstance(KeyStore.getDefaultType());
  * here the JDK read it as PKCS12 and threw ("toDerInputStream rejects tag type 0") in every test that started its
  * HTTP client. The JDK's own default stays as it is: it loads the trust store with it. Bouncy Castle (on the class
- * path already) is added once, after the JDK's providers, so it answers only what they do not, such as BKS.
+ * path already, relocated so it is never an app's own: scripts/relocate-libs.java) is added once, after the JDK's
+ * providers, so it answers only what they do not, such as BKS.
  */
 public final class KeyStores {
   private static volatile boolean installed;
@@ -27,7 +28,7 @@ public final class KeyStores {
       if (installed) return;
       try {
         if (Security.getProvider("BC") == null) {
-          Provider bc = (Provider) Class.forName("org.bouncycastle.jce.provider.BouncyCastleProvider")
+          Provider bc = (Provider) Class.forName("apksim.relocated.org.bouncycastle.jce.provider.BouncyCastleProvider")
               .getDeclaredConstructor().newInstance();
           Security.addProvider(bc);
         }

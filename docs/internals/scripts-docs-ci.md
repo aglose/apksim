@@ -199,7 +199,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `relocate-libs.java` (run by `build.sh`: `work/runtime/lib`, the runtime's class path, from `work/lib` with the
   runtime's own libraries relocated under `apksim.relocated.`; translator-and-caches.md "The runtime's libraries"),
   `library-fixture-check.sh` (CI quick check, and `--launch-only` in ci-smoke's app leg, which has no built checkout: `testapks/library-fixture`'s own
-  Guava `Joiner` is the one its code gets, statically through `link-check.java` and by launching it),
+  Guava `Joiner` and Bouncy Castle provider are the ones its code gets, statically through `link-check.java` and by
+  launching it; `bouncy-castle-check.java`, its static half's second step: the runtime's relocated Bouncy Castle loads all
+  it registers by name, and no app's security provider is asked to hash classes),
   `known-gaps-check.py` (`--static` a CI quick check, the launches in ci-smoke's app leg and on the Mac: `testapks/gaps-fixture`'s
   ignored manifest declarations, first WebView page, SMS and recording, and native crashes say so, word for word as
   `apksim compat` does, and an app that meets none says nothing; robolectric-overrides.md "Known gaps"),

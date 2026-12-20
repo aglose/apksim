@@ -30,10 +30,10 @@ import org.objectweb.asm.commons.Remapper;
  *
  * Every top-level jar of IN appears in OUT under its own name: rewritten when it defines or names a relocated package,
  * otherwise a hard link to the original (a copy across file systems). Class references, generic signatures, string
- * constants that name a relocated class or package (dotted or slashed: Guava loads its Finalizer by name), resource and
- * META-INF/services entries are rewritten; a relocated jar's module-info is dropped (on a class path it means nothing,
- * and it names the old packages). Up to date when OUT/.stamp matches the inputs and this file (the third argument): then nothing
- * is done.
+ * constants that name a relocated class or package (dotted or slashed: Guava loads its Finalizer by name, Bouncy Castle
+ * registers every algorithm so), resource and META-INF/services entries are rewritten; a rewritten jar's module-info (on
+ * a class path it means nothing, and it names the old packages) and signature are dropped. Up to date when OUT/.stamp
+ * matches the inputs and this file (the third argument): then nothing is done.
  * Each jar is written beside its final name and renamed over it, so running instances keep the files they opened.
  */
 public class RelocateLibs {
@@ -41,13 +41,15 @@ public class RelocateLibs {
 
   /**
    * Packages (slashed, with a trailing slash) moved under {@link #TO}. Guava and failureaccess, the annotation jars
-   * Guava and Robolectric bring, and the test-parameter injector with its YAML parser (Robolectric's, built on Guava).
+   * Guava and Robolectric bring, the test-parameter injector with its YAML parser (Robolectric's, built on Guava), and
+   * Bouncy Castle (Robolectric's "BC" security provider; LazyBouncyCastle and KeyStores load it by its relocated name).
    */
   static final String[] FROM = {
     "com/google/common/", "com/google/thirdparty/",
     "com/google/errorprone/annotations/", "com/google/j2objc/annotations/", "org/jspecify/annotations/",
     "com/google/auto/value/",
     "com/google/testing/junit/testparameterinjector/", "org/yaml/snakeyaml/",
+    "org/bouncycastle/",
   };
 
   /** Never rewritten: the framework names Guava only in a resource path of its own copy (android.media.internal.guava_common), and the rest of its references are annotations. */
@@ -61,7 +63,15 @@ public class RelocateLibs {
     return n;
   }
 
+  /**
+   * A string constant that starts with a relocated class or package name. Bouncy Castle registers its algorithms so:
+   * whole class names, and package or class prefixes it completes at run time ("...provider.digest." + name +
+   * "$Mappings"), which all start with the package. Its SupportedKeyClasses attributes hold several names split by '|';
+   * each is mapped, as the JCA drops a key class it cannot load without a word.
+   */
   static String mapString(String s) {
+    int bar = s.indexOf('|');
+    if (bar >= 0) return mapString(s.substring(0, bar)) + "|" + mapString(s.substring(bar + 1));
     for (String f : FROM) {
       if (s.startsWith(f)) return TO + s;
       String dotted = f.replace('/', '.');
@@ -123,6 +133,17 @@ public class RelocateLibs {
     String rest = s.substring(split + sepLen);
     if (!rest.contains("Name:")) return b;
     return (s.substring(0, split) + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * A jar signature's files. A rewritten class no longer matches them (the JVM would refuse it with a SecurityException),
+   * and the JVM's AOT cache skips a signed jar's classes. Gradle's `deps` strips them from work/lib already; a jar that
+   * came another way may still have them. OpenJDK's JCE does not ask a provider for a signature.
+   */
+  static boolean isSignature(String n) {
+    if (!n.startsWith("META-INF/") || n.indexOf('/', "META-INF/".length()) >= 0) return false;
+    String u = n.toUpperCase(Locale.ROOT);
+    return u.endsWith(".SF") || u.endsWith(".RSA") || u.endsWith(".DSA") || u.endsWith(".EC");
   }
 
   static int indexOf(byte[] h, byte[] n) {
@@ -751,7 +772,7 @@ public class RelocateLibs {
       Set<String> written = new HashSet<>();
       for (var e : Collections.list(z.entries())) {
         String n = e.getName();
-        if (n.endsWith("module-info.class")) continue;
+        if (n.endsWith("module-info.class") || isSignature(n)) continue;
         byte[] b;
         try (InputStream is = z.getInputStream(e)) { b = is.readAllBytes(); }
         String on = entryName(n);

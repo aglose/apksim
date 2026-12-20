@@ -235,10 +235,12 @@ int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 G
   `work/runtime/lib`, from `work/lib` (what `gradle deps` fetched, never read by a launch now): the runtime's own
   third-party packages move under `apksim.relocated.` (Guava's `com.google.common` and `com.google.thirdparty`,
   failureaccess; the annotation jars `com.google.errorprone.annotations`, `com.google.j2objc.annotations`,
-  `org.jspecify.annotations`, `com.google.auto.value`; the test-parameter injector and its snakeyaml), in their own
-  jars and in every jar that names them (19 of 36: Robolectric's, the shared test monitor's annotation references).
+  `org.jspecify.annotations`, `com.google.auto.value`; the test-parameter injector and its snakeyaml; Bouncy Castle,
+  `org.bouncycastle`), in their own jars and in every jar that names them (Robolectric's, the shared test monitor's
+  annotation references).
   ASM's `ClassRemapper`, plus string constants that name a relocated class or package, dotted or slashed (Guava loads
-  its `Finalizer` by name), resource and `META-INF/services` entries; a relocated jar's `module-info` is dropped. Each
+  its `Finalizer` by name), or several joined by `|`, resource and `META-INF/services` entries; a rewritten jar's
+  `module-info` and signature files are dropped. Each
   other jar is a hard link to `work/lib`'s (a copy across file systems), so the folder costs ~9 MB. It is redone only
   when `work/lib`'s jars (name, size, time) or the script change (`.stamp`), in 1.3-2.4 s, each jar renamed into place
   so running instances keep theirs. The launcher puts `work/runtime/lib` on the class path and names it Robolectric's
@@ -273,13 +275,35 @@ int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 G
   with an Android `.so`, which could not load here anyway, and OkHttp finds the runtime's. ICU4J (`com.ibm.icu`): the
   framework jar defines classes in that package itself (`com.ibm.icu.impl.CalendarAstronomer`, for TwilightService),
   Robolectric's shadows call it, and it finds its data by resource path, so it stays.
-  Bouncy Castle (`org.bouncycastle`, Robolectric's JCE provider): not seen in the corpus, and its provider registers its
-  algorithms by class names in strings, so it is left until an app needs it; an app that brings its own (older) Bouncy Castle gets
-  the runtime's 1.85. `javax.annotation-api`: Robolectric's, a handful of JSR-250 annotations.
-- Checked: `testapks/library-fixture` (an app whose own `Joiner` has a `(String, int)` constructor) failed before
-  with the Media3 player's NoSuchMethodError (exit 10) and reaches its first frame after;
+  `javax.annotation-api`: Robolectric's, a handful of JSR-250 annotations.
+- **Bouncy Castle** (Robolectric's "BC" provider; `LazyBouncyCastle` and `KeyStores` load it as
+  `apksim.relocated.org.bouncycastle.jce.provider.BouncyCastleProvider`). On a device the platform's copy is
+  `com.android.org.bouncycastle`, so an app that brings 1.79 runs 1.79; here it ran the runtime's 1.86. What moving it
+  took:
+  - *Names in strings.* Its two providers register 2,503 services by class name, whole or put together at run time from
+    constants that all start with the package (`"...provider.digest." + name + "$Mappings"`), so mapping a constant's
+    start is enough. The exception is the `SupportedKeyClasses` attribute, names joined by `|`: only the first was
+    mapped at first, and the JCA skips a key class it cannot load without a word. `scripts/bouncy-castle-check.java`
+    makes every service and loads every key class (a Robolectric upgrade may bring a new shape).
+  - *Its properties.* `org.bouncycastle.*` system and security properties are such constants too: the runtime's copy now
+    reads `apksim.relocated.org.bouncycastle.*`, and what an app sets reaches only the app's copy, as on a device. One
+    has to reach both: RobolectricTestRunner sets `org.bouncycastle.rsa.max_mr_tests=0` (no primality test of each RSA
+    modulus read), and `SimRunner` sets it again under the original name. Without it an app's own provider, first in the
+    list, took 6 s over the JDK's trust store at the first TLS setup (112 certificates; C1 has no `modPow` intrinsics),
+    where it takes ~30 ms.
+  - *Who answers apksim.* `Security.insertProviderAt(new BouncyCastleProvider(), 1)` is the line apps use, and the JCA
+    then asks the app's provider for a SHA-256. `ClassHash` did ask it, while a class loaded: the provider needed a class
+    of its own, hashed in turn, until the stack overflowed. Code that runs inside a class load (`ClassHash`,
+    `MappedClassPath`'s index) names the JDK's `SUN` provider; the rest of the runtime may get an app's, as the
+    framework's own code would on a device.
+  - *Signature.* The published jar is signed. `gradle deps` strips that from `work/lib`, and relocation does too, since
+    rewritten classes would no longer match it. OpenJDK's JCE asks no provider for a signature (its `Cipher` runs from
+    the relocated jar and from an app's translated classes alike).
+- Checked: `testapks/library-fixture` (an app whose own `Joiner` has a `(String, int)` constructor, and its own
+  `BouncyCastleProvider` one too) failed before with the Media3 player's NoSuchMethodError (exit 10), and again for Bouncy
+  Castle until that moved, and reaches its first frame after;
   `scripts/library-fixture-check.sh` checks it statically (link-check against the runtime's class path: no APK class
-  hidden by a runtime jar; CI quick checks) and with `--launch` (the Mac) or `--launch-only` (ci-smoke's
+  hidden by a runtime jar, and `bouncy-castle-check.java`; CI quick checks) and with `--launch` (the Mac) or `--launch-only` (ci-smoke's
   app leg in the image, which has no built checkout).
   gramophone: exit 10 before, first frame after. `corpus.py`'s link check now resolves against apksim.jar, the
   framework and every jar of `work/runtime/lib`, ahead of the APK, as the launcher does: against unrelocated jars it
@@ -287,7 +311,10 @@ int)`, R8 having merged its own Guava's constructors, and the test app's 1,817 G
   framework only) did not. Resolving Robolectric's instrumentation interface (`ShadowedObject`, in sandbox's jar) also
   completes lookups that were unresolved before, so some framework calls newer than API 36 (guarded by SDK checks in
   the apps) now show as `no-such-method`: wikipedia 0 → 10, homeassistant 5 → 24, gramophone 0 → 2.
-- Not done: relocating Bouncy Castle; a check that an androidTest APK bringing Truth and its Guava runs on its own
+  Bouncy Castle (2026-12-20): the relocated provider's table (14,387 lines of properties and services) equals the
+  original's but for the prefix; an app with all of bcprov 1.79 in its DEX ran BKS and BCFKS keystores, ciphers, digests,
+  a MAC, RSA, EC and Ed25519 signatures and X.509 with the platform's 1.86 and then with its own 1.79 in one process.
+- Not done: a check that an androidTest APK bringing Truth and its Guava runs on its own
   copy (the test app's androidTest suite brings none).
 
 ## Split APKs

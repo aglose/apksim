@@ -189,7 +189,7 @@ public final class Exits {
     if (pkg != null && cls.startsWith(pkg + ".")) return false;  // the app's own (the test app's is under dev.apksim)
     return cls.startsWith("android.") || cls.startsWith("com.android.") || cls.startsWith("java.")
         || cls.startsWith("jdk.") || cls.startsWith("sun.") || cls.startsWith("org.robolectric.") || cls.startsWith("dev.apksim.")
-        || cls.startsWith("apksim.relocated.")  // the runtime's own Guava (relocate-libs.java), never the app's
+        || cls.startsWith("apksim.relocated.")  // the runtime's own libraries (relocate-libs.java), never the app's
         || cls.startsWith("androidx.activity.") || cls.startsWith("androidx.core.app.") || cls.startsWith("kotlin.")
         || cls.startsWith("kotlinx.coroutines.");
   }

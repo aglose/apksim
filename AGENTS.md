@@ -206,7 +206,7 @@ timings): say in the PR what was checked locally (`bench.py`, `drive.py` runs).
   that references a library an APK may lack (org.webrtc, OkHttp): such APKs then fail to start with
   NoClassDefFoundError. `train.sh` trains on the test app, where that shows as a failed stage.
 - **The runtime's class path is `work/runtime/lib`, not `work/lib`:** `build.sh` moves the runtime's own Guava (and
-  its annotations) under `apksim.relocated.`, so the copy an app brings is the one its code gets. Runtime code imports
+  its annotations) and Bouncy Castle under `apksim.relocated.`, so the copy an app brings is the one its code gets. Runtime code imports
   Guava by that name, and a script that runs apksim code puts `work/runtime/lib/*.jar` on its class path
   (translator-and-caches.md "The runtime's libraries").
 - **Free native-backed objects eagerly** (Bitmap pixels, renderers, Metal textures): HotSpot does not count native

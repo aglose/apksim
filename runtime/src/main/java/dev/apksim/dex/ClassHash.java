@@ -3,6 +3,8 @@ package dev.apksim.dex;
 import java.io.ByteArrayOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
+import java.security.Security;
 
 /**
  * A hash of one class's definition with every DEX index resolved to what it names, for {@code ClassCache}: the same
@@ -36,6 +38,17 @@ public final class ClassHash {
     LEN[0xff] = 2; // const-method-type (proto index)
   }
 
+  /**
+   * The JDK's own provider, asked by itself: an app may put its own first (insertProviderAt(new BouncyCastleProvider(),
+   * 1) is the usual line), and classes are hashed while they load. Asked through the provider list, the app's would load
+   * a class of its own to answer, which is hashed, and so on until the stack overflows.
+   */
+  private static final Provider JDK = Security.getProvider("SUN");
+
+  private static MessageDigest sha256() throws NoSuchAlgorithmException {
+    return JDK != null ? MessageDigest.getInstance("SHA-256", JDK) : MessageDigest.getInstance("SHA-256");
+  }
+
   private ClassHash() {}
 
   /** Thrown inside the walk for anything it cannot read; {@link #of} turns it into null. */
@@ -61,7 +74,7 @@ public final class ClassHash {
     try {
       Walk w = new Walk(dex);
       w.classDef(dex.classDefOffset(def));
-      MessageDigest md = MessageDigest.getInstance("SHA-256");
+      MessageDigest md = sha256();
       md.update(w.out.toByteArray());
       byte[] h = new byte[16];
       System.arraycopy(md.digest(), 0, h, 0, 16);

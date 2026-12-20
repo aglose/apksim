@@ -81,6 +81,12 @@ public class SimRunner extends RobolectricTestRunner {
     if (System.getProperty("robolectric.installFakeMediaProvider") == null) {
       System.setProperty("robolectric.installFakeMediaProvider", "false");
     }
+    // Bouncy Castle tests each RSA modulus it reads for primality unless told not to. RobolectricTestRunner does, under
+    // the relocated name (scripts/relocate-libs.java), which only the runtime's copy reads. An app's own copy, first in
+    // the provider list, reads the JDK's whole trust store at the first TLS setup: 6 s without this, C1 compiling only.
+    if (System.getProperty("org.bouncycastle.rsa.max_mr_tests") == null) {
+      System.setProperty("org.bouncycastle.rsa.max_mr_tests", "0");
+    }
   }
 
   /**
