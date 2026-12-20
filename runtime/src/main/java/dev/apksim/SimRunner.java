@@ -447,8 +447,8 @@ public class SimRunner extends RobolectricTestRunner {
      * a worker, the lookup has failed and the process aborted: a coroutine worker in a test run (ImageDecoder.nCreateFd
      * under Coil, "Class not found: java/nio/ShortBuffer"), and a running instance under `apksim serve` as its first
      * frame was sent ("java/nio/LongBuffer", issue 945; rare, why the lookup fails is not known). So every run does it
-     * here, once a process, on the main thread before the app's screens start (in a standby, before any launch), with
-     * the classes loaded first, which leaves the native lookup nothing to load.
+     * here, once a process, on the main thread: in a standby before any launch, else after Application.onCreate and
+     * before the app's screens start. The classes are loaded first, in case loading them is what fails.
      */
     private static void initJniConstants() {
       if (jniConstantsReady) return;
@@ -464,7 +464,8 @@ public class SimRunner extends RobolectricTestRunner {
         } finally {
           f.delete();
         }
-      } catch (java.io.IOException | ClassNotFoundException e) {
+      } catch (java.io.IOException | ReflectiveOperationException | RuntimeException | LinkageError e) {
+        // Only a precaution: a launch goes on without it.
         System.err.println("[apksim] JniConstants warm-up failed: " + e);
       }
     }

@@ -127,7 +127,7 @@ class RealTimeClockTest {
       val done = AtomicBoolean()
       val worker = thread {
         var answered = 0
-        while (!done.get()) {
+        while (!done.get() && answered < 500) {  // long past the first frame; never an endless idle
           if (asked.get() == answered) {
             Thread.onSpinWait()
             continue
