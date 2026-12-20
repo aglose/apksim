@@ -17,7 +17,7 @@
 #   Without a candidate (none built, its build failed, or the commits since change more than the docs), or when
 #   promoting fails, the tag builds and checks everything itself as before, and `push` and `draft` push
 #   ghcr.io/aglose/apksim:VERSION-amd64, VERSION-arm64 and VERSION (the two together, so a pull gets the host's own)
-#   and make the draft only once both images passed every leg and the Mac package passed its check (~20 min).
+#   and make the draft only once both images passed every leg and the Mac package passed notarization and verification.
 # - Publishing the draft (by hand, after reading its notes) moves :latest to it (`image-latest`) and runs `tap`, which
 #   writes packaging/homebrew/apksim.rb with the release's version and checksum into the aglose/homebrew-apksim tap, so
 #   `brew tap aglose/apksim`, `brew trust aglose/apksim` and `brew install apksim` get it. It pushes with the
@@ -85,7 +85,7 @@ jobs:
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
             img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-wait-artifact\.sh|promote-release\.py)$|\.github/actions/linux-build/)'
-            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|notarize-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|accounting|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|promote-release)\.py)$|^packaging/'
+            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|notarize-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|accounting|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|promote-release)\.py)$|^packaging/'
             compat='^scripts/(compat-stubs\.tsv|(compat|compat-check|so-imports|subsystem-audit)\.py)$'
             printf '%s\n' "$files" | grep -qE "$img|$compat" || image=false
             printf '%s\n' "$files" | grep -qE "$pkg|$compat" || package=false
@@ -287,7 +287,7 @@ jobs:
       - name: Check release scripts
         run: |
           bash -n scripts/notarize-release.sh
-          python3 -I scripts/sign-macos.py --help
+          python3 -I scripts/sign-macos-check.py
       - name: Package
         run: scripts/package-release.sh "$VERSION" dist
       - name: Check the installed release
@@ -673,7 +673,7 @@ jobs:
           test "${{ needs.changes.result }}" = success
           for r in $RESULTS; do case "$r" in success|skipped) ;; *) exit 1 ;; esac; done
 
-  # Without a promotion: nothing is pushed until both images passed every leg and the Mac package passed its check. Each
+  # Without a promotion: nothing is pushed until both images passed every leg and the Mac package passed notarization and verification. Each
   # image is pushed from a runner of its own architecture.
   push:
     if: ${{ !cancelled() && github.event_name != 'release' && startsWith(github.ref, 'refs/tags/v') && needs.promote.outputs.promoted != 'true' && needs.check.result == 'success' && needs.package.result == 'success' && needs.notarize.result == 'success' }}

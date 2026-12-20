@@ -69,7 +69,6 @@ printf %s "$MAC_CERTIFICATE" | base64 -D > "$tmp/identity.p12"
 security import "$tmp/identity.p12" -k "$keychain" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 rm "$tmp/identity.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
-security list-keychains -d user -s "$keychain"
 identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application:/{print $2}')
 [[ "$identity" =~ ^[A-Fa-f0-9]{40}$ ]] || { echo "expected one Developer ID Application identity" >&2; exit 1; }
 team=$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/.*Developer ID Application: .*\(([A-Z0-9]{10})\)".*/\1/p')

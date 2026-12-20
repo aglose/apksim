@@ -5,6 +5,7 @@ import json
 import plistlib
 import subprocess
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -13,7 +14,53 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
-def prepare_tree(root, identity, tmp):
+def check_tickets(binaries):
+    # Allow for ticket propagation after acceptance. Share one retry budget
+    # across the tree and never resubmit or repeat successful checks.
+    deadline = time.monotonic() + 600
+    for path in binaries:
+        delay = 10
+        while True:
+            try:
+                run("codesign", "--verify", "-R=notarized", "--check-notarization", path)
+                break
+            except subprocess.CalledProcessError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                print(f"Retrying ticket lookup for {path.name}", flush=True)
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, 60)
+    print(f"Verified notarization for {len(binaries)} binaries")
+
+
+def submit(archive, credentials):
+    result = subprocess.run([
+        "xcrun", "notarytool", "submit", archive, *credentials, "--wait", "--output-format", "json"],
+        stdout=subprocess.PIPE, text=True)
+    print(result.stdout, flush=True)
+    try:
+        response = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        result.check_returncode()
+        raise
+    if response.get("status") != "Accepted":
+        if response.get("id"):
+            run("xcrun", "notarytool", "log", response["id"], *credentials)
+        raise SystemExit("Apple did not accept the submission")
+    result.check_returncode()
+
+
+def is_macho(header):
+    if header[:4] == bytes.fromhex("cffaedfe"):
+        return True
+    # Universal binaries and Java classes share CAFEBABE. The next word is
+    # the architecture count in a fat header and the class version in Java.
+    return (header[:4] in (bytes.fromhex("cafebabe"), bytes.fromhex("cafebabf"))
+            and 0 < int.from_bytes(header[4:8], "big") <= 20)
+
+
+def prepare_tree(root, identity, tmp, keychain=None):
     # The launcher preloads device paths and loopback. HotSpot and the ELF loader
     # generate executable code. Keep these exceptions off the other executables.
     entitlements = tmp / "java.plist"
@@ -28,6 +75,8 @@ def prepare_tree(root, identity, tmp):
 
     def process(path):
         options = ["--entitlements", entitlements] if path == java else []
+        if keychain:
+            options.extend(["--keychain", keychain])
         if identity:
             run("codesign", "--force", "--options", "runtime", "--sign", identity,
                 "--timestamp", *options, path)
@@ -61,8 +110,8 @@ def prepare_tree(root, identity, tmp):
         if path.is_symlink() or not path.is_file():
             continue
         with path.open("rb") as stream:
-            magic = stream.read(4)
-        if magic in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+            header = stream.read(8)
+        if is_macho(header):
             process(path)
     return binaries
 
@@ -76,7 +125,7 @@ def main():
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--profile", help="submit to Apple with this notarytool keychain profile")
     action.add_argument("--check-notarization", action="store_true", help="verify tickets without submitting")
-    parser.add_argument("--keychain", help="keychain containing the notarytool profile")
+    parser.add_argument("--keychain", help="keychain containing the signing identity and notarytool profile")
     args = parser.parse_args()
     if args.keychain and not args.profile:
         parser.error("--keychain requires --profile")
@@ -89,25 +138,16 @@ def main():
         parser.error("expected Developer ID identity and nonempty profile when specified")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        binaries = prepare_tree(root, args.identity, tmp)
+        binaries = prepare_tree(root, args.identity, tmp, args.keychain)
         if args.profile:
             archive = tmp / "apksim.zip"
             run("ditto", "-c", "-k", "--keepParent", root, archive)
             credentials = ["--keychain-profile", args.profile]
             if args.keychain:
                 credentials.extend(["--keychain", args.keychain])
-            result = subprocess.check_output([
-                "xcrun", "notarytool", "submit", archive, *credentials, "--wait", "--output-format", "json"])
-            print(result.decode())
-            response = json.loads(result)
-            if response["status"] != "Accepted":
-                run("xcrun", "notarytool", "log", response["id"], *credentials)
-                raise SystemExit("Apple did not accept the submission")
+            submit(archive, credentials)
         if args.profile or args.check_notarization:
-            # Homebrew's check for standalone binaries, including the extracted JNI library.
-            for path in binaries:
-                run("codesign", "--verify", "-R=notarized", "--check-notarization", path)
-            print(f"Verified notarization for {len(binaries)} binaries")
+            check_tickets(binaries)
 
 
 if __name__ == "__main__":

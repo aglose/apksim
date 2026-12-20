@@ -63,6 +63,7 @@ For a trial on a disposable, unpacked Mac release, run
 `python3 -I scripts/sign-macos.py DIR --already-signed` to check signatures, adding
 `--profile apksim-notary` to submit the checked tree. After acceptance the script checks each binary with
 `codesign --verify -R=notarized --check-notarization`, as Homebrew does for a standalone executable.
+Ticket lookups retry with backoff for up to ten minutes across the tree without resubmitting.
 Use `--already-signed --check-notarization` on an unpacked tarball to repeat that check without submitting.
 The ZIP is for Apple only. The tarball has the
 same signed binaries and no stapled ticket. Check an actual quarantined install before changing the tap.
@@ -119,8 +120,8 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   image's package lacks is first mounted from theirs (`POST .../blobs/uploads/?mount=DIGEST&from=aglose/apksim-candidate`,
   with a token that may also pull there): the registry links the blob and no bytes move. A registry that opens an
   upload instead gets the layer copied through a temporary file, checked against its digest (the upload is deleted if
-  that fails). Everything is pushed by digest, with an OCI index of the two, and checked by reading it back; then the
-  draft; then the tags `VERSION-ARCH` (now plain image manifests, without the build's provenance attestation) and
+  that fails). Both images and their OCI index are pushed by digest and checked by reading them back.
+  After Mac notarization and verification, `promoted-draft` creates the draft and applies the tags `VERSION-ARCH` (now plain image manifests, without the build's provenance attestation) and
   `VERSION` (the index), last, so that no tag names a release that was not made. The stamp layer keeps the candidate's
   file times and the history entry its creation time, so promoting a candidate as the same version again gives the
   same digests. Measured locally on 0.82.0's files: the tarball re-pack 11 s, byte-identical runs, and the re-packed
@@ -132,7 +133,7 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   their state.
 - **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
   change more than `INERT`), or promotion fails. In those cases the tag rebuilds, checks and signs the package, its tags
-  moving only once every leg passed. The fallback starts when `promote` gives up, not before: a candidate still
+  moving only once every leg and Mac notarization and verification passed. The fallback starts when `promote` gives up, not before: a candidate still
   building is waited for (up to 40 min), since a fallback would need the same runners. A tag that has a release
   already, draft or published, fails in `promote` and builds nothing, so a re-run never moves a made release's image
   tags (the release list is read first, and a failure to read it fails too): delete the release, then push the tag
