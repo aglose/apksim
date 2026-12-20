@@ -297,8 +297,7 @@ def fake_docker():
         with open(cidfile, "x") as f:  # (docker refuses a cidfile that exists)
             f.write(str(child.pid))
     if os.environ["CHECK_SCENARIO"] == "hang-docker-client-exits":
-        # Exit without cleanup on macOS. The default SIGQUIT action opens a Python crash report.
-        signal.signal(signal.SIGQUIT, (lambda sig, _: os._exit(128 + sig)) if sys.platform == "darwin" else signal.SIG_DFL)
+        signal.signal(signal.SIGQUIT, signal.SIG_DFL)
     else:
         signal.signal(signal.SIGQUIT, lambda *_: os.kill(child.pid, signal.SIGQUIT))  # docker's sig-proxy
     code = child.wait()
