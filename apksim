@@ -1446,7 +1446,9 @@ if [[ -n "${TEST_RUN:-}" ]]; then
 elif [[ -n "${APKSIM_CRAWL_MEM:-}" ]]; then
   HEAP_FLAGS=(-Xmn16m -Xms32m -Xmx512m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
 else
-  HEAP_FLAGS=(-Xmn16m -Xms32m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=32m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
+  # MetaspaceSize=64m: at 32m a warm launch crossed the threshold and ran a full collection before its first frame
+  # (~40 ms on a large app). -Xmn24m: fewer young collections during it (docs/internals/launch.md has the numbers).
+  HEAP_FLAGS=(-Xmn24m -Xms40m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=64m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
 fi
 if [[ -z "${TEST_RUN:-}" ]]; then EXTRA+=("-Dapksim.singleShadowMap=true"); fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \

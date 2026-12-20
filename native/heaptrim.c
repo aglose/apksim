@@ -1,6 +1,6 @@
 // dev.apksim.HeapTrim: the Java heap's unused pages given back to the system while an instance is idle.
 //
-// HotSpot's serial collector never returns memory it has touched: the young generation (-Xmn16m for apps, -Xmn64m for
+// HotSpot's serial collector never returns memory it has touched: the young generation (-Xmn24m for apps, -Xmn64m for
 // test runs) is written once and stays dirty for good, empty or not, and so does whatever the old generation held before
 // a full collection shrank it.
 // An idle instance or standby keeps ~60 MB of pages that hold nothing. While armed (the instance is idle), the end of
