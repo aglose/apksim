@@ -137,6 +137,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   last one first) and the imports nothing implements of the crashing library and of the one that imports the last one called, from
   `elf-called` (mapped memory, so a call costs no file write) and `elf-missing` (`native/crashnotes.c`, beside `elf-modules`); and on any crash this run's known gaps
   (`known-gaps`, written by `KnownGaps`). A call before the crash is a lead, not proof: another thread may have made it.
+  If the app had not drawn yet (no `first-frame` file), such a crash also suggests `--engine droidsim` (launch.md "Other engines").
   SIGSYS, which HotSpot does not handle, ended the process with no line (issue 914: a library's own `svc #0`, as Go's
   runtime makes; macOS takes the call's number from x16, where Linux code leaves anything). `crashnotes.c` handles it on
   macOS: `[apksim] exit 134: native crash: SIGSYS in lib/arm64-v8a/NAME.so+0xOFFSET: the library makes Linux system calls

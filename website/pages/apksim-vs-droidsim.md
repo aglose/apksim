@@ -105,6 +105,9 @@ built it, or `work/testapp.apk` when setup downloaded it. The script prints the 
   [Linux and Docker](linux-and-docker.md).
 - You want source you can read, change and build yourself.
 
+To try one app in both, `apksim --engine droidsim app.apk` starts the Android CLI you installed, with apksim's options and
+control commands where it has an equivalent: [Google's droidsim as the engine](droidsim-engine.md).
+
 ## Where to go next
 
 - [Quick start](quickstart.md): install apksim and run an APK.

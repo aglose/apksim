@@ -510,6 +510,7 @@ public class Host {
             firstFrame = false;
             AppClasses.onFirstFrame();
             ProfileRecorder.firstFrame();
+            EngineHint.firstFrame();
             applyFrameDelay(false);
             Timing.mark("first-frame");
             Standby.spawnNextSoon();

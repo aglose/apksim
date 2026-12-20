@@ -183,6 +183,14 @@ start_training() {
     "$CLIENT" detach "$STATE/train.log" "$ROOT/scripts/train.sh" --headless --background
   fi
 }
+# The droidsim engine (--engine, docs/droidsim-engine.md) runs one app in a plain launch, nothing else.
+refuse_engine() {
+  local what="$1" a; shift
+  for a in "$@"; do
+    [[ "$a" == --engine ]] && { echo "apksim $what: not supported by the droidsim engine (--engine goes with a plain launch: apksim --engine droidsim APP.apk)" >&2; exit 2; }
+  done
+  return 0
+}
 case "${1:-}" in
   --version) if [[ -f "$ROOT/work/release" ]]; then echo "apksim $(< "$ROOT/work/release")"; else echo "apksim (source checkout $ROOT)"; fi; exit 0 ;;
   -h|--help)
@@ -213,6 +221,8 @@ Common options (each is listed with its values in the README, "Devices and launc
   --no-activity                 start the app with no activity: its process alone, as for a bind (docs/multi-app.md)
   --peer OTHER.apk              another app on the device, known from the app's first line (repeatable)
   --appearance dark|light, --locale xx-YY, --timezone ZONE, --font-scale N
+  --engine apksim|droidsim      droidsim: run the app with your own Android CLI's preview simulator instead, for an app
+                                apksim cannot run; Google's tool, not part of apksim (docs/droidsim-engine.md)
   --control PORT|auto           command channel (scripts/drive.py, scripts/ctl.py)
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
@@ -249,7 +259,12 @@ EOF
     [[ -r "${2:-}" ]] || { echo "[apksim] exit ${3:-134}: native crash (no report at ${2:-?})" >&2; exit 0; }
     # The marker tells the SIGABRT handler (bionic.c) that the JVM's abort() that follows is this crash, explained here.
     : > "${2%/*}/crash-reported" 2>/dev/null || true
-    exec awk -v file="$2" -v status="${3:-134}" '
+    # Native code called a function nobody implements and the app never drew (EngineHint.java): the other engine may run it.
+    HINT=""
+    if [[ ! -e "${2%/*}/first-frame" && ( "$OS" == Darwin || "$HOSTTYPE" == x86_64 ) ]]; then
+      HINT="[apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android CLI, which you install; docs/droidsim-engine.md)"
+    fi
+    exec awk -v file="$2" -v status="${3:-134}" -v hint="$HINT" '
       function hex(s,   i, n, c) { n = 0; s = tolower(s); sub(/^0x/, "", s); for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; n = n * 16 + c - 1 } return n }
       function tohex(n,   r, d) { if (n < 1) return "0"; r = ""; while (n >= 1) { d = n - 16 * int(n / 16); r = substr("0123456789abcdef", d + 1, 1) r; n = int(n / 16) } return r }
       # An address in a library the ELF loader mapped (anonymous memory to the JVM) as ENTRY+0xOFFSET, from the loader'"'"'s list.
@@ -329,20 +344,21 @@ EOF
           if (ncalled) for (e in lacks) if (index(" " lacks[e] " ", " " called[1] " ")) missing(e)
         }
         if (gaps != "") print gaps
+        if (applib != "" && ncalled && hint != "") print hint
         printf "[apksim] the full report: %s\n", file
       }' "$2" >&2 2>/dev/null
     exit 0 ;;
   # APKs in a browser tab (docs/serve.md): an HTTP server that starts an instance per tab. Runs on a plain JVM below.
-  serve) SERVE=1; shift ;;
+  serve) refuse_engine "$@"; SERVE=1; shift ;;
   # Several apps in one window, as a device shows them (docs/multi-app.md): home screen, recents, switching; each app in
   # an instance of its own, from the standby pool. Mac only (shared IOSurfaces).
-  os) shift
+  os) refuse_engine "$@"; shift
     [[ "$(uname)" == Darwin ]] || { echo "apksim os: Mac only (the shell composites the apps' shared IOSurfaces)" >&2; exit 2; }
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
     [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APP.apk [APP.apk...]" >&2; exit 2; }
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
-  mcp) shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
+  mcp) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
   # Device skins (docs/skins.md): the local store and its commands, on a plain JVM like serve.
   skin) SERVE=1; SKIN=1; shift ;;
   # A browser session's app run on this Mac (docs/beam.md): serve in its loopback-only agent mode, same JVM below.
@@ -355,7 +371,7 @@ EOF
   # `apksim rec secrets`: passwords kept apart from recordings, for replays (docs/replay.md).
   rec) if [[ "${2:-}" == view ]]; then SERVE=1; TRACEVIEW=1; shift 2
        elif [[ "${2:-}" == secrets ]]; then SERVE=1; RECSECRETS=1; shift 2; fi ;;
-  beam) SERVE=1; shift; set -- --beam "$@"
+  beam) refuse_engine "$@"; SERVE=1; shift; set -- --beam "$@"
     APKSIM_LAUNCHER_PATH="${BASH_SOURCE[0]}"; [[ "$APKSIM_LAUNCHER_PATH" == /* ]] || APKSIM_LAUNCHER_PATH="$PWD/$APKSIM_LAUNCHER_PATH"
     export APKSIM_LAUNCHER_PATH
     # The agent itself (not `beam config`, `beam saved`...) is not sandboxed: it builds the startup cache after an
@@ -531,6 +547,9 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
     while IFS= read -r CL || [[ -n "$CL" ]]; do
       CL="${CL#"${CL%%[![:space:]]*}"}"; CL="${CL%"${CL##*[![:space:]]}"}"
       [[ -z "$CL" || "$CL" == \#* ]] && continue
+      # A default reaches every launch (a script's, a check's): another engine is asked for by name.
+      [[ "$CL" == --engine* && "$CF" == "$CONF_DIR/defaults.conf" ]] && {
+        echo "$CF: $CL: not allowed in the defaults (save it under a name: apksim config set NAME $CL)" >&2; exit 2; }
       case "$CL" in
         --config*|--no-defaults*) echo "$CF: $CL: not allowed in a saved file" >&2; exit 2 ;;
         --*[[:space:]]*) CONF_ARGS+=("${CL%%[[:space:]]*}"); CV="${CL#*[[:space:]]}"; CONF_ARGS+=("${CV#"${CV%%[![:space:]]*}"}") ;;
@@ -572,6 +591,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       P="$2"; [[ "$P" == /* ]] || P="$PWD/${P#./}"
       EXTRA+=("-Dapksim.peer.${PEER_N:-0}=$P"); PEER_N=$((${PEER_N:-0} + 1)); shift 2 ;;
     --shot) EXTRA+=("-Dapksim.screenshot=$2"); shift 2 ;;
+    # What runs the app: apksim (default), or droidsim, the user's own Android CLI (docs/droidsim-engine.md; below).
+    --engine)
+      case "$2" in apksim) ENGINE="" ;; droidsim) ENGINE=droidsim ;; *) echo "--engine takes apksim or droidsim" >&2; exit 2 ;; esac
+      shift 2
+      case "$ENGINE:${1:-}" in droidsim:serve|droidsim:beam|droidsim:mcp|droidsim:os) refuse_engine "$1" --engine ;; esac ;;
     --exit-after-first-frame) EXTRA+=("-Dapksim.exitAfterFirstFrame=true"); shift ;;
     --control) EXTRA+=("-Dapksim.control=$2"); shift 2 ;;
     --control-bind) EXTRA+=("-Dapksim.controlBind=$2"); shift 2 ;;
@@ -900,6 +924,12 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+# The droidsim engine: from here on the launch is scripts/droidsim-engine.py's, which reads the options again as they were
+# typed (after the saved ones) and refuses those it has no equivalent for. Nothing below (standby, sandbox, JVM) applies.
+if [[ -n "${ENGINE:-}" ]]; then
+  [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]] && { echo "--engine droidsim: a beamed instance always runs in apksim" >&2; exit 2; }
+  exec python3 -I "$ROOT/scripts/droidsim-engine.py" "$STATE" ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
+fi
 if [[ -n "${PROFILE_STARTUP_FILE:-}${PROFILE_HOT:-}" && -z "${PROFILE_FILE:-}" ]]; then
   echo "--record-startup-profile and --profile-hot go with --record-profile FILE" >&2; exit 2
 fi

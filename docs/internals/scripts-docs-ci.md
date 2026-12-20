@@ -210,7 +210,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   it registers by name, and no app's security provider is asked to hash classes),
   `known-gaps-check.py` (`--static` a CI quick check, the launches in ci-smoke's app leg and on the Mac: `testapks/gaps-fixture`'s
   ignored manifest declarations, first WebView page, SMS and recording, and native crashes say so, word for word as
-  `apksim compat` does, and an app that meets none says nothing; robolectric-overrides.md "Known gaps"),
+  `apksim compat` does, and an app that meets none says nothing; a startup that ends on one suggests `--engine droidsim`; robolectric-overrides.md "Known gaps"),
+  `droidsim-engine.py` (`--engine droidsim`, run by the launcher and shipped with it; launch.md "Other engines") /
+  `droidsim-engine-check.py` (`--offline [APK]`, a CI quick check, needs no JVM but for the hint's own check: a stand-in
+  `android` in a scratch home, so option mapping, refusals, a missing or never-run CLI, the download question on a pty,
+  the control channel and its token, exit statuses, and the startup hint's text in its three sources. Without
+  `--offline` it drives the test app in the real droidsim, in an instance of its own; status 0 and a `skipped` line where the CLI or
+  droidsim is not there already: it installs, downloads and accepts nothing. Not in CI),
   `split-fixture-check.sh` (ci-smoke's app leg, and the Mac: `testapks/split-fixture`'s archive repacked as `.xapk`,
   `.apkm` and a folder, each launched `--locale de-DE` to its first frame, the base alone refused, and with adb on the
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines

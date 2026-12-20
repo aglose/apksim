@@ -114,6 +114,7 @@ nav:
       - 'Debugging': debugging.md
       - 'App Restarts': restart.md
       - 'Exit Statuses and Timeouts': exit-statuses.md
+      - 'Google''s droidsim as the Engine': droidsim-engine.md
       - 'Several Apps at Once': multi-app.md
       - 'Skins':
           - 'Using Skins': using-skins.md

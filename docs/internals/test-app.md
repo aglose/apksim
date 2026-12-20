@@ -115,7 +115,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-data`,
   `web-post`..., `sms`, `recorder`, `missing`, `crash` (a native crash after missing functions), `syscall` (its own `svc`),
-  `throw`, `processes`. `gaps-fixture-quiet.apk` is the same code with nothing declared. Built by its `build.sh`, the APKs
+  `abort` (a missing function, then `abort()`), `no-library` (an UnsatisfiedLinkError), `throw`, `processes`. `gaps-fixture-quiet.apk` is the same code with nothing declared. Built by its `build.sh`, the APKs
   committed. `scripts/known-gaps-check.py` (robolectric-overrides.md "Known gaps").
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 

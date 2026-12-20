@@ -130,6 +130,7 @@ Finder (opt-in). Details: [saved options](https://github.com/aglose/apksim/blob/
 | `--activity PKG/.Act\|.Act\|CLASS` | Start this activity instead of the manifest's first launcher one, as `am start -n` would |
 | `--no-activity` | Start the app's process with no activity: what an app of services alone runs as |
 | `--peer OTHER.apk` | Another app on this app's device, in its PackageManager from its first line (repeatable) |
+| `--engine apksim\|droidsim` | `droidsim` runs the app in the simulator of Google's Android CLI, which you install yourself, with the options and control commands it has an equivalent for ([Google's droidsim as the engine](droidsim-engine.md)) |
 | `--no-relaunch-on-exit` | An app that restarts its own process ends the instance instead of being launched again ([App restarts](restart.md)) |
 
 **`--activity`** takes an activity that is exported or not, named by package and class, as `.Act`, by its full

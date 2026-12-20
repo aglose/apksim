@@ -1,6 +1,7 @@
 // The known-gaps fixture's native library (scripts/known-gaps-check.py): imports nobody implements, a crash after calling
 // one, and a Linux system call made with the library's own svc instruction, as Go's runtime makes them (issue 914).
 #include <jni.h>
+#include <stdlib.h>
 
 int apksim_fixture_missing_one(void);
 int apksim_fixture_missing_two(void);
@@ -18,6 +19,13 @@ JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_crash(JNIEnv
   int r = apksim_fixture_missing_two();
   if (!cls) apksim_fixture_never_called();
   *(volatile int *) 16 = r;
+}
+
+// As Dart's runtime ends when a call it needs fails.
+JNIEXPORT void JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_abort(JNIEnv *env, jclass cls) {
+  (void) env;
+  (void) cls;
+  if (apksim_fixture_missing_one()) abort();
 }
 
 JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_syscall(JNIEnv *env, jclass cls) {

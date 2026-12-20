@@ -86,6 +86,34 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   standbys for A/B checks. `-XX:SoftRefLRUPolicyMSPerMB=0` clears dead `SoftReference`s (such as `Class$ReflectionData`
   from Robolectric's boot) on full collections instead of retaining them across idle trims.
 
+### Other engines (`--engine droidsim`)
+docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole launch to
+`scripts/droidsim-engine.py`, which starts the user's own Android CLI and translates options, control commands and output.
+- The rules it is written under: from the tool's own help and output and `scripts/compare.py` only; nothing of
+  the vendor's in the repo, a release or a download apksim makes; no terms accepted for the user. So: no launch before the user has run
+  the CLI once (`~/.android/cli/tos_displayed` or a pack), and a missing pack (`packs/<cli version>/apksim`) is a question on a
+  terminal and a refusal elsewhere. Keep new work inside them.
+- The launcher dispatches after its option loop, not at the first sight of the option: the loop has then refused unknown
+  options and merged the saved ones. The adapter gets `CONF_ARGS` and `REST` (as typed) and reads them again, refusing
+  by name what droidsim has no equivalent for. A default launch pays one comparison with an empty variable (no fork).
+  `serve`, `beam`, `mcp` and `os` refuse it (`refuse_engine`), and `defaults.conf` may not hold it: scripts and checks
+  that start `apksim` would change engine unseen.
+- The instance is `apksim-PACKAGE`, not droidsim's default (the package): `--fresh` erases it, and a build signed with another key is
+  refused where the user's own droidsim runs left data. `APKSIM_DROIDSIM_INSTANCE` is for the check.
+- It publishes `control.port` and `launch.info` (`engine=droidsim`) in `STATE/tmp/PID`, so `ctl.py` finds it; the
+  control channel follows `Control` (loopback, `auth`, HTTP request lines refused, one line an answer). Commands wait
+  for the first frame (the log line `DROIDSIM-GPU first frame`, or `windows` after 15 s without it).
+- `EngineHint`: the one-line suggestion when apksim itself could not start an app. Java ends (`Crashes` exit 10, `Main`
+  exit 1) give it for a `LinkageError`, `ClassNotFoundException` or their kin in the causes; native ends (the launcher's
+  `--crash-summary`, `crashnotes.c` for an abort) when native code had called a missing import. `Host` creates
+  `first-frame` in the scratch folder at the first frame, and none speaks once it exists. The text is in three places
+  (Java, C, the launcher); `droidsim-engine-check.py --offline` fails when they differ. `serve/Crash` and
+  `pr-evidence.py` skip the line, so it is never a run's reason. Never switch engines by itself: the exit status, the
+  sandbox and the data would silently be another program's.
+
+Checked on a Mac: the test app in droidsim 0.1.0, every command above; the hint on `testapks/gaps-fixture`
+(`known-gaps-check.py`). Not checked: droidsim on Linux, the download question with the real CLI (only with the stand-in).
+
 ## Warm launches
 A launch is handed to a **standby**: a JVM started in the background that has booted everything that does not depend
 on the APK, as Android's zygote does, and waits on a Unix socket (`$TMPDIR/apksim-standby-<hash>.sock`, log beside

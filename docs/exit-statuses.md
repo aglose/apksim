@@ -33,6 +33,10 @@ After the exit line of any run, `[apksim] known gaps in this run: ...` lists wha
 manifest declarations it ignores, and WebView pages, SMS or recordings the app asked for
 ([Limitations](https://apksim.dev/latest/limitations/#what-apksim-says-about-it)).
 
+When an app ends before its first frame for a reason that is likely apksim's (a missing class or method, or a native crash
+after a missing function), one more line suggests trying it with Google's simulator, `--engine droidsim`. A run with that
+option ends with droidsim's statuses, not these ([droidsim as the engine](droidsim-engine.md)).
+
 ## `--timeout SEC`
 
 Ends the run with status 124 after `SEC` seconds, counted from the start of the launch (a warm launch: from the

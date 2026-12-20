@@ -124,7 +124,7 @@ public final class CrashCheck {
     String own = bare.replace("0x0000007000004608", "0x00000070000046f8");
     Files.writeString(dir.resolve("hs_err_pid7.log"), own);
     check("launcher: no word of missing functions without any", run(launcher, dir.resolve("hs_err_pid7.log")).stream()
-        .noneMatch(l -> l.contains("missing functions") || l.contains("nothing here implements") || l.contains("known gaps")));
+        .noneMatch(l -> l.contains("missing functions") || l.contains("nothing here implements") || l.contains("known gaps") || l.contains("--engine")));
     Files.writeString(dir.resolve("elf-missing"), "lib/arm64-v8a/libfoo.so f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13\n"
         + "lib/arm64-v8a/libbar.so b1\nlib/arm64-v8a/libother.so o1\n");
     Files.writeString(dir.resolve("elf-called"), "b1 f2\n");
@@ -136,10 +136,16 @@ public final class CrashCheck {
     check("launcher: those of the last called one's library", has(lacks, "[apksim]   lib/arm64-v8a/libbar.so imports 1 function nothing here implements: b1"));
     check("launcher: no other library's", lacks.stream().noneMatch(l -> l.contains("libother")));
     check("launcher: the known gaps", has(lacks, "[apksim] known gaps in this run: manifest: sharedUserId is ignored"));
+    // An app that had not drawn and had called a missing function: the other engine is named (EngineHint), else not.
+    boolean hasOne = System.getProperty("os.name").startsWith("Mac") || "amd64".equals(System.getProperty("os.arch"));
+    check("launcher: the other engine before the first frame", hasOne == lacks.stream().anyMatch(l -> l.contains("--engine droidsim")));
+    Files.writeString(dir.resolve("first-frame"), "");
+    check("launcher: not after it", run(launcher, dir.resolve("hs_err_pid7.log")).stream().noneMatch(l -> l.contains("--engine droidsim")));
+    Files.delete(dir.resolve("first-frame"));
     Files.writeString(dir.resolve("hs_err_pid7.log"), vm);
     List<String> jvm = run(launcher, dir.resolve("hs_err_pid7.log"));
     check("launcher: a crash with no APK library in it has the known gaps alone", has(jvm, "[apksim] known gaps in this run: manifest: sharedUserId is ignored")
-        && jvm.stream().noneMatch(l -> l.contains("missing functions") || l.contains("nothing here implements")));
+        && jvm.stream().noneMatch(l -> l.contains("missing functions") || l.contains("--engine") || l.contains("nothing here implements")));
     // A missing report: a line saying so, never a failure.
     List<String> none = run(launcher, dir.resolve("nothing-here.log"));
     check("launcher: a missing report (" + none + ")", none.size() == 1 && none.get(0).startsWith("[apksim] exit 134: native crash (no report"));

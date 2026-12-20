@@ -119,6 +119,14 @@ def launches():
     check("a crash's exit line has them", code == 10 and len(last) == 1 and DECLARED in last[0] and USES["webview"] in last[0],
           f"exit {code}\n" + "\n".join(last or lines[-15:]))
 
+    # The other engine (EngineHint) is named where it runs, for an end before the first frame of a kind that is an engine's.
+    hint = "[apksim] another engine may run this app: apksim --engine droidsim APP.apk"
+    has_one = mac or platform.machine() in ("x86_64", "AMD64") and "arm64" not in (image or "")
+    check("the app's own exception names no other engine", not any(hint in l for l in lines))
+    code, lines = launch("no-library", "no-library")
+    check("a library that does not load does, after the exit line", code == 10 and [hint in l for l in lines].count(True) == has_one
+          and (not has_one or hint in lines[-1]), f"exit {code}\n" + "\n".join(lines[-5:]))
+
     code, lines = launch("crash", "web-url", "crash")
     text = "\n".join(lines)
     at = text.find("[apksim] exit 134: native crash: SIGSEGV in lib/")
@@ -131,8 +139,13 @@ def launches():
              "apksim_fixture_missing_two, apksim_fixture_never_called\n"),
             ("has the known gaps", "[apksim] known gaps in this run: manifest: " + DECLARED + " | WebView.loadUrl: ")):
         check(f"a native crash's summary {what}", code == 134 and tail.count(want) == 1, f"exit {code}\n" + (tail or text[-1500:]))
+    check("and names the other engine", tail.count(hint) == has_one, tail)
 
     if mac:
+        code, lines = launch("abort", "abort")
+        line = next((i for i, l in enumerate(lines) if l.startswith("[apksim] exit 134: native abort")), -1)
+        check("so does the end of a library that aborts", code == 134 and line >= 0 and hint in "\n".join(lines[line + 1:line + 2]),
+              f"exit {code}\n" + "\n".join(lines[-5:]))
         code, lines = launch("syscall", "syscall")
         line = next((i for i, l in enumerate(lines) if l.startswith("[apksim] exit 134: native crash: SIGSYS in "
                                                                     "lib/arm64-v8a/libgapsfixture.so+0x")), -1)

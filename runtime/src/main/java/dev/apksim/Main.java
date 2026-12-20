@@ -37,6 +37,8 @@ public final class Main {
         System.err.print("Exception in thread \"main\" ");
         t.printStackTrace();
         Exits.log(1, "the launch failed: " + t);
+        String hint = EngineHint.of(t);
+        if (hint != null) System.err.println(hint);
       } catch (Throwable ignored) {
         // Ending anyway.
       }

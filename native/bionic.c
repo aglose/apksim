@@ -1466,6 +1466,7 @@ static void abort_handler(int sig) {
     write(2, abort_msg, strlen(abort_msg));
   }
   write(2, "\n", 1);
+  crash_note_engine();
   signal(SIGABRT, SIG_DFL);
   raise(SIGABRT);
 }
@@ -1473,6 +1474,7 @@ static pthread_once_t abort_once = PTHREAD_ONCE_INIT;
 static void install_abort_handler(void) {
   const char *dir = getenv("APKSIM_SCRATCH");
   if (dir) snprintf(reported_marker, sizeof reported_marker, "%s/crash-reported", dir);
+  crash_note_engine_install();
   signal(SIGABRT, abort_handler);
 }
 

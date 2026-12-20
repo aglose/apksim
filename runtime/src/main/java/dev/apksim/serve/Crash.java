@@ -54,7 +54,7 @@ final class Crash {
       if (m.find()) hsErrPid = Long.parseLong(m.group(1));  // "An error report file ... is saved as: .../hs_err_pid123.log"
       m = EXIT.matcher(line);
       if (m.find() && !m.group(1).equals("0")) exit = "exit " + m.group(1) + ": " + clip(m.group(2).strip());
-      if (line.startsWith("[apksim] ") && !line.matches("\\[apksim\\] (known gaps|jvm-main|control port|data slot|saved|translated|exit|permission).*")) {
+      if (line.startsWith("[apksim] ") && !line.matches("\\[apksim\\] (known gaps|another engine|jvm-main|control port|data slot|saved|translated|exit|permission).*")) {
         said = clip(line.substring(9).strip());  // e.g. "--activity .X: no activity ... in the manifest"
       }
       if (line.contains("FATAL EXCEPTION")) {

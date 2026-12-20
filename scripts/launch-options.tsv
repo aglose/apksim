@@ -31,6 +31,7 @@ option	value	cli	serve	beam	mcp	note
 --device	value	yes	yes	yes	yes	
 --device-kind	value	yes	yes	yes	no: undecided	
 --device-profile	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
+--engine	value	yes	no: a session's streaming and controls are apksim's own	no: a session's streaming, sandbox and controls are apksim's own	no: its tools use commands only apksim answers	the user's own Android CLI (docs/droidsim-engine.md)
 --exit-after-first-frame	flag	yes	no: a one-shot script mode	no: a one-shot script mode	no: a one-shot script mode	
 --feature	value	yes	yes	yes	yes	
 --float-on-top	flag	yes	no: places the Mac window	no: places the Mac window	no: places the Mac window	

@@ -323,10 +323,10 @@ def replay_options(sim):
 
 def error_of(log_text):
     """Why a run ended before its result: the last `[apksim] exit N: ...` line (what the run lacked is printed after it),
-    else the last line apksim printed that is not about known gaps, else the last line."""
+    else the last line apksim printed that is not about known gaps or another engine, else the last line."""
     lines = re.findall(r"\[apksim\][^\n]*", log_text)
     return ([l for l in lines if re.match(r"\[apksim\] exit \d+: ", l)]
-            or [l for l in lines if not re.match(r"\[apksim\] (known )?gaps", l)]
+            or [l for l in lines if not re.match(r"\[apksim\] ((known )?gaps|another engine)", l)]
             or log_text.strip().splitlines() or ["no output"])[-1][:400]
 
 

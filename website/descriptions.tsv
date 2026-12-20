@@ -6,6 +6,7 @@
 # with no double quotes, backslashes or tabs. Lines that start with # and blank lines are ignored.
 # Pages under website/pages and website/docs carry the same two keys in their own front matter instead.
 restart.md	Apps that restart their own process	How apksim handles an Android app that restarts its own process, as ProcessPhoenix does: what counts as a restart and what the new launch keeps.
+droidsim-engine.md	Run an App with Google's droidsim	Run an APK in the simulator of Google's Android CLI with apksim's options and control commands: setup, what is supported, and whose program it is.
 exit-statuses.md		The exit status apksim gives for each way a run ends (finished, crashed, hung, timed out, native crash), with --timeout and the ANR watchdog for scripts and CI.
 multi-app.md	Run several Android apps at once on a Mac	apksim os runs several Android APKs together in one Mac window, each in its own process, with a home screen and intents, services and broadcasts across apps.
 skins.md	Device skin format and commands	The skin format (skin.json, frame and mask images), the apksim skin commands, built-in skins for folding devices and Samsung phones, and how a skin is drawn.

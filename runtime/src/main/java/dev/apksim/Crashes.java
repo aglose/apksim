@@ -148,6 +148,8 @@ final class Crashes {
     }
     try {
       Exits.log(10, "the app crashed (FATAL EXCEPTION above)");
+      String hint = EngineHint.of(lastCrash);
+      if (hint != null) say(hint);
     } catch (Throwable ignored) {
       // Exits may not initialize (out of memory): the halt below must still run.
     }

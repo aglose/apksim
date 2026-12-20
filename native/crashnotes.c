@@ -4,6 +4,8 @@
 //   goes on with it, so the crash that follows is often that call's).
 // Both are in the process's scratch folder (APKSIM_SCRATCH, beside elf-modules), as the summary runs in a process of its
 // own while the JVM dies. Nothing is written for a library that misses nothing.
+// - first-frame: the app has drawn (EngineHint.java). Without it, and with a missing function called, the end of a native
+//   crash names the other engine.
 // And on macOS the end of a library that makes Linux system calls itself (Go's runtime, `svc #0`): macOS answers with
 // SIGSYS, which HotSpot does not handle, so the process ended with no line at all (issue 914). It still ends: the
 // handler only says why.
@@ -90,6 +92,21 @@ void crash_note_called(const char *name) {
   }
   pthread_mutex_unlock(&called_lock);
   errno = saved;
+}
+
+static char drawn_path[1100];  // the first-frame file
+
+void crash_note_engine_install(void) {
+  if (!scratch(drawn_path, sizeof drawn_path, "first-frame")) drawn_path[0] = 0;
+}
+
+// Only async-signal-safe calls. The text is EngineHint.java's; droidsim runs on macOS arm64 and Linux x86_64.
+void crash_note_engine(void) {
+#if defined(__APPLE__) || defined(__x86_64__)
+  static const char hint[] = "[apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android "
+      "CLI, which you install; docs/droidsim-engine.md)\n";
+  if (called[0] && drawn_path[0] && access(drawn_path, F_OK)) (void)!write(2, hint, sizeof hint - 1);
+#endif
 }
 
 #if defined(__APPLE__) && defined(__arm64__)

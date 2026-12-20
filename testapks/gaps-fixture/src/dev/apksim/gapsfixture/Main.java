@@ -107,6 +107,12 @@ public final class Main extends Activity {
       case "crash":
         Native.crash();
         break;
+      case "abort":
+        Native.abort();
+        break;
+      case "no-library":
+        System.loadLibrary("notintheapk");
+        break;
       case "syscall":
         say("syscall returned " + Native.syscall());
         break;
@@ -144,6 +150,8 @@ public final class Main extends Activity {
     static native int missing();
 
     static native void crash();
+
+    static native void abort();
 
     static native int syscall();
   }
