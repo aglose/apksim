@@ -1,7 +1,12 @@
 package dev.apksim;
 
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.util.DisplayMetrics;
 import java.util.ArrayList;
 import java.util.List;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.Bootstrap;
 
 /**
  * Screen shapes selectable with --device and the `device` command: a preset name, or a custom size "WxH" in dp with
@@ -57,6 +62,25 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
   static Device peek() {
     Device d = current;
     return d != null ? d : Fold.initial(named(System.getProperty("apksim.device", "phone")));
+  }
+
+  /**
+   * Whether the system's Configuration is this device's yet: Robolectric starts every Application with its own default (a
+   * light phone), and the launch's qualifiers and --appearance are applied after Application.onCreate (Host.run; a
+   * test's setup, SimRunner).
+   */
+  static volatile boolean configured;
+
+  /** The system's Configuration; until it is the device's, the one it is about to have (but for --locale and --font-scale). */
+  static Configuration configuration() {
+    Configuration now = Resources.getSystem().getConfiguration();
+    String q = System.getProperty("apksim.qualifiers");
+    if (configured || q == null) return now;
+    Configuration c = new Configuration();
+    Bootstrap.applyQualifiers(q, RuntimeEnvironment.getApiLevel(), c, new DisplayMetrics());
+    c.uiMode = c.uiMode & ~Configuration.UI_MODE_NIGHT_MASK
+        | (DeviceSettings.launchesDark() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+    return c;
   }
 
   static void setCurrent(Device d) {

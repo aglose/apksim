@@ -1,7 +1,9 @@
 package dev.apksim;
 
 import android.os.PowerManager;
+import android.util.ArrayMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import org.robolectric.annotation.ClassName;
@@ -14,13 +16,16 @@ import org.robolectric.shadows.ShadowPowerManager;
  * Robolectric's shadow covers only the deprecated one-argument addThermalStatusListener, and the real
  * addThermalStatusListener(Executor, listener) asks a thermal service that is not here, then throws "Thermal status
  * listener failed to set". The shadow here registers the listener and calls it at once with the current status on its
- * executor, as the thermal service does, and again on each change; getCurrentThermalStatus returns the same.
+ * executor, as the thermal service does, and again on each change; getCurrentThermalStatus returns the same, and
+ * getThermalHeadroom the headroom where that status starts (getThermalHeadroomThresholds).
  * Control command: `thermal [none|light|moderate|severe|critical|emergency|shutdown|0-6]`.
  */
 public final class Thermal {
   private Thermal() {}
 
   private static final String[] NAMES = {"none", "light", "moderate", "severe", "critical", "emergency", "shutdown"};
+  /** The headroom at which each status starts; NONE's is what the device reports while it is cool. */
+  private static final float[] HEADROOM = {0.9f, 28 / 30f, 29 / 30f, 1f, 31 / 30f, 32 / 30f, 1.1f};
   private static volatile int status = PowerManager.THERMAL_STATUS_NONE;
   private static final CopyOnWriteArrayList<Entry> LISTENERS = new CopyOnWriteArrayList<>();
 
@@ -172,6 +177,20 @@ public final class Thermal {
     @Override
     protected int getCurrentThermalStatus() {
       return status;
+    }
+
+    /** {@link #HEADROOM}, the API 37 emulator's: 1 is where severe throttling starts. */
+    @Implementation
+    protected Map<Integer, Float> getThermalHeadroomThresholds() {
+      Map<Integer, Float> m = new ArrayMap<>();
+      for (int s = PowerManager.THERMAL_STATUS_LIGHT; s < HEADROOM.length; s++) m.put(s, HEADROOM[s]);
+      return m;
+    }
+
+    /** The status's own headroom, for any forecast: the simulated device does not warm up by itself. */
+    @Implementation
+    protected float getThermalHeadroom(int forecastSeconds) {
+      return HEADROOM[status];
     }
   }
 }

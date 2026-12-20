@@ -165,6 +165,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   kills the process (Robolectric only recorded the pid and the app ran on; test runs keep that). The test app's
   `apksim://exit?kind=finish|affinity|handoff|exit|halt|kill|restart|restart-kill` does each (`ci-smoke.sh`). An exit or kill within 1 s of a start of one of the app's activities that has not landed yet (no resume since) is the app restarting its process (`Restarts`, issue 658: ProcessPhoenix and the like): `[apksim] restart: the app started .Act (NEW_TASK|CLEAR_TASK) N ms before CALL, restarting its process; ...` comes first, and the app is launched again as a new process (docs/restart.md; "An app's restart" below). Running instances only. `-Dapksim.traceExit=true`
   still prints every thread's stack at a JVM shutdown.
+- `ShadowSimProcess` (test runs too; `Exits.ShadowKillableProcess` extends it): `Process.myPid()`, the running process's
+  entry and `Os.getpid()` are this process's pid, as native getpid() says (they were 0), and the four start times are
+  SystemClock's at the launch (0 made a startup SDK report the uptime as a cold start). Set at the start of
+  `setUpApplicationState`, so a warm launch's are its own and not the standby's, and before the first permission is granted: Robolectric keeps
+  grants by pid. `/proc/PID/cmdline` of that pid (or `self`), opened by an app's `File`, `FileInputStream` or `FileReader` of a String, is a file with the
+  process's name (`SysFiles.map`): crash SDKs tell the main process by it, and in the Linux image it named the JVM. Not covered: native code reading
+  it, and `status`, `stat` and the rest, which on Linux are the JVM's. `getElapsedCpuTime` is read when asked (about 10 ms the first time, then 0.1 ms) and includes the JVM's start, a
+  standby's too: what apps use is a difference.
 - Screenshot tests (docs/snapshots.md): `Snapshot` (`--snapshot`: CPU-only drawing, carets drawn and not
   blinking; headless running instances' carets are steady too, `-Dapksim.caretBlink=true|false` decides for any running instance, read when a caret is made, on the launcher's warm list), `SimClock` (`clock`, `--clock`), `ImageDiff` (`diff`), and in `Host` the
   `settle` idle signal and `restart`.
@@ -236,3 +244,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   in `SystemBars.apply`; desktop and TV have none; `--status-bar`/`--nav-bar` and `bars` override it per bar, and a bar
   the app hides reports 0), and `useDeviceGestureThresholds` replaces Robolectric's 16 dp touch slop with the framework's 8 dp.
   Without them layouts sat 26 px higher and every drag scrolled 16 px short of the emulator.
+- WindowMetrics' insets (`currentWindowMetrics.windowInsets`, `maximumWindowMetrics`) have the same bars and the skin's cutout
+  as the window's root insets, hidden bars too (`ShadowSimWindowMetricsController`, `SystemBars.into`): Robolectric's window
+  manager leaves them empty from API 33 on. Made only when an app asks for the insets; other displays have none. A test
+  run has no bars, so none there either (`DisplayDetailsTest`).
+- The default display's DisplayInfo (`org.robolectric.shadows.ShadowSimDisplayManagerGlobal`, in Robolectric's package
+  because `addDisplay` and `changeDisplay` are package-private): mode id 1 (0 means "no preference" in
+  `preferredDisplayModeId`), HDR capabilities with no HDR type, type INTERNAL, FLAG_SECURE, FLAG_SUPPORTS_PROTECTED_BUFFERS and
+  FLAG_TRUSTED, the vsync offset and presentation deadline of the emulator. Each DisplayInfo is completed on its way in, so no
+  listener hears of an extra change and a standby has done it before the launch; flags are added once, and only
+  missing values are filled, so what a test sets through `ShadowDisplay` stays. `Display.getShape` is made when asked
+  (`SkinShape.shape`: the skin's rounded rectangle, a watch's circle, else the rectangle). Not simulated: product information and the
+  display topology (null, as their documentation allows), HDR output, a mode to switch to (the one mode says 60 Hz, whatever the frame rate is).

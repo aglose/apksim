@@ -3,7 +3,8 @@
 # apksim://slot: a first --fresh launch with --setting sees the seeded Settings value and nothing else from
 # Application.onCreate on, writes a Settings.Global value and a /sdcard file; the next launch of the slot sees both
 # (and the seed) in onCreate, but not a seeded font_scale (fontscale's, applied at its launch only); a --fresh launch
-# sees none of them. Typed values (Global putInt, Secure putLong, System putFloat) read back with the typed getters
+# sees none of them. A --setting of a live key (DeviceSettings.LIVE) holds after the app restarts its process; and
+# apksim://uimode: a dark TV is one from onCreate on. Typed values (Global putInt, Secure putLong, System putFloat) read back with the typed getters
 # after the relaunch, and, with adb on PATH, `adb shell settings get` shows them as text. Uses its own data slots
 # (--data-slots slotcheck), never the app's default one.
 #   scripts/slot-check.sh APK OUT [IMAGE]
@@ -139,7 +140,19 @@ start data-again.log --data-file files/apksim-seed.txt=text:replaced
 expect "written over the slot's file" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=replaced$'
 stop data-again
 # The app changes both, leaves a .bak that SharedPreferences would restore over the seed, and restarts its own process.
-start data-restart.log --data-file "shared_prefs/apksim-seed.xml=text:$PREFS" --data-file files/apksim-seed.txt=text:again
+start data-restart.log --data-file "shared_prefs/apksim-seed.xml=text:$PREFS" --data-file files/apksim-seed.txt=text:again \
+  --setting global:zen_mode=1 --setting global:airplane_mode_on=1 --wifi-signal level:1
+# What stands for the simulated state is not kept in the slot, but the launch's --setting of it holds: networks that
+# are published (a signal of one's own does it at launch) do not touch it, and an app that restarts itself finds it.
+live_settings() {
+  [[ ${#ADB_ARGS[@]} -gt 0 ]] || return 0
+  "$ADB" connect "localhost:$ADB_PORT" >/dev/null
+  local k got=""
+  for k in zen_mode airplane_mode_on; do got+="$("$ADB" -s "localhost:$ADB_PORT" shell settings get global $k | tr -d '\r') "; done
+  "$ADB" disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
+  expect "$1" "$got" '^1 1 $'
+}
+live_settings "--setting of live values"
 tap_text "Change own data"
 sleep 1
 expect "changed by the app" "$(text 'own data now:')" '^own data now: pref=by-app file=by-app$'
@@ -148,6 +161,7 @@ sleep 3
 for _ in $(seq 1 240); do APKSIM_DRIVE_TRIES=1 drive ping 2>/dev/null | grep -q pong && break; sleep 0.25; done
 drive 'wait 1500' 'open apksim://slot' 'wait 2000' >/dev/null
 expect "written again after the app's restart" "$(text 'own data at app start:')" '^own data at app start: pref=from-option file=again$'
+live_settings "and after the app's restart"
 stop data-restart
 if [[ -n "$IMAGE" ]]; then RESTART_LOG="$OUT/container-data-restart.log"; else RESTART_LOG="$OUT/data-restart.log"; fi
 grep -q 'restart: the app started' "$RESTART_LOG" || { echo "the app did not restart" >&2; exit 1; }
@@ -169,4 +183,20 @@ expect "MediaStore is empty again" "$(text 'media:')" '^media: none$'
 expect "typed values gone" "$(text 'typed:')" '^typed: int=-1 long=-1 float=-1.0 text=null$'
 expect "own data gone" "$(text 'own data at app start:')" '^own data at app start: pref=null file=missing$'
 stop erased
+
+# Application.onCreate is told the device the launch asks for (Device.configuration), and of the app's setNightMode and
+# the device's own dark theme the later one counts, for the setting too.
+echo "== a dark TV from onCreate on"
+start tv.log --fresh --device tv --appearance dark
+drive 'open apksim://uimode' 'wait 1500' >/dev/null
+expect "onCreate saw" "$(text 'ui at app start:')" '^ui at app start: type=4 night=2 touch=1 navigation=2$'
+drive 'appearance light' 'wait 500' >/dev/null
+tap_text 'Read again'
+expect "appearance light" "$(text 'ui now:')" '^ui now: type=4 night=1 .*setting=1$'
+tap_text Night
+expect "the app's setNightMode" "$(text 'ui now:')" '^ui now: type=4 night=2 '
+drive 'appearance light' 'wait 500' >/dev/null
+tap_text 'Read again'
+expect "appearance light after it" "$(text 'ui now:')" '^ui now: type=4 night=1 .*setting=1$'
+stop tv
 echo "slot check passed"

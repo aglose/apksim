@@ -172,6 +172,12 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     AudioTap.offer(trackId, real.getSampleRate(), real.getChannelCount(), pcm, bytes, queued, atMicros);
   }
 
+  /** AudioTrack.getNativeOutputSampleRate, AudioManager's PROPERTY_OUTPUT_SAMPLE_RATE too. */
+  @Implementation
+  protected static int native_get_output_sample_rate(int streamType) {
+    return 48000;
+  }
+
   @Implementation
   @Override
   protected int native_write_byte(byte[] data, int offset, int size, int format, boolean blocking) {

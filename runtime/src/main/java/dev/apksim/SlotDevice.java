@@ -35,7 +35,8 @@ import org.robolectric.util.ReflectionHelpers;
  * settings provider writes its file a moment after a change) and on the way out. animator_duration_scale and font_scale
  * are not kept: they are apksim's device controls (animscale, fontscale, --font-scale), which set more than the value;
  * a --setting of one goes through that control's code instead. bluetooth_on is not kept either: the adapter's state
- * follows --bluetooth (default on) at every launch, and a --setting of it is refused with a pointer there.
+ * follows --bluetooth (default on) at every launch, and a --setting of it is refused with a pointer there. Nor are the
+ * keys that follow the radios, the appearance and the like ({@link DeviceSettings#LIVE}).
  */
 final class SlotDevice {
   private static final String SETTINGS = "settings.properties";
@@ -47,7 +48,7 @@ final class SlotDevice {
   private static final long CHECK_NANOS = 250_000_000L;
 
   private static volatile Path dir;
-  /** The settings when the slot was taken, before anything stored was applied: what "differs" is measured against. */
+  /** The settings when the slot was taken (DeviceSettings.seed's), before anything stored was applied: what "differs" is measured against. */
   private static Map<String, String> defaults;
   /** What the settings file holds. */
   private static Map<String, String> saved;
@@ -78,22 +79,7 @@ final class SlotDevice {
     // Robolectric's are two temp folders that start "removed".
     ShadowEnvironment.setExternalStorageDirectory(shown);
     ShadowEnvironment.setExternalStoragePublicDirectory(shown);
-    mount(shown);
-    // The framework's own list of external storage folders (Environment.UserEnvironment.getExternalDirs, Robolectric's
-    // a list only tests add to): /sdcard first, as on a device. Empty, Environment.isExternalStorageManager() threw
-    // ArrayIndexOutOfBoundsException reading its first entry (an app checking all-files access ended at its first
-    // screen), and getExternalMediaDirs/getObbDirs were empty.
-    java.util.List<java.io.File> dirs = org.robolectric.util.ReflectionHelpers.getStaticField(ShadowEnvironment.class, "externalDirs");
-    dirs.clear();
-    dirs.add(shown.toFile());
-    // All-files access is an app op that starts at its default, which isExternalStorageManager() then decides by the
-    // MANAGE_EXTERNAL_STORAGE permission (not granted at install): false, as on a device. Robolectric answers
-    // MODE_ALLOWED for an op nobody set, which made every app a storage manager.
-    if (app != null) {
-      org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.AppOpsManager.class)).setMode(
-          android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, app.getApplicationInfo().uid, app.getPackageName(),
-          android.app.AppOpsManager.MODE_DEFAULT);
-    }
+    mount(shown, app);
 
     // The launch's seeds set the device up once: an app that restarted its process (Restarts) finds /sdcard and the
     // settings as it left them.
@@ -103,8 +89,11 @@ final class SlotDevice {
     seedDataFiles(slot);
     defaults = snapshot();
     Map<String, String> stored = read(d.resolve(SETTINGS));
-    stored.forEach(SlotDevice::apply);
-    if (!restarted) applySeeds(app);
+    stored.forEach((k, v) -> {
+      if (!DeviceSettings.LIVE.contains(k.startsWith(DELETED) ? k.substring(DELETED.length()) : k)) apply(k, v);
+    });
+    // A restarted app has its --setting values in the slot, but for the LIVE ones, which no slot keeps.
+    applySeeds(app, restarted);
     dir = d;
     saved = stored;
     flush();
@@ -118,7 +107,22 @@ final class SlotDevice {
    * each test's setup (MediaStoreProvider.install), where what the test sets afterwards replaces it. The File overloads
    * and the volumes: {@link ShadowSimEnvironment}, {@link ShadowSimStorageManager}.
    */
-  static void mount(Path shown) {
+  static void mount(Path shown, android.app.Application app) {
+    // The framework's own list of external storage folders (Environment.UserEnvironment.getExternalDirs, Robolectric's
+    // a list only tests add to): /sdcard first, as on a device. Empty, Environment.isExternalStorageManager() threw
+    // ArrayIndexOutOfBoundsException reading its first entry (an app checking all-files access ended at its first
+    // screen), and getExternalMediaDirs/getObbDirs were empty.
+    java.util.List<java.io.File> dirs = ReflectionHelpers.getStaticField(ShadowEnvironment.class, "externalDirs");
+    dirs.remove(shown.toFile());
+    dirs.add(0, shown.toFile());
+    // All-files access is an app op that starts at its default, which isExternalStorageManager() then decides by the
+    // MANAGE_EXTERNAL_STORAGE permission (not granted at install): false, as on a device. Robolectric answers
+    // MODE_ALLOWED for an op nobody set, which made every app a storage manager.
+    if (app != null) {
+      org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.AppOpsManager.class)).setMode(
+          android.app.AppOpsManager.OPSTR_MANAGE_EXTERNAL_STORAGE, app.getApplicationInfo().uid, app.getPackageName(),
+          android.app.AppOpsManager.MODE_DEFAULT);
+    }
     ShadowEnvironment.setExternalStorageState(Environment.MEDIA_MOUNTED);
     ShadowEnvironment.setIsExternalStorageEmulated(true);
     // Emulated and removable cover only the folder named, so the app's own external folder is named too.
@@ -217,9 +221,9 @@ final class SlotDevice {
   /**
    * {@code --setting NS:KEY=VALUE} (repeatable, -Dapksim.setting.N): set before the app starts, as {@code adb shell
    * settings put} before its first launch would. In a running instance they are kept with the slot's other settings;
-   * in a test run each test's setup applies them again (InstallState).
+   * in a test run each test's setup applies them again (InstallState). {@code liveOnly}: those of DeviceSettings.LIVE keys.
    */
-  static void applySeeds(android.app.Application app) {
+  static void applySeeds(android.app.Application app, boolean liveOnly) {
     for (int i = 0; ; i++) {
       String s = System.getProperty("apksim.setting." + i);
       if (s == null) return;
@@ -232,6 +236,7 @@ final class SlotDevice {
       }
       String key = ns + "/" + s.substring(colon + 1, eq);
       String value = s.substring(eq + 1);
+      if (liveOnly && !DeviceSettings.LIVE.contains(key)) continue;
       if (key.equals("global/bluetooth_on")) {
         // The adapter owns it (Bluetooth: --bluetooth, the bluetooth command, svc, settings put), and Bluetooth's
         // setup writes it from the launch state before onCreate, so a seed alone would disagree with the adapter.
@@ -363,17 +368,17 @@ final class SlotDevice {
   // ---------------------------------------------------------------- the shadows' maps
 
   @SuppressWarnings("unchecked")
-  private static Map<String, Optional<Object>> global() {
+  static Map<String, Optional<Object>> global() {
     return (Map<String, Optional<Object>>) ReflectionHelpers.getStaticField(ShadowSettings.ShadowGlobal.class, "settings");
   }
 
   @SuppressWarnings("unchecked")
-  private static Map<String, Optional<String>> secure() {
+  static Map<String, Optional<String>> secure() {
     return (Map<String, Optional<String>>) ReflectionHelpers.getStaticField(ShadowSettings.ShadowSecure.class, "dataMap");
   }
 
   @SuppressWarnings("unchecked")
-  private static Table<Integer, String, Optional<Object>> system() {
+  static Table<Integer, String, Optional<Object>> system() {
     return (Table<Integer, String, Optional<Object>>) ReflectionHelpers.getStaticField(ShadowSettings.ShadowSystem.class, "settingsByUser");
   }
 
@@ -398,7 +403,7 @@ final class SlotDevice {
     Set<String> keys = new HashSet<>(now.keySet());
     keys.addAll(defaults.keySet());
     for (String k : keys) {
-      if (NOT_KEPT.contains(k)) continue;
+      if (NOT_KEPT.contains(k) || DeviceSettings.LIVE.contains(k)) continue;
       String v = now.get(k);
       if (Objects.equals(v, defaults.get(k))) continue;
       if (v != null) out.put(k, v);

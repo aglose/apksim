@@ -14,7 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * starts, and the {@code sysfs PATH VALUE} command changes them while it runs. Each is a real file in this process's
  * scratch folder; the translator sends the path an app hands to {@code new File(String)}, {@code new FileInputStream(String)}
  * and {@code new FileReader(String)} through {@link #map}, so FileReader, FileInputStream, File.exists, Files.* on
- * {@code File.toPath()} and the rest see it. A value gets a trailing newline, as a sysfs node has. Only paths under
+ * {@code File.toPath()} and the rest see it. The process's own {@code /proc/PID/cmdline} (or {@code self}) goes the same way, to
+ * the app's process name: libraries read it to tell the main process, and on Linux it named the JVM. A value gets a trailing newline, as a sysfs node has. Only paths under
  * /sys/ are taken. The app sees the backing file's path (File.getPath, error texts), not the /sys one. Not covered: {@code Paths.get}/{@code Path.of} and {@code File(parent, child)}.
  */
 public final class SysFiles {
@@ -26,7 +27,9 @@ public final class SysFiles {
 
   /** Called by translated app code in place of a path String: the backing file's path, else the path unchanged. */
   public static String map(String path) {
-    if (!any || path == null || !path.startsWith("/sys/")) return path;
+    if (path == null) return null;
+    if (path.startsWith("/proc/")) return cmdline(path);
+    if (!any || !path.startsWith("/sys/")) return path;
     Path p = FILES.get(path);
     if (p == null) {
       try {
@@ -36,6 +39,27 @@ public final class SysFiles {
       }
     }
     return p == null ? path : p.toString();
+  }
+
+  private static Path cmdline;
+  private static String cmdlineName;
+
+  /** The file that stands for /proc/PID/cmdline of this process: the process's name and a NUL, as an app's is. */
+  private static synchronized String cmdline(String path) {
+    if (!path.equals("/proc/self/cmdline") && !path.equals("/proc/" + ProcessHandle.current().pid() + "/cmdline")) return path;
+    String name = android.os.Process.myProcessName();
+    if (name == null || name.isEmpty()) return path;  // no Application yet
+    try {
+      if (!name.equals(cmdlineName)) {
+        Path file = Storage.scratch().resolve("cmdline");
+        Files.write(file, (name + "\0").getBytes(StandardCharsets.UTF_8));
+        cmdline = file;
+        cmdlineName = name;
+      }
+      return cmdline.toString();
+    } catch (IOException e) {
+      return path;
+    }
   }
 
   /** A path a page may name (serve and beam: `Catalog`, `Session.check`): under /sys/, 1-16 plain segments, none `.` or `..`. Tokens, not a regex: a long run of slashes overflowed the regex's stack. */

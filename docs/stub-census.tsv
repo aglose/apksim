@@ -1745,7 +1745,7 @@ android.media.AudioTrack	native_get_flags	()I	unshadowed	internal
 android.media.AudioTrack	native_get_latency	()I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_get_marker_pos	()I	unshadowed	internal
 android.media.AudioTrack	native_get_min_buff_size	(III)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
-android.media.AudioTrack	native_get_output_sample_rate	(I)I	unshadowed	internal
+android.media.AudioTrack	native_get_output_sample_rate	(I)I	shadowed-by dev.apksim.video.ShadowSimAudioTrack	internal
 android.media.AudioTrack	native_get_playback_params	()Landroid/media/PlaybackParams;	unshadowed	internal
 android.media.AudioTrack	native_get_playback_rate	()I	unshadowed	internal
 android.media.AudioTrack	native_get_pos_update_period	()I	unshadowed	internal
@@ -3784,20 +3784,20 @@ android.os.Parcel	nativeWriteLong	(JJ)I	shadowed-by org.robolectric.shadows.Shad
 android.os.Parcel	nativeWriteString16	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
 android.os.Parcel	nativeWriteString8	(JLjava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
 android.os.Parcel	nativeWriteStrongBinder	(JLandroid/os/IBinder;)V	shadowed-by org.robolectric.shadows.ShadowParcel	internal
-android.os.PerformanceHintManager	nativeAcquireManager	()J	unshadowed	internal
-android.os.PerformanceHintManager	nativeCloseSession	(J)V	unshadowed	internal
-android.os.PerformanceHintManager	nativeCreateSession	(J[IJ)J	unshadowed	internal
-android.os.PerformanceHintManager	nativeGetPreferredUpdateRateNanos	(J)J	unshadowed	internal
-android.os.PerformanceHintManager	nativeGetThreadIds	(J)[I	unshadowed	internal
-android.os.PerformanceHintManager	nativeReportActualWorkDuration	(JJ)V	unshadowed	internal
-android.os.PerformanceHintManager	nativeReportActualWorkDuration	(JJJJJ)V	unshadowed	internal
-android.os.PerformanceHintManager	nativeSendHint	(JI)V	unshadowed	internal
-android.os.PerformanceHintManager	nativeSetPreferPowerEfficiency	(JZ)V	unshadowed	internal
-android.os.PerformanceHintManager	nativeSetThreads	(J[I)V	unshadowed	internal
-android.os.PerformanceHintManager	nativeUpdateTargetWorkDuration	(JJ)V	unshadowed	internal
+android.os.PerformanceHintManager	nativeAcquireManager	()J	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeCloseSession	(J)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeCreateSession	(J[IJ)J	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeGetPreferredUpdateRateNanos	(J)J	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeGetThreadIds	(J)[I	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeReportActualWorkDuration	(JJ)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeReportActualWorkDuration	(JJJJJ)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeSendHint	(JI)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeSetPreferPowerEfficiency	(JZ)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeSetThreads	(J[I)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
+android.os.PerformanceHintManager	nativeUpdateTargetWorkDuration	(JJ)V	shadowed-by dev.apksim.ServiceAnswers$ShadowSimPerformanceHint	internal
 android.os.Process	createProcessGroup	(II)I	unshadowed	public
 android.os.Process	freezeCgroupUid	(IZ)V	unshadowed	public
-android.os.Process	getElapsedCpuTime	()J	unshadowed	public
+android.os.Process	getElapsedCpuTime	()J	shadowed-by dev.apksim.Exits$ShadowKillableProcess	public
 android.os.Process	getExclusiveCores	()[I	unshadowed	public
 android.os.Process	getFreeMemory	()J	unshadowed	public
 android.os.Process	getGidForName	(Ljava/lang/String;)I	unshadowed	public

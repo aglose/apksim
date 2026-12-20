@@ -14,6 +14,12 @@ import org.robolectric.shadows.ShadowViewConfiguration;
  */
 @Implements(ViewConfiguration.class)
 public class ShadowSimViewConfiguration extends ShadowViewConfiguration {
+  // No hardware menu key, as no device with a navigation bar has one (Robolectric: yes, so the usual "is there a
+  // navigation bar" helper left no room for it). Its setter still wins.
+  static {
+    setHasPermanentMenuKey(false);
+  }
+
   @Implementation
   protected static int getLongPressTimeout() {
     return Shadow.directlyOn(ViewConfiguration.class, "getLongPressTimeout");

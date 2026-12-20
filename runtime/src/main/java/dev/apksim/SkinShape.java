@@ -4,6 +4,7 @@ import android.graphics.Insets;
 import android.graphics.Rect;
 import android.view.Display;
 import android.view.DisplayCutout;
+import android.view.DisplayShape;
 import android.view.InsetsController;
 import android.view.InsetsSource;
 import android.view.InsetsState;
@@ -127,7 +128,23 @@ final class SkinShape {
     SystemBars.notifyWindows();
   }
 
-  /** Display: the skin's cutout and rounded corners, Robolectric's (none) without a skin. */
+  /**
+   * The display's outline for its size now: the skin's rounded rectangle, a circle on a watch, else the whole
+   * rectangle, as DisplayShape is for a device that configures none.
+   */
+  static DisplayShape shape(int displayId, int w, int h) {
+    if (displayId != Display.DEFAULT_DISPLAY) return DisplayShape.createDefaultDisplayShape(w, h, false);
+    Skinning.Layout l = layout();
+    int r = l == null ? 0 : l.cornerRadius();
+    if (r <= 0) return DisplayShape.createDefaultDisplayShape(w, h, Device.peek().watch());
+    String arc = " A" + r + "," + r + " 0 0 1 ";
+    return DisplayShape.fromSpecString("M" + r + ",0 L" + (w - r) + ",0" + arc + w + "," + r
+        + " L" + w + "," + (h - r) + arc + (w - r) + "," + h
+        + " L" + r + "," + h + arc + "0," + (h - r)
+        + " L0," + r + arc + r + ",0 Z", 1f, w, h);
+  }
+
+  /** Display: the skin's cutout and rounded corners, Robolectric's (none) without a skin; and its shape. */
   @Implements(Display.class)
   public static class ShadowSimDisplay extends ShadowDisplay {
     @RealObject private Display display;
@@ -137,6 +154,15 @@ final class SkinShape {
       DisplayCutout c = cutout();
       if (c != null) return c == DisplayCutout.NO_CUTOUT ? null : c;
       return Shadow.directlyOn(display, Display.class, "getCutout");
+    }
+
+    /** DisplayInfo has none (Robolectric); made when asked for, so it follows the size, the rotation and the skin. */
+    @Implementation(minSdk = 34)
+    protected DisplayShape getShape() {
+      DisplayShape s = Shadow.directlyOn(display, Display.class, "getShape");
+      if (s != null) return s;
+      android.view.DisplayInfo info = new android.view.DisplayInfo();
+      return display.getDisplayInfo(info) ? shape(display.getDisplayId(), info.logicalWidth, info.logicalHeight) : null;
     }
 
     @Implementation(minSdk = 31)

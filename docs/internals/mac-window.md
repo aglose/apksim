@@ -74,7 +74,9 @@ command re-applies them for the new kind. `pm list features` and getSystemAvaila
 NAME[=false]` (repeatable, after the defaults: `=false` takes one away, a default too) and
 `--build FIELD=VALUE` (repeatable: any public static Build or Build.VERSION field, `MODEL=Pixel 9`,
 `VERSION.SECURITY_PATCH=...`, typed by the field; not VERSION.SDK_INT, and leave FINGERPRINT alone in test runs,
-see "Instrumentation tests"; Robolectric resets them between tests, and they are set again for each). `DeviceIdentityTest`
+see "Instrumentation tests"; Robolectric resets them between tests, and they are set again for each). `Build.TIME` is
+the API 37 image's (Robolectric's was before 1970) unless `--build TIME=` says otherwise, and the
+configuration's `fontWeightAdjustment` is 0 from the start (no bold text; it was undefined, `Integer.MAX_VALUE`). `DeviceIdentityTest`
 checks them (CI runs it with the options). `--setting global|secure|system:KEY=VALUE` (repeatable) puts a Settings value
 before onCreate, as `adb shell settings put` before a first launch would (`SlotDevice`; kept with the slot, and in test
 runs set at each test's setup: `SlotStateTest`). `global:bluetooth_on` is refused (use `--bluetooth on|off`) and not kept per slot: the adapter's state follows the launch. A running instance takes its data slot in the same hook (`Host.usePersistentDataDir`,
@@ -180,6 +182,8 @@ file `/sdcard/apksim-slot-check.txt` as Application.onCreate saw them ("at app s
 first and the file, plus typed values (Global putInt, Secure putLong, System putFloat; "typed:" reads them back with the
 typed getters: the slot keeps text, as Android's provider does, and the getters parse it) (`scripts/slot-check.sh`
 drives it across launches, and checks `adb shell settings get` when adb is on PATH).
+`apksim://uimode` opens `UiModeActivity`: UiModeManager's type and night mode and the device's touch screen and navigation, as
+Application.onCreate saw them and now, with the app's own `setNightMode` ("Night"); the end of `scripts/slot-check.sh` drives it.
 `apksim://camera[?mode=compatible]` opens `CameraActivity`: CameraX's Preview in a PreviewView (a SurfaceView; `compatible`:
 a TextureView) and an ImageAnalysis on the front camera, "camera: N frames, 640x480 YUV, rotation 270"; `?size=1440x1080`
 binds the Preview alone to exactly that size (FALLBACK_RULE_NONE: "camera: preview 1440x1080"), `?analysis=WxH` the analysis; the Settings

@@ -330,6 +330,25 @@ final class SystemBars {
     return android.graphics.Insets.of(l, t, r, b);
   }
 
+  /** The display's insets state as the window manager has it: each bar at its side of the display, visible or not. */
+  static void into(android.view.InsetsState state) {
+    Object ui = systemUi();
+    int[] d = SkinShape.display();
+    int w = d[0], h = d[1];
+    state.setDisplayFrame(new android.graphics.Rect(0, 0, w, h));
+    for (int type : new int[] {WindowInsets.Type.statusBars(), WindowInsets.Type.navigationBars()}) {
+      Object bar = ReflectionHelpers.callInstanceMethod(ui, type == WindowInsets.Type.statusBars() ? "getStatusBar" : "getNavigationBar");
+      int size = ReflectionHelpers.callInstanceMethod(bar, "getSize");
+      android.graphics.Rect frame = switch (String.valueOf((Object) ReflectionHelpers.callInstanceMethod(bar, "getSide"))) {
+        case "LEFT" -> new android.graphics.Rect(0, 0, size, h);
+        case "RIGHT" -> new android.graphics.Rect(w - size, 0, w, h);
+        case "BOTTOM" -> new android.graphics.Rect(0, h - size, w, h);
+        default -> new android.graphics.Rect(0, 0, w, size);
+      };
+      state.getOrCreateSource(android.view.InsetsSource.createId(null, 0, type), type).setFrame(frame).setVisible(visible(bar));
+    }
+  }
+
   // Robolectric keeps SystemUi package-private.
   private static Object systemUi() {
     return ReflectionHelpers.callStaticMethod(robolectric("SystemUi"), "systemUiForDefaultDisplay");

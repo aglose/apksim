@@ -565,6 +565,13 @@ public final class TestActivities {
       super.finishAffinity();
     }
 
+    /** Every activity is in the one task ({@link AppTasks}); -1 once it has finished and gone, as on a device (a recreated one's token lives on). */
+    @Implementation
+    @Override
+    protected int getTaskId() {
+      return realActivity.isDestroyed() && realActivity.isFinishing() ? -1 : AppTasks.ID;
+    }
+
     @Implementation
     @Override
     protected void finishAndRemoveTask() {
@@ -626,7 +633,12 @@ public final class TestActivities {
     }
   }
 
-  private static void finished(Activity a) {
+  /** AppTask.moveToFront (AppTasks): a task Back moved to the background comes up again; nothing goes down for it. */
+  static void taskToFront() {
+    Host.arrange(controllers(withWindows()), false, true);
+  }
+
+  static void finished(Activity a) {
     ActivityController<?> c = controller(a);
     if (c == null || a.isDestroyed()) return;
     // One that finished while stopped (below the top, or with its task in the background) uncovers nothing; one in
@@ -1170,8 +1182,11 @@ public final class TestActivities {
      */
     @Implementation
     protected void onCreate(Bundle arguments) {
-      if (testRun() && self.getClass().getName().equals("org.robolectric.android.internal.RoboMonitoringInstrumentation")) {
-        oneLifecycleMonitor(self);
+      if (self.getClass().getName().equals("org.robolectric.android.internal.RoboMonitoringInstrumentation")) {
+        // The device's configuration, about to be given to the new process: a device says 0 (no bold text), Robolectric's
+        // qualifiers leave FONT_WEIGHT_ADJUSTMENT_UNDEFINED (Integer.MAX_VALUE). Later ones leave it, so it stays 0.
+        org.robolectric.android.Bootstrap.getConfiguration().fontWeightAdjustment = 0;
+        if (testRun()) oneLifecycleMonitor(self);
       }
       org.robolectric.util.reflector.Reflector.reflector(InstrumentationReflector.class, self).onCreate(arguments);
     }

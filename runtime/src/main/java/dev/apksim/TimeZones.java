@@ -112,6 +112,37 @@ final class TimeZones {
       change(RuntimeEnvironment.getApplication(), timeZone);
     }
 
+    /**
+     * As AlarmManagerService: always for an app targeting below 31; else with USE_EXACT_ALARM (an install-time
+     * permission, from target 33) or the SCHEDULE_EXACT_ALARM access a user gives, an app op that starts granted only
+     * for an app that asks for it and targets below 33. {@code ShadowAlarmManager.setCanScheduleExactAlarms(true)} wins;
+     * its {@code false} is also Robolectric's initial value, so to take the access away a test sets the app op.
+     */
+    @Implementation(minSdk = 31)
+    @Override
+    protected boolean canScheduleExactAlarms() {
+      if (super.canScheduleExactAlarms()) return true;
+      android.app.Application app = RuntimeEnvironment.getApplication();
+      int target = app.getApplicationInfo().targetSdkVersion;
+      if (target < 31) return true;
+      if (target >= 33 && app.checkSelfPermission("android.permission.USE_EXACT_ALARM")
+          == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+      if (!requests(app, "android.permission.SCHEDULE_EXACT_ALARM")) return false;
+      Integer op = AppOpModes.set(app, "android:schedule_exact_alarm");
+      if (op == null || op == android.app.AppOpsManager.MODE_DEFAULT) return target < 33;
+      return op == android.app.AppOpsManager.MODE_ALLOWED;
+    }
+
+    private static boolean requests(android.app.Application app, String permission) {
+      try {
+        String[] all = app.getPackageManager().getPackageInfo(app.getPackageName(),
+            android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions;
+        return all != null && java.util.Arrays.asList(all).contains(permission);
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        return false;
+      }
+    }
+
     private static final int MAX_ALARMS_PER_UID = 500;
 
     /**

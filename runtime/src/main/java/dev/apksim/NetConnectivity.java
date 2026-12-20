@@ -38,10 +38,10 @@ final class NetConnectivity {
   private static List<Saved> host;
   /** Mobile data has been on since the last setup: TelephonyManager is ours to keep in step. */
   private static boolean cellularShown;
-  /** Wi-Fi capabilities with Radios' signal, by the installed ones: the same object while the signal stays, so a
-   *  publish for another reason tells no callback of a change. */
+  /** Capabilities with the signal and bandwidth of now, by the installed ones: the same object while those stay, so
+   *  a publish for another reason tells no callback of a change. */
   private static final java.util.Map<NetworkCapabilities, NetworkCapabilities> signalled = new java.util.IdentityHashMap<>();
-  private static int signalledRssi;
+  private static int signalledRssi, signalledDown, signalledUp;
 
   /** Before the Application is created (each test's setup, Host's too): the launch profile and radios, from the start. */
   static void beforeApplication() {
@@ -50,6 +50,12 @@ final class NetConnectivity {
       dev.apksim.net.Net.onOfflineChange(offline -> {
         if (Looper.getMainLooper().isCurrentThread()) publish();
         else new Handler(Looper.getMainLooper()).post(NetConnectivity::publish);
+      });
+      // `network 3g`, `bandwidth KBPS`: the networks' bandwidth estimates follow (onCapabilitiesChanged).
+      dev.apksim.net.Net.onRateChange(() -> {
+        if (!HostNetworks.installed()) return;  // the install reads the rate
+        if (Looper.getMainLooper().isCurrentThread()) publish(false);
+        else new Handler(Looper.getMainLooper()).post(() -> publish(false));
       });
     }
     host = null;  // the state Robolectric reset to after the last test
@@ -98,7 +104,7 @@ final class NetConnectivity {
         int type = s.info == null ? -1 : s.info.getType();
         if (type == ConnectivityManager.TYPE_MOBILE) continue;  // Robolectric's own; ours is made below
         if ((type == ConnectivityManager.TYPE_WIFI || type == ConnectivityManager.TYPE_VPN || wifiTransport(s.caps)) && !Radios.wifi) continue;
-        Saved shown = new Saved(s.network, s.info, withSignal(s.caps), s.link, s.active);
+        Saved shown = new Saved(s.network, s.info, asNow(s.caps), s.link, s.active);
         show.add(shown);
         if (s.active) wifiActive = shown;
       }
@@ -125,6 +131,7 @@ final class NetConnectivity {
     Application app = RuntimeEnvironment.application;
     if (app == null || !announce) return;  // before the Application: there is no one to tell yet
     telephony(app, Radios.cellular && !dev.apksim.net.Net.offline());
+    DeviceSettings.radios(app);  // wifi_on, mobile_data, airplane_mode_on
     SystemBroadcasts.network(app);  // CONNECTIVITY_ACTION and Wi-Fi's NETWORK_STATE_CHANGED, sticky as on a device
   }
 
@@ -149,21 +156,38 @@ final class NetConnectivity {
     return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
   }
 
-  /** A Wi-Fi network's capabilities with the signal Radios has now (its strength and WifiInfo's RSSI). */
-  private static NetworkCapabilities withSignal(NetworkCapabilities caps) {
-    if (!wifiTransport(caps) || !(caps.getTransportInfo() instanceof WifiInfo old)) return caps;
-    if (caps.getSignalStrength() == Radios.rssi && old.getRssi() == Radios.rssi) return caps;
-    if (signalledRssi != Radios.rssi) {
+  /**
+   * A network's capabilities as they are now: the signal Radios has, for Wi-Fi (its strength and WifiInfo's RSSI), and
+   * the bandwidth the network's conditions leave, where it has HostNetworks' estimate.
+   */
+  private static NetworkCapabilities asNow(NetworkCapabilities caps) {
+    if (caps == null) return null;
+    WifiInfo old = wifiTransport(caps) && caps.getTransportInfo() instanceof WifiInfo w ? w : null;
+    int down = HostNetworks.downKbps(), up = HostNetworks.upKbps(false);
+    boolean signal = old != null && (caps.getSignalStrength() != Radios.rssi || old.getRssi() != Radios.rssi);
+    boolean ours = HostNetworks.installed() && caps.getLinkDownstreamBandwidthKbps() == HostNetworks.installedDownKbps
+        && caps.getLinkUpstreamBandwidthKbps() == HostNetworks.installedUpKbps;
+    boolean rate = ours && (down != HostNetworks.installedDownKbps || up != HostNetworks.installedUpKbps);
+    if (!signal && !rate) return caps;
+    if (signalledRssi != Radios.rssi || signalledDown != down || signalledUp != up) {
       signalled.clear();
       signalledRssi = Radios.rssi;
+      signalledDown = down;
+      signalledUp = up;
     }
     NetworkCapabilities cached = signalled.get(caps);
     if (cached != null) return cached;
     NetworkCapabilities c = new NetworkCapabilities(caps);
-    WifiInfo info = new WifiInfo(old);
-    info.setRssi(Radios.rssi);
-    c.setTransportInfo(info);
-    c.setSignalStrength(Radios.rssi);
+    if (old != null) {
+      WifiInfo info = new WifiInfo(old);
+      info.setRssi(Radios.rssi);
+      c.setTransportInfo(info);
+      c.setSignalStrength(Radios.rssi);
+    }
+    if (rate) {
+      c.setLinkDownstreamBandwidthKbps(down);
+      c.setLinkUpstreamBandwidthKbps(up);
+    }
     signalled.put(caps, c);
     return c;
   }
@@ -176,8 +200,7 @@ final class NetConnectivity {
   @SuppressWarnings("deprecation")
   private static Saved cellular(List<Saved> host) {
     Network n = org.robolectric.shadows.ShadowNetwork.newInstance(ConnectivityManager.TYPE_MOBILE);
-    NetworkInfo info = org.robolectric.shadows.ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
-        ConnectivityManager.TYPE_MOBILE, TelephonyManager.NETWORK_TYPE_LTE, true, NetworkInfo.State.CONNECTED);
+    NetworkInfo info = NetInfos.connected(ConnectivityManager.TYPE_MOBILE);
     NetworkCapabilities caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance();
     var c = org.robolectric.Shadows.shadowOf(caps);
     c.addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR);
@@ -188,10 +211,13 @@ final class NetConnectivity {
         NetworkCapabilities.NET_CAPABILITY_FOREGROUND, NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED}) {
       c.addCapability(cap);
     }
+    caps.setLinkDownstreamBandwidthKbps(HostNetworks.downKbps());
+    caps.setLinkUpstreamBandwidthKbps(HostNetworks.upKbps(true));
     LinkProperties link = null;
     for (Saved s : host) {
       if (s.active && s.link != null) link = new LinkProperties(s.link);
     }
+    if (link != null) link.setDhcpServerAddress(null);  // a carrier's network has no DHCP server
     return new Saved(n, info, caps, link, false);
   }
 
@@ -224,8 +250,7 @@ final class NetConnectivity {
     int ethernet = android.net.ConnectivityManager.TYPE_ETHERNET;
     // Robolectric's active network is the one whose netId is the active NetworkInfo's type.
     Network eth = org.robolectric.shadows.ShadowNetwork.newInstance(ethernet);
-    NetworkInfo info = org.robolectric.shadows.ShadowNetworkInfo.newInstance(
-        NetworkInfo.DetailedState.CONNECTED, ethernet, 0, true, NetworkInfo.State.CONNECTED);
+    NetworkInfo info = NetInfos.connected(ethernet);
     NetworkCapabilities ethCaps = new NetworkCapabilities(caps.get(wifi));
     ethCaps.setTransportInfo(null);
     org.robolectric.Shadows.shadowOf(ethCaps).removeTransportType(NetworkCapabilities.TRANSPORT_WIFI);
@@ -250,8 +275,7 @@ final class NetConnectivity {
     ShadowConnectivityManager shadow = new ShadowConnectivityManager();
     int netId = 4242;
     Network n = org.robolectric.shadows.ShadowNetwork.newInstance(netId);
-    NetworkInfo info = org.robolectric.shadows.ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.DISCONNECTED,
-        android.net.ConnectivityManager.TYPE_WIFI, 0, true, NetworkInfo.State.DISCONNECTED);
+    NetworkInfo info = NetInfos.disconnected(android.net.ConnectivityManager.TYPE_WIFI, true);
     shadow.addNetwork(n, info);
     NetworkCapabilities caps = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance();
     org.robolectric.Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_WIFI);

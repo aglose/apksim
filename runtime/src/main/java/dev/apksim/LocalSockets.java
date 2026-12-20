@@ -281,6 +281,12 @@ public final class LocalSockets {
   public static class ShadowSimLinux extends ShadowLinux {
     @org.robolectric.annotation.RealObject private Object self;
 
+    /** Os.getpid: as Process.myPid (it answered 0). */
+    @Implementation
+    protected int getpid() {
+      return android.os.Process.myPid();
+    }
+
     /** Robolectric's own poll, for descriptors that are not a LocalServerSocket's. */
     private int original(StructPollfd[] fds, int timeoutMs) throws android.system.ErrnoException {
       try {

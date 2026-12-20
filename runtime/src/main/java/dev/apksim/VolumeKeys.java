@@ -1,9 +1,13 @@
 package dev.apksim;
 
 import android.media.AudioManager;
+import android.media.Session2Token;
 import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
 import android.view.KeyEvent;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.Executor;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowMediaSessionManager;
@@ -34,6 +38,19 @@ public final class VolumeKeys {
     protected void dispatchVolumeKeyEventToSessionAsSystemService(KeyEvent event, MediaSession.Token token) {
       press(event, AudioManager.USE_DEFAULT_STREAM_TYPE);
     }
+
+    /** Robolectric's constructor leaves out the manager these ask. No session of MediaSession2 is ever listed. */
+    @Implementation
+    protected List<Session2Token> getSession2Tokens() {
+      return Collections.emptyList();
+    }
+
+    @Implementation
+    protected void addOnSession2TokensChangedListener(int user, MediaSessionManager.OnSession2TokensChangedListener listener,
+        Executor executor) {}
+
+    @Implementation
+    protected void removeOnSession2TokensChangedListener(MediaSessionManager.OnSession2TokensChangedListener listener) {}
 
     private static void press(KeyEvent event, int stream) {
       if (event.getAction() != KeyEvent.ACTION_DOWN || !SystemBroadcasts.ShadowSimAudioManager.running()) return;

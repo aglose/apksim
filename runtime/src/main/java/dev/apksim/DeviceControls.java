@@ -127,6 +127,7 @@ final class DeviceControls {
     if (appearance != null) overlayQualifiers(nightQualifier(appearance));
     String locale = System.getProperty("apksim.locale");
     if (locale != null) applyLocale(locale);
+    Device.configured = true;
     // --font-scale, else the last --setting system:font_scale (set before onCreate too, and reset since by setQualifiers).
     SlotDevice.applyFontScale();
     SystemBars.launchOptions();
@@ -494,6 +495,7 @@ final class DeviceControls {
         if (mode.equals("toggle")) mode = isNight() ? "light" : "dark";
         overlayQualifiers(nightQualifier(mode));
         SimWindow.setMenuState(TAG_APPEARANCE, isNight());
+        DeviceSettings.nightMode(app, isNight());
         return configurationChanged(before) + " (" + mode + ")";
       }
       case "config" -> {
@@ -1002,6 +1004,16 @@ final class DeviceControls {
     if (FrameStream.drawsBars()) FrameStream.frame(screen, w, h);
     SimWindow.present(screen);
     return "ok";
+  }
+
+  /**
+   * The app brought its own task to the front (AppTasks). Under `apksim os` it is the shell that says which app is in
+   * front, and it is not told (docs/multi-app.md).
+   */
+  void taskToFront() {
+    if (!"home".equals(hiddenBy)) return;
+    if (SystemLink.linked()) System.err.println("[apksim] AppTask.moveToFront: not done under apksim os");
+    else show();
   }
 
   /** Brings the app back from the home or lock screen. */

@@ -518,6 +518,28 @@
         </activity>
         <!-- For apksim's activity option (.SecondAlias): an alias keeps its own name as the intent's component (no filter: nothing else reaches it). -->
         <activity-alias android:name=".SecondAlias" android:targetActivity=".SecondActivity" android:exported="false" />
+        <!-- App Links for DomainVerificationManager: only the first filter's two domains count (SystemServiceManagersTest). -->
+        <activity-alias android:name=".WebLinks" android:targetActivity=".SecondActivity" android:exported="false">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="links.example.com" />
+                <data android:host="*.wild.example.com" />
+                <data android:host="localhost" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="https" android:host="unbrowsable.example.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="nodefault.example.com" />
+            </intent-filter>
+        </activity-alias>
         <!-- Not exported, grantUriPermissions: another app reads its file through a granted URI (apksim://crossapp). -->
         <provider android:name=".SharedProvider" android:authorities="${applicationId}.shared" android:exported="false"
             android:grantUriPermissions="true" />
@@ -541,6 +563,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="slot" />
+            </intent-filter>
+        </activity>
+        <!-- apksim://uimode: the device's kind and night mode in Application.onCreate and now. -->
+        <activity android:name=".UiModeActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="uimode" />
             </intent-filter>
         </activity>
         <!-- apksim://faults: deliberate faults for scripts/crawl.py's resilience sweep (docs/crawl.md). -->

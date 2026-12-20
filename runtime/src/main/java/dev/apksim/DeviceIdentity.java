@@ -36,8 +36,12 @@ import org.robolectric.util.ReflectionHelpers;
 final class DeviceIdentity {
   private DeviceIdentity() {}
 
+  /** Build.TIME, Android 17's (the API 37 emulator's image, 2026-10-12). Robolectric leaves it at the one of a device without the property, -1 s. */
+  private static final long BUILD_TIME = 1_791_779_392_000L;
+
   static void beforeApplicationOnCreate(Application app) {
     try {
+      ReflectionHelpers.setStaticField(Build.class, "TIME", BUILD_TIME);  // before --build TIME=...
       buildFields();
       String serial = serial();
       ShadowBuild.setSerial(serial);
@@ -102,6 +106,12 @@ final class DeviceIdentity {
     out[0] = (char) ('A' + (h[16] & 0xff) % 26);
     out[1] = (char) ('0' + (h[17] & 0xff) % 10);
     return new String(out);
+  }
+
+  /** Build.MODEL as the app will see it: --build MODEL=..., else the framework's. For what is set before the fields are. */
+  static String model() {
+    String m = buildOptions().get("MODEL");
+    return m != null ? m : Build.MODEL;
   }
 
   /** The -Dapksim.build.FIELD=VALUE properties, by field name (upper case). */

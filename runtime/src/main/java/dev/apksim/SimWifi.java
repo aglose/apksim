@@ -3,18 +3,27 @@ package dev.apksim;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.net.ConnectivityManager;
+import android.net.DhcpInfo;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkInfo;
+import android.net.RouteInfo;
+import android.net.wifi.ScanResult;
 import android.net.wifi.SupplicantState;
+import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WifiSsid;
+import android.net.wifi.hotspot2.PasspointConfiguration;
+import android.os.SystemClock;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowWifiManager;
@@ -90,8 +99,12 @@ final class SimWifi {
     info.setLinkSpeed(LINK_SPEED);
     info.setTxLinkSpeedMbps(LINK_SPEED);
     info.setRxLinkSpeedMbps(LINK_SPEED);
-    info.setWifiStandard(5);  // ScanResult.WIFI_STANDARD_11AC
+    info.setMaxSupportedTxLinkSpeedMbps(LINK_SPEED);
+    info.setMaxSupportedRxLinkSpeedMbps(LINK_SPEED);
+    info.setWifiStandard(ScanResult.WIFI_STANDARD_11AC);
+    info.setCurrentSecurityType(WifiConfiguration.SECURITY_TYPE_OPEN);  // the emulator's network has no password
     if (located) {
+      info.setInformationElements(List.of(ssidElement()));
       info.setSSID(WifiSsid.fromBytes(SSID.getBytes(StandardCharsets.UTF_8)));
       info.setBSSID(BSSID);
       info.setNetworkId(0);
@@ -103,8 +116,136 @@ final class SimWifi {
     return info;
   }
 
+  private static ScanResult.InformationElement ssidElement() {
+    return new ScanResult.InformationElement(ScanResult.InformationElement.EID_SSID, 0, SSID.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /** The connected access point as a scan finds it, seen just now. */
+  @SuppressWarnings("deprecation")
+  private static ScanResult accessPoint() {
+    ScanResult r = new ScanResult();
+    r.setWifiSsid(WifiSsid.fromBytes(SSID.getBytes(StandardCharsets.UTF_8)));
+    r.BSSID = BSSID;
+    r.capabilities = "[ESS]";  // no security
+    r.level = Radios.rssi;
+    r.frequency = FREQUENCY;
+    r.channelWidth = ScanResult.CHANNEL_WIDTH_80MHZ;
+    r.centerFreq0 = FREQUENCY + 30;  // channel 42, the 80 MHz channel 36 is in
+    r.setWifiStandard(ScanResult.WIFI_STANDARD_11AC);
+    r.timestamp = SystemClock.elapsedRealtime() * 1000;
+    r.informationElements = new ScanResult.InformationElement[] {ssidElement()};
+    return r;
+  }
+
+  /** What an app may see of the surroundings: location granted and switched on, as WifiPermissionsUtil asks. */
+  private static boolean mayScan(Context app) {
+    if (app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false;
+    LocationManager lm = app.getSystemService(LocationManager.class);
+    return lm != null && lm.isLocationEnabled();
+  }
+
+  @SuppressWarnings("deprecation")
+  private static LinkProperties wifiLink(Context app) {
+    ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
+    NetworkInfo active = cm == null ? null : cm.getActiveNetworkInfo();
+    if (active == null || !active.isConnected() || active.getType() != ConnectivityManager.TYPE_WIFI) return null;
+    Network n = cm.getActiveNetwork();
+    return n == null ? null : cm.getLinkProperties(n);
+  }
+
+  /** An address as DhcpInfo and WifiInfo.getIpAddress have it: its first byte lowest. */
+  private static int asInt(InetAddress a) {
+    byte[] b = a.getAddress();
+    return b.length != 4 ? 0 : b[0] & 255 | (b[1] & 255) << 8 | (b[2] & 255) << 16 | (b[3] & 255) << 24;
+  }
+
+  /** The Wi-Fi network's lease, from its LinkProperties; blank while not connected. The netmask is 0, as a device's. */
+  static DhcpInfo dhcp(LinkProperties link) {
+    DhcpInfo info = new DhcpInfo();
+    if (link == null) return info;
+    for (LinkAddress a : link.getLinkAddresses()) {
+      if (a.getAddress() instanceof Inet4Address) info.ipAddress = asInt(a.getAddress());
+    }
+    for (RouteInfo r : link.getRoutes()) {
+      if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address) info.gateway = asInt(r.getGateway());
+    }
+    for (InetAddress dns : link.getDnsServers()) {
+      if (!(dns instanceof Inet4Address)) continue;
+      if (info.dns1 == 0) info.dns1 = asInt(dns);
+      else if (info.dns2 == 0) info.dns2 = asInt(dns);
+    }
+    if (link.getDhcpServerAddress() != null) info.serverAddress = asInt(link.getDhcpServerAddress());
+    if (info.ipAddress != 0) info.leaseDuration = 86400;
+    return info;
+  }
+
   @Implements(WifiManager.class)
   public static class ShadowSimWifiManager extends ShadowWifiManager {
+    /** The device's radio, which Robolectric's setters change from here: 5 GHz, as the connection shows, and WPA3. */
+    public ShadowSimWifiManager() {
+      setIs5GHzBandSupported(true);
+      setWpa3SaeSupported(true);
+      setWpa3SuiteBSupported(true);
+    }
+
+    /**
+     * The other capabilities. True only for what an app merely asks about; not for what it would then use and find
+     * missing here: Wi-Fi Direct, Easy Connect (its Settings screen) and Passpoint.
+     */
+    @Implementation(minSdk = 36)
+    protected boolean isFeatureSupported(int feature) {
+      return feature == WifiManager.WIFI_FEATURE_OWE || feature == WifiManager.WIFI_FEATURE_WEP
+          || feature == WifiManager.WIFI_FEATURE_WPA_PERSONAL || feature == WifiManager.WIFI_FEATURE_TRUST_ON_FIRST_USE
+          || feature == WifiManager.WIFI_FEATURE_SET_TLS_MINIMUM_VERSION || feature == WifiManager.WIFI_FEATURE_TLS_V1_3
+          || feature == WifiManager.WIFI_FEATURE_DECORATED_IDENTITY;
+    }
+
+    @Implementation(minSdk = 31)
+    protected boolean is24GHzBandSupported() {
+      return true;
+    }
+
+    /** Foreground apps' scans are limited (four in two minutes), a device's default. */
+    @Implementation(minSdk = 30)
+    protected boolean isScanThrottleEnabled() {
+      return true;
+    }
+
+    /** config_wifiNetworkSpecifierMaxPreferredChannels' default. */
+    @Implementation(minSdk = 34)
+    protected int getMaxNumberOfChannelsPerNetworkSpecifierRequest() {
+      return 5;
+    }
+
+    /** No Passpoint profile is installed (the call threw). */
+    @Implementation
+    protected List<PasspointConfiguration> getPasspointConfigurations() {
+      return new ArrayList<>();
+    }
+
+    /** The results a test set, else the access point the device is connected to, if the app may see it. */
+    @Implementation
+    @Override
+    protected List<ScanResult> getScanResults() {
+      List<ScanResult> set = super.getScanResults();
+      if (set != null) return set;
+      super.isWifiEnabled();  // its ACCESS_WIFI_STATE check
+      List<ScanResult> out = new ArrayList<>();
+      Context app = org.robolectric.RuntimeEnvironment.getApplication();
+      if (app != null && mayScan(app) && wifiLink(app) != null) out.add(accessPoint());
+      return out;
+    }
+
+    @Implementation
+    @Override
+    protected DhcpInfo getDhcpInfo() {
+      DhcpInfo set = super.getDhcpInfo();
+      if (set != null) return set;
+      super.isWifiEnabled();  // its ACCESS_WIFI_STATE check
+      Context app = org.robolectric.RuntimeEnvironment.getApplication();
+      return dhcp(app == null ? null : wifiLink(app));
+    }
+
     @Implementation
     protected int getMaxSignalLevel() {
       return LEVEL_THRESHOLDS.length;

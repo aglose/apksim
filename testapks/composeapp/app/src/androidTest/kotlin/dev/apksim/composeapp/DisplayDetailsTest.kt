@@ -1,0 +1,131 @@
+package dev.apksim.composeapp
+
+import android.graphics.Rect
+import android.graphics.RectF
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.view.Display
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The display's mode, flags and shape (ShadowSimDisplayManagerGlobal, SkinShape) and WindowMetrics' insets
+ * (ShadowSimWindowMetricsController) as the bars, the rotation and a test change them.
+ */
+@RunWith(AndroidJUnit4::class)
+class DisplayDetailsTest {
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+  private val onApksim = Build.FINGERPRINT == "robolectric"
+
+  private fun shell(command: String): String {
+    val pfd = instrumentation.uiAutomation.executeShellCommand(command)
+    return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }
+  }
+
+  @After
+  fun asBefore() {
+    if (onApksim) shell("apksim bars status off nav off")
+  }
+
+  /** The bars WindowMetrics has are the window's own: none, both, buttons, and hidden by the app. */
+  @Test
+  fun windowMetricsHaveTheWindowsBars() {
+    assumeTrue("bars are set with apksim's `bars` command", onApksim)
+    ActivityScenario.launch(SystemBarsActivity::class.java).use { scenario ->
+      fun check(what: String) {
+        instrumentation.waitForIdleSync()
+        scenario.onActivity {
+          val wm = it.getSystemService(WindowManager::class.java)
+          val window = it.window.decorView.rootWindowInsets
+          for (metrics in listOf(wm.currentWindowMetrics, wm.maximumWindowMetrics)) {
+            val insets = metrics.windowInsets
+            for (type in listOf(WindowInsets.Type.statusBars(), WindowInsets.Type.navigationBars())) {
+              assertEquals(what, window.getInsets(type), insets.getInsets(type))
+              assertEquals(what, window.getInsetsIgnoringVisibility(type), insets.getInsetsIgnoringVisibility(type))
+              assertEquals(what, window.isVisible(type), insets.isVisible(type))
+            }
+          }
+        }
+      }
+      check("no bars")
+      shell("apksim bars status on nav gesture")
+      check("gestures")
+      shell("apksim bars nav buttons")
+      check("buttons")
+      scenario.onActivity {
+        it.window.insetsController!!.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        it.window.insetsController!!.hide(WindowInsets.Type.systemBars())
+      }
+      check("hidden")
+      scenario.onActivity {
+        val insets = it.getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
+        assertEquals(0, insets.getInsets(WindowInsets.Type.systemBars()).top)
+        assertTrue(insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()).top > 0)
+      }
+    }
+  }
+
+  /** The current mode is one of those listed, so an app can ask for it, and stays after the display changes. */
+  @Test
+  fun theModeCanBeNamed() {
+    fun check() {
+      assertTrue(display.mode.modeId > 0)
+      assertTrue(display.supportedModes.any { it.modeId == display.mode.modeId })
+      assertTrue(display.flags and Display.FLAG_SECURE != 0)
+      assertEquals(0, display.mode.supportedHdrTypes.size)
+    }
+    check()
+    if (!onApksim) return
+    val density = shell("wm density").substringAfter("density: ").trim()
+    shell("wm density 240")
+    try {
+      instrumentation.waitForIdleSync()
+      check()
+    } finally {
+      shell("wm density $density")
+    }
+  }
+
+  /** The shape is the display's outline, at its size and rotation. */
+  @Test
+  fun theShapeCoversTheDisplay() {
+    if (Build.VERSION.SDK_INT < 34) return
+    val bounds = RectF()
+    display.shape!!.path.computeBounds(bounds, true)
+    val size = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+    // Within a pixel: a round screen's outline is made of curves.
+    assertEquals(size, Rect().also { bounds.round(it) })
+  }
+
+  /** HDR a test gives the display through Robolectric's shadow is what the app reads. */
+  @Suppress("DEPRECATION")
+  @Test
+  fun hdrATestSetsWins() {
+    assumeTrue("Robolectric's shadows", onApksim)
+    assertEquals(0, display.hdrCapabilities!!.supportedHdrTypes.size)
+    val shadow = Class.forName("org.robolectric.shadow.api.Shadow").getMethod("extract", Any::class.java).invoke(null, display)!!
+    val set = shadow.javaClass.getMethod("setDisplayHdrCapabilities", Int::class.java, Float::class.java, Float::class.java,
+      Float::class.java, IntArray::class.java)
+    set.invoke(shadow, display.displayId, 1000f, 400f, 0.1f, intArrayOf(Display.HdrCapabilities.HDR_TYPE_HDR10))
+    try {
+      assertEquals(listOf(Display.HdrCapabilities.HDR_TYPE_HDR10), display.hdrCapabilities!!.supportedHdrTypes.toList())
+      assertEquals(1000f, display.hdrCapabilities!!.desiredMaxLuminance)
+      assertTrue(display.isHdr)
+    } finally {
+      set.invoke(shadow, display.displayId, 500f, 500f, 0f, intArrayOf())
+    }
+  }
+}

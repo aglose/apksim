@@ -327,6 +327,11 @@ public class SimRunner extends RobolectricTestRunner {
         realViewAnimations();
       }
       if (TestActivities.testRun()) SystemLimits.testStarting(testName);
+      // SystemClock's shadow reads it; super publishes it again.
+      org.robolectric.config.ConfigurationRegistry.instance = new org.robolectric.config.ConfigurationRegistry(config.map());
+      ShadowSimProcess.starting();
+      Device.configured = false;
+      DeviceSettings.seed();
       try {
         super.setUpApplicationState(testName, withRunnerApplication(config), manifest);
       } catch (Throwable crash) {
@@ -352,6 +357,7 @@ public class SimRunner extends RobolectricTestRunner {
       SystemLimits.applicationStarted();
       AppCallbacks.carryOver(RuntimeEnvironment.getApplication());  // its startup is over: what it replaced goes
       RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
+      Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
       SystemBars.testSetUp();  // no system bars, as before, unless --status-bar/--nav-bar ask for them
       if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
@@ -459,6 +465,9 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.SlotDevice")) SlotDevice.close();
       if (isLoaded(loader, "dev.apksim.RealTimeClock")) RealTimeClock.endTest();
       if (isLoaded(loader, "dev.apksim.Thermal")) Thermal.reset();
+      if (isLoaded(loader, "dev.apksim.ShadowSimNotificationManager")) ShadowSimNotificationManager.resetSim();
+      if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();
+      if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
       if (isLoaded(loader, "dev.apksim.FoldExtensions")) FoldExtensions.reset();
@@ -647,6 +656,8 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.media.session.MediaSessionManager", "dev.apksim.VolumeKeys$ShadowSimMediaSessionManager", "0"},
       {"android.net.wifi.WifiManager", "dev.apksim.SimWifi$ShadowSimWifiManager", "0"},
       {"android.app.JobSchedulerImpl", "dev.apksim.ShadowSimJobScheduler", "0"},
+      {"android.os.Process", "dev.apksim.ShadowSimProcess", "0"},
+      {"android.app.NotificationManager", "dev.apksim.ShadowSimNotificationManager", "0"},
       {"android.app.AlarmManager", "dev.apksim.TimeZones$ShadowSimAlarmManager", "0"},
       {"android.os.PowerManager", "dev.apksim.Thermal$ShadowSimPowerManager", "0"},
       {"android.compat.Compatibility", "dev.apksim.CompatShadows$ShadowSimCompatibility", "0"},
@@ -661,12 +672,30 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.view.Surface", "dev.apksim.video.ShadowSimSurface", "1"},
       {"android.graphics.SurfaceTexture", "dev.apksim.video.ShadowSimSurfaceTexture", "0"},
       {"android.view.Display", "dev.apksim.SkinShape$ShadowSimDisplay", "0"},
+      {"android.hardware.display.DisplayManagerGlobal", "org.robolectric.shadows.ShadowSimDisplayManagerGlobal", "0"},
+      {"android.window.WindowMetricsController", "dev.apksim.ShadowSimWindowMetricsController", "0"},
       {"android.view.InsetsController", "dev.apksim.SkinShape$ShadowSimInsetsController", "0"},
       {"android.app.ApplicationPackageManager", "dev.apksim.health.ShadowSimPackageManager", "0"},
       {"android.webkit.WebView", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", "0"},
       {"android.telephony.SmsManager", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedSmsManager", "0"},
       {"android.media.MediaRecorder", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder", "0"},
       {"android.content.pm.PackageParser", "dev.apksim.ShadowSimPackageParser", "0"},
+      {"android.app.ActivityManager", "dev.apksim.ShadowSimActivityManager", "0"},
+      {"android.app.ActivityManager$AppTask", "dev.apksim.AppTasks$ShadowSimAppTask", "0"},
+      {"android.os.StatFs", "dev.apksim.ShadowSimStatFs", "0"},
+      {"android.os.BatteryManager", "dev.apksim.ShadowSimBatteryManager", "0"},
+      {"android.app.UiModeManager", "dev.apksim.ShadowSimUiModeManager", "0"},
+      {"android.content.RestrictionsManager", "dev.apksim.EmptyServices$ShadowSimRestrictionsManager", "0"},
+      {"android.app.SearchManager", "dev.apksim.EmptyServices$ShadowSimSearchManager", "0"},
+      {"android.content.pm.LauncherApps", "dev.apksim.EmptyServices$ShadowSimLauncherApps", "0"},
+      {"android.view.translation.TranslationManager", "dev.apksim.EmptyServices$ShadowSimTranslationManager", "0"},
+      {"android.content.pm.PackageInstaller", "dev.apksim.ServiceAnswers$ShadowSimPackageInstaller", "0"},
+      {"android.app.admin.DevicePolicyManager", "dev.apksim.ServiceAnswers$ShadowSimDevicePolicyManager", "0"},
+      {"android.location.LocationManager", "dev.apksim.ServiceAnswers$ShadowSimLocationManager", "0"},
+      {"android.provider.E2eeContactKeysManager", "dev.apksim.ServiceAnswers$ShadowSimContactKeys", "0"},
+      {"android.media.MediaCommunicationManager", "dev.apksim.ServiceAnswers$ShadowSimMediaCommunication", "0"},
+      {"android.view.autofill.AutofillManager", "dev.apksim.ServiceAnswers$ShadowSimAutofillManager", "0"},
+      {"android.os.PerformanceHintManager", "dev.apksim.ServiceAnswers$ShadowSimPerformanceHint", "0"},
   };
 
   @Override

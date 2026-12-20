@@ -33,6 +33,7 @@ open class ComposeApp : Application() {
    */
   override fun attachBaseContext(base: android.content.Context) {
     super.attachBaseContext(base)
+    brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
   }
 
@@ -59,6 +60,8 @@ open class ComposeApp : Application() {
     animScaleAtCreate = android.animation.ValueAnimator.getDurationScale()
     Log.i("ComposeApp", "identity: serial=$serialAtCreate SERIAL=${Build.SERIAL} camera.any=$cameraAnyAtCreate " +
         "model=$modelAtCreate release=${Build.VERSION.RELEASE} bluetooth=$bluetoothOnAtCreate")
+    uiAtCreate = describeUi(this)
+    Log.i("ComposeApp", "ui: $uiAtCreate")
     slotAtCreate = SlotStateActivity.describe(this)
     dataAtCreate = SlotStateActivity.describeData(this)
     if (packageManager.hasSystemFeature(LAUNCH_OVERLAY)) addLaunchOverlay()
@@ -165,6 +168,18 @@ open class ComposeApp : Application() {
     @Volatile var peerAtCreate = false
     /** ValueAnimator's duration scale in onCreate (AnimScaleOptionTest: apksim's --anim-scale holds from before it). */
     @Volatile var animScaleAtCreate: Float? = null
+    /** A setting every device has, in attachBaseContext (DeviceDefaultsTest); null if there was none. */
+    @Volatile var brightnessAtAttach: Int? = null
+    /** [describeUi] in onCreate. */
+    @Volatile var uiAtCreate: String? = null
+
+    /** What kind of device the app is told it is on: an app may decide it is a TV's once, in onCreate. */
+    fun describeUi(c: android.content.Context): String {
+      val ui = c.getSystemService(android.app.UiModeManager::class.java)
+      val info = c.getSystemService(android.app.ActivityManager::class.java).deviceConfigurationInfo
+      return "type=${ui.currentModeType} night=${ui.nightMode} touch=${info.reqTouchScreen} navigation=${info.reqNavigation}"
+    }
+
     @Volatile var androidIdAtCreate: String? = null
     @Volatile var vibrateAtCreate: Int? = null
     @Volatile var providerBeforeCreate = false

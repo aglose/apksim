@@ -95,7 +95,9 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   coroutine awaiting a sticky broadcast or a network callback waited for ever, no exception): `SystemBroadcasts` keeps
   the sticky WIFI_STATE_CHANGED, Wi-Fi NETWORK_STATE_CHANGED, CONNECTIVITY_ACTION (from ConnectivityManager, again on every
   `network offline|online` and HostNetworks install, which publishes nothing under `--network-profile offline`) and
-  ACTION_BATTERY_CHANGED (full, not charging), set before Application.onCreate and the providers InstallState creates,
+  ACTION_BATTERY_CHANGED (full, not charging; BatteryManager reads it: storage-and-device.md "System state an app reads"), and
+  RINGER_MODE_CHANGED (again when `setRingerMode` changes it),
+  ACTION_SCO_AUDIO_STATE_UPDATED (disconnected) and USB_STATE (nothing connected) with an API 37 emulator's extras, set before Application.onCreate and the providers InstallState creates,
   in running instances and every test. `ShadowSimConnectivityManager` runs network callbacks as ConnectivityService
   does: a default callback is owed the active network, requestNetwork and registerBestMatchingNetworkCallback one
   network (the active one if it satisfies the request, else the first that does), registerNetworkCallback every
@@ -124,6 +126,23 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   as a device does; offline: disconnected, rssi -127). Robolectric's stub IWifiManager made getMaxSignalLevel() 0, so code that
   buckets the level as `level / (max / 4)` threw ArithmeticException (issue 96), which an app's coroutine may never
   report. HostNetworks gives the Wi-Fi network's capabilities that (redacted) WifiInfo and signal strength. A tunnel network (VPN) also gets TRANSPORT_WIFI, NOT_METERED, that WifiInfo and signal when the host has a direct interface, as a device's VPN network reports the underlying transports (issue 347); VPN-only without one.
+  `getScanResults` has that access point while connected, with ACCESS_FINE_LOCATION and location on, else nothing (it was
+  null; `startScan` then broadcasts SCAN_RESULTS), `getDhcpInfo` the lease in the active network's LinkProperties (netmask 0,
+  as devices say), blank without one. Capabilities: 2.4 and 5 GHz, WPA3, WEP, Enhanced Open, TLS 1.3 are there; Wi-Fi
+  Direct, Easy Connect, Passpoint and Wi-Fi Display are not, as an app told so would go on to use them. What a test sets
+  through `ShadowWifiManager` (results, lease, `setIs5GHzBandSupported`...) wins. `NetworkDetailsTest`.
+- Every NetworkInfo is made by `NetInfos`: Robolectric's `ShadowNetworkInfo.newInstance` skips the constructor, so
+  `getTypeName()`, `getSubtypeName()` and `getExtraInfo()` were null and `typeName.equals("WIFI")` threw. The first is
+  made before Application.onCreate (the sticky broadcasts): three reflected field writes, no ConnectivityManager class.
+- LinkProperties and bandwidth (`HostNetworks`): the Wi-Fi network has a default route, one DNS server and a DHCP server,
+  route and DHCP server the router's address, taken as the subnet's first, not from the host's routing table, so it can be
+  wrong. The DNS server is the host's first in `/etc/resolv.conf` (IPv4 if it has one), as an app with a resolver of its own
+  sends it packets and a guess need not answer (a Docker bridge's gateway does not); without one there is none. A beamed app,
+  whose packets reach nothing, gets the router's address, not the visitor's resolver. A
+  tunnel (VPN) gets its on-link routes alone. The estimates are 30/12 Mbps on Wi-Fi and 30/15 on LTE, or what `network 3g`,
+  `lossy` or `bandwidth KBPS` leaves when that is lower: `Net.onRateChange` publishes the networks again and callbacks
+  hear onCapabilitiesChanged. Replay changes none of it (the estimates are the conditions', not the recording's);
+  offline there is no network to ask. An estimate a test put in the capabilities itself is left alone.
 - In test runs each test starts with the launch profile and no unmatched requests (`Instrument.RawListener`; a test
   failed for an unmatched request gets a failure bundle with `--bundles`, through `Bundles.listenerFailure`); a test
   changes conditions with `executeShellCommand("apksim network offline")`. Recording launches cold (its sandbox must

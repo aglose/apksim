@@ -1089,7 +1089,6 @@ android.os.Parcel	getGlobalAllocCount()J
 android.os.Parcel	getGlobalAllocSize()J
 android.os.Process	createProcessGroup(II)I
 android.os.Process	freezeCgroupUid(IZ)V
-android.os.Process	getElapsedCpuTime()J
 android.os.Process	getExclusiveCores()[I
 android.os.Process	getFreeMemory()J
 android.os.Process	getGidForName(Ljava/lang/String;)I

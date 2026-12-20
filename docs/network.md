@@ -195,11 +195,12 @@ broadcasts:
   -50 dBm.
 - The app's own `WifiManager.setWifiEnabled` switches Wi-Fi as the command does (after it returns, as the system's
   switch is asynchronous), at any targetSdk as Robolectric allowed it (a device refuses apps targeting 29 and up).
+- **Settings.Global**: `wifi_on` and `mobile_data` follow the radios, and `airplane_mode_on` follows `network offline` (not
+  both radios off), with ACTION_AIRPLANE_MODE_CHANGED; `wifi_on` stays 1 while offline, as Wi-Fi itself stays on.
 
 The bytes still go out the Mac's own network, whichever radio the app is told it has: a weak signal or mobile data does
 not slow anything by itself. Pair them with a condition for that (`network wifi signal level 1` then `network 3g`).
-Not done: a cellular signal strength (TelephonyManager's SignalStrength), roaming, airplane mode's Settings value and
-broadcast, `wifi_on`/`mobile_data` in Settings.Global, Wi-Fi scan results, and a VPN shown over mobile data.
+Not done: a cellular signal strength (TelephonyManager's SignalStrength), roaming, Wi-Fi scan results, and a VPN shown over mobile data.
 
 Profiles: `3g` = 300 ms RTT, 750 kbps down, 250 kbps up; `lossy` = 150 ms RTT ± 100 ms jitter, 2% of connections
 refused, 3% of exchanges reset before their response, 1 Mbps; `latency:MS` and `bandwidth:KBPS` alone; `online` none.

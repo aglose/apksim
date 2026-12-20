@@ -346,6 +346,10 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   lets one app have registered, with AOSP's numbers and exceptions (read in android16-release). Robolectric's services
   keep whatever they get, so a suite that left one default-network callback a test passed here and had its process
   killed on an emulator near its 100th test.
+  - Jobs: one list, by namespace, shared by the JobScheduler of every context, as the system server keeps it
+    (Robolectric's has a list per scheduler object). `forNamespace`, `getPendingJobsInAllNamespaces` and
+    `cancelInAllNamespaces` read it, and the cap counts over all namespaces. Not done: `BackgroundWork` runs only the
+    default namespace's jobs.
   - Network requests: 99 outstanding per uid, the 100th throws `ConnectivityManager.TooManyRequestsException` in the
     caller (`MAX_NETWORK_REQUESTS_PER_UID` is 100, and the service passes its counter 100 - 1). registerNetworkCallback
     (a callback or a PendingIntent), registerDefaultNetworkCallback, registerBestMatchingNetworkCallback and
@@ -397,9 +401,17 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   requests, so under `--permissions grant` an app that asks anyway waited for ever. One a device would show a dialog for
   still waits. The app's own `PackageInfo.requestedPermissionsFlags` and `PackageManager.checkPermission` answer from the
   set `checkSelfPermission` reads (`ShadowSimPackageManager`; Robolectric said granted for anything in the manifest).
-  Not matched: without the permission, LocationManager still answers and `areNotificationsEnabled()` is true
-  (docs/conformance.md), where a device throws or says false. `InstallPermissionsTest`, also with `--grant-permissions
+  Not matched: without the permission, LocationManager still answers (docs/conformance.md), where a device throws. `InstallPermissionsTest`, also with `--grant-permissions
   -e permissions grant`.
+- **Notifications and exact alarms by permission**, in running instances too: `ShadowSimNotificationManager`
+  answers `areNotificationsEnabled` and `getImportance` by the rule notifications are shown by (`Notifications.allowed`: POST_NOTIFICATIONS
+  from target 33), `canUseFullScreenIntent` by its permission and app op, and a device's default policy instead of null.
+  `TimeZones.ShadowSimAlarmManager.canScheduleExactAlarms` is AlarmManagerService's rule: true below target 31, with
+  USE_EXACT_ALARM from 33, else by SCHEDULE_EXACT_ALARM's app op (unset: granted only below 33). A suite that counted on
+  notifications being enabled without the permission has to grant it, as on a device (`--grant-permissions`). What a test sets on
+  the shadows wins, with one exception: `ShadowAlarmManager.setCanScheduleExactAlarms(false)` is also Robolectric's
+  initial value, so an app that holds the permission still may; set the app op instead. Not done: a notification posted without the permission is
+  still in `getActiveNotifications`, and `setExact` without access does not throw. `DeviceDefaultsTest`.
 - `robolectric.windowManager.useRequestedSize`: a window gets the size it asks for, so a Compose Dialog
   (WRAP_CONTENT) is not measured at its width and then at the display's on every traversal (it never got idle).
   Running instances set it too (`SimRunner`'s static block, issue 506): a dialog-themed activity's WRAP_CONTENT window
@@ -548,7 +560,7 @@ Not supported yet: `adb shell am instrument` of a test APK (only of a self-targe
 test-services shell calls. A test that reaches a
 server compiled into the app reaches it from here when the Mac is on that network, where an emulator does not;
 `--no-network` keeps only localhost (127.0.0.1 and ::1).
-The device-difference probe catches framework getters that answer null, a default or an exception where a device gives a real value. One source (`testapks/composeapp/probe/src/shared`, package `dev.apksim.probe`: `DeviceProbe` runs each getter with a 3 s limit on a worker thread that ends, its Looper quit, before the probe returns (a live one keeps `SystemLimits.settled` false), `CommonGetters` the 294 hand-written ones, `Sweep` every system service's getters without arguments and those of the objects an app goes on to, from `SweepList`, which `scripts/gen-probe-sweep.py` writes from android.jar) runs in three contexts: `test` (`DeviceProbeTest#probe`, test app androidTest, skipped without `-e deviceProbe true`, which the scripts pass), and `app` and `activity` (the `:probe` module's app in a running instance, headless, which prints its values and exits). `scripts/gen-device-probe.py -s SERIAL APP TEST PROBE --reboot` makes `testapks/composeapp/device-probe-api37.tsv` (KEY, CONTEXTS, VALUE) from an API 37 emulator with a navigation bar (`hw.mainKeys=no` in the AVD's config.ini, refused without; it installs and uninstalls the three; runs that disagree write nothing), and `scripts/device-probe-check.py APP TEST PROBE [--apksim CMD]` compares apksim's runs with it, null and exceptions first: exit 1 for a difference not in `device-probe-known.tsv` (KEY, CONTEXTS, apksim's value, reason `(a)` can crash or mislead / `(b)` cosmetic or by design) and for a known one that no longer differs, so fixing one means deleting its line or the context it fixed. `device_probe.py` is what the two scripts share. CI's `tests-extra` leg runs it in the image (20 s locally under Rosetta, 9 s of it three timeouts). docs/conformance.md "Device-difference probe" lists today's differences (538 of 2,154 keys, 165 null or an exception); add a probe there when a getter bites an app.
+The device-difference probe catches framework getters that answer null, a default or an exception where a device gives a real value. One source (`testapks/composeapp/probe/src/shared`, package `dev.apksim.probe`: `DeviceProbe` runs each getter with a 3 s limit on a worker thread that ends, its Looper quit, before the probe returns (a live one keeps `SystemLimits.settled` false), `CommonGetters` the 294 hand-written ones, `Sweep` every system service's getters without arguments and those of the objects an app goes on to, from `SweepList`, which `scripts/gen-probe-sweep.py` writes from android.jar) runs in three contexts: `test` (`DeviceProbeTest#probe`, test app androidTest, skipped without `-e deviceProbe true`, which the scripts pass), and `app` and `activity` (the `:probe` module's app in a running instance, headless, which prints its values and exits). `scripts/gen-device-probe.py -s SERIAL APP TEST PROBE --reboot` makes `testapks/composeapp/device-probe-api37.tsv` (KEY, CONTEXTS, VALUE) from an API 37 emulator with a navigation bar (`hw.mainKeys=no` in the AVD's config.ini, refused without; it installs and uninstalls the three; runs that disagree write nothing), and `scripts/device-probe-check.py APP TEST PROBE [--apksim CMD]` compares apksim's runs with it, null and exceptions first: exit 1 for a difference not in `device-probe-known.tsv` (KEY, CONTEXTS, apksim's value, reason `(a)` can crash or mislead / `(b)` cosmetic or by design) and for a known one that no longer differs, so fixing one means deleting its line or the context it fixed. `device_probe.py` is what the two scripts share. CI's `tests-extra` leg runs it in the image (20 s locally under Rosetta, 9 s of it three timeouts). docs/conformance.md "Device-difference probe" lists today's differences (332 of 2,154 keys, 55 null or an exception); add a probe there when a getter bites an app.
 
 ## Code notes
 - `Instrument`, `TestActivities`, `ShadowSimUiAutomation`: `--instrument` test runs, the system server's part of

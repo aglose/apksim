@@ -4,19 +4,24 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.net.IpPrefix;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
+import android.net.RouteInfo;
+import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import org.robolectric.shadows.ShadowNetwork;
 import org.robolectric.shadows.ShadowNetworkCapabilities;
-import org.robolectric.shadows.ShadowNetworkInfo;
 
 /**
  * Shows the app the host's real network interfaces as Android networks. Robolectric's stand-ins have no
@@ -32,6 +37,7 @@ final class HostNetworks {
 
   /** Arms lazy installation on first ConnectivityManager/WifiManager lookup (avoids ~200 android.net/wifi classes when unused). */
   static void arm(Context app) {
+    installed = false;
     pendingApp = app;
   }
 
@@ -57,6 +63,9 @@ final class HostNetworks {
     ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
     var shadow = shadowOf(cm);
     shadow.clearAllNetworks();
+    installed = true;
+    installedDownKbps = downKbps();
+    installedUpKbps = upKbps(false);
     int netId = 100;
     // A device's VPN network carries the underlying network's transports too (WIFI|VPN), and an app classifying the
     // last callback's transports must see Wi-Fi there (issue 347). The underlying one is the first non-tunnel network.
@@ -74,8 +83,7 @@ final class HostNetworks {
       // Bridges and virtual adapters are not the way out.
       if (!tunnel && !isDirect(ni)) continue;
       int type = tunnel ? ConnectivityManager.TYPE_VPN : ConnectivityManager.TYPE_WIFI;
-      NetworkInfo info = ShadowNetworkInfo.newInstance(
-          NetworkInfo.DetailedState.CONNECTED, type, 0, true, NetworkInfo.State.CONNECTED);
+      NetworkInfo info = NetInfos.connected(type);
       // Robolectric finds the active network by its type (getActiveNetwork looks netId TYPE_WIFI up), so the default
       // one gets that netId; otherwise the app was handed Robolectric's own stand-in, which has no capabilities but a
       // transport (no NET_CAPABILITY_INTERNET or VALIDATED, which apps check before going online).
@@ -108,13 +116,18 @@ final class HostNetworks {
         caps.setTransportInfo(SimWifi.connected(false, v4));
         caps.setSignalStrength(Radios.rssi);
       }
+      caps.setLinkDownstreamBandwidthKbps(installedDownKbps);
+      caps.setLinkUpstreamBandwidthKbps(installedUpKbps);
       shadow.setNetworkCapabilities(network, caps);
 
       LinkProperties lp = new LinkProperties();
       lp.setInterfaceName(ni.getName());
       for (InterfaceAddress a : ni.getInterfaceAddresses()) {
         if (a.getAddress().isLinkLocalAddress()) continue;
-        lp.addLinkAddress(new LinkAddress(a.getAddress(), a.getNetworkPrefixLength()));
+        LinkAddress address = new LinkAddress(a.getAddress(), a.getNetworkPrefixLength());
+        lp.addLinkAddress(address);
+        lp.addRoute(new RouteInfo(address, null, ni.getName()));
+        if (!tunnel && a.getAddress() instanceof Inet4Address) lease(lp, a);
       }
       shadow.setLinkProperties(network, lp);
       if (active == null && !tunnel) {
@@ -142,6 +155,78 @@ final class HostNetworks {
       ShadowSimConnectivityManager.rematch();
       SystemBroadcasts.network(context);
     }
+  }
+
+  /**
+   * What DHCP gives a device with this address: the router (the subnet's first address, not asked of the host's routing
+   * table) as its default route and DHCP server, and a DNS server that an app's own resolver can ask.
+   */
+  private static void lease(LinkProperties lp, InterfaceAddress a) {
+    int prefix = a.getNetworkPrefixLength();
+    if (prefix < 1 || prefix > 30 || lp.getDhcpServerAddress() != null) return;
+    byte[] b = a.getAddress().getAddress();
+    int ip = (b[0] & 255) << 24 | (b[1] & 255) << 16 | (b[2] & 255) << 8 | b[3] & 255;
+    int router = (ip & -1 << 32 - prefix) + 1;
+    if (router == ip) router++;  // this machine has the first address
+    try {
+      Inet4Address gateway = (Inet4Address) InetAddress.getByAddress(
+          new byte[] {(byte) (router >> 24), (byte) (router >> 16), (byte) (router >> 8), (byte) router});
+      lp.addRoute(new RouteInfo((IpPrefix) null, gateway, lp.getInterfaceName()));
+      InetAddress dns = BeamSandbox.ON ? gateway : hostDns();
+      if (dns != null) lp.addDnsServer(dns);
+      lp.setDhcpServerAddress(gateway);
+    } catch (java.net.UnknownHostException e) {
+      throw new IllegalStateException(e);  // four bytes are always an address
+    }
+  }
+
+  /**
+   * The first name server the host asks (/etc/resolv.conf, an IPv4 one if it has any), or null. Not the router: a Docker
+   * bridge's answers no DNS, nor do many offices'. A beamed app gets the router instead: its packets reach nothing
+   * anyway, and the host's resolver is not a web site's to know.
+   */
+  private static InetAddress hostDns() {
+    InetAddress found = null;
+    try {
+      for (String line : Files.readAllLines(Path.of("/etc/resolv.conf"), StandardCharsets.ISO_8859_1)) {
+        String[] w = line.trim().split("\\s+");
+        if (w.length < 2 || !w[0].equals("nameserver")) continue;
+        InetAddress a;
+        try {
+          a = InetAddress.ofLiteral(w[1]);
+        } catch (IllegalArgumentException e) {
+          continue;
+        }
+        if (a instanceof Inet4Address) return a;
+        if (found == null && !a.isLinkLocalAddress()) found = a;
+      }
+    } catch (IOException e) {
+      // a host without one: no server is better than one that does not answer
+    }
+    return found;
+  }
+
+  private static volatile boolean installed;
+  /** The rates the installed networks were given: NetConnectivity replaces these, not ones a test set. */
+  static int installedDownKbps, installedUpKbps;
+
+  /** Whether the host's networks are in since the last {@link #arm}: before, a change has nothing to update. */
+  static boolean installed() {
+    return installed;
+  }
+
+  /**
+   * ConnectivityService's estimate of a link: Android's defaults for Wi-Fi and LTE, or the rate `network 3g`, `lossy` or
+   * `bandwidth KBPS` holds the app to when that is lower.
+   */
+  static int downKbps() {
+    int held = dev.apksim.net.Net.downKbps();
+    return held > 0 ? Math.min(held, 30_000) : 30_000;
+  }
+
+  static int upKbps(boolean cellular) {
+    int held = dev.apksim.net.Net.upKbps(), link = cellular ? 15_000 : 12_000;
+    return held > 0 ? Math.min(held, link) : link;
   }
 
   private static boolean isTunnel(NetworkInterface ni) throws java.net.SocketException {

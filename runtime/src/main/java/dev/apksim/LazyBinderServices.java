@@ -13,6 +13,7 @@ import org.robolectric.shadows.ShadowServiceManager;
  *       {@code ServiceManager.getService(name)}.</li>
  *   <li>Defers Health Connect ({@code dev.apksim.health.Health}, 46 {@code android.health.connect.*} classes) until
  *       {@code --health} is passed, the {@code health} command runs, or an app asks for {@code "healthconnect"}.</li>
+ *   <li>Makes the services Robolectric has no binder for ({@link SimServices}) on their first lookup.</li>
  * </ul>
  */
 public final class LazyBinderServices {
@@ -61,10 +62,20 @@ public final class LazyBinderServices {
     }
   }
 
+  /** The services {@link SimServices} has, named here so that a miss on any other name does not load it. */
+  private static IBinder simService(String name) {
+    return switch (name) {
+      case "game", "domain_verification", "midi", "people", "lights", "hardware_properties", "security_state", "serial",
+          "blob_store", "sdk_sandbox", "device_lock", "pcc_sandbox", "file", "uri_grants" ->
+          SimServices.binder(name);
+      default -> null;
+    };
+  }
+
   /** Called by patched {@code ShadowServiceManager.getBinderForService} when a service name is not yet registered. */
   public static IBinder onMiss(String name) {
     if ("netstats".equals(name)) return NetworkStatsService.BINDER;
-    if (!"healthconnect".equals(name)) return null;
+    if (!"healthconnect".equals(name)) return simService(name);
     if (Boolean.TRUE.equals(IN_MISS.get())) return null;
     IN_MISS.set(Boolean.TRUE);
     try {

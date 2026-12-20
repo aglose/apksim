@@ -17,7 +17,7 @@ final class InstallState {
     // --setting, at each test's setup (Robolectric resets the settings between tests); a running instance applied them
     // with its slot's settings already (SlotDevice.take, just before this). Before the ANDROID_ID, so a seeded one wins
     // in both, as one the slot kept does.
-    if (TestActivities.testRun()) SlotDevice.applySeeds(app);
+    if (TestActivities.testRun()) SlotDevice.applySeeds(app, false);
     seedAndroidId(app);
     // The install time apps show (PackageInfo.firstInstallTime/lastUpdateTime): the launch (the app's clock, so --clock moves it), as apksim installs at launch.
     try {

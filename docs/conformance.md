@@ -363,23 +363,22 @@ and `legacyBluetoothPermissionsAllowAScan` (the refusal without the permission i
 `BLUETOOTH_ADMIN`/`BLUETOOTH` below target 31 and assert Ble.java's message; an emulator cannot revoke a normal permission).
 Notifications are not asserted in a test run: `Notifications.allowed()` (shown below target 33, else only with
 POST_NOTIFICATIONS) lives in a running instance and is checked there by `scripts/target-gate-check.sh` (the test app's Notify
-button: the target-36 build is held back, the target-28 one shown); in a test run `areNotificationsEnabled()` is Robolectric's
-default true whatever the target, which is a gap for target 33+.
+button: the target-36 build is held back, the target-28 one shown). `areNotificationsEnabled()` answers by the same rule,
+in test runs too (`ShadowSimNotificationManager`; `DeviceDefaultsTest`).
 
 | Observation (target 28) | API 30 | API 36 | apksim | Layer |
 |---|---|---|---|---|
 | `checkSelfPermission` BLUETOOTH, BLUETOOTH_ADMIN, VIBRATE; CAMERA, ACCESS_FINE_LOCATION, POST_NOTIFICATIONS denied | same | same | same | |
 | `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` | denied | **granted** (split permissions of the legacy ones) | denied | target gate: apksim has no split permissions; `Ble.java` enforces the legacy ones itself, so scans and names behave alike |
 | Adapter name, `startScan` | allowed | allowed | allowed | |
-| `areNotificationsEnabled`; posted notification listed | true; yes | **false; no** (the prompt a channel raises, until accepted) | true; yes | target gate in a running instance (`Notifications.allowed()`, below 33 shown: follows API 30); in a test run Robolectric's default |
-| `canScheduleExactAlarms` | n/a (API 31) | true | **false** | target gate (S, 31: `AlarmManager`): Robolectric's default; apps below S are allowed exact alarms |
+| `areNotificationsEnabled`; posted notification listed | true; yes | **false; no** (the prompt a channel raises, until accepted) | true; yes | target gate in a running instance (`Notifications.allowed()`, below 33 shown: follows API 30), which `areNotificationsEnabled` answers by |
+| `canScheduleExactAlarms` | n/a (API 31) | true | true | target gate (S, 31: `AlarmManager`): apps below S are allowed exact alarms |
 | `getLastKnownLocation("gps")` without the permission | SecurityException | SecurityException | **ok** | ungated: apksim does not enforce location permissions |
 | `getInstalledPackages`, `getPackageInfo("com.android.settings")` | the system's packages | the system's packages | **none** | ungated: apksim has no system apps (visibility filtering starts at target 30, so a target-28 app is meant to see them) |
 | `NetworkSecurityPolicy.isCleartextTrafficPermitted`, `Environment.isExternalStorageLegacy`, `PendingIntent` without a mutability flag | true, false, ok | same | same | not asserted for the last: `ShadowPendingIntent` never throws, so a target-36 app that omits the flag is also fine here (a gap) |
 
-Left, with their mechanisms: split permissions (`InstallState` grants only the permissions an APK lists), exact alarms
-(`ShadowAlarmManager`'s flag is never set from the target), location enforcement, the system package list, PendingIntent
-mutability, `areNotificationsEnabled()` in test runs at target 33+, and the WorkManager observation above.
+Left, with their mechanisms: split permissions (`InstallState` grants only the permissions an APK lists), location
+enforcement, the system package list, PendingIntent mutability, and the WorkManager observation above.
 
 ### CI
 
@@ -468,7 +467,7 @@ status and stdout in a test run; stdout (apksim) and `files/probe.txt` (a device
   an object that is null or throws are not counted, and their known lines not called stale: the object's own line is the difference. `--show-known` prints the known ones in the same
   order, `--draft` lines for the new ones, `--save` and `--from` keep and reread a run.
 - CI's `tests-extra` leg runs it against the image, the only run that pays for the probe. Locally, in the amd64 image under Rosetta, the whole takes 20 s, of which the
-  running app's part, new, is 11 s; 9 s of the 20 are three 3 s timeouts of one getter that blocks for 60 s (below) and go with its fix. On the Mac it takes 13 s.
+  running app's part, new, is 11 s; 9 s of the 20 were three 3 s timeouts of one getter that blocked for 60 s, fixed since. On the Mac it took 13 s.
 - Each run ends after 240 s. One with a `TIMEOUT` that the known list does not have is made once more, since a busy machine can hold a getter past its 3 s.
 - `gen-probe-sweep.py --check` (is `SweepList.kt` what the SDK's android.jar gives) is run by hand, after a `compileSdk` change: it needs that SDK, which the quick checks do not have.
 - The check expects the host to have a network interface: the `conn.*`, `wifi.*` and `obj.network*` keys come from the host's networks.
@@ -478,36 +477,29 @@ Today (Mac; three runs gave the same values):
 
 | Context | Differ | null, exception or no answer | empty default | other | in this context only | (a) |
 |---|---|---|---|---|---|---|
-| `test` | 517 | 148 | 235 | 134 | 31 | 216 |
-| `app` | 501 | 159 | 255 | 87 | 0 | 229 |
-| `activity` | 506 | 161 | 259 | 86 | 6 | 231 |
+| `test` | 318 | 41 | 150 | 127 | 30 | 37 |
+| `app` | 297 | 52 | 161 | 84 | 0 | 48 |
+| `activity` | 301 | 54 | 164 | 83 | 5 | 49 |
 
-538 keys differ in some context, 165 of them null, an exception or no answer. The Linux image has two more (a) in every context, not in the table,
+332 keys differ in some context, 55 of them null, an exception or no answer. The Linux image has two more (a) in every context, not in the table,
 `codec.hevc.decoder` and `codec.vp9.decoder` (VideoToolbox lists them on the Mac). Not fixed here, recorded: the list has each with its reason.
-A running instance is hardly better than a test run: only external storage (`getObbDirs`, `isExternalStorageManager`) is right there and wrong in a
-test run; most of the other test-only ones are permission checks apksim does not make.
+A running instance is hardly better than a test run; most of the test-only differences are permission checks apksim does not make.
 
 (a) Likely to crash or mislead, in every context unless said:
 
 | Area | Difference |
 |---|---|
-| Services | `getSystemService` null for 16 the device has: `app_function`, `app_search`, `blob_store`, `device_lock`, `domain_verification`, `file`, `game`, `hardware_properties`, `lights`, `midi`, `pcc_sandbox`, `people`, `performance_hint`, `sdk_sandbox`, `security_state`, `serial` |
-| Blocks | `TranslationManager.getOnDeviceTranslationSettingsActivityIntent()`, for the framework's own limit of 60 s (nothing answers its request), then null |
-| Throws | NullPointerException: AutofillManager's field classification and user data, `getSession2Tokens` (two services), `getPendingJobsInAllNamespaces`, `getThermalHeadroomThresholds`, `getPasspointConfigurations`, `getAppTaskThumbnailSize`, PackageInstaller's staged sessions, `getOutgoingPersistedUriPermissions`, `getCacheQuotaBytes`; UnsupportedOperationException: `getInstantAppCookie`, `getSuspendedPackageAppExtras`, `getAllPackageInstallerSessions`; `getInstallSourceInfo(self)` NameNotFoundException; with their permissions, `E2eeContactKeysManager`'s self keys (NullPointerException) and `getOwnSelfManagedPhoneAccounts` (IllegalStateException) |
-| Null | `getHdrCapabilities`, `Display.getShape`, `getDhcpInfo`, `getScanResults`, `getNotificationPolicy`, `getApplicationRestrictions`, `NetworkInfo.getTypeName`, `getGnssCapabilities`, the current input method, `AudioManager.getCommunicationDevice`, `getProperty(OUTPUT_SAMPLE_RATE / OUTPUT_FRAMES_PER_BUFFER)`; sticky `RINGER_MODE_CHANGED`, SCO and USB broadcasts |
-| Settings | 37 of the 52 probed keys absent (null: `getInt` throws `SettingNotFoundException`), in a running instance too |
-| Storage | 0 bytes free and in total on the internal and external paths (`StatFs`), in a running instance too; a test run has no external storage (`isExternalStorageManager` throws, no obb folder) |
-| Lists | no input method, no audio devices, no input devices, no app tasks (`.first()` throws) |
-| ActivityManager, Process | every `MemoryInfo` field 0; `deviceConfigurationInfo` all zeros; pid, start times and CPU time 0; `Activity.getTaskId()` 0, `isUiContext()` false |
-| Battery | `BatteryManager` properties at `MIN_VALUE`; the sticky broadcast lacks four extras or has their default |
-| Window | `WindowMetrics.getWindowInsets` without the bars (the activity's root insets are right); `ViewConfiguration.hasPermanentMenuKey()` true; `fontWeightAdjustment` `Integer.MAX_VALUE` |
-| Permissions held | `canScheduleExactAlarms` and `canUseFullScreenIntent` false for an app that declares `USE_EXACT_ALARM` and `USE_FULL_SCREEN_INTENT` |
+| Services | `getSystemService` null for two the device has: `app_search` (the platform's document index is not simulated) and `app_function`, which is indexed by it. The other 14 the probe found answer (docs/internals/robolectric-overrides.md "Services Robolectric lacks") |
+| Throws | with its permission, `getOwnSelfManagedPhoneAccounts` (IllegalStateException) |
+| Null | the current input method |
+| Lists | no input method, no input devices |
+| Activity | `isUiContext()` false |
 | Telephony | no SIM: the line's number, the operator's, voicemail's and service state's getters null with the permission granted |
-| Others | `TrafficStats` -1, `NotificationManager.getImportance()` 0 in a running instance with the permission, `Build.TIME` negative, no encoders, no Opus decoder |
+| Others | `TrafficStats` -1, no encoders, no Opus decoder |
 
 (b) Cosmetic or by design: 48 telephony, telecom and biometric getters, 9 Bluetooth ones and some 38 others that answer where a device throws SecurityException (apksim does not make
 that permission check: an app that forgets to ask works here and crashes there); the `Build` fields (`robolectric`, `unknown`; `--build`); features not simulated (camera without `--camera fake`, microphone, telephony,
-webview, print, picture_in_picture); Wi-Fi, vibrator and Bluetooth capabilities at their default; UiModeManager's mode and night mode 0; accessibility,
-spell checking, widgets, accounts and bubbles, of which there are none; sensor ids; `Debug`'s heap statistics; link bandwidth, DNS servers and routes.
+webview, print, picture_in_picture); Wi-Fi, vibrator and Bluetooth capabilities at their default; a battery that is full and discharging, with nothing plugged in, where the emulator is on AC; no hardware keyboard; no translation service; accessibility,
+spell checking, widgets, accounts and bubbles, of which there are none; sensor ids; `Debug`'s heap statistics.
 
 Not covered: getters with arguments beyond the hand-written ones, services reached through Google Play services or AndroidX, what a getter's value is beyond its class, setters and callbacks.

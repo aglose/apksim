@@ -65,6 +65,11 @@ final class Notifications {
   }
 
   private boolean allowed() {
+    return allowed(app);
+  }
+
+  /** Whether the app's notifications are shown; NotificationManager answers by it too (ShadowSimNotificationManager). */
+  static boolean allowed(Application app) {
     ApplicationInfo info = app.getApplicationInfo();
     return info.targetSdkVersion < 33
         || app.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;

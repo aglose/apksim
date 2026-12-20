@@ -44,6 +44,9 @@ import org.robolectric.RuntimeEnvironment;
  * Supports `;`, `&&`, `||`, quoting and `>`/`>>` into a file; no pipes (pipe on the Mac: `adb shell ... | grep`).
  */
 final class AdbShell {
+  /** The device's kernel: `uname -a` and SecurityStateManager. */
+  static final String KERNEL_VERSION = "6.6.0";
+
   /** A property set with `setprop` in this process, or null (LogTags reads `log.tag.*` from here). */
   static String setProp(String name) {
     return SET_PROPS.get(name);
@@ -399,7 +402,7 @@ final class AdbShell {
         return 0;
       }
       case "uname" -> {
-        print(args.contains("-a") ? "Linux localhost 6.6.0-apksim #1 SMP PREEMPT " + System.getProperty("os.arch") + " Toybox\n"
+        print(args.contains("-a") ? "Linux localhost " + KERNEL_VERSION + "-apksim #1 SMP PREEMPT " + System.getProperty("os.arch") + " Toybox\n"
             : args.contains("-m") ? (HostOs.apkAbi().equals("x86_64") ? "x86_64" : "aarch64") + "\n" : "Linux\n");
         return 0;
       }

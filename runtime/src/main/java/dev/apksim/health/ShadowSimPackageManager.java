@@ -69,6 +69,54 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return "com.google.android.sdksandbox";
   }
 
+  /**
+   * Who installed a package nothing was said about: adb did, so the shell started it and no installer is named, as
+   * `adb install` leaves it (Robolectric: NameNotFoundException, "not installed", the app's own package too). One given
+   * by setInstallerPackageName is named. What a test set (ShadowPackageManager.setInstallSourceInfo) wins, and a
+   * package that is not installed still throws.
+   */
+  @Implementation(minSdk = 30)
+  @Override
+  protected @org.robolectric.annotation.ClassName("android.content.pm.InstallSourceInfo") Object getInstallSourceInfo(
+      String packageName) throws PackageManager.NameNotFoundException {
+    java.util.Map<String, Object> set = org.robolectric.util.ReflectionHelpers.getStaticField(
+        org.robolectric.shadows.ShadowPackageManager.class, "packageInstallSourceInfoMap");
+    if (set.containsKey(packageName) || getInternalMutablePackageInfo(packageName) == null) {
+      return super.getInstallSourceInfo(packageName);
+    }
+    return new android.content.pm.InstallSourceInfo("com.android.shell", null, null, installer(packageName), null,
+        android.content.pm.PackageInstaller.PACKAGE_SOURCE_OTHER);
+  }
+
+  /** The same for the deprecated getter: null for an installed package nobody named an installer of. */
+  @Implementation
+  @Override
+  protected String getInstallerPackageName(String packageName) {
+    if (installer(packageName) == null && getInternalMutablePackageInfo(packageName) != null) return null;
+    return super.getInstallerPackageName(packageName);
+  }
+
+  private static String installer(String packageName) {
+    java.util.Map<String, String> set = org.robolectric.util.ReflectionHelpers.getStaticField(
+        org.robolectric.shadows.ShadowPackageManager.class, "packageInstallerMap");
+    return set.get(packageName);
+  }
+
+  /** No instant app: no cookie (Robolectric's IPackageManager throws for the question). */
+  @Implementation
+  protected byte[] getInstantAppCookie() {
+    return new byte[0];
+  }
+
+  /** Null unless a test suspended the app with extras (setPackagesSuspended); Robolectric's IPackageManager throws here too. */
+  @Implementation(minSdk = 28)
+  protected android.os.Bundle getSuspendedPackageAppExtras() {
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    PackageSetting self = app == null ? null : getPackageSetting(app.getPackageName());
+    android.os.PersistableBundle extras = self == null ? null : self.getSuspendedAppExtras();
+    return extras == null ? null : new android.os.Bundle(extras);
+  }
+
   @Implementation(minSdk = 28)
   protected boolean hasSigningCertificate(String packageName, byte[] certificate, int type) {
     if (type != PackageManager.CERT_INPUT_RAW_X509 && type != PackageManager.CERT_INPUT_SHA256) {

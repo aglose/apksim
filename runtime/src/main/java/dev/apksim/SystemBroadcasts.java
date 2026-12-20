@@ -3,6 +3,9 @@ package dev.apksim;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
@@ -21,7 +24,6 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowAudioManager;
 import org.robolectric.shadows.ShadowInstrumentation;
-import org.robolectric.shadows.ShadowNetworkInfo;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.reflector.Direct;
 import org.robolectric.util.reflector.ForType;
@@ -52,12 +54,16 @@ final class SystemBroadcasts {
   private static final String EXTRA_NETWORK_INFO = "networkInfo";
   private static final String EXTRA_NETWORK_TYPE = "networkType";
 
+  /** com.android.internal.R.drawable.stat_sys_battery: its class has thousands of fields to load before onCreate (DeviceStateTest checks it). */
+  private static final int STAT_SYS_BATTERY = 17304025;
+
   /** The last Wi-Fi state broadcast, for the next one's EXTRA_PREVIOUS_WIFI_STATE. */
   private static int lastWifiState = WIFI_STATE_UNKNOWN;
 
   static void beforeApplicationOnCreate(Context app) {
     lastWifiState = WIFI_STATE_UNKNOWN;
     battery(app);
+    sound(app);
     if (dev.apksim.net.Net.offline() || Radios.custom()) {
       network(app);
     } else {
@@ -70,8 +76,7 @@ final class SystemBroadcasts {
   private static void networkOnlineDefault(Context context) {
     Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
     wifiState(app, WIFI_STATE_ENABLED);
-    NetworkInfo wifi = ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED, TYPE_WIFI, 0,
-        true, NetworkInfo.State.CONNECTED);
+    NetworkInfo wifi = NetInfos.connected(TYPE_WIFI);
     sticky(app, new Intent(ACTION_NETWORK_STATE_CHANGED)
         .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_REPLACE_PENDING)
         .putExtra(EXTRA_NETWORK_INFO, wifi));
@@ -97,8 +102,35 @@ final class SystemBroadcasts {
         .putExtra(BatteryManager.EXTRA_VOLTAGE, 4300)
         .putExtra(BatteryManager.EXTRA_TEMPERATURE, 250)
         .putExtra(BatteryManager.EXTRA_TECHNOLOGY, "Li-ion")
-        .putExtra(BatteryManager.EXTRA_BATTERY_LOW, false);
+        .putExtra(BatteryManager.EXTRA_BATTERY_LOW, false)
+        .putExtra(BatteryManager.EXTRA_ICON_SMALL, STAT_SYS_BATTERY)
+        .putExtra(BatteryManager.EXTRA_CYCLE_COUNT, 10)
+        .putExtra(BatteryManager.EXTRA_CHARGING_STATUS, 0);
     sticky(app, i);
+  }
+
+  /**
+   * What AudioService and UsbDeviceManager sent at boot (copied from an API 37 emulator's): the ringer on, no Bluetooth
+   * headset's SCO link, nothing on the USB port (the battery is not charging). Constant copies, as above: neither
+   * AudioManager nor UsbManager is loaded for it.
+   */
+  private static void sound(Context app) {
+    ringer(app, 2 /* RINGER_MODE_NORMAL */);
+    sticky(app, new Intent("android.media.ACTION_SCO_AUDIO_STATE_UPDATED")
+        .putExtra("android.media.extra.SCO_AUDIO_STATE", 0)
+        .putExtra("android.media.extra.SCO_AUDIO_PREVIOUS_STATE", -1));
+    sticky(app, new Intent("android.hardware.usb.action.USB_STATE")
+        .addFlags(Intent.FLAG_RECEIVER_REPLACE_PENDING | Intent.FLAG_RECEIVER_FOREGROUND)
+        .putExtra("connected", false)
+        .putExtra("host_connected", false)
+        .putExtra("configured", false)
+        .putExtra("unlocked", false));
+  }
+
+  private static void ringer(Context app, int mode) {
+    sticky(app, new Intent("android.media.RINGER_MODE_CHANGED")
+        .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_REPLACE_PENDING)
+        .putExtra("android.media.EXTRA_RINGER_MODE", mode));
   }
 
   /**
@@ -115,8 +147,7 @@ final class SystemBroadcasts {
     boolean connected = active != null && active.isConnected();
     if (wm != null) wifiState(app, Radios.wifiState());
     NetworkInfo wifi = connected && active.getType() == ConnectivityManager.TYPE_WIFI ? active
-        : ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.DISCONNECTED, ConnectivityManager.TYPE_WIFI, 0,
-            false, NetworkInfo.State.DISCONNECTED);
+        : NetInfos.disconnected(TYPE_WIFI, false);
     sticky(app, new Intent(WifiManager.NETWORK_STATE_CHANGED_ACTION)
         .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY | Intent.FLAG_RECEIVER_REPLACE_PENDING)
         .putExtra(WifiManager.EXTRA_NETWORK_INFO, wifi));
@@ -151,7 +182,7 @@ final class SystemBroadcasts {
    * Kept as the action's sticky broadcast, and sent to the receivers registered for it now. With none (before
    * onCreate) it is only kept: Robolectric prints every broadcast it sends to stderr, and each test would print four.
    */
-  @SuppressWarnings({"deprecation", "unchecked"})
+  @SuppressWarnings("deprecation")
   private static void sticky(Context app, Intent intent) {
     boolean listened = false;
     if (app instanceof Application a) {
@@ -161,16 +192,30 @@ final class SystemBroadcasts {
     }
     if (!listened) {
       try {
-        Object shadow = Shadow.extract(ShadowInstrumentation.getInstrumentation());
-        Field f = ShadowInstrumentation.class.getDeclaredField("stickyIntents");
-        f.setAccessible(true);
-        ((Map<String, Intent>) f.get(shadow)).put(intent.getAction(), intent);
+        stickies().put(intent.getAction(), intent);
         return;
       } catch (ReflectiveOperationException | RuntimeException e) {
         // Robolectric's field moved: send it, as below
       }
     }
     app.sendStickyBroadcast(intent);  // Robolectric keeps it, then delivers it to the receivers registered now
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Intent> stickies() throws ReflectiveOperationException {
+    Object shadow = Shadow.extract(ShadowInstrumentation.getInstrumentation());
+    Field f = ShadowInstrumentation.class.getDeclaredField("stickyIntents");
+    f.setAccessible(true);
+    return (Map<String, Intent>) f.get(shadow);
+  }
+
+  /** The action's sticky broadcast as it is now (apksim's, or one the app or a test sent since), or null. */
+  static Intent lastSticky(String action) {
+    try {
+      return stickies().get(action);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
   }
 
   /**
@@ -214,6 +259,17 @@ final class SystemBroadcasts {
       }
     }
 
+    /** AudioService broadcasts a ringer mode that changed, and keeps it for the next receiver. */
+    @Implementation
+    @Override
+    protected void setRingerMode(int mode) {
+      int before = getRingerMode();
+      super.setRingerMode(mode);
+      if (getRingerMode() == before) return;
+      Context app = org.robolectric.RuntimeEnvironment.getApplication();
+      if (app != null) new Handler(Looper.getMainLooper()).post(() -> ringer(app, mode));
+    }
+
     @Implementation
     @Override
     protected void setStreamVolume(int stream, int index, int flags) {
@@ -226,7 +282,8 @@ final class SystemBroadcasts {
       int before = super.getStreamVolume(stream);
       boolean muted = isStreamMute(stream);
       int max = getStreamMaxVolume(stream);
-      if (running() && max > 0) index = Math.max(getStreamMinVolume(stream), Math.min(max, index));
+      if (running() && max > 0) index = Math.min(max, index);
+      index = Math.max(getStreamMinVolume(stream), index);
       super.setStreamVolume(stream, index, flags);
       if (running()) {
         // As AudioService.onSetStreamVolume: a non-zero volume unmutes a muted stream, and 0 mutes it.
@@ -320,8 +377,160 @@ final class SystemBroadcasts {
           .putExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", before));
     }
 
+    // What the device has, where Robolectric has nothing until a test says so: a setter below marks its value as the
+    // test's, and then Robolectric's answer stands, an empty list too.
+    private boolean minVolumeSet, outputsSet, callDevicesSet;
+
+    /** A call and an alarm cannot be silenced: 1, as AudioService.MIN_STREAM_VOLUME. */
+    @Implementation
+    @Override
+    protected int getStreamMinVolume(int stream) {
+      int min = super.getStreamMinVolume(stream);
+      boolean one = stream == AudioManager.STREAM_VOICE_CALL || stream == AudioManager.STREAM_ALARM;
+      return one && min == 0 && !minVolumeSet ? 1 : min;
+    }
+
+    @Override
+    public void setStreamMinVolume(int min) {
+      minVolumeSet = true;
+      super.setStreamMinVolume(min);
+    }
+
+    /** The output's rate and buffer, which audio engines size theirs by: AudioSystem's natives have neither here. */
+    @Implementation
+    protected String getProperty(String key) {
+      if (AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE.equals(key)) return Integer.toString(AudioDevices.SAMPLE_RATE);
+      if (AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER.equals(key)) return Integer.toString(AudioDevices.FRAMES_PER_BUFFER);
+      return Reflector.reflector(AudioManagerReflector.class, real).getProperty(key);
+    }
+
+    @Implementation
+    @Override
+    public AudioDeviceInfo[] getDevices(int flags) {
+      AudioDeviceInfo[] set = super.getDevices(flags);
+      if (outputsSet || (flags & AudioManager.GET_DEVICES_OUTPUTS) == 0) return set;
+      java.util.List<AudioDeviceInfo> all = new java.util.ArrayList<>(java.util.Arrays.asList(set));
+      all.addAll(AudioDevices.outputs());
+      return all.toArray(new AudioDeviceInfo[0]);
+    }
+
+    @Override
+    public void setOutputDevices(java.util.List<AudioDeviceInfo> devices) {
+      outputsSet = true;
+      super.setOutputDevices(devices);
+    }
+
+    @Override
+    public void addOutputDevice(AudioDeviceInfo device, boolean notify) {
+      outputsSet = true;
+      super.addOutputDevice(device, notify);
+    }
+
+    @Override
+    public void removeOutputDevice(AudioDeviceInfo device, boolean notify) {
+      outputsSet = true;
+      super.removeOutputDevice(device, notify);
+    }
+
+    /** What plays these attributes: a call the communication device, the rest the speaker. */
+    @Implementation(minSdk = 33)
+    @Override
+    protected java.util.List<AudioDeviceInfo> getAudioDevicesForAttributes(AudioAttributes attributes) {
+      java.util.List<AudioDeviceInfo> set = super.getAudioDevicesForAttributes(attributes);
+      if (outputsSet || !set.isEmpty()) return set;
+      boolean call = attributes.getUsage() == AudioAttributes.USAGE_VOICE_COMMUNICATION;
+      AudioDeviceInfo to = call ? getCommunicationDevice() : AudioDevices.speaker();
+      return to == null ? set : java.util.List.of(to);
+    }
+
+    @Implementation(minSdk = 31)
+    @Override
+    protected java.util.List<AudioDeviceInfo> getAvailableCommunicationDevices() {
+      return callDevicesSet ? super.getAvailableCommunicationDevices() : AudioDevices.outputs();
+    }
+
+    @Override
+    public void setAvailableCommunicationDevices(java.util.List<AudioDeviceInfo> devices) {
+      callDevicesSet = true;
+      super.setAvailableCommunicationDevices(devices);
+    }
+
+    @Override
+    public void addAvailableCommunicationDevice(AudioDeviceInfo device, boolean notify) {
+      callDevicesSet = true;
+      super.addAvailableCommunicationDevice(device, notify);
+    }
+
+    @Override
+    public void removeAvailableCommunicationDevice(AudioDeviceInfo device, boolean notify) {
+      callDevicesSet = true;
+      super.removeAvailableCommunicationDevice(device, notify);
+    }
+
+    /** The device the app chose; with none chosen the speaker while speakerphone is on, else the device's own choice. */
+    @Implementation(minSdk = 31)
+    @Override
+    protected AudioDeviceInfo getCommunicationDevice() {
+      AudioDeviceInfo chosen = super.getCommunicationDevice();
+      if (chosen != null || callDevicesSet) return chosen;
+      return isSpeakerphoneOn() ? AudioDevices.speaker() : AudioDevices.forCall();
+    }
+
+    /**
+     * Speakerphone and the communication device are one choice, as in AudioDeviceBroker: choosing the speaker turns
+     * speakerphone on, another device turns it off; setSpeakerphoneOn(true) replaces the device chosen before, and false ends the
+     * speaker's choice only, so a headset chosen stays; listeners
+     * hear of the device when it changes, on their executors.
+     */
+    @Implementation(minSdk = 31)
+    @Override
+    protected boolean setCommunicationDevice(AudioDeviceInfo device) {
+      AudioDeviceInfo before = getCommunicationDevice();
+      if (!super.setCommunicationDevice(device)) return false;
+      super.setSpeakerphoneOn(device != null && device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+      callDeviceChanged(before);
+      return true;
+    }
+
+    @Implementation(minSdk = 31)
+    @Override
+    protected void clearCommunicationDevice() {
+      AudioDeviceInfo before = getCommunicationDevice();
+      super.clearCommunicationDevice();
+      super.setSpeakerphoneOn(false);
+      callDeviceChanged(before);
+    }
+
+    @Implementation
+    @Override
+    protected void setSpeakerphoneOn(boolean on) {
+      AudioDeviceInfo before = getCommunicationDevice();
+      AudioDeviceInfo chosen = super.getCommunicationDevice();
+      if (on || chosen != null && chosen.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) super.clearCommunicationDevice();
+      super.setSpeakerphoneOn(on);
+      callDeviceChanged(before);
+    }
+
+    /** The devices there are, posted to the handler (the main thread's without one) as AudioManager does; Robolectric calls from in here. */
+    @Implementation
+    @Override
+    protected void registerAudioDeviceCallback(AudioDeviceCallback callback, Handler handler) {
+      java.util.Set<AudioDeviceCallback> callbacks = ReflectionHelpers.getField(this, "audioDeviceCallbacks");
+      if (callback == null || !callbacks.add(callback)) return;
+      AudioDeviceInfo[] now = getDevices(AudioManager.GET_DEVICES_ALL);
+      (handler != null ? handler : new Handler(Looper.getMainLooper())).post(() -> callback.onAudioDevicesAdded(now));
+    }
+
+    private void callDeviceChanged(AudioDeviceInfo before) {
+      AudioDeviceInfo now = getCommunicationDevice();
+      if (!java.util.Objects.equals(before, now)) callOnCommunicationDeviceChangedListeners(now);
+    }
+
     @ForType(AudioManager.class)
     interface AudioManagerReflector {
+      @Direct
+      String getProperty(String key);
+
       @Direct
       void adjustSuggestedStreamVolume(int direction, int suggestedStream, int flags);
 

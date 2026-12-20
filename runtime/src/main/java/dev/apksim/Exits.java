@@ -60,6 +60,11 @@ public final class Exits {
     if (!FINISHED_BY.containsKey(a)) FINISHED_BY.put(a, new Throwable("Activity." + call + "()"));
   }
 
+  /** The same for a call that is carried out later (AppTask's): {@code by} was made where the app called, and names it. */
+  static void finishing(Activity a, Throwable by) {
+    FINISHED_BY.putIfAbsent(a, by);
+  }
+
   /** The exit line's reason once the last activity, {@code a}, finished. */
   static String lastActivityFinished(Activity a) {
     if (a == null) return "no activity left";
@@ -129,7 +134,7 @@ public final class Exits {
 
   /** Running instances only (SimRunner adds it outside test runs): a kill of the app's own process ends it. */
   @Implements(android.os.Process.class)
-  public static class ShadowKillableProcess extends ShadowProcess {
+  public static class ShadowKillableProcess extends ShadowSimProcess {
     @Implementation
     protected static void killProcess(int pid) {
       if (pid == android.os.Process.myPid()) killed("Process.killProcess(myPid())");

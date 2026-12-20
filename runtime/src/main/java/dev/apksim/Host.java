@@ -144,6 +144,24 @@ public class Host {
     return h != null && h.controls != null && h.controls.backToHome(a);
   }
 
+  /** The running instance's activities, bottom first (empty without a Host). Any thread: a copy taken while the loop changes the stack may miss that change. */
+  static List<Activity> activities() {
+    Host h = current;
+    List<Activity> out = new ArrayList<>();
+    if (h == null) return out;
+    Object[] topFirst = h.stack.toArray();
+    for (int i = topFirst.length - 1; i >= 0; i--) {
+      if (topFirst[i] instanceof ActivityController<?> c && c.get() != null) out.add((Activity) c.get());
+    }
+    return out;
+  }
+
+  /** AppTask.moveToFront (AppTasks): the app comes back from the home screen; the lock screen stays. Main thread. */
+  static void taskToFront() {
+    Host h = current;
+    if (h != null && h.controls != null) h.controls.taskToFront();
+  }
+
   /** Whether scripted input is still waiting to be dispatched. Main thread only. */
   static boolean inputQueued() {
     Host h = current;
@@ -1660,6 +1678,7 @@ public class Host {
     Object shadow = org.robolectric.shadow.api.Shadow.extract(android.view.ViewConfiguration.get(app));
     ReflectionHelpers.setField(shadow, "touchSlop", touch);
     ReflectionHelpers.setField(shadow, "pagingTouchSlop", touch * 2);
+    org.robolectric.shadows.ShadowViewConfiguration.setHasPermanentMenuKey(false);  // again: the last test may have set it
   }
 
   /** Honours startActivity() and finish(), which the framework leaves to the system server. */

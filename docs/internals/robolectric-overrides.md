@@ -52,6 +52,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   for a codec made by type (a type with no codec here gets a made-up name, `apksim.opus.decoder`; `FrameworkNativesTest`, which failed before). The eighth, `SharedMemory.nSetProt`,
   showed in a local run of the arm64 image, not in those 36 (`FastNativeLoader.saveFontMapAsync` serializes the font map). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
   `CallSiteCheck` covers counting, the baseline and both bindings.
+- `org.robolectric.shadows.ShadowSimDisplayManagerGlobal` (host.md) is apksim's subclass, not a copy: it overrides
+  `ShadowDisplayManagerGlobal.addDisplay` and `changeDisplay`. Check both still exist at a Robolectric upgrade (the
+  `@Override`s fail the build).
 - **Replaced shadows and the classes below them** (issue 898): an object has one shadow, of its own class or the
   nearest superclass with one, and a method is called on the shadow class of the class that declares it. So when
   `SimRunner` replaces the shadow of a class, Robolectric's shadows of its subclasses must be replaced too, with ones that
@@ -155,7 +158,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     (and `nativeInit` with 37's arguments).
   - `SimRunner.setUpApplicationState` turns 37's lock-free MessageQueue off (`setUseDeliQueue(false)`): it leaves
     `mMessages` empty, which `settle`, the crawler and `Host` read, so `settle` answered while a message was due.
-  - `ShadowSimViewConfiguration`: the framework's own timeouts.
+  - `ShadowSimViewConfiguration`: the framework's own timeouts, and no permanent menu key.
   - `CppAssetManager2.Theme.SetTo` between two AssetManagers maps cookies and package ids and leaves out what the
     destination cannot resolve, as AOSP has since Android 11 (`setToAcrossAssetManagers`); both managers first take the
     framework's packages as they are now, or a copy into the first context of a second language lost every framework
@@ -247,3 +250,30 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   subclasses (`roboDupPruned=12742`), and `scripts/relocate-libs.java` upgrades pre-Java-6 library classes (`< 50`) to
   `V1_8` with `JSRInlinerAdapter` + `COMPUTE_FRAMES` so JDK 24 CDS archives `javax.inject`, `junit`, `hamcrest`,
   `sqlite4java`, and `asm`. Re-copy and re-apply at every Robolectric upgrade.
+
+## Services Robolectric lacks
+
+The device-difference probe (docs/conformance.md) found 16 system services `getSystemService` gave null for, and getters
+that threw because a proxy without a service answered null for an object or a list. An app's `getSystemService(X)!!` or the
+first call on the manager then crashed. The answers below were compared with an API 37 emulator.
+
+- `SimServices` has the binders: `LazyBinderServices.onMiss` asks it on a service's first lookup, so nothing is built at
+  launch. Each extends the AIDL interface's `Default` and answers what a phone with nothing of that kind answers: game
+  (mode, configuration), domain_verification (the web links the manifest declares), midi (no devices), people (conversation
+  statuses), lights (none), hardware_properties, security_state (patch levels, kernel), serial (no ports), blob_store,
+  sdk_sandbox (no sandbox to load into: the documented load error), device_lock, pcc_sandbox, file, uri_grants,
+  media_communication. `reset()` drops them between tests.
+- `SimBlobStore` is a working blob store: sessions, the digest check on commit, leases and their quota. Blobs are temporary
+  files that live as long as the process and are not shared between instances.
+- `ServiceAnswers` holds the shadows for managers whose answer is not a binder's: performance hints (sessions are accepted
+  and their reports dropped), PackageInstaller's staged sessions, GnssCapabilities, the managed subscriptions policy, contact
+  keys (the permission check, then nothing stored) and AutofillManager's user data and field classification (no service:
+  empty). Values a test sets win. `VolumeKeys` answers `getSession2Tokens`.
+- `SystemFeatures` lists `android.software.midi` and `android.software.device_lock` for handhelds, as the emulator does.
+- Left null: `app_search` (the platform's document index is not simulated; a service that failed every session would be no
+  better) and `app_function`, which is indexed by it.
+- Not done: the app's own MidiDeviceService and MediaSession2 sessions are not listed; `createHintSession` accepts another
+  process's thread ids (a device gives null); security_state has no WebView or module keys; conversation statuses end with
+  the process.
+- `SystemServiceManagersTest` and `ServiceAnswersTest` in the test app's suite state the behaviour; the latter's
+  `theHeadroomFollowsTheThermalStatus` needs apksim's `thermal` command and is skipped on a device.

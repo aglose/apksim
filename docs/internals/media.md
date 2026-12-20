@@ -211,6 +211,20 @@ under `--no-autofill`, which keeps only the owner's file out: serve and beam tab
 accounts), and the instance logs its length, not its text (`serve-check.py` signs `apksim://login` in from a tab). Never read,
 print or edit the owner's file, and never type the owner's password: if it is missing, ask the owner.
 
+## Audio devices
+`AudioDevices` and `SystemBroadcasts.ShadowSimAudioManager`, in test runs and running instances. `getDevices` lists a
+built-in speaker and, on a phone or foldable, an earpiece; no input, as there is no microphone (`android.hardware.microphone`
+is false). Output is 48000 Hz, 512 frames at a time (CoreAudio's default I/O buffer): PROPERTY_OUTPUT_SAMPLE_RATE and
+PROPERTY_OUTPUT_FRAMES_PER_BUFFER, which were null, and `AudioTrack.getNativeOutputSampleRate`, which was 0. A call goes
+to the earpiece (the speaker without one) until the app chooses: `setCommunicationDevice(speaker)` and
+`setSpeakerphoneOn(true)` are one choice, as in AudioDeviceBroker, and OnCommunicationDeviceChangedListener hears it; `setSpeakerphoneOn(false)` ends the speaker's
+choice only, and a headset chosen stays (AudioDeviceBroker, read, not run on a device with one). The
+choice is kept per AudioManager (per context), speakerphone for all. Alarm and voice-call volume stop at 1. Robolectric's
+setters win, an empty list too. `AudioDevicesTest` (three of its tests pass on the emulator too). `registerAudioDeviceCallback` posts the devices there are
+to its handler (the main thread's without one), as a device; Robolectric called back from inside it. Not done: the route does not change what is heard,
+`AudioTrack.getRoutedDevice`, devices coming and going (Bluetooth, a headset); those a test
+adds through Robolectric's shadow are still told from inside its call, not on the handler.
+
 ## Camera
 `--camera fake` (`Cameras`, issue 219; `fake=IMAGE` for a still image, resolved like any path) declares
 android.hardware.camera, camera.any and camera.front and lists two cameras in CameraManager, as an emulator: "0" back

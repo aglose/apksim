@@ -139,6 +139,7 @@ public final class Net {
   /** Unmatched replay requests since launch or the current test started (docs/network.md "Matching"). */
   static final List<String> unmatched = new CopyOnWriteArrayList<>();
   private static final List<Consumer<Boolean>> offlineListeners = new CopyOnWriteArrayList<>();
+  private static final List<Runnable> rateListeners = new CopyOnWriteArrayList<>();
 
   // ------------------------------------------------------------------ setup
 
@@ -545,6 +546,25 @@ public final class Net {
     return conditions.offline();
   }
 
+  /** {@code network offline} was chosen, as airplane mode is; false when only both radios are off. */
+  public static boolean airplane() {
+    return chosen.offline();
+  }
+
+  /** Called when the conditions' bandwidth changes while online (ConnectivityManager's estimates). */
+  public static void onRateChange(Runnable l) {
+    rateListeners.add(l);
+  }
+
+  /** The rate the conditions hold the app to, each way in kbps; 0: none. */
+  public static int downKbps() {
+    return conditions.downKbps();
+  }
+
+  public static int upKbps() {
+    return conditions.upKbps();
+  }
+
   static void setConditions(Conditions c) {
     chosen = c;
     apply(radiosDown ? Conditions.OFFLINE : c);
@@ -588,6 +608,8 @@ public final class Net {
     if (was != c.offline()) {
       flushDnsCache();
       for (Consumer<Boolean> l : offlineListeners) l.accept(c.offline());
+    } else if (before.downKbps() != c.downKbps() || before.upKbps() != c.upKbps()) {
+      for (Runnable l : rateListeners) l.run();
     }
   }
 
