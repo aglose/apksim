@@ -2,10 +2,13 @@ package dev.apksim.composeapp
 
 import android.animation.ValueAnimator
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.assertion.ViewAssertions.matches
@@ -18,6 +21,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -104,6 +109,43 @@ class RealTimeClockTest {
       assertTrue("round $i: the main thread read $main ns after a worker read $worker", main >= worker)
       assertTrue("round $i: the main thread read $mainUptime ms after a worker read $workerUptime", mainUptime >= workerUptime)
       Thread.sleep(1)
+    }
+  }
+
+  /**
+   * Launches while the main thread and a worker answer each other's messages, as a screen that loads in steps does: each
+   * launch still waits for its first frame. An answer that arrived just as the looper looked at its queue once ended the
+   * launch's idle before that frame, and the activity had no view root (issue 944). The answers' delay is swept, as the
+   * moment that failed is a few microseconds long.
+   */
+  @Test
+  fun aLaunchWaitsForItsFirstFrameWhileAWorkerAnswers() {
+    assumeTrue(!onApksim || InstrumentationRegistry.getArguments().getString("realtimeClock") == "true")
+    val main = Handler.createAsync(Looper.getMainLooper())
+    repeat(150) { i ->
+      val asked = AtomicInteger(1)
+      val done = AtomicBoolean()
+      val worker = thread {
+        var answered = 0
+        while (!done.get()) {
+          if (asked.get() == answered) {
+            Thread.onSpinWait()
+            continue
+          }
+          answered = asked.get()
+          val until = System.nanoTime() + i * 2_000L
+          while (System.nanoTime() < until) Thread.onSpinWait()
+          main.post { asked.incrementAndGet() }
+        }
+      }
+      try {
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+          scenario.onActivity { assertTrue("launch $i was laid out", it.window.decorView.isLaidOut) }
+        }
+      } finally {
+        done.set(true)
+        worker.join()
+      }
     }
   }
 

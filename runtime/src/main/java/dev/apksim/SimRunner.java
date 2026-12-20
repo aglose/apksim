@@ -338,6 +338,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (TestActivities.testRun()) AdbServer.frameworkReady();
       if (RealTimeClock.requested()) RealTimeClock.startTest();  // after: Looper needs Robolectric's configuration
       if (Uia.on()) Uia.startTest();  // --uia engine: accessibility is off again until this test uses UiAutomation
+      initJniConstants();
       Timing.detail("setup-app-state-done");
       if (System.getProperty("apksim.instrument") == null) return;
       AppCallbacks.carryOver(RuntimeEnvironment.getApplication());  // its startup is over: what it replaced goes
@@ -355,7 +356,6 @@ public class SimRunner extends RobolectricTestRunner {
       }
       // The arguments the suite's runner passed on, once its onCreate has run (TestRunnerSetup), as on a device.
       InstrumentationRegistry.registerInstance(InstrumentationRegistry.getInstrumentation(), TestRunnerSetup.arguments(args));
-      initJniConstants();
       useTestApkContext();
       SimTestStorage.install();
       TestRunnerSetup.beforeFirstTest();
@@ -444,21 +444,27 @@ public class SimRunner extends RobolectricTestRunner {
 
     /**
      * The framework's natives cache java.io/java.nio classes (JniConstants) on first use, in a pthread_once. Run from
-     * a coroutine worker (ImageDecoder.nCreateFd under Coil, the first use in one app's test run), the lookup failed
-     * and the process aborted ("Class not found: java/nio/ShortBuffer"); from the main thread it works. Host meets
-     * it on the main thread first; a test run does it here, before any test starts threads.
+     * a worker, the lookup has failed and the process aborted: a coroutine worker in a test run (ImageDecoder.nCreateFd
+     * under Coil, "Class not found: java/nio/ShortBuffer"), and a running instance under `apksim serve` as its first
+     * frame was sent ("java/nio/LongBuffer", issue 945; rare, why the lookup fails is not known). So every run does it
+     * here, once a process, on the main thread before the app's screens start (in a standby, before any launch), with
+     * the classes loaded first, which leaves the native lookup nothing to load.
      */
     private static void initJniConstants() {
       if (jniConstantsReady) return;
       jniConstantsReady = true;
       try {
+        for (String c : new String[] {"Buffer", "ByteBuffer", "CharBuffer", "DoubleBuffer", "FloatBuffer", "IntBuffer",
+            "LongBuffer", "ShortBuffer"}) {
+          Class.forName("java.nio." + c, true, android.graphics.BitmapFactory.class.getClassLoader());
+        }
         java.io.File f = java.io.File.createTempFile("jniconstants", ".bin");
         try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
           android.graphics.BitmapFactory.decodeFileDescriptor(in.getFD());  // empty file: null, after the cache is filled
         } finally {
           f.delete();
         }
-      } catch (java.io.IOException e) {
+      } catch (java.io.IOException | ClassNotFoundException e) {
         System.err.println("[apksim] JniConstants warm-up failed: " + e);
       }
     }
@@ -546,6 +552,8 @@ public class SimRunner extends RobolectricTestRunner {
           "dev.apksim.RealTimeClock$ShadowRealTimeSystemClock", false);
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.view.DisplayEventReceiver",
           "dev.apksim.RealTimeClock$ShadowRealTimeDisplayEventReceiver", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.TestLooperManager",
+          "dev.apksim.RealTimeClock$ShadowRealTimeTestLooperManager", true);
       if (REPEAT_FOREVER) {  // frames at vsyncs: INFINITE can mean it
         org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.animation.ValueAnimator",
             "dev.apksim.ShadowRepeatingAnimator", false);

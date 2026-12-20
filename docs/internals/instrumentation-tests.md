@@ -328,6 +328,9 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   nothing due behind it counts as idle, as on a device; neither a message at the head between frames nor work due
   behind one barrier starts that streak again (issue 131: a 16 ms ticker made an Espresso swipe's nested idle wait
   frame after frame until the test's timeout; `RealTimeSwipeTest`), and
+  that wait comes before the looper peeks at its queue (`ShadowRealTimeTestLooperManager`), not in the clock read after
+  the peek, where a worker's message posted between the two ended the idle without the frame and a launch had no view
+  root (issue 944; `RealTimeClockTest#aLaunchWaitsForItsFirstFrameWhileAWorkerAnswers`), and
   anything moving the clock past real time (idleFor, SystemClock.sleep) waits for it. Off, nothing is registered.
   The test app's suite takes 13 s with it against 5.6 s (`RealTimeClockTest`, run with `-e realtimeClock true`).
   Short waits (`waitOutBarrier`, the wait for real time after `idleFor`, `pumpFor`'s steps) sleep only up to a margin
@@ -353,7 +356,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   four `--isolate` processes load a library another was rewriting (`NoClassDefFoundError` for a bundled SQLite
   driver's native library, on the first test after a rebuild).
 - The framework's 8 dp touch slop (`Host.useDeviceGestureThresholds`), JniConstants warmed on the main thread (Coil's
-  ImageDecoder on a worker aborted the process), and receivers registered before a test's reset can be unregistered
+  ImageDecoder on a worker aborted the process; running instances too since issue 945, where `apksim serve`'s first
+  frame did), and receivers registered before a test's reset can be unregistered
   (WebRTC's NetworkMonitor, a static, aborted at teardown otherwise).
 - Before Application.onCreate, as installing and ActivityThread do (`InstallState`, in running instances too: see
   "Simulator features"): `Settings.Secure.ANDROID_ID` is set

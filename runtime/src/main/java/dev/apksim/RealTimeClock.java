@@ -4,16 +4,21 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
+import android.os.TestLooperManager;
 import android.view.DisplayEventReceiver;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ApksimClock;
 import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowDisplayEventReceiver;
 import org.robolectric.shadows.ShadowPausedSystemClock;
 import org.robolectric.shadows.ShadowSystemClock;
+import org.robolectric.util.reflector.Direct;
+import org.robolectric.util.reflector.ForType;
+import org.robolectric.util.reflector.Reflector;
 
 /**
  * `--realtime-clock` (-Dapksim.realtimeClock=true), for test runs: the simulated clock follows real time instead of
@@ -350,7 +355,34 @@ final class RealTimeClock {
     catchUp();
   }
 
-  /** Whether this clock read is the paused looper's own, as it decides whether its next message is due. */
+  /**
+   * TestLooperManager.peekWhen, with which Robolectric's paused looper looks at its queue (ShadowPausedLooper
+   * .getNextExecutableMessage), waiting out a barrier's frame first; registered only with the switch on. Before the
+   * look, not in the clock read that follows it: the looper compares the time it peeked with that read, so a message a
+   * worker posted between the two ended the idle with the frame still to come. The wait saw a message already due and
+   * did not wait, the looper still had the frame's time, and a launch went on without a view root (issue 944).
+   */
+  @Implements(TestLooperManager.class)
+  public static class ShadowRealTimeTestLooperManager {
+    @RealObject private TestLooperManager self;
+
+    @Implementation
+    protected Long peekWhen() {
+      if (on && !catchingUp && Thread.currentThread() == main && looperPeek()) {
+        catchUp();
+        waitOutBarrier();
+      }
+      return Reflector.reflector(TestLooperManagerReflector.class, self).peekWhen();
+    }
+  }
+
+  @ForType(TestLooperManager.class)
+  interface TestLooperManagerReflector {
+    @Direct
+    Long peekWhen();
+  }
+
+  /** Whether this look at the queue is the paused looper's own, as it decides whether its next message is due. */
   private static boolean looperPeek() {
     return StackWalker.getInstance().walk(frames -> frames.limit(8).anyMatch(f ->
         f.getMethodName().equals("getNextExecutableMessage") && f.getClassName().endsWith("ShadowPausedLooper")));
@@ -362,7 +394,6 @@ final class RealTimeClock {
     @Implementation
     protected static long uptimeMillis() {
       catchUp();
-      if (on && !catchingUp && Thread.currentThread() == main && looperPeek()) waitOutBarrier();
       return readNanos(ApksimClock.uptimeNanos(), simBaseNanos) / 1_000_000L;
     }
 
