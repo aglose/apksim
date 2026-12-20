@@ -182,6 +182,11 @@ public final class MediaStoreProvider extends ContentProvider {
     } catch (IOException | RuntimeException e) {
       why = e;
     }
+    try {
+      if (!file.toRealPath().startsWith(root().toPath().toRealPath())) return;  // adb push to elsewhere: no matter there
+    } catch (IOException e) {
+      return;
+    }
     if (UNMARKED.getAndSet(true)) return;
     System.err.println("[apksim] a file put on /sdcard cannot be marked as not the app's (" + why
         + "): MediaStore lists it without READ_MEDIA_*, which a device does not");
@@ -1060,7 +1065,7 @@ public final class MediaStoreProvider extends ContentProvider {
         inserted.addAll(uris(d, found(d, Path.of(file.path))));
       } else if (!file.path.equals(row.path) || !file.stamp.equals(row.seen)) {
         if (!file.path.equals(row.path)) renamed(d, row.id, file.path);
-        scan(d, row.id, row.seen == null);
+        scan(d, row.id, false);
         updated.addAll(uris(d, row.id));
       }
     });
@@ -1125,9 +1130,10 @@ public final class MediaStoreProvider extends ContentProvider {
 
   /**
    * Fills what a file says of itself: size and time, a picture's size, a movie's or sound's length, size, rate and tags.
-   * As on a device nothing reads a pending file's inside until it is published.
+   * As on a device nothing reads a pending file's inside until it is published. The row is of the next generation then,
+   * which the caller begins (nextGeneration), unless [sameGeneration].
    */
-  private void scan(SQLiteDatabase d, long id, boolean first) {
+  private void scan(SQLiteDatabase d, long id, boolean sameGeneration) {
     Row r = row(d, id);
     if (r == null) return;
     ContentValues v = new ContentValues();
@@ -1148,7 +1154,7 @@ public final class MediaStoreProvider extends ContentProvider {
       if (r.mediaType == FileColumns.MEDIA_TYPE_IMAGE) picture(r, v, a);
       else if (r.mediaType == FileColumns.MEDIA_TYPE_VIDEO || r.mediaType == FileColumns.MEDIA_TYPE_AUDIO) recording(r, v, a);
     }
-    if (!first) v.put(MediaColumns.GENERATION_MODIFIED, generation(d) + 1);
+    if (!sameGeneration) v.put(MediaColumns.GENERATION_MODIFIED, generation(d) + 1);
     d.update(TABLE, v, "_id=" + id, null);
   }
 
@@ -1276,8 +1282,16 @@ public final class MediaStoreProvider extends ContentProvider {
     List<Uri> uris;
     synchronized (this) {
       SQLiteDatabase d = db();
-      if (row(d, id) == null) return;
-      scan(d, id, true);
+      Row r = row(d, id);
+      if (r == null) return;
+      boolean changed;
+      try {  // unless a query since the close has seen it already (sync)
+        changed = !stamp(Files.readAttributes(r.file.toPath(), BasicFileAttributes.class)).equals(r.seen);
+      } catch (IOException e) {
+        changed = false;
+      }
+      scan(d, id, !changed);
+      if (changed) nextGeneration(d);
       uris = uris(d, id);
     }
     tell(uris, ContentResolver.NOTIFY_UPDATE);

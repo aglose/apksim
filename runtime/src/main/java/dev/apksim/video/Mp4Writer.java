@@ -388,7 +388,7 @@ final class Mp4Writer implements Closeable {
   private static void avcC(Out b, Track t) {
     List<byte[]> sps = new ArrayList<>(), pps = new ArrayList<>();
     for (byte[] u : sets(t)) {
-      if (u.length < 4 && (u[0] & 31) == 7 || u.length == 0) continue;
+      if (u.length == 0 || u.length < 4 && (u[0] & 31) == 7) continue;
       if ((u[0] & 31) == 7) sps.add(u);
       else if ((u[0] & 31) == 8) pps.add(u);
     }

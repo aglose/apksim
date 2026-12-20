@@ -108,7 +108,8 @@ the decoder MediaCodec uses (`Frames`), so one the platform has no decoder for i
 its descriptor's path (`MediaInput`, `Descriptors`): the app may close its own right after `setDataSource`, as on a
 device. What a test registers (`ShadowMediaExtractor.addTrack`, `ShadowMediaMetadataRetriever.addMetadata`/`addFrame`)
 answers for its source as before. Not done: other containers (an extractor finds no tracks in WebM, MP3, Ogg, MPEG-TS,
-a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF; stderr says so once), http sources, encrypted samples,
+a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
+stderr says so once), http sources, encrypted samples,
 `getImageAtIndex`, embedded pictures. `MediaFilesTest` in the suite (tracks, samples, a round trip through the muxer, a
 frame); MediaStore's columns and thumbnails use the same code (`MediaFacts`; storage-and-device.md).
 On Linux (issue 229) the video decoder is libavcodec (FFmpeg 7.1.5, only the decoders in the Dockerfile's

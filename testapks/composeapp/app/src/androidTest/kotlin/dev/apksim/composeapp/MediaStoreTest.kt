@@ -207,6 +207,32 @@ class MediaStoreTest {
   }
 
   @Test
+  fun aRewrittenItemIsOfALaterGeneration() {
+    val uri = resolver.insert(downloads, values("notes.txt", "text/plain"))!!
+    save(uri, "first".toByteArray())
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    val added = row(uri, MediaColumns.GENERATION_MODIFIED)[MediaColumns.GENERATION_MODIFIED]!!.toLong()
+    val before = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+    val closed = java.util.concurrent.CountDownLatch(1)
+    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+      override fun onChange(selfChange: Boolean) = closed.countDown()
+    }
+    resolver.registerContentObserver(uri, true, observer)
+    try {
+      save(uri, "and another, longer".toByteArray(), "wt")
+      // The scan at the close comes before any query here.
+      assertTrue("observers hear of it", closed.await(10, java.util.concurrent.TimeUnit.SECONDS))
+    } finally {
+      resolver.unregisterContentObserver(observer)
+    }
+    val after = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    assertTrue("$after after $before", after > before)
+    val modified = row(uri, MediaColumns.GENERATION_MODIFIED)[MediaColumns.GENERATION_MODIFIED]!!.toLong()
+    assertTrue("$modified after $added and $before", modified > added && modified > before && modified <= after)
+  }
+
+  @Test
   fun aSavedPictureHasItsSizeAndAThumbnail() {
     val uri = resolver.insert(images, values("red.png", "image/png", Environment.DIRECTORY_PICTURES))!!
     val bitmap = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }

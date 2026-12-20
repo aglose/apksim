@@ -203,25 +203,26 @@ def main():
     print("reportFullyDrawn")
     # Beside the checkout, not in OUT: the Mac's sandbox lets an app write all of work/.
     folder = a.out if a.image else tempfile.mkdtemp(prefix=".profilecheck-", dir=os.path.dirname(ROOT))
-    os.makedirs(os.path.join(folder, "real"))
-    os.symlink("real", os.path.join(folder, "link"))
-    for hot in (None, "1"):
-        d = Run("drawn.log", ["--activity", ".FullyDrawnActivity", "--record-profile", w("link/d.txt") if a.image else folder + "/link/d.txt"] + (["--profile-hot", hot] if hot else []))
-        try:
-            d.until("After the start")
-            check("the start ended fully drawn" in d("profile"), "the start ended at it")
-            d.end()
-        finally:
-            d.kill()
-        got = rules(folder + "/real/d.txt")
-        check("S" in got.get(LOAD, ""), f"the content's load is the start's ({got.get(LOAD)})")
-        want = "HP" if hot else "P"
-        check(got.get(AFTER) == want, f"what came 1.5 s later is {want} ({got.get(AFTER)})")
-
-    shutil.rmtree(os.path.join(folder, "real"))
-    os.remove(os.path.join(folder, "link"))
-    if not a.image:
-        os.rmdir(folder)
+    try:
+        os.makedirs(os.path.join(folder, "real"))
+        os.symlink("real", os.path.join(folder, "link"))
+        for hot in (None, "1"):
+            d = Run("drawn.log", ["--activity", ".FullyDrawnActivity", "--record-profile", w("link/d.txt") if a.image else folder + "/link/d.txt"] + (["--profile-hot", hot] if hot else []))
+            try:
+                d.until("After the start")
+                check("the start ended fully drawn" in d("profile"), "the start ended at it")
+                d.end()
+            finally:
+                d.kill()
+            got = rules(folder + "/real/d.txt")
+            check("S" in got.get(LOAD, ""), f"the content's load is the start's ({got.get(LOAD)})")
+            want = "HP" if hot else "P"
+            check(got.get(AFTER) == want, f"what came 1.5 s later is {want} ({got.get(AFTER)})")
+    finally:
+        shutil.rmtree(os.path.join(folder, "real"))
+        os.remove(os.path.join(folder, "link"))
+        if not a.image:
+            os.rmdir(folder)
 
     print("an app that ends its own process")
     for kind, code_ in (("restart", None), ("exit", 3)):
