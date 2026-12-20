@@ -8,8 +8,10 @@ JVM's slower exit unnoticed (a libstandby without nativeLeave, one that does not
 after its last unit's line, and a worker or a pooled process that was given no test. Runs with an option that prints
 as the JVM ends (--jvm -Xlog:gc+heap+exit, or the same in JAVA_TOOL_OPTIONS) or a debugger (--debug) must end through the
 JVM's exit, the first with its output; so must one that records a startup cache as ApkAot's do: the JVM lists the
-classes' resolved constants in its configuration only then, and a cache made without them works, only slower. With --apksim (the Linux image), APP and TEST are paths that apksim sees, and the runs that need
-the environment or a file of it are left out. Exits 1 on any problem.
+classes' resolved constants in its configuration only then, and a cache made without them works, only slower. So must
+one with -XX:+PerfDataSaveToFile, whose file is written then. With --apksim (the Linux image), APP and TEST are paths that
+apksim sees, the runs that need the environment or a file of it are left out, and so is the check that the exit's line comes
+after the tests': a container's stdout and stderr are two streams, which the engine does not keep in order. Exits 1 on any problem.
 """
 import argparse, os, shlex, shutil, subprocess, sys, tempfile, zipfile
 
@@ -47,7 +49,7 @@ def main():
     if "run" in apksim:  # (docker run: a worker reads its units on stdin)
         apksim.insert(apksim.index("run") + 1, "-i")
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="exit-check-"))
-    conf, jar = os.path.join(tmp, "test.aotconf"), os.path.join(tmp, "classes.jar")
+    conf, jar, perf = (os.path.join(tmp, n) for n in ("test.aotconf", "classes.jar", "perfdata"))
     with zipfile.ZipFile(jar, "w") as z:
         z.writestr("exit-check.txt", "")
     units = unit(1, PKG + "FailureBundleTest#a_passes") + unit(2, PKG + "EspressoTest#targetContextIsTheApp")
@@ -63,6 +65,8 @@ def main():
         record = {"APKSIM_APK_AOT": "build", "APKSIM_APK_AOT_JAR": jar,
                   "JAVA_TOOL_OPTIONS": f"-XX:AOTMode=record -XX:AOTConfiguration={conf} -Dapksim.mappedClassPath=false"}
         runs += [("JAVA_TOOL_OPTIONS=" + HEAP, [], PASSES, b"", {"JAVA_TOOL_OPTIONS": HEAP}, 0, SLOW, "[gc,heap,exit"),
+                 ("--jvm -XX:+PerfDataSaveToFile", ["--jvm", "-XX:+PerfDataSaveToFile", "--jvm", "-XX:PerfDataSaveFile=" + perf], PASSES, b"", {}, 0,
+                  SLOW, None),
                  ("recording a startup cache", [], PASSES, b"", record, 0, SLOW, None)]
     bad = 0
     try:
@@ -78,10 +82,12 @@ def main():
                 problems.append(f"expected {line!r}, got {left}")
             if printed and printed not in out:
                 problems.append(f"no {printed!r} in the output")
-            elif printed and line == QUICK and out.index(printed) > out.index(line):
+            elif printed and line == QUICK and not a.apksim and out.index(printed) > out.index(line):
                 problems.append(f"{printed!r} after the exit's line")
             if "JAVA_TOOL_OPTIONS" in env and conf in env["JAVA_TOOL_OPTIONS"] and not recorded(conf):
                 problems.append("no whole AOT configuration was written")
+            if any(perf in o for o in options) and not (os.path.exists(perf) and os.path.getsize(perf)):
+                problems.append("no performance data was written")
             if problems:
                 bad += 1
                 print(out[-4000:])

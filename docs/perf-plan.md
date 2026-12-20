@@ -776,7 +776,7 @@ and 102.1, 42.5 and 49.5, 64.2 and 58.8, 60.6 and 50.8 s. Lost with the JVM's ex
 device kills the process, so they do not run there either), the JVM's performance data file (the next JVM to start
 deletes it) and what the JVM prints or writes at the end, so the launcher keeps the JVM's exit
 (`-Dapksim.quickExit=false`) for a run that records or creates a startup cache (`ApkAot`'s: with `_exit` JDK 24's
-configuration had none of its 7,731 lines of resolved constants, and nothing would have said so) and for options of that kind (`-Xlog*`, `-XX:+Print*`, `-XX:+CITime`, `-XX:AOT*`, JFR, agents),
+configuration had none of its 7,731 lines of resolved constants, and nothing would have said so) and for options of that kind (`-Xlog*`, `-XX:+Print*`, `-XX:+CITime`, `-XX:AOT*`, `-XX:+PerfDataSaveToFile`, `-XX:+DumpPerfMapAtExit`, JFR, agents),
 given with `--jvm`, by apksim's own options (`--debug`, whose debugger is told that the program ended) or in
 `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS`. An explicit `--jvm -Dapksim.quickExit=` decides.
 Workers (`--workers`) end with `_exit` as well, and so does a worker or pooled process that was given no test.

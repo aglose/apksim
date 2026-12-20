@@ -1605,7 +1605,7 @@ else
   for e in "${EXTRA[@]+"${EXTRA[@]}"}" ${JAVA_TOOL_OPTIONS:-} ${JDK_JAVA_OPTIONS:-} ${_JAVA_OPTIONS:-}; do
     case "${e#[\"\']}" in
       -Dapksim.quickExit=*) JVM_EXIT=""; break ;;
-      -Xlog*|-Xrun*|-XX:+CITime|-XX:+Print*|-XX:+Log*|-XX:AOT*|-XX:ArchiveClassesAtExit=*|-XX:+AutoCreateSharedArchive|-XX:DumpLoadedClassList=*|-XX:StartFlightRecording*|-XX:Flags=*|-XX:VMOptionsFile=*|-agent*|-javaagent*|@*)
+      -Xlog*|-Xrun*|-XX:+CITime|-XX:+Print*|-XX:+Log*|-XX:+PerfDataSaveToFile|-XX:+DumpPerfMapAtExit|-XX:AOT*|-XX:ArchiveClassesAtExit=*|-XX:+AutoCreateSharedArchive|-XX:DumpLoadedClassList=*|-XX:StartFlightRecording*|-XX:Flags=*|-XX:VMOptionsFile=*|-agent*|-javaagent*|@*)
         JVM_EXIT=1 ;;
     esac
   done
