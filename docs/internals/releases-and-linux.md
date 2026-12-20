@@ -61,7 +61,10 @@ Keep credentials in Keychain. Neither variable is set by release.yml.
 For a trial on a disposable, unpacked Mac release, run
 `python3 -I scripts/sign-macos.py DIR --identity HASH` once. Then run
 `python3 -I scripts/sign-macos.py DIR --already-signed` to check signatures, adding
-`--profile apksim-notary` to submit the checked tree. The ZIP is for Apple only. The tarball has the
+`--profile apksim-notary` to submit the checked tree. After acceptance the script checks each binary with
+`codesign --verify -R=notarized --check-notarization`, as Homebrew does for a standalone executable.
+Use `--already-signed --check-notarization` on an unpacked tarball to repeat that check without submitting.
+The ZIP is for Apple only. The tarball has the
 same signed binaries and no stapled ticket. Check an actual quarantined install before changing the tap.
 
 The script signs the JDK and native runtime, including Conscrypt's library inside its jar, and removes
@@ -69,7 +72,10 @@ the Intel-only sqlite4java library from the staged shadows jar. Only java gets t
 for JIT, executable memory and the launcher's dyld preloads. A signed 0.98.0 copy trained headlessly and
 reached first frame with `--no-network`. All 24 loader and bitmap cases in the local test APK passed across
 the default, `--move-shared-data` and `--skip-library` runs. Signature verification passed after a ZIP round trip and failed on a
-copy with the client signature removed. A production rollout still needs to cover both candidate promotion
+copy with the client signature removed. Apple accepted the test ZIP without issues. All 86 binaries passed
+the ticket check after unpacking the local tarball. The read-only copy with quarantine set reached first frame
+through a symlink with a canonical APK path (a path containing `/../` failed adding the APK asset path).
+A production rollout still needs to cover both candidate promotion
 and the fallback tag build and to verify the final download before retiring the cask's quarantine workaround.
 
 ### Releases from candidates

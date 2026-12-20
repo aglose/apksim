@@ -24,6 +24,8 @@ def prepare_tree(root, identity, tmp):
     }))
     java = root / "work/jre/bin/java"
 
+    binaries = []
+
     def process(path):
         options = ["--entitlements", entitlements] if path == java else []
         if identity:
@@ -31,6 +33,7 @@ def prepare_tree(root, identity, tmp):
                 "--timestamp", *options, path)
         run("codesign", "--verify", "--strict", "--all-architectures", path)
         run("codesign", "-v", "-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", path)
+        binaries.append(path)
 
     # These two unsigned jars also contain Mach-O code. sqlite4java's
     # Intel-only library cannot run on Apple Silicon. Conscrypt extracts its
@@ -61,6 +64,7 @@ def prepare_tree(root, identity, tmp):
             magic = stream.read(4)
         if magic in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
             process(path)
+    return binaries
 
 
 def main():
@@ -69,16 +73,20 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--identity", help="Developer ID Application identity hash")
     mode.add_argument("--already-signed", action="store_true", help="check existing signatures without re-signing")
-    parser.add_argument("--profile", help="notarytool keychain profile")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--profile", help="submit to Apple with this notarytool keychain profile")
+    action.add_argument("--check-notarization", action="store_true", help="verify tickets without submitting")
     args = parser.parse_args()
     root = args.stage.resolve()
     if not (root / "work/release").is_file() or not (root / "work/jre/bin/java").is_file():
         parser.error("expected an unpacked Mac release")
+    if args.check_notarization and args.identity:
+        parser.error("--check-notarization requires --already-signed")
     if args.identity in ("", "-") or args.profile == "":
         parser.error("expected Developer ID identity and nonempty profile when specified")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        prepare_tree(root, args.identity, tmp)
+        binaries = prepare_tree(root, args.identity, tmp)
         if args.profile:
             archive = tmp / "apksim.zip"
             run("ditto", "-c", "-k", "--keepParent", root, archive)
@@ -90,6 +98,11 @@ def main():
             if response["status"] != "Accepted":
                 run("xcrun", "notarytool", "log", response["id"], "--keychain-profile", args.profile)
                 raise SystemExit("Apple did not accept the submission")
+        if args.profile or args.check_notarization:
+            # Homebrew's check for standalone binaries, including the extracted JNI library.
+            for path in binaries:
+                run("codesign", "--verify", "-R=notarized", "--check-notarization", path)
+            print(f"Verified notarization for {len(binaries)} binaries")
 
 
 if __name__ == "__main__":
