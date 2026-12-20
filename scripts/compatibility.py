@@ -229,7 +229,8 @@ def render(run, prior, runs, prefix):
         current = ' aria-current="page"' if r == run else ''
         links.append(f'<a href="{address}index.html"{current}>{r["generated"][:10]}</a>')
     date = timestamp(run["generated"])
-    fields = dict(root=prefix, repo=GITHUB, run=str(run["run"]), attempt=str(run["attempt"]),
+    canonical = RESULTS.removesuffix("results.json") + (f'runs/{run["run"]}/' if prefix != "./" else "")
+    fields = dict(canonical=canonical, root=prefix, repo=GITHUB, run=str(run["run"]), attempt=str(run["attempt"]),
                   commit=run["apksim"], short=run["apksim"][:8], generated=date.strftime("%d %b %Y, %H:%M UTC"),
                   stale=(date + dt.timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                   freshness="Archived run" if runs[0] != run else "Weekly run",
@@ -257,18 +258,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "work/compatibility")
     parser.add_argument("--refresh", action="store_true", help="merge published history and scheduled Actions reports")
+    parser.add_argument("--rebuild-history", action="store_true",
+                        help="recover from invalid published history using only the seed and available reports")
     args = parser.parse_args()
+    if args.rebuild_history and not args.refresh:
+        parser.error("--rebuild-history requires --refresh")
     seed = json.loads((SOURCE / "seed.json").read_text())
     runs = [normalize(seed, seed["apksim"], seed["run"], seed["attempt"], seed["apps"])]
     if args.refresh:
-        published = previous()
+        published = [] if args.rebuild_history else previous()
         runs = history(runs + published)
         try:
             runs = refresh(runs)
         except (subprocess.SubprocessError, OSError) as e:
-            if not published:
-                raise
-            print(f"::warning::Keeping the last published dashboard ({type(e).__name__} reading Actions)")
+            if args.rebuild_history:
+                raise  # Do not discard history when the requested recovery could not run.
+            fallback = "last published dashboard" if published else "verified seed"
+            print(f"::warning::Using the {fallback} ({type(e).__name__} reading Actions)")
     build(args.out, runs)
     print(f'compatibility: {len(runs)} runs, latest {runs[0]["generated"]}, {len(runs[0]["apps"])} apps')
 

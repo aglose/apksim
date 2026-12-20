@@ -41,6 +41,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      rebuild_history:
+        description: "Recover damaged dashboard history from the seed and unexpired reports. Older runs will be lost."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,7 +85,12 @@ jobs:
         run: scripts/docs-site.py --strict --all-versions
       - name: Refresh the app dashboard from scheduled main runs
         if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
-        run: python3 scripts/compatibility.py --refresh --out work/site/tree/compatibility
+        env:
+          REBUILD: ${{ inputs.rebuild_history }}
+        run: |
+          args=()
+          if [[ "$REBUILD" == true ]]; then args+=(--rebuild-history); fi
+          python3 scripts/compatibility.py --refresh --out work/site/tree/compatibility "${args[@]}"
       - name: Install the Firebase CLI
         if: github.event_name == 'release' || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
         run: npm install --global firebase-tools@15.12.0

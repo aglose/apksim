@@ -49,7 +49,11 @@ dated reports until reproduced in the project checks. Static findings belong in 
    same static tree as the versioned docs. No publishing key goes to the importer or APK runner.
 5. **Recover.** The first deployment starts with a [sanitized snapshot](../website/compatibility/seed.json)
    of [run 50615968103](https://github.com/aglose/apksim/actions/runs/50615968103). Later deployments
-   revalidate the live history against git. Invalid history stops the deploy. When the latest evidence is
+   revalidate the live history against git. If Actions is unavailable, the build keeps the previous
+   dashboard or uses the verified seed on first deployment. Invalid history stops a normal deploy.
+   To recover, dispatch the docs workflow on main with `rebuild_history` checked. This deliberately
+   drops history beyond the seed and unexpired reports. Preview with `--refresh --rebuild-history`
+   locally first. A failed Actions fetch stops recovery. When the latest evidence is
    14 days old the page flags it in the browser. Check the corpus and docs workflow logs for missing
    reports. After fixing a collection failure, rerun the scheduled job and dispatch the docs workflow.
    A manual corpus run is diagnostic only.
@@ -62,7 +66,7 @@ python3 scripts/compatibility.py
 python3 scripts/compatibility.py --refresh --out work/compatibility-live
 ```
 
-The first two use local fixtures and write the dashboard under `work/compatibility/` without GitHub.
+The first command tests temporary output. The second builds `work/compatibility/` offline.
 The third needs a full checkout, curl and a signed-in GitHub CLI with Actions read access. It writes a
 local preview and never deploys. A full `scripts/docs-site.py --strict --all-versions` build includes the
 seed at `work/site/tree/compatibility/`. A manual `--all-versions --deploy` refreshes first.

@@ -89,6 +89,22 @@ class DashboardTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.previous()
 
+    @patch("sys.stdout", new_callable=io.StringIO)
+    def test_first_deploy_and_explicit_recovery(self, output):
+        with tempfile.TemporaryDirectory() as d, patch.object(c, "previous", return_value=[]) as previous, \
+                patch.object(c, "refresh", side_effect=OSError("unavailable")) as refresh, \
+                patch("sys.argv", ["compatibility.py", "--refresh", "--out", d]) as argv:
+            c.main()
+            self.assertEqual(json.loads((Path(d) / "results.json").read_text())["runs"], [self.seed])
+            self.assertIn("verified seed", output.getvalue())
+            previous.reset_mock()
+            argv.append("--rebuild-history")
+            with self.assertRaises(OSError):
+                c.main()
+            refresh.side_effect = lambda runs: runs
+            c.main()
+            previous.assert_not_called()
+
     def test_history_limit_and_changed_build(self):
         runs = c.history([dict(self.seed, run=i, generated=f"2027-02-{i:02}T00:00:00Z") for i in range(1, 13)])
         self.assertEqual([r["run"] for r in runs], list(range(12, 4, -1)))
@@ -107,6 +123,7 @@ class DashboardTest(unittest.TestCase):
             page = (out / "index.html").read_text()
             self.assertIn('data-state="mixed"', page)
             self.assertIn('Previously launched', page)
+            self.assertIn('rel="canonical" href="https://apksim.dev/compatibility/"', page)
             self.assertIn('&lt;b&gt;example&lt;/b&gt;', page)
             self.assertNotIn('@@', page)
             self.assertEqual(page.count('<details id='), len(self.apps))
@@ -114,6 +131,7 @@ class DashboardTest(unittest.TestCase):
             archived = (out / "runs" / str(self.seed["run"]) / "index.html").read_text()
             self.assertIn('../../style.css', archived)
             self.assertIn('Archived run', archived)
+            self.assertIn(f'rel="canonical" href="https://apksim.dev/compatibility/runs/{self.seed["run"]}/"', archived)
             self.assertNotIn('Previously launched', archived)
 
 

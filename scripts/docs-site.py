@@ -48,7 +48,7 @@ each; a plain build gets the same pass with itself as the only copy):
     matter, descriptions.tsv) is set, and its title; that is how a release built before they were written gets them.
   - Open Graph and Twitter card tags, and JSON-LD: SoftwareApplication and WebSite on the home page, a
     BreadcrumbList from the copy's nav on the others.
-  - sitemap.xml at the root lists /latest/'s pages, each with the day its source last changed (`last_changed`),
+  - sitemap.xml at the root lists the dashboard and /latest/ pages with their source dates (`last_changed`),
     and robots.txt names it. A copy's own sitemap.xml stays, because
     the theme's script reads it (instant navigation, and the version picker's "same page in the other version"),
     but lists /latest/ addresses: the script rebases them onto the copy it runs in.
@@ -1041,6 +1041,7 @@ def finish_tree(tree, copies, newest, about, configs, changed=None):
 
     pages = [p for p in page_files(latest) if os.path.basename(p) != "404.html"]
     days = {SITE + "latest/" + page_path(p): (changed or {}).get(page_source(p)) for p in pages}
+    days[SITE + "compatibility/"] = None  # Refreshed independently from the versioned pages.
     write_if_changed(os.path.join(tree, "sitemap.xml"), sitemap(sorted(days), days))
     # every copy may be crawled: an older copy's pages say where their current one is, which a crawler must read
     write_if_changed(os.path.join(tree, "robots.txt"), "User-agent: *\nAllow: /\n\nSitemap: %ssitemap.xml\n" % SITE)
@@ -1050,7 +1051,7 @@ def finish_tree(tree, copies, newest, about, configs, changed=None):
     problems = []
     write_if_changed(os.path.join(tree, "llms.txt"), llms_txt(latest, about, configs["latest"]))
     made = set(copies) | {"latest", "index.html", "404.html", "versions.json", "sitemap.xml", "robots.txt",
-                          "llms.txt"}
+                          "llms.txt", "compatibility"}
     extras = os.path.join(ROOT, "website", "root")
     for entry in sorted(os.listdir(extras)) if os.path.isdir(extras) else []:
         if entry.startswith("."):
@@ -1114,10 +1115,11 @@ def check_tree(tree, newest):
     except OSError:
         pass                # a tree with no /latest/404.html has none
     wanted = [SITE + "latest/" + page_path(p) for p in pages if os.path.basename(p) != "404.html"]
+    wanted.append(SITE + "compatibility/")
     if listed is None:
         problems.append("sitemap.xml is missing")
     elif sorted(listed) != sorted(wanted):
-        problems.append("sitemap.xml lists %d addresses, /latest/ has %d pages" % (len(listed), len(wanted)))
+        problems.append("sitemap.xml lists %d addresses, expected %d including the dashboard" % (len(listed), len(wanted)))
     for copy in sorted(os.listdir(tree)):
         own = os.path.join(tree, copy, "sitemap.xml")
         if os.path.isfile(own):

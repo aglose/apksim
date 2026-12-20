@@ -397,7 +397,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
       in `disambiguatingDescription` (`NOT_THIS_TEXT`) and points at that page, and so does `llms.txt`.
     - What the pass adds sits between `<!-- docs-site.py: ... -->` and `<!-- /docs-site.py -->` and is taken out
       and written again by the next run, so a second run changes nothing: keep the two comments' text.
-  The root's `sitemap.xml` lists `/latest/`'s pages and nothing else, and `robots.txt` allows everything and names
+  The root's `sitemap.xml` lists the dashboard and `/latest/` pages. `robots.txt` allows everything and names
   it: old copies are not disallowed, because a crawler has to read a page to see its canonical. Each copy keeps a
   `sitemap.xml` of its own, because the theme's script reads it (`navigation.instant` follows a link without a
   page load only when the list has it, and the version picker stays on the same page when the chosen version's
@@ -406,7 +406,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/latest/` address that does not exist until the next release. `/latest/404.html`, the one page with absolute
   links, has its `/X.Y.Z/` rewritten to `/latest/` and is also the root's `404.html`. With `--strict` or a deploy
   the build fails when a `/latest/` page has no canonical, more than one, or one that is not its own `/latest/`
-  address, when a `/latest/` `<head>` names `/X.Y.Z/`, when the root sitemap's addresses are not `/latest/`'s pages,
+  address, when a `/latest/` `<head>` names `/X.Y.Z/`, when the root sitemap differs from those pages plus the dashboard,
   when a copy's sitemap names an address outside `/latest/`, or when `robots.txt` is missing.
   Checked on the tree of 54 releases and dev (2,763 pages): 2,706 canonicals to `/latest/`, one own address with
   noindex (a page new on main), 56 `404.html` with noindex; outside `<head>` no page changed but
@@ -445,6 +445,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   initial public report live in `website/compatibility/`. The docs job refreshes the generated directory
   before deploy with Actions read access, including on Mondays after the weekly launch job. Only complete
   scheduled main reports reach it. The previous public JSON retains up to eight runs across full deploys.
+  A manual dispatch with `rebuild_history` (`--refresh --rebuild-history`) skips damaged live history.
+  An Actions outage allows a normal deployment to use the previous results or the first-run seed.
   `python3 scripts/compatibility-check.py` exercises the report handling offline. See
   [the dashboard guide](../compatibility-plan.md) for manual refreshes and the limits of the data.
   The 32-hex-digit `.txt` file there is the site's IndexNow key (public by design: a file whose content is its

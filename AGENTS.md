@@ -1,7 +1,8 @@
 # apksim: agent guide
 
 Runs unmodified Android APKs on an Apple Silicon Mac as **one ordinary process, no VM**.
-Read README.md for results and limits. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for community tasks, evidence and PR handoff.
+Read README.md for results and limits. Outside contributors can follow [CONTRIBUTING.md](CONTRIBUTING.md).
+Maintainers follow the Git and pull requests section below.
 
 **This file is loaded into every session, so it holds only what every session needs**: the goals, the map, everyday
 commands and the rules. How each subsystem works, why, what was measured and what is not done is in
