@@ -21,7 +21,7 @@ it, so a wait for the lock does not count.
 
 For each arm, medians over its runs: wall time (and its range), tests a minute (every test the run reported, skipped ones
 too, so that arms compare), CPU-seconds in all and a test (user + system of instrument.py and every process under it,
-from wait4), cores busy (CPU-seconds / (wall x usable cores)), the peak memory of all its processes together, sampled
+from wait4), cores busy (CPU-seconds / wall, and in brackets its share of the usable cores), the peak memory of all its processes together, sampled
 twice a second (`rss` adds up resident sizes, as fleet.py does, so pages the processes share count once each;
 `private` is what they do not share: the physical footprint on a Mac, anonymous memory and swap on Linux; a Mac short
 of memory compresses idle pages, which leave `rss` and stay in `private`, so size a machine by `private`), the most
@@ -126,6 +126,12 @@ def machine():
                 m["cpu"] = next((line.split(":", 1)[1].strip() for line in f if line.startswith("model name")), "")
         except OSError:
             m["cpu"] = ""
+        if not m["cpu"]:  # arm64 kernels write no model name there
+            try:
+                out = subprocess.run(["lscpu"], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stdout
+            except OSError:
+                out = ""
+            m["cpu"] = next((x.split(":", 1)[1].strip() for x in out.splitlines() if x.startswith("Model name")), "")
     m["memory_mb"] = memory // MB
     return m
 

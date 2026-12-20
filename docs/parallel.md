@@ -138,7 +138,7 @@ GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners; it has not b
 them here.
 
 **The test app's suite, this Mac** (M4 Pro, 8 performance and 4 efficiency cores, 24 GB; 2026-12-19, main at 84189314,
-887 tests; medians of 3 runs, 6 for `shards-8` and `shards-12`; our own runs one at a time, but other sessions used 1 to 9
+887 tests; medians of 3 runs, 5 for `shards-8` and 6 for `shards-12`; our own runs one at a time, but other sessions used 1 to 9
 cores throughout, with a load average of 6 to 42, so wall times are upper bounds):
 
 | | wall (range) | tests/min | CPU-s | CPU-s a test | cores busy of 12 | peak memory, private | processes |
