@@ -509,6 +509,8 @@ jobs:
           path: |
             smoke/*.png
             smoke/*.log
+            smoke/serve*-sessions/**
+            smoke/serve*-hs_err/**
             tests/junit.xml
 
   # A pull request that builds both the Mac package and the images promotes them as a tag would, in a registry of this

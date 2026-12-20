@@ -1005,13 +1005,40 @@ fi  # crawl
 
 if part serve; then
 (
+# Collect a serve container's stdout/stderr, session logs and any hs_err* reports (plus standby logs when requested)
+# before removal. Checks container existence first so an EXIT trap never clobbers logs already dumped before rm.
+dump_serve_container() {
+  local cname="$1" prefix="$2" with_standby="${3:-0}"
+  docker container inspect "$cname" >/dev/null 2>&1 || return 0
+  docker logs "$cname" > "$OUT/$prefix.log" 2>&1 || true
+  rm -rf "$OUT/$prefix-sessions" "$OUT/$prefix-hs_err"
+  docker cp "$cname:/opt/apksim/work/serve/logs" "$OUT/$prefix-sessions" >/dev/null 2>&1 || true
+  local tmp_tar="$OUT/$prefix-hs_err.tar"
+  if docker exec "$cname" bash -c '
+    files=()
+    while IFS= read -r -d "" f; do files+=("${f#/}"); done < <(
+      find /opt/apksim /tmp /work -maxdepth 5 -type f -name "hs_err*" -print0 2>/dev/null
+    )
+    if [ "${1:-0}" = 1 ]; then
+      while IFS= read -r -d "" f; do files+=("${f#/}"); done < <(
+        find /tmp -maxdepth 2 -type f -name "apksim-standby-*.log" -print0 2>/dev/null
+      )
+    fi
+    [ "${#files[@]}" -gt 0 ] || exit 1
+    tar -cf - -C / -- "${files[@]}" 2>/dev/null
+  ' _ "$with_standby" > "$tmp_tar" 2>/dev/null && [ -s "$tmp_tar" ]; then
+    mkdir -p "$OUT/$prefix-hs_err"
+    tar -xf "$tmp_tar" -C "$OUT/$prefix-hs_err" 2>/dev/null || true
+  fi
+  rm -f "$tmp_tar"
+}
 # apksim serve: a token (any address but loopback needs one), only serve's port published, the test app listed.
 SERVE_NAME=apksim-serve-smoke-$$ SERVE_PORT=7402
 head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$OUT/serve.token"
 docker run -d --name "$SERVE_NAME" --platform "$PLATFORM" -p "127.0.0.1:$SERVE_PORT:8080" -v "$OUT:/work" "$IMAGE" \
   serve --bind 0.0.0.0 --token /work/serve.token --apps /work/app.apk --max-upload 64 \
   --allow-origin https://dash.example --device-size hd720=1280x720@1.5 >/dev/null
-trap 'docker logs "$SERVE_NAME" > "$OUT/serve.log" 2>&1 || true; docker cp "$SERVE_NAME:/opt/apksim/work/serve/logs" "$OUT/serve-sessions" >/dev/null 2>&1 || true; docker rm -f "$SERVE_NAME" >/dev/null 2>&1 || true' EXIT
+trap 'dump_serve_container "$SERVE_NAME" serve 0; docker rm -f "$SERVE_NAME" >/dev/null 2>&1 || true' EXIT
 wait_health "$SERVE_PORT" "$OUT/serve.token"
 # Run the timing-sensitive drag-window check uncontended before parallel lanes start: at the default --in-flight,
 # during a drag the window covers the 200 ms link and the video never drops to a keyframe (docs/serve.md "Stream").
@@ -1065,10 +1092,9 @@ serve_lane_secondary() {
   SERVE2_NAME=apksim-serve-slow-$$ SERVE2_PORT=7403
   SERVE3_NAME=apksim-serve-kept-$$ SERVE3_PORT=7404
   SERVE4_NAME=apksim-serve-max1-$$ SERVE4_PORT=7405
-  trap 'docker logs "$SERVE2_NAME" > "$OUT/serve-slow.log" 2>&1 || true
-    docker cp "$SERVE2_NAME:/opt/apksim/work/serve/logs" "$OUT/serve-slow-sessions" >/dev/null 2>&1 || true
-    docker logs "$SERVE3_NAME" > "$OUT/serve-kept.log" 2>&1 || true
-    docker cp "$SERVE3_NAME:/opt/apksim/work/serve/logs" "$OUT/serve-kept-sessions" >/dev/null 2>&1 || true
+  trap 'dump_serve_container "$SERVE2_NAME" serve-slow 0
+    dump_serve_container "$SERVE3_NAME" serve-kept 0
+    dump_serve_container "$SERVE4_NAME" serve-max1 1
     docker rm -f "$SERVE2_NAME" "$SERVE3_NAME" "$SERVE4_NAME" >/dev/null 2>&1 || true' EXIT
   # It also hands out a fixture skin (--skins, docs/serve.md "Skins"): /api/skins and its images, checked below.
   rm -rf "$OUT/skins" && python3 "$ROOT/scripts/serve-skin-check.py" --write-fixture "$OUT/skins"
@@ -1084,8 +1110,7 @@ serve_lane_secondary() {
     --state /opt/apksim/work --disabled-url "http://$SERVE_IP:8080" | tee "$OUT/takeover-check.log"
   python3 "$ROOT/scripts/serve-check.py" "http://127.0.0.1:$SERVE2_PORT" --token "$OUT/serve.token" --ack-delay 200 --in-flight 4 \
     | tee "$OUT/serve-check-slow.log"
-  docker logs "$SERVE2_NAME" > "$OUT/serve-slow.log" 2>&1 || true
-  docker cp "$SERVE2_NAME:/opt/apksim/work/serve/logs" "$OUT/serve-slow-sessions" >/dev/null 2>&1 || true
+  dump_serve_container "$SERVE2_NAME" serve-slow 0
   docker rm -f "$SERVE2_NAME" >/dev/null 2>&1 || true
 
   # Kept sessions (issue 221): a third serve that keeps them; the check reads the running app's slot inside the container.
@@ -1099,8 +1124,7 @@ serve_lane_secondary() {
   # Shared sessions: a session's view-only link, its rules, and 40 viewers at once (the limit is 44: one more is refused).
   python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SERVE3_PORT" --token "$OUT/serve.token" --swarm python \
     --viewers 40 --seconds 6 --server-max 44 | tee "$OUT/share-check.log"
-  docker logs "$SERVE3_NAME" > "$OUT/serve-kept.log" 2>&1 || true
-  docker cp "$SERVE3_NAME:/opt/apksim/work/serve/logs" "$OUT/serve-kept-sessions" >/dev/null 2>&1 || true
+  dump_serve_container "$SERVE3_NAME" serve-kept 0
   docker rm -f "$SERVE3_NAME" >/dev/null 2>&1 || true
 
   python3 "$ROOT/scripts/trace-viewer-check.py" --csp-only
@@ -1110,8 +1134,9 @@ serve_lane_secondary() {
   wait_health "$SERVE4_PORT" "$OUT/serve.token"
   python3 "$ROOT/scripts/serve-standby-check.py" "http://127.0.0.1:$SERVE4_PORT" --token "$OUT/serve.token" \
     --exec "docker exec $SERVE4_NAME" | tee "$OUT/serve-standby-check.log" \
-    || { docker logs "$SERVE4_NAME" > "$OUT/serve-max1.log" 2>&1; docker rm -f "$SERVE4_NAME" >/dev/null 2>&1; exit 1; }
-  docker rm -f "$SERVE4_NAME" >/dev/null 2>&1
+    || { dump_serve_container "$SERVE4_NAME" serve-max1 1; docker rm -f "$SERVE4_NAME" >/dev/null 2>&1 || true; exit 1; }
+  dump_serve_container "$SERVE4_NAME" serve-max1 1
+  docker rm -f "$SERVE4_NAME" >/dev/null 2>&1 || true
   # A read-only cache folder: one line naming the mount to use instead, exit 2, at once (a warm launch once hung on it).
   mkdir -p "$OUT/rocache"
   set +e

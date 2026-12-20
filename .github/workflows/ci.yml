@@ -514,6 +514,8 @@ jobs:
           path: |
             smoke/*.png
             smoke/*.log
+            smoke/serve*-sessions/**
+            smoke/serve*-hs_err/**
             smoke/network/*.log
             smoke/network/rec.har
             smoke/snapshots/*.log
@@ -702,6 +704,8 @@ jobs:
           path: |
             smoke/*.png
             smoke/*.log
+            smoke/serve*-sessions/**
+            smoke/serve*-hs_err/**
             smoke/network/*.log
             smoke/snapshots/*/report.html
             smoke/snapshots/*/results.json
