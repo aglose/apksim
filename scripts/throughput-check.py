@@ -102,7 +102,7 @@ def grid(tmp):
     assert by["one"]["processes"] <= 1 < by["shards-3"]["processes"], by
     assert by["alone"]["skipped"] == [1, 1] and by["one"]["skipped"] == [0, 0], by
     # groups-2: p.Alone's one test is a group of one, so a process of its own too
-    for line in ("alone: p.Alone#skipsAlone passed -> skipped (2 of 2 runs)", "groups-2: p.Alone#skipsAlone",
+    for line in ("p.Alone#skipsAlone passed -> skipped: groups-2, alone",
                  "longest single test: 1.", "(p.Slow#sleeps)", "fastest: "):
         assert line in out, f"no {line!r} in\n{out}"
     assert "| `shards-3` |" in open(os.path.join(tmp, "a.md")).read()
@@ -111,7 +111,7 @@ def grid(tmp):
     # One file again, and two pooled: twice the runs. Another suite's file is refused.
     assert "shards-3" in run("--table", path)
     both = run("--table", path, path, "--markdown", os.path.join(tmp, "b.md"))
-    assert "(4 of 4 runs)" in both and "medians of 4 runs" in open(os.path.join(tmp, "b.md")).read(), both
+    assert "skipped: groups-2, alone\n" in both and "medians of 4 runs" in open(os.path.join(tmp, "b.md")).read(), both
     doc["runs"][0]["others_cores"], doc["runs"][1]["others_cores"] = 1e6, 0
     busy = os.path.join(tmp, "busy.json")
     with open(busy, "w") as f:

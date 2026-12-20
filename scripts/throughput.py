@@ -275,8 +275,8 @@ def read_xml(path):
         status = "failed" if c.find("failure") is not None else "skipped" if c.find("skipped") is not None else None
         if status:
             other[test] = status
-        if cls.startswith("(") or name in ("", "null"):
-            continue  # a process's own entry ("(run)") or a class's: a failure, but no test
+        if cls.startswith("(") or (name in ("", "null") and status == "failed"):
+            continue  # a process's own entry ("(run)") or a class's (@BeforeClass): a failure, but no test
         tests += 1
         if c.get("time"):
             sec, prop = float(c.get("time")), {p.get("name"): p.get("value") for p in c.iter("property")}
@@ -439,26 +439,24 @@ def rows(summary):
 
 
 def differences(doc):
-    """Lines naming the tests an arm ended differently from the first arm (in any run)."""
-    ok = [r for r in doc["runs"] if "error" not in r]
-    first = [r for r in ok if r["arm"] == next(iter(doc["arms"]))]
-    if not first:
-        return []
-    base, lines = {}, []
-    for r in first:
-        for t, s in r["not_passed"].items():
-            base.setdefault(t, s)
-    for arm in doc["arms"]:
-        mine = [r for r in ok if r["arm"] == arm]
-        seen = {}
-        for r in mine:
-            for t in set(r["not_passed"]) | set(base):
-                was, now = base.get(t, "passed"), r["not_passed"].get(t, "passed")
+    """Lines naming the tests an arm ended differently from the first arm (in any of its runs), and those that did not
+    end alike in every run of the first arm itself."""
+    arms = list(doc["arms"])
+    runs = {arm: [r["not_passed"] for r in doc["runs"] if r["arm"] == arm and "error" not in r] for arm in arms}
+    base, seen = {}, {}
+    for got in runs[arms[0]]:
+        for t in got:
+            base.setdefault(t, got[t])
+    for arm in arms if runs[arms[0]] else []:
+        for got in runs[arm]:
+            for t in set(got) | set(base):
+                was, now = base.get(t, "passed"), got.get(t, "passed")
                 if was != now:
-                    seen[(t, was, now)] = seen.get((t, was, now), 0) + 1
-        for (t, was, now), n in sorted(seen.items()):
-            lines.append(f"{arm}: {t} {was} -> {now} ({n} of {len(mine)} runs)")
-    return lines
+                    where = seen.setdefault((t, was, now), {})
+                    where[arm] = where.get(arm, 0) + 1
+    return [f"{t} {was} -> {now}: "
+            + ", ".join(arm + (f" ({n} of {len(runs[arm])} runs)" if n < len(runs[arm]) else "") for arm, n in where.items())
+            for (t, was, now), where in sorted(seen.items())]
 
 
 def notes(doc, summary):
