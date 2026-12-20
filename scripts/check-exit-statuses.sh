@@ -62,5 +62,21 @@ code=0; wait "$pid" || code=$?
 echo "spinning main thread: exit $code"
 [[ "$code" == 11 ]] || bad "a spinning main thread did not end with 11" spin.log
 
+# 7. Block the first frame's screenshot at open(2) for longer than the normal ANR limit.
+# The turn that drew it must keep the launch allowance until it finishes (#952).
+mkfifo "$OUT/shot.png"
+"$ROOT/apksim" --headless --anr-timeout 1 --timeout 25 --exit-after-first-frame --shot "$OUT/shot.png" "$APK" > "$OUT/first.log" 2>&1 &
+pid=$!
+while kill -0 "$pid" 2>/dev/null && ! grep -q 'first-frame ' "$OUT/first.log"; do sleep 0.1; done
+sleep 2
+cat "$OUT/shot.png" > "$OUT/read.png" &
+reader=$!
+code=0; wait "$pid" || code=$?
+# If the launch failed before opening the pipe the reader is still waiting for a writer.
+if [[ "$code" != 0 ]]; then kill "$reader" 2>/dev/null || true; fi
+wait "$reader" || true
+echo "slow first screenshot: exit $code"
+[[ "$code" == 0 && -s "$OUT/read.png" ]] || bad "the first frame lost its launch allowance" first.log
+
 [[ "$fail" == 0 ]] && echo "exit statuses OK"
 exit "$fail"

@@ -59,7 +59,8 @@ silent AAC audio in MP4 or 3GP files. It also accepts Canvas frames. CameraX Vid
 camera API, EGL recording, and recording limits and file rollover are unsupported.
 
 `MediaExtractor`, `MediaMetadataRetriever` and `MediaPlayer` can open finite HTTP and HTTPS sources.
-They download the whole file during `setDataSource` (up to 256 MiB), so call it off the UI thread.
+The extractor and retriever download the file during `setDataSource`, so call it off the UI thread.
+MediaPlayer downloads during preparation. Use `prepareAsync()` on the UI thread. The limit is 256 MiB.
 Redirects with caller-supplied headers or cookies are unsupported. The same format limits as local files
 apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
 drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.

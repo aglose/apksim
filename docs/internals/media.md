@@ -127,7 +127,9 @@ Recording and synchronisation (issue 940):
   view, each copied before the decoder reuses its bitmap. Normal speed and pause only, no resampling.
 - `MediaHttp` fetches finite HTTP(S) sources through `Net.openConnection` into an unlinked temporary file,
   so extractor, retriever and player see the same bytes as for local files. The download runs during
-  `setDataSource`, up to 256 MiB. No live streams, ranges, native shared memory or redirects with app headers
+  `setDataSource` for the extractor and retriever, and during playback preparation for MediaPlayer
+  (`prepareAsync` runs it on `apksim-media-download`, reset and release discard late results).
+  The limit is 256 MiB, with a 30 s deadline checked between reads. No live streams, ranges, native shared memory or redirects with app headers
   or cookies. MediaPlayer still plays silently and without pictures.
 - `MediaCaptureTest` reads recorded sound, decodes a Canvas recording, checks MediaSync's audio callback
   and clock, and serves a movie with a required header on loopback. `CameraTest` checks profiles and

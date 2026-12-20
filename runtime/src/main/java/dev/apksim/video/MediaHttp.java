@@ -37,6 +37,7 @@ public class MediaHttp extends org.robolectric.shadows.ShadowBinder {
   private static MediaInput download(String path, Map<String, String> headers, List<HttpCookie> cookies,
       MediaHttp owner) throws IOException {
     if (!accepts(path)) throw new IOException("Expected an HTTP media URL");
+    long start = System.nanoTime();
     HttpURLConnection c = (HttpURLConnection) Net.openConnection(new URL(path));
     try {
       // Do not forward application headers or cookies to a redirect target.
@@ -65,6 +66,8 @@ public class MediaHttp extends org.robolectric.shadows.ShadowBinder {
             byte[] buf = new byte[65536];
             long count = 0;
             for (int n; (n = stream.read(buf)) >= 0; ) {
+              if (Thread.currentThread().isInterrupted() || System.nanoTime() - start > 30000000000L)
+                throw new java.io.InterruptedIOException("HTTP media download cancelled or timed out");
               if ((count += n) > LIMIT) throw new IOException("HTTP media exceeds 256 MiB");
               file.write(buf, 0, n);
             }

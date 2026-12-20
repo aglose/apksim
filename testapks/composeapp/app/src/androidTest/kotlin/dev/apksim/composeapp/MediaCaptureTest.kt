@@ -132,7 +132,61 @@ class MediaCaptureTest {
     }
   }
 
+  @Test fun prepareAsyncWaitsForTheServerOffTheCallingThread() {
+    val bytes = context.assets.open("media/h264-high-bframes.mp4").use { it.readBytes() }
+    ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+      val returned = CountDownLatch(1)
+      val prepared = CountDownLatch(1)
+      val worker = thread(isDaemon = true) {
+        server.accept().use { client ->
+          val lines = client.getInputStream().bufferedReader()
+          while (!lines.readLine().isNullOrEmpty()) { }
+          if (returned.await(3, TimeUnit.SECONDS)) client.getOutputStream().apply {
+            write("HTTP/1.1 200 OK\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+            write(bytes)
+          }
+        }
+      }
+      val player = MediaPlayer()
+      try {
+        player.setOnPreparedListener { prepared.countDown() }
+        player.setDataSource("http://localhost:${server.localPort}/movie")
+        player.prepareAsync()
+        returned.countDown()
+        assertTrue(prepared.await(5, TimeUnit.SECONDS))
+        assertTrue(player.videoWidth > 0)
+        player.reset()
+        assertEquals(0, player.videoWidth)
+      } finally { player.release() }
+      worker.join(2000)
+      assertFalse(worker.isAlive)
+    }
+  }
+
+  @Test fun failedHttpDownloadReportsAnErrorDuringPreparation() {
+    ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+      val worker = thread(isDaemon = true) {
+        server.accept().use { client ->
+          val lines = client.getInputStream().bufferedReader()
+          while (!lines.readLine().isNullOrEmpty()) { }
+          client.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
+        }
+      }
+      val player = MediaPlayer()
+      try {
+        player.setDataSource("http://localhost:${server.localPort}/missing")
+        assertThrows(java.io.IOException::class.java) { player.prepare() }
+      } finally { player.release() }
+      worker.join(2000)
+    }
+  }
+
   @Test fun syncReturnsAudioAndAnchorsTimeAtItsPresentationTimestamp() {
+    syncAudio(false)
+    syncAudio(true)
+  }
+
+  private fun syncAudio(speedFirst: Boolean) {
     val track = AudioTrack.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
       .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
       .setBufferSizeInBytes(8192).build()
@@ -145,10 +199,14 @@ class MediaCaptureTest {
         }
       }, Handler(Looper.getMainLooper()))
       sync.setAudioTrack(track)
+      if (speedFirst) sync.playbackParams = PlaybackParams().setSpeed(1f)
       sync.queueAudio(ByteBuffer.allocateDirect(2048), 42, 2000000)
-      assertNull(sync.timestamp)
-      sync.playbackParams = PlaybackParams().setSpeed(1f)
+      if (!speedFirst) {
+        assertNull(sync.timestamp)
+        sync.playbackParams = PlaybackParams().setSpeed(1f)
+      }
       assertTrue(consumed.await(3, TimeUnit.SECONDS))
+      assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.playState)
       assertTrue(checkNotNull(sync.timestamp).anchorMediaTimeUs >= 2000000)
       sync.playbackParams = PlaybackParams().setSpeed(0f)
       assertEquals(0f, sync.playbackParams.speed, 0f)

@@ -1225,7 +1225,7 @@ public final class TestActivities {
       void callActivityOnPause(Activity activity);
     }
 
-    private static boolean jniConstantsReady;
+    private static boolean jniConstantsAttempted;
 
     /**
      * The framework's natives cache java.io/java.nio classes (JniConstants) on first use, in a pthread_once. Run from
@@ -1236,7 +1236,8 @@ public final class TestActivities {
      * Application.onCreate. The classes are loaded first, in case loading them is what fails.
      */
     private static void initJniConstants() {
-      if (jniConstantsReady) return;
+      if (jniConstantsAttempted) return;
+      jniConstantsAttempted = true;
       try {
         for (String c : new String[] {"Buffer", "ByteBuffer", "CharBuffer", "DoubleBuffer", "FloatBuffer", "IntBuffer",
             "LongBuffer", "ShortBuffer"}) {
@@ -1245,7 +1246,6 @@ public final class TestActivities {
         java.io.File f = java.io.File.createTempFile("jniconstants", ".bin");
         try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
           android.graphics.BitmapFactory.decodeFileDescriptor(in.getFD());  // empty file: null, after the cache is filled
-          jniConstantsReady = true;
         } finally {
           f.delete();
         }
