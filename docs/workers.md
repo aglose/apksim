@@ -54,13 +54,13 @@ fails the run with a `(run)` entry naming the worker, though its tests may pass 
 Tests are reported failed as "not run" when two processes were given them and neither started one; when process after process
 (more than `--workers`, at least 3) ends in the same class with no result, for the rest of that class (an exit in its
 `@BeforeClass`); and when that happens in as many classes in a row, for the rest of the suite. If instrument.py cannot start a
-process (the machine is out of processes or files), the units being run are finished, a `(run)` entry has the error, and the tests
+process, the first ones included (the machine is out of processes or files), the units being run are finished, a `(run)` entry has the error, and the tests
 left are "not run": the report is still written. A process that only could not be booted ahead is started when it is needed.
 
 ## Which worker ran a test
 
 Each test's JUnit entry has `apksim.worker` (1 to N), `apksim.worker_process` (which of that worker's processes),
-`apksim.worker_unit` and `apksim.worker_position` (the test's place among all that ran in that process, from 1). A retried test
+`apksim.worker_unit` (the process that lists the suite counts that as its first, so its tests start at 2) and `apksim.worker_position` (the test's place among all that ran in that process, from 1). A retried test
 keeps the place of its first attempt.
 
 Two more properties are there only where the figure says something about the test:

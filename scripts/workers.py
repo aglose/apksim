@@ -490,7 +490,7 @@ class Run:
                 proc.proc.kill()
         said = "".join(traceback.format_exception(type(e), e, e.__traceback__))
         self.extra.append(("(run)", "incomplete (workers)", "failed", f"instrument.py could not go on: {e}:\n{said}", None))
-        for t in tests:
+        for t in tests or ():  # (None: the first processes could not all be started, so nothing was listed)
             if t not in self.results:
                 self.results[t] = (t[0], t[1], "failed", f"not run: instrument.py could not go on: {e}", 0.0)
         self.core.warn(f"the run ended early: {e}")
@@ -549,9 +549,12 @@ class Run:
             units = units or plan(self.core, tests, timings, a, alone)
             if not units:  # (no test affected, or a machine's share that is empty)
                 return []
-        for w in range(min(a.workers, len(units)) if units else a.workers):
-            self.live[w] = self.take_process(w)
-        if tests is None:
+        try:
+            for w in range(min(a.workers, len(units)) if units else a.workers):
+                self.live[w] = self.take_process(w)
+        except Exception as e:  # (no launcher, or no processes or files left: reported as a later start's failure is)
+            self.fail(e)
+        if tests is None and not self.broken:
             tests = self.list_suite()
             units = plan(self.core, tests, timings, a, alone) if tests is not None else []
             print(f"the suite was listed after {time.time() - start:.1f} s", file=sys.stderr)
@@ -603,7 +606,7 @@ def forget_failure(core, a, t):
 def check(p, a, argv):
     """What --workers cannot be combined with (before any process starts); ends with a usage error."""
     a.unit_tests, a.group_size = a.group_size, 1 if a.group_size is None else a.group_size  # (None: the cut is ours)
-    given = [x.split("=")[0] for x in argv if x.startswith("-")]
+    given = [x.split("=")[0] for x in argv if x.startswith("-")]  # (argparse takes a long option's start for it)
     if a.replay_worker and not a.workers:
         a.workers = 1
     if not a.workers:
@@ -625,7 +628,7 @@ def check(p, a, argv):
                         ("--reap-early", "a worker's process ends once, not after each test"),
                         ("--exit-marks", "a worker's process ends once, not after each test"),
                         ("--order", "units start longest first with --timings, else in the suite's order")):
-        if any(g == option or option == "-j" and re.fullmatch(r"-j\d+", g) for g in given):
+        if any(g == option or len(g) > 2 and option.startswith(g) or option == "-j" and re.fullmatch(r"-j\d+", g) for g in given):
             p.error(f"{option} does not go with --workers: {why}")
     if a.shards > 1 and a.shard is None:
         p.error("--shards with --workers splits the tests over machines, and each runs its own: give --shard I")

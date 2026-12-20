@@ -1235,16 +1235,16 @@ IGNORED = set()  # --isolate: (class, method) the listing reported @Ignore'd, wh
 
 
 def listing_args(a):
-    """The -e arguments a listing runs with. Under --isolate (without --run-ignored) apksim is also asked to report
+    """The -e arguments a listing runs with. Under --isolate or --workers (without --run-ignored) apksim is also asked to report
     @Ignore'd tests as ignored (`-e apksimListIgnored true`), so that they need no process; a runtime that does not know
     the argument lists them as passed, and they run as before."""
-    extra = [("apksimListIgnored", "true")] if a.isolate and not a.run_ignored else []
+    extra = [("apksimListIgnored", "true")] if (a.isolate or a.workers) and not a.run_ignored else []
     return a.e + [("log", "true")] + extra
 
 
 def note_ignored(a, listed):
-    """Remembers the tests a --isolate listing reported ignored (see listing_args)."""
-    if a.isolate and not a.run_ignored:
+    """Remembers the tests an --isolate or --workers listing reported ignored (see listing_args)."""
+    if (a.isolate or a.workers) and not a.run_ignored:
         IGNORED.update((c, m) for c, m, s, _ in listed if s == "ignored")
 
 
@@ -1489,7 +1489,8 @@ def main():
     p.add_argument("--test-timeout", type=float, default=TEST_TIMEOUT, metavar="SEC")
     p.add_argument("--prewarm", default="on", metavar="on|off|N",
                    help="--isolate: keep test processes booted ahead (2 x -j of them with on, the default, else N), each "
-                        "booting what no test decides and then taking one test (docs/test-pool.md)")
+                        "booting what no test decides and then taking one test (docs/test-pool.md). --workers: processes booted "
+                        "ahead for recycling and --isolate-classes (on: as many as workers)")
     p.add_argument("--group-size", type=int, metavar="N",  # (None becomes 1 in workers.check)
                    help="--isolate: a process runs up to N tests of one class, then exits (default 1: a process per test); "
                         "--workers: a unit's largest size")

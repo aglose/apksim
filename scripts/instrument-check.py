@@ -624,6 +624,7 @@ SCENARIOS.update({sc: (status, None, entries, failed) for sc, (status, _, _, ent
 USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does not go with --workers", "--workers 0": "at least 1",
          "--recycle-tests 5": "need --workers", "--workers 2 --shards 2": "give --shard I", "--workers 2 -e log true": "-e log",
          "--workers 2 --reap-early 3": "--reap-early does not go", "--workers 2 --order suite": "--order does not go",
+         "--workers 2 --exit": "--exit-marks does not go",
          "--workers 2 --group-seconds 3": "needs --timings", "--workers 2 --shards 2 --shard 0 -e numShards 3": "--shards sets",
          "--workers 2 --replay-worker x.xml p.C#m": "in one process"}
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
@@ -842,6 +843,16 @@ def check_usage(item):
         said = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ""
         return [p for p, bad in [(f"exit {r.returncode}, expected 2", r.returncode != 2), (f"said {said!r}", words not in said),
                                  ("a process was started", os.path.exists(f"{d}/started"))] if bad]
+
+
+def check_no_launcher():
+    """--workers whose first processes cannot be started: exit 1 and a report with the error, as for a later one."""
+    with tempfile.TemporaryDirectory() as d:
+        r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", f"{d}/missing", "a.apk", "t.apk",
+                            "--workers", "2", "--xml", f"{d}/r.xml"], capture_output=True, text=True)
+        xml = read(f"{d}/r.xml")
+        return [p for p, bad in [(f"exit {r.returncode}, expected 1", r.returncode != 1),
+                                 ("no (run) entry with the error in the XML", "incomplete (workers)" not in xml or "No such file" not in xml)] if bad]
 
 
 def check_shares():
@@ -1267,7 +1278,7 @@ def main():
         sys.exit(0 if ok else 1)
     items = [(sc, spec) for sc, spec in SCENARIOS.items() if not only or sc in only]
     workers = min(4, len(items), max(1, os.cpu_count() or 4))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for sc, problems, stdout, stderr in ex.map(run_scenario, items):
             print(f"{'ok  ' if not problems else 'FAIL'} {sc}: " + ("; ".join(problems) or stdout))
             if problems:
@@ -1276,6 +1287,10 @@ def main():
         for (given, _), problems in zip(USAGE.items(), ex.map(check_usage, USAGE.items()) if not only or "usage" in only else ()):
             print(f"{'ok  ' if not problems else 'FAIL'} refused: {given}" + ("".join(": " + p for p in problems)))
             ok = ok and not problems
+    if not only or "no-launcher" in only:
+        problems = check_no_launcher()
+        print(f"{'ok  ' if not problems else 'FAIL'} --workers with no process that can be started" + "".join(": " + p for p in problems))
+        ok = ok and not problems
     if not only or "shares" in only:
         problems = check_shares()
         print(f"{'ok  ' if not problems else 'FAIL'} shares of machines with different --workers" + "".join(": " + p for p in problems))
