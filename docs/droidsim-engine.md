@@ -43,6 +43,8 @@ stops.
 | `--timeout SEC`, `--anr-timeout N` | droidsim's own |
 | `--debug PORT` | Waits for a Java debugger on the port |
 
+A default device profile (`~/.config/apksim/device.json`) is left out, and the launch says so.
+
 Every other option stops the launch with status 2 and its name: a run that silently ignored `--no-network` would not be
 the run you asked for. `apksim serve`, `beam`, `mcp`, `os` and `--instrument` test runs do not take the engine. It is not
 allowed among the defaults every launch starts from; a named set can have it (`apksim config set droid --engine droidsim`, then
@@ -89,7 +91,7 @@ code that does not verify, or a native crash after the app's library called a fu
 [apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android CLI, which you install; docs/droidsim-engine.md)
 ```
 
-It is only a suggestion. apksim never starts the other engine by itself, and says nothing for an exception the app threw
+It is only a suggestion, also printed in the x86-64 Linux image, which has no Android CLI: follow it on a computer that does. apksim never starts the other engine by itself, and says nothing for an exception the app threw
 or a crash after the first frame. [`apksim compat`](https://apksim.dev/latest/limitations/) tells what an APK uses that apksim lacks,
 and an [issue](https://github.com/aglose/apksim/issues) about the app is welcome either way.
 

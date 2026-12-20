@@ -92,7 +92,9 @@ docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole 
 - The rules it is written under: from the tool's own help and output and `scripts/compare.py` only; nothing of
   the vendor's in the repo, a release or a download apksim makes; no terms accepted for the user. So: no launch before the user has run
   the CLI once (`~/.android/cli/tos_displayed` or a pack), and a missing pack (`packs/<cli version>/apksim`) is a question on a
-  terminal and a refusal elsewhere. Keep new work inside them.
+  terminal and a refusal elsewhere. Those names in the CLI's state folder are the one thing not from its help or output: no
+  command tells them without starting the download. Only their existence is looked at, and if a CLI moves them a launch is refused
+  or asked about, never let through. Keep new work inside these rules.
 - The launcher dispatches after its option loop, not at the first sight of the option: the loop has then refused unknown
   options and merged the saved ones. The adapter gets `CONF_ARGS` and `REST` (as typed) and reads them again, refusing
   by name what droidsim has no equivalent for. A default launch pays one comparison with an empty variable (no fork).
@@ -106,7 +108,7 @@ docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole 
 - `EngineHint`: the one-line suggestion when apksim itself could not start an app. Java ends (`Crashes` exit 10, `Main`
   exit 1) give it for a `LinkageError`, `ClassNotFoundException` or their kin in the causes; native ends (the launcher's
   `--crash-summary`, `crashnotes.c` for an abort) when native code had called a missing import. `Host` creates
-  `first-frame` in the scratch folder at the first frame, and none speaks once it exists. The text is in three places
+  `first-frame` in the scratch folder at the first frame, and none speaks once it exists (`Main` creates it at once for `--instrument`, which the engine does not take). The text is in three places
   (Java, C, the launcher); `droidsim-engine-check.py --offline` fails when they differ. `serve/Crash` and
   `pr-evidence.py` skip the line, so it is never a run's reason. Never switch engines by itself: the exit status, the
   sandbox and the data would silently be another program's.

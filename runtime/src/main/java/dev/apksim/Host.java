@@ -510,9 +510,9 @@ public class Host {
             firstFrame = false;
             AppClasses.onFirstFrame();
             ProfileRecorder.firstFrame();
-            EngineHint.firstFrame();
             applyFrameDelay(false);
             Timing.mark("first-frame");
+            EngineHint.firstFrame();
             Standby.spawnNextSoon();
             NativeMemory.start();
             String shot = System.getProperty("apksim.screenshot");

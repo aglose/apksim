@@ -574,6 +574,7 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
     set -- --device-profile "$DEFAULT_PROFILE" "$@"
   fi
 fi
+ENGINE=""  # not one from the environment: only --engine chooses another
 while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   case "$1" in
     # The activity to start instead of the first MAIN/LAUNCHER one: PKG/.Act, .Act, a full or simple class name;
@@ -928,6 +929,7 @@ done
 # typed (after the saved ones) and refuses those it has no equivalent for. Nothing below (standby, sandbox, JVM) applies.
 if [[ -n "${ENGINE:-}" ]]; then
   [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]] && { echo "--engine droidsim: a beamed instance always runs in apksim" >&2; exit 2; }
+  [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] the default device profile ($DEFAULT_PROFILE) is not supported by the droidsim engine: left out (--device names one of droidsim's)" >&2
   exec python3 -I "$ROOT/scripts/droidsim-engine.py" "$STATE" ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
 fi
 if [[ -n "${PROFILE_STARTUP_FILE:-}${PROFILE_HOT:-}" && -z "${PROFILE_FILE:-}" ]]; then

@@ -5,9 +5,11 @@ Usage (from the launcher only): droidsim-engine.py STATE_DIR [OPTIONS...] APP.ap
 
 droidsim is the simulator Google's Android CLI has as a preview (`ANDROID_CLI_APKSIM=1 android apksim`). It is Google's,
 installed and licensed by the user. This script starts that command and translates options and control commands; it
-ships, fetches, changes and reads nothing of it. The rules it is written under:
-  - Written from the tool's own help only (`android --help`, `android apksim -- help COMMAND`, `ctl INSTANCE help`) and
-    what its commands print. `DROIDSIM-GPU first frame` is the log line scripts/compare.py reads too.
+ships, fetches and changes nothing of it, and opens none of its files. The rules it is written under:
+  - Written from the tool's own help (`android --help`, `android apksim -- help COMMAND`, `ctl INSTANCE help`) and what
+    its commands print. `DROIDSIM-GPU first frame` is the log line scripts/compare.py reads too.
+  - One thing no command tells: whether the CLI was run before and has droidsim already. That is seen from which names
+    exist in its state folder (CLI_HOME), never from what is in them. Should those move, a launch is refused, not let through.
   - It never installs or updates the CLI, and never accepts its terms: no sign that the CLI has been run here, no launch.
   - The CLI downloads droidsim at its first use. A launch that would start that asks first on a terminal, and is
     refused where nobody can answer (--headless, or no terminal).
@@ -256,6 +258,8 @@ class Engine:
         cmd += ["--debug", "--jdwp-port", o.debug] if o.debug is not None else []
         self.child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                       env=environment())
+        if self.quitting:  # a `quit` that came before there was anything to end
+            self.end()
 
     def pump(self):
         """droidsim's output to stderr until it ends. Its log (the app's and its own framework's, hundreds of lines a
@@ -518,6 +522,7 @@ def listen(port, engine, token):
             try:
                 s, _ = server.accept()
             except OSError:
+                time.sleep(0.1)  # out of descriptors, say: not a loop that spins
                 continue
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             threading.Thread(target=serve_connection, args=(s, engine, token), daemon=True).start()

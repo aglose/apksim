@@ -27,8 +27,13 @@ final class EngineHint {
   /** A property, not a static: Main and Host have a copy of this class each (KnownGaps does the same). */
   private static final String DRAWN = "apksim.firstFrameDrawn";
 
-  /** Called by Host with the first frame. The file is written off the main thread. */
+  /** Called by Host with the first frame. */
   static void firstFrame() {
+    silence();
+  }
+
+  /** No line from here on, from Java or from a native crash. The file is written off the main thread. */
+  static void silence() {
     System.setProperty(DRAWN, "true");
     Thread t = new Thread(() -> {
       try {

@@ -180,6 +180,9 @@ def check_option(home):
     check("--engine takes two names", code == 2 and "--engine takes apksim or droidsim" in out, out)
     code, out = launch("--engine", "apksim", "--nonesuch", APK, env=home.env)
     check("--engine apksim is the launch there always was", code == 2 and "unknown option --nonesuch" in out, out)
+    # --profile-hot alone is refused just after the launcher's hand-over to the engine: no JVM starts here.
+    code, out = launch("--profile-hot", "5", APK, env=dict(home.env, ENGINE="droidsim"))
+    check("an ENGINE in the environment chooses nothing", code == 2 and "go with --record-profile" in out, out)
     code, out = launch("--engine", "droidsim", "--engine", "apksim", "--nonesuch", APK, env=home.env)
     check("the last --engine counts", "unknown option --nonesuch" in out, out)
     for options in (["--instrument", APK], ["--no-network"], ["--window", "front"], ["--network-profile", "3g"], ["--no-sandbox"]):
@@ -211,6 +214,13 @@ def check_option(home):
     code, out = launch("--config", "ds", APK, env=dict(home.env, FAKE_STATUS="0"))
     calls = home.calls()
     check("under a name it is", code == 0 and len(calls) == 1 and "--headless" in calls[0], (out, calls))
+    profile = os.path.join(conf, "device.json")
+    with open(profile, "w") as f:
+        f.write("{}")
+    code, out = launch("--engine", "droidsim", APK, env=dict(home.env, FAKE_STATUS="0"))
+    check("the default device profile is left out, and that is said", code == 0 and "default device profile (%s)" % profile in out, out)
+    os.remove(profile)
+    home.calls()
 
 
 def check_cli():
