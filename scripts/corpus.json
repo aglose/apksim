@@ -569,7 +569,8 @@
    "sha256": "979e8cd8702ab5c0440c2cd094de0d6bdf109632857002966e62af5e9add93ef",
    "urls": [
     "https://f-droid.org/repo/org.billthefarmer.diary_1105.apk",
-    "https://f-droid.org/archive/org.billthefarmer.diary_1105.apk"
+    "https://f-droid.org/archive/org.billthefarmer.diary_1105.apk",
+    "https://ftp.gwdg.de/pub/android/fdroid/repo/org.billthefarmer.diary_1105.apk"
    ]
   },
   {
@@ -581,7 +582,8 @@
    "sha256": "3f6c953a3113dc31f3f2f399f8b475513b9b0d7a7b992532bef91118ac1763e3",
    "urls": [
     "https://f-droid.org/repo/org.billthefarmer.crossword_126.apk",
-    "https://f-droid.org/archive/org.billthefarmer.crossword_126.apk"
+    "https://f-droid.org/archive/org.billthefarmer.crossword_126.apk",
+    "https://ftp.gwdg.de/pub/android/fdroid/repo/org.billthefarmer.crossword_126.apk"
    ]
   }
  ]

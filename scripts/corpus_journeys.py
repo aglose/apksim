@@ -31,11 +31,16 @@ def label(text):
 
 
 def validate(raw):
-    """A deliberately small subset of journey.py. No shell, control commands, coordinates or recordings."""
+    """Keep the v1 reader stable for published history. New formats get their own validator."""
     require(len(raw) <= 16384, "oversized journey")
     spec = json.loads(raw)
-    require(isinstance(spec, dict) and set(spec) == {"format", "title", "steps"}
-            and spec["format"] == "apksim-journey/1" and label(spec["title"]), "bad journey header")
+    require(isinstance(spec, dict) and spec.get("format") == "apksim-journey/1", "bad journey format")
+    return validate_v1(spec, raw)
+
+
+def validate_v1(spec, raw):
+    """A deliberately small subset of journey.py. No shell, control commands, coordinates or recordings."""
+    require(set(spec) == {"format", "title", "steps"} and label(spec["title"]), "bad journey header")
     steps = spec["steps"]
     require(isinstance(steps, list) and 1 <= len(steps) <= 16, "expected 1–16 steps")
     for n, step in enumerate(steps, 1):
@@ -105,12 +110,16 @@ def attempt(image, apk, path, count):
     # No writable host mount. Only bounded JUnit leaves the container, and only status and step leave this function.
     name = "journey-" + uuid.uuid4().hex
     command = ["docker", "run", "--rm", "--init", "--name", name, "--platform", "linux/arm64",
-               "--network", "none", "-e", "APKSIM_APK_AOT_AUTO=0", "-v", f"{apk}:/work/app.apk:ro",
+               "--network", "none", "--memory", "4g", "--pids-limit", "512", "--cap-drop", "ALL",
+               "--security-opt", "no-new-privileges", "-e", "APKSIM_APK_AOT_AUTO=0", "-v", f"{apk}:/work/app.apk:ro",
                "-v", f"{path}:/work/task.json:ro", "--entrypoint", "sh", image, "-c", RUN]
     try:
         result = subprocess.run(command, stdout=subprocess.PIPE, timeout=100)
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, timeout=15)
+        try:
+            subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, timeout=15)
+        except subprocess.TimeoutExpired:
+            print(f"::warning::Docker cleanup timed out for {name}", flush=True)
         return dict(result="blocked")
     return classify(result.returncode, result.stdout, count)
 
@@ -150,12 +159,12 @@ def main():
         failed |= any(a["result"] != "passed" for a in attempts)
         if args.report:
             rows[app].setdefault("journeys", []).append(dict(id=task, attempts=attempts, **spec))
-    if args.report:
-        with tempfile.NamedTemporaryFile(mode="w", dir=args.report.parent, delete=False) as out:
-            json.dump(report, out, indent=2)
-            out.write("\n")
-        Path(out.name).replace(args.report)
-    elif failed:
+            # Checkpoint only complete pairs. A later timeout cannot erase the work already done.
+            with tempfile.NamedTemporaryFile(mode="w", dir=args.report.parent, delete=False) as out:
+                json.dump(report, out, indent=2)
+                out.write("\n")
+            Path(out.name).replace(args.report)
+    if failed and not args.report:
         raise SystemExit(1)
 
 

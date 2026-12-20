@@ -49,7 +49,7 @@ form.onreset = () => queueMicrotask(filter);
 window.addEventListener('hashchange', jump);
 jump();
 const stamp = find('[data-stale]');
-if (stamp.textContent === 'Weekly run' && Date.now() >= Date.parse(stamp.dataset.stale)) {
+if (stamp.textContent === 'Latest run' && Date.now() >= Date.parse(stamp.dataset.stale)) {
   stamp.textContent = 'Update overdue · last complete run';
   stamp.classList.add('overdue');
 }

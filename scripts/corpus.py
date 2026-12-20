@@ -86,7 +86,8 @@ def fetch(app, cache):
     # F-Droid moves a superseded build from /repo to /archive: each app lists every URL that has held it, tried in order.
     for url in app.get("urls") or [app["url"]]:
         r = subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", str(MAX_APK),
-                            "-A", UA, "-m", "900", "-o", tmp, url], capture_output=True, text=True)
+                            "--retry", "2", "--retry-max-time", "30", "-A", UA, "-m", "900", "-o", tmp, url],
+                           capture_output=True, text=True)
         if r.returncode != 0:
             errs.append("%s: %s" % (url, (r.stderr.strip().splitlines() or ["curl " + str(r.returncode)])[-1]))
             if os.path.exists(tmp):

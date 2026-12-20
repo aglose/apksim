@@ -152,9 +152,11 @@ def download(run, artifact):
     launch = next(j for j in jobs if j["name"] == "launch")
     check(any(s["name"] == "Launch every app" and s["conclusion"] == "success" for s in launch["steps"]),
           "launch collection failed")
-    if launch["conclusion"] != "success":
-        check([s["name"] for s in launch["steps"] if s["conclusion"] == "failure"] == ["Apps that dropped"],
-              "unexpected job failure")
+    # The advisory step can time out after a complete launch collection and before the regression check.
+    failures = {s["name"] for s in launch["steps"] if s["conclusion"] == "failure"}
+    check(failures <= {"Apps that dropped", "Run reviewed journeys twice"}
+          and (launch["conclusion"] == "success" or (launch["conclusion"] == "failure" and failures)),
+          "unexpected job failure")
     report = unpack(api(f'artifacts/{number(artifact["id"])}/zip'))
     check(run["run_started_at"] <= report["generated"] <= run["updated_at"], "unexpected report time")
     # Older launch runs have only a failure line. Use the runner's classification, never publish the line.
@@ -321,7 +323,7 @@ def render(run, prior, runs, prefix):
                   root=prefix, repo=GITHUB, run=str(run["run"]), attempt=str(run["attempt"]),
                   commit=run["apksim"], short=run["apksim"][:8], generated=date.strftime("%d %b %Y, %H:%M UTC"),
                   stale=(date + dt.timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                  freshness="Archived run" if runs[0] != run else "Weekly run",
+                  freshness="Archived run" if runs[0] != run else "Latest run",
                   count=str(len(apps)), cards="".join(cards), bars="".join(bars),
                   rows="\n".join(row(a, run, old.get(a["name"])) if "result" in a else pending_row(a)
                                  for a in entries),

@@ -16,8 +16,10 @@ baseline" below).
 
 Needs `scripts/build.sh` (work/apksim.jar, work/runtime/lib) first. Downloads (curl, a generic user agent) go to
 `work/corpus/NAME/SHA256.apk` (https only, 300 MB at most per file; each app's `urls` are tried in order, F-Droid's `/repo/`
-then `/archive/`, where a superseded build moves), are checked against the list and are only ever read as ZIP and DEX files, never
-installed or launched. The 50 pinned downloads total about 1.1 GB.
+then `/archive/`, where a superseded build moves, and a mirror when listed), are checked against the list and are only ever read as ZIP and DEX files, never
+installed or launched. The 50 pinned downloads total about 1.1 GB. Downloads retry transient
+HTTP failures twice. The launch job reuses hash-verified builds from the previous list and saves the cache
+after a complete launch collection.
 
 ## What it checks
 
@@ -165,11 +167,11 @@ after the JSON path. Inspect JUnit and the adjacent app log privately. Change th
 to an impossible value, confirm the right step fails, then restore and rerun. Give both outcomes and
 any Android comparison in the PR. A device comparison is optional and must be identified separately.
 
-Each attempt has a 100-second wall limit. The first failed step ends that attempt and later steps are
+Each attempt has a 100-second wall limit, 4 GiB of memory and a limit of 512 processes and threads. The first failed step ends that attempt and later steps are
 skipped. Missing or inconsistent JUnit, including startup failures, yields **Blocked**. Different outcomes
 or different failed steps yield **Mixed**. CI uses `--report out/corpus-run.json` to attach both outcomes
-atomically. Journey failures leave the launch comparison unchanged. A tool error before attachment keeps
-the original launch report. See [the dashboard guide](compatibility-plan.md) for publication rules.
+atomically after each task. Journey failures leave the launch comparison unchanged. If collection
+stops early, completed pairs remain in the report and unfinished tasks provide no evidence. See [the dashboard guide](compatibility-plan.md) for publication rules.
 
 ### Failure kinds
 

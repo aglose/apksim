@@ -1,6 +1,7 @@
 """Offline compatibility dashboard checks. No GitHub, APKs or credential access."""
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -71,6 +72,12 @@ class DashboardTest(unittest.TestCase):
 
         with patch.object(c, "api", api), patch.object(c, "manifest", return_value=self.apps):
             self.assertEqual(c.refresh([])[0]["run"], 7)
+            steps.insert(1, dict(name="Run reviewed journeys twice", conclusion="failure"))
+            self.assertEqual(c.download(self.run, self.artifact)["run"], 7)
+            steps[1]["name"] = "Unexpected collection error"
+            with self.assertRaises(ValueError):
+                c.download(self.run, self.artifact)
+            steps.pop(1)
             steps[0]["conclusion"] = "failure"
             with self.assertRaises(ValueError):
                 c.download(self.run, self.artifact)
@@ -156,6 +163,32 @@ class DashboardTest(unittest.TestCase):
                           (0, suite(False).replace(b"02 back", b"01 back")), (0, b"x"*65537)]:
             self.assertEqual(check(code, xml, 2), dict(result="blocked"))
 
+    @patch("sys.stdout", new_callable=io.StringIO)
+    def test_attempt_timeout_and_cleanup_timeout(self, output):
+        with patch.object(c.journeys.subprocess, "run", side_effect=subprocess.TimeoutExpired("docker", 100)) as run:
+            result = c.journeys.attempt("image", "app.apk", "task.json", 3)
+            self.assertEqual(result, dict(result="blocked"))
+            launch, cleanup = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(cleanup, ["docker", "rm", "-f", launch[launch.index("--name") + 1]])
+            self.assertIn("cleanup timed out", output.getvalue())
+
+    def test_completed_pair_survives_later_interruption(self):
+        app = next(a for a in self.apps if a["name"] == "jitsi")
+        tasks = c.journeys.catalog({a["name"] for a in json.loads((c.ROOT / "scripts/corpus.json").read_text())["apps"]})
+        spec = tasks["jitsi", "room"]
+        with tempfile.TemporaryDirectory() as d, patch.object(c.journeys.corpus, "fetch", return_value=("app.apk", None)), \
+                patch.object(c.journeys, "catalog", return_value={("jitsi", "room"): spec, ("jitsi", "next"): spec}), \
+                patch.object(c.journeys, "attempt") as attempt, patch("sys.stdout", new_callable=io.StringIO):
+            path = Path(d) / "launch.json"
+            path.write_text(json.dumps(dict(host="linux-arm64", apps=[app])))
+            with patch("sys.argv", ["corpus_journeys.py", "--only", "jitsi", "--report", str(path)]):
+                attempt.side_effect = [dict(result="passed")] * 3 + [OSError("interrupted")]
+                with self.assertRaises(OSError):
+                    c.journeys.main()
+                row = json.loads(path.read_text())["apps"][0]
+                self.assertEqual([t["id"] for t in row["journeys"]], ["room"])
+                self.assertEqual(c.journey_state(row["journeys"][0]), "passed")
+
     def test_attach_only_after_collection(self):
         app = next(a for a in self.apps if a["name"] == "jitsi")
         original = json.dumps(dict(host="linux-arm64", apps=[app]))
@@ -191,6 +224,7 @@ class DashboardTest(unittest.TestCase):
             c.build(out, runs)
             page = (out / "index.html").read_text()
             self.assertIn('data-state="mixed"', page)
+            self.assertIn('Latest run', page)
             self.assertIn('Previously launched', page)
             self.assertIn('rel="canonical" href="https://apksim.dev/compatibility/"', page)
             self.assertIn('&lt;b&gt;example&lt;/b&gt;', page)

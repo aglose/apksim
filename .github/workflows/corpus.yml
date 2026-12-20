@@ -1,9 +1,9 @@
 # The app corpus (docs/corpus.md), against what is known of each app: a finding or a failure that is in the committed
-# baseline passes, a new one fails the job. Not required checks: they run on main, nightly and weekly, and by hand.
+# baseline passes, a new one fails the job. Not required checks: run nightly, weekly, on main catalog changes and by hand.
 # - corpus (nightly, scripts/corpus.py): every APK of scripts/corpus.json translated, its translated output link-checked
 #   and its native imports compared with the Linux loader's shim, nothing launched. Baseline: corpus-baseline.json.
 # - mac-imports (nightly): the same import comparison with the Mac's shim and C library; needs no build.
-# - launch (weekly, scripts/corpus-run.py): every APK launched headless for 15 s in the linux/arm64 image. Baseline: each
+# - launch (weekly and on catalog pushes, scripts/corpus-run.py): every APK launched headless for 15 s in the linux/arm64 image. Baseline: each
 #   app's state in corpus-run-baseline.json (fail < frame+exit < ok); red when one drops, twice in a row, or is not there.
 # Each keeps its report as an artifact whatever it found, and fails in one of two ways: the tool's own step (exit 1: a
 # build, a download, a hash) or the last one, "New findings" or "Apps that dropped" (exit 3). After a fix, or for a
@@ -153,10 +153,13 @@ jobs:
         with:
           test-app: 'false'
       - name: Downloaded APKs
+        id: apks
         uses: actions/cache/restore@v4
         with:
           path: work/corpus
           key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+          # A changed list still shares most builds with the last one. fetch() checks every SHA-256.
+          restore-keys: corpus-apks-
       - name: The runner's own proof (its parsing of a launch's output)
         run: python3 scripts/corpus-run.py --selftest --stale-ok
       - uses: docker/setup-buildx-action@v3
@@ -181,7 +184,13 @@ jobs:
           cat out/corpus-run.md >> "$GITHUB_STEP_SUMMARY" || true
           echo "status=$status" >> "$GITHUB_OUTPUT"
           [ "$status" = 3 ] || exit "$status"  # 3: apps below their baseline or not in it, for the last step, once the report is kept
-      # Advisory. Attach only a complete collection, leaving launch evidence intact on tool failures.
+      - name: Keep the verified APKs
+        if: success() && steps.apks.outputs.cache-hit != 'true' && github.event.inputs.only == ''
+        uses: actions/cache/save@v4
+        with:
+          path: work/corpus
+          key: corpus-apks-${{ hashFiles('scripts/corpus.json') }}
+      # Advisory. Each completed pair survives a later timeout or tool failure.
       - name: Run reviewed journeys twice
         continue-on-error: true
         timeout-minutes: 30
