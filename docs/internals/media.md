@@ -129,8 +129,10 @@ Recording and synchronisation (issue 940):
   thread, then takes the lock and waits with no condition, so on a busy machine the thread could notify before
   the wait and `setAudioTrack` never returned (a suite with `--shards 4` hung there). Proven with JDI: with the
   caller parked between `start()` and the lock, the test hung before the change and passes after it. Android has the
-  same framework code, so a device can hang there too. `MediaCaptureTest#settingAnAudioTrackReturnsOnABusyMachine`
-  calls it from six threads per core: 5 of 5 runs failed without the change. It depends on timing, so a miss is possible.
+  same framework code, so a device can hang there too.
+  `MediaCaptureTest#theAudioThreadCannotNotifyBeforeItsCallerWaits` holds `mAudioLock` and checks that no audio
+  thread starts until the caller gets it: 10 of 10 runs failed without the change. (A stress test, six callers per
+  core, hung in only some runs, and loaded every core.)
 - `MediaHttp` fetches finite HTTP(S) sources through `Net.openConnection` into an unlinked temporary file,
   so extractor, retriever and player see the same bytes as for local files. The download runs during
   `setDataSource` for the extractor and retriever, and during playback preparation for MediaPlayer

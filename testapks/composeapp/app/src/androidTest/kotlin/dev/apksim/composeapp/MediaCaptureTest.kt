@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.media.*
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -9,12 +10,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.ServerSocket
 import java.nio.ByteBuffer
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -189,40 +189,42 @@ class MediaCaptureTest {
   }
 
   /**
-   * More callers than cores: some lose the CPU between starting MediaSync's audio thread and waiting for its notify.
-   * Android's own code can lose that notify, so this can fail on a device.
+   * MediaSync starts its audio thread, then takes mAudioLock and waits for that thread's notify with no condition: a
+   * thread that gets the lock first leaves the caller waiting for ever. apksim takes the lock before the start, so
+   * while this test holds it there must be no audio thread yet. (Android's own code has the race.)
    */
-  @Test fun settingAnAudioTrackReturnsOnABusyMachine() {
-    val stuck = ConcurrentHashMap.newKeySet<Thread>()
-    val failed = AtomicReference<Throwable>()
-    val workers = List(Runtime.getRuntime().availableProcessors() * 6) {
-      thread(isDaemon = true) {
-        stuck += Thread.currentThread()
-        try {
-          val track = AudioTrack.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setBufferSizeInBytes(8192).build()
-          repeat(200) {
-            val sync = MediaSync()
-            sync.setAudioTrack(track)
-            sync.release()
-          }
-          track.release()
-        } catch (e: Throwable) { failed.set(e) }
-        stuck -= Thread.currentThread()
+  @Test fun theAudioThreadCannotNotifyBeforeItsCallerWaits() {
+    assumeTrue("apksim's MediaSync", Build.FINGERPRINT == "robolectric")
+    val track = audioTrack()
+    val sync = MediaSync()
+    val lock = MediaSync::class.java.getDeclaredField("mAudioLock").run { isAccessible = true; get(sync)!! }
+    fun audioThreads() = Thread.getAllStackTraces().keys.filter { it.javaClass.name.startsWith("android.media.MediaSync") }
+    val before = audioThreads()
+    val caller = thread(start = false, isDaemon = true) { sync.setAudioTrack(track) }
+    synchronized(lock) {
+      caller.start()
+      val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+      fun atTheLock() = caller.state == Thread.State.BLOCKED &&
+        caller.stackTrace.firstOrNull()?.methodName.orEmpty().contains("createAudioThread")
+      while (!atTheLock()) {
+        assertTrue("never reached the lock: ${caller.state} ${caller.stackTrace.take(5)}", System.nanoTime() < end)
+        Thread.sleep(1)
       }
+      assertEquals("started before its caller held the lock", emptyList<Thread>(), audioThreads() - before)
     }
-    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-    workers.forEach { it.join(maxOf(1, (end - System.nanoTime()) / 1000000)) }
-    failed.get()?.let { throw it }
-    assertTrue("${stuck.size} of ${workers.size} callers stuck, one at " +
-      stuck.firstOrNull()?.stackTrace?.take(5), stuck.isEmpty())
+    caller.join(10000)
+    assertFalse("setAudioTrack never returned", caller.isAlive)
+    assertEquals(1, (audioThreads() - before).size)
+    sync.release()
+    track.release()
   }
 
+  private fun audioTrack() = AudioTrack.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
+    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+    .setBufferSizeInBytes(8192).build()
+
   private fun syncAudio(speedFirst: Boolean) {
-    val track = AudioTrack.Builder().setAudioFormat(AudioFormat.Builder().setSampleRate(48000)
-      .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-      .setBufferSizeInBytes(8192).build()
+    val track = audioTrack()
     val sync = MediaSync()
     try {
       val consumed = CountDownLatch(1)
