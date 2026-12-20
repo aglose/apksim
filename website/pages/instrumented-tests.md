@@ -112,6 +112,8 @@ An Espresso test in `src/androidTest` runs here from the APKs Gradle already bui
 
 3. Read the result. The run prints what `am instrument -w -r` prints on a device, an `INSTRUMENTATION_STATUS` block per test, and exits 1 on any failure. For JUnit XML, run the same APKs through `scripts/instrument.py` with `--xml` (app APK first there). To watch the test, add [`--window`](#watching-a-run).
 
+**Use Espresso 3.7.0 or newer.** apksim runs Android 17, which no longer has `InputManager.getInstance()`. Older versions of `espresso-core` call it and fail with a `NoSuchMethodException`, so set `androidx.test.espresso:espresso-core:3.7.0` in the app's `androidTest` dependencies.
+
 **Compared with `connectedAndroidTest`:** the APKs are the same, but there is no device or emulator to boot, and nothing to install on one. Each test gets a fresh `Application` and data folder. Tests run the Robolectric way, not the device way: the test body runs on the main thread, on a simulated clock that skips idle time (`--realtime-clock` switches to real time).
 
 **Compared with Robolectric local tests:** those live in `src/test` and run your classes on the JVM as Gradle compiled them from source. This runs the built APKs: the app's DEX code as packaged, R8's output included, with its resources and manifest, and the tests you already have in `src/androidTest`.

@@ -44,11 +44,12 @@ Pass these with `--jvm`, for example `--jvm -Dapksim.vsync=grid`.
 | `-Dapksim.audio=false` | Turn off sound and the audio decoders |
 | `-Dapksim.runnerApplication=false` | In test runs, ignore the runner's `newApplication` |
 | `-Dapksim.crashes=log` | Log an uncaught exception and keep running, instead of ending the app (to look at a broken screen) |
+| `-Dapksim.nativeFallthrough=true` | For one release: bind a native library's imports to any Mac or Linux function of the same name again, as before 0.97.0, instead of refusing those that behave differently from Android's (`gl*` functions stay refused on a Mac). If an app needs it, please report it |
 | `-Dapksim.providerFailures=fail` | In running instances, a content provider that throws at startup crashes the launch, as on a device (by default it is logged) |
 
 A launch is warm when it's handed to a pre-booted standby. `--debug`, test runs and most JVM options launch cold,
 because the standby read them when it booted. Of the switches above, only `timing`, `vsync`, `classCache`, `baselineProfile`,
-`agslCpu`, `crashes` and `providerFailures` still launch warm.
+`agslCpu`, `crashes`, `providerFailures`, `freshDownload`, `prewarmShaders` and `nativeFallthrough` still launch warm.
 
 ## Files and folders
 

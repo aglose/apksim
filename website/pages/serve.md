@@ -31,7 +31,7 @@ Point `apksim serve` at a folder or catalog of APKs (local paths or `https://` U
 <div class="sim-card-label">Smooth streaming</div>
 **Browser video &amp; live audio**
 
-On Linux, the browser gets VP9 when supported, with H.264 and JPEG as fallbacks. On a Mac, it gets H.264 or JPEG. H.264 streams adapt to the connection and send a lossless PNG when the screen settles, so small text stays sharp. Both hosts send Opus audio (about 100–140 kbit/s) where the browser decodes it, 16-bit PCM otherwise.
+On Linux, the browser gets VP9 when supported, with H.264 and JPEG as fallbacks. On a Mac, it gets H.264 or JPEG. H.264 streams adapt to the connection and send a lossless PNG when the screen settles, so small text stays sharp. During motion the page holds a few frames for up to 50 ms, which evens out bursts from the network. Both hosts send Opus audio (about 100–140 kbit/s) where the browser decodes it, 16-bit PCM otherwise.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Collaboration</div>

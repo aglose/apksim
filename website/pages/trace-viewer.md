@@ -71,6 +71,12 @@ Drop a zipped [failure bundle](instrumented-tests.md#failure-bundles) (or a zip 
 </div>
 </div>
 
+## Take control from a moment in a recording
+
+On an `apksim serve --allow-rec` page, choose **Download report** with the recording included, then **Open recording and take control**. Pick a moment at or after the checkpoint and choose **Go live from here**. apksim replays the input up to that moment in a new session, then the app is yours to use in the same tab.
+
+By default the app keeps getting the recorded network responses. **Live after replay** switches to real requests at that moment. The server still needs the original build and recording, and the replay takes about as long as the recorded stretch. Files opened locally have no such button. [All the details](https://github.com/aglose/apksim/blob/main/docs/trace-viewer.md#go-live-from-here).
+
 !!! info "Private &amp; safe by design"
 
     The viewer unpacks zips entirely inside your browser using native `DecompressionStream` — no data is sent to any external server. All untrusted recording data renders via `textContent` under a strict Content Security Policy (`default-src 'none'`).
