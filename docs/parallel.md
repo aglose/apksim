@@ -485,6 +485,9 @@ Measured on the test app's suite (471 tests, M-series Mac, `-j 4`, same APKs, on
 | `--isolate --group-size 10 --retry-isolated 1` | 60 s | 461 CPU-s | 386 passed, 83 skipped, 2 ignored |
 
 No test failed in any of them (the skips are tests whose assumptions depend on what ran before in their process).
+These runs are from before a test process ended with `_exit`: each then slept ~0.4 s in the JVM's exit on its slot, 33 s of
+slot time in a later run of the suite in groups of 10 (docs/perf-plan.md, "Test processes, 2026-12-20"). What an exit still takes is the
+class cache save and the scratch removal, 0.0-0.1 s, and that is all `--reap-early` can still take off a slot.
 The sum of `apksim.cpu_seconds` agrees with `time`'s user + sys (1,866 against 1,870; 461 against 464).
 `scripts/instrument-check.py`'s `group*` scenarios check the modes against a stand-in apksim.
 

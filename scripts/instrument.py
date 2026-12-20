@@ -46,6 +46,7 @@ with a number -j is N by default (docs/parallel.md "One budget for several runs"
 --reap-early SEC: the slot is free once a process has printed its result and exit status (apksim prints the status
 ahead of its teardown: class cache save, scratch removal), and the process ends in the background, killed after SEC s;
 nothing it writes after that counts, so it is for outputs written before the result (bundles, recordings, test outputs).
+Little to gain: a process is gone within ~0.1 s of its result since it no longer waits in the JVM's exit (docs/perf-plan.md).
 --exit-marks shows where a process's exit time went.
 Groups (--isolate only; a mode between a process per test and one per shard): `--group-size N` runs up to N tests of one class in a
 process, then it exits (`-j` of them at a time, from the pool as before), and `--group-seconds T` also ends a group once its

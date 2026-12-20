@@ -633,18 +633,13 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --avd-wipe) [[ "$2" =~ ^[0-9-]+$ ]] || { echo "--avd-wipe takes the id of a Wipe Data (digits and '-')" >&2; exit 2; }; EXTRA+=("-Dapksim.avdWipe=$2"); shift 2 ;;
     # An app's own AOT cache is not used with the user's JVM options; gapsAtExit (corpus-run.py's) only prints at the end.
     # A test run's may go with the options CI jobs give: memory, the JIT's limits, logs and properties.
-    # What prints or writes as the JVM ends needs the JVM's own exit, which a test run skips (Standby.leave).
     --jvm) EXTRA+=("$2"); [[ "$2" == -Dapksim.gapsAtExit=* ]] || USER_JVM=1
       case "$2" in -Xm[xsn]*|-Xss*|-Xlog*|-XX:MaxRAM*|-XX:InitialRAM*|-XX:MinRAM*|-XX:MaxMetaspaceSize=*|-XX:TieredStopAtLevel=*|-XX:CICompilerCount=*|-XX:ActiveProcessorCount=*|-XX:?HeapDump*|-XX:HeapDump*|-D*) ;; *) TEST_JVM=1 ;; esac
-      case "$2" in
-        -Xlog*|-XX:+CITime|-XX:+Print*|-XX:+Log*|-XX:AOT*|-XX:ArchiveClassesAtExit=*|-XX:StartFlightRecording*|-agent*|-javaagent*)
-          EXTRA+=(-Dapksim.quickExit=false) ;;
-      esac
       shift 2 ;;
     # A JDWP port for IntelliJ/Android Studio "Remote JVM Debug" (attach any time; the app does not wait), and app
     # classes translated with line numbers and local variables (their own class cache). The JVM's own exit, as with
     # --jvm -agent*: it tells the debugger that the program ended (VMDeath).
-    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true" "-Dapksim.quickExit=false"); APK_AOT_OFF=1; shift 2 ;;
+    --debug) EXTRA+=("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$2" "-Dapksim.debugInfo=true"); APK_AOT_OFF=1; shift 2 ;;
     --device) EXTRA+=("-Dapksim.device=$2"); shift 2 ;;
     # A folding device's posture at launch (pixel-10-pro-fold): closed starts on the cover display.
     --fold)
@@ -1597,7 +1592,26 @@ else
   # (~40 ms on a large app). -Xmn24m: fewer young collections during it (docs/internals/launch.md has the numbers).
   HEAP_FLAGS=(-Xmn24m -Xms40m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=64m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
 fi
-if [[ -z "${TEST_RUN:-}" ]]; then EXTRA+=("-Dapksim.singleShadowMap=true"); fi
+if [[ -z "${TEST_RUN:-}" ]]; then
+  EXTRA+=("-Dapksim.singleShadowMap=true")
+else
+  # A test run ends with _exit (Standby.leave), not through the JVM's own exit. What prints or writes as the JVM ends needs
+  # that one: a startup cache being recorded or created (ApkAot's runs, or by hand), logs, statistics, recordings, agents
+  # (--debug's is told that the program ended). Looked for in every option the JVM will see, wherever it came from; an
+  # explicit -Dapksim.quickExit decides.
+  JVM_EXIT=""
+  if [[ "${APKSIM_APK_AOT:-}" == build ]]; then JVM_EXIT=1; fi
+  set -f
+  for e in "${EXTRA[@]+"${EXTRA[@]}"}" ${JAVA_TOOL_OPTIONS:-} ${JDK_JAVA_OPTIONS:-} ${_JAVA_OPTIONS:-}; do
+    case "${e#[\"\']}" in
+      -Dapksim.quickExit=*) JVM_EXIT=""; break ;;
+      -Xlog*|-Xrun*|-XX:+CITime|-XX:+Print*|-XX:+Log*|-XX:AOT*|-XX:ArchiveClassesAtExit=*|-XX:+AutoCreateSharedArchive|-XX:DumpLoadedClassList=*|-XX:StartFlightRecording*|-XX:Flags=*|-XX:VMOptionsFile=*|-agent*|-javaagent*|@*)
+        JVM_EXIT=1 ;;
+    esac
+  done
+  set +f
+  if [[ -n "$JVM_EXIT" ]]; then EXTRA+=("-Dapksim.quickExit=false"); fi
+fi
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \

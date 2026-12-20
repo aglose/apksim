@@ -44,6 +44,8 @@ final class TestPool {
   static void endUnused() {
     ClassCache.flush();
     Storage.deleteScratch();
+    System.err.flush();
+    Standby.leave(0);
     Runtime.getRuntime().halt(0);
   }
 

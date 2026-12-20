@@ -4,22 +4,37 @@
 Usage: exit-check.py APP.apk TEST.apk [--apksim CMD]
 
 A run must end with _exit, with its exit status kept for a passing and a failing test, and must not fall back to the
-JVM's slower exit unnoticed (a libstandby without nativeLeave, one that does not load). Runs with an option that prints
-as the JVM ends (--jvm -Xlog:gc+heap+exit) or a debugger (--debug) must end through the JVM's exit, the first with its
-output. With --apksim (the Linux image), APP and TEST are paths that apksim sees. Exits 1 on any problem.
+JVM's slower exit unnoticed (a libstandby without nativeLeave, one that does not load). So must a worker (--test-worker),
+after its last unit's line, and a worker or a pooled process that was given no test. Runs with an option that prints
+as the JVM ends (--jvm -Xlog:gc+heap+exit, or the same in JAVA_TOOL_OPTIONS) or a debugger (--debug) must end through the
+JVM's exit, the first with its output; so must one that records a startup cache as ApkAot's do: the JVM lists the
+classes' resolved constants in its configuration only then, and a cache made without them works, only slower. With --apksim (the Linux image), APP and TEST are paths that apksim sees, and the runs that need
+the environment or a file of it are left out. Exits 1 on any problem.
 """
-import argparse, os, shlex, subprocess, sys
+import argparse, os, shlex, shutil, subprocess, sys, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = "dev.apksim.composeapp."
 PASSES = ["-e", "class", PKG + "FailureBundleTest#a_passes"]
 FAILS = ["-e", "class", PKG + "FailureBundleTest#b_composeAssertionFails", "-e", "failOnPurpose", "true"]
-QUICK, SLOW = "[apksim] leaving with _exit", "[apksim] leaving with the JVM's exit (apksim.quickExit=false)"
-# name, apksim's options, the tests, the exit status, the exit's line, what else must be printed
-RUNS = [("a passing test", [], PASSES, 0, QUICK, None),
-        ("a failing test", [], FAILS, 1, QUICK, None),
-        ("--jvm -Xlog:gc+heap+exit", ["--jvm", "-Xlog:gc+heap+exit"], PASSES, 0, SLOW, "[gc,heap,exit"),
-        ("--debug", ["--debug", "127.0.0.1:0"], PASSES, 0, SLOW, None)]
+MARK = "[apksim] leaving with "
+QUICK, SLOW = MARK + "_exit", MARK + "the JVM's exit (apksim.quickExit=false)"
+HEAP = "-Xlog:gc+heap+exit"
+
+
+def unit(n, name):
+    """The frame that gives a worker [name] as its [n]th unit (TestWorker)."""
+    body = b"class\0" + name.encode() + b"\0"
+    return b"UNIT exitcheck %d %d\n" % (n, len(body)) + body
+
+
+def recorded(conf):
+    """Whether the JVM finished the AOT configuration: JDK 24's is a class list that ends with @cp lines, later ones' binary."""
+    if not os.path.exists(conf):
+        return False
+    with open(conf, "rb") as f:
+        text = f.read()
+    return b"\n@cp " in text if text.startswith(b"#") else len(text) > 0
 
 
 def main():
@@ -29,22 +44,50 @@ def main():
     p.add_argument("--apksim")
     a = p.parse_args()
     apksim = shlex.split(a.apksim) if a.apksim else [os.path.join(os.path.dirname(HERE), "apksim")]
+    if "run" in apksim:  # (docker run: a worker reads its units on stdin)
+        apksim.insert(apksim.index("run") + 1, "-i")
+    tmp = os.path.realpath(tempfile.mkdtemp(prefix="exit-check-"))
+    conf, jar = os.path.join(tmp, "test.aotconf"), os.path.join(tmp, "classes.jar")
+    with zipfile.ZipFile(jar, "w") as z:
+        z.writestr("exit-check.txt", "")
+    units = unit(1, PKG + "FailureBundleTest#a_passes") + unit(2, PKG + "EspressoTest#targetContextIsTheApp")
+    # name, apksim's options, the tests, stdin, the environment, the exit status, the exit's line, what else must be printed
+    runs = [("a passing test", [], PASSES, b"", {}, 0, QUICK, "OK (1 test)"),
+            ("a failing test", [], FAILS, b"", {}, 1, QUICK, None),
+            ("a worker after two units", ["--test-worker"], [], units, {}, 0, QUICK, "APKSIM_UNIT: exitcheck 2 "),
+            ("a worker given no unit", ["--test-worker"], [], b"", {}, 0, QUICK, None),
+            ("a pooled process given no test", ["--pooled"], [], b"", {}, 0, QUICK, None),
+            ("--jvm " + HEAP, ["--jvm", HEAP], PASSES, b"", {}, 0, SLOW, "[gc,heap,exit"),
+            ("--debug", ["--debug", "127.0.0.1:0"], PASSES, b"", {}, 0, SLOW, None)]
+    if not a.apksim:
+        record = {"APKSIM_APK_AOT": "build", "APKSIM_APK_AOT_JAR": jar,
+                  "JAVA_TOOL_OPTIONS": f"-XX:AOTMode=record -XX:AOTConfiguration={conf} -Dapksim.mappedClassPath=false"}
+        runs += [("JAVA_TOOL_OPTIONS=" + HEAP, [], PASSES, b"", {"JAVA_TOOL_OPTIONS": HEAP}, 0, SLOW, "[gc,heap,exit"),
+                 ("recording a startup cache", [], PASSES, b"", record, 0, SLOW, None)]
     bad = 0
-    for name, options, tests, status, line, printed in RUNS:
-        cmd = apksim + ["--headless", "--jvm", "-Dapksim.exitMarks=true"] + options + ["--instrument", a.test] + tests + [a.app]
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
-        left = [l for l in r.stdout.splitlines() if l.startswith("[apksim] leaving with ")]
-        problems = []
-        if r.returncode != status:
-            problems.append(f"exit status {r.returncode}, not {status}")
-        if left != [line]:
-            problems.append(f"expected {line!r}, got {left}")
-        if printed and printed not in r.stdout:
-            problems.append(f"no {printed!r} in the output")
-        if problems:
-            bad += 1
-            print(r.stdout[-4000:])
-        print(f"exit-check: {name}: {'; '.join(problems) or 'ok'}", flush=True)
+    try:
+        for name, options, tests, stdin, env, status, line, printed in runs:
+            cmd = apksim + ["--headless", "--jvm", "-Dapksim.exitMarks=true"] + options + ["--instrument", a.test] + tests + [a.app]
+            r = subprocess.run(cmd, input=stdin, env=dict(os.environ, **env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+            out = r.stdout.decode(errors="replace")
+            left = [l for l in out.splitlines() if l.startswith(MARK)]
+            problems = []
+            if r.returncode != status:
+                problems.append(f"exit status {r.returncode}, not {status}")
+            if left != [line]:
+                problems.append(f"expected {line!r}, got {left}")
+            if printed and printed not in out:
+                problems.append(f"no {printed!r} in the output")
+            elif printed and line == QUICK and out.index(printed) > out.index(line):
+                problems.append(f"{printed!r} after the exit's line")
+            if "JAVA_TOOL_OPTIONS" in env and conf in env["JAVA_TOOL_OPTIONS"] and not recorded(conf):
+                problems.append("no whole AOT configuration was written")
+            if problems:
+                bad += 1
+                print(out[-4000:])
+            print(f"exit-check: {name}: {'; '.join(problems) or 'ok'}", flush=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return 1 if bad else 0
 
 

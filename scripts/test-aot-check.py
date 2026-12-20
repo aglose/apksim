@@ -59,7 +59,8 @@ class Runs:
         e.pop("APKSIM_APK_AOT", None)
         e.pop("APKSIM_APK_AOT_AUTO", None)
         e.update(env or {})
-        cmd = [self.apksim, "--headless", "--no-network", "--jvm", f"-Xlog:class+load:file={log}", *opts,
+        cmd = [self.apksim, "--headless", "--no-network", "--jvm", f"-Xlog:class+load:file={log}",
+               "--jvm", "-Dapksim.quickExit=true", *opts,  # (as without the log, which would keep the JVM's own exit)
                "--instrument", self.test, "-e", "class", name, self.app]
         return name, log, out, subprocess.Popen(cmd, env=e, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
 
@@ -82,7 +83,8 @@ class Runs:
         e = dict(os.environ, APKSIM_HOME=self.home, APKSIM_NO_PIN="1", APKSIM_NO_DEFAULTS="1", **env)
         p = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), self.app, self.test, "--apksim", self.apksim,
                             "--workers", str(n), "--test-timeout", "120", "-e", "class", ",".join(names), "--xml", base + "junit.xml",
-                            "--", "--no-network", "--jvm", f"-Xlog:class+load:file={base}%p.txt"],
+                            "--", "--no-network", "--jvm", f"-Xlog:class+load:file={base}%p.txt",
+                            "--jvm", "-Dapksim.quickExit=true"],
                            env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600)
         logs = glob.glob(base + "*.txt")
         check(p.returncode == 0 and len(logs) == n, f"{what}: exit {p.returncode}, {len(logs)} processes")

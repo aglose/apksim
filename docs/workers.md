@@ -88,6 +88,12 @@ the caches' fill it waits for, is a turn of the first worker's, before any test.
 killed, and those booted ahead that no unit came for. The memory line counts those waiting and those still ending as well, so with
 recycling or isolated classes it can be that of more than N processes; at most N recycled ones end at a time.
 
+That exit is short: a worker, as any test process, ends with `_exit` once its last unit's line, its result and its class
+cache are written, without the ~0.4 s the JVM's own exit slept ([perf-plan.md](perf-plan.md), "Test processes, 2026-12-20"): from
+its result to its end a worker that ran one class took 0.011-0.015 s, and 0.36-0.39 s with `--jvm -Dapksim.quickExit=false` (4 interleaved
+runs each). One that was booted ahead and given no unit is gone in 0.01 s either way. With few long processes that is little (0.4 s a process, side by
+side); it counts with `--recycle-tests`, `--isolate-classes` and retries.
+
 A test that fails only after others can be run after the same ones again:
 
 ```bash
@@ -137,6 +143,9 @@ columns that have it. CPU is every process's user + system time.
 | `--shards 6 --timings` | 17.3, 17.4, 17.6 s | 17.4 s | 48 CPU-s |
 | **`--workers 6 --timings`** | 16.1, 16.9, 16.1 s | 16.1 s | 47 CPU-s |
 | `--isolate -j 4 --group-size 10 --retry-isolated 1` | 45.9, 50.6, 43.5 s | 45.9 s | 276 CPU-s |
+
+(These tables are from before test processes stopped waiting in the JVM's exit and collecting at each recreated
+activity; not measured again since.)
 
 The same four-process arms on a quieter Mac (load average 1 to 4, 2026-12-20, two interleaved runs each):
 

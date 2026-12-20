@@ -84,7 +84,8 @@ in the third it ran first, under the round's heaviest load, and tied). The test'
 `loadAhead`, which test runs no longer do, a probe in a process the run may close unused) and contention. Exit was the
 same everywhere: 0.0-0.1 s a test of work (`--exit-marks`: class cache save and scratch removal), yet 5-7 s in all for
 the 26 tests. The rest was a wait inside the JVM's own exit, gone since 2026-12-20 (docs/perf-plan.md, "Test processes,
-2026-12-20").
+2026-12-20"); `--reap-early` has little left to take off a slot. (A pooled process closed unused never waited: it is gone
+within 0.01 s.)
 
 Linux image (amd64 under Rosetta in Colima on the same Mac, `--entrypoint instrument.py`, `-j 2`, a pool of 2: before the
 default became twice `-j`), 10 tests: 65.9 s pooled against 85.6 s cold; tests handed a ready process started in

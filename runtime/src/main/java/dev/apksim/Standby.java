@@ -338,13 +338,15 @@ final class Standby {
    * Ends a test run's process without the JVM's own exit. Before it exits, HotSpot waits for threads that are in native
    * code to stop: 30 tries of 10 ms (~0.4 s on a Mac) whenever one stays there, and a looper waiting for messages does
    * ({@code ConnectivityThread}, an app's HandlerThread), so nearly every process of an app's tests slept that long
-   * after its last test (docs/perf-plan.md, "Test processes, 2026-12-20"). Everything a run leaves is written by now.
+   * after its last test (docs/perf-plan.md, "Test processes, 2026-12-20"). Everything a run leaves is written by now,
+   * a worker's last lines, class cache and lists too; its CPU time is the kernel's (wait4), whichever way it ends.
    * What only the JVM's exit does is lost: its performance data file stays until the next JVM deletes it, and options
-   * that print or write as the JVM ends do nothing, so the launcher sets {@code -Dapksim.quickExit=false} with those.
+   * that print or write as the JVM ends do nothing, so the launcher sets {@code -Dapksim.quickExit=false} with those and
+   * in the runs that record a startup cache.
    * Returns when it is off, or when the native library is an older build's: {@code -Dapksim.exitMarks=true} prints
    * which exit it was (scripts/exit-check.py).
    */
-  private static void leave(int code) {
+  static void leave(int code) {
     String why = "apksim.quickExit=false";
     if (!"false".equals(System.getProperty("apksim.quickExit"))) {
       try {

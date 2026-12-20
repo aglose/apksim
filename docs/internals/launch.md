@@ -491,7 +491,8 @@ before the hand-off and after the first frame (`jcmd` cannot attach inside the s
   classes one hop out. The recording is one of the listed tests run again, offline and for 180 s at most (the one
   under 15 s that loaded most), after which `TestAot` loads the rest of the classes without initializing them; should
   that test fail to end, a process that only boots is recorded (`-Dapksim.aotBoot=true`), under the same limit; making
-  the cache from the recording may take 300 s. After retraining, existing lists can seed the next build.
+  the cache from the recording may take 300 s. The recording process ends through the JVM's exit, which writes the configuration's resolved
+  constants (`@cp` lines: none without it, and no error), not with a test run's `_exit` (the launcher sets `-Dapksim.quickExit=false` for `APKSIM_APK_AOT=build` and AOT options). After retraining, existing lists can seed the next build.
   Pruning can drop them two days after the last list was added. `--jvm` options a CI job gives (`-Xmx`, `-Xss`, `-Xlog`,
   `MaxRAM*`, heap dumps, the JIT's limits, `-D`) keep it; any other, `--coverage`, `--debug` and `-Dapksim.deps` do not.
   A worker (`--test-worker`) uses a cache there is and starts a build as any other, but leaves no list: what it loaded

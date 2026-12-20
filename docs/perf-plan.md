@@ -774,10 +774,13 @@ It is a wait, so it saves no work, only time on a slot; CPU-seconds were the sam
 processes run closer together). The whole suite in groups of 10 was too noisy to show it: after against before, 42.8
 and 102.1, 42.5 and 49.5, 64.2 and 58.8, 60.6 and 50.8 s. Lost with the JVM's exit: exit handlers of native libraries (a
 device kills the process, so they do not run there either), the JVM's performance data file (the next JVM to start
-deletes it) and what JVM options print or write at the end, so the launcher keeps the JVM's exit
-(`-Dapksim.quickExit=false`) with `--jvm` options of that kind (`-Xlog*`, `-XX:+Print*`, `-XX:+CITime`, `-XX:AOT*`,
-JFR, agents) and with `--debug`, whose debugger is told that the program ended. `scripts/exit-check.py` checks which
-exit a run takes. Not timed on Linux, where the same source is built.
+deletes it) and what the JVM prints or writes at the end, so the launcher keeps the JVM's exit
+(`-Dapksim.quickExit=false`) for a run that records or creates a startup cache (`ApkAot`'s: with `_exit` JDK 24's
+configuration had none of its 7,731 lines of resolved constants, and nothing would have said so) and for options of that kind (`-Xlog*`, `-XX:+Print*`, `-XX:+CITime`, `-XX:AOT*`, JFR, agents),
+given with `--jvm`, by apksim's own options (`--debug`, whose debugger is told that the program ended) or in
+`JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS`. An explicit `--jvm -Dapksim.quickExit=` decides.
+Workers (`--workers`) end with `_exit` as well, and so does a worker or pooled process that was given no test.
+`scripts/exit-check.py` checks which exit a run takes. Not timed on Linux, where the same source is built.
 
 Every test of the suite has the same result as with an unchanged build: in one process, with `--shards 4` and with
 `--isolate -j 4 --group-size 10` (887 tests).

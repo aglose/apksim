@@ -56,8 +56,9 @@ push one another past a `Timeout`; `longest-first` was the old order; docs/affec
 (`-Dapksim.exitMarks=true`) prints under each isolated test where its process's exit went (`exit marks`: profile,
 class cache, scratch removal, the non-daemon threads left; `halt marks` from `Standby.halt`: net flush, next standby,
 cache sweep; after them a test run leaves with `_exit`, `Standby.leave`, not through the JVM's exit, which slept up to
-0.4 s: perf-plan.md "Test processes, 2026-12-20"; `--jvm -Dapksim.quickExit=false` for the JVM's, set by the launcher
-with `--debug` and `--jvm` options that print or write as the JVM ends; `leaving with ...` names the exit taken, checked
+0.4 s: perf-plan.md "Test processes, 2026-12-20"; `--jvm -Dapksim.quickExit=false` for the JVM's, set by the launcher,
+just before it starts the JVM, for options that print or write as the JVM ends wherever they came from (`--jvm`, `--debug`, `JAVA_TOOL_OPTIONS`), `ApkAot`'s
+recording runs included; `TestPool.endUnused` leaves the same way; `leaving with ...` names the exit taken, checked
 by `scripts/exit-check.py`), and makes apksim print `APKSIM_EXIT: STATUS` right after `INSTRUMENTATION_CODE`; `--isolate --reap-early
 SEC` takes that line as the process's end, frees its `-j` slot and finishes the teardown in the background, killing the
 process group after SEC s; `--isolate --group-size N [--group-seconds T] [--isolate-classes REGEX] [--retry-isolated N]`
