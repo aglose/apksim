@@ -129,7 +129,10 @@ docker run --rm --init -v "$PWD:/work" -v "$APKSIM_CHECKOUT/scripts:/opt/apksim/
 `shards-N` is `--shards N`, `groups-N` is `--isolate -j N --group-size 10 --retry-isolated 1`, `isolate-N` is `--isolate
 -j N`; without a number each is several sizes for the machine. Cores are the CPU affinity's and the container's quota, not
 the host's. `others` is the CPU the rest of the machine used meanwhile: compare runs where it is small
-(`--max-others CORES` leaves the rest out). `--wrap CMD` runs each under a lock or `nice`. `--help` has the
+(`--max-others CORES` leaves the rest out). `retried` is the tests that failed beside others and then passed or failed
+alone (`--retry-isolated`, in the `groups` arms): they are named under the table, because a pass on the second attempt is
+no `failed`, and the second run is in the arm's time and CPU. An arm with a run that ran fewer tests than the others, or whose
+process did not finish, is named and never called the fastest; a run of no tests at all makes the script exit 1. `--wrap CMD` runs each under a lock or `nice`. `--help` has the
 rest, and what each column is made of. `.github/workflows/throughput.yml` (by hand) measures the test app's suite on
 GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners; it has not been run yet, so there are no figures for
 them here.
@@ -169,9 +172,12 @@ up, which count those once a process, are 1.1-5.0 GB for shards and 1.7-6.6 GB f
 - **A process costs about 4 CPU-seconds**, its start-up and its own cold code: CPU a test climbs from the first shard on, in
   step with their number (32 + 4 for each further one), with no cliff up to 12. So more shards buy wall time with
   CPU, until the longest test is the floor.
-- **Groups cost about nine times the CPU of one process**, the same at `-j 2` as at `-j 8`, and stop improving at `-j 6`, with
-  7 cores busy besides the 2 to 5 others used: `-j 8` was no faster and held 24 processes. Past today's default, `-j 4`, two more took a quarter off.
-- **No test failed in any of the 50 runs.** Shards skip 5 to 9 tests more than one process (101), groups 1 more: 9 tests
+- **Groups cost about nine times the CPU of one process**, the same at `-j 2` as at `-j 8`, with 12 processes at
+  `-j 4`, 18 at `-j 6` and 24 at `-j 8`. Past today's default, `-j 4`, two more took a quarter off. `-j 8` was no faster than
+  `-j 6` beside the 2 to 4 cores of other work, which with the groups' own 7 nearly filled the Mac: 3 runs each, and
+  beside equal load `-j 8` against `-j 6` was 38 s against 39 (2 cores) and 44 against 43 (4 cores). Where they stop on a quiet Mac is not measured. Groups
+  depend on the load more than shards do: beside 6 cores of other work one run each took 65 s at `-j 4` and 53 s at `-j 6`.
+- **No test failed in any of the 50 runs**, and none of the groups' needed `--retry-isolated`'s second attempt. Shards skip 5 to 9 tests more than one process (101), groups 1 more: 9 tests
   of the pattern "a later test finds what an earlier one left" (`LeakedCallbacksTest`, `LeftOpenActivityTest`,
   `LeftUndestroyedActivityTest`, `SensorsTest#kept2...`, five of `AppCallbacksConformanceTest`), which skip when the earlier
   test ran in another process or after them.

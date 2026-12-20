@@ -25,8 +25,11 @@ from wait4), cores busy (CPU-seconds / (wall x usable cores)), the peak memory o
 twice a second (`rss` adds up resident sizes, as fleet.py does, so pages the processes share count once each;
 `private` is what they do not share: the physical footprint on a Mac, anonymous memory and swap on Linux; a Mac short
 of memory compresses idle pages, which leave `rss` and stay in `private`, so size a machine by `private`), the most
-processes over 100 MB at once, failures and skips. Below the table: the tests that ended differently from the first arm's, the
-longest single test (no run can be shorter), and the cheapest arm within 10% of the fastest. `others` is the CPU the rest
+processes over 100 MB at once, failures, retries and skips. `retried` are the tests that failed beside others and ran again in
+a process of their own (--retry-isolated): passing there is no failure, so they are counted and named apart, and
+their second run is in the arm's time and CPU. Below the table: the tests that ended differently from the first arm's, the
+longest single test (no run can be shorter), and the cheapest arm within 10% of the fastest, out of the arms whose every
+run ran the whole suite (the others are named: a process that died early is quick). `others` is the CPU the rest
 of the machine used meanwhile, in cores: a run beside a busy neighbour is not comparable with one beside an idle machine, and --max-others CORES leaves such runs
 out of the table (the JSON keeps every run).
 
@@ -35,14 +38,16 @@ process is not a child of this script: the CPU time is then the whole machine's 
 when the Docker engine is in a VM), so measure on an otherwise idle engine; the memory is that of the containers
 started meanwhile on Linux, and not measured elsewhere. Better: run this script inside one container, as instrument.py
 is run there (docs/parallel.md "Measuring a machine").
-Exits 1 when a run gave no results. A suite's own failures are reported, not an error."""
-import argparse, ctypes, json, os, platform, shlex, statistics, subprocess, sys, tempfile, threading, time
+Exits 1 when a run gave no results or ran no test. A suite's own failures are reported, not an error. SIGINT, SIGTERM and
+SIGHUP end the run under way with all its processes first."""
+import argparse, ctypes, json, os, platform, shlex, signal, statistics, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MB = 1024 * 1024
 GROUPS = "--isolate -j {n} --group-size 10 --retry-isolated 1"
 FAMILIES = {"shards": "--shards {n}", "isolate": "--isolate -j {n}", "groups": GROUPS}
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 BIG_MB = 100  # a process counts as a test process above this private size (the scripts and launchers stay below it)
 
 
@@ -267,8 +272,9 @@ class Sampler(threading.Thread):
 
 
 def read_xml(path):
-    """(tests, {Class#method: "failed" | "skipped"} of those that did not pass, the 10 longest [[test, seconds]...])."""
-    tests, other, times = 0, {}, []
+    """(tests, {Class#method: "failed" | "skipped"} of those that did not pass, the 10 longest [[test, seconds]...],
+    {Class#method: first failure} of those that failed in a shared process and ran again alone, however that ended)."""
+    tests, other, times, retried = 0, {}, [], {}
     for c in ET.parse(path).iter("testcase"):
         cls, name = c.get("classname") or "", c.get("name") or ""
         test = f"{cls}#{name}"
@@ -278,36 +284,50 @@ def read_xml(path):
         if cls.startswith("(") or (name in ("", "null") and status == "failed"):
             continue  # a process's own entry ("(run)") or a class's (@BeforeClass): a failure, but no test
         tests += 1
+        prop = {p.get("name"): p.get("value") for p in c.iter("property")}
+        if "apksim.retried" in prop:
+            retried[test] = (prop.get("apksim.shared_failure") or "")[:300]
         if c.get("time"):
-            sec, prop = float(c.get("time")), {p.get("name"): p.get("value") for p in c.iter("property")}
+            sec = float(c.get("time"))
             if "apksim.startup_seconds" in prop and "apksim.group_tests" not in prop:
                 # alone in its process: the time is the process's, so without its start-up and exit
                 sec = max(0.0, sec - float(prop["apksim.startup_seconds"]) - float(prop["apksim.exit_seconds"]))
             times.append([test, round(sec, 3)])
-    return tests, other, sorted(times, key=lambda t: -t[1])[:10]
+    return tests, other, sorted(times, key=lambda t: -t[1])[:10], retried
 
 
 def measure(spec):
     """Runs spec["cmd"] (an instrument.py run writing spec["xml"]) and returns what it took. In a process of its own
-    (throughput.py --measure, under --wrap), whose clock starts when the wrapper lets it run."""
+    (throughput.py --measure, under --wrap), whose clock starts when the wrapper lets it run. A signal is passed on to instrument.py, which ends its test processes,
+    and this process then ends with the signal's status."""
+    child, stopped = [], []
+
+    def stop(sig, _):
+        stopped.append(sig)
+        for pid in child:
+            signal_to(pid)
+    for sig in STOPS:
+        signal.signal(sig, stop)
+    save(os.getpid(), spec["pid"])  # (after the handlers: from here on a signal to this process ends everything)
     containers = container_command(spec["apksim"])
     with open(spec["log"], "w") as log:
         load = os.getloadavg()[0]
         engine = engine_busy(*containers) if containers else None
         busy, t0 = machine_busy(), time.monotonic()
         p = subprocess.Popen(spec["cmd"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        child.append(p.pid)
+        if stopped:  # before there was a process to pass it to
+            signal_to(p.pid)
         sampler = Sampler(p.pid, bool(containers) and sys.platform == "linux")
         sampler.start()
-        while True:
-            try:
-                _, status, ru = os.wait4(p.pid, 0)
-                break
-            except KeyboardInterrupt:  # the run got it too: it ends its processes, then itself
-                pass
+        _, status, ru = os.wait4(p.pid, 0)
+        child.clear()
         wall, after = time.monotonic() - t0, machine_busy()
         p.returncode = os.waitstatus_to_exitcode(status)
         sampler.over.set()
         sampler.join()
+    if stopped:
+        sys.exit(128 + stopped[0])
     cores, cpu = usable_cores(), ru.ru_utime + ru.ru_stime
     others = None if busy is None or after is None else max(0.0, (after - busy - cpu) / wall)
     if containers:
@@ -322,10 +342,57 @@ def measure(spec):
     else:
         out.update({k: round(v) for k, v in sampler.peak.items()})
     try:
-        out["tests"], out["not_passed"], out["longest"] = read_xml(spec["xml"])
+        out["tests"], out["not_passed"], out["longest"], out["retried"] = read_xml(spec["xml"])
+        if not out["tests"]:
+            out["error"] = f"no test ran (instrument.py exited with {p.returncode}): {', '.join(out['not_passed']) or 'none found'}"
     except (OSError, ET.ParseError) as e:
         out["error"] = f"no results (instrument.py exited with {p.returncode}): {e}"
     return out
+
+
+def signal_to(pid):
+    try:
+        os.kill(pid, signal.SIGTERM)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def run_measurer(cmd, pid_file):
+    """Runs [cmd], a measure() process under its wrapper, and returns its exit status. On a signal the measuring process
+    gets it, not the wrapper (which would end and leave the run behind); before there is one (the wrapper waits for its
+    lock), the wrapper and all under it do. This process then exits, once the run's processes have."""
+    stopped, p = [], None
+
+    def measurer():
+        try:
+            with open(pid_file) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def forward():
+        pid = measurer()
+        for q in [pid] if pid else tree(processes(), [p.pid]):
+            signal_to(q)
+
+    def stop(sig, _):
+        stopped.append(sig)
+        if p and len(stopped) == 1:
+            forward()
+    before = [(sig, signal.signal(sig, stop)) for sig in STOPS]
+    p = subprocess.Popen(cmd)
+    if stopped:
+        forward()
+    p.wait()
+    if stopped:  # a wrapper may have got the signal too (Ctrl-C) and have ended before the measuring process
+        end = time.monotonic() + 15
+        while measurer() and signal_to(measurer()) and time.monotonic() < end:
+            time.sleep(0.2)
+        sys.exit(128 + stopped[0])
+    for sig, handler in before:
+        signal.signal(sig, handler)
+    return p.returncode
 
 
 # --- arms ------------------------------------------------------------------------------------------------------------
@@ -389,11 +456,12 @@ def med(values):
 
 def summarise(doc):
     """--json's document -> its "summary": one entry per arm, in order."""
-    out = {}
+    out, whole = {}, max((r["tests"] for r in doc["runs"] if "error" not in r), default=0)
     for arm in doc["arms"]:
-        runs = [r for r in doc["runs"] if r["arm"] == arm and "error" not in r]
+        all_runs = [r for r in doc["runs"] if r["arm"] == arm]
+        runs = [r for r in all_runs if "error" not in r]
         if not runs:
-            out[arm] = {"runs": 0}
+            out[arm] = {"runs": 0, "left_out": "no results"}
             continue
         cores = runs[0]["cores"]
 
@@ -411,8 +479,17 @@ def summarise(doc):
             "largest_mb": each(lambda r: r["largest_mb"]), "processes": each(lambda r: r["processes"]),
             "failed": [sum(1 for s in r["not_passed"].values() if s == "failed") for r in runs],
             "skipped": [sum(1 for s in r["not_passed"].values() if s == "skipped") for r in runs],
+            "retried": [len(r["retried"]) for r in runs if "retried" in r],  # (older files have no count)
             "others_cores": each(lambda r: r["others_cores"]),
         }
+        # Why the arm's times are not the whole suite's, if they are not: notes() recommends no such arm.
+        dead = sum(1 for r in runs if any(t.startswith("(") for t in r["not_passed"]))
+        fewest = min(r["tests"] for r in runs)
+        why = ([f"{len(all_runs) - len(runs)} of {len(all_runs)} runs gave no results"] if len(runs) < len(all_runs) else []) \
+            + ([f"a process did not finish in {dead} of {len(runs)} runs"] if dead else []) \
+            + ([f"ran {fewest:g} of {whole:g} tests"] if fewest < whole else [])
+        if why:
+            out[arm]["left_out"] = ", ".join(why)
     return out
 
 
@@ -421,7 +498,7 @@ def span(values):
 
 
 HEADS = ["arm", "wall s (range)", "tests/min", "CPU-s", "CPU-s/test", "cores busy", "peak rss/private GB", "processes",
-         "failed", "skipped", "others"]
+         "failed", "retried", "skipped", "others"]
 
 
 def rows(summary):
@@ -435,14 +512,18 @@ def rows(summary):
         yield [arm, f"{s['wall_s']:.0f} ({s['wall_min']:.0f}-{s['wall_max']:.0f})", num(s["tests_per_min"], ".0f"),
                num(s["cpu_s"], ".0f"), num(s["cpu_s_per_test"], ".3f"), busy,
                f"{num(s['rss_mb'], '.1f', 1024)} / {num(s['private_mb'], '.1f', 1024)}", num(s["processes"], ".0f"),
-               span(s["failed"]), span(s["skipped"]), num(s["others_cores"], ".1f")]
+               span(s["failed"]), span(s["retried"]) if s["retried"] else "-", span(s["skipped"]), num(s["others_cores"], ".1f")]
 
 
 def differences(doc):
     """Lines naming the tests an arm ended differently from the first arm (in any of its runs), and those that did not
-    end alike in every run of the first arm itself."""
+    end alike in every run of the first arm itself. A test that only passed when it ran again alone did not just pass."""
+    def ends(r):
+        return dict({t: f"failed beside others, {r['not_passed'].get(t, 'passed')} alone" for t in r.get("retried", ())
+                     if r["not_passed"].get(t) != "failed"},
+                    **{t: s for t, s in r["not_passed"].items() if t not in r.get("retried", ()) or s == "failed"})
     arms = list(doc["arms"])
-    runs = {arm: [r["not_passed"] for r in doc["runs"] if r["arm"] == arm and "error" not in r] for arm in arms}
+    runs = {arm: [ends(r) for r in doc["runs"] if r["arm"] == arm and "error" not in r] for arm in arms}
     base, seen = {}, {}
     for got in runs[arms[0]]:
         for t in got:
@@ -467,7 +548,7 @@ def notes(doc, summary):
         least = {t: min(top.get(t, min(top.values())) for top in tops) for t in set().union(*tops)}
         t = max(sorted(least), key=least.get)
         out.append(f"longest single test: {least[t]:.1f} s at its quickest ({t}): no run can be shorter")
-    good = {a: s for a, s in summary.items() if s["runs"]}
+    good = {a: s for a, s in summary.items() if not s.get("left_out")}
     if len(good) > 1:
         fast = min(good, key=lambda a: good[a]["wall_s"])
         near = [a for a in good if good[a]["wall_s"] <= 1.1 * good[fast]["wall_s"] and good[a]["cpu_s"] is not None]
@@ -477,6 +558,7 @@ def notes(doc, summary):
             line += (f"; least CPU within 10% of it: {cheap} ({good[cheap]['wall_s']:.0f} s, "
                      f"{good[cheap]['cpu_s']:.0f} CPU-s)" if cheap != fast else ", and the least CPU within 10% of it")
         out.append(line)
+    out += [f"{a} is not compared with the others: {s['left_out']}" for a, s in summary.items() if s.get("left_out")]
     if doc.get("warm_up") and "error" not in doc["warm_up"]:
         w = doc["warm_up"]
         out.append(f"the unmeasured first run (one process): {w['wall_s']:.0f} s"
@@ -604,17 +686,18 @@ def main():
                 os.remove(stem + ".xml")
             cmd, apksim = command(a.app, a.test, options, shared, a.apksim, stem + ".xml")
             spec = {"cmd": cmd, "apksim": apksim, "xml": stem + ".xml", "log": stem + ".log",
-                    "out": os.path.join(tmp, "out.json")}
+                    "out": os.path.join(tmp, "out.json"), "pid": os.path.join(tmp, "pid")}
             with open(os.path.join(tmp, "spec.json"), "w") as f:
                 json.dump(spec, f)
-            if os.path.exists(spec["out"]):
-                os.remove(spec["out"])
-            r = subprocess.run(wrap + [sys.executable, os.path.abspath(__file__), "--measure", f.name])
+            for old in (spec["out"], spec["pid"]):
+                if os.path.exists(old):
+                    os.remove(old)
+            status = run_measurer(wrap + [sys.executable, os.path.abspath(__file__), "--measure", f.name], spec["pid"])
             try:
                 with open(spec["out"]) as f:
                     got = json.load(f)
             except (OSError, ValueError):
-                sys.exit(f"throughput.py: {label} {name}: the measuring process exited with {r.returncode} and no result")
+                sys.exit(f"throughput.py: {label} {name}: the measuring process exited with {status} and no result")
             if "error" in got:
                 print(f"{label} {name}: {got['error']}", file=sys.stderr)
                 with open(spec["log"], errors="replace") as f:
@@ -623,7 +706,8 @@ def main():
                 kinds = list(got["not_passed"].values())
                 print(f"{label} {name}: {got['wall_s']:.1f} s, "
                       + ("" if got["cpu_s"] is None else f"{got['cpu_s']:.0f} CPU-s, ")
-                      + f"{got['tests']} tests, {kinds.count('failed')} failed, {kinds.count('skipped')} skipped, load "
+                      + f"{got['tests']} tests, {kinds.count('failed')} failed, "
+                      + (f"{len(got['retried'])} retried alone, " if got["retried"] else "") + f"{kinds.count('skipped')} skipped, load "
                       f"{got['load_before']}-{got['load_after']}"
                       + ("" if got["others_cores"] is None else f", others {got['others_cores']:.1f} cores"), flush=True)
             return got

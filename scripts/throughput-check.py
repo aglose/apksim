@@ -5,8 +5,9 @@ tests burn a known amount of CPU, one of which only sleeps, one of which skips i
 amount of memory. Usage: throughput-check.py
 Checked: the arms and their order, what a run's numbers are made of (CPU of the grandchildren, peak memory of all
 processes at once, wall time without the wrapper's wait), the results that differ by arm, the JSON, pooling two files,
-bad arguments, a run with no results, containers (a stand-in `docker`), and the cgroup limits' files."""
-import json, math, os, shlex, subprocess, sys, tempfile, time
+bad arguments, a run with no results or only part of the suite, tests that pass only when run again alone, a
+signal (nothing is left running), containers (a stand-in `docker`), and the cgroup limits' files."""
+import glob, json, math, os, shlex, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = [(f"p.C{c}", f"m{m}") for c in range(3) for m in range(3)] + [("p.Slow", "sleeps"), ("p.Alone", "skipsAlone")]
@@ -34,6 +35,10 @@ def fake():
         e.update(zip(parts[0:-1:2], parts[1::2]))
     if "--broken" in args:
         sys.exit("a broken apksim")
+    if "--pids" in args and e.get("log") != "true":
+        with open(args[args.index("--pids") + 1], "a") as f:
+            f.write(f"{os.getpid()}\n")
+        time.sleep(60)
     tests = [t for t in TESTS if not e.get("class") or "#".join(t) in e["class"].split(",")]
     if "numShards" in e:
         tests = [(c, m) for c, m in tests
@@ -49,6 +54,9 @@ def fake():
             if m == "sleeps":
                 time.sleep(SLEEP)
         skips = m == "skipsAlone" and len(tests) == 1 and e.get("log") != "true"
+        if "--shy" in args and (c, m) == TESTS[0] and len(tests) > 1 and e.get("log") != "true":
+            print(block + "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: not alone\nINSTRUMENTATION_STATUS_CODE: -2", flush=True)
+            continue
         print(block + f"INSTRUMENTATION_STATUS_CODE: {-4 if skips else 0}", flush=True)
     if held:
         time.sleep(max(0.0, born + LIFE - time.monotonic()))
@@ -80,7 +88,7 @@ def run(*args, status=0, env=None):
 def grid(tmp):
     path, wraps = os.path.join(tmp, "a.json"), os.path.join(tmp, "wraps")
     apksim = shlex.join([sys.executable, os.path.abspath(__file__), "--fake"])
-    wrap = shlex.join(["sh", "-c", f'[ -e {shlex.quote(wraps)} ] || sleep 8; echo w >> {shlex.quote(wraps)}; exec "$@"', "sh"])
+    wrap = shlex.join(["sh", "-c", f'[ -e {shlex.quote(wraps)} ] || sleep 5; date +%s >> {shlex.quote(wraps)}; "$@"; date +%s >> {shlex.quote(wraps)}', "sh"])
     out = run("app.apk", "test.apk", "--apksim", apksim, "--arms", "one shards-3 groups-2", "--arm", "alone=--isolate -j 3",
               "--rounds", "2", "--wrap", wrap, "--json", path, "--markdown", os.path.join(tmp, "a.md"),
               "--logs", os.path.join(tmp, "logs"), "--", "-e", "extra", "1", "--", "--device", "tablet")
@@ -88,7 +96,8 @@ def grid(tmp):
         doc = json.load(f)
     names = ["one", "shards-3", "groups-2", "alone"]
     assert [r["arm"] for r in doc["runs"]] == names + names[::-1], doc["runs"]
-    assert len(open(wraps).read().split()) == 9, "the warm-up and 8 runs, each under --wrap"
+    spans = [int(x) for x in open(wraps).read().split()]
+    assert len(spans) == 18, "the warm-up and 8 runs, each under --wrap"
     for r in doc["runs"]:
         assert r["tests"] == len(TESTS) and r["status"] == 0, r
         # The stand-ins' own work, two processes below the measuring one; their start-ups come on top.
@@ -98,7 +107,7 @@ def grid(tmp):
         assert r["longest"][0][0] == "p.Slow#sleeps" and r["longest"][0][1] >= SLEEP - 0.01, r["longest"]
         assert r["private_mb"] >= HOLD_MB, r
     by = doc["summary"]
-    assert doc["warm_up"]["wall_s"] < 8, f"the wrapper's 8 s are not the run's: {doc['warm_up']}"
+    assert doc["warm_up"]["wall_s"] <= spans[1] - spans[0] + 1, f"the wrapper's 5 s are not the run's: {doc['warm_up']}, {spans}"
     assert by["one"]["processes"] <= 1 < by["shards-3"]["processes"], by
     assert by["alone"]["skipped"] == [1, 1] and by["one"]["skipped"] == [0, 0], by
     # groups-2: p.Alone's one test is a group of one, so a process of its own too
@@ -130,15 +139,62 @@ def errors(tmp):
         assert "arm" in run("app.apk", "test.apk", *bad, status=1)
     run("app.apk", "test.apk", "--rounds", "0", status=2)
     run("app.apk", status=2)
-    # A suite whose process gives nothing: instrument.py reports it as failed; that is a result, with no test in it.
+    # A process that dies at its start is quick, and so is an arm that ran part of the suite: neither is the fastest. No
+    # test at all is no result: exit 1.
     path = os.path.join(tmp, "broken.json")
-    run("app.apk", "test.apk", "--apksim", apksim, "--arms", "one", "--rounds", "1", "--no-warm-up", "--json", path,
-        "--", "--", "--broken")
+    out = run("app.apk", "test.apk", "--apksim", apksim, "--arms", "one shards-2", "--arm", "dead=-- --broken",
+              "--arm", "part=-e class p.C0#m0", "--rounds", "1", "--no-warm-up", "--json", path, status=1)
     doc = json.load(open(path))
-    assert doc["runs"][0]["tests"] == 0 and doc["summary"]["one"]["failed"] == [1], doc
+    assert "no test ran" in doc["runs"][2]["error"] and doc["summary"]["dead"]["runs"] == 0, doc
+    assert "dead is not compared with the others: no results" in out, out
+    assert f"part is not compared with the others: ran 1 of {len(TESTS)} tests" in out, out
+    assert "fastest: one" in out or "fastest: shards-2" in out, out
     # instrument.py itself failing (an option it lacks) leaves no XML: no result, and exit 1.
     out = run("app.apk", "test.apk", "--apksim", apksim, "--arm", "bad=--no-such-option", "--rounds", "1", "--no-warm-up", status=1)
     assert "no results" in out and "no-such-option" in out, out
+
+
+def retries(tmp):
+    """p.C0#m0 fails beside other tests and passes alone, where the groups' --retry-isolated runs it again."""
+    path, apksim = os.path.join(tmp, "r.json"), shlex.join([sys.executable, os.path.abspath(__file__), "--fake"])
+    out = run("app.apk", "test.apk", "--apksim", apksim, "--arms", "isolate-3 one groups-2", "--rounds", "1", "--no-warm-up",
+              "--json", path, "--", "--", "--shy")
+    doc = json.load(open(path))
+    by = {r["arm"]: r for r in doc["runs"]}
+    assert by["groups-2"]["retried"] == {"p.C0#m0": "java.lang.AssertionError: not alone"}, by["groups-2"]
+    assert [(s["failed"], s["retried"]) for s in doc["summary"].values()] == [([0], [0]), ([1], [0]), ([0], [1])], doc["summary"]
+    assert "p.C0#m0 passed -> failed beside others, passed alone: groups-2" in out and "1 retried alone" in out, out
+    assert "p.C0#m0 passed -> failed: one" in out, out
+    del by["groups-2"]["retried"]  # a file from before the count
+    with open(path, "w") as f:
+        json.dump(doc, f)
+    run("--table", path)
+
+
+def signals(tmp):
+    """SIGTERM to throughput.py alone, during a run under a wrapper that stays its parent, and while the wrapper waits."""
+    pids, temp = os.path.join(tmp, "pids"), os.path.join(tmp, "tmp")
+    os.makedirs(temp)
+    apksim = shlex.join([sys.executable, os.path.abspath(__file__), "--fake"])
+    started = os.path.join(tmp, "started")
+    for wrap, sign in (('"$@"; exit $?', pids), (f"echo $$ > {shlex.quote(started)}; sleep 60; \"$@\"", started)):
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, "throughput.py"), "app.apk", "test.apk", "--apksim", apksim,
+                              "--arms", "shards-2", "--no-warm-up", "--wrap", shlex.join(["sh", "-c", wrap, "sh"]),
+                              "--", "--", "--pids", pids], env=dict(os.environ, TMPDIR=temp), stdout=subprocess.DEVNULL)
+        want, end = 2 if sign == pids else 1, time.monotonic() + 30
+        while not os.path.exists(sign) or len(open(sign).read().split()) < want:
+            assert time.monotonic() < end and p.poll() is None, f"never started: {wrap}"
+            time.sleep(0.1)
+        p.terminate()
+        assert p.wait(20) == 128 + signal.SIGTERM, p.returncode
+        time.sleep(0.5)
+        for pid in map(int, open(sign).read().split()):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                continue
+            raise AssertionError(f"process {pid} outlived throughput.py ({wrap})")
+        assert not glob.glob(os.path.join(temp, "throughput-*")), os.listdir(temp)
 
 
 def containers(tmp):
@@ -196,7 +252,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--fake-docker"]:
         fake_docker()
     else:
-        for check in (limits, errors, containers, grid):
+        for check in (limits, errors, retries, signals, containers, grid):
             with tempfile.TemporaryDirectory(prefix="throughput-check-") as tmp:
                 t0 = time.time()
                 check(tmp)

@@ -15,7 +15,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   docs/parallel.md), `throughput.py` (tests a minute, CPU-seconds a test, cores busy and peak memory of instrument.py
   over a grid of `--shards`, `--isolate` and groups at several concurrencies, arms interleaved as in `bench.py`; usable
   cores and memory from the affinity and the cgroup; `--wrap CMD` puts each run under a lock and starts the clock inside
-  it, `--max-others CORES` leaves out runs beside a busy neighbour, `--table FILE...` pools `--json` files; in the Linux
+  it, `--max-others CORES` leaves out runs beside a busy neighbour, `--table FILE...` pools `--json` files; tests that passed only when `--retry-isolated` ran them
+  again are counted apart (`apksim.retried` in the XML), an arm that lost part of the suite is never the fastest, a run of no
+  tests exits 1, and a signal ends the run with its processes; in the Linux
   image mounted at `/opt/apksim/scripts`, not shipped; `throughput-check.py` in CI's quick checks runs it and the real
   `instrument.py` against a stand-in apksim, and `.github/workflows/throughput.yml` on GitHub's runners, by hand; docs/parallel.md "Measuring a machine"), `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (ci-smoke.sh keeps the instance logs from each pass as snapshot-*.log, #952; screenshot tests: screens × device/appearance/locale/fontscale matrix against
