@@ -131,15 +131,15 @@ loaded the Mac, load average 5-38, and 9 of the 13 runs of the two `auto` rows h
 | `--isolate --group-size 10 -j 8` | 3 | 39 s (38-40) | 290 CPU-s | 7.6 | 0.3 GB, 7.1 GB | 0 |
 
 These runs are from before test processes stopped collecting at each recreated activity
-([perf-plan.md](perf-plan.md), "Test processes, 2026-12-20"), which makes a long process larger. Since then (971 tests, the same Mac under a load of
-32-125, one or two runs each, none failing; resident memory of the largest process, and the most they took together):
+([perf-plan.md](perf-plan.md), "Test processes, 2026-12-20"), which makes a long process larger. Since then (971 or 989 tests, the same Mac under a load of
+28-125, one or two runs each, none failing; resident memory of the largest process, and the most they took together):
 
 | | largest process | together |
 |---|---|---|
 | `--workers 2` | 0.95 and 1.12 GB (0.99 with the collections) | 1.9 and 2.0 GB |
 | `--shards 2` | 1.01 GB | 1.9 GB |
 | `--workers 3` | 0.81 GB | 2.4 GB |
-| `--workers 4` | 0.78 GB (0.84 with the collections) | |
+| `--workers 4` | 0.78 and 0.78 GB (0.84 with the collections) | 3.1 GB |
 
 Hence 1.1 GB each for one or two processes, and 800 MB from three on: `docker run --memory 3g` (3.2 GB) holds two, `2g` one.
 
