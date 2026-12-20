@@ -27,7 +27,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; `.github/workflows/visual-diff.yml`; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
   `--apksim CMD` runs the Linux image instead; `--test-timeout SEC` kills a process stuck SEC s on one test;
   `instrument-check.py` checks how it handles a process that dies or hangs,
-  against a stand-in apksim), `affected.py` (instrument.py's test-impact recording and selection and its
+  against a stand-in apksim), `accounting.py` (what instrument.py says bounded a run: docs/parallel.md, "What bounded a run"), `affected.py` (instrument.py's test-impact recording and selection and its
   time-balanced shards, see docs/affected-tests.md; `affected-check.py` checks them on the test app, breaking a file
   and rebuilding it), `affected-ci.py` (a pull request's affected-tests plan from the default branch's published map:
   `meta`, `plan` and `run`, falling back to the whole suite with a reason when the map is missing, foreign or stale;

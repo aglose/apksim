@@ -185,6 +185,56 @@ up, which count those once a process, are 1.1-5.0 GB for shards and 1.7-6.6 GB f
 This suite waits more than it computes (one process keeps 0.4 of a core busy), which is why its shards can pass the
 number of performance cores; the large app above, at 1-1.5 cores a process, fills a 4-CPU machine with three.
 
+## What bounded a run
+
+Every `instrument.py` run ends (on stderr) with what kept it from being shorter:
+
+```
+BLOCK
+```
+
+| Line | What it counts |
+|---|---|
+| slots | `-j`, or the shards running here, or one process, on the cores this process may use (the CPU affinity and a container's CPU quota count). A slot is busy from a process getting its test to its exit (with `--reap-early`, to its result), the listing included |
+| CPU | user + system seconds of every process the run started, each counted once: retries, the listing, processes started after a crash, and pooled ones that got no test. "With the machine's other work" is the whole machine's, from its own counters |
+| memory | the largest process's peak resident size (on a Mac its peak footprint too, which still counts the pages the system compressed), and the sum of the peaks of the processes alive at one time. That sum is an upper bound: the peaks need not coincide, and file pages the processes share count in each |
+| time | from the start to the first test (listing and boot), and the tail: from the last moment every slot was busy to the end |
+| floor | the listing, if there was one, and the longest test with its process's start-up and exit: no number of slots makes the run shorter than that |
+| limit | one line, printed only when the figures are clear (below) |
+
+The limit is the first of these that holds. A run under 10 s or with fewer than five tests names none, and neither does one
+in between (say 8 of 12 cores busy).
+
+- **memory** (`memory`): the kernel ended processes for want of it, or these processes held up to half the machine's memory
+  or more while it swapped (over 1 GB and 20 MB/s) or, on Linux, had tasks waiting for memory a tenth of the time. Run
+  fewer at once; `--prewarm` holds processes too.
+- **CPU-bound** (`cpu`): at least 85% of the cores were busy while every slot had work, most of them with this run. More
+  slots only slow each test down. Fewer, longer processes cost less CPU a test (shards, larger groups).
+- **waiting for the longest test** (`longest-test`): the floor is at least 85% of the wall time.
+- **CPU-bound by other work** (`other-load`): the cores were busy, and not with this run.
+- **waiting for the longest shard, or the last processes** (`longest-shard`, `tail`): evenly filled slots would have ended at
+  least a tenth of the run sooner. `--timings` with an earlier run's `--xml` evens out shards.
+- **too few slots** (`slots`): the slots were full while at least a quarter of the cores were free. It says which `-j` or
+  `--shards` to try: one step, at most double, and no more than the memory bound allows. Look at the failures of the
+  next run too: more at once makes a test's own timeout more likely to pass.
+
+The JUnit XML's `<testsuite>` has the same as `<properties>`: `apksim.run.cores`, `.slots`, `.processes`, `.wall_seconds`,
+`.slot_seconds_busy`, `.slot_seconds_idle`, `.cpu_seconds`, `.cpu_seconds_per_test`, `.cores_busy`,
+`.machine_cores_busy`, `.peak_rss_mb`, `.peak_footprint_mb` (Mac), `.together_mb_max`, `.memory_mb`,
+`.first_test_seconds`, `.tail_seconds`, `.floor_seconds`, `.longest_test`, `.longest_test_seconds`, and, when a limit was
+named, `.limit` (the word in brackets above) and `.limit_text`. Of `--isolate`'s tests each also has its process's
+`apksim.peak_rss_mb` (below).
+
+It only observes: the processes' own figures come from the `wait4` that reaps them, the machine's from counters the
+kernel keeps anyway, read when a process ends; nothing is started and nothing polls. With `--apksim "docker run ..."`
+the CPU and memory lines and properties are left out (they would be the client's); the slots, times and floor stay.
+Running `instrument.py` inside the image has them all.
+
+MEASURED
+
+Not covered: the memory bound is not a sample, so it cannot say what was really held at once; a Mac's efficiency cores
+count as cores; and a container whose host is overcommitted sees only its own quota.
+
 ## Groups: between a process per test and a process per shard
 
 `--isolate` gives every test a JVM that has never run the app's code; a shard's process is warm but shares everything.
@@ -213,8 +263,9 @@ test does not find a leftover window holding the focus.
 - A grouped test's `time` is the test's own; a test alone in its process has the whole process's (start-up and exit
   included). Take `--timings` from a run of the same mode.
 - Every test's JUnit entry has `apksim.cpu_seconds` (a retried test's attempts added up): its process's CPU time (user + system, from `wait4`), a group's
-  divided evenly over its tests, with `apksim.group_tests` (the group's size). With `--apksim "docker run ..."` it is
-  the client's CPU time, not the container's.
+  divided evenly over its tests, with `apksim.group_tests` (the group's size), and `apksim.peak_rss_mb`: that process's
+  peak resident memory, whole (a group's tests all carry their process's; a retried test the largest of its attempts').
+  With `--apksim "docker run ..."` neither is there: they would be the client's, not the container's.
 
 What a group shares is what a shard shares: the app's statics carry over from test to test (Robolectric resets the
 framework and app data). Retries and never-started tests run in cold processes, after the pool has closed.

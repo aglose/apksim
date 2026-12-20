@@ -49,9 +49,10 @@ on a process per test in the same run. `--retry-isolated N`: a test that failed 
 in a process of its own, up to N times, and the last attempt wins (a group's tests that never started because its process died
 always get a process each: that is their first run, not a retry); the JUnit entry has `apksim.retried` (attempts) and
 `apksim.shared_failure` (the first failure's message), and a retry that passes removes the first attempt's bundle and movie. A
-test that fails in a process of its own is not retried. Each process's CPU seconds (user + system, this process alone: a
-`--apksim` container's are its client's) are in the JUnit XML as `apksim.cpu_seconds`, a group's divided over its tests
-with `apksim.group_tests` (its size) beside it, a retried test's attempts added up. A group's process that dies, hangs or
+test that fails in a process of its own is not retried. Each process's CPU seconds (user + system) are in the JUnit XML
+as `apksim.cpu_seconds`, a group's divided over its tests with `apksim.group_tests` (its size) beside it, a retried
+test's attempts added up, and its peak resident memory as `apksim.peak_rss_mb` (a group's is its process's; the largest
+attempt's). Neither is there with an `--apksim "docker run ..."`: they would be the client's, not the container's. A group's process that dies, hangs or
 fails at exit after its tests all reported gets a failed "(run)" entry, and a class-level failure beside them (@AfterClass)
 a Class#null entry; neither is retried. A grouped test's time in the XML is the test's own; a test alone in its process
 has the whole process's (start-up and exit included), so take --timings from a run of the same mode. Each test's line on stderr, and its JUnit entry (properties `apksim.startup_seconds`: spawn, or a
@@ -72,6 +73,9 @@ The kill takes the process group (each process gets one of its own) and, when --
 container too (`docker rm -f`, by a --cidfile this script adds): killing the client leaves a container running. Every
 process gets its own cidfile (docker refuses one that exists): a --cidfile in --apksim is taken out, and the ID of the
 last container to end is written there.
+At its end every run prints what bounded it on stderr, with the same figures on the XML's testsuite as `apksim.run.*`
+properties: slots busy and idle, cores busy, memory, the time before the first test and after the slots ran out of work, the
+longest test, and, when the figures are clear, the limit in one line (accounting.py; docs/parallel.md "What bounded a run").
 -e passes am instrument arguments (class, notClass, package, notPackage, and any others the tests read).
 Options after -- go to apksim, e.g. `-- --device tablet`. Exits 1 if any test failed, or if a process did not account
 for its tests (no INSTRUMENTATION_CODE, fewer results than numtests, or a failing exit with no failed test) and no
@@ -119,6 +123,7 @@ test's own timeout); `longest-first`; `suite` keeps the suite's order.
 """
 import argparse, collections, concurrent.futures, glob, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading
 import time
+import accounting
 import affected
 import coverage
 from xml.sax.saxutils import escape, quoteattr
@@ -147,6 +152,7 @@ LIVE = {}  # the processes running now: {Popen: its kill()}, for an interrupt (t
 LIVE_LOCK = threading.RLock()
 STOPPING = []  # the signal stopping the run, once one has: no process starts after it
 MAIN_SPAWNING = [False]  # the main thread is between starting a process and entering it in LIVE
+ACCOUNT = accounting.Account()  # every process's CPU, memory and time in a slot, for the block at the end of a run
 SPAWN_DELAY = float(os.environ.get("INSTRUMENT_CHECK_SPAWN_DELAY", 0))  # instrument-check.py: widen that window
 CLEANUP_DELAY = float(os.environ.get("INSTRUMENT_CHECK_CLEANUP_DELAY", 0))  # and the main thread's container cleanup
 IN_STOP = [False]  # stop() is under way: a second signal changes nothing
@@ -278,6 +284,7 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False):
             if SPAWN_DELAY:
                 time.sleep(SPAWN_DELAY)
             LIVE[p] = kill
+            ACCOUNT.spawned(p)
         finally:
             MAIN_SPAWNING[0] = False
     if main and STOPPING:  # a signal came while this thread started it: its handler left the stopping to this
@@ -388,10 +395,10 @@ class Pool:
             hand_over(proc, [])
         for proc in procs:
             try:
-                proc.p.wait(timeout=30)
+                wait_cpu(proc.p, 30)
             except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.p.wait()
+                wait_cpu(proc.p)
             proc.reader.join(5)
             proc.after_exit(False)
 
@@ -471,10 +478,12 @@ def apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
             block = {}
     dumped.set()
     early = bool(exit_code) and REAP_EARLY > 0 and not timed_out
-    cpu = [None]  # the process's CPU seconds: set when it has been reaped (a reaped-early one's, in the background)
+    # The process's CPU seconds and peak resident MB: set when it has been reaped (a reaped-early one's, in the background).
+    cpu = [None, None]
     if not early:
-        cpu[0] = wait_cpu(p)
+        cpu[:] = wait_cpu(p), ACCOUNT.peak_mb(p)
     exited = time.time()
+    ACCOUNT.ran(spawned, exited, marks, ("log", "true") in extra_args)
     done.set()
     if dog:
         dog.join()  # (a kill under way reads the cidfile: the client's end, closing its output, comes first)
@@ -485,11 +494,12 @@ def apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
         drain = threading.Thread(target=lambda: p.stdout.read(), daemon=True)  # (a full pipe must not block its teardown)
         drain.start()
         try:
-            cpu[0] = wait_cpu(p, REAP_EARLY)
+            wait_cpu(p, REAP_EARLY)
         except subprocess.TimeoutExpired:
             warn(f"instrument.py: a process still tearing down {REAP_EARLY:g} s after its result was killed")
             kill()
-            p.wait()
+            wait_cpu(p)
+        cpu[:] = ACCOUNT.cpu(p), ACCOUNT.peak_mb(p)
         # The launcher is gone, but a child may hold its pipes: the readers get the deadline too, then the process
         # group is killed (which closes them), then a last short wait; a reader still stuck is a daemon-less leak we
         # leave to the OS (the thread is made a daemon below), not a hang of this script.
@@ -535,25 +545,26 @@ def apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
     r.phases = {t: (m[0] - spawned, m[1] - m[0], exited - m[1]) for t, m in marks.items() if m[1] is not None}
     r.timed_out = timed_out[0] if timed_out else None
     r.threads = thread_dump_tests(dump) if dump else ""
-    r.cpu = cpu  # a one-item list: filled in after the fact for a process reaped early
+    r.cpu = cpu  # a list of two: filled in after the fact for a process reaped early
     r.pooled = proc.pooled  # (not when the pool had none left and a cold process ran it)
     return r
 
 
 def wait_cpu(p, timeout=None):
     """Waits for [p] and reaps it with os.wait4, which gives its CPU time (user + system seconds, or None when something
-    else reaped it first: the watchdog's send_signal polls). Sets p.returncode as Popen.wait would, and raises
-    subprocess.TimeoutExpired past [timeout] seconds."""
+    else reaped it first (the watchdog's send_signal polls) or [p] is a container's client). ACCOUNT keeps that and the
+    memory. Sets p.returncode as Popen.wait would, and raises subprocess.TimeoutExpired past [timeout] seconds."""
     end = None if timeout is None else time.monotonic() + timeout
     while True:
+        ACCOUNT.peek(p, end is None)
         try:
             pid, status, ru = os.wait4(p.pid, 0 if end is None else os.WNOHANG)
         except ChildProcessError:
             p.wait()
-            return None
+            return ACCOUNT.reaped(p, None)
         if pid:
             p.returncode = os.waitstatus_to_exitcode(status)
-            return ru.ru_utime + ru.ru_stime
+            return ACCOUNT.reaped(p, ru)
         if time.monotonic() >= end:
             raise subprocess.TimeoutExpired(p.args, timeout)
         time.sleep(0.02)
@@ -1382,6 +1393,24 @@ def start_pool(a, passthrough):
     return Pool(size, (a.app, a.test, isolated_args(a), passthrough))
 
 
+def what_bounded(a, timings):
+    """Prints the block that says what bounded the run (accounting.py) on stderr: its figures, for the XML, or None when
+    no test ran. It only observes: an error in it is reported, and the run's result stands."""
+    if a.isolate:
+        slots, flag = a.j, "-j"
+    else:
+        slots = a.shards if a.shard is None else 1
+        flag = "--shard" if a.shard is not None else "--shards" if a.shards > 1 else None
+    try:
+        account = ACCOUNT.report(slots, flag, timings)
+        if account:
+            print("\n".join(accounting.lines(account)), file=sys.stderr)
+        return account
+    except Exception as e:
+        warn(f"instrument.py: could not say what bounded the run ({type(e).__name__}: {e})")
+        return None
+
+
 def main():
     global TEST_TIMEOUT, REAP_EARLY, EXIT_MARKS
     argv = sys.argv[1:]
@@ -1519,6 +1548,7 @@ def main():
         LAUNCHER[:] = shlex.split(a.apksim)
 
     t0 = time.time()
+    ACCOUNT.begin(t0, container_run(LAUNCHER) is not None)
     results = []  # (class, method, status, stack, seconds)
     if a.shards > 1 and a.isolate and a.shard is None:
         p.error("--shards with --isolate splits the tests over machines, and each runs its own: give --shard I")
@@ -1768,6 +1798,7 @@ def main():
         print(f"\nFAILED {c}#{m}\n{st}", file=sys.stderr)
     counts = {s: sum(1 for r in results if r[2] == s) for s in sorted({r[2] for r in results})}
     print(f"{len(results)} tests in {time.time() - t0:.1f} s: " + ", ".join(f"{n} {s}" for s, n in counts.items()))
+    account = what_bounded(a, bool(timings))
     bundles = collect_bundles(a.bundles_local or a.bundles, results, redact) if a.bundles else {}
     if a.bundles:
         write_index(a.bundles_local or a.bundles, results, bundles, redact)
@@ -1784,6 +1815,9 @@ def main():
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
             f.write(f'<testsuite name="apksim" tests="{len(results)}" failures="{len(failed)}" '
                     f'skipped="{sum(1 for r in results if r[2] in ("ignored", "skipped"))}">\n')
+            if account:
+                f.write("  <properties>" + "".join(f"<property name={quoteattr(k)} value={quoteattr(v)}/>"
+                                                   for k, v in accounting.properties(account)) + "</properties>\n")
             for c, m, s, st, sec in results:
                 f.write(f'  <testcase classname={quoteattr(c or "")} name={quoteattr(m or "")}'
                         + (f' time="{sec:.3f}"' if sec is not None else "") + ">")
@@ -1795,12 +1829,14 @@ def main():
                 ph = PHASES.get((c, m))
                 pooled = (c, m) in POOLED
                 shares = [cell[0] / n for cell, n in CPU.get((c, m), ()) if cell[0] is not None]
+                peaks = [cell[1] for cell, _ in CPU.get((c, m), ()) if cell[1] is not None]
                 group = GROUPED.get((c, m))
                 tried = RETRIED.get((c, m))
                 if rel or mrel or ph or pooled or shares or group or tried:
                     f.write("<properties>"
                             + ('<property name="apksim.pooled" value="true"/>' if pooled else "")
                             + (f'<property name="apksim.cpu_seconds" value="{sum(shares):.3f}"/>' if shares else "")
+                            + (f'<property name="apksim.peak_rss_mb" value="{max(peaks):.0f}"/>' if peaks else "")
                             + (f'<property name="apksim.group_tests" value="{group}"/>' if group else "")
                             + (f'<property name="apksim.retried" value="{tried[0]}"/>'
                                f'<property name="apksim.shared_failure" value={quoteattr(tried[1])}/>' if tried else "")

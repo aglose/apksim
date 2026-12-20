@@ -61,7 +61,8 @@ process group after SEC s; `--isolate --group-size N [--group-seconds T] [--isol
 runs up to N tests of a class per process (a group also ends at T s of `--timings` time), keeps classes matching REGEX on a
 process per test, runs a test that failed in a shared process again alone (last attempt wins, `apksim.retried` in the XML),
 always gives a group's never-started tests a process each, and every entry gets its process's CPU seconds
-(`apksim.cpu_seconds`, from `os.wait4`; docs/parallel.md "Groups"; `instrument-check.py`'s `group*` scenarios) (reap-early is off by default; everything a test leaves, bundles, recordings, outputs, listeners, is
+(`apksim.cpu_seconds`, from `os.wait4`; docs/parallel.md "Groups"; `instrument-check.py`'s `group*` scenarios) and its peak
+resident memory (`apksim.peak_rss_mb`) (reap-early is off by default; everything a test leaves, bundles, recordings, outputs, listeners, is
 written before it; only the class cache save, scratch removal and cache sweep come after). `--isolate` keeps `--prewarm`
 (2 x `-j`, or N) processes booted ahead (`TestPool`, launcher `--pooled`: boots the sandbox through a probe with no runner, then reads its test's
 `-e` pairs on stdin), one test each as before; `--prewarm off` starts each cold (docs/test-pool.md).
@@ -96,6 +97,19 @@ the process is the JVM itself (the launcher execs it), never a standby's client.
 the process, one ignores interrupts past its timeout, and the tests after each still pass; with `-e hangOnPurpose
 true` one more hangs with nothing to end it but `--test-timeout`. `instrument-check.py` covers both against a stand-in
 (hangs one process, sharded, isolated, through a stand-in docker, and Ctrl-C, also while a process starts).
+**What bounded a run** (`scripts/accounting.py`, docs/parallel.md "What bounded a run"): `instrument.py` tells its
+`ACCOUNT` about each process started (`spawn`), each turn in a slot (`apksim()`, with the tests' start and end marks it
+already had) and each reap (`wait_cpu`, the one place that waits for a process, the pool's leftovers and
+`--reap-early`'s killed ones too, so none is counted twice or missed; one the watchdog's `send_signal` reaped first counts
+as `uncounted`). On a Mac `peek` reads the peak footprint of a process that has ended and not been reaped yet (`waitid` with
+`WNOWAIT`, then `proc_pid_rusage`): `ru_maxrss` alone understates it under memory pressure, 701 against 915 MB for one
+shard of the test app. The machine's counters (`host_statistics`; `/proc/stat`, `/proc/vmstat`, or the files of the cgroup
+that sets the quota or the memory limit) are read at each process's end, 2 µs on a Mac, which also gives the middle of the run
+without the listing and the tail. `limit()` names the limit and returns None when unsure; its thresholds are constants or
+beside their use. An error in all this is a warning, never a failed run. New code that waits for a test process must go
+through `wait_cpu`. Checked by `instrument-check.py`: every scenario (processes counted once, no figures for docker's
+client), `account`, `account-reap` (the CPU burnt against the CPU reported) and `limits` (made-up runs, and a container's
+files read on any system).
 **Failure bundles** (`--bundles DIR`, also `instrument.py --bundles DIR`; `Bundles`, docs/plan.md phase 5): each
 failing test leaves `DIR/<class>/<method>-<8 hex of SHA-256("class#method")>/` with `failure.txt` (stack, settings,
 which capture point wrote it, how long each part took), `screen.png` (every window, drawn as UiAutomation's screenshot
