@@ -22,6 +22,7 @@ A reason starts with its class: `(a)` can crash or mislead an app, `(b)` cosmeti
 Linux image only, `mac:` of the Mac only: on the other OS it is neither required to differ nor refused, and where both
 a plain line and one for this OS name a key, this OS's counts (--os says which one this run is: linux when this script
 runs on Linux or CMD is a container run, else mac).
+A run with a TIMEOUT the known list does not have is made once more: a busy machine, or a getter that really hangs.
 --draft prints a line for each new difference, its reason to be written (`?`, which the check refuses). --save FILE
 keeps the run's lines, --from FILE reads such a file instead of running.
 """
@@ -29,6 +30,7 @@ import argparse, os, pathlib, re, shlex, subprocess, sys
 
 import device_probe as dp
 
+LIMIT_S = 240
 NOTHING = ("null", "<missing>", "TIMEOUT")
 DEFAULT = ("0", "empty", "false", "NaN", "unknown", "robolectric")
 RANKS = {1: "null, exception or no answer on apksim where the device has a value",
@@ -104,7 +106,12 @@ def main():
     host = a.os or ("linux" if sys.platform.startswith("linux") or any(os.path.basename(w) in ("docker", "podman") for w in words) else "mac")
 
     def run(what, args):
-        r = subprocess.run(words + args, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        # --timeout ends the run inside (a container too); the other limit is for a launcher that does not.
+        try:
+            r = subprocess.run(words + args, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=LIMIT_S + 60)
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else e.stdout or ""
+            raise SystemExit("%s did not end in %d s; its last output:\n%s" % (what, LIMIT_S + 60, out[-3000:]))
         text = "\n".join(l for l in r.stdout.splitlines() if l.startswith("probe."))
         if not dp.parse(text):
             sys.stderr.write(r.stderr[-3000:] + "\n" + r.stdout[-3000:] + "\n")
@@ -117,8 +124,20 @@ def main():
         if len(a.apks) != 3:
             ap.error("APP.apk, TEST.apk and PROBE.apk are required")
         app, test, probe = a.apks
-        text = run("the test run's probe", ["--instrument", test, "-e", "class", dp.TEST_CLASS, "-e", "deviceProbe", "true"] + opts + [app])
-        text += run("the probe app", ["--headless", "--fresh", "--permissions", "grant", "--timeout", "240"] + opts + [probe])
+        limit = ["--timeout", str(LIMIT_S)]
+        listed = read_known(a.known, host)[0]
+
+        def twice(what, args):
+            """A getter that a busy machine held past its limit gets a second run; one that always hangs fails there too."""
+            text = run(what, args)
+            late = [k for k, v in dp.parse(text).items() if v == "TIMEOUT" and listed.get(k, ("",))[0] != v]
+            if late:
+                print("%s: no answer in time from %s; running it once more" % (what, ", ".join(sorted("%s (%s)" % k for k in late))))
+                text = run(what, args)
+            return text
+
+        text = twice("the test run's probe", ["--instrument", test, "-e", "class", dp.TEST_CLASS, "-e", "deviceProbe", "true"] + limit + opts + [app])
+        text += twice("the probe app", ["--headless", "--fresh", "--permissions", "grant"] + limit + opts + [probe])
     if a.save:
         pathlib.Path(a.save).write_text(text)
     got, want = dp.parse(text), dp.read_table(a.table)

@@ -18,11 +18,11 @@ class MainActivity : Activity() {
     setContentView(TextView(this).apply { text = "Reading the device" })
   }
 
-  override fun onResume() {
-    super.onResume()
-    if (started) return
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus || started) return
     started = true
-    // After the first frames: the window has its insets and the focus.
+    // The window is laid out and has the focus; a second later its insets have settled too.
     window.decorView.postDelayed({ Thread(::probe, "probe-run").start() }, 1000)
   }
 

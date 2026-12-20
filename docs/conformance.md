@@ -467,8 +467,10 @@ status and stdout in a test run; stdout (apksim) and `files/probe.txt` (a device
   differs, so a fix removes its line or its context. A reason starting `linux:` or `mac:` binds a line to one OS. The members of
   an object that is null or throws are not counted, and their known lines not called stale: the object's own line is the difference. `--show-known` prints the known ones in the same
   order, `--draft` lines for the new ones, `--save` and `--from` keep and reread a run.
-- CI's `tests-extra` leg runs it against the image, the only run that pays for the probe. Under Rosetta the whole takes 20 s, of which the
+- CI's `tests-extra` leg runs it against the image, the only run that pays for the probe. Locally, in the amd64 image under Rosetta, the whole takes 20 s, of which the
   running app's part, new, is 11 s; 9 s of the 20 are three 3 s timeouts of one getter that blocks for 60 s (below) and go with its fix. On the Mac it takes 13 s.
+- Each run ends after 240 s. One with a `TIMEOUT` that the known list does not have is made once more, since a busy machine can hold a getter past its 3 s.
+- `gen-probe-sweep.py --check` (is `SweepList.kt` what the SDK's android.jar gives) is run by hand, after a `compileSdk` change: it needs that SDK, which the quick checks do not have.
 - The check expects the host to have a network interface: the `conn.*`, `wifi.*` and `obj.network*` keys come from the host's networks.
 - A new probe: add it to `CommonGetters.kt`, or a class to `gen-probe-sweep.py`'s lists, regenerate the table on an emulator, run the check and classify what it shows.
 
