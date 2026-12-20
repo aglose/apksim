@@ -259,7 +259,7 @@ def fake_docker():
     """`docker run [--cidfile F] [--rm] [-v X] IMAGE ARGS...` and `docker rm -f ID`: the "container" (the stand-in apksim)
     runs in a session of its own, so it outlives a kill of this client, as a real container does, and its output
     comes through this client's pipes, so instrument.py sees the end of it when the client ends. In
-    hang-docker-client-exits the client dies of the SIGQUIT (no sig-proxy), and in docker-client-dies it is killed by
+    hang-docker-client-exits the client ends at the SIGQUIT (no sig-proxy), and in docker-client-dies it is killed by
     something else once the container hangs: either way the container goes on running."""
     args, state = sys.argv[2:], os.environ["CHECK_DIR"]
     if args[:2] == ["rm", "-f"]:
@@ -394,7 +394,7 @@ SCENARIOS = {
     "pool-docker": (0, 10, 9, []),
     "pool-deep": (0, 10, 9, []),
     "interrupt-pool": (130, tuple(range(2, 11)), 0, []),
-    # The client dies of the SIGQUIT, before the kill, its container still running: it must be removed all the same.
+    # The client ends at the SIGQUIT, before the kill, its container still running: it must be removed all the same.
     "hang-docker-client-exits": (1, 3, 9, ["p.C000#m1"]),
     # The client is killed (not by instrument.py) while its container hangs: the container must not outlive the run.
     "docker-client-dies": (1, 3, 9, ["p.C000#m1"]),
@@ -763,10 +763,11 @@ def still_alive(pid):
     return True
 
 
-if sys.platform == "darwin" and sys.argv[1:2] in (["--fake"], ["--fake-docker"]):
+if sys.argv[1:2] in (["--fake"], ["--fake-docker"]):
     # A stand-in that a SIGQUIT ends (hang-docker-client-exits' client, or one that --test-timeout reaches before it
     # has a handler of its own, on a busy machine) exits instead of taking the signal's default action: for that one
-    # macOS writes a crash report, and for a framework Python shows a "Python quit unexpectedly" window.
+    # macOS writes a crash report, and for a framework Python shows a "Python quit unexpectedly" window. (On every
+    # system: a SIGQUIT that whatever started the check ignores, as a shell's `&` does, ends the stand-in too.)
     signal.signal(signal.SIGQUIT, lambda sig, _: os._exit(128 + sig))
 if len(sys.argv) > 1 and sys.argv[1] == "--fake":
     fake()
