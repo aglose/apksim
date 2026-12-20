@@ -212,7 +212,7 @@ def visible_view(tree, name):
         left, top, right, bottom = max(left, x1), max(top, y1), min(right, x2), min(bottom, y2)
         if left >= right or top >= bottom:
             continue
-        if node["type"] == "view" and node["class"] == name:
+        if node["type"] == "view" and node.get("class") == name:
             return True
         pending.extend((child, (left, top, right, bottom)) for child in node.get("children", []))
     return False
@@ -230,15 +230,22 @@ def expect(c, value, timeout):
     end = time.monotonic() + timeout
     while True:
         if key == "view":
-            if visible_view(json.loads(c("ui tree")), wanted):
-                return None
+            reply = c("ui tree")
+            try:
+                if visible_view(json.loads(reply), wanted):
+                    return None
+                invalid_tree = False
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                # Retry a transient inspection error. Keep the step in JUnit even if every reply is bad.
+                invalid_tree = True
         else:
             shown = [n[key] for n in nodes(c) if key in n and "offscreen" not in n["flags"]]
             if wanted in shown:
                 return None
         if time.monotonic() >= end:
             if key == "view":
-                return f"expected visible view {wanted!r} after {timeout} s"
+                detail = " (invalid ui tree reply)" if invalid_tree else ""
+                return f"expected visible view {wanted!r} after {timeout} s{detail}"
             return f"expected {wanted!r} on screen after {timeout} s; it shows {shown[:12]}"
         time.sleep(0.25)
 

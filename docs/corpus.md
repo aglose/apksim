@@ -153,7 +153,8 @@ Use only synthetic data. Number steps from 1, up to 16. Tap a single exact `text
 `type` text, go `back` or use `home-resume` to check that the top activity stops, returns and draws a new
 frame. The final step needs an `expect` list. Each list holds one to four checks, all of which must pass.
 
-- A string matches exact visible text. Prefer a result that would be missing if the action failed.
+- A string matches exact visible text. Choose a result that would be missing if the action failed.
+  Avoid a label already on screen. For a round trip, check the destination before going back.
 - `{"desc": "File"}` matches an exact visible accessibility description. Preserve line breaks in tab
   labels as `\n`, as in [LocalSend](../scripts/journeys/localsend/send.json).
 - For a game without accessible controls, check its specific render view after `home-resume`, as in

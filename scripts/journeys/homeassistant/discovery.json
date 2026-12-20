@@ -1,8 +1,8 @@
 {
   "format": "apksim-journey/1",
-  "title": "Return to setup after tapping Connect and Back",
+  "title": "Find manual server entry and return to setup",
   "steps": [
-    {"n": 1, "do": "tap", "target": {"text": "Connect to my Home Assistant server"}},
+    {"n": 1, "do": "tap", "target": {"text": "Connect to my Home Assistant server"}, "expect": ["Enter address manually"]},
     {"n": 2, "do": "back", "expect": ["Learn more", "Connect to my Home Assistant server"]}
   ]
 }

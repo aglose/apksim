@@ -214,6 +214,19 @@ class DashboardTest(unittest.TestCase):
             with patch.dict(node, invalid):
                 self.assertFalse(journey.visible_view(tree, "GameView"))
 
+    def test_bad_view_reply_fails_the_step(self):
+        view = {"type": "view", "bounds": [0, 0, 10, 10]}
+        tree = {"display": {"width": 100, "height": 100},
+                "windows": [{"accessible": True, "type": "window", "bounds": [0, 0, 100, 100], "children": [view]}]}
+        for reply in ["error: unavailable", "null", "{}", '{"display":null}', json.dumps(tree)]:
+            with self.subTest(reply=reply):
+                why = journey.expect(lambda _: reply, {"view": "GameView"}, 0)
+                self.assertIn("expected visible view", why)
+        view["class"] = "GameView"
+        replies = iter(["error: unavailable", json.dumps(tree)])
+        with patch.object(journey.time, "sleep"):
+            self.assertIsNone(journey.expect(lambda _: next(replies), {"view": "GameView"}, 5))
+
     def test_junit(self):
         def suite(failed):
             return (f'<testsuite tests="2" failures="{int(failed)}" skipped="{int(failed)}">'

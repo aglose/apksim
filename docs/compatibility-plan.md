@@ -5,7 +5,7 @@ stack, filter by launch, suspected cause or journey outcome, and expand a row to
 at the top describe the full sample. Filtering changes the count over the rows. The evidence and links
 remain readable without JavaScript.
 
-Each of the 50 pinned apps has an automated journey. These range from creating a habit and starting
+The first 50 pinned apps each have an automated journey. These range from creating a habit and starting
 a game wave to checking that a game surface returns after Home. Apps that cannot start still get two
 attempts and can report **Blocked**. Passing one task tells us only about those steps on that build and host.
 Android comparisons and Mac journey results remain separate work. Newly listed apps
