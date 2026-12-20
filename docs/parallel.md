@@ -211,8 +211,8 @@ what bounded this run:
 The limit is the first of these that holds. A run under 10 s or with fewer than five tests names none, and neither does one
 in between (say 8 of 12 cores busy).
 
-- **memory** (`memory`): the kernel ended processes for want of it, or these processes held up to half the machine's memory
-  or more while it swapped (over 1 GB and 20 MB/s) or, on Linux, had tasks waiting for memory a tenth of the time. Run
+- **memory** (`memory`): the kernel ended processes for want of it in the container whose memory limit this run has, or these
+  processes held up to half the machine's memory or more while the kernel ended some process on it, it swapped (over 1 GB and 20 MB/s) or, on Linux, had tasks waiting for memory a tenth of the time. Run
   fewer at once; `--prewarm` holds processes too.
 - **CPU-bound** (`cpu`): at least 85% of the cores were busy while every slot had work, most of them with this run. More
   slots only slow each test down. Fewer, longer processes cost less CPU a test (shards, larger groups).
@@ -232,9 +232,10 @@ named, `.limit` (the word in brackets above) and `.limit_text`. Of `--isolate`'s
 `apksim.peak_rss_mb` (below).
 
 It only observes: the processes' own figures come from the `wait4` that reaps them, the machine's from counters the
-kernel keeps anyway, read when a process ends; nothing is started and nothing polls. With `--apksim "docker run ..."`
-the CPU and memory lines and properties are left out (they would be the client's); the slots, times and floor stay.
-Running `instrument.py` inside the image has them all.
+kernel keeps anyway, read when a process ends; nothing is started and nothing polls. With a `docker`, `podman` or
+`nerdctl` command as `--apksim` (`docker run ...`, `docker exec ...`) the CPU and memory lines and properties are left
+out (they would be the client's); the slots, times and floor stay. A wrapper script around docker cannot be told from
+apksim itself: its figures are the client's, so ignore them. Running `instrument.py` inside the image has them all.
 
 Measured 2026-12-19 on the test app's suite (887 tests, M4 Pro, 12 cores, 24 GB, beside other work on the Mac,
 mostly 1 to 4 cores of it), following the last line from run to run (medians):
@@ -256,7 +257,9 @@ The CPU-seconds added up to 99.5-99.8% of what `time` gave for the whole command
 93 CPU-s, and named that as its limit.)
 
 Not covered: the memory bound is not a sample, so it cannot say what was really held at once; a Mac's efficiency cores
-count as cores; and a container whose host is overcommitted sees only its own quota.
+count as cores; a container whose host is overcommitted sees only its own quota; and under a cgroup v1 CPU quota how busy
+the cores were is not known, so neither the cores nor too few slots are ever named. The Linux readings have been checked
+against made-up files only, not in a real container.
 
 ## Groups: between a process per test and a process per shard
 
@@ -288,7 +291,7 @@ test does not find a leftover window holding the focus.
 - Every test's JUnit entry has `apksim.cpu_seconds` (a retried test's attempts added up): its process's CPU time (user + system, from `wait4`), a group's
   divided evenly over its tests, with `apksim.group_tests` (the group's size), and `apksim.peak_rss_mb`: that process's
   peak resident memory, whole (a group's tests all carry their process's; a retried test the largest of its attempts').
-  With `--apksim "docker run ..."` neither is there: they would be the client's, not the container's.
+  With `--apksim "docker ..."` neither is there: they would be the client's, not the container's.
 
 What a group shares is what a shard shares: the app's statics carry over from test to test (Robolectric resets the
 framework and app data). Retries and never-started tests run in cold processes, after the pool has closed.

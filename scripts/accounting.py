@@ -11,7 +11,7 @@ What the figures are:
 - slots: -j, or the shards running here, or one. A slot is busy from a process getting its test (a pooled one's
   hand-over, a cold one's start) to its exit, the listing included; --reap-early frees it at the result.
 - CPU: user + system seconds of every process reaped, pooled ones that got no test too, each counted once. A
-  `docker run` client's CPU and memory are not its container's, so with one there are no such figures at all.
+  docker client's CPU and memory are not its container's, so with one there are no such figures at all.
 - memory: ru_maxrss, a process's peak resident size, and on a Mac its peak footprint too (what Activity Monitor calls
   its memory: pages the system compressed or swapped out still count, so under memory pressure it is the larger one:
   915 MB against 701 measured for one test process). The larger of the two, added up over the processes alive at the
@@ -23,7 +23,7 @@ What the figures are:
 limit() names the limit only when the figures are clear, and says nothing otherwise: run shorter than 10 s, fewer than
 five tests, cores neither busy nor free, a machine whose counters cannot be read.
 """
-import ctypes, os, sys, threading, time
+import ctypes, functools, os, sys, threading, time
 
 GB = 2 ** 30
 MIN_WALL, MIN_TESTS = 10.0, 5  # below these a run is its start-up: no limit is named
@@ -65,7 +65,7 @@ def usable_cores():
             cores, at = int(quota[0]) / int(quota[1]), d
     quota, period = (_read(f"/sys/fs/cgroup/cpu/cpu.cfs_{k}_us").strip() for k in ("quota", "period"))  # (cgroup v1)
     if quota.isdigit() and period.isdigit() and int(period) and int(quota) / int(period) < cores:
-        cores = int(quota) / int(period)
+        cores, at = int(quota) / int(period), None
     return cores, at
 
 
@@ -93,6 +93,10 @@ class Machine:
     def __init__(self):
         self.cores, self.cpu_group = usable_cores()
         self.memory, self.memory_group = usable_memory()
+        try:
+            self.cpus = {f"cpu{n}" for n in os.sched_getaffinity(0)}  # (/proc/stat's names; a Mac has no affinity)
+        except (AttributeError, OSError):
+            self.cpus = set()
         self.lib = self.host = None
         if sys.platform == "darwin":
             try:
@@ -119,7 +123,9 @@ class Machine:
             return {}
 
     def _cpu(self):
-        """(when, CPU seconds the machine's cores were busy, CPU seconds they had) since some moment in the past."""
+        """(when, CPU seconds the cores this process may use were busy, CPU seconds they had) since some moment in the
+        past. Not the whole host's when an affinity mask (docker --cpuset-cpus, taskset) leaves this process fewer: its
+        other cores say nothing about these. Nothing under a cgroup v1 quota, whose use is not read."""
         now = time.time()
         if self.lib:
             ticks, n = (ctypes.c_uint * 4)(), ctypes.c_uint(4)  # user, system, idle, nice; hundredths of a second
@@ -130,11 +136,13 @@ class Machine:
             for line in _read(self.cpu_group + "/cpu.stat").splitlines():
                 if line.startswith("usage_usec "):
                     return now, int(line.split()[1]) / 1e6, None
-        fields = _read("/proc/stat").split("\n", 1)[0].split()[1:9]
-        if len(fields) < 4 or not all(f.isdigit() for f in fields):
+        if self.cores < len(self.cpus):
             return now, None, None
-        hz, v = os.sysconf("SC_CLK_TCK"), [int(f) for f in fields]
-        return now, (sum(v) - v[3] - (v[4] if len(v) > 4 else 0)) / hz, sum(v) / hz  # (stolen time is not free)
+        rows = [[int(f) for f in line.split()[1:9]] for line in _read("/proc/stat").splitlines() if line.split(" ", 1)[0] in self.cpus]
+        if not rows or len(rows) != len(self.cpus):
+            return now, None, None
+        hz, had = os.sysconf("SC_CLK_TCK"), sum(map(sum, rows))
+        return now, (had - sum(sum(v[3:5]) for v in rows)) / hz, had / hz  # (idle and iowait; stolen time is not free)
 
     def busy_cores(self, a, b):
         """How many cores were busy on average between two cpu() readings, or None."""
@@ -146,11 +154,12 @@ class Machine:
         had = b[2] - a[2]
         if had <= 0 or busy < 0:  # (a counter that stands still or went round)
             return None
-        return busy / had * (os.cpu_count() or 1)
+        return busy / had * (len(self.cpus) or os.cpu_count() or 1)
 
     def _stress(self):
         """{"swapped": bytes swapped in and out, "stalled": seconds some task waited for memory, "killed": processes
-        the kernel ended for want of memory}, each only where the system counts it."""
+        the kernel ended for want of memory in the cgroup whose limit this process has, "host_killed": the same on the
+        whole host, where there is no such limit}, each only where the system counts it."""
         out = {}
         if self.lib and self.page:
             # vm_statistics64: 38 ints; swapins and swapouts are the 64-bit counters at bytes 112 and 120.
@@ -163,9 +172,11 @@ class Machine:
         if "pswpin" in vm and "pswpout" in vm:
             out["swapped"] = (int(vm["pswpin"]) + int(vm["pswpout"])) * os.sysconf("SC_PAGE_SIZE")
         events = _read(self.memory_group + "/memory.events") if self.memory_group else ""
-        kills = dict(line.split() for line in events.splitlines() if len(line.split()) == 2).get("oom_kill", vm.get("oom_kill"))
+        kills = dict(line.split() for line in events.splitlines() if len(line.split()) == 2).get("oom_kill")
         if kills is not None:
             out["killed"] = int(kills)
+        elif "oom_kill" in vm:
+            out["host_killed"] = int(vm["oom_kill"])
         pressure = (_read(self.memory_group + "/memory.pressure") if self.memory_group else "") or _read("/proc/pressure/memory")
         for line in pressure.splitlines():
             if line.startswith("some ") and "total=" in line:
@@ -185,23 +196,51 @@ class Turn:
         self.start, self.end, self.tests, self.listing = start, end, tests, listing
 
 
+def observes(hook):
+    """A hook instrument.py calls in the middle of a run: an error in it is kept for the end (Account.error) and gives
+    None, so that no process or result is lost to the accounting."""
+    @functools.wraps(hook)
+    def guarded(self, *args, **kwargs):
+        try:
+            return hook(self, *args, **kwargs)
+        except Exception as e:
+            self.error = self.error or f"{type(e).__name__} in {hook.__name__}: {e}"
+            return None
+    return guarded
+
+
 class Account:
+    """Each process's Process is kept on its Popen (`.account`) and in a list here, never the Popen itself: that holds
+    the process's output pipes open until it is collected, and a run of hundreds would be out of file descriptors."""
+
     def __init__(self):
         self.lock = threading.Lock()
-        self.processes, self.turns, self.cpu_marks = {}, [], []
+        self.processes, self.turns, self.cpu_marks = [], [], []
+        self.error = None  # the first error in a hook: the run's figures are not to be trusted
         self.containers, self.machine, self.at, self.stress = False, None, None, {}
 
+    def _of(self, p):
+        """[p]'s Process, made if it has none. With the lock held."""
+        q = getattr(p, "account", None)
+        if q is None:
+            q = p.account = Process(time.time())
+            self.processes.append(q)
+        return q
+
+    @observes
     def begin(self, at, containers=False):
-        """The run starts at [at]. [containers]: the processes are `docker run` clients."""
+        """The run starts at [at]. [containers]: the processes are clients of docker or the like."""
         self.at, self.containers = at, containers
         self.machine = Machine()
         self.stress = self.machine.stress()
         self.cpu_marks.append(self.machine.cpu())
 
+    @observes
     def spawned(self, p):
         with self.lock:
-            self.processes[p] = Process(time.time())
+            self._of(p)
 
+    @observes
     def peek(self, p, wait):
         """Before [p] is reaped: on a Mac, notes the peak footprint the kernel keeps for a process that has ended until
         somebody waits for it ([wait]: until it has ended; else only if it has). Nothing elsewhere, nor on any error."""
@@ -212,13 +251,14 @@ class Account:
         lib.waitid(1, p.pid, ctypes.byref(info), 0x4 | 0x20 | (0 if wait else 0x1))  # P_PID, WEXITED | WNOWAIT (| WNOHANG)
         if info[3] == p.pid and lib.proc_pid_rusage(p.pid, 4, ctypes.byref(use)) == 0:
             with self.lock:  # ri_lifetime_max_phys_footprint: the 29th counter after the 16-byte UUID
-                self.processes.setdefault(p, Process(time.time())).footprint = use[30]
+                self._of(p).footprint = use[30]
 
+    @observes
     def reaped(self, p, usage):
         """[p] has been waited for, with [usage] (os.wait4's, or None when something else reaped it first). Its CPU
         seconds, or None when they are not known. A second call for a process changes nothing."""
         with self.lock:
-            q = self.processes.setdefault(p, Process(time.time()))
+            q = self._of(p)
             if not q.reaped:
                 q.reaped, q.ended = True, time.time()
                 if usage is not None and not self.containers:
@@ -230,15 +270,16 @@ class Account:
     def cpu(self, p):
         """[p]'s CPU seconds once it has been reaped, or None."""
         with self.lock:
-            q = self.processes.get(p)
+            q = getattr(p, "account", None)
             return q.cpu if q else None
 
     def peak_mb(self, p):
         """[p]'s peak resident memory in MB once it has been reaped, or None."""
         with self.lock:
-            q = self.processes.get(p)
+            q = getattr(p, "account", None)
             return q.peak / 2 ** 20 if q and q.peak else None
 
+    @observes
     def ran(self, start, end, tests, listing):
         """A process had a slot from [start] to [end]; [tests] as Turn's."""
         turn = Turn(start, end, {t: list(m) for t, m in tests.items()}, listing)
@@ -253,7 +294,7 @@ class Account:
         None for one process, "--shard" for one shard of several machines'). [timings]: --timings was given."""
         end = time.time() if at is None else at
         with self.lock:
-            turns, procs = list(self.turns), list(self.processes.values())
+            turns, procs = list(self.turns), list(self.processes)
             marks = sorted(self.cpu_marks, key=lambda m: m[0])
         runs = [t for t in turns if not t.listing]
         tests = {k for t in runs for k in t.tests}
@@ -334,10 +375,12 @@ def limit(r):
     if wall < MIN_WALL or r["tests"] < MIN_TESTS:
         return None
     stress, memory, together = r.get("stress", {}), r.get("memory"), r.get("together")
-    if stress.get("killed"):
-        return "memory", (f"memory: the kernel ended {stress['killed']} of the machine's processes for want of it"
+    large = bool(memory and together and together >= 0.5 * memory)  # else the whole host's counters may be about others
+    killed = stress.get("killed") or large and stress.get("host_killed")
+    if killed:
+        return "memory", (f"memory: the kernel ended {killed} of the machine's processes for want of it"
                           + (f" ({memory / GB:.1f} GB to use)" if memory else "") + "; run fewer at once")
-    if memory and together and together >= 0.5 * memory:
+    if large:
         swapped = stress.get("swapped", 0)
         if stress.get("stalled", 0) >= 0.1 * wall or swapped >= max(GB, 20 * 2 ** 20 * wall):
             return "memory", (f"memory: these processes held up to {together / GB:.1f} GB of {memory / GB:.1f} GB and the machine "

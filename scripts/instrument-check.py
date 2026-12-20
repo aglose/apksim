@@ -13,7 +13,7 @@ group, as a real one is, and so ends only by `docker rm -f`; interrupt-* send in
 init-error-* list a class's initializationError, which --isolate and list-based shards leave out (--keep-class-errors).
 The real thing is ProcessDeathTest with `-e hangOnPurpose true` and a --test-timeout (CI's linux-smoke job).
 Every scenario also checks what the run says bounded it (accounting.py): each process counted once, and no CPU or memory
-for `docker run` clients; account and account-reap check the sums, and `limits` the line naming the limit, on made-up runs.
+for docker clients (exec-docker: `docker exec`); descriptors runs more processes than it may have files open; account and account-reap check the sums, and `limits` the line naming the limit, on made-up runs.
 """
 import concurrent.futures, fcntl, gzip, json, math, os, re, signal, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
@@ -87,6 +87,8 @@ def fake():
     universe = [(f"{pre}C{c:03d}", f"m{m}") for c in range(300 if big else 3) for m in range(10 if big else 3)]
     if sc == "parameterized":  # JUnit Parameterized names: a comma (and here a backslash) in them
         universe = [("p.C000", m) for m in ("m0", "test[0: a, b]", "test[1: c\\d, e]", "m3")] + universe[3:]
+    if sc == "descriptors":
+        universe = [(f"p.C{c:03d}", f"m{m}") for c in range(10) for m in range(10)]
     if sc.startswith(("init-error-only", "init-error-incomplete")):  # nothing but p.Empty's initializationError
         universe = []
     keep, drop = selectors(e.get("class", "")), selectors(e.get("notClass", ""))
@@ -477,6 +479,10 @@ SCENARIOS = {
     # (--reap-early 2), and one never ends its teardown and is killed: that CPU counts too.
     "account": (0, 7, 9, []),
     "account-reap": (0, 10, 9, []),
+    # 100 tests, each in a process with two pipes, at 128 files open at most: each one's are closed when it has ended.
+    "descriptors": (0, 101, 100, []),
+    # `--apksim "docker exec CONTAINER"` is a client too, though it starts no container.
+    "exec-docker": (0, 1, 9, []),
     "group-at-exit": (1, 7, 12, [f"(run)#incomplete (the group starting at p.C00{c}#m0)" for c in range(3)]),
 }
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
@@ -516,6 +522,8 @@ def extra_args(sc, d):
         return ["--isolate", "-j", "3", "--prewarm", "off" if sc == "pool-off" else "5"]
     if sc == "isolate-phases":
         return ["--isolate", "-j", "3"]
+    if sc == "descriptors":
+        return ["--isolate", "-j", "4"]
     if sc == "account":
         return ["--isolate", "-j", "2", "--group-size", "2"]
     if sc == "account-reap":
@@ -584,11 +592,14 @@ def run_scenario(item):
                 f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.abspath(sys.argv[0])}" --fake-docker "$@"\n')
             os.chmod(docker, 0o755)
             launcher = f"{docker} run --rm -v {d}:/work apksim:check"
+            if sc == "exec-docker":
+                launcher = f"{docker} exec check"
             if sc.startswith("cidfile"):
                 launcher = f"{docker} run --cidfile {d}/user.cid --rm -v {d}:/work apksim:check"
         start = time.time()
         xargs = extra_args(sc, d)
-        p = subprocess.Popen([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
+        p = subprocess.Popen((["/bin/sh", "-c", 'ulimit -n 128; exec "$@"', "sh"] if sc == "descriptors" else [])
+                             + [sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", launcher,
                               "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
                              + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs,
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -729,7 +740,7 @@ def run_scenario(item):
             ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not pids),
             ("no container ID in the user's --cidfile", sc.startswith("cidfile")
              and not read(os.path.join(d, "user.cid")).strip().isdigit()),
-            ("not ended by docker rm -f", ("docker" in sc and sc != "pool-docker" or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
+            ("not ended by docker rm -f", ("docker" in sc and sc not in ("pool-docker", "exec-docker") or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
             ("no process.txt saying it timed out", sc == "hang" and not any(
                 "timed out after 2 s" in open(f).read() for f in process_txt if os.path.exists(f))),
             ("p.Empty's warning " + ("printed though kept" if sc.endswith("-keep") else "missing"),
@@ -810,7 +821,8 @@ def made_up(turns, slots, flag, machine, cpu, peak_mb=500, timings=False, contai
         tests.update({("p.C%d" % n, "m%d" % i): [start + 0.5 + longest + i * short, start + 0.5 + longest + (i + 1) * short]
                       for i in range(4)})
         account.turns.append(accounting.Turn(start, end, tests, False))
-        q = account.processes[n] = accounting.Process(start)
+        q = accounting.Process(start)
+        account.processes.append(q)
         q.reaped, q.ended = True, end
         if not containers and n >= lost:
             q.cpu, q.peak = cpu, peak_mb * 2 ** 20
@@ -841,6 +853,8 @@ def check_limits():
         ("the same, by --timings", "longest-shard", "already finished", made_up(shards, 4, "--shards", FakeMachine(busy=9.5), 20, listing=0, timings=True)),
         ("the same, with cores free too", "longest-shard", "", made_up([(0.0, 15.0, 1.0)] * 3 + [(0.0, 31.0, 1.0)], 4, "--shards", FakeMachine(busy=3.5), 10, listing=0)),
         ("processes killed for memory", "memory", "ended 2 of", made_up(full, 4, "-j", FakeMachine(memory=2, stress={"killed": 2}), 6)),
+        ("a process killed on a host these nearly fill", "memory", "ended 1 of", made_up(full, 4, "-j", FakeMachine(memory=3, stress={"host_killed": 1}), 6)),
+        ("a process killed on a host with room", "slots", "", made_up(full, 4, "-j", FakeMachine(busy=6.2, memory=64, stress={"host_killed": 1}), 6)),
         ("a machine that swapped", "memory", "swapped 9.0 GB", made_up(full, 4, "-j", FakeMachine(memory=4, stress={"swapped": 9 * G}), 6, 900)),
         ("a machine that swapped for others", "slots", "", made_up(full, 4, "-j", FakeMachine(busy=6.2, stress={"swapped": 9 * G}), 6)),
         ("ten seconds' work", None, "", made_up([(0.0, 9.0, 7.9)], 1, None, FakeMachine(busy=1.0), 5, listing=0)),
@@ -872,20 +886,41 @@ def check_limits():
         m = accounting.Machine()
         if (m.cores, m.memory, m.cpu()[1:], m.stress()) != (2.5, 4 * G, (7.0, None), {"killed": 3, "stalled": 2.5}):
             problems.append(f"a container's limits: {m.cores}, {m.memory}, {m.cpu()}, {m.stress()}")
-        hz, n = os.sysconf("SC_CLK_TCK"), os.cpu_count()
-        files = {"/proc/stat": "cpu 0 0 0 0 0 0 0 0 0 0\ncpu0 1\n", "/proc/vmstat": "pswpin 1\npswpout 2\noom_kill 0\n"}
-        m = accounting.Machine()
-        a = m.cpu()
-        files["/proc/stat"] = f"cpu {2 * hz} 0 {hz} {4 * hz} {hz} 0 0 0 5 5\ncpu0 1\n"
-        busy = m.busy_cores((a[0] - 5,) + a[1:], m.cpu())
-        if m.cores != 64 or busy is None or abs(busy - n * 3 / 8) > 0.01 or m.stress() != {"swapped": 3 * os.sysconf("SC_PAGE_SIZE"), "killed": 0}:
-            problems.append(f"a host: {m.cores} cores, {busy} busy, {m.stress()}")
+        # 64 CPUs, the first two busy 3/8 of the time and the others wholly: all of them, then four of them by an
+        # affinity mask (docker --cpuset-cpus), then those four with a cgroup v1 quota of three, whose use is not known.
+        hz = os.sysconf("SC_CLK_TCK")
+        before = "cpu 9 9 9 9 9 9 9 9 0 0\n" + "".join(f"cpu{n} 0 0 0 0 0 0 0 0 0 0\n" for n in range(64)) + "intr 5 5\n"
+        after = "cpu 9 9 9 9 9 9 9 9 0 0\n" + "".join(
+            f"cpu{n} {2 * hz} 0 {hz} {4 * hz} {hz} 0 0 0 5 5\n" if n < 2 else f"cpu{n} {8 * hz} 0 0 0 0 0 0 0 0 0\n"
+            for n in range(64)) + "intr 5 5\n"
+        quota = {"/sys/fs/cgroup/cpu/cpu.cfs_quota_us": "300000\n", "/sys/fs/cgroup/cpu/cpu.cfs_period_us": "100000\n"}
+        for name, cpus, more, cores, want in (("a host", 64, {}, 64, 62.75), ("four CPUs of a host", 4, {}, 4, 2.75),
+                                              ("a cgroup v1 quota", 4, quota, 3, None)):
+            os.sched_getaffinity = lambda pid: set(range(cpus))
+            files = dict(more, **{"/proc/stat": before, "/proc/vmstat": "pswpin 1\npswpout 2\noom_kill 0\n"})
+            m = accounting.Machine()
+            a = m.cpu()
+            files["/proc/stat"] = after
+            busy = m.busy_cores((a[0] - 8,) + a[1:], m.cpu())
+            if m.cores != cores or (busy is None) != (want is None) or want and abs(busy - want) > 0.01:
+                problems.append(f"{name}: {m.cores} cores, {busy} busy, expected {cores} and {want}")
+            if m.stress() != {"swapped": 3 * os.sysconf("SC_PAGE_SIZE"), "host_killed": 0}:
+                problems.append(f"{name}: {m.stress()}")
     finally:
         sys.platform, accounting._read = platform, real
         if affinity:
             os.sched_getaffinity = affinity
         else:
             del os.sched_getaffinity
+    # An error in a hook reaches nobody but the report: here a machine that cannot be read, and a process that cannot
+    # be noted.
+    account = accounting.Account()
+    account.begin(0.0)
+    account.machine = None
+    account.ran(0.0, 1.0, None, False)
+    first = account.error or ""
+    if account.spawned(object()) or account.reaped(object(), None) or "in ran" not in first or account.error != first:
+        problems.append(f"errors in the hooks: {first!r}, then {account.error!r}")
     return problems
 
 

@@ -52,7 +52,7 @@ always get a process each: that is their first run, not a retry); the JUnit entr
 test that fails in a process of its own is not retried. Each process's CPU seconds (user + system) are in the JUnit XML
 as `apksim.cpu_seconds`, a group's divided over its tests with `apksim.group_tests` (its size) beside it, a retried
 test's attempts added up, and its peak resident memory as `apksim.peak_rss_mb` (a group's is its process's; the largest
-attempt's). Neither is there with an `--apksim "docker run ..."`: they would be the client's, not the container's. A group's process that dies, hangs or
+attempt's). Neither is there with an `--apksim "docker ..."`: they would be the client's, not the container's. A group's process that dies, hangs or
 fails at exit after its tests all reported gets a failed "(run)" entry, and a class-level failure beside them (@AfterClass)
 a Class#null entry; neither is retried. A grouped test's time in the XML is the test's own; a test alone in its process
 has the whole process's (start-up and exit included), so take --timings from a run of the same mode. Each test's line on stderr, and its JUnit entry (properties `apksim.startup_seconds`: spawn, or a
@@ -1401,6 +1401,9 @@ def what_bounded(a, timings):
     else:
         slots = a.shards if a.shard is None else 1
         flag = "--shard" if a.shard is not None else "--shards" if a.shards > 1 else None
+    if ACCOUNT.error:
+        warn(f"instrument.py: could not say what bounded the run ({ACCOUNT.error})")
+        return None
     try:
         account = ACCOUNT.report(slots, flag, timings)
         if account:
@@ -1548,7 +1551,8 @@ def main():
         LAUNCHER[:] = shlex.split(a.apksim)
 
     t0 = time.time()
-    ACCOUNT.begin(t0, container_run(LAUNCHER) is not None)
+    # (Any docker command is a client, `docker exec` too, whose CPU and memory are not the tests'.)
+    ACCOUNT.begin(t0, any(os.path.basename(w) in CONTAINER_TOOLS for w in LAUNCHER))
     results = []  # (class, method, status, stack, seconds)
     if a.shards > 1 and a.isolate and a.shard is None:
         p.error("--shards with --isolate splits the tests over machines, and each runs its own: give --shard I")

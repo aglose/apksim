@@ -106,9 +106,12 @@ as `uncounted`). On a Mac `peek` reads the peak footprint of a process that has 
 shard of the test app. The machine's counters (`host_statistics`; `/proc/stat`, `/proc/vmstat`, or the files of the cgroup
 that sets the quota or the memory limit) are read at each process's end, 2 µs on a Mac, which also gives the middle of the run
 without the listing and the tail. `limit()` names the limit and returns None when unsure; its thresholds are constants or
-beside their use. An error in all this is a warning, never a failed run. New code that waits for a test process must go
+beside their use. An error in a hook or in the report is one warning at the end instead of the block, never a failed run
+(`accounting.observes`). The account keeps a small record per process, on the `Popen` and in its own list, never the
+`Popen`: that would hold its two pipes open until the end, and a Mac's usual limit of 256 files is then reached at about 126
+isolated tests. `/proc/stat` is summed over the CPUs in the affinity mask only. New code that waits for a test process must go
 through `wait_cpu`. Checked by `instrument-check.py`: every scenario (processes counted once, no figures for docker's
-client), `account`, `account-reap` (the CPU burnt against the CPU reported) and `limits` (made-up runs, and a container's
+client, `exec-docker`), `descriptors` (100 processes with at most 128 files open), `account`, `account-reap` (the CPU burnt against the CPU reported) and `limits` (made-up runs, and a container's
 files read on any system).
 **Failure bundles** (`--bundles DIR`, also `instrument.py --bundles DIR`; `Bundles`, docs/plan.md phase 5): each
 failing test leaves `DIR/<class>/<method>-<8 hex of SHA-256("class#method")>/` with `failure.txt` (stack, settings,
