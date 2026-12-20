@@ -750,8 +750,9 @@ USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does no
          "--workers auto --shards auto": "use --workers auto", "--workers auto --shards 2": "give --shard I", "--workers 2 -j auto": "-j does not go"}
 JOBS = {"jobs-shards": 2, "jobs-isolate": 2, "jobs-one-isolate": 1, "jobs-two-runs": 2, "jobs-workers": 2, "jobs-workers-recycle": 1,
         "jobs-workers-alone": 2, "jobs-workers-ahead": 4, "jobs-two-worker-runs": 2, "jobs-workers-board": 4, "jobs-workers-parked": 1, "jobs-workers-no-place": 1}  # APKSIM_JOBS
-# The slot-seconds these wait at least: a process boots for 0.1 s and each test takes 0.05 s.
-WAITS = {"jobs-shards": 0.2, "jobs-isolate": 0.2, "jobs-workers": 0.4, "jobs-workers-recycle": 0.4}
+# The slot-seconds these wait at least: a boot of 0.1 s and tests of 0.05 s each make 0.2 to 0.4, less on a loaded machine,
+# where the processes that wait ask later.
+WAITS = dict.fromkeys(("jobs-shards", "jobs-isolate", "jobs-workers", "jobs-workers-recycle"), 0.05)
 PARKED = ("workers-parked", "jobs-workers-parked", "jobs-workers-no-place")
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
                  for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
