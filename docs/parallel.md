@@ -92,9 +92,9 @@ answer makes `auto` an error. A launcher that hides its
 
 | | cores | memory | 3 cores, 7 GB | 4 cores, 16 GB | 12-core M4 Pro, 24 GB |
 |---|---|---|---|---|---|
-| `--shards auto`, `--workers auto` | 1 a process, and one more | 800 MB a process | 4 | 5 | 11 |
+| `--shards auto`, `--workers auto` | 1 a process, and one more | 800 MB a process, 1.1 GB each for one or two | 4 | 5 | 11 |
 | `--isolate -j auto` | 1.5 a test | 500 MB a test, 300 MB a process booted ahead | 2 | 2 | 6 |
-| `APKSIM_JOBS=auto` | 1 a process, and two more | 800 MB a process | 5 | 6 | 12 |
+| `APKSIM_JOBS=auto` | 1 a process, and two more | 800 MB a process, 1.1 GB each for one or two | 5 | 6 | 12 |
 
 With `-j auto` the pool ([test-pool.md](test-pool.md)) is twice `-j`, or fewer when memory holds fewer; `--prewarm N`
 still sets it. `--workers auto` likewise boots ahead (for `--recycle-*` and `--isolate-classes`) as many as workers, or fewer when memory holds fewer. With `--timings XML`, `--shards auto` and `--workers auto` give a short suite fewer processes: one per 10 s of tests (of this
@@ -130,6 +130,19 @@ loaded the Mac, load average 5-38, and 9 of the 13 runs of the two `auto` rows h
 | `--isolate --group-size 10 -j 6` (auto) | 13 | 41 s (38-56) | 285 CPU-s | 7.1 | 0.3 GB, 5.5 GB | 0 |
 | `--isolate --group-size 10 -j 8` | 3 | 39 s (38-40) | 290 CPU-s | 7.6 | 0.3 GB, 7.1 GB | 0 |
 
+These runs are from before test processes stopped collecting at each recreated activity
+([perf-plan.md](perf-plan.md), "Test processes, 2026-12-20"), which makes a long process larger. Since then (971 tests, the same Mac under a load of
+32-125, one or two runs each, none failing; resident memory of the largest process, and the most they took together):
+
+| | largest process | together |
+|---|---|---|
+| `--workers 2` | 0.95 and 1.12 GB (0.99 with the collections) | 1.9 and 2.0 GB |
+| `--shards 2` | 1.01 GB | 1.9 GB |
+| `--workers 3` | 0.81 GB | 2.4 GB |
+| `--workers 4` | 0.78 GB (0.84 with the collections) | |
+
+Hence 1.1 GB each for one or two processes, and 800 MB from three on: `docker run --memory 3g` (3.2 GB) holds two, `2g` one.
+
 The failure at `-j 4` is a GLES test whose process aborted (signal 6), once in the 116 runs of the suite made for this section
 and the next: not a matter of `-j`.
 Past 8 shards and 6 isolated processes the wall time hardly falls.
@@ -149,7 +162,7 @@ time do fail: at macOS's background priority (0.3 cores for three shards, 1.2 fo
 did (and once a Bluetooth scan's wait), in all three runs.
 
 Not done: `auto` does not know the app. A suite whose tests compute more than this one's is given too many processes, and
-one that waits more (its shards using 0.3 cores each) too few; give such a suite a number: the run's `limit` line ("What bounded a run") says when `auto` gave too few, and what to try. An app whose process is larger than the table's 800 MB is not seen either. Not measured: a real 4-CPU container, 5 workers on
+one that waits more (its shards using 0.3 cores each) too few; give such a suite a number: the run's `limit` line ("What bounded a run") says when `auto` gave too few, and what to try. An app whose process is larger than the table's is not seen either. Not measured: a real 4-CPU container, 5 workers on
 4 cores, and more than 12 cores. `docker info` was checked through a stand-in, not with a daemon.
 
 ## One budget for several runs

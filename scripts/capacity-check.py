@@ -84,7 +84,10 @@ def choices():
     check("shards grow with the cores", by_cores, sorted(by_cores))
     check("one core, two shards: a test process waits as much as it computes", by_cores[0], 2)
     check("memory holds the shards back", capacity.shards(m(64, 5))[0], int((5 * GB - capacity.SPARE_MEMORY) / capacity.SHARD_MEMORY))
-    check("so does memory in use", capacity.shards(m(64, 64, 3))[0], int((3 * GB - capacity.SPARE_MEMORY) / capacity.SHARD_MEMORY))
+    check("so does memory in use", capacity.shards(m(64, 64, 4))[0], int((4 * GB - capacity.SPARE_MEMORY) / capacity.SHARD_MEMORY))
+    check("one or two processes are larger", [capacity.shards(m(64, None)._replace(memory=b))[0] for b in (3.19e9, 3.21e9, 3.39e9, 3.41e9, 4.19e9, 4.21e9)],
+          [1, 2, 2, 3, 3, 4])
+    check("and leave less for those booted ahead", [capacity.ahead(m(64, None)._replace(memory=4e9), n) for n in (1, 2, 3)], [6, 2, 2])
     check("and the reason says so", "memory free for tests" in capacity.shards(m(64, 64, 3))[1], True)
     check("no memory at all: still one", capacity.shards(m(8, 8, 0.1))[0], 1)
     check("a short suite gets fewer", [capacity.shards(m(64, 256), s)[0] for s in (0, 5, 25)], [1, 1, 3])

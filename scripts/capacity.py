@@ -23,7 +23,8 @@ SHARD_EXTRA = 1        # it computes, so one more than the cores was fastest on 
 JOB_CORES = 1.5        # cores per -j of --isolate, the boots ahead of it included
 SLOT_CORES = 1.0       # cores per process of APKSIM_JOBS=auto, whatever it runs, and SLOT_EXTRA more
 SLOT_EXTRA = 2
-SHARD_MEMORY = 800e6   # bytes of a process that runs a share of a suite
+SHARD_MEMORY = 800e6   # bytes of a process that runs a share of a suite, with two or more others
+HALF_MEMORY = 1100e6   # bytes of one that runs half of it or all: one or two processes grow larger
 JOB_MEMORY = 500e6     # bytes of a process that runs one test or a group
 POOLED_MEMORY = 300e6  # bytes of a process booted ahead (--prewarm), waiting for its test
 SPARE_MEMORY = 1000e6  # bytes left to the rest of the machine
@@ -196,6 +197,11 @@ def _room(m):
     return max(0, min(known) - SPARE_MEMORY) if known else None
 
 
+def _memory(n):
+    """Bytes that [n] processes take that share a suite."""
+    return max(n * SHARD_MEMORY, min(n, 2) * HALF_MEMORY)
+
+
 def _by_cores(m, each, extra=0):
     return max(1, int((m.performance + EFFICIENCY_CORE * m.efficiency) / each + 1e-6)) + extra
 
@@ -204,8 +210,8 @@ def _fit(m, cores, extra=0):
     """(N, reason): processes of [cores] each, and [extra] more, that run a share of a suite, in the cores and the memory
     of [m]."""
     n, why, room = _by_cores(m, cores, extra), describe(m), _room(m)
-    if room is not None and int(room / SHARD_MEMORY) < n:
-        n, why = max(1, int(room / SHARD_MEMORY)), f"{why}, {_gb(room)} of memory free for tests"
+    if room is not None and _memory(n) > room:
+        n, why = next((k for k in range(n - 1, 1, -1) if _memory(k) <= room), 1), f"{why}, {_gb(room)} of memory free for tests"
     return n, why
 
 
@@ -222,7 +228,7 @@ def ahead(m, n):
     """How many processes booted ahead of their work the memory of Machine [m] holds beside [n] workers, or None when the
     machine does not say."""
     room = _room(m)
-    return None if room is None else max(0, int((room - n * SHARD_MEMORY) / POOLED_MEMORY))
+    return None if room is None else max(0, int((room - _memory(n)) / POOLED_MEMORY))
 
 
 def jobs(m):
@@ -465,7 +471,7 @@ def pool_gate(gate, m):
     free now."""
     n, room = 2 * gate.slots, _room(m._replace(available=None)) if m else None
     if room is not None:
-        n = min(n, max(0, int((room - gate.slots * SHARD_MEMORY) / POOLED_MEMORY)))
+        n = min(n, max(0, int((room - _memory(gate.slots)) / POOLED_MEMORY)))
     return Gate(n, folder=os.path.join(gate.folder, "pool"))
 
 
