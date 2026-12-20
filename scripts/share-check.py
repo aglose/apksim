@@ -607,6 +607,7 @@ def main():
         held = []
         for _ in range(a.server_max):
             v = Viewer(url, sid, key)
+            v.pump(5, lambda: bool(said(v, "i ")))  # its place is taken: the connection opens before the server counts it
             held.append(v)
         late = Viewer(url, sid, key)
         late.pump(3, lambda: bool(said(late, "x ")))
