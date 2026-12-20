@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Checks instrument.py --workers (docs/workers.md) against the real runtime; pool-check.py's sibling.
+
+Usage: workers-check.py APP.apk TEST.apk [--apksim CMD] [--local DIR] [-n WORKERS]
+
+Runs the same tests in one process and with --workers (and --recycle-tests), two of them ending their process on purpose
+(ProcessDeathTest with -e crashOnPurpose true) and two failing (FailureBundleTest with -e failOnPurpose true), and checks:
+the same result for every test, each with one entry; only the two that ended their process fail with it, and what had
+run before them in it kept its result; every entry says which worker ran the test and as which test there, no two alike, and no
+process ran more tests than --recycle-tests allows; the suite's run listener heard one run start in each process, and one
+finish in each that ended by itself (the test app's RecordingListener, through --test-outputs); the failing test's
+bundle has worker.txt and a repro.sh that does not name --test-worker; and --replay-worker runs the same tests in the
+same order before it, and it fails again. With --apksim (the Linux image), APP and TEST are paths that apksim sees and
+--local is the folder they are in here. Exits 1 on any problem.
+"""
+import argparse, glob, os, shutil, subprocess, sys, tempfile
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PKG = "dev.apksim.composeapp."
+CLASSES = ["ThermalTest", "TestApkContextTest", "WallClockTest", "LeftOpenActivityTest", "RunnerListenersTest", "IgnoredTest",
+           "IgnoredClassTest", "ParameterizedSkipTest", "FailureBundleTest", "ProcessDeathTest", "PopupTouchTest",
+           "conformance.AppCallbacksConformanceTest"]
+CRASHES = {(PKG + "ProcessDeathTest", "b_haltsTheProcess"), (PKG + "ProcessDeathTest", "d_ignoresInterruptsPastItsTimeout")}
+FAILS = (PKG + "FailureBundleTest", "b_composeAssertionFails")
+ALSO_FAILS = {(PKG + "FailureBundleTest", "c_failsWithDialogOpen")}
+RECYCLE = 20
+KEYS = ("worker", "worker_process", "worker_unit", "worker_position")
+
+
+def run(a, name, out_local, out_seen, options):
+    """One instrument.py run: (exit status, {(class, method): (result, where it ran, failure text, bundle)}, its XML)."""
+    xml = os.path.join(out_local, name + ".xml")
+    cmd = [sys.executable, os.path.join(HERE, "instrument.py"), a.app, a.test, "--xml", xml, "-e", "failOnPurpose", "true",
+           "-e", "crashOnPurpose", "true", "--bundles", os.path.join(out_seen, name + "-bundles"), "--test-timeout", "300"] + options
+    if a.apksim:
+        cmd += ["--apksim", a.apksim, "--bundles-local", os.path.join(out_local, name + "-bundles")]
+    cmd += ["--", "--test-outputs", os.path.join(out_seen, name + "-outputs")]
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+    with open(os.path.join(out_local, name + ".log"), "w") as f:
+        f.write(p.stdout + p.stderr)
+    cases, problems = {}, []
+    for c in ET.parse(xml).iter("testcase") if os.path.exists(xml) else ():
+        props = {q.get("name"): q.get("value") for q in c.iter("property")}
+        failure = c.find("failure")
+        where = tuple(int(props["apksim." + k]) for k in KEYS) if "apksim.worker" in props else None
+        t = (c.get("classname"), c.get("name"))
+        if t in cases:
+            problems.append(f"{name}: {t[0]}#{t[1]} has two entries")
+        cases[t] = ("failed" if failure is not None else "skipped" if c.find("skipped") is not None else "passed", where,
+                    (failure.text or "") if failure is not None else "", props.get("apksim.bundle"))
+    print(f"{name}: exit {p.returncode}, {len(cases)} tests", file=sys.stderr)
+    return p.returncode, cases, xml, problems
+
+
+def main():
+    p = argparse.ArgumentParser(usage=__doc__)
+    p.add_argument("app")
+    p.add_argument("test")
+    p.add_argument("--apksim")
+    p.add_argument("--local", help="with --apksim: the folder here that apksim sees as its working directory")
+    p.add_argument("-n", type=int, default=2)
+    a = p.parse_args()
+    if a.apksim and not a.local:
+        p.error("--apksim needs --local DIR")
+    out_local = tempfile.mkdtemp(prefix="workers-check-", dir=a.local)
+    out_seen = os.path.basename(out_local) if a.local else out_local
+    only = ["-e", "class", ",".join(PKG + c for c in CLASSES)]
+    one_code, one, _, problems = run(a, "one", out_local, out_seen, only)
+    code, got, xml, more = run(a, "workers", out_local, out_seen,
+                               only + ["--workers", str(a.n), "--group-size", str(RECYCLE), "--recycle-tests", str(RECYCLE)])
+    problems += more
+    if len(one) < 40:
+        problems.append(f"only {len(one)} tests: the suite's classes have moved?")
+    if set(one) != set(got):
+        problems.append(f"different tests: {sorted(set(one) ^ set(got))}")
+    for t in sorted(set(one) & set(got)):
+        if one[t][0] != got[t][0]:
+            problems.append(f"{t[0]}#{t[1]}: {one[t][0]} in one process, {got[t][0]} in a worker: {got[t][2][:300]}")
+    failed = {t for t, r in got.items() if r[0] == "failed"}
+    if failed != CRASHES | ALSO_FAILS | {FAILS}:
+        problems.append(f"failed {sorted(failed)}, expected {sorted(CRASHES | ALSO_FAILS | {FAILS})}")
+    if one_code != 1 or code != 1:
+        problems.append(f"exit {one_code} in one process, {code} with workers: expected 1 (four tests fail on purpose)")
+    places = {t: r[1] for t, r in got.items()}
+    if None in places.values():
+        problems.append(f"no worker in the entries of {sorted(t for t, at in places.items() if at is None)}")
+        places = {t: at for t, at in places.items() if at}
+    if len(set((at[0], at[1], at[3]) for at in places.values())) != len(places):
+        problems.append("two tests at one place of one process")
+    if any(at[3] > RECYCLE for at in places.values()):
+        problems.append(f"a process ran more than {RECYCLE} tests")
+    processes = {at[:2] for at in places.values()}
+    heard = [open(f).read().split("\n") for f in glob.glob(os.path.join(out_local, "workers-outputs", "**", "listener-runs", "*.txt"),
+                                                         recursive=True)]
+    started, finished = [sum(1 for lines in heard for line in lines if line.startswith(w)) for w in ("started", "finished")]
+    if len(heard) != len(processes) or started != len(processes) or finished != len(processes) - len(CRASHES):
+        problems.append(f"the run listener heard {started} runs start and {finished} finish in {len(heard)} processes; {len(processes)} "
+                        f"ran tests, {len(CRASHES)} of them ended by a test")
+    bundle = got.get(FAILS, (None,) * 4)[3]
+    texts = {n: "" for n in ("repro.sh", "worker.txt")}
+    for n in texts:
+        f = os.path.join(out_local, bundle, n) if bundle else ""
+        if os.path.exists(f):
+            with open(f) as fh:
+                texts[n] = fh.read()
+    if "#".join(FAILS) not in texts["repro.sh"] or "--test-worker" in texts["repro.sh"]:
+        problems.append(f"the failing test's repro.sh is missing, does not name it or starts a worker: {texts['repro.sh'][-300:]}")
+    before = sorted((at[3], t) for t, at in places.items() if at[:2] == places.get(FAILS, (0, 0))[:2] and at[3] < places[FAILS][3])
+    if before and any(f"{c}#{m}\n" not in texts["worker.txt"] for _, (c, m) in before):
+        problems.append(f"worker.txt does not name the {len(before)} tests before it: {texts['worker.txt'][:300]}")
+    _, again, _, more = run(a, "replay", out_local, out_seen, ["--replay-worker", xml, "#".join(FAILS)])
+    problems += more
+    order = [t for _, t in sorted((r[1][3], t) for t, r in again.items() if r[1])]
+    if order != [t for _, t in before] + [FAILS] or again.get(FAILS, (None,))[0] != "failed":
+        problems.append(f"--replay-worker ran {order} and {FAILS[1]} {again.get(FAILS, (None,))[0]}; expected {before} before it")
+    for line in problems:
+        print("FAIL " + line)
+    if not problems:
+        print(f"ok: {len(got)} tests, the same results in one process and in {len(processes)} processes of {a.n} workers; the "
+              f"failing one replayed after the {len(before)} before it")
+        shutil.rmtree(out_local, ignore_errors=True)
+    else:
+        print(f"logs in {out_local}")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

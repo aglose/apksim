@@ -73,6 +73,56 @@ def fake():
             return
         parts = data.decode("utf-8").split("\0")
         e.update(zip(parts[0:-1:2], parts[1::2]))
+    if "--test-worker" in args:
+        return fake_worker(args, e, sc, state)
+    fake_run(args, e, sc, state)
+
+
+def fake_worker(args, e, sc, state):
+    """A process of --workers (docs/workers.md): reads units on stdin, each a line `UNIT nonce number length` and that
+    many bytes of -e pairs, and runs each as fake_run does, with its end line after it, until stdin ends."""
+    with open(os.path.join(state, "workers"), "a+") as f:  # (locked: each process its own ordinal)
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(f"{os.getpid()}\n")
+        f.flush()
+        f.seek(0)
+        me = len(f.read().split())
+        fcntl.flock(f, fcntl.LOCK_UN)
+    ran = read_units = 0
+    while True:
+        head = sys.stdin.buffer.readline().decode().split()
+        if not head:
+            break
+        word, nonce, number, length = head
+        assert word == "UNIT", head
+        parts = sys.stdin.buffer.read(int(length)).decode("utf-8").split("\0")
+        unit = dict(e, **dict(zip(parts[0:-1:2], parts[1::2])))
+        listing = unit.get("log") == "true"
+        if sc == "workers-startup" and not listing:
+            print("dies at startup", file=sys.stderr)
+            sys.exit(1)
+        read_units += 1
+        if sc == "workers-dies-waiting" and read_units == 1 and not listing and not os.path.exists(os.path.join(state, "died")):
+            open(os.path.join(state, "died"), "w").close()  # (worker 2's: worker 1's process has listed the suite)
+            print("dies before its first test", file=sys.stderr)
+            sys.exit(134)
+        with open(os.path.join(state, "units"), "a") as f:
+            f.write(f"{me} {'list' if listing else unit['class']}\n")
+        fake_run(args, unit, sc, state, worker=True)
+        ran += not listing
+        if sc == "workers-noise":  # an app that prints another unit's end, its own with a wrong nonce, and half a line
+            print(f"APKSIM_UNIT: {number} 1\nAPKSIM_UNIT: {nonce[::-1]} {number} 1\nhalf a line, APKSIM_UNIT: ", end="")
+        print(f"\nAPKSIM_UNIT: {nonce} {number} {ran * 10}", flush=True)
+    if not ran:  # not needed: gone without a word, as TestWorker does
+        return
+    print("INSTRUMENTATION_RESULT: stream=\nINSTRUMENTATION_CODE: -1", flush=True)
+    if sc == "workers-at-exit":
+        sys.exit(134)
+
+
+def fake_run(args, e, sc, state, worker=False):
+    """Runs (or lists) what the -e arguments [e] select, writing am instrument's output. A [worker]'s unit ends without
+    the run's end."""
     # The longest argument in UTF-8 bytes (Linux's limit, 131,072, counts bytes), each -e as the launcher passes it to
     # the JVM: one -Dapksim.instrument.KEY=VALUE.
     longest = max([len(f"-Dapksim.instrument.{k}={v}".encode("utf-8")) for k, v in e.items()]
@@ -124,7 +174,8 @@ def fake():
             block(c, m, n + 1, 0)
         if sc.startswith("init-error-incomplete"):  # the listing dies before its end
             sys.exit(3)
-        print("INSTRUMENTATION_CODE: -1")
+        if not worker:
+            print("INSTRUMENTATION_CODE: -1")
         return
     if sc.startswith("init-error") and keep == ["#".join(empty)]:  # no method matches: no result at all
         print("No tests found matching class [p.Empty]", file=sys.stderr)
@@ -138,8 +189,8 @@ def fake():
         blob = b"x" * (96 << 20) if ("p.C001", "m2") in tests else b""
         burn(BURNT)
     for n, (c, m) in enumerate(tests):
-        if sc.startswith("before-class") and c == "p.C001":
-            if m == "m0":
+        if sc.startswith(("before-class", "workers-before-class")) and c == "p.C001":
+            if n == 0 or tests[n - 1][0] != c:
                 block(c, "null", n + 1, 1)
                 block(c, "null", n + 1, -2, "java.lang.IllegalStateException: @BeforeClass failed")
             continue
@@ -157,12 +208,12 @@ def fake():
             print("dies between tests", file=sys.stderr)
             sys.exit(134)
         block(c, m, n + 1, 1)
-        if sc in ("group-retry", "group-retry-fails", "group-fails") and (c, m) == ("p.C001", "m1") and (len(tests) > 1 or sc.endswith("fails")):
+        if sc in ("group-retry", "group-retry-fails", "group-fails", "workers-retry", "workers-retry-fails") and (c, m) == ("p.C001", "m1") and (len(tests) > 1 or sc.endswith("fails")):
             with open(os.path.join(state, "failed-shared" if len(tests) > 1 else "failed-alone"), "a") as f:
                 f.write(f"{c}#{m}\n")  # fails beside its class's other tests (group-retry: only there)
             block(c, m, n + 1, -2, "java.lang.AssertionError: a neighbour's state")
             continue
-        if sc in ("group-retry-dies", "group-dies", "group-dies-rest") and (c, m) == ("p.C000", "m1") and len(tests) > 1:
+        if sc in ("group-retry-dies", "group-dies", "group-dies-rest", "workers-dies", "workers-dies-retry", "workers-docker") and (c, m) == ("p.C000", "m1") and len(tests) > 1:
             print("dies in a shared process", file=sys.stderr)
             sys.exit(134)
         if (c, m) in IGNORED_TESTS.get(sc, ()):
@@ -172,7 +223,7 @@ def fake():
             continue
         with open(os.path.join(state, "ran"), "a") as f:
             f.write(f"{c}#{m}\n")
-        if sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and (c, m) == ("p.C000", "m1") and ran_before(state, f"{c}#{m}"):
+        if sc.startswith(("hang", "interrupt", "docker", "cidfile-hang", "workers-hang", "workers-interrupt")) and (c, m) == ("p.C000", "m1") and ran_before(state, f"{c}#{m}"):
             hang(state, c, m)
         if sc == "interrupt-parallel":  # shard 0 dies in its first test (C001#m1), and the other two hang in theirs
             if (c, m) == ("p.C001", "m1"):
@@ -190,9 +241,14 @@ def fake():
             print("dies in a test", file=sys.stderr)
             sys.exit(134)
         block(c, m, n + 1, 0)
+        if sc == "workers-after-class" and c == "p.C001" and (n + 1 == len(tests) or tests[n + 1][0] != c):
+            block(c, "null", n + 1, 1)  # C001's @AfterClass fails, once for each of its slices
+            block(c, "null", n + 1, -2, "java.lang.IllegalStateException: @AfterClass failed")
         if sc.startswith("after-class-unfinished") and calls == 1 and (c, m) == ("p.C002", "m2"):
             block(c, "null", n + 1, 1)  # C002's @AfterClass fails: one more result, which fills numtests
             block(c, "null", n + 1, -2, "java.lang.IllegalStateException: @AfterClass failed")
+    if worker:
+        return
     print("INSTRUMENTATION_CODE: -1")
     if sc == "account-reap":  # its result, then a teardown that costs CPU and, for one process, outlives --reap-early
         print("APKSIM_EXIT: 0", flush=True)
@@ -485,8 +541,54 @@ SCENARIOS = {
     "exec-docker": (0, 1, 9, []),
     "group-at-exit": (1, 7, 12, [f"(run)#incomplete (the group starting at p.C00{c}#m0)" for c in range(3)]),
 }
+# --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
+# entries, failed entries). One process lists the suite and goes on to run it.
+WORKERS = {
+    "workers": (0, 2, 6, 9, []),
+    # The app prints lines like a unit's end, and half a line before the real one: no unit ends early or late.
+    "workers-noise": (0, 2, 6, 9, []),
+    # The process dies in C000#m1 (--group-size 3): m0 keeps its result, m1 fails, m2 runs in another process.
+    "workers-dies": (1, (2, 3), 4, 9, ["p.C000#m1"]),
+    "workers-docker": (1, (2, 3), 4, 9, ["p.C000#m1"]),
+    # The same with --retry-isolated 1: m1 runs again in a process of its own, and passes.
+    "workers-dies-retry": (0, (3, 4), 5, 9, []),
+    # The second process dies before its first unit: that unit runs elsewhere, and the run still fails, with an entry.
+    "workers-dies-waiting": (1, 3, 6, 10, ["(run)#incomplete (worker 2, process 1)"]),
+    # Every process dies at its first unit: the run gives up after a few, and no test goes missing.
+    "workers-startup": (1, (3, 4, 5, 6), 0, None, None),
+    "workers-hang": (1, (2, 3), 4, 9, ["p.C000#m1"]),
+    "workers-at-exit": (1, 2, 6, 11, ["(run)#incomplete (worker 1, process 1)", "(run)#incomplete (worker 2, process 1)"]),
+    # --recycle-tests 3: units of 2 and 1, so no process runs more than 3 tests (checked), and at least 3 are needed.
+    "workers-recycle": (0, (3, 4, 5, 6, 7, 8), 6, 9, []),
+    # --recycle-seconds so short that every unit gets a process.
+    "workers-recycle-seconds": (0, (6, 7, 8, 9, 10), 6, 9, []),
+    # --isolate-classes 'C001$': its three tests get a process each, booted ahead.
+    "workers-alone": (0, (4, 5), 7, 9, []),
+    "workers-retry": (0, 3, 7, 9, []),
+    "workers-retry-fails": (1, 3, 7, 9, ["p.C001#m1"]),
+    # A class that fails in @BeforeClass: each of its tests gets that failure, whichever slice it was in.
+    "workers-before-class": (1, 2, 6, 9, ["p.C001#m0", "p.C001#m1", "p.C001#m2"]),
+    # In @AfterClass: one Class#null for the class, though each of its two slices fails.
+    "workers-after-class": (1, 2, 6, 10, ["p.C001#null"]),
+    "workers-ignored": (0, 2, 6, 9, []),
+    # --timings: units of at most 2 s (--group-seconds), longest first (checked).
+    "workers-timings": (0, 1, 7, 9, []),
+    # --shards 2 --shard 1: whole units, three of the six.
+    "workers-shard": (0, 2, 3, None, []),
+    # --replay-worker: the two units an earlier run's XML gives C001#m1's process, up to that test, in its order.
+    "workers-replay": (0, 1, 2, 3, []),
+    "workers-affected": (0, 2, 4, 6, []),
+    "workers-interrupt": (130, 2, None, 0, []),
+}
+SCENARIOS.update({sc: (status, None, entries, failed) for sc, (status, _, _, entries, failed) in WORKERS.items()})
+# --workers with what it cannot go with: the words its usage error must hold.
+USAGE = {"--workers 2 --isolate": "one of them", "--workers 2 -j 3": "-j does not go with --workers", "--workers 0": "at least 1",
+         "--recycle-tests 5": "need --workers", "--workers 2 --shards 2": "give --shard I", "--workers 2 -e log true": "-e log",
+         "--workers 2 --reap-early 3": "--reap-early does not go", "--workers 2 --order suite": "--order does not go",
+         "--workers 2 --group-seconds 3": "needs --timings", "--workers 2 --shards 2 --shard 0 -e numShards 3": "--shards sets",
+         "--workers 2 --replay-worker x.xml p.C#m": "in one process"}
 IGNORED_TESTS = {sc: {("p.C001", "m1"), ("p.C002", "m0"), ("p.C002", "m1"), ("p.C002", "m2")}
-                 for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group")}
+                 for sc in ("isolate-ignored", "isolate-ignored-run", "isolate-ignored-sharded-group", "workers-ignored")}
 SHARDS = {"sharded": 3, "sharded-crash": 3, "balanced": 3, "balanced-big": 2, "hang-sharded": 3, "interrupt-parallel": 3,
           "cidfile-sharded": 2, "init-error-balanced": 3, "init-error-balanced-keep": 3, "init-error-only-balanced": 3,
           "init-error-incomplete-balanced": 3}
@@ -514,6 +616,8 @@ LONG_MESSAGE = ("java.lang.VerifyError: Bad type on operand stack\nException Det
 
 def extra_args(sc, d):
     """Scenario arguments that need files: timings XML, a deps file."""
+    if sc in WORKERS:
+        return worker_args(sc, d)
     if sc in ("pool-dies-waiting", "pool-hangs-waiting"):
         return ["--isolate", "-j", "1", "--test-timeout", "2"]
     if sc in ("pool-dies-in-test", "pool-docker", "interrupt-pool"):
@@ -575,6 +679,99 @@ def extra_args(sc, d):
     return []
 
 
+def worker_args(sc, d):
+    xml = os.path.join(d, "earlier.xml")
+    if sc == "workers-replay":
+        at = {("p.C002", "m0"): (1, 1, 2, 1), ("p.C002", "m1"): (1, 1, 2, 2), ("p.C000", "m0"): (2, 1, 1, 1),
+              ("p.C001", "m1"): (1, 1, 3, 3), ("p.C001", "m2"): (1, 1, 3, 4), ("p.C000", "m1"): (1, 2, 1, 1)}
+        with open(xml, "w") as f:
+            f.write("<testsuite>" + "".join(
+                f'<testcase classname="{c}" name="{m}"><properties>' + "".join(
+                    f'<property name="apksim.{k}" value="{v}"/>' for k, v in
+                    zip(("worker", "worker_process", "worker_unit", "worker_position"), w)) + "</properties></testcase>"
+                for (c, m), w in at.items()) + "</testsuite>")
+        return ["--replay-worker", xml, "p.C001#m1"]
+    three = sc in ("workers-dies", "workers-dies-retry", "workers-hang", "workers-docker")
+    out = ["--workers", "2", "--group-size", "3" if three else "2"]
+    if sc in ("workers-dies-retry", "workers-retry", "workers-retry-fails"):
+        out += ["--retry-isolated", "1"]
+    if sc in ("workers-hang", "workers-interrupt"):
+        out += ["--test-timeout", "2" if sc == "workers-hang" else "0"]
+    if sc.startswith("workers-recycle"):
+        out += ["--recycle-seconds", "0.0001"] if sc.endswith("seconds") else ["--recycle-tests", "3"]
+    if sc == "workers-alone":
+        out += ["--isolate-classes", "C001$"]
+    if sc == "workers-shard":
+        out += ["--shards", "2", "--shard", "1"]
+    if sc == "workers-timings":
+        with open(xml, "w") as f:
+            f.write("<testsuite>" + "".join(f'<testcase classname="p.C{c:03d}" name="m{m}" time="{0.5 + c + m / 10}"/>'
+                                            for c in range(3) for m in range(3)) + "</testsuite>")
+        out += ["--timings", xml, "--group-seconds", "2"]
+        out[1], out[3] = "1", "5"
+    if sc == "workers-affected":
+        out += extra_args("affected", d)
+    return out
+
+
+def check_workers(sc, d, texts, values, stderr):
+    """What a --workers scenario must show besides its results: its processes and units, and where each test ran."""
+    _, processes, units, _, _ = WORKERS[sc]
+    started = read(os.path.join(d, "workers")).split()
+    ran = [line.split(" ", 1) for line in read(os.path.join(d, "units")).splitlines()]
+    units_run = [(n, u) for n, u in ran if u != "list"]
+    if sc == "workers-interrupt":
+        return []
+    out = [] if len(started) in (processes if isinstance(processes, tuple) else (processes,)) else [f"{len(started)} processes, expected {processes}"]
+    if len(units_run) != units:
+        out.append(f"{len(units_run)} units, expected {units}: {units_run}")
+    if [u for _, u in ran].count("list") != (0 if sc in ("workers-replay", "workers-affected") else 1):
+        out.append(f"listed {ran}")
+    places = {t: tuple(v.get("apksim." + k) for k in ("worker", "worker_process", "worker_position")) for t, v in values.items()
+              if not t.startswith("(") and not t.endswith("#null")}
+    if sc not in ("workers-startup", "workers-before-class") and any(None in p for p in places.values()):
+        out.append(f"a test with no worker in its entry: {places}")
+    if sc != "workers-startup" and len(set(places.values()) - {(None,) * 3}) != len([p for p in places.values() if None not in p]):
+        out.append(f"two tests in one place: {places}")
+    if sc == "workers-recycle" and any(int(p[2]) > 3 for p in places.values()):
+        out.append(f"a process ran more than 3 tests: {places}")
+    if sc == "workers-dies-retry" and values["p.C000#m1"].get("apksim.retried") != "1":
+        out.append("the retried test is not marked")
+    if sc in ("workers-dies", "workers-docker") and "exited (134) while this test was running" not in texts["p.C000#m1"]:
+        out.append(f"the failure does not say the process died: {texts['p.C000#m1'][:200]}")
+    if sc == "workers-hang" and any(w not in texts["p.C000#m1"] for w in TIMED_OUT):
+        out.append(f"the failure does not show the hang: {texts['p.C000#m1'][:500]}")
+    if sc == "workers-startup" and (len(values) < 9 or not all("not run" in texts[t] for t in places)):
+        out.append(f"not every test is reported as not run: {sorted(values)}")
+    if sc == "workers-alone":
+        shared = [n for n, u in units_run if "C001" not in u]
+        alone = [n for n, u in units_run if "C001" in u]
+        if len(set(alone)) != 3 or set(alone) & set(shared):
+            out.append(f"C001's tests did not get a process each: {units_run}")
+    if sc == "workers-timings":
+        order = [u for _, u in units_run]
+        if order != sorted(order, key=lambda u: -sum(0.5 + int(x[3:6]) + int(x[-1]) / 10 for x in u.split(","))):
+            out.append(f"not longest first: {order}")
+    if sc == "workers-shard" and not 4 <= len(places) <= 5:
+        out.append(f"{len(places)} tests of 9 in one of two shards")
+    if sc == "workers-replay" and [u for _, u in units_run] != ["p.C002#m0,p.C002#m1", "p.C001#m1"]:
+        out.append(f"replayed {units_run}")
+    if sc == "workers-dies" and "--replay-worker" not in stderr:
+        out.append("no word of how to replay the failed test")
+    return out
+
+
+def check_usage(item):
+    """A combination --workers refuses: exit 2, no process started, and the reason."""
+    given, words = item
+    with tempfile.TemporaryDirectory() as d:
+        r = subprocess.run([sys.executable, os.path.join(HERE, "instrument.py"), "--apksim", f"touch {d}/started", "a.apk", "t.apk"]
+                           + given.split(), capture_output=True, text=True)
+        said = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ""
+        return [p for p, bad in [(f"exit {r.returncode}, expected 2", r.returncode != 2), (f"said {said!r}", words not in said),
+                                 ("a process was started", os.path.exists(f"{d}/started"))] if bad]
+
+
 def run_scenario(item):
     sc, (status, processes, entries, failed) = item
     with tempfile.TemporaryDirectory() as d:
@@ -603,7 +800,7 @@ def run_scenario(item):
                               "app.apk", "test.apk", "--xml", xml, "-e", "other", "kept"]
                              + (["--shards", str(SHARDS[sc])] if sc in SHARDS else []) + xargs,
                              env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if sc.startswith("interrupt"):
+        if sc.startswith("interrupt") or sc == "workers-interrupt":
             ready = INTERRUPT_WHEN.get(sc, lambda d: os.path.exists(os.path.join(d, "pids")))
             while p.poll() is None and not ready(d) and time.time() - start < 20:
                 time.sleep(0.02)
@@ -626,7 +823,7 @@ def run_scenario(item):
             out, err = p.communicate()
         r = subprocess.CompletedProcess(p.args, p.returncode, out, err)
         took = time.time() - start
-        calls = open(os.path.join(d, "calls")).read().split()
+        calls = read(os.path.join(d, "calls")).split()
         skipped = sorted(f"{c.get('classname')}#{c.get('name')}" for c in ET.parse(xml).iter("testcase")
                          if c.find("skipped") is not None) if os.path.exists(xml) else []
         cases = [(c.get("classname"), c.get("name"), c.find("failure") is not None,
@@ -668,7 +865,8 @@ def run_scenario(item):
         pooled = [int(n) for n in read(os.path.join(d, "pooled")).split()]
         unused = read(os.path.join(d, "pool-unused")).split()
         isolated = "--isolate" in xargs and "off" not in xargs
-        pids += [n for n in pooled if n not in pids]  # (every pooled process must be gone too, used or not)
+        pooled_or_worker = pooled + [int(n) for n in read(os.path.join(d, "workers")).split()]
+        pids += [n for n in pooled_or_worker if n not in pids]  # (every pooled process must be gone too, used or not)
         alive = [n for n in pids if still_alive(n)]
         for n in alive:  # (a failure: end them, here only)
             try:
@@ -678,7 +876,7 @@ def run_scenario(item):
         bundle = os.path.join(d, "bundles", "p.C000")
         process_txt = [os.path.join(bundle, b, "process.txt") for b in (os.listdir(bundle) if os.path.isdir(bundle) else [])]
         names = [(c, m) for c, m, _ in cases]
-        longest = max(int(n) for n in calls[1::2])
+        longest = max([int(n) for n in calls[1::2]] + [0])
         ran_log = os.path.join(d, "ran")
         ran = open(ran_log).read().splitlines() if os.path.exists(ran_log) else []
         expected_order = None
@@ -725,13 +923,13 @@ def run_scenario(item):
             (f"a limit named for a run this short: {run.get('apksim.run.limit')}", "apksim.run.limit" in run
              and float(run["apksim.run.wall_seconds"]) < 10),  # (an overloaded machine can make it a long one)
             (f"exit {r.returncode}, expected {status}", r.returncode != status),
-            (f"{len(calls) // 2} processes, expected {processes}", len(calls) // 2 not in (processes if isinstance(processes, tuple) else (processes,))),
-            (f"{len(cases)} entries, expected {entries}", len(cases) != entries),
+            (f"{len(calls) // 2} processes, expected {processes}", processes is not None and len(calls) // 2 not in (processes if isinstance(processes, tuple) else (processes,))),
+            (f"{len(cases)} entries, expected {entries}", entries is not None and len(cases) != entries),
             ("an entry twice", len(set(names)) != len(names)),
             ("a test run twice", len(set(ran)) != len(ran)),
             (f"ran {ran}, expected the 5 s test first", sc == "balanced-isolate" and not ran[0].startswith("p.C002#")),
             (f"ran {ran}, expected {expected_order}", bool(expected_order) and ran != expected_order),
-            (f"failed {got_failed}, expected {sorted(failed)}", got_failed != sorted(failed)),
+            (f"failed {got_failed}, expected {failed}", failed is not None and got_failed != sorted(failed)),
             (f"an argument of {longest} bytes", longest > 100_000),
             (f"the failure text lacks {missing}", bool(missing)),
             ("the stderr tail before the thread dump's JUnit threads", sc == "hang-long-stack" and not missing
@@ -742,7 +940,7 @@ def run_scenario(item):
             ("no process that hung", sc.startswith(("hang", "interrupt", "docker", "cidfile-hang")) and not pids),
             ("no container ID in the user's --cidfile", sc.startswith("cidfile")
              and not read(os.path.join(d, "user.cid")).strip().isdigit()),
-            ("not ended by docker rm -f", ("docker" in sc and sc not in ("pool-docker", "exec-docker") or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
+            ("not ended by docker rm -f", ("docker" in sc and sc not in ("pool-docker", "workers-docker", "exec-docker") or sc == "cidfile-hang") and not os.path.exists(os.path.join(d, "docker-kills"))),
             ("no process.txt saying it timed out", sc == "hang" and not any(
                 "timed out after 2 s" in open(f).read() for f in process_txt if os.path.exists(f))),
             ("p.Empty's warning " + ("printed though kept" if sc.endswith("-keep") else "missing"),
@@ -791,6 +989,8 @@ def run_scenario(item):
             ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
              and not any("timed out after 2 s" in t for t in texts.values())),
         ] if bad]
+        if sc in WORKERS:
+            problems += check_workers(sc, d, texts, values, r.stderr)
         return sc, problems, r.stdout.strip(), r.stderr[-3000:]
 
 
@@ -943,6 +1143,9 @@ def main():
             if problems:
                 ok = False
                 sys.stderr.write(stderr)
+        for (given, _), problems in zip(USAGE.items(), ex.map(check_usage, USAGE.items()) if not only or "usage" in only else ()):
+            print(f"{'ok  ' if not problems else 'FAIL'} refused: {given}" + ("".join(": " + p for p in problems)))
+            ok = ok and not problems
     sys.exit(0 if ok else 1)
 
 

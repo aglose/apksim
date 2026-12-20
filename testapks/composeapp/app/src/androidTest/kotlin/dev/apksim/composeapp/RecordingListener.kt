@@ -11,6 +11,17 @@ import org.junit.runner.notification.RunListener
  * listener-started/<class>#<method>.txt when it hears the start.
  */
 class RecordingListener : RunListener() {
+  // One file per listener, so per process: a line when the run starts and one when it ends. A process has one run, also
+  // one that instrument.py --workers hands the suite a part at a time (scripts/workers-check.py).
+  private val runFile = "listener-runs/${java.util.UUID.randomUUID()}.txt"
+
+  override fun testRunStarted(description: Description) = writeRun("started")
+
+  override fun testRunFinished(result: org.junit.runner.Result) = writeRun("finished")
+
+  private fun writeRun(text: String) =
+    TestStorage().openOutputFile(runFile, true).use { it.write("$text\n".toByteArray()) }
+
   override fun testStarted(description: Description) {
     started += description.displayName
     // The Application the instrumentation points at when the test's start is heard: this test's, as on a device.

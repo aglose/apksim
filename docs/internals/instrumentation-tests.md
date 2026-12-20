@@ -66,6 +66,17 @@ resident memory (`apksim.peak_rss_mb`) (reap-early is off by default; everything
 written before it; only the class cache save, scratch removal and cache sweep come after). `--isolate` keeps `--prewarm`
 (2 x `-j`, or N) processes booted ahead (`TestPool`, launcher `--pooled`: boots the sandbox through a probe with no runner, then reads its test's
 `-e` pairs on stdin), one test each as before; `--prewarm off` starts each cold (docs/test-pool.md).
+`--workers N` (`scripts/workers.py`, which instrument.py passes itself to: it runs as `__main__`; launcher
+`--test-worker`, `TestWorker`; docs/workers.md) keeps N processes up, each handed the next unit (a class or a slice of
+one) when it finishes one. stdin holds frames (`UNIT <nonce> <number> <length>` and `KEY NUL VALUE NUL` pairs), stdout gets
+`APKSIM_UNIT: <nonce> <number> <CPU ms>` after each unit. One JUnit run spans the process: `TestWorker.Queue` is a Runner whose
+children are the units, so the run's listeners, the runner's onCreate and newApplication, `SystemLimits.runEnded` and the coverage
+dump happen once a process, and `Description` grows as units come. `RawListener.expect` makes numtests/current count per
+unit, so instrument.py's `incomplete()` reads a unit's output as it reads a process's. The first process lists the suite (`log true`
+in a frame, never as a property: `Bundles.ON` and `TestRecorder` read that property once) after its warm-up, since making
+runners parses annotations, which must not happen before the sandbox is set up (see `isTestClass`). `--recycle-tests`
+and `--recycle-seconds` are instrument.py's doing: it closes a process's stdin and gives its worker the next one, booted
+ahead. `--replay-worker XML CLASS#METHOD` runs a test after the tests its process ran before it.
 `scripts/flake-hunt.py` reruns chosen tests under shuffled order (`-e apksimOrder`), isolation, CPU load and
 `--realtime-clock`, and reduces order-dependent failures to their culprits by ddmin (docs/flake-hunt.md). `--record-deps FILE` records which of the app's and tests'
 classes each test runs code of (`-Dapksim.deps=true`: the translator adds a probe to every method of the app's

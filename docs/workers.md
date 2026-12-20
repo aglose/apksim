@@ -1,0 +1,96 @@
+# Test workers
+
+`instrument.py --workers N` runs a suite in N processes that stay up and take their work from one queue: each is handed
+the next unit, a class or a slice of one, when it has finished the last, until none is left. `--shards N` fixes each
+process's tests before the run, so the run ends when the unluckiest shard does, and a shard balanced by an earlier run's
+times still depends on them being right. With workers nobody waits long for anybody: a process that gets short tests
+takes more of them.
+
+```bash
+scripts/instrument.py app.apk app-androidTest.apk --workers 4 --xml junit.xml
+scripts/instrument.py app.apk app-androidTest.apk --workers 4 --timings last.xml --xml junit.xml   # longest units first
+scripts/instrument.py app.apk app-androidTest.apk --workers 4 --recycle-tests 200 --retry-isolated 1
+```
+
+What a worker shares is what a shard shares: Robolectric resets the framework and the app's data between tests, the
+app's statics carry over. So a suite that passes with `--shards` passes with workers, unless a test depends on which
+tests ran before it; with workers that order is not the same from run to run (see "Which worker ran a test").
+
+## Options
+
+- **`--workers N`**: how many processes run at once. It replaces `--shards N` on one machine, `--isolate` and `-j`.
+- **Units.** A class's tests in the suite's order, cut every 10 tests, so a class of hundreds does not hold the end of
+  the run. With `--timings XML` (an earlier run's `--xml`) the cut is by time instead: a unit is at most a twelfth of a
+  worker's share of the run (at least 1 s), and the longest units start first. `--group-size N` and `--group-seconds T`
+  set the cut themselves. A class's `@BeforeClass` and `@AfterClass` run once per unit of it, as they run in every shard that
+  has some of its tests; `--group-size` larger than the class keeps it whole.
+- **`--recycle-tests N`, `--recycle-seconds T`**: a process ends before it would pass N tests, or at the first unit's end after
+  T s, and a fresh one takes over: for a suite whose statics, threads or memory pile up. The next process boots ahead, once
+  a worker is past half of its N or T (`--prewarm N`: at most N waiting, by default as many as workers; `off`: none).
+- **`--isolate-classes REGEX`** (repeatable): those classes get a process per test, in the same queue. Each is a worker's
+  process given one unit, booted ahead like a recycled one.
+- **`--retry-isolated N`**: a test that failed beside others runs again in a process of its own, up to N times; the last
+  attempt wins, marked as a group's is ([parallel.md](parallel.md), "Groups"). Retries go in the queue as they come, so
+  they run beside the rest of the suite.
+- **`--shards N --shard I`**: this machine's share, in whole units, by measured time (by count without `--timings`).
+- `--affected-by`, `--test-timeout`, `--bundles`, `--record`, `--record-deps`, `--coverage`, `-e class|notClass|package|
+  notPackage`, `--grant-permissions` and the options after `--` work as without workers.
+- Refused, with the reason: `--isolate`, `-j`, `--reap-early`, `--exit-marks`, `--run-ignored`, `--order`, `--shards`
+  without `--shard`, `-e log`, `-e apksimOrder`.
+
+## When a process ends early
+
+A crash, an exit (`System.exit`, a native abort), a `Timeout` the watchdog has to enforce, or a hang past
+`--test-timeout` costs the test that was running: it fails with the exit status (or the hung threads' stacks) and the
+end of the process's stderr. Results already reported stay. The unit's tests that had not started go back to the head of the
+queue, and the worker goes on in a new process. A process that dies with no test running (while it waits, at start-up, at exit)
+fails the run with a `(run)` entry naming the worker, though its tests may pass elsewhere, as it does in a one-process run. A test
+that two processes were given and never started, or a run in which no process gets as far as a test, is reported failed as "not run".
+
+## Which worker ran a test
+
+Each test's JUnit entry has `apksim.worker` (1 to N), `apksim.worker_process` (which of that worker's processes),
+`apksim.worker_unit` and `apksim.worker_position` (the test's place among all that ran in that process, from 1). A retried test
+keeps the place of its first attempt. `apksim.cpu_seconds` is its unit's CPU time divided over the unit's tests, plus an
+even share of the process's boot and exit, so the entries add up to the run's.
+
+A test that fails only after others can be run after the same ones again:
+
+```bash
+scripts/instrument.py app.apk app-androidTest.apk --replay-worker junit.xml 'com.example.FooTest#bar'
+```
+
+That reads from the failed run's `--xml` what the test's process ran up to it, and runs those units in the same order in one
+process (give it the run's other `-e` arguments and options too). A failing test's bundle holds the command and the
+tests before it (`worker.txt`), beside `repro.sh`, which runs the test alone. If it passes alone and fails in the replay,
+`scripts/flake-hunt.py` finds which earlier test is the cause ([flake-hunt.md](flake-hunt.md)).
+
+## How it works
+
+- **The process** is a pooled one ([test-pool.md](test-pool.md)) that keeps its stdin open: the launcher's
+  `--test-worker`, `TestWorker`. It boots what no test decides, then reads units: a line `UNIT <nonce> <number> <length>` and
+  that many bytes of `KEY NUL VALUE NUL` pairs, the unit's `-e class`. After each it prints `APKSIM_UNIT: <nonce> <number>
+  <CPU ms>` on a line of its own, in one write. The nonce is new for each process and app code never sees it, so nothing a
+  test prints can end a unit. stdin's end ends the run; that is also what happens if instrument.py is killed.
+- **One JUnit run spans the process's life**, its children arriving from the queue, rather than a run per unit. The
+  suite's run listeners then hear one start and one finish per process, as with a shard, the runner's `onCreate` and
+  `newApplication` are asked once, and a class runs as the next class of a one-process run does. With a run per unit a
+  report library would open and close its report between any two classes, which no device does. What differs from a
+  shard: at `testRunStarted` the run's `Description` holds the first unit only (`testCount` too), since nobody knows yet what
+  the process will be given; it grows as units arrive.
+- **The first worker lists the suite** before its first unit, so listing costs no process and the others boot meanwhile.
+- **instrument.py** (`scripts/workers.py`): a thread per worker takes units from the queue, writes one to its process and
+  reads the output up to the unit's end line. The process is told to finish as soon as the queue is empty.
+
+## Measured
+
+MEASURED
+
+## Checks
+
+- `scripts/instrument-check.py`'s `workers*` scenarios (CI, no JVM) play the processes: a crash, a hang, a process that
+  dies before its first test or at exit, every process dying, lines that look like a unit's end, recycling, isolated
+  classes, retries, class-level failures, timings, a machine's share, a replay, Ctrl-C, and the refused options.
+- `scripts/workers-check.py APP TEST [--apksim CMD --local DIR]` (CI, in the Linux image): the test app's classes give the same
+  results in one process and with recycled workers, two tests ending their process on purpose among them; the suite's run
+  listener hears one start per process; the failing test fails again in its replay.

@@ -199,7 +199,7 @@ jobs:
   # crawl: the crawler, pr-evidence, skins.
   # affected: test impact (affected-check, which rebuilds the test app).
   # tests: instrument.py check, normal androidTest suite, sharded suite, process-death suite.
-  # tests-extra: realtime-clock suite (sharded), mode/option tests, hang, pool, flake hunter, failure bundles, observer gate.
+  # tests-extra: realtime-clock suite (sharded), mode/option tests, hang, pool, workers, flake hunter, failure bundles, observer gate.
   linux:
     needs: [changes, build]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.build.result == 'success' }}
@@ -465,17 +465,19 @@ jobs:
           wait "$p3" || rc=1
           echo "=== Lane 3 (health, camera, identity, radios, fold, animscale) ===" && cat "$LOGS/lane3.log"
           exit "$rc"
-      # Pre-warmed pool, flake hunter, and failure bundles run side by side in separate working directories.
-      - name: Pool, flake hunter, and failure bundles
+      # Pre-warmed pool, flake hunter, and failure bundles run side by side in separate working directories, then the
+      # test workers (--workers: two crashes on purpose, recycling, a replay) by themselves.
+      - name: Pool, flake hunter, failure bundles, and workers
         if: matrix.leg == 'tests-extra'
         shell: bash
         run: |
           set -euo pipefail
           LOGS="$(mktemp -d)"
           trap 'rm -rf "$LOGS"' EXIT
-          mkdir -p tests-pool tests-flake
+          mkdir -p tests-pool tests-flake tests-workers
           cp tests/app.apk tests/test.apk tests-pool/
           cp tests/app.apk tests/test.apk tests-flake/
+          cp tests/app.apk tests/test.apk tests-workers/
           python3 scripts/pool-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-pool:/work apksim:ci" \
             --local tests-pool > "$LOGS/pool.log" 2>&1 & p1=$!
           python3 scripts/flake-hunt-check.py app.apk test.apk -n 1 --perturb suite,shuffle,isolate,realtime \
@@ -486,6 +488,8 @@ jobs:
           wait "$p1" || rc=1; echo "=== Pre-warmed test processes ===" && cat "$LOGS/pool.log"
           wait "$p2" || rc=1; echo "=== Flake hunter ===" && cat "$LOGS/flake.log"
           wait "$p3" || rc=1; echo "=== Failure bundles ===" && cat "$LOGS/bundle.log"
+          python3 scripts/workers-check.py app.apk test.apk --apksim "docker run --rm -v $PWD/tests-workers:/work apksim:ci" \
+            --local tests-workers || rc=1
           exit "$rc"
       # ProcessDeathTest's hanging test has nothing in the process to end it: --test-timeout must kill the container
       # (not just the docker client), report that test timed out with its stack, and run the one after it.

@@ -129,7 +129,7 @@ Choose how suites split across processes depending on your speed vs. isolation n
 <div class="sim-card-label">Fastest · Default choice</div>
 **Shards (`--shards N`)**
 
-Splits tests across `N` concurrent processes into one XML report. Add `--timings prev.xml` to balance shards by measured duration instead of name hash, or `--shard I` for a CI matrix. Every run ends by [saying what bounded it](parallel.md#what-bounded-a-run): busy cores, memory, the longest test, and when it is clear, how many shards to try.
+Splits tests across `N` concurrent processes into one XML report. Add `--timings prev.xml` to balance shards by measured duration instead of name hash, or `--shard I` for a CI matrix. `--workers N` hands out classes from one queue instead, so no process finishes long before the others ([test workers](workers.md)). Every run ends by [saying what bounded it](parallel.md#what-bounded-a-run): busy cores, memory, the longest test, and when it is clear, how many shards to try.
 
 <div class="sim-card-link" markdown>[Parallel runs →](parallel.md)</div>
 </div>

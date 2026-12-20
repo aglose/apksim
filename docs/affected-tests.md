@@ -122,7 +122,7 @@ runs the whole suite.
 `Instrument` adds a JUnit listener (`DepsListener`) when recording. A test's classes are those reached between its
 `testStarted` and `testFinished`: Robolectric's per-test setup (the Application and its `onCreate`), the test body and
 its rules, and the reset after it. Code that runs between tests (`@BeforeClass`, `@AfterClass`) counts for every test
-of the class before and after that gap; what runs before the first test (building every class's runner, such as a
+of the class before and after that gap (with `--workers`, also building the next class's runner); what runs before the first test (building every class's runner, such as a
 Parameterized class's `@Parameters`, and the instrumentation's `newApplication`) counts for every test of the run. Work a test leaves running
 on another thread and that runs after the test ends counts for the next test; nothing is lost from the union, but it
 may be put on the wrong test. A test whose process dies while it runs has no record; selection then always runs it.

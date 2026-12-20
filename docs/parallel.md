@@ -25,6 +25,10 @@ test's shard comes from its name's hash, every test runs once, and each shard re
 does, and from a hang: `--test-timeout SEC` (default 900) kills a shard's process stuck that long on one test. Results make one JUnit XML, with each test's time. A shard's tests share its process, so a suite that passes in
 one process passes sharded unless its tests depend on running after one another.
 
+**Workers that take work from a queue.** `instrument.py --workers N` keeps N processes up too, and hands each the next
+class, or slice of one, when it finishes one. The processes then end together without an earlier run's timings (and
+closer still with them), so prefer it to `--shards N` on one machine: [workers.md](workers.md).
+
 **Shards balanced by measured time.** Hash sharding gives shards equal numbers of tests, not equal times.
 `--shards N --timings XML` (an earlier run's `--xml`) splits the suite longest test first, each to the shard with the
 least time so far, and names each shard's tests with `-e class`; `--shard I` runs just one shard, for N CI jobs on

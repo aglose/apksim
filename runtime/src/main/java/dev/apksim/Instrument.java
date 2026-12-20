@@ -72,6 +72,8 @@ final class Instrument {
     // (WRAP_CONTENT) was measured at its own width and then again at the display's on every traversal, so Compose
     // never settled its layout and its tests never got idle.
     System.setProperty("robolectric.windowManager.useRequestedSize", "true");
+    // A long-lived worker (instrument.py --workers): boots the same way, then is handed one part of the suite after another.
+    if (TestWorker.requested()) return TestWorker.run(instr[0], app, tests);
     // A pooled process (instrument.py --isolate's pool): boots what does not depend on the test, then is handed it.
     if (TestPool.requested()) TestPool.await(instr[0], tests);
     Map<String, String> args = arguments();
@@ -83,26 +85,7 @@ final class Instrument {
     // The Application the instrumentation's newApplication asks for, which every test then gets. Not when only listing
     // the tests (-e log true, as instrument.py --isolate does to find them): nothing runs, so it would be wasted.
     if (!Boolean.parseBoolean(args.get("log"))) RunnerApplication.probe(instr[0]);
-    List<Runner> runners = new ArrayList<>();
-    for (Class<?> c : classes) {
-      // A class without @RunWith gets what AndroidJUnitRunner would give it, an Android runner: here, Robolectric's.
-      // JUnit's Parameterized would run outside the test environment: each parameter set runs as a SimRunner child.
-      RunWith with = c.getAnnotation(RunWith.class);
-      // (An @Ignore'd class stays on JUnit's path, which reports it ignored without building it or its parameters.)
-      if (with != null && with.value() == org.junit.runners.Parameterized.class && !c.isAnnotationPresent(org.junit.Ignore.class)) {
-        try {
-          runners.add(new SimParameterized(c));
-        } catch (org.junit.internal.AssumptionViolatedException a) {
-          // An assumption in @Parameters skips the class, as JUnit's Parameterized reports it, rather than failing it.
-          runners.add(SimParameterized.assumptionFailed(c, a));
-        } catch (Throwable t) {
-          runners.add(new org.junit.internal.runners.ErrorReportingRunner(c, t));
-        }
-        continue;
-      }
-      runners.add(with != null ? Request.aClass(c).getRunner() : new SimRunner(c));
-    }
-    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
+    Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners(classes)) {});
     Filter filter = methodFilter(args.get("class"), args.get("notClass"));
     if (filter != null) request = request.filterWith(filter);
     // -e apksimOrder A#m,B#n,... (scripts/flake-hunt.py): the tests in that order, as far as JUnit runs them (a class's
@@ -129,30 +112,30 @@ final class Instrument {
       // apksimListIgnored true" (instrument.py --isolate), a test @Ignore'd on its method or class is reported ignored
       // instead, as running it would: such a test needs no process of its own (issue 205). One that skips only at run
       // time (an assumption) is still listed as passed. Off by default, as a device's runner lists none as ignored.
-      boolean ignored = Boolean.parseBoolean(args.get("apksimListIgnored"));
-      Description all = request.getRunner().getDescription();
-      raw.testRunStarted(all);
-      for (Description d : leaves(all, new ArrayList<>())) {
-        if (ignored && isIgnored(d)) {
-          raw.testIgnored(d);
-          continue;
-        }
-        raw.testStarted(d);
-        raw.testFinished(d);
-      }
-      Result r = new Result();
-      raw.testRunFinished(r);
-      raw.finish(r, 0);
+      list(request.getRunner().getDescription(), raw, Boolean.parseBoolean(args.get("apksimListIgnored")));
+      raw.finish(new Result(), 0);
       return 0;
     }
+    return run(request.getRunner(), raw, out, instr[0], app, tests);
+  }
+
+  /** Reports every test of [all] as passed, or [ignored] as asked and @Ignore'd, without running it. */
+  static void list(Description all, RawListener raw, boolean ignored) {
+    List<Description> tests = leaves(all, new ArrayList<>());
+    raw.expect(tests.size());
+    for (Description d : tests) raw.listed(d, ignored && isIgnored(d));
+  }
+
+  /** The run proper: [runner] under JUnitCore, heard by the raw output and the runner's listeners, then its exit status. */
+  static int run(Runner runner, RawListener raw, PrintStream out, String instrumentation, AppClasses app, AppClasses tests) {
     Bundles.runStarted();
     JUnitCore core = new JUnitCore();
     core.addListener(raw);
     if (dev.apksim.dex.Probes.ON) core.addListener(new DepsListener(out));  // after raw: its lines go between blocks
     // The runner's listeners (its "listener" argument, -e listener), joined at the first test (TestRunnerSetup).
-    System.setProperty("apksim.runner", instr[0]);
+    System.setProperty("apksim.runner", instrumentation);
     core.addListener(TestRunnerSetup.LISTENERS);
-    Result r = core.run(request);
+    Result r = core.run(runner);
     SystemLimits.runEnded();
     if (dev.apksim.dex.Coverage.ON && System.getProperty("apksim.coverage.dir") != null) {
       CoverageDump.write(Path.of(System.getProperty("apksim.coverage.dir")), app, tests);
@@ -162,6 +145,30 @@ final class Instrument {
       System.err.println("[apksim] " + TestRunnerSetup.LISTENERS.failures.size() + " runner or listener failure(s): the run fails");
     }
     return r.wasSuccessful() && raw.networkFailures.isEmpty() && TestRunnerSetup.LISTENERS.failures.isEmpty() ? 0 : 1;
+  }
+
+  /** Each test class's JUnit runner, in order. */
+  static List<Runner> runners(List<Class<?>> classes) throws Exception {
+    List<Runner> runners = new ArrayList<>();
+    for (Class<?> c : classes) {
+      // A class without @RunWith gets what AndroidJUnitRunner would give it, an Android runner: here, Robolectric's.
+      // JUnit's Parameterized would run outside the test environment: each parameter set runs as a SimRunner child.
+      RunWith with = c.getAnnotation(RunWith.class);
+      // (An @Ignore'd class stays on JUnit's path, which reports it ignored without building it or its parameters.)
+      if (with != null && with.value() == org.junit.runners.Parameterized.class && !c.isAnnotationPresent(org.junit.Ignore.class)) {
+        try {
+          runners.add(new SimParameterized(c));
+        } catch (org.junit.internal.AssumptionViolatedException a) {
+          // An assumption in @Parameters skips the class, as JUnit's Parameterized reports it, rather than failing it.
+          runners.add(SimParameterized.assumptionFailed(c, a));
+        } catch (Throwable t) {
+          runners.add(new org.junit.internal.runners.ErrorReportingRunner(c, t));
+        }
+        continue;
+      }
+      runners.add(with != null ? Request.aClass(c).getRunner() : new SimRunner(c));
+    }
+    return runners;
   }
 
   /** The test APK's own package. */
@@ -191,7 +198,7 @@ final class Instrument {
   }
 
   /** {@code -e KEY VALUE} arguments, passed by the launcher as apksim.instrument.KEY properties. */
-  private static Map<String, String> arguments() {
+  static Map<String, String> arguments() {
     Map<String, String> out = new LinkedHashMap<>();
     String prefix = "apksim.instrument.";
     for (String k : System.getProperties().stringPropertyNames()) {
@@ -204,7 +211,7 @@ final class Instrument {
    * The test APK's test classes: public, concrete, and annotated @RunWith or with a public @Test method. Library
    * packages are not searched, so only the suite's own classes are translated to look at them.
    */
-  private static List<Class<?>> testClasses(AppClasses tests, Map<String, String> args) {
+  static List<Class<?>> testClasses(AppClasses tests, Map<String, String> args) {
     List<String> onlyClasses = new ArrayList<>();
     String cls = args.get("class");
     if (cls != null) {
@@ -213,8 +220,7 @@ final class Instrument {
     List<String> packages = split(args.get("package"));
     List<String> notPackages = split(args.get("notPackage"));
     List<Class<?>> out = new ArrayList<>();
-    List<String> names = tests.classNames();
-    names.sort(null);
+    List<String> names = sortedNames(tests);
     ClassLoader loader = ClassLoader.getSystemClassLoader();
     for (String name : names) {
       if (!onlyClasses.isEmpty() ? !onlyClasses.contains(name) : (isLibrary(name) || name.contains("$"))) continue;
@@ -228,6 +234,18 @@ final class Instrument {
       }
     }
     return out;
+  }
+
+  private static List<String> sortedNames;
+
+  /** The test APK's class names in order, read once (a worker asks for each part of the suite). */
+  private static synchronized List<String> sortedNames(AppClasses tests) {
+    if (sortedNames == null) {
+      List<String> names = tests.classNames();
+      names.sort(null);
+      sortedNames = names;
+    }
+    return sortedNames;
   }
 
   private static List<String> split(String s) {
@@ -367,7 +385,7 @@ final class Instrument {
   }
 
   /** -e class a.B,a.C#m and -e notClass, as tests to keep. */
-  private static Filter methodFilter(String only, String not) {
+  static Filter methodFilter(String only, String not) {
     List<String> keep = selectors(only);
     List<String> drop = selectors(not);
     if (keep.isEmpty() && drop.isEmpty()) return null;
@@ -393,7 +411,7 @@ final class Instrument {
    * -e numShards N -e shardIndex I, as AndroidJUnitRunner's ShardingFilter: a test belongs to the shard its
    * description's hash picks, so shards split classes but every test lands in exactly one, whatever else is filtered.
    */
-  private static Filter shardFilter(String numShards, String shardIndex) {
+  static Filter shardFilter(String numShards, String shardIndex) {
     if (numShards == null && shardIndex == null) return null;
     int n = Integer.parseInt(numShards == null ? "1" : numShards.trim());
     int i = Integer.parseInt(shardIndex == null ? "0" : shardIndex.trim());
@@ -509,7 +527,7 @@ final class Instrument {
   }
 
   /** am instrument -r output, as AndroidJUnitRunner's InstrumentationResultPrinter writes it. */
-  private static final class RawListener extends RunListener {
+  static final class RawListener extends RunListener {
     private static final int START = 1, OK = 0, FAILURE = -2, IGNORED = -3, ASSUMPTION = -4;
     private final PrintStream out;
     private final String id;
@@ -531,6 +549,19 @@ final class Instrument {
       total = d.testCount();
     }
 
+    /** The next [tests] tests are counted by themselves: a listing, or a worker's next part of the suite. */
+    void expect(int tests) {
+      total = tests;
+      current = 0;
+    }
+
+    /** A test that is listed and not run: passed, or ignored. No bundle, movie or network bookkeeping hears of it. */
+    void listed(Description d, boolean ignored) {
+      current++;
+      status(d, START, classHeading(d), null);
+      status(d, ignored ? IGNORED : OK, ".", null);
+    }
+
     @Override
     public void testStarted(Description d) {
       current++;
@@ -539,12 +570,14 @@ final class Instrument {
       dev.apksim.net.Net.testStarted();
       Bundles.testStarted(d);
       TestRecorder.testStarted(d);
-      String stream = "";
-      if (!d.getClassName().equals(lastClass)) {
-        stream = "\n" + d.getClassName() + ":";
-        lastClass = d.getClassName();
-      }
-      status(d, START, stream, null);
+      status(d, START, classHeading(d), null);
+    }
+
+    /** What am instrument streams before a class's first test: its name. */
+    private String classHeading(Description d) {
+      if (d.getClassName().equals(lastClass)) return "";
+      lastClass = d.getClassName();
+      return "\n" + lastClass + ":";
     }
 
     @Override
