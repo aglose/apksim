@@ -1,6 +1,7 @@
 # KEY	CONTEXTS	apksim's value	reason. The differences from device-probe-api37.tsv that scripts/device-probe-check.py accepts today (docs/conformance.md
 # "Device-difference probe"). CONTEXTS: all, or those of test (a test run), app and activity (a running instance) that differ so.
 # (a) can crash or mislead an app, (b) is cosmetic or by design; `linux:` or `mac:` before it: a difference of that OS only.
+# A `#NUMBER` at the end is the issue that tracks it.
 # A fix makes its line fail the check: delete the line, or the context it fixed, then.
 activity.deviceConfigurationInfo	all	0	(a) reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run (GLES itself loads on demand)
 activity.memoryInfo.availMem	all	0	(a) ActivityManager.getMemoryInfo leaves totalMem and availMem 0: an app dividing availMem by totalMem divides by zero
@@ -31,11 +32,11 @@ build.TYPE	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--
 build.USER	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
 build.serial	all	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
 build.version.INCREMENTAL	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-codec.aac.encoder	all	false	(a) encoders are not simulated (running instances and test runs list decoders only)
-codec.h264.encoder	all	false	(a) encoders are not simulated (running instances and test runs list decoders only)
-codec.hevc.decoder	all	false	linux: (a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox)
-codec.opus.decoder	all	false	(a) Opus decoder is not simulated
-codec.vp9.decoder	all	false	linux: (a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox)
+codec.aac.encoder	all	false	(a) encoders are not simulated (running instances and test runs list decoders only) (#958)
+codec.h264.encoder	all	false	(a) encoders are not simulated (running instances and test runs list decoders only) (#958)
+codec.hevc.decoder	all	false	linux: (a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
+codec.opus.decoder	all	false	(a) Opus decoder is not simulated (#958)
+codec.vp9.decoder	all	false	linux: (a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
 conn.caps.downstreamKbps	all	0	(b) link bandwidth estimates are 0 (a device's are positive): an app choosing a video quality from it picks the lowest
 conn.linkProperties.dns	all	0	(b) LinkProperties has no DNS servers
 display.flags.secure	all	false	(b) default display lacks FLAG_SECURE (a device's has it)
@@ -49,9 +50,9 @@ feature.software.device_admin	all	false	(b) not simulated: the system feature is
 feature.software.picture_in_picture	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
 feature.software.print	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
 feature.software.webview	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
-ime.enabledCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
+ime.enabledCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (#953)
 ime.isActive	app,activity	false	(b) InputMethodManager.isActive() is false without a focused editor; a device says true for the focused window
-ime.listCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none
+ime.listCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (#953)
 notif.enabled	test	true	(b) areNotificationsEnabled() true without POST_NOTIFICATIONS, as Robolectric answers (device: false for an app targeting 33+ until granted); docs/conformance.md
 notif.importance	app,activity	0	(a) NotificationManager.getImportance() is IMPORTANCE_NONE (0) with the permission granted: an app reads it as notifications blocked
 obj.activityInfo.attributionTags	activity	null	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
@@ -93,7 +94,7 @@ obj.context.getWallpaper	all	null	(b) a device throws SecurityException without 
 obj.context.getWallpaperDesiredMinimumHeight	all	0	(b) no wallpaper: its wanted size is 0
 obj.context.getWallpaperDesiredMinimumWidth	all	0	(b) no wallpaper: its wanted size is 0
 obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
-obj.context.isUiContext	activity	false	(a) an Activity says it is not a UI context: a library that checks it before using WindowManager or Display takes the other way
+obj.context.isUiContext	activity	false	(a) an Activity says it is not a UI context: a library that checks it before using WindowManager or Display takes the other way (#954)
 obj.deviceConfigurationInfo.reqGlEsVersion	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
 obj.deviceConfigurationInfo.reqInputFeatures	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
 obj.deviceConfigurationInfo.reqKeyboardType	all	0	(a) getDeviceConfigurationInfo is all zeros (reqGlEsVersion 0: an app that requires GLES 3 from it refuses to run; GLES itself loads on demand)
@@ -111,8 +112,8 @@ obj.display.getShape	all	null	(a) null where the device has an object
 obj.display.hdrCapabilities	all	null	(a) Display.getHdrCapabilities() is null (device: an object with an empty or filled list): `.supportedHdrTypes` throws NullPointerException
 obj.display.isInternal	all	false	(b) Robolectric's DisplayInfo leaves it at its default; a device says true
 obj.display.mode.getModeId	all	0	(b) Robolectric's DisplayInfo leaves it at its default; a device says >0
-obj.inputDevice	all	EXCEPTION:NoSuchElementException	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none
-obj.inputMethod	all	EXCEPTION:NoSuchElementException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+obj.inputDevice	all	EXCEPTION:NoSuchElementException	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none (#956)
+obj.inputMethod	all	EXCEPTION:NoSuchElementException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
 obj.installSourceInfo	all	EXCEPTION:NameNotFoundException	(a) PackageManager.getInstallSourceInfo throws NameNotFoundException for the app's own package (device: an object whose installingPackageName is null for an adb install)
 obj.linkProperties.getDhcpServerAddress	all	null	(b) LinkProperties has no DNS servers, routes or DHCP address
 obj.linkProperties.getDnsServers	all	empty	(b) LinkProperties has no DNS servers, routes or DHCP address
@@ -158,9 +159,9 @@ obj.sensor.pressure.getId	all	>0	(b) sensor ids and additional-info support are 
 obj.sensor.proximity.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
 obj.sensor.rotationVector.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
 obj.sensor.stepCounter	app,activity	non-null	(b) apksim simulates a step counter; the emulator has none
-obj.serviceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+obj.serviceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 obj.serviceState	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-obj.signalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+obj.signalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 obj.statFs.external.getAvailableBlocks	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
 obj.statFs.external.getAvailableBlocksLong	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
 obj.statFs.external.getAvailableBytes	all	0	(a) StatFs of external storage reports 0 bytes, in a running instance too: an app refuses to write
@@ -251,7 +252,7 @@ static.Debug.getPss	all	0	(b) ART and native-heap statistics are 0 or empty (an 
 static.Debug.getRss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getRuntimeStats	all	empty	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Environment.isExternalStorageManager	test	EXCEPTION:ArrayIndexOutOfBoundsException	(a) Environment.isExternalStorageManager throws in a test run
-static.InputDevice.getDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none
+static.InputDevice.getDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none (#956)
 static.Process.getElapsedCpuTime	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
 static.Process.getExclusiveCores	all	null	(b) null where a device has an array (no exclusive cores either way)
 static.Process.getStartElapsedRealtime	all	0	(a) Process start times and CPU time are 0: an app measuring its startup from them reports the uptime
@@ -264,14 +265,14 @@ static.SubscriptionManager.getDefaultDataSubscriptionId	all	<0	(b) no SIM and no
 static.SubscriptionManager.getDefaultSmsSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultVoiceSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-static.TrafficStats.getMobileRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getMobileRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getMobileTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getMobileTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getTotalRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getTotalRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getTotalTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
-static.TrafficStats.getTotalTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate
+static.TrafficStats.getMobileRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getMobileRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getMobileTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getMobileTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getTotalRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getTotalRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getTotalTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getTotalTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
 static.UserManager.supportsMultipleUsers	all	false	(b) a property of the device's build
 static.WebView.getSafeBrowsingPrivacyPolicyUrl	all	null	(b) null where the device's WebView package answers
 static.WebView.getWebViewClassLoader	all	null	(b) null where the device's WebView package answers
@@ -281,7 +282,7 @@ sticky.battery.extra.icon-small	all	null	(a) the sticky battery broadcast lacks 
 sticky.battery.extra.plugged	all	0	(a) the sticky battery broadcast lacks the extra or has its default (a device on AC power: plugged 1, an icon, cycle count, charging status)
 sticky.ringerMode	all	null	(a) the sticky broadcast is missing: registerReceiver(null, filter) is null where a device answers the last one, and reading an extra of it throws
 sticky.sco	all	null	(a) the sticky broadcast is missing: registerReceiver(null, filter) is null where a device answers the last one, and reading an extra of it throws
-sticky.simState	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+sticky.simState	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 sticky.usb	all	null	(a) the sticky broadcast is missing: registerReceiver(null, filter) is null where a device answers the last one, and reading an extra of it throws
 storage.cacheQuota	all	EXCEPTION:NullPointerException	(a) StorageManager.getCacheQuotaBytes throws NPE: Robolectric's storage stub; not simulated
 storage.externalFree	all	0	(a) StatFs of external storage reports 0 bytes free: an app refuses to write
@@ -367,12 +368,12 @@ svc.file	all	null	(a) getSystemService answers null where a device gives the ser
 svc.game	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
 svc.grammatical_inflection.getSystemGrammaticalGender	all	0	(b) a device throws SecurityException for the app (no permission); apksim answers 0
 svc.hardware_properties	all	null	(a) getSystemService answers null where a device gives the service (no such service in the simulated system): `getSystemService(X)!!` or a call on it throws NullPointerException
-svc.input.getInputDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none
-svc.input_method.getCurrentInputMethodInfo	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
-svc.input_method.getCurrentInputMethodSubtype	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
-svc.input_method.getEnabledInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
-svc.input_method.getInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
-svc.input_method.getShortcutInputMethodsAndSubtypes	all	EXCEPTION:UnsupportedOperationException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception)
+svc.input.getInputDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none (#956)
+svc.input_method.getCurrentInputMethodInfo	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
+svc.input_method.getCurrentInputMethodSubtype	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
+svc.input_method.getEnabledInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
+svc.input_method.getInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
+svc.input_method.getShortcutInputMethodsAndSubtypes	all	EXCEPTION:UnsupportedOperationException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
 svc.input_method.isActive	app,activity	false	(b) InputMethodManager.isActive() is false without a focused editor; a device says true for the focused window
 svc.jobscheduler.getPendingJobsInAllNamespaces	all	EXCEPTION:NullPointerException	(a) throws NullPointerException (a device: an empty map)
 svc.launcherapps.getAllPackageInstallerSessions	all	EXCEPTION:UnsupportedOperationException	(a) throws UnsupportedOperationException (a device: an empty list)
@@ -403,27 +404,27 @@ svc.phone.getCallState	test	0	(b) no permission check: without the permission a 
 svc.phone.getCallStateForSubscription	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getCarrierConfig	test	non-null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getCarrierIdFromSimMccMnc	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-svc.phone.getCellLocation	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getCellLocation	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getCellLocation	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getCurrentTtyMode	all	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getDataNetworkType	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getDataNetworkType	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getDataState	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getDeviceId	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
-svc.phone.getDeviceSoftwareVersion	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getDeviceSoftwareVersion	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getDeviceSoftwareVersion	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getEmergencyNumberList	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getEmergencyNumberList	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getEquivalentHomePlmns	all	EXCEPTION:IllegalStateException	(b) IllegalStateException (telephony service is null): apksim has no telephony service
-svc.phone.getForbiddenPlmns	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getForbiddenPlmns	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getForbiddenPlmns	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getGroupIdLevel1	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getImei	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
 svc.phone.getLine1Number	test	null	(b) no check of READ_PHONE_NUMBERS: a device throws SecurityException without it, apksim answers null
-svc.phone.getLine1Number	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a number, with READ_PHONE_NUMBERS granted; a call on it throws
+svc.phone.getLine1Number	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a number, with READ_PHONE_NUMBERS granted; a call on it throws (#959)
 svc.phone.getManualNetworkSelectionPlmn	all	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.phone.getMmsUAProfUrl	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
-svc.phone.getMmsUserAgent	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getMmsUAProfUrl	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
+svc.phone.getMmsUserAgent	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getNai	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
 svc.phone.getNetworkCountryIso	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getNetworkOperator	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
@@ -435,28 +436,28 @@ svc.phone.getNetworkType	test	0	(b) no permission check: without the permission 
 svc.phone.getPhoneAccountHandle	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getPreferredOpportunisticDataSubscription	test	>0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getPrimaryImei	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
-svc.phone.getServiceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getServiceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getServiceState	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.phone.getSignalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSignalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getSimCarrierId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-svc.phone.getSimCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSimCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getSimCountryIso	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getSimOperator	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-svc.phone.getSimOperatorName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSimOperatorName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getSimSerialNumber	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
 svc.phone.getSimSpecificCarrierId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-svc.phone.getSimSpecificCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getSimSpecificCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getSubscriberId	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
 svc.phone.getSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getSupportedRadioAccessFamily	all	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.phone.getTypeAllocationCode	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getTypeAllocationCode	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getUiccCardsInfo	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getUiccCardsInfo	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-svc.phone.getVisualVoicemailPackageName	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getVisualVoicemailPackageName	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getVisualVoicemailPackageName	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.phone.getVoiceMailAlphaTag	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getVoiceMailAlphaTag	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getVoiceMailAlphaTag	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.phone.getVoiceMailNumber	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.phone.getVoiceMailNumber	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getVoiceMailNumber	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getVoiceNetworkType	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getVoiceNetworkType	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
@@ -480,17 +481,17 @@ svc.serial	all	null	(a) getSystemService answers null where a device gives the s
 svc.sms.getCarrierConfigValues	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.sms.getSmsCapacityOnIcc	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.sms.getSmscAddress	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.sms.getSubscriptionId	all	EXCEPTION:UnsupportedOperationException	(a) no SIM or telephony service: EXCEPTION:UnsupportedOperationException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.sms.getSubscriptionId	all	EXCEPTION:UnsupportedOperationException	(a) no SIM or telephony service: EXCEPTION:UnsupportedOperationException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.storage.getStorageVolumesIncludingSharedProfiles	all	non-empty	(b) a device throws SecurityException for the app (no permission); apksim answers non-empty
 svc.storage.isCheckpointSupported	all	false	(b) no checkpoints (a property of the device's file system)
 svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.telecom.getCallCapablePhoneAccounts	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.telecom.getDefaultDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.telecom.getDefaultDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.telecom.getOwnSelfManagedPhoneAccounts	test	EXCEPTION:IllegalStateException	(b) without MANAGE_OWN_CALLS a device throws SecurityException, apksim another exception
-svc.telecom.getOwnSelfManagedPhoneAccounts	app,activity	EXCEPTION:IllegalStateException	(a) throws IllegalStateException (no telecom service) where a device gives an empty list to an app that holds MANAGE_OWN_CALLS
-svc.telecom.getRegisteredPhoneAccounts	all	EXCEPTION:IllegalStateException	(a) no SIM or telephony service: EXCEPTION:IllegalStateException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.telecom.getOwnSelfManagedPhoneAccounts	app,activity	EXCEPTION:IllegalStateException	(a) throws IllegalStateException (no telecom service) where a device gives an empty list to an app that holds MANAGE_OWN_CALLS (#959)
+svc.telecom.getRegisteredPhoneAccounts	all	EXCEPTION:IllegalStateException	(a) no SIM or telephony service: EXCEPTION:IllegalStateException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.telecom.getSelfManagedPhoneAccounts	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.telecom.getSystemDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws
+svc.telecom.getSystemDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.telecom.getUserSelectedOutgoingPhoneAccount	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.telecom.isInCall	test	false	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.telecom.isInExternalCall	test	false	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
