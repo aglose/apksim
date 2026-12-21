@@ -83,11 +83,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   return address, `jt_return`. Checking only for an address in the ELF arena missed these calls: clang had already
   restored HotSpot's return address, and HotSpot read the stack as a jobject instead of the argument register
   (issue 814, SIGBUS in VtableBlob). The 16,384 entry stubs are shared by target and stack layout across repeated
-  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. For the app loader's
-  `ClassLoader.loadClass(String)`, ELF `CallObjectMethod` and its V form use `ElfLoader.loadFromNative` to accept
+  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. For the JVM app loader and the current Context’s PathClassLoader,
+  all three JNI forms of `CallObjectMethod` for `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative` to accept
   slash-separated names and array descriptors without initializing the class. Custom loaders keep their own lookup.
-  `jnibridge_linux.c` does the same with those two slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
-  any Java `VideoEncoder`, and aborts without it); the A form uses the JDK's naming rules. `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
+  `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
+  any Java `VideoEncoder`, and aborts without it); the A form takes its name from the first jvalue.
+  An ARM64 split APK failed before its first frame when this path sent a slashed class name to HotSpot.
+  `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
   fixture ends in `br x4`) and `nativeEntryRebuildsStackArguments` cover both entry paths.
 - Stack overflows in ELF code (issue 876; Mac only). ELF code called from Java runs on the calling thread's own stack,
   not one apksim maps: a Java thread's (2 MB, the launcher's `-Xss2m`, unless the app's `Thread` asked for another

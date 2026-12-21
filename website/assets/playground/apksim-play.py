@@ -4,18 +4,20 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import webbrowser
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
-from urllib.request import ProxyHandler, build_opener, urlopen
-from zipfile import ZIP_STORED, ZipFile, is_zipfile
+from urllib.request import Request, ProxyHandler, build_opener, urlopen
+from zipfile import BadZipFile, ZIP_STORED, ZipFile, is_zipfile
 
 
 def check_apk(path):
@@ -121,6 +123,99 @@ def device(folder, package):
     return archive
 
 
+def sdk_tool(name):
+    found = shutil.which(name)
+    if found:
+        return found
+    sdk = os.getenv("ANDROID_HOME") or os.getenv("ANDROID_SDK_ROOT") or Path.home() / "Library/Android/sdk"
+    versions = Path(sdk) / "build-tools"
+    tools = [tool for tool in versions.glob("*/" + name) if os.access(tool, os.X_OK)]
+    if not tools:
+        raise ValueError("Install Android SDK Build Tools and Java to verify mirror downloads.")
+    return str(max(tools, key=lambda tool: tuple(map(int, re.findall(r"\d+", tool.parent.name)))))
+
+
+def verify_apk(path, package, signer):
+    def inspect(*args):
+        result = subprocess.run(args, capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            raise ValueError("APK verification failed. Check the download and Android SDK Build Tools.")
+        return result.stdout
+
+    if inspect(sdk_tool("aapt2"), "dump", "packagename", str(path)).strip() != package:
+        raise ValueError("The APK does not match the Google Play package.")
+    report = inspect(sdk_tool("apksigner"), "verify", "--print-certs", str(path))
+    certs = re.findall(r"^(?:Signer #\d+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([a-f0-9]{64})$", report, re.M)
+    if set(certs) != {signer}:
+        raise ValueError("The signing certificate does not match the publisher.")
+
+
+def mirror(folder, package, signer, source):
+    # Repack only the bytes we check. Ignore paths, metadata, expansion files and nested archives.
+    limit = 1024 * 1024 * 1024
+    if source.stat().st_size > limit:
+        raise ValueError("Download exceeds 1 GiB.")
+    if source.suffix.lower() == ".apk":
+        apk = folder / "app.apk"
+        shutil.copyfile(source, apk)
+        verify_apk(apk, package, signer)
+        return apk
+    if source.suffix.lower() not in (".apkm", ".xapk") or not is_zipfile(source):
+        raise ValueError("Choose an APK, unencrypted APKM or XAPK.")
+    archive = folder / "app.apks"
+    with ZipFile(source) as bundle, ZipFile(archive, "w", compression=ZIP_STORED) as out:
+        parts = [f for f in bundle.infolist() if f.filename.lower().endswith(".apk")]
+        if not 1 <= len(parts) <= 256 or sum(f.file_size for f in parts) > limit or any(f.flag_bits & 1 for f in parts):
+            raise ValueError("Expected up to 256 unencrypted APKs totalling at most 1 GiB.")
+        apk = folder / "part.apk"
+        for i, part in enumerate(parts, 1):
+            print(f"Checking package and signature {i}/{len(parts)}…", flush=True)
+            with bundle.open(part) as src, apk.open("wb") as dest:
+                shutil.copyfileobj(src, dest)
+            verify_apk(apk, package, signer)
+            out.write(apk, f"part-{i}.apk")
+        apk.unlink()
+    return archive
+
+
+def docker_serve(path):
+    folder = path.parent
+    token = secrets.token_hex(32)
+    (folder / "token").write_text(token)
+    (folder / "apps.txt").write_text(path.name + " -- --network-profile offline\n")
+    name = "apksim-play-" + secrets.token_hex(8)
+    image = os.environ.get("APKSIM_PLAY_IMAGE")
+    pull = [] if image else ["--pull", "always"]
+    print("Starting a local Docker container…", flush=True)
+    # Bind only on loopback. Serve also requires a token when listening on the container interface.
+    try:
+        subprocess.run(["docker", "run", *pull, "--rm", "-d", "--name", name, "-p", "127.0.0.1::8080",
+                        "-v", f"{folder}:/apps:ro", "--entrypoint", "apksim", image or "ghcr.io/aglose/apksim:latest",
+                        "serve", "--bind", "0.0.0.0", "--token", "/apps/token", "--apps", "/apps/apps.txt",
+                        "--max", "1", "--warm-standby", "0", "--rejoin-grace", "0", "--no-shell"],
+                       stdout=subprocess.DEVNULL, check=True)
+        port = subprocess.check_output(["docker", "port", name, "8080/tcp"], text=True).strip().split(":")[-1]
+        address = f"http://127.0.0.1:{int(port)}/"
+        local = build_opener(ProxyHandler({}))
+        request = Request(address + "api/apps", headers={"Authorization": "Bearer " + token})
+        for _ in range(60):
+            try:
+                with local.open(request, timeout=2) as response:
+                    app = json.load(response)[0]["id"]
+                break
+            except OSError:
+                time.sleep(.25)
+        else:
+            raise ValueError("The Docker simulator did not become ready.")
+        print("Opening the app. Press Ctrl+C to stop and remove the container.", flush=True)
+        url = address + "?app=" + quote(app, safe="") + "&token=" + token
+        if not webbrowser.open(url):
+            raise ValueError("Could not open the local simulator in a browser.")
+        subprocess.run(["docker", "wait", name], stdout=subprocess.DEVNULL, check=True)
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def serve(path):
     # A catalog allows .apks as a single app, including all its splits.
     catalog = path.parent / "apps.txt"
@@ -163,6 +258,10 @@ def main():
     sources = parser.add_subparsers(dest="source", required=True)
     sources.add_parser("sample")
     sources.add_parser("device").add_argument("package")
+    download = sources.add_parser("mirror")
+    download.add_argument("package")
+    download.add_argument("signer")
+    download.add_argument("--file", type=Path)
     console = sources.add_parser("publisher")
     console.add_argument("package")
     console.add_argument("version")
@@ -173,6 +272,18 @@ def main():
     if args.source == "publisher" and (not re.fullmatch(r"[1-9][0-9]{0,9}", args.version)
                                        or int(args.version) > 2100000000):
         parser.error("Expected a positive Play version code.")
+    if args.source == "mirror":
+        if not re.fullmatch("[a-f0-9]{64}", args.signer):
+            parser.error("Expected a SHA-256 signing certificate fingerprint.")
+        if not shutil.which("docker"):
+            parser.error("Start Docker on this Mac first.")
+        source = args.file or Path(subprocess.check_output([
+            "osascript", "-e", 'POSIX path of (choose file with prompt "Choose your APK, APKM or XAPK download")'
+        ], text=True).rstrip("\n"))
+        # Colima shares the home directory with Docker, but not macOS temporary directories.
+        with tempfile.TemporaryDirectory(prefix=".apksim-play-", dir=Path.home()) as directory:
+            docker_serve(mirror(Path(directory), args.package, args.signer, source))
+        return
     if not shutil.which("apksim"):
         parser.error("Install apksim first and put it on PATH.")
     with tempfile.TemporaryDirectory(prefix="apksim-play-") as directory:
@@ -199,5 +310,5 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
-    except (ValueError, OSError, subprocess.SubprocessError, KeyError, IndexError) as error:
+    except (ValueError, BadZipFile, OSError, subprocess.SubprocessError, KeyError, IndexError) as error:
         sys.exit("apksim playground: " + str(error))

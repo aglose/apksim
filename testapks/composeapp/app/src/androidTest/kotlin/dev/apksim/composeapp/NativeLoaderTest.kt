@@ -88,6 +88,10 @@ class NativeLoaderTest {
         if (name == "my/alias") app else super.loadClass(name, resolve)
     }
     assertEquals(app, LoaderFixture.load(custom, "my/alias"))
+    assertEquals(app, LoaderFixture.loadA(custom, "my/alias"))
+    val contextLoader = InstrumentationRegistry.getInstrumentation().targetContext.classLoader
+    assertEquals(String::class.java, LoaderFixture.loadA(contextLoader, "java/lang/String"))
+    assertEquals(app, LoaderFixture.loadA(loader, app.name.replace('.', '/')))
     assertEquals(String::class.java, LoaderFixture.load(loader, "java/lang/String"))
     assertEquals(ByteArray::class.java, LoaderFixture.load(loader, "[B"))
     assertEquals(Array<String>::class.java, LoaderFixture.load(loader, "[Ljava/lang/String;"))

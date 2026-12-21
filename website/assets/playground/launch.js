@@ -11,12 +11,24 @@
     return value.length <= 255 && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(value) ? value : null;
   }
 
-  function launchCommand(source, listing, version) {
+  // Certificate from https://1password.com/.well-known/assetlinks.json, independent of the mirror.
+  const known = new Map([["com.onepassword.android", {
+    fingerprint:"b35b68d5ce8450557c6a55fd64b51feac110cb36d6a3521c5948db3a380a34a9",
+    mirror:"https://www.apkmirror.com/apk/agilebits/1password-8/1password-password-manager-8-12-42-release/1password-password-manager-8-12-42-android-apk-download/",
+    pure:"https://apkpure.com/1password-password-manager/com.onepassword.android/download"
+  }]]);
+
+  function launchCommand(source, listing, version, signer = "") {
     const args = [source];
     if (source !== "sample") {
       const pkg = packageName(listing.trim());
-      if (!pkg || !["device", "publisher"].includes(source)) return {error:"listing"};
+      if (!pkg || !["device", "publisher", "mirror"].includes(source)) return {error:"listing"};
       args.push(pkg);
+      if (source === "mirror") {
+        const fingerprint = known.get(pkg)?.fingerprint || signer.replace(/[: ]/g, "").toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(fingerprint)) return {error:"signer"};
+        args.push(fingerprint);
+      }
       if (source === "publisher") {
         version = version.trim();
         if (!/^[1-9][0-9]{0,9}$/.test(version) || Number(version) > 2100000000) return {error:"version"};
@@ -24,7 +36,7 @@
       }
     }
     // Run only this revision of the helper. The docs check compares the digest to the shipped file.
-    const digest = "1d4e8d8d2952bff154ed1c42de9a368a8e629182c95b7b9f3193b1ebd5251119";
+    const digest = "a582e32c309fb9309b44f0294c9f6b00327f89dcddeb9dcfa9349912bf246039";
     // Use only the site's version segment in shell text, never the host, query or arbitrary path.
     const site = /^\/(latest|dev|[0-9]+\.[0-9]+\.[0-9]+)\//.exec(globalThis.location?.pathname)?.[1] || "latest";
     const text = `(
@@ -59,6 +71,18 @@
     $("error").textContent = "";
     $("sample").hidden = source() !== "sample";
     $("play").hidden = source() === "sample";
+    const mirror = source() === "mirror";
+    $("mirror").hidden = $("dockerSetup").hidden = !mirror;
+    $("localSetup").hidden = mirror;
+    const pkg = packageName($("listing").value.trim());
+    $("providers").hidden = !mirror || !pkg;
+    if (mirror && pkg) {
+      const app = known.get(pkg);
+      $("apkMirror").href = app?.mirror || "https://www.apkmirror.com/?post_type=app_release&searchtype=apk&s=" + pkg;
+      $("apkPure").href = app?.pure || "https://apkpure.com/search?q=" + pkg;
+      $("known").hidden = !app;
+      $("custom").hidden = !!app;
+    }
     $("device").hidden = source() !== "device";
     $("publisher").hidden = source() !== "publisher";
   }
@@ -68,10 +92,11 @@
   form.addEventListener("submit", event => {
     event.preventDefault();
     select();
-    const result = launchCommand(source(), $("listing").value, $("version").value);
+    const result = launchCommand(source(), $("listing").value, $("version").value, $("signer").value);
     if (result.error) {
       $("error").textContent = result.error === "listing"
         ? "Enter an app’s Google Play details link or a package like com.example.app."
+        : result.error === "signer" ? "Enter the publisher’s SHA-256 signing fingerprint."
         : "Enter the numeric version code from Play Console.";
       $(result.error).focus();
       return;

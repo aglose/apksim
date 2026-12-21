@@ -29,14 +29,16 @@ h2 { font-size:1.24rem; letter-spacing:-.04em }
 .launcher p,footer { color:var(--sub) }
 .launcher > p { font-size:1.09rem }
 .launcher p { margin:0 0 1rem }
-fieldset { display:grid; grid-template-columns:repeat(3,1fr); border:0; padding:5px; background:var(--surface); border-radius:15px; margin:1.55rem 0 1.25rem; min-width:0 }
+fieldset { display:grid; grid-template-columns:repeat(2,1fr); border:0; padding:5px; background:var(--surface); border-radius:15px; margin:1.55rem 0 1.25rem; min-width:0 }
 legend, fieldset input { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 fieldset label { padding:10px 2px; text-align:center; font-size:clamp(.75rem,1.15vw,.92rem); cursor:pointer; font-weight:600; color:var(--sub); border-radius:11px }
 fieldset label:has(:checked) { background:var(--paper); color:var(--accent); box-shadow:0 2px 8px #2a16561a }
 fieldset label:focus-within { outline:2px solid var(--accent) }
 #play label { font-weight:600; font-size:.9rem }
 #play input { background:var(--paper); border:1px solid var(--stroke); border-radius:10px; width:100%; margin:.35rem 0 1rem; padding:.8rem }
+#providers .manual { margin-bottom:.65rem }
 #play .notice, footer { font-size:.83rem }
+#providers .manual { margin-bottom:.65rem }
 #play .notice { padding-left:12px; border-left:3px solid var(--stroke) }
 .primary { width:100%; display:flex; justify-content:space-between; align-items:center; padding:.9rem 1.2rem; background:var(--accent); color:var(--paper); border-radius:12px; font-weight:650 }
 .primary span { font-size:1.4rem; line-height:1; transition:transform .2s }

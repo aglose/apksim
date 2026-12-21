@@ -24,6 +24,13 @@ static jclass elf_loader;
 static jmethodID load_class, load_from_native;
 static jobject(JNICALL *call_object_method_v)(JNIEnv *, jobject, jmethodID, va_list);
 
+static jobject (JNICALL *call_object_method_a)(JNIEnv *, jobject, jmethodID, const jvalue *);
+
+static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
+  if (m == load_class) return (*env)->CallStaticObjectMethod(env, elf_loader, load_from_native, o, args[0].l);
+  return call_object_method_a(env, o, m, args);
+}
+
 static jobject JNICALL s_call_object_method_v(JNIEnv *env, jobject o, jmethodID m, va_list args) {
   if (m == load_class) return (*env)->CallStaticObjectMethod(env, elf_loader, load_from_native, o, va_arg(args, jobject));
   return call_object_method_v(env, o, m, args);
@@ -64,6 +71,8 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
   load_class = (*env)->GetMethodID(env, loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
   find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
   if (load_from_native && find_from_elf && load_class && (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+    call_object_method_a = table->CallObjectMethodA;
+    table->CallObjectMethodA = s_call_object_method_a;
     call_object_method_v = table->CallObjectMethodV;
     table->CallObjectMethod = s_call_object_method;
     find_class = table->FindClass;

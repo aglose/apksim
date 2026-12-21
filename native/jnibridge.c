@@ -408,6 +408,12 @@ static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
   return find_class(env, name);
 }
 
+// The A form already has a jvalue array, but needs the same Android class-name handling.
+static jobject JNICALL s_call_object_method_a(JNIEnv *env, jobject o, jmethodID m, const jvalue *args) {
+  if (m == load_class) return jni_orig->CallStaticObjectMethod(env, elf_loader, load_from_elf, o, args[0].l);
+  return jni_orig->CallObjectMethodA(env, o, m, args);
+}
+
 static void install_table(JNIEnv *env, jclass cls) {
   static int done;
   if (done) return;
@@ -431,6 +437,7 @@ static void install_table(JNIEnv *env, jclass cls) {
       if (k % 3 != 2) slots[slot] = jni_stubs + 8 * slot;  // variadic and V; the A form needs no help
     }
   }
+  copy->CallObjectMethodA = s_call_object_method_a;
   copy->RegisterNatives = s_register_natives;
   find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
   find_class = orig->FindClass;

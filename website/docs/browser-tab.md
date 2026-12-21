@@ -35,15 +35,23 @@ with a physical keyboard, change the theme or rotate the device. **Stop** return
 ## Run a Google Play build on your own Mac
 
 The same [playground page](site-assets/playground/index.html#play) has a form, "Run locally on your Mac". It needs
-an Apple Silicon Mac with [apksim](quickstart.md) 0.89.0 or later and Python 3.9+. Choose an app source, copy the
-launch command and paste it into Terminal. The app opens, with network access, in a local browser tab through
-`apksim serve`.
+an Apple Silicon Mac with Python 3.9+ and either Docker for **Play link** or [apksim](quickstart.md) 0.89.0+
+for the other sources. Choose a source, copy the launch command and paste it into Terminal. The app opens
+in a local browser tab through `apksim serve`.
 
 | Source | What the helper does | What it needs |
 |---|---|---|
 | **Sample APK** | Downloads the sample APK of the latest apksim release from GitHub | Nothing more |
+| **Play link** | Opens links to APKMirror and APKPure. Download an ARM64 APK, unencrypted APKM or XAPK yourself. Select the file when prompted. The helper checks each APK’s package and signing certificate, then starts a local Docker session | Docker, Python 3.9+, Java and Android SDK Build Tools (`apksigner` and `aapt2`). No device or local apksim installation required |
 | **Play device** | Copies the app's APK and its splits over adb from an Android device you control. Android must list Google Play as the app's installer. It installs nothing on the device and copies no app data | `adb` on the `PATH`, and the device connected and authorized |
 | **Play Console** | For your own published app: downloads a signed universal APK, by package name and bundle version code, from the Play Developer API | [Publisher access](https://developers.google.com/android-publisher/getting_started), [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) with the Android Publisher scope, and `google-auth[requests]` in a Python virtual environment |
+
+For **Play link**, only use downloads you trust and have permission to run. Compare against the publisher’s
+SHA-256 signing certificate fingerprint, obtained independently of the mirror. The form includes the fingerprint
+from [1Password’s published association](https://1password.com/.well-known/assetlinks.json) for its Android app.
+Use sample data only. Docker runs locally and exposes the simulator on loopback. The offline profile simulates
+loss of connectivity but does not block all native network traffic. The Docker image must include the JNI class
+loader fix for the 1Password bundle (newer than 0.99.0).
 
 For an APK file you already have, such as your own debug build, you need no helper: run the first command under
 [Host your own APKs for teammates](#host-your-own-apks-for-teammates) with the file in the folder, or upload it in
@@ -59,9 +67,9 @@ helper's temporary files; apksim's usual caches remain.
 **What stays on your Mac.** The site never receives an APK or a credential:
 
 - The form sends nothing. The page builds the command in your browser, and of what you type only a checked package
-    name (given as such or in a Google Play link) and version code go into it.
+    name (given as such or in a Google Play link), signing fingerprint or version code go into it. Opening a mirror link shares the app selection with that site.
 - The command's one request to this site is the download of the helper. The helper then fetches the sample from
-    GitHub, talks to your device over adb, or calls the Play Developer API from your Mac.
+    GitHub, reads your selected file and pulls a Docker image, talks to your device over adb, or calls the Play Developer API from your Mac.
 - Play Console credentials are read on your Mac, as Application Default Credentials, and used only for the calls to
     the Play Developer API. The helper removes `GOOGLE_APPLICATION_CREDENTIALS` from the simulator's environment
     before it starts the app.

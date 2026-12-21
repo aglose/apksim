@@ -16,7 +16,7 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../logo.svg">
-<link rel="stylesheet" href="playground.css?v=4">
+<link rel="stylesheet" href="playground.css?v=5">
 <script>
   const root = document.documentElement;
   if (new URLSearchParams(location.search).has("embed")) root.classList.add("embed");
@@ -32,7 +32,7 @@
 </script>
 <script defer src="demo.js?v=2"></script>
 <script defer src="live.js?v=4"></script>
-<script defer src="launch.js?v=2"></script>
+<script defer src="launch.js?v=3"></script>
 </head>
 <body>
 <header class="mast">
@@ -120,6 +120,7 @@
       <fieldset>
         <legend>App source</legend>
         <label><input type="radio" name="source" value="sample" checked>Sample APK</label>
+        <label><input type="radio" name="source" value="mirror">Play link</label>
         <label><input type="radio" name="source" value="device">Play device</label>
         <label><input type="radio" name="source" value="publisher">Play Console</label>
       </fieldset>
@@ -127,6 +128,22 @@
       <div id="play" hidden>
         <label for="listing">Google Play link or package name</label>
         <input type="text" id="listing" placeholder="https://play.google.com/store/apps/details?id=…" autocapitalize="none" spellcheck="false" maxlength="1024" autocomplete="off">
+        <div id="mirror" hidden>
+          <p>No phone needed. Find an ARM64 download, then choose the file on your Mac. The helper checks the package and signing certificate before starting Docker.</p>
+          <div id="providers" hidden>
+            <div class="manual">
+              <a id="apkMirror" target="_blank" rel="noopener noreferrer">APKMirror ↗</a>
+              <a id="apkPure" target="_blank" rel="noopener noreferrer">APKPure ↗</a>
+            </div>
+            <p>Download an APK, XAPK or unencrypted APKM. Availability varies by app.</p>
+            <p id="known" hidden>We’ll check every APK against the certificate published by <a href="https://1password.com/.well-known/assetlinks.json" target="_blank" rel="noopener noreferrer">1Password ↗</a>.</p>
+            <div id="custom">
+              <label for="signer">Publisher’s signing certificate (SHA-256)</label>
+              <input id="signer" type="text" autocomplete="off" spellcheck="false" placeholder="64 hex digits, with or without colons">
+              <p>Use a fingerprint from the publisher, independent of the download site.</p>
+            </div>
+          </div>
+        </div>
         <div id="publisher" hidden>
           <label for="version">Bundle version code</label>
           <input id="version" type="text" placeholder="e.g. 42" inputmode="numeric" maxlength="10">
@@ -140,7 +157,8 @@
     </form>
     <div id="ready" hidden>
       <h2>Start on your Mac</h2>
-      <p>With <a href="../../quickstart/">apksim</a> 0.89.0+ and Python 3.9+ installed, paste the command into Terminal. It downloads and verifies the helper, then opens the app with network access.</p>
+      <p id="dockerSetup" hidden>Start Docker on your Apple Silicon Mac. With Python 3.9+, Java and Android SDK Build Tools installed, paste this command into Terminal and select your download. The app opens in a local tab. Use sample data only.</p>
+      <p id="localSetup">With <a href="../../quickstart/">apksim</a> 0.89.0+ and Python 3.9+ installed, paste the command into Terminal. It downloads and verifies the helper, then opens the app with network access.</p>
       <button type="button" class="primary" id="copy">Copy launch command</button>
       <details id="steps">
         <summary>View command</summary>

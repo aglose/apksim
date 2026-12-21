@@ -384,7 +384,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   locally to download the first available universal APK for a specific bundle from the Play Developer API.
   It starts a loopback `apksim serve` on an OS-assigned port, reads the catalog directly without a proxy and
   opens its one app. Ctrl+C, SIGHUP and SIGTERM stop the server and remove the temporary downloads. The runtime
-  keeps its usual caches. `scripts/playground-check.py` tests both Play sources, sample download, local launch
+  keeps its usual caches. Play link opens a provider page for a browser download. The mirror helper verifies
+  the package and independent signing pin on each APK with Android Build Tools and repacks only checked APKs.
+  Docker mounts that temporary folder read-only, with a random token and a host port on loopback. Ctrl+C removes
+  the container. `APKSIM_PLAY_IMAGE` selects a local test image instead of pulling latest. Use `--file PATH`
+  to test without the Mac file chooser. No third-party APK goes through the Cloud Run demo.
+  `scripts/playground-check.py` tests the Play sources, sample download, local launch
   and the form and helper’s argument checks offline in docs CI (Python and Node). Check the real sample by
   running the helper with `sample` and rotating the app.
   Revalidate playground HTML, JS and CSS together. Versioned queries drop script copies cached before

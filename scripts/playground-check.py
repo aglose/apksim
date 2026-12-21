@@ -33,6 +33,43 @@ class LauncherCheck(unittest.TestCase):
             z.writestr("AndroidManifest.xml", b"stub")
         self.apk = apk.getvalue()
 
+    def test_mirror_import(self):
+        signer = "a" * 64
+        source = self.folder / "download.xapk"
+        with ZipFile(source, "w") as z:
+            z.writestr("../base.apk", self.apk)
+            z.writestr("nested/config.apk", self.apk)
+            z.writestr("ignore.json", "{}")
+        with patch.object(play, "verify_apk") as verify:
+            result = play.mirror(self.folder, self.package, signer, source)
+            self.assertEqual(verify.call_count, 2)
+            with ZipFile(result) as z:
+                self.assertEqual(z.namelist(), ["part-1.apk", "part-2.apk"])
+                self.assertEqual(z.read("part-2.apk"), self.apk)
+            verify.side_effect = [None, ValueError("wrong signer")]
+            with self.assertRaisesRegex(ValueError, "wrong signer"):
+                play.mirror(self.folder, self.package, signer, source)
+        source.write_bytes(b"not an archive")
+        with self.assertRaises(ValueError):
+            play.mirror(self.folder, self.package, signer, source)
+
+    def test_publisher_certificate(self):
+        signer = "a" * 64
+        def verify(package, output):
+            with patch.object(play, "sdk_tool", side_effect=lambda name: name), patch.object(
+                    subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, stdout=value)
+                                                   for value in (package, output)]):
+                play.verify_apk(self.folder / "app.apk", self.package, signer)
+        for prefix in ("Signer #1", "V3.0 Signer:"):
+            report = prefix + " certificate SHA-256 digest: " + signer
+            verify(self.package, report)
+            with self.assertRaisesRegex(ValueError, "package"):
+                verify("com.example.other", report)
+            with self.assertRaisesRegex(ValueError, "certificate"):
+                verify(self.package, report.replace(signer, "b"*64))
+            with self.assertRaisesRegex(ValueError, "certificate"):
+                verify(self.package, "Source Stamp " + report)
+
     def test_play_install(self):
         for files in (["base.apk"], ["base.apk", "split_config.arm64_v8a.apk"]):
             def adb(args, **kwargs):
@@ -170,6 +207,11 @@ class LauncherCheck(unittest.TestCase):
             check(command("device", store+"com.example&hl=en"), "device com.example");
             assert(command("device", store+"com.example&id=com.other").error);
             assert(command("device", "https://example.com/store/apps/details?id=com.example").error);
+            const fingerprint = "ab".repeat(32);
+            check(command("mirror", store+"com.example", "", fingerprint), "mirror com.example "+fingerprint);
+            assert(command("mirror", store+"com.example", "", fingerprint+";exit").error);
+            assert(command("mirror", store+"com.example", "").error);
+            assert(command("mirror", store+"com.onepassword.android", "").text.includes("mirror com.onepassword.android b35b68"));
             check(command("sample"), "sample");
             for (const site of ["latest", "dev", "0.95.0", "other"]) {
               globalThis.location = {pathname: "/" + site + "/site-assets/playground/"};

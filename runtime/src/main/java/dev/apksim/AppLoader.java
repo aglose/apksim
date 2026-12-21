@@ -139,6 +139,11 @@ final class AppLoader {
     new AppLoader(none);
   }
 
+  static boolean isCurrent(ClassLoader loader) {
+    AppLoader app = current;
+    return app != null && app.loader == loader;
+  }
+
   /** Whether this thread is making the app's loader now. */
   static boolean making() {
     return making == Thread.currentThread();
