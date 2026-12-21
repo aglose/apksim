@@ -41,6 +41,7 @@ ev = [
     {"t": 2600, "cmd": ["rotate", "landscape"]},
     {"t": 2700, "cmd": ["appearance", "dark"]},
     {"t": 2800, "cmd": ["location", "1", "2"]},
+    {"t": 2850, "cmd": ["open", "example-qa://home?a=1&b=2"]},
     {"t": 2900, "ev": "touch2-down", "x": 1, "y": 2, "v": 0},
 ]
 man = {"format": "apksim-flight-recording/1", "package": "dev.example.app",
@@ -60,6 +61,8 @@ check(kinds[2] == ("text", "hix"), "characters join; a redacted one is x")
 check(kinds[3] == ("key", 4), "back is keyevent 4")
 check(kinds[4] == ("rotate", 1), "rotate")
 check(kinds[5] == ("shell", "cmd uimode night yes"), "appearance")
+check(kinds[6] == ("shell", "am start -a android.intent.action.VIEW -p dev.example.app -d 'example-qa://home?a=1&b=2'"),
+      "open is a plain VIEW (a filter with DEFAULT alone takes it, issue 1046)")
 check(any("location" in s for s in p.skipped) and any("two-finger" in s for s in p.skipped), "unsupported input is listed")
 check(any("network: live" in n for n in p.notes), "report says the network was live")
 check(ra.parse_properties("global/a=b\\=c\n\\!system/x=\n") == {"global/a": "b=c", "!system/x": ""}, "settings.properties")

@@ -22,6 +22,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   coordinate ("Everyday commands"): keep four equal navigation items and a FAB that covers 733,1533 on the phone.
   Its build needs AGP 9.1 and compile SDK 37 (Compose 1.12, which material3 1.5.0 brings); targetSdk stays 36. `apksim://stack` opens `SecondActivity` (plain views, a
 colour and tap count per level) over what is running, and its "Deeper" stacks another, for stack checks;
+`apksim-qa://home|item|late` opens it through the alias `.QaLinks`, whose filter has DEFAULT without BROWSABLE, `apksim-qa://web` with both,
+and `apksim-qa://nodefault` has neither, so nothing may open it (`adb-check.py`, issue 1046);
 `apksim://floating` a dialog-themed `FloatingActivity`; `apksim://floating-tall[?bars=hide]` a floating, translucent,
 dimming WRAP_CONTENT window with a list taller than the display (`FloatingTallActivity`, issue 506; `ci-smoke.sh` checks its size);
 `apksim://bottomsheet?kind=material|compose|plain[&rows=N]` (`BottomSheetActivity`) a bottom sheet over a screen that counts taps

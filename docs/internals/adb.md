@@ -23,7 +23,7 @@ window's tree as UiAutomation reads it here (`--windows`: every window it report
 Compose nodes and testTagsAsResourceId ids show; default
 /sdcard/window_dump.xml, `/dev/tty` prints it, so `adb exec-out uiautomator dump /dev/tty`; `--compressed` drops views
 not important for accessibility, lifting their children; it waits up to 1 s for the main thread to go idle first),
-`adb shell am start -a android.intent.action.VIEW -d apksim://composeapp/trips` (= `open URL`), `am start [-W] -n
+`adb shell am start -a android.intent.action.VIEW -d apksim://composeapp/trips` (= `open URL`; with `-p PKG`, `-c` or extras `AdbShell.start` resolves the intent as given, so `-c android.intent.category.BROWSABLE` finds only BROWSABLE filters. `resolveActivity(intent, 0)` there also takes a filter without DEFAULT, which a device refuses), `am start [-W] -n
 PKG/.Act` (an already running activity is brought to the front, not stacked; `-W` returns once the launched activity is resumed and has drawn two frames, 3 s at most, as a device's waits
 for its first frame; a redirecting activity makes it wait the full 3 s), `am broadcast|startservice`, `monkey -p
 PKG 1`, `pm list packages|features|instrumentation`, `pm path|grant|revoke`, `wm size|density`, `settings get|put
@@ -46,7 +46,7 @@ JobInfo constraints and latency, and `Active jobs:` (those `jobs` shows as runni
 `NotificationRecord(0xhash: pkg=PKG user=UserHandle{0} id=N tag=T importance=N key=0|PKG|N|T|UID: Notification(...))`
 and the extras (`android.title=String (...)`). `bluetooth_manager` is unchanged; `dumpsys -l` lists these.
 Not done: the dumps' device-wide sections, `dumpsys meminfo|battery|display|...`, and an `activity` subcommand other
-than `activities` and `top`. `scripts/adb-check.py` checks the activity, window, package and notification formats, and the alarm and job entries after the Settings tab's Background button.
+than `activities` and `top`. `scripts/adb-check.py` checks the deep links above, the activity, window, package and notification formats, and the alarm and job entries after the Settings tab's Background button.
 `adb logcat` reads `AdbLog`: ShadowLog.stream is replaced by a
 tee that timestamps lines into a 20k-line ring and still passes them on (`logcat on` keeps working; a watcher puts the
 tee back when the stream is reassigned); supports `-d -c -t N|TIME -T N|TIME -s -e`, `TAG:LEVEL` and `*:S`.

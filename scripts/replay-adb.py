@@ -219,7 +219,8 @@ class Plan:
         elif name == "locale" and args and re.fullmatch(r"[A-Za-z0-9-]+", args[0]):
             steps.append((off, "shell", "cmd locale set-app-locales %s --locales %s" % (self.pkg, args[0])))
         elif name == "open" and args and re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*:[^\x00-\x20\x7f]+", args[0]):
-            steps.append((off, "shell", "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -p %s -d %s" % (self.pkg, shlex.quote(args[0]))))
+            # No BROWSABLE: `open` also takes a link whose filter has only DEFAULT (issue 1046), and a filter with both takes this.
+            steps.append((off, "shell", "am start -a android.intent.action.VIEW -p %s -d %s" % (self.pkg, shlex.quote(args[0]))))
         elif name == "home":
             steps.append((off, "key", 3))
         elif name == "back":

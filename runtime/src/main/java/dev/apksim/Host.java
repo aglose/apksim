@@ -913,10 +913,8 @@ public class Host {
     Intent intent = url == null ? startIntent() : null;
     if (url != null) {
       // Resolved first: with no activity left the process would end.
-      intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
-      android.content.pm.ResolveInfo r = app.getPackageManager().resolveActivity(intent, 0);
-      if (r == null || r.activityInfo == null) return "error: no activity in " + pkg + " handles " + url;
-      intent.setComponent(new ComponentName(pkg, r.activityInfo.name));  // an alias stays the alias (see start)
+      intent = DeviceControls.link(app, url);
+      if (intent == null) return "error: no activity in " + pkg + " handles " + url;
     }
     String name = intent.getComponent().getClassName();
     if (controls.hidden()) controls.show();

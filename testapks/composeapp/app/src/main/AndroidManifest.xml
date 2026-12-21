@@ -518,6 +518,30 @@
         </activity>
         <!-- For apksim's activity option (.SecondAlias): an alias keeps its own name as the intent's component (no filter: nothing else reaches it). -->
         <activity-alias android:name=".SecondAlias" android:targetActivity=".SecondActivity" android:exported="false" />
+        <!-- Links for test automation (issue 1046; adb-check.py): `home` and `item` for am start and other apps, not web
+             pages; `web` for both; `nodefault` for no implicit start; `late` accepted only by the second filter for it. -->
+        <activity-alias android:name=".QaLinks" android:targetActivity=".SecondActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <data android:scheme="apksim-qa" />
+                <data android:host="nodefault" />
+                <data android:host="late" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="apksim-qa" />
+                <data android:host="home" />
+                <data android:host="item" />
+                <data android:host="late" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim-qa" android:host="web" />
+            </intent-filter>
+        </activity-alias>
         <!-- App Links for DomainVerificationManager: only the first filter's two domains count (SystemServiceManagersTest). -->
         <activity-alias android:name=".WebLinks" android:targetActivity=".SecondActivity" android:exported="false">
             <intent-filter android:autoVerify="true">
