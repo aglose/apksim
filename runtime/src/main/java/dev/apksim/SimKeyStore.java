@@ -350,10 +350,21 @@ final class SimKeyStore {
     public String engineGetCertificateAlias(Certificate cert) {
       synchronized (SimKeyStore.class) {
         ensureLoaded();
+        if (cert == null) return null;
+        String found = null;
+        int best = 0;
         for (Map.Entry<String, Certificate[]> e : CERTS.entrySet()) {
-          if (e.getValue()[0].getPublicKey().equals(cert.getPublicKey())) return e.getKey();
+          Certificate own = e.getValue()[0];
+          // The certificate itself, else a KeyCertificate, which stands for any of its key's; of either, a key's before a trusted one.
+          int match = own.equals(cert) ? 3
+              : own instanceof KeyCertificate && own.getPublicKey().equals(cert.getPublicKey()) ? 1 : 0;
+          if (match > 0 && KEYS.containsKey(e.getKey())) match++;
+          if (match > best) {
+            best = match;
+            found = e.getKey();
+          }
         }
-        return null;
+        return found;
       }
     }
 
