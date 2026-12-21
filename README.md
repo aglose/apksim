@@ -25,7 +25,7 @@ brew install apksim
 apksim app-debug.apk
 ```
 
-On a Mac, click the **stack icon** in the menu bar and choose your app. New instances wait there without taking keyboard focus. Each row names the launcher and APK. Use `APKSIM_OWNER="checkout tests" apksim app-debug.apk` to label a run or `apksim --window front app-debug.apk` to open a standalone window immediately.
+On a Mac, click the **stack icon** in the menu bar for live previews. Choose **Show** to open a simulator or **Hide** (⌘W in its window) to put it back while it keeps running. New instances wait there without taking keyboard focus. Each row names the launcher and APK. Use `APKSIM_OWNER="checkout tests" apksim app-debug.apk` to label a run or `apksim --window front app-debug.apk` to open a standalone window immediately.
 
 To check an APK before launching it, run `apksim compat app-debug.apk` (requires Python 3). Add `--json` for per-library results and missing imports.
 

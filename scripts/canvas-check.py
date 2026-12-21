@@ -67,6 +67,10 @@ def menu(ports):
 children = []
 with tempfile.TemporaryDirectory(dir=ROOT / "work") as tmp:
     out = Path(tmp)
+    helper = out / "canvas-preview-check"
+    subprocess.run(["clang", "-fobjc-arc", "-Wall", "-framework", "Cocoa", "-framework", "Accelerate",
+                    "-framework", "IOSurface", ROOT / "scripts/canvas-preview-check.m", "-o", helper], check=True)
+    subprocess.run([helper], check=True, timeout=30)
     try:
         # Start all three before waiting for any of them. Either survivor can win the second election.
         args = ["--camera", "fake", "--permissions", "ask"]

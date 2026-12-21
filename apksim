@@ -1407,6 +1407,7 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\") (path-literal \"/private/var/run/syslog\")))
 (deny signal)
 (allow signal (target self))
+(deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
 (deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).

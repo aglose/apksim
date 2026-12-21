@@ -34,7 +34,13 @@ Activities receive the exact configuration change they would on a device: they r
 
 ## Find a running instance {#canvas}
 
-Mac launches start in the **apksim canvas** by default. The stack icon in the menu bar shows how many instances are running. Choose a row to show that simulator and hide the others. The red close button puts the window back in the menu. **Hide All Simulators** leaves every run going. To end the selected instance, press ⌘Q.
+Mac launches start in the **apksim canvas** by default. Click the stack icon in the menu bar to see live previews of your running apps. The number beside the icon counts the simulators. Scroll to see more runs.
+
+- **Show** brings a simulator forward and tucks the others away. Click anywhere in its row, including the preview.
+- **Hide** returns that window to the canvas. You can also use the red close button or **Window → Return to Canvas** (⌘W).
+- **Hide All** puts all the windows away. Apps keep running while hidden. To quit a simulator, show it and press ⌘Q.
+
+Previews update up to five times a second while the canvas is open. They show the app display without the Mac window, device skin or permission sheets. Open the window to interact with the app.
 
 An exclamation mark on the menu and the affected row means a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
 
@@ -46,7 +52,7 @@ apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment 
 APKSIM_OWNER="Checkout flow" apksim app-debug.apk
 ```
 
-The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. The menu shares no app data or input between instances. Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
+The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. While the canvas is open, visible rows send small screen images to the instance hosting the menu. The canvas keeps previews in memory and discards them when you close it. This assumes you trust other processes running under your Mac account. Older builds use a separate menu. Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
 
 ## Menus
 
