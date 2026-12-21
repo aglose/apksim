@@ -83,7 +83,7 @@ public final class FrameworkFlattener {
   private static final String FOR_TYPE_DESC = "Lorg/robolectric/util/reflector/ForType;";
   private static final String DIRECT_DESC = "Lorg/robolectric/util/reflector/Direct;";
   private static final String WITH_NAME_DESC = "Lorg/robolectric/util/reflector/WithType;";
-  private static final String VERSION = "b2-v16";
+  private static final String VERSION = "b2-v17";
   /** Classes whose static fields live in {@code X$ApksimStatics} (see the class comment). */
   private static final Set<String> STATICS_APART = Set.of("org/ccil/cowan/tagsoup/HTMLScanner");
   private static final String STATICS_SUFFIX = "$ApksimStatics";
@@ -828,10 +828,54 @@ public final class FrameworkFlattener {
     if (inlineAndPruneMethods(cn, cls, shadows, classShadowed, canFlatClinit, canFlatInit, canPruneDupRobo, stats)) {
       modified[0] = true;
     }
+    if ("android/app/Activity".equals(cls) && addActivityUiContextOverrides(cn)) {
+      modified[0] = true;
+    }
     if (!modified[0]) return bytes;
     ClassWriter cw = new ClassWriter(0);
     cn.accept(cw);
     return cw.toByteArray();
+  }
+
+  /**
+   * Robolectric attaches an Activity to the Application's ContextImpl rather than a per-Activity visual ContextImpl,
+   * so ContextWrapper.isUiContext()/isConfigurationContext()/getDisplay() would otherwise see the non-UI application
+   * base. Adding these overrides on Activity makes an Activity (and wrappers over it) a UI context with a display
+   * while letting Application.getDisplay() keep the real UnsupportedOperationException check.
+   */
+  private static boolean addActivityUiContextOverrides(org.objectweb.asm.tree.ClassNode cn) {
+    if (cn.methods == null) cn.methods = new ArrayList<>();
+    boolean added = false;
+    if (cn.methods.stream().noneMatch(m -> "isUiContext".equals(m.name) && "()Z".equals(m.desc))) {
+      var m = new org.objectweb.asm.tree.MethodNode(Opcodes.ACC_PUBLIC, "isUiContext", "()Z", null, null);
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_1));
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.IRETURN));
+      m.maxStack = 1;
+      m.maxLocals = 1;
+      cn.methods.add(m);
+      added = true;
+    }
+    if (cn.methods.stream().noneMatch(m -> "isConfigurationContext".equals(m.name) && "()Z".equals(m.desc))) {
+      var m = new org.objectweb.asm.tree.MethodNode(Opcodes.ACC_PUBLIC, "isConfigurationContext", "()Z", null, null);
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_1));
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.IRETURN));
+      m.maxStack = 1;
+      m.maxLocals = 1;
+      cn.methods.add(m);
+      added = true;
+    }
+    if (cn.methods.stream().noneMatch(m -> "getDisplay".equals(m.name) && "()Landroid/view/Display;".equals(m.desc))) {
+      var m = new org.objectweb.asm.tree.MethodNode(Opcodes.ACC_PUBLIC, "getDisplay", "()Landroid/view/Display;", null, null);
+      m.instructions.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 0));
+      m.instructions.add(new org.objectweb.asm.tree.MethodInsnNode(
+          Opcodes.INVOKEVIRTUAL, "android/app/Activity", "getDisplayNoVerify", "()Landroid/view/Display;", false));
+      m.instructions.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
+      m.maxStack = 1;
+      m.maxLocals = 1;
+      cn.methods.add(m);
+      added = true;
+    }
+    return added;
   }
 
   /**

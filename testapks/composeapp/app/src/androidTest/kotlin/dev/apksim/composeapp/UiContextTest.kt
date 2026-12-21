@@ -15,18 +15,25 @@ import org.junit.runner.RunWith
 
 /**
  * Views made with an Activity (or a wrapper over it) do not trip StrictMode's incorrect-context check, as on a device
- * where its base is an activity-type ContextImpl, while the Application stays non-UI (issue 341). Only the StrictMode
- * check is covered: Context.isUiContext() on the activity itself still answers false here.
- * An activity's getDisplay() answers its display, the one its WindowManager gives (issue 810).
+ * where its base is an activity-type ContextImpl, while the Application stays non-UI (issue 341).
+ * An Activity's isUiContext() answers true and its getDisplay() answers its display (issues 810, 954), while the
+ * Application context stays non-UI and throws UnsupportedOperationException on getDisplay().
  */
 @RunWith(AndroidJUnit4::class)
 class UiContextTest {
   @Test
-  fun theApplicationContextStaysNonUi() {
+  fun activityIsUiContextAndApplicationContextStaysNonUi() {
     ActivityScenario.launch(MainActivity::class.java).use { scenario ->
       scenario.onActivity { activity ->
+        assertTrue("activity.isUiContext", activity.isUiContext)
+        assertTrue("wrapper over activity", ContextThemeWrapper(activity, 0).isUiContext)
         assertFalse("a4", activity.applicationContext.isUiContext)
         assertFalse("a5", InstrumentationRegistry.getInstrumentation().targetContext.applicationContext.isUiContext)
+        try {
+          activity.applicationContext.display
+          org.junit.Assert.fail("applicationContext.display answered a display")
+        } catch (expected: UnsupportedOperationException) {
+        }
       }
     }
   }
