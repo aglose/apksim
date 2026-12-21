@@ -26,6 +26,34 @@ public final class DevicePaths {
 
   private static native boolean nativeMap(String folder, String skeleton);
 
+  private static native void nativeProcess(String folder, String name, int uid, long startMs, long memTotal, long memAvailable, long memFree, int cpus);
+
+  private static volatile boolean process;
+
+  /**
+   * Names the app's process to the library, before the app's first code runs: from then on an app that reads
+   * {@code /proc/self/stat}, {@code status} and the like is told of itself, whatever it opens them with (devicepaths.c).
+   * A Mac has no /proc, and in the Linux image it is the JVM's. Without the library (APKSIM_DEVICE_PATHS=0) they are the
+   * host's, as before, but for {@code cmdline} ({@link SysFiles}).
+   */
+  static void process(String name) {
+    try {
+      System.load(HostOs.runtimeLib("libdevicepaths").toString());
+      if (!nativePreloaded()) return;
+      long[] memory = ShadowSimActivityManager.memory();
+      nativeProcess(Storage.scratch().toAbsolutePath() + "/device-proc", name, android.os.Process.myUid(),
+          android.os.Process.getStartElapsedRealtime(), memory[0], memory[1], memory[2], Runtime.getRuntime().availableProcessors());
+      process = true;
+    } catch (Throwable e) {
+      // no library, or one from before this: /proc is the host's
+    }
+  }
+
+  /** Whether the app's own /proc files, cmdline among them, are served to every file call (a Mac's; Linux has its own). */
+  static boolean servesProc() {
+    return process && HostOs.MAC;
+  }
+
   /**
    * Maps the device prefixes to [sdcard] (the slot's sdcard folder, which exists) for this process, and the rest of
    * /storage to a skeleton in the scratch folder (storage/emulated/0 and storage/self/primary, empty), so its ancestors

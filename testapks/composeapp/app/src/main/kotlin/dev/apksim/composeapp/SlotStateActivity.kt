@@ -57,6 +57,7 @@ class SlotStateActivity : ComponentActivity() {
       Text("media: $media")
       // A hardware state node read straight from /sys, as a camera privacy cover's app does (--sysfs, `sysfs` command).
       Text("sysfs: $sysfs")
+      Text("proc: ${proc()}")
       Button(onClick = { sysfs = sysfs() }, Modifier.testTag("reread")) { Text("Reread") }
       Text("font scale: ${resources.configuration.fontScale}")
       Button(onClick = {
@@ -134,6 +135,15 @@ class SlotStateActivity : ComponentActivity() {
     java.io.FileReader("/sys/devices/apksim-test/state").useLines { it.firstOrNull() ?: "empty" }
   } catch (e: java.io.FileNotFoundException) {
     "missing"
+  }
+
+  /** /proc/self/stat as the app start read it (ComposeApp.statAtAttach): whose it is, and whether its start is this process's. */
+  private fun proc(): String {
+    val stat = ComposeApp.statAtAttach ?: return "missing"
+    val ticks = stat.substringAfterLast(") ").split(" ")[22 - 3].toLong()
+    val before = android.os.Process.getStartElapsedRealtime() - ticks * 10  // 100 ticks a second
+    val pid = if (stat.startsWith("${android.os.Process.myPid()} (")) "own pid" else "another's pid"
+    return "$pid, ${if (before in -10..10_000) "started with the process" else "started $before ms before the process"}"
   }
 
   /**

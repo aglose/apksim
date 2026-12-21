@@ -75,6 +75,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`).
+- `/proc`, the same library (`DevicePaths.process`, "/proc" in `native/devicepaths.c`; issue 1057): the files an app reads about its own process, at
+  `/proc/self/...` and `/proc/PID/...`, for the JDK's file calls (RandomAccessFile, FileReader, `File.exists`, `Files`) and native code's.
+  A Mac has no /proc, so a startup-metrics library that reads its start from `/proc/self/stat` in Application.onCreate got
+  FileNotFoundException, and an app that does not catch it died there; in the Linux image the file was the JVM's (named `java`, the host's uid, a start counted from the host's boot).
+  - On a Mac: `stat`, `status`, `comm`, `statm` and `cmdline`, `/proc/meminfo` (what `getMemoryInfo` says, as at the process's start) and `/proc/cpuinfo`.
+    Each open for reading gets a fresh text (CPU times, threads and memory are the process's now) in an unlinked file of the scratch folder; `stat`, `access`
+    and `opendir` see a folder of empty files (`STATE/tmp/PID/device-proc`), as a device's /proc says 0 bytes.
+  - On Linux the kernel's `stat`, `status` and `comm`, with the app's name, uid and start put in, and only for the JDK's opens: native code and the
+    JVM (`ProcessHandle` uses `fopen`) go on reading the kernel's.
+  - Field 22 of `stat`, the start, is in ticks of 1/100 s (`Os.sysconf(_SC_CLK_TCK)`, which answered -1, as the page size and the processor
+    counts did: `LocalSockets.ShadowSimOs`) on the clock the reader has: `Process.getStartElapsedRealtime` for Java, whose SystemClock starts with the
+    instance, and the host's monotonic clock for native code. The library tells them apart by who called `open` (`from_java`).
+  - The name in brackets is the last 15 characters of the process name, as the runtime sets it.
+  - Not there on a Mac (ENOENT, as before): `/proc/stat`, `uptime`, `loadavg` and `version`, which SELinux refuses an app on a device (there: EACCES;
+    in the Linux image the host's can be read), and, though a device has them, `maps`, `smaps`, `limits`, `io`, `fd`, `task` and other processes. Fields nothing here knows are 0. With `APKSIM_DEVICE_PATHS=0` only `cmdline` is served (`SysFiles`).
+  - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc` (`hostfixture.c` `proc`) and the "proc:" line of `apksim://slot`
+    (`slot-check.sh`: a running instance's `attachBaseContext`). Not compared with a device.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,
   Robolectric's temp folder for it). Robolectric puts its `FakeMediaProvider` there (`robolectric.installFakeMediaProvider`,
   which `SimRunner` now turns off): random file names, a video refused in Downloads, no IS_PENDING, sizes or owners, so

@@ -15,7 +15,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * scratch folder; the translator sends the path an app hands to {@code new File(String)}, {@code new FileInputStream(String)}
  * and {@code new FileReader(String)} through {@link #map}, so FileReader, FileInputStream, File.exists, Files.* on
  * {@code File.toPath()} and the rest see it. The process's own {@code /proc/PID/cmdline} (or {@code self}) goes the same way, to
- * the app's process name: libraries read it to tell the main process, and on Linux it named the JVM. A value gets a trailing newline, as a sysfs node has. Only paths under
+ * the app's process name: libraries read it to tell the main process, and on Linux it named the JVM. On a Mac {@link DevicePaths#process}
+ * serves it instead, with the process's other files. A value gets a trailing newline, as a sysfs node has. Only paths under
  * /sys/ are taken. The app sees the backing file's path (File.getPath, error texts), not the /sys one. Not covered: {@code Paths.get}/{@code Path.of} and {@code File(parent, child)}.
  */
 public final class SysFiles {
@@ -28,7 +29,7 @@ public final class SysFiles {
   /** Called by translated app code in place of a path String: the backing file's path, else the path unchanged. */
   public static String map(String path) {
     if (path == null) return null;
-    if (path.startsWith("/proc/")) return cmdline(path);
+    if (path.startsWith("/proc/")) return DevicePaths.servesProc() ? path : cmdline(path);
     if (!any || !path.startsWith("/sys/")) return path;
     Path p = FILES.get(path);
     if (p == null) {
