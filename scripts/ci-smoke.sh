@@ -581,13 +581,16 @@ drive 'sensor light on' >/dev/null
 for k in watch tv desktop phone; do
   kinds="$kinds $k=$(drive "device $k" 'wait 800' 'sensor' | grep -oE 'sensors: [0-9]+' | tail -1 | cut -d' ' -f2)"
   if [[ "$k" == watch ]]; then
-    drive 'settle 5000 200' 'shot --round /work/watch-round.png' 'shot /work/watch-plain.png' >"$OUT/watch-shots.log"
-    grep -Fq 'shot --round /work/watch-round.png -> ok' "$OUT/watch-shots.log"
-    grep -Fq 'shot /work/watch-plain.png -> ok' "$OUT/watch-shots.log"
-    python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-round.png" "$OUT/watch-plain.png"
+    drive 'settle 5000 200' 'shot /work/watch-round.png' 'shot --raw /work/watch-raw.png' >"$OUT/watch-shots.log"
+    grep -Fq 'shot /work/watch-round.png -> ok' "$OUT/watch-shots.log"
+    grep -Fq 'shot --raw /work/watch-raw.png -> ok' "$OUT/watch-shots.log"
+    python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-round.png" "$OUT/watch-raw.png"
   fi
 done
-drive 'shot --round /work/phone-round.png' | grep -Fq 'error: --round requires a watch'
+drive 'settle 5000 200' 'shot /work/phone.png' 'shot --raw /work/phone-raw.png' >"$OUT/phone-shots.log"
+grep -Fq 'shot /work/phone.png -> ok' "$OUT/phone-shots.log"
+grep -Fq 'shot --raw /work/phone-raw.png -> ok' "$OUT/phone-shots.log"
+cmp "$OUT/phone.png" "$OUT/phone-raw.png"
 echo "Sensors by device:$kinds"
 [[ "$kinds" == " watch=18 tv=0 desktop=14 phone=20" ]] || { echo "a device kind did not list its sensors" >&2; exit 1; }
 drive 'sensor reset' 'back' 'wait 1000' >/dev/null

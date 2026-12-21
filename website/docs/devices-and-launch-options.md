@@ -59,8 +59,9 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
     (default interval 20 ms).
 - **Ambient mode:** `ambient on|off` enters it through a stand-in `com.google.android.wearable` library.
-- **Shape:** `shot --round watch.png` saves a PNG with transparent corners, using the same circle as `serve`.
-    Plain `shot watch.png` and the Mac window keep the square frame.
+- **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
+    corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
+    for existing screenshot baselines. The Mac window stays square.
 
 Density is 2 (xhdpi) unless given (the named phones and folds have their own). You can also switch devices while the app runs, from the Device menu or with the
 `device` command.
