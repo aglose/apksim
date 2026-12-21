@@ -23,7 +23,8 @@ Wait until you're the assignee. If you stop after the reproduction, share the la
 and the next command, then post `/unclaim` separately so someone can pick it up.
 
 Use public examples and synthetic inputs. [Check what to leave out](../CONTRIBUTING.md#show-one-journey)
-before sharing logs or screenshots. If there's no issue yet, [report a difference](https://github.com/aglose/apksim/issues/new?template=bug.yml)
+before sharing logs or screenshots. If there's no issue yet, [propose a journey](https://github.com/aglose/apksim/issues/new?template=journey.yml),
+[report a difference](https://github.com/aglose/apksim/issues/new?template=bug.yml)
 or [suggest a feature](https://github.com/aglose/apksim/issues/new?template=feature.yml).
 
 ## Now — unblock real apps
@@ -70,8 +71,9 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
   show whether a remote service sees the main process's Java and native static values.
 - **Media and peripherals.** Check one [missing codec](https://github.com/aglose/apksim/issues/958)
   with a short synthetic clip, from discovery to output. Test [camera recovery (#1012)](https://github.com/aglose/apksim/issues/1012),
-  [synthetic microphone input (#1013)](https://github.com/aglose/apksim/issues/1013) or
-  [light sensor removal and restoration (#1014)](https://github.com/aglose/apksim/issues/1014).
+  [synthetic microphone input (#1013)](https://github.com/aglose/apksim/issues/1013),
+  [light sensor removal and restoration (#1014)](https://github.com/aglose/apksim/issues/1014) or
+  Bluetooth recovery with the [BLE experiment below](#where-were-headed).
 - **System apps and device versions.** [Read the bytes returned by a document picker (#1015)](https://github.com/aglose/apksim/issues/1015).
   Compare [notification permissions on API 32 and 33 (#1016)](https://github.com/aglose/apksim/issues/1016)
   to see what [one framework version](api-levels.md) can reproduce.
@@ -86,7 +88,7 @@ current assignee and how to verify the result. There are no promised release dat
 
 | Direction | Experiments to claim |
 |---|---|
-| Performance — faster warm launches, steadier frame pacing at 120 fps and lower memory per instance | [Measure a warm launch (#1018)](https://github.com/aglose/apksim/issues/1018). Can a sample app reach its first frame in under 100 ms? Use [interleaved measurements](startup-gate.md) and report frame time and idle memory alongside startup. |
+| Performance — faster warm launches, steadier frame pacing at 120 fps and lower memory per instance | [Break down a warm launch before app code runs (#1018)](https://github.com/aglose/apksim/issues/1018). Can a sample app reach its first frame in under 100 ms? Use [interleaved measurements](startup-gate.md) and report frame time and idle memory alongside startup. |
 | Developer experience — faster edit and debug cycles in Android Studio and Gradle | [Rebuild a sample app with one text change (#1019)](https://github.com/aglose/apksim/issues/1019). Document the shortest [redeploy and debug](https://apksim.dev/latest/debugging/) loop and where state or breakpoints are lost. |
 | Testing and CI — repeatable parallel tests and instant state restoration | Use the [CI guide](ci-quickstart.md) to [compare worker counts (#1020)](https://github.com/aglose/apksim/issues/1020) on a public suite. Or [test two independent replays (#1021)](https://github.com/aglose/apksim/issues/1021) from one checkpoint. |
 | Device and OS simulation — reproducible device conditions | Test [recovery from an interrupted read (#1022)](https://github.com/aglose/apksim/issues/1022) with a [scripted BLE peripheral](ble.md). Or [check for duplicate results (#1023)](https://github.com/aglose/apksim/issues/1023) after switching apps in [apksim os](multi-app.md). |
