@@ -17,7 +17,7 @@ hardware or system behavior outside apksim's coverage.
    time from tests. Use an existing green run on the same revision if available.
 2. Pin a published [apksim release](https://github.com/aglose/apksim/releases) by version. Check the installed
    `instrument.py --help` for `--workers` and `--suites`, and check `throughput.py --help` for `--compare-xml`.
-   Releases through 0.98.0 lack the packaged benchmark. If a tool is missing, use a compatible release or keep
+   Releases through 0.99.0 lack the packaged benchmark. If a tool is missing, use a compatible release or keep
    the existing runner and report what is missing.
    Never assume the latest tag contains changes seen on main.
 3. Build once. A typical app uses `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`. Inspect the

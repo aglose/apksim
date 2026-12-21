@@ -23,7 +23,7 @@ An agent can read the [standalone instructions](skills/apksim-ci/SKILL.md) direc
 
 1. Choose a [release](https://github.com/aglose/apksim/releases) containing this guide and `throughput.py`.
    Copy the workflow from that release tag and match the app's JDK, Gradle tasks, variants and APK paths.
-   Use the same version for the runner. Releases through 0.98.0 predate the packaged benchmark.
+   Use the same version for the runner. Releases through 0.99.0 predate the packaged benchmark.
    If a library instruments itself, supply its test APK twice. For one suite on a Mac, remove the library
    task, copy and suite line from the second recipe.
 2. Once the workflow is on the default branch, select **Actions → Run workflow** and enter the version
