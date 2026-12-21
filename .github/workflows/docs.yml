@@ -30,6 +30,7 @@ on:
       - 'docs/**'
       - 'website/**'
       - 'scripts/docs-site.py'
+      - 'scripts/ci-recipes-check.py'
       - 'scripts/compatibility*.py'
       - 'scripts/corpus_journeys.py'
       - 'scripts/journey.py'
@@ -43,6 +44,7 @@ on:
       - 'docs/**'
       - 'website/**'
       - 'scripts/docs-site.py'
+      - 'scripts/ci-recipes-check.py'
       - 'scripts/compatibility*.py'
       - 'scripts/corpus_journeys.py'
       - 'scripts/journey.py'
@@ -88,6 +90,8 @@ jobs:
           cache: pip
           cache-dependency-path: website/requirements.txt
       - run: pip install -r website/requirements.txt
+      - name: Check app CI recipes and agent instructions
+        run: python3 scripts/ci-recipes-check.py
       - name: Check compatibility report validation and page generation
         run: python3 scripts/compatibility-check.py
       - name: Check playground downloads with local fixtures

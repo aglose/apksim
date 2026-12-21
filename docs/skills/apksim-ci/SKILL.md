@@ -16,8 +16,9 @@ hardware or system behavior outside apksim's coverage.
    multiplicity), skips, failures, retries, wall time, CPU and memory where available. Separate build and setup
    time from tests. Use an existing green run on the same revision if available.
 2. Pin a published [apksim release](https://github.com/aglose/apksim/releases) by version. Check the installed
-   `instrument.py --help` for `--workers` and `--suites`, and run `throughput.py --machine`. For older releases
-   missing these tools, use a compatible release or keep the existing runner and report what is missing.
+   `instrument.py --help` for `--workers` and `--suites`, and check `throughput.py --help` for `--compare-xml`.
+   Releases through 0.98.0 lack the packaged benchmark. If a tool is missing, use a compatible release or keep
+   the existing runner and report what is missing.
    Never assume the latest tag contains changes seen on main.
 3. Build once. A typical app uses `./gradlew :app:assembleDebug :app:assembleDebugAndroidTest`. Inspect the
    actual outputs under `build/outputs/apk/`. Pass APP.apk then TEST.apk. When a library's test APK instruments
@@ -33,11 +34,15 @@ on hosted Linux, hosted Mac or a dedicated Mac. Start alongside the current chec
 other CI systems. Keep the CI token read-only and protect artifacts containing screenshots and logs.
 
 Run these examples from a directory containing the APKs. Set `APKSIM_VERSION` to the pinned number without v.
-On an Apple Silicon Mac with the default install.sh layout and Python 3:
+Use a green reference, preserving any existing isolation requirements. The recipes default to one process
+per suite. On an Apple Silicon Mac with Python 3, locate the pinned installation via its executable
+(set `APKSIM_BIN_PATH` to that file if it is outside PATH):
 
 ```bash
-scripts="$HOME/.local/share/apksim/$APKSIM_VERSION/scripts"
-python3 "$scripts/instrument.py" app.apk test.apk --workers auto --xml results/junit.xml --bundles results/bundles
+binary="${APKSIM_BIN_PATH:-$(command -v apksim)}"
+"$binary" --version  # check against APKSIM_VERSION
+scripts="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).resolve().parent / "scripts")' "$binary")"
+python3 "$scripts/instrument.py" app.apk test.apk --shards 1 --xml results/reference.xml --bundles results/bundles
 ```
 
 On Linux, run one container for the job. Persist the timings directory between successful jobs of the same runner
@@ -46,14 +51,14 @@ type and version. Keep app data out of the cache.
 ```bash
 image="ghcr.io/aglose/apksim:$APKSIM_VERSION"
 docker run --rm --init -v "$PWD:/work" -e APKSIM_TIMINGS=/work/timings \
-  --entrypoint instrument.py "$image" app.apk test.apk --workers auto --xml results/junit.xml --bundles results/bundles
+  --entrypoint instrument.py "$image" app.apk test.apk --shards 1 --xml results/reference.xml --bundles results/bundles
 ```
 
-For several suites, replace `app.apk test.apk --workers auto` with `--suites suites.txt`. Name each suite once.
-For example, if core tests need their original order:
+For several suites, replace `app.apk test.apk --shards 1` with `--suites suites.txt`. Name each suite once.
+Start with a reference manifest, then try workers on the longest independent suite.
 
 ```text
-app: app.apk test.apk --workers auto
+app: app.apk test.apk --shards 1
 core: core.apk core.apk --shards 1
 ```
 
@@ -81,8 +86,24 @@ docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py "$image" \
   investigate state leaks and keep parallelism in independent suites. Never drop tests to improve the score.
 - Read the runner's `limit` line. Try more workers if cores sit idle with queued work, fewer under memory or CPU
   pressure. When one test dominates, inspect its waits. Keep real-time assertions intact.
-- The benchmark disables remembered times. Confirm the winning configuration with ordinary `instrument.py` runs
-  of the whole workload, once fresh and at least three times with timing history. Compare median wall time,
-  range, CPU and memory. Prefer the fastest configuration that preserves results within the runner's budget.
-- Leave the exact command, pinned version, runner, timings cache, report paths and before/after measurements
-  in the app's CI docs. State which checks still need a device and how to revert to the previous schedule.
+
+## Verify the CI schedule
+
+The benchmark disables remembered times. The single-suite workflow's `verify-auto` and `verify-4` modes
+check the actual worker runs. For other jobs, keep the reference XML. Run the same APKs with `--workers auto`
+or the winning count on the target suites. Keep order-sensitive suites on `--shards 1`. Start with an empty
+`APKSIM_TIMINGS` directory, then reuse it for three repeats. Save each report separately. Require each
+command to succeed, then compare all four reports. For multiple suites compare merged reports with the same
+suite names. From the APK directory:
+
+```bash
+# Mac
+python3 "$scripts/throughput.py" --compare-xml results/reference.xml results/fresh.xml results/repeat1.xml results/repeat2.xml results/repeat3.xml
+# Linux
+docker run --rm -v "$PWD:/work" --entrypoint throughput.py "$image" --compare-xml \
+  results/reference.xml results/fresh.xml results/repeat1.xml results/repeat2.xml results/repeat3.xml
+```
+
+Reject a mismatch, including changed skips or multiplicity. Compare median wall time, range, CPU and memory.
+Leave the fastest verified command, pinned version, runner, timings cache, report paths and before/after
+measurements in the app's CI docs. State which checks need a device and how to revert to the previous schedule.

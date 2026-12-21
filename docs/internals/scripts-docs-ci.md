@@ -30,7 +30,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `instrument.py` against a stand-in apksim, and `.github/workflows/throughput.yml` on GitHub's runners, by hand; docs/parallel.md "Measuring a machine").
   `docs/ci-quickstart.md` links the app-side `docs/skills/apksim-ci/SKILL.md` and both example workflows. Its nav
   entry puts it in the site's generated llms.txt when the release becomes latest. `docs/examples/device-tests.yml`
-  runs one suite on Linux and optionally compares worker counts after the test gate.
+  starts with one process on Linux and optionally compares worker counts after the test gate. Its verify modes
+  use `throughput.py --compare-xml` to check a fresh run and three runs with remembered timings against the
+  reference by suite, class, method and outcome, including repeats. The docs job runs `ci-recipes-check.py`
+  on both workflows and the skill (YAML, Bash syntax and the runner options).
   `docs/examples/parallel-tests.yml` shows a multi-suite job on a hosted Mac, a persistent Mac or a Linux runner
   (docs/parallel.md "Runner recipes"). The experiment and the remaining measurements are in docs/throughput-plan.md.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,

@@ -499,6 +499,16 @@ recommendation. Older JSON without the outcome digest still gives a table. Use `
 XML with your existing CI job. The benchmark reports test failures but only a missing or empty test result
 makes a measured run fail the command. Keep `instrument.py` as the test gate.
 
+Confirm the chosen schedule with the same APKs and normal timing history. Save the reference XML, start
+with an empty timings directory and repeat with the times saved by the first worker run.
+
+```bash
+scripts/throughput.py --compare-xml reference.xml fresh.xml repeat1.xml repeat2.xml repeat3.xml
+```
+
+Use single-suite or merged `instrument.py` reports with the same suite names. The command fails on an empty,
+incomplete, failed or retried run and names missing or extra outcomes, including changes in skip status.
+
 `--wrap CMD` runs each under a lock or `nice`. `--help` has the
 rest, and what each column is made of. `.github/workflows/throughput.yml` (by hand) measures the test app's suite on
 GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners. Its default includes workers. The local

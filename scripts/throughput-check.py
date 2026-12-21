@@ -106,6 +106,29 @@ def comparable(tmp):
     assert outcome(("a", "<error/>"))[1] == {"C#a": "failed"}
 
 
+def reports(tmp):
+    def report(name, *tests, suite="app"):
+        path = os.path.join(tmp, name + ".xml")
+        with open(path, "w") as f:
+            f.write(f'<testsuites tests="{len(tests)}"><testsuite name="{suite}" tests="{len(tests)}">'
+                    + "".join(f'<testcase classname="C" name="{m}">{result}</testcase>' for m, result in tests)
+                    + "</testsuite></testsuites>")
+        return path
+
+    a, b = ("a", ""), ("b", "<skipped/>")
+    base = report("base", a, b)
+    same = report("same", b, a)
+    assert "matched all 2" in run("--compare-xml", base, same)
+    out = run("--compare-xml", base, same, report("duplicate", a, a), status=1)
+    assert "missing 1 x app C#b (skipped)" in out and "extra 1 x app C#a (passed)" in out
+    retry = '<properties><property name="apksim.retried" value="1"/></properties>'
+    for bad in (report("empty"), report("skip", a, ("b", "")), report("suite", a, b, suite="other"),
+                report("failure", ("a", "<failure/>"), b), report("retry", ("a", retry), b)):
+        run("--compare-xml", base, bad, status=1)
+        run("--compare-xml", bad, base, status=1)
+    run("--compare-xml", base, status=2)
+
+
 def workers(tmp):
     """Exercise the worker protocol with instrument-check's stand-in, including automatic sizing."""
     path = os.path.join(tmp, "workers.json")
@@ -300,7 +323,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--fake-docker"]:
         fake_docker()
     else:
-        for check in (limits, comparable, workers, errors, retries, signals, containers, grid):
+        for check in (limits, comparable, reports, workers, errors, retries, signals, containers, grid):
             with tempfile.TemporaryDirectory(prefix="throughput-check-") as tmp:
                 t0 = time.time()
                 check(tmp)

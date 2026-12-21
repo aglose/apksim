@@ -39,6 +39,7 @@ The first launch builds a startup cache in the background. See the [quick start]
 
 ## Speed up Android tests in CI
 
+Choose a release that includes `throughput.py` (releases through 0.98.0 lack it).
 Give your coding agent this prompt from the app repository:
 
 > Follow https://raw.githubusercontent.com/aglose/apksim/main/docs/skills/apksim-ci/SKILL.md to add apksim
