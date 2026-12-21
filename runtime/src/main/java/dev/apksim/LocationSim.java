@@ -66,6 +66,12 @@ final class LocationSim {
     }
   }
 
+  private static volatile java.util.function.Consumer<Location> observer;
+
+  static void setObserver(java.util.function.Consumer<Location> obs) {
+    observer = obs;
+  }
+
   /** location LAT LNG | location run|bike|drive | location gpx FILE | location none | location (current). */
   String run(String[] a) {
     String op = a.length > 1 ? a[1] : "";
@@ -78,6 +84,8 @@ final class LocationSim {
         route = null;
         fixed = null;
         for (String p : PROVIDERS) shadow.setProviderEnabled(p, false);
+        var obs = observer;
+        if (obs != null) obs.accept(null);
         return "ok";
       }
       case "run", "bike", "drive" -> {
@@ -109,7 +117,7 @@ final class LocationSim {
           double[] point = {Double.parseDouble(parts[0]), Double.parseDouble(parts[1])};
           route = null;
           fixed = point;
-          lastFix = 0;
+          lastFix = SystemClock.uptimeMillis() - 1000;
           tick();
           return "ok";
         } catch (RuntimeException e) {
@@ -125,7 +133,7 @@ final class LocationSim {
     fixed = null;
     routeSeconds = Math.max(1, points.get(points.size() - 1)[2]);
     routeStart = SystemClock.uptimeMillis();
-    lastFix = 0;
+    lastFix = routeStart - 1000;
     tick();
     return String.format(Locale.ROOT, "moving: %d points, %.0f s a loop", points.size(), routeSeconds);
   }
@@ -138,6 +146,8 @@ final class LocationSim {
       copy.setProvider(p);
       shadow.simulateLocation(copy);
     }
+    var obs = observer;
+    if (obs != null) obs.accept(l);
   }
 
   private static Location fix(double lat, double lng) {
