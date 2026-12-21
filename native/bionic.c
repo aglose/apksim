@@ -1078,6 +1078,12 @@ static int s_sched_cpucount(size_t size, const unsigned char *set) {
   for (size_t i = 0; i < size; i++) n += __builtin_popcount(set[i]);
   return n;
 }
+// The processor this thread runs on, below the number sysconf gives. getcpu's node is the only one there is.
+static int s_sched_getcpu(void) {
+  size_t cpu = 0;
+  long n = sysconf(_SC_NPROCESSORS_CONF);
+  return pthread_cpu_number_np(&cpu) || (n > 0 && cpu >= (size_t)n) ? 0 : (int)cpu;
+}
 static int s_getschedparam(pthread_t t, int *policy, int *param) {
   if (policy) *policy = 0;
   if (param) *param = 0;
@@ -1119,6 +1125,9 @@ static void to_astat(const struct stat *s, AStat *a) {
   a->st_mtim = s->st_mtimespec;
   a->st_ctim = s->st_ctimespec;
 }
+
+_Static_assert(sizeof(AStat) == 128, "bionic's struct stat on arm64");
+void bionic_stat_to_android(const struct stat *s, void *a) { to_astat(s, a); }
 
 static int s_stat(const char *p, AStat *a) {
   struct stat s;
@@ -1814,7 +1823,7 @@ static const Entry table[] = {
     E("sem_clockwait", s_sem_clockwait), E("sem_getvalue", s_sem_getvalue), E("sem_open", s_sem_open), E("sem_close", s_sem_close),
     E("sem_unlink", s_sem_unlink),
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
-    E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount),
+    E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount), E("sched_getcpu", s_sched_getcpu),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),

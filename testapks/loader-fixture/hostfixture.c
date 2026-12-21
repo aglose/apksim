@@ -83,6 +83,12 @@ const char *check_numbers(void) {
   volatile double zero = 0, nothing = NAN;
   if (ilogb(zero) != FP_ILOGB0 || ilogb(nothing) != FP_ILOGBNAN || ilogbf((float)zero) != FP_ILOGB0) FAIL("ilogb(0) is %d, of NAN %d", ilogb(zero), ilogb(nothing));
   if (ilogb(1024) != 10 || ilogbf(0.5f) != -1) FAIL("ilogb(1024) is %d", ilogb(1024));
+  // A half goes away from zero, and a fraction a double cannot hold beside its integer counts.
+  volatile long double wide[] = {0.5L, -2.5L, 0.4999999999999999999999999L, 4611686018427387904.5L, -9223372036854775807.6L, 0x1p-16000L, 1e30L};
+  static const long long nearest[] = {1, -3, 0, 4611686018427387905LL, LLONG_MIN, 0, LLONG_MAX};
+  for (size_t i = 0; i < sizeof nearest / sizeof nearest[0]; i++) {
+    if (llroundl(wide[i]) != nearest[i] || lroundl(wide[i]) != nearest[i]) FAIL("llroundl of number %zu is %lld", i, llroundl(wide[i]));
+  }
   static const int modes[] = {FE_UPWARD, FE_DOWNWARD, FE_TOWARDZERO, FE_TONEAREST};
   static const double up[] = {2, 1, 1, 1}, down[] = {-1, -2, -1, -1};
   volatile double plus = 1.2, minus = -1.2;

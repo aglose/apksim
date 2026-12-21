@@ -273,7 +273,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   EGL diagnostic and exit 10. Before, Impeller used a NULL config after the EGL stubs failed (SIGSEGV).
   Other missing imports include
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
-  in some apps also `__poll_chk`, `sched_getcpu` and `libvulkan.so`'s
+  in some apps also `__poll_chk` and `libvulkan.so`'s
   `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
@@ -326,6 +326,24 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ended in a negative length, `%.*s` read up to the NUL), and `fprintf` has no 4 KB limit any more. `ptrace` is 0 for PTRACE_TRACEME (macOS's 0 is PT_TRACE_ME, which
   stops the process at signals) and EPERM otherwise; on Linux PTRACE_TRACEME is 0 too, in the app's process only (the
   launcher would be its tracer and the first signal would stop it), and the rest is the kernel's. `%ls` of other than ASCII on Linux is glibc's, by the process's locale.
+- The processors' files (issue 1045, Mac only): ONNX Runtime 1.22 ended the process as its library loaded. Its static
+  initializer asks cpuinfo (XNNPACK's and PyTorch's too) about the processors and logs a failure before any logger exists;
+  that throws, and nothing catches it. cpuinfo gives up without `/sys/devices/system/cpu/possible` and `present`, and then
+  without `/proc/cpuinfo`: each alone still ended it. `libdevicepaths` answers for both now (storage-and-device.md
+  "The processors' files"). Checked with ONNX Runtime 1.22.0 (1.22.2 is not on Maven Central) in a throwaway app that runs a
+  matrix product on XNNPACK: exit 134 before, the right answer after. The missing imports of the
+  same log were not the cause (with them stubbed it runs), and are there now:
+  - `sched_getcpu` and the getcpu system call (the processor macOS names, below sysconf's count); `lroundl`, `llroundl`
+    (x86_64 Linux too: a long double is an IEEE quad); `nftw`, `ftw` and their 64 forms on both hosts (the callback gets
+    bionic's `struct stat`, and bionic's FTW_ numbers, where glibc has others).
+  - `process_vm_readv` and `process_vm_writev`, and their system calls 270 and 271, for the process's own memory (another
+    process: EPERM). libunwind asks this way whether an address can be read: EFAULT, not a fault. Newer ones, and Abseil,
+    ask `rt_sigprocmask` with a `how` of ~0: EFAULT for an address that cannot be read, else EINVAL.
+  - `processorfixture.c` / `NativeLoaderTest.theProcessorsFilesAreThere`, `javaReadsTheSameProcessors`,
+    `aLibraryCanAskWhetherAnAddressIsReadable`, `nftwAndFtwWalkAsAndroids`; `numbersAndLongDoublesAreAndroids` for `lroundl`.
+  - Not done: `getauxval(AT_HWCAP)` is still 0, so a library that asks it (cpuinfo on arm64) sees no optional CPU
+    features. A host function bound as it is (`strtol`) does not reach a copy of errno's address the caller took before the
+    call (clang keeps `__errno()`'s answer): `errno = 0; strtol(...); errno == ERANGE` in one function reads 0 on the Mac.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's

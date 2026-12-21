@@ -3,6 +3,10 @@
 // utsname 1280 against 390) or took Linux's flags, signal and resource numbers for others.
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -12,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include "elfloader.h"
@@ -247,6 +252,38 @@ static int s_getresgid(gid_t *r, gid_t *e, gid_t *s) { *r = *e = *s = getgid(); 
 static int s_setfsuid(uid_t u) { (void)u; return (int)getuid(); }
 static int s_setfsgid(gid_t g) { (void)g; return (int)getgid(); }
 
+// ---------------------------------------------------------------- process_vm_readv, process_vm_writev
+// Of this process only, as an app may (any other is EPERM). Libraries ask for their own memory to find out whether an
+// address can be read: LLVM's libunwind does at the end of each C++ unwind, and a bad one is EFAULT, not a fault.
+static long own_memory(int pid, const struct iovec *to, unsigned long to_n, const struct iovec *from, unsigned long from_n,
+                       const struct iovec *remote, unsigned long flags) {
+  if (flags || to_n > IOV_MAX || from_n > IOV_MAX) return fail(EINVAL);
+  if (pid != getpid()) return fail(kill(pid, 0) && errno == ESRCH ? ESRCH : EPERM);
+  long done = 0;
+  size_t t = 0, f = 0, t_at = 0, f_at = 0;
+  while (t < to_n && f < from_n) {
+    size_t left = to[t].iov_len - t_at, n = from[f].iov_len - f_at;
+    if (!left) { t++, t_at = 0; continue; }
+    if (!n) { f++, f_at = 0; continue; }
+    // A page of the other side at a time: the kernel answers with what came before the first it cannot reach.
+    uintptr_t other = remote == to ? (uintptr_t)to[t].iov_base + t_at : (uintptr_t)from[f].iov_base + f_at;
+    size_t page = 16384 - (other & 16383);
+    if (n > left) n = left;
+    if (n > page) n = page;
+    mach_vm_size_t got = 0;
+    if (mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)from[f].iov_base + f_at, n,
+                               (mach_vm_address_t)to[t].iov_base + t_at, &got)) return done ? done : fail(EFAULT);
+    done += (long)n, t_at += n, f_at += n;
+  }
+  return done;
+}
+static long s_process_vm_readv(int pid, const struct iovec *l, unsigned long ln, const struct iovec *r, unsigned long rn, unsigned long flags) {
+  return own_memory(pid, l, ln, r, rn, r, flags);
+}
+static long s_process_vm_writev(int pid, const struct iovec *l, unsigned long ln, const struct iovec *r, unsigned long rn, unsigned long flags) {
+  return own_memory(pid, r, rn, l, ln, r, flags);
+}
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *sys_lookup(const char *name) {
@@ -262,6 +299,7 @@ void *sys_lookup(const char *name) {
       E("sendfile", s_sendfile), E("sendfile64", s_sendfile),
       E("tcgetattr", s_no_terminal), E("tcsetattr", s_no_terminal),
       E("sigaltstack", s_sigaltstack),
+      E("process_vm_readv", s_process_vm_readv), E("process_vm_writev", s_process_vm_writev),
       E("setresuid", s_setresuid), E("setresgid", s_setresgid), E("getresuid", s_getresuid), E("getresgid", s_getresgid),
       E("setfsuid", s_setfsuid), E("setfsgid", s_setfsgid),
   };

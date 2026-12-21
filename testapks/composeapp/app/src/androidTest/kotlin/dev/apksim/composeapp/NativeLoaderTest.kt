@@ -4,6 +4,8 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -244,6 +246,32 @@ class NativeLoaderTest {
   @Test fun aLibraryReadsItsOwnProcessInProc() = assertEquals("ok", libc("proc"))
 
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
+
+  // What cpuinfo (ONNX Runtime, XNNPACK, PyTorch) reads as its library loads, and gives up without: the processors'
+  // lists in /sys and /proc/cpuinfo, through open, stdio, opendir and system calls (processorfixture.c; issue 1045).
+  @Test fun theProcessorsFilesAreThere() = assertEquals("ok", libc("processors"))
+
+  // The same files for Java code, saying the number of processors the runtime does. Linux's own files may list more
+  // than a container or a cpuset gives the process.
+  @Test fun javaReadsTheSameProcessors() {
+    val n = Runtime.getRuntime().availableProcessors()
+    val dir = File("/sys/devices/system/cpu")
+    val folders = dir.listFiles { f -> f.name.matches(Regex("cpu[0-9]+")) }.orEmpty().size
+    val blocks = File("/proc/cpuinfo").readLines().count { it.startsWith("processor\t") }
+    assertTrue("$folders folders, $blocks blocks, $n processors", folders >= n && blocks >= n)
+    assertEquals("/sys/devices/system/cpu/online", File(dir, "online").canonicalPath)
+    if (!mac) return
+    assertEquals(listOf(n, n), listOf(folders, blocks))
+    val all = if (n > 1) "0-${n - 1}" else "0"
+    for (name in listOf("possible", "present", "online")) assertEquals(name, all, File(dir, name).readText().trim())
+    assertThrows(IOException::class.java) { File(dir, "online").writeText("0") }
+  }
+
+  // process_vm_readv and rt_sigprocmask as libunwind and Abseil use them, to ask whether an address can be read.
+  @Test fun aLibraryCanAskWhetherAnAddressIsReadable() = assertEquals("ok", libc("ownMemory"))
+
+  // nftw's struct stat (macOS) and FTW_ numbers (glibc).
+  @Test fun nftwAndFtwWalkAsAndroids() = assertEquals("ok", libc("walk"))
 
   // Overloaded natives bound by their long JNI names, one naming a nested class (LoaderFixture$Callback, spelled
   // _00024 in the symbol): the binder compared against an unescaped '$' and left it unbound (issue 813).

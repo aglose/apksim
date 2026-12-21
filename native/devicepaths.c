@@ -18,7 +18,7 @@
 // the mapping).
 //
 // The same calls serve the files of /proc an app reads about itself ("/proc" below): a Mac has none, and Linux's
-// describe the JVM.
+// describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below).
 #include <jni.h>
 #include <errno.h>
 #include <limits.h>
@@ -67,7 +67,8 @@ static char skel_real[PATH_MAX];
 static size_t skel_real_len;
 static volatile int active;
 
-// /proc on a Mac: a folder with proc/self and its files, empty, for what only looks (map_proc); "" before the first look.
+// /proc on a Mac: a folder with proc/self and its files, empty, for what only looks (map_proc), and beside it
+// sys/devices/system/cpu; "" before the first look.
 static volatile int proc_on;
 static char proc_root[PATH_MAX];
 static size_t proc_root_len;
@@ -85,10 +86,16 @@ static int device_path(const char *p) {
   return p && p[0] == '/' && (under(p, "/storage") || under(p, "/sdcard") || under(p, "/mnt/sdcard"));
 }
 
-/** Whether this call's path is one under /proc that is served here: none on Linux, which has its own. */
+#define CPU_DIR "/sys/devices/system/cpu"
+#ifdef __APPLE__
+/** Whether [p] is in one of the kernel's folders a Mac lacks and this library has: /proc and the processors'. */
+static int kernels(const char *p) { return under(p, "/proc") || under(p, CPU_DIR); }
+#endif
+
+/** Whether this call's path is one of the kernel's that is served here: none on Linux, which has its own. */
 static int proc_path(const char *p) {
 #ifdef __APPLE__
-  return proc_on && p && p[0] == '/' && under(p, "/proc");
+  return proc_on && p && p[0] == '/' && kernels(p);
 #else
   (void)p;
   return 0;
@@ -292,7 +299,7 @@ static int app_uid;
 #ifdef __APPLE__
 static long long proc_start_native;  // the same moment on the clock the app's native code reads (bionic.c clock_a2d)
 static long long mem_total_kb, mem_available_kb, mem_free_kb;
-static int proc_cpus;
+static int proc_cpus;                // Runtime.availableProcessors()
 #endif
 #define PROC_MAX 32768
 static char proc_buf[PROC_MAX];  // under proc_lock: on the stack it would be in the frame of every open
@@ -433,21 +440,86 @@ static int proc_folder(void) {
   return ok;
 }
 
-/** [p], under /proc, in the folder that stands for it. */
+// The processors. Native libraries count on Linux's lists of them in /sys/devices/system/cpu: cpuinfo (in ONNX Runtime,
+// XNNPACK, PyTorch) gives up without the possible and present ones or without /proc/cpuinfo, and ONNX Runtime 1.22's
+// static initializer then ended the process (issue 1045). They never change, so unlike /proc's these files hold their
+// text, in the same folder, written at the first look at one of them. Possible and present are all the processors sysconf
+// and sched_getcpu have here, one package, no hyperthreads; online are those /proc/cpuinfo has, fewer only under
+// -XX:ActiveProcessorCount. Not there: cpufreq (Apple Silicon has no such numbers to give), caches, cpuidle.
+
+/** The file [path] with [text]. A process that started its JVM again in place (standby.c nativeExec) finds the last one's. */
+static int cpu_file(const char *path, const char *text) {
+  char b[PATH_MAX];
+  if (!join(b, proc_root, proc_root_len, path)) return 0;
+  unlink(b);
+  int fd = open(b, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0444);
+  if (fd < 0) return 0;
+  size_t n = strlen(text);
+  int ok = write(fd, text, n) == (ssize_t)n;
+  return close(fd) == 0 && ok;
+}
+static int cpu_subfolder(const char *path) {
+  char b[PATH_MAX];
+  return join(b, proc_root, proc_root_len, path) && (mkdir(b, 0755) == 0 || errno == EEXIST);
+}
+/** Processors [from] to [to] as the kernel lists them: "0-7", "0" for one, an empty line for none. */
+static void cpu_list(char *out, size_t size, long from, long to) {
+  if (to > from) snprintf(out, size, "%ld-%ld\n", from, to);
+  else if (to == from) snprintf(out, size, "%ld\n", from);
+  else snprintf(out, size, "\n");
+}
+static int cpu_files(void) {
+  long on = proc_cpus > 0 ? proc_cpus : 1, n = sysconf(_SC_NPROCESSORS_CONF);
+  if (n < on) n = on;
+  char all[48], online[48], offline[48], last[24], own[24], path[128];
+  cpu_list(all, sizeof all, 0, n - 1);
+  cpu_list(online, sizeof online, 0, on - 1);
+  cpu_list(offline, sizeof offline, on, n - 1);
+  snprintf(last, sizeof last, "%ld\n", n - 1);
+  int ok = cpu_subfolder("/sys") && cpu_subfolder("/sys/devices") && cpu_subfolder("/sys/devices/system") && cpu_subfolder(CPU_DIR) &&
+           cpu_file(CPU_DIR "/possible", all) && cpu_file(CPU_DIR "/present", all) && cpu_file(CPU_DIR "/online", online) &&
+           cpu_file(CPU_DIR "/offline", offline) && cpu_file(CPU_DIR "/kernel_max", last);
+  for (long i = 0; ok && i < n; i++) {
+    size_t dir = (size_t)snprintf(path, sizeof path, CPU_DIR "/cpu%ld", i);
+    ok = cpu_subfolder(path);
+    snprintf(path + dir, sizeof path - dir, "/topology");
+    ok = ok && cpu_subfolder(path);
+    snprintf(own, sizeof own, "%ld\n", i);
+    const char *const files[][2] = {{"physical_package_id", "0\n"}, {"core_id", own}, {"core_siblings_list", all},
+                                    {"package_cpus_list", all}, {"thread_siblings_list", own}, {"core_cpus_list", own}};
+    for (size_t k = 0; ok && k < sizeof files / sizeof files[0]; k++) {
+      snprintf(path + dir, sizeof path - dir, "/topology/%s", files[k][0]);
+      ok = cpu_file(path, files[k][1]);
+    }
+  }
+  if (!ok) fprintf(stderr, "[apksim] could not write the processors' files (" CPU_DIR ") in %s\n", proc_root);
+  return ok;
+}
+/** Whether they are there: made once, below proc_folder's. */
+static int cpu_folder(void) {
+  static int tried, made;
+  pthread_mutex_lock(&proc_lock);
+  if (!tried) tried = 1, made = cpu_files();
+  int ok = made;
+  pthread_mutex_unlock(&proc_lock);
+  return ok;
+}
+
+/** [p], a proc_path, in the folder that stands for it. */
 static const char *map_proc(const char *p, char *buf) {
   char f[PATH_MAX];
   if (!fold(p, f)) return p;
-  if (!under(f, "/proc")) {  // climbed out
+  if (!kernels(f)) {  // climbed out
     memcpy(buf, f, strlen(f) + 1);
     return buf;
   }
-  return proc_folder() && join(buf, proc_root, proc_root_len, f) ? buf : p;
+  return proc_folder() && (!under(f, CPU_DIR) || cpu_folder()) && join(buf, proc_root, proc_root_len, f) ? buf : p;
 }
 
-/** Whether [p] is under /proc, where a call that would change something is refused: 1 with errno set. */
+/** Whether [p] is one of the kernel's files or folders (proc_path), where a call that would change something is refused: 1 with errno set. */
 static int proc_refuses(const char *p) {
   char f[PATH_MAX];
-  if (!proc_path(p) || !fold(p, f) || !under(f, "/proc")) return 0;
+  if (!proc_path(p) || !fold(p, f) || !kernels(f)) return 0;
   errno = EACCES;
   return 1;
 }
@@ -529,7 +601,7 @@ static int proc_served(int fd, const char *p, int flags, const void *caller) {
 }
 #endif
 
-// One path argument, the call's own return type and arguments. W: a call that changes what is there, -1 under /proc.
+// One path argument, the call's own return type and arguments. W: a call that changes what is there, -1 for the kernel's (proc_refuses).
 #ifdef __APPLE__
 #define WRAPW1(ret, name, params, args)                                                                            \
   static ret dp_##name params {                                                                                 \
@@ -834,7 +906,7 @@ INTERPOSE(dp_renameatx_np, renameatx_np)
 static int dp_clonefile(const char *p, const char *q, uint32_t f) {
   char b1[PATH_MAX], b2[PATH_MAX];
   if (proc_refuses(q)) return -1;
-  if (proc_file(p)) return errno = ENOTSUP, -1;  // the empty file: the caller then copies what it reads
+  if (proc_path(p)) return errno = ENOTSUP, -1;  // an empty or a read-only file: the caller then copies what it reads
   return clonefile(map(p, b1), map(q, b2), f);
 }
 INTERPOSE(dp_clonefile, clonefile)
@@ -1223,8 +1295,8 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativeMap(JNIEnv *env, jc
 }
 
 /**
- * The app's process, for /proc: its name, uid and start ([startMs] on SystemClock.elapsedRealtime), and on a Mac the
- * memory and processors the app is told of and [folder] (absolute, its parent exists) for the files. [starts]: it starts
+ * The app's process, for /proc: its name, uid and start ([startMs] on SystemClock.elapsedRealtime), and on a Mac (for
+ * the processors' files in /sys too) the memory and processors the app is told of and [folder] (absolute, its parent exists) for the files. [starts]: it starts
  * now, before an app's first code and at each test's setup; else only what is known of it changed.
  */
 JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jclass c, jstring folder, jstring name, jint uid, jboolean starts,

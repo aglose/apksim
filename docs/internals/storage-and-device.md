@@ -96,6 +96,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - The name in brackets is the last 15 characters of the process name, as the runtime sets it.
   - Not there on a Mac (ENOENT, as before): `/proc/stat`, `uptime`, `loadavg` and `version`, which SELinux refuses an app on a device (there: EACCES;
     in the Linux image the host's can be read), and, though a device has them, `maps` (native hooking libraries would patch code by it), `smaps`, `limits`, `io`, `fd`, `task` and other processes. The same goes for every other name (but native code's `/proc/self/auxv`, which bionic.c answers), `cgroup`, `oom_score_adj` and `/proc/sys/kernel/random/boot_id` among them (whether an app may read those on a device was not checked). Fields nothing here knows are 0. With `APKSIM_DEVICE_PATHS=0` only `cmdline` is served (`SysFiles`).
+  - The processors' files (Mac only; Linux has its own): `/sys/devices/system/cpu` goes the same way as `/proc` (`kernels` in `devicepaths.c`; issue 1045; why,
+    native.md), from the same moment and with the same refusals. `possible`, `present`, `online`, `offline`, `kernel_max` and `cpuN/topology/` (one package,
+    no hyperthreads) hold their text, as it never changes: they are written in `device-proc/sys` at the first look at one of them, so a launch that reads
+    none pays nothing, and written again by a cold restart's JVM, which has the last one's PID and folder. `online` lists the processors of
+    `/proc/cpuinfo`, which are `Runtime.availableProcessors()`; `possible` and `present` list `sysconf`'s, which `sched_getcpu` stays below. They are the same
+    but under `-XX:ActiveProcessorCount`: then the files call the rest offline, while native code's `sysconf` still counts all as online. A `--sysfs` value for
+    one of these paths wins in Java code. The features in `/proc/cpuinfo` are those of `/proc/self/auxv` (`bionic.c` `open_auxv`): keep them the same.
+    Not there: `cpufreq` (Apple Silicon gives no such numbers), caches, `cpuidle`, the folders above `cpu`, and all of it with `APKSIM_DEVICE_PATHS=0`.
+    A path relative to a folder's descriptor (`unlinkat` after `opendir`) is not refused, here and in `/proc`: it changes the instance's own copy.
   - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc` (`hostfixture.c` `proc`) and the "proc:" line of `apksim://slot`
     (`slot-check.sh`: a running instance's static initializer and `attachBaseContext`); on a Mac in CI by `native-loader-check.sh` (`mac-native`). Not compared with a device.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,

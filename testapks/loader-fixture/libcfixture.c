@@ -413,6 +413,10 @@ const char *check_traceme(void);
 const char *check_proc(void);
 const char *check_text(const char *dir);
 const char *check_transfers(const char *dir);
+// processorfixture.c
+const char *check_processors(void);
+const char *check_own_memory(void);
+const char *check_walk(const char *dir);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
@@ -435,6 +439,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "proc")         ? check_proc()
                   : !strcmp(name, "text")         ? check_text(dir)
                   : !strcmp(name, "transfers")    ? check_transfers(dir)
+                  : !strcmp(name, "processors")   ? check_processors()
+                  : !strcmp(name, "ownMemory")    ? check_own_memory()
+                  : !strcmp(name, "walk")         ? check_walk(dir)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
                                                   : "no such check";
