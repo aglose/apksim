@@ -267,6 +267,10 @@ now applies; a SurfaceView's buffer is composited with the display's rotation, s
 A software producer can also lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
 size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
 This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
+A native worker may enter the next lock as the UI releases the texture. Rive immediately queries the
+canvas width even if the lock threw. For a previously active texture with a direct JNI caller, the
+shadow lets that late draw finish on a private 1x1 bitmap and drops the post. Java callers still get
+the released-surface exception. Frames locked before release also skip publishing after release.
 `SurfaceCanvasTest` checks the posted pixels and invalid lock calls. Hardware canvas locks remain unsupported.
 
 Two framework gaps this needed: a Surface made from a SurfaceTexture had no native object, so `isValid()` was false and

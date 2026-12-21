@@ -82,6 +82,20 @@ class SurfaceCanvasTest {
     }
   }
 
+  @Test fun releaseDuringDrawDiscardsTheFrameAndKeepsTheSurfaceInvalid() = withSurface { surface, view ->
+    val first = surface.lockCanvas(null)
+    first.drawColor(Color.RED)
+    surface.unlockCanvasAndPost(first)
+    val last = surface.lockCanvas(null)
+    last.drawColor(Color.BLUE)
+    surface.release()
+    surface.unlockCanvasAndPost(last)
+    val output = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+    view.draw(Canvas(output))
+    assertEquals(Color.RED, output.getPixel(24, 16))
+    assertThrows(IllegalStateException::class.java) { surface.lockCanvas(null) }
+  }
+
   @Test fun onlyTheLockedCanvasCanBePosted() = withSurface { surface, _ ->
     val canvas = surface.lockCanvas(null)
     assertThrows(IllegalArgumentException::class.java) { surface.lockCanvas(null) }

@@ -43,10 +43,19 @@ public class ShadowSimSurface extends ShadowNativeSurface {
   protected synchronized Canvas lockCanvas(Rect dirty) throws Surface.OutOfResourcesException {
     if (lockedCanvas != null) throw new IllegalArgumentException("Surface was already locked");
     SurfaceTexture texture = VideoSurfaces.textureOf(real);
+    boolean valid = texture != null && real.isValid();
+    int[] size = valid ? VideoSurfaces.bufferSize(texture) : null;
+    if (valid && size == null) size = VideoSurfaces.viewSize(texture);
+    // A native render thread can already be entering JNI when the UI thread releases the
+    // surface. Rive's Canvas fallback dereferences the result even when lockCanvas throws.
+    // Let that last frame finish offscreen. Never expose a stale buffer or revive the surface.
+    if (size == null && frames != null && (!valid || VideoSurfaces.viewOf(texture) == null) && nativeProducer()) {
+      if (dirty != null) dirty.set(0, 0, 1, 1);
+      lockedCanvas = new Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
+      return lockedCanvas;
+    }
     if (texture == null) return reflector(SurfaceReflector.class, real).lockCanvas(dirty);
-    if (!real.isValid()) throw new IllegalStateException("Surface has been released");
-    int[] size = VideoSurfaces.bufferSize(texture);
-    if (size == null) size = VideoSurfaces.viewSize(texture);
+    if (!valid) throw new IllegalStateException("Surface has been released");
     if (size == null || size[1] <= 0) throw new IllegalArgumentException("Surface has no size");
     // A new buffer has no preserved pixels. Android allows widening the dirty rect to the whole surface.
     // Rotate like SimEglRenderer: a full-size ARGB allocation per frame outruns native GC.
@@ -73,10 +82,18 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     }
     if (canvas != lockedCanvas) throw new IllegalArgumentException("Canvas was not locked by this surface");
     canvas.setBitmap(null);
-    VideoSurfaces.publish(lockedTexture, frames[next]);
+    if (lockedTexture != null && real.isValid()) VideoSurfaces.publish(lockedTexture, frames[next]);
     next = (next + 1) % frames.length;
     lockedTexture = null;
     lockedCanvas = null;
+  }
+
+  // Only on teardown. A direct call from a JNI-attached worker ends at Surface.lockCanvas.
+  // Java callers must still see the normal released-surface exception.
+  private static boolean nativeProducer() {
+    return StackWalker.getInstance().walk(stack -> stack.reduce((first, last) -> last)
+        .map(frame -> frame.getClassName().equals("android.view.Surface") && frame.getMethodName().equals("lockCanvas"))
+        .orElse(false));
   }
 
   private static boolean ours(long handle) {
