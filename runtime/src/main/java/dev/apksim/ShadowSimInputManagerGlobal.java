@@ -42,6 +42,7 @@ public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
       }
     }
 
+    KeyCharacterMap kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
     InputDevice virtualKeyboard = new InputDevice.Builder()
         .setId(KeyCharacterMap.VIRTUAL_KEYBOARD)
         .setName("Virtual")
@@ -49,6 +50,7 @@ public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
         .setExternal(false)
         .setSources(InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_DPAD | InputDevice.SOURCE_CLASS_BUTTON)
         .setKeyboardType(InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+        .setKeyCharacterMap(kcm)
         .setEnabled(true)
         .build();
 
@@ -58,6 +60,7 @@ public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
         .setDescriptor("apksim-touchscreen")
         .setExternal(false)
         .setSources(InputDevice.SOURCE_TOUCHSCREEN)
+        .setKeyCharacterMap(kcm)
         .setAssociatedDisplayId(Display.DEFAULT_DISPLAY)
         .setEnabled(true)
         .addMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHSCREEN, 0f, width - 1f, 0f, 0f, 0f)
@@ -68,5 +71,11 @@ public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
 
     devices.put(virtualKeyboard.getId(), virtualKeyboard);
     devices.put(touchscreen.getId(), touchscreen);
+  }
+
+  @Implementation
+  protected android.os.VibratorManager getInputDeviceVibratorManager(int deviceId) {
+    Application app = RuntimeEnvironment.getApplication();
+    return app != null ? app.getSystemService(android.os.VibratorManager.class) : null;
   }
 }

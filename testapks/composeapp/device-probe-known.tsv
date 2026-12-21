@@ -70,7 +70,6 @@ obj.context.isUiContext	activity	false	(a) an Activity says it is not a UI conte
 obj.deviceConfigurationInfo.reqInputFeatures	all	0	(b) by design: no hardware keyboard, as Configuration.keyboard says (the AVD has hw.keyboard=yes)
 obj.display.deviceProductInfo	all	null	(b) Display.getDeviceProductInfo is null, which the SDK documents for a display without product information
 obj.display.getDeviceProductInfo	all	null	(b) Display.getDeviceProductInfo is null, which the SDK documents for a display without product information
-obj.inputDevice	all	EXCEPTION:NoSuchElementException	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none (#956)
 obj.inputMethod	all	EXCEPTION:NoSuchElementException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
 obj.location.gps.hasNetworkRequirement	all	true	(b) the provider's properties are apksim's own, not this emulator's
 obj.location.network.hasBearingSupport	all	true	(b) the provider's properties are apksim's own, not this emulator's
@@ -126,7 +125,6 @@ static.Debug.getNativeHeapSize	all	0	(b) ART and native-heap statistics are 0 or
 static.Debug.getPss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getRss	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getRuntimeStats	all	empty	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
-static.InputDevice.getDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none (#956)
 static.Process.getExclusiveCores	all	null	(b) null where a device has an array (no exclusive cores either way)
 static.SmsManager.getDefaultSmsSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getActiveDataSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
@@ -203,7 +201,6 @@ svc.device_policy.isStatusBarDisabled	all	false	(b) for a device or profile owne
 svc.display.getDisplayTopology	all	null	(b) DisplayManager.getDisplayTopology is null (nullable in the SDK: a device without display topology)
 svc.euicc	all	android.telephony.euicc.EuiccManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
 svc.grammatical_inflection.getSystemGrammaticalGender	all	0	(b) a device throws SecurityException for the app (no permission); apksim answers 0
-svc.input.getInputDeviceIds	all	empty	(a) no input devices (InputDevice.getDeviceIds is empty): an app that asks for the touch screen's or keyboard's device gets none (#956)
 svc.input_method.getCurrentInputMethodInfo	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
 svc.input_method.getCurrentInputMethodSubtype	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
 svc.input_method.getEnabledInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
