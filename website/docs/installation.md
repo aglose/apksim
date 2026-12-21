@@ -15,7 +15,7 @@ brew trust aglose/apksim      # once: Homebrew 7 loads casks only from taps you 
 brew install apksim
 ```
 
-The cask leaves macOS quarantine in place. Homebrew still requires `brew trust` for the third-party tap.
+The Mac release is signed and notarized. The cask leaves macOS quarantine in place. Homebrew still requires `brew trust` for the third-party tap.
 
 `brew upgrade apksim` updates it, and `brew uninstall --zap apksim` removes it along with its data.
 
@@ -34,6 +34,16 @@ curl -fsSL https://raw.githubusercontent.com/aglose/apksim/main/install.sh | bas
 ```
 
 This installs the release into `~/.local/share/apksim` and links `~/.local/bin/apksim`.
+
+## Upgrading from 0.98.0 or earlier
+
+Quit running simulators before upgrading. The first launch of an installed release moves app data, caches and
+screenshots from `~/.apksim` to `~/Library/Application Support/apksim` on a Mac. It leaves droidsim's files in place.
+If you set `APKSIM_HOME`, apksim keeps using that folder and skips the move. Older versions selected with
+`apksim use` still look in the old folder by default.
+
+On a Mac, click the [stack icon in the menu bar](simulator-window.md#canvas) to show your app.
+Use `apksim --window front app.apk` to open a standalone window immediately.
 
 ## What gets installed
 
