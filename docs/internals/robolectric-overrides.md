@@ -247,8 +247,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   pre-generated `<Interface>$$ApksimReflector` class emitted into `android-all-flat.jar` by `FrameworkFlattener`
   (`b2-v15`, 359 `@ForType` interfaces, framed at Java 8 so JDK 24 CDS archives all 51 startup reflectors into shared
   RO pages) and isolates `ReflectorClassWriter`/ASM inside `Reflector$RuntimeGen` so ASM is never loaded on the fast
-  path. `FrameworkFlattener` also prunes duplicate `__robo_data__` / `$$robo$init()` / `$$robo$getData()` on unshadowed
-  subclasses (`roboDupPruned=12742`), and `scripts/relocate-libs.java` upgrades pre-Java-6 library classes (`< 50`) to
+  path. `FrameworkFlattener` (`b2-v17`) also prunes duplicate `__robo_data__` / `$$robo$init()` / `$$robo$getData()` on unshadowed
+  subclasses (`roboDupPruned=12742`), synthesizes `Activity.isUiContext()`, `isConfigurationContext()`, and
+  `getDisplay()` (keeping `Application.getDisplay()` throwing as on a device; `UiContextTest`), and `scripts/relocate-libs.java` upgrades pre-Java-6 library classes (`< 50`) to
   `V1_8` with `JSRInlinerAdapter` + `COMPUTE_FRAMES` so JDK 24 CDS archives `javax.inject`, `junit`, `hamcrest`,
   `sqlite4java`, and `asm`. Re-copy and re-apply at every Robolectric upgrade.
 
@@ -278,3 +279,11 @@ first call on the manager then crashed. The answers below were compared with an 
   the process.
 - `SystemServiceManagersTest` and `ServiceAnswersTest` in the test app's suite state the behaviour; the latter's
   `theHeadroomFollowsTheThermalStatus` needs apksim's `thermal` command and is skipped on a device.
+- Additional device-probe shadows: `LocalSockets.ShadowSimOs` / `ShadowSimParcelFileDescriptor` / `ShadowSimLinux`
+  implement real fd `lseek`, `ftruncate`, `fsync`, `fdatasync`, `read`/`write`/`pread`/`pwrite` (`OsLinuxFdTest`);
+  `ShadowSimInputMethodManager` lists a default `en_US` system keyboard subtype and focused-window `isActive`
+  (`InputMethodManagerTest`); `ShadowSimInputManagerGlobal` exposes a virtual keyboard (`-1`) and touchscreen (`1`)
+  with display motion ranges matching `Host` touch `MotionEvent` device IDs (`InputDeviceTest`); and
+  `ShadowSimTelephony` (`TelephonyManager`, `TelecomManager`), `ShadowAnnouncedSmsManager.getSubscriptionId`, and a
+  sticky `SIM_STATE_CHANGED = ABSENT` broadcast in `SystemBroadcasts` return consistent no-SIM answers
+  (`NoSimTelephonyTest`).

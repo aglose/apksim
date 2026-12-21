@@ -6,9 +6,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Network usage
 
 `LazyBinderServices.onMiss("netstats")` supplies `NetworkStatsService` on first lookup (issue 847). The framework's
-`NetworkStatsManager` opens a local AIDL session with empty summaries and histories. There is no traffic accounting
-or threshold notification. `ShadowSimTrafficStats` makes `getAndSetThreadStatsTag` share Robolectric's thread-local
-with get/set/clear. `SystemSourcesTest.networkStatsService` checks both lookups, tag swapping and usage queries.
+`NetworkStatsManager` opens a local AIDL session with empty summaries and histories. `TrafficCounters` counts bytes
+and packets across `Net.inputStream`/`Net.outputStream` (split into total vs. mobile by `Radios` transport state,
+reset between tests), and `ShadowSimTrafficStats` returns those counts for total, mobile, and own-UID queries instead
+of `UNSUPPORTED` while keeping `getAndSetThreadStatsTag` shared with Robolectric's thread-local (`TrafficStatsTest`,
+`SystemSourcesTest.networkStatsService`).
+
+`ShadowSimCookieManager` (extending `android.webkit.RoboCookieManager`) implements RFC 6265 `Domain`, `Path`,
+`Expires`, `Max-Age`, and `Secure` rules, defaults `acceptCookie()` to `true`, reports accurate booleans to
+`removeAllCookies`/`removeSessionCookies` callbacks, and persists non-session cookies to `dataDir/apksim-cookies.tsv`
+on `flush()` (`CookieManagerTest`).
 
 ## Network (record, replay, conditions)
 docs/network.md is the spec. `--network record FILE` captures every HTTP(S) exchange into a HAR (bodies, headers,
