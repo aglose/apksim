@@ -45,9 +45,11 @@ loads = [load_count(w) for w in (option("--load") or "").split(",") if w]
 load_qos = option("--load-qos") or "default"
 if load_qos not in ("default", "utility", "background"):
     sys.exit("--load-qos background|utility|default")
+plugins = [p.strip() for p in (option("--plugins") or "").split(",") if p.strip()]
+plugin_args = [x for p in plugins for x in ("--plugin", p)]
 args = [a for a in argv if not a.startswith("--")]
 headless = "--headless" in argv
-modes = [m for m in ("cold", "warm") if "--" + m in argv] or ["cold", "warm"]
+modes = [m for m in ("cold", "warm") if "--" + m in argv] or (["cold"] if plugins else ["cold", "warm"])
 runs = int(args[0])
 launcher = os.path.join(root, "apksim")
 client = os.path.join(root, "work", "runtime", "apksim-client")
@@ -69,7 +71,7 @@ def footprint_mb(pid):
 
 def launch_mem(apk, env):
     """One launch, held 5 s past its first frame: (window ms, first frame ms, footprint MB)."""
-    p = subprocess.Popen([launcher, "--no-network", "--headless", "--control", "auto", apk], stderr=subprocess.PIPE,
+    p = subprocess.Popen([launcher, "--no-network", "--headless", "--control", "auto", *plugin_args, apk], stderr=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, text=True, env=env)
     marks = {}
     first_frame = threading.Event()
@@ -158,7 +160,7 @@ def launch(apk, mode, load):
         if mem:
             w, f, fp = launch_mem(apk, env)
         else:
-            cmd = [launcher, "--no-network", "--exit-after-first-frame"] + (["--headless"] if headless else []) + [apk]
+            cmd = [launcher, "--no-network", "--exit-after-first-frame"] + (["--headless"] if headless else []) + plugin_args + [apk]
             p = subprocess.run(cmd, capture_output=True, text=True, env=env)
             w = re.search(r"window-open\s+(\d+) ms", p.stderr)
             f = re.search(r"first-frame\s+(\d+) ms", p.stderr)

@@ -138,6 +138,7 @@ final class LocationSim {
       copy.setProvider(p);
       shadow.simulateLocation(copy);
     }
+    if (Plugins.ACTIVE) Plugins.onLocation(l);
   }
 
   private static Location fix(double lat, double lng) {

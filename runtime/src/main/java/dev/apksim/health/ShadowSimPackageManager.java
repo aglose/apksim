@@ -257,4 +257,44 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
           : info.requestedPermissionsFlags[i] & ~PackageInfo.REQUESTED_PERMISSION_GRANTED;
     }
   }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(
+      android.content.Intent intent, int flags) {
+    java.util.List<android.content.pm.ResolveInfo> base = super.queryIntentServices(intent, flags);
+    return appendExternalServices(intent, base);
+  }
+
+  @Implementation(minSdk = 33)
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(
+      android.content.Intent intent,
+      @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$ResolveInfoFlags") Object flags) {
+    java.util.List<android.content.pm.ResolveInfo> base = super.queryIntentServices(intent, flags);
+    return appendExternalServices(intent, base);
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.ResolveInfo resolveService(android.content.Intent intent, int flags) {
+    android.content.pm.ResolveInfo base = super.resolveService(intent, flags);
+    if (base != null || (!dev.apksim.ExternalBinders.hasEntries && !dev.apksim.Plugins.ACTIVE)) return base;
+    java.util.List<android.content.pm.ResolveInfo> ext = appendExternalServices(intent, java.util.List.of());
+    return ext.isEmpty() ? null : ext.get(0);
+  }
+
+  private static java.util.List<android.content.pm.ResolveInfo> appendExternalServices(
+      android.content.Intent intent, java.util.List<android.content.pm.ResolveInfo> base) {
+    if (!dev.apksim.ExternalBinders.hasEntries && !dev.apksim.Plugins.ACTIVE) return base;
+    java.util.List<android.content.pm.ResolveInfo> fromBinders = dev.apksim.ExternalBinders.resolveServices(intent);
+    java.util.List<android.content.pm.ResolveInfo> fromPlugins =
+        dev.apksim.Plugins.ACTIVE ? dev.apksim.Plugins.extraServices(intent) : java.util.List.of();
+    if (fromBinders.isEmpty() && fromPlugins.isEmpty()) return base;
+    java.util.List<android.content.pm.ResolveInfo> merged = new java.util.ArrayList<>(base.size() + fromBinders.size() + fromPlugins.size());
+    merged.addAll(base);
+    merged.addAll(fromBinders);
+    merged.addAll(fromPlugins);
+    return merged;
+  }
 }

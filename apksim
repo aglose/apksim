@@ -566,6 +566,12 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
         echo "$CF: $CL: not allowed in the defaults (save it under a name: apksim config set NAME $CL)" >&2; exit 2; }
       case "$CL" in
         --config*|--no-defaults*) echo "$CF: $CL: not allowed in a saved file" >&2; exit 2 ;;
+        plugins[[:space:]]*=*)
+          PV="${CL#*=}"
+          PV="${PV//,/ }"
+          for PID_ITEM in $PV; do
+            [[ -n "$PID_ITEM" ]] && CONF_ARGS+=(--plugin "$PID_ITEM")
+          done ;;
         --*[[:space:]]*) CONF_ARGS+=("${CL%%[[:space:]]*}"); CV="${CL#*[[:space:]]}"; CONF_ARGS+=("${CV#"${CV%%[![:space:]]*}"}") ;;
         --*) CONF_ARGS+=("$CL") ;;
         *) echo "$CF: expected --option [value], got: $CL" >&2; exit 2 ;;
@@ -711,6 +717,36 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       EXTRA+=("-Dapksim.record.format=$2"); shift 2 ;;
     --font-scale) EXTRA+=("-Dapksim.fontScale=$2"); shift 2 ;;
     --permissions) EXTRA+=("-Dapksim.permissions=$2"); shift 2 ;;
+    # Opt-in external SDK/service plugins (dev.apksim.Plugins, docs/plugins.md): repeatable <id|/path/to/plugin.jar>.
+    # Unknown plugin IDs fail fast before JVM startup, and --plugin always launches cold (never uses or spawns a standby).
+    --plugin)
+      P_ARG="$2"; P_JAR=""
+      if [[ "$P_ARG" == */* || "$P_ARG" == *.jar ]]; then
+        P_JAR="$P_ARG"
+        [[ "$P_JAR" == /* ]] || P_JAR="$PWD/$P_JAR"
+      else
+        [[ "$P_ARG" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "--plugin: invalid plugin id '$P_ARG'" >&2; exit 2; }
+        for P_BASE in "$ROOT/work/plugins/$P_ARG" "$STATE/plugins/$P_ARG"; do
+          if [[ -f "$P_BASE/$P_ARG.jar" ]]; then P_JAR="$P_BASE/$P_ARG.jar"; break; fi
+          if [[ -d "$P_BASE" ]]; then
+            for P_CAND in "$P_BASE"/*.jar; do
+              [[ -f "$P_CAND" ]] && { P_JAR="$P_CAND"; break 2; }
+            done
+          fi
+        done
+      fi
+      [[ -n "$P_JAR" && -f "$P_JAR" ]] || { echo "--plugin: unknown plugin '$P_ARG' (expected $ROOT/work/plugins/$P_ARG/$P_ARG.jar or path to a plugin jar)" >&2; exit 2; }
+      P_DESC="$(unzip -p "$P_JAR" META-INF/apksim-plugin.properties 2>/dev/null || true)"
+      [[ -n "$P_DESC" ]] || { echo "--plugin: $P_JAR is missing META-INF/apksim-plugin.properties" >&2; exit 2; }
+      if [[ "$P_DESC" == *"frameworkShadows=true"* || "$P_DESC" == *"frameworkShadows = true"* ]]; then
+        APKSIM_FLAT_FRAMEWORK=0
+        PLUGIN_FRAMEWORK_SHADOWS=1
+      fi
+      PLUGIN_JARS="${PLUGIN_JARS:+$PLUGIN_JARS:}$P_JAR"
+      shift 2 ;;
+    --plugin-opt)
+      [[ "$2" =~ ^[A-Za-z0-9._-]+\.[^=]+=.*$ ]] || { echo "--plugin-opt takes <id>.<key>=<value>" >&2; exit 2; }
+      EXTRA+=("-Dapksim.pluginOpt.$2"); shift 2 ;;
     # Device identity (DeviceIdentity.java): Build.getSerial(), a system feature (repeatable; NAME=false removes one),
     # any Build or Build.VERSION field (repeatable: MODEL=..., VERSION.RELEASE=...).
     --serial) EXTRA+=("-Dapksim.serial=$2"); shift 2 ;;
@@ -1123,9 +1159,12 @@ STANDBY_ON=""
 if [[ "$OS" == Darwin ]]; then [[ "${APKSIM_STANDBY:-1}" != 0 ]] && STANDBY_ON=1
 elif [[ "$OS" == Linux && ( "${APKSIM_STANDBY:-}" == 1 || "${APKSIM_STANDBY:-}" == cold ) ]]; then STANDBY_ON=1; fi
 WARM_OK="" COLD_OPT=""
+if [[ -n "${PLUGIN_JARS:-}" ]]; then
+  EXTRA+=("-Dapksim.plugins=$PLUGIN_JARS" "-Dapksim.state=$STATE")
+fi
 # Passwords typed while recording are kept, sealed to this key (apksim rec secrets on; Secrets.java).
 [[ -f "${HOME:-}/.apksim-secrets/public.key" ]] && EXTRA+=("-Dapksim.rec.seal=$HOME/.apksim-secrets/public.key")
-if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKSIM_SANDBOX_TEST:-}" && -z "$STANDBY_SOCK" ]]; then
+if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKSIM_SANDBOX_TEST:-}" && -z "$STANDBY_SOCK" && -z "${PLUGIN_JARS:-}" ]]; then
   WARM_OK=1
   # A standby's JVM has the device-path library in front of libc from its start: a launch without it goes cold.
   [[ "${APKSIM_DEVICE_PATHS:-1}" == 0 ]] && { WARM_OK=""; COLD_OPT="APKSIM_DEVICE_PATHS=0"; }
@@ -1604,9 +1643,9 @@ else
   # (~40 ms on a large app). -Xmn24m: fewer young collections during it (docs/internals/launch.md has the numbers).
   HEAP_FLAGS=(-Xmn24m -Xms40m -XX:SurvivorRatio=4 -XX:MaxHeapFreeRatio=25 -XX:MinHeapFreeRatio=10 -XX:MetaspaceSize=64m -XX:MarkSweepAlwaysCompactCount=1 -XX:SoftRefLRUPolicyMSPerMB=0 -XX:-ResizeTLAB -XX:TLABSize=64k -Xss2m)
 fi
-if [[ -z "${TEST_RUN:-}" ]]; then
+if [[ -z "${TEST_RUN:-}" && -z "${PLUGIN_FRAMEWORK_SHADOWS:-}" ]]; then
   EXTRA+=("-Dapksim.singleShadowMap=true")
-else
+elif [[ -n "${TEST_RUN:-}" ]]; then
   # A test run ends with _exit (Standby.leave), not through the JVM's own exit. What prints or writes as the JVM ends needs
   # that one: a startup cache being recorded or created (ApkAot's runs, or by hand), logs, statistics, recordings, agents
   # (--debug's is told that the program ended). Looked for in every option the JVM will see, wherever it came from; an

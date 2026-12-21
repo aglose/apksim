@@ -1446,6 +1446,7 @@ final class AppClasses {
       // Files the app put on its own path while it runs (AppLoader): nearly always none.
       AppLoader.Added added = "/app/".equals(root) ? AppLoader.added() : null;
       byte[] b = added == null ? null : added.first(name);
+      if (b == null && Plugins.ACTIVE && "/app/".equals(root)) b = Plugins.appClassBytes(name);
       if (b == null && find(name) != null) b = translate(name);
       if (b == null && added != null && !installedHas(name)) b = added.last(name);
       if (b != null) return new ByteArrayInputStream(b);

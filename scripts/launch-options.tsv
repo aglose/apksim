@@ -75,6 +75,8 @@ option	value	cli	serve	beam	mcp	note
 --no-sandbox	flag	yes	no: loosens the sandbox	no: loosens the sandbox	no: loosens the sandbox	
 --peer	value	yes	no: names a host file	no: names a host file	no: names a host file	for a system that runs several apps (docs/multi-app.md)
 --permissions	value	yes	yes	yes	yes	as a session option on serve and beam
+--plugin	value	yes	no: loads external plugin jars	no: loads external plugin jars	no: loads external plugin jars	opt-in external SDK/service plugin (id or jar path)
+--plugin-opt	value	yes	no: configures external plugins	no: configures external plugins	no: configures external plugins	plugin option <id>.<key>=<value>
 --pooled	flag	yes	no: test runs only	no: test runs only	no: test runs only	
 --prepare	flag	yes	no: fills the caches, runs nothing	no: fills the caches, runs nothing	no: fills the caches, runs nothing	with --instrument, the pair's
 --precise-waits	value	yes	no: test runs only	no: test runs only	no: test runs only	

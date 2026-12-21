@@ -70,6 +70,7 @@ final class BackgroundWork {
   private void startServices() {
     Intent si;
     while ((si = shadowOf(app).getNextStartedService()) != null) {
+      if (Plugins.ACTIVE && Plugins.startService(si) != null) continue;
       ComponentName c = si.getComponent();
       if (c == null) {
         ResolveInfo r = app.getPackageManager().resolveService(si, 0);

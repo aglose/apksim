@@ -962,6 +962,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void sendBroadcast(Intent intent) {
+      if (Plugins.ACTIVE && Plugins.interceptBroadcast(intent)) return;
       super.sendBroadcast(intent);
       RemoteBroadcasts.sent(self, intent, null);
     }
@@ -969,6 +970,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void sendBroadcast(Intent intent, String receiverPermission) {
+      if (Plugins.ACTIVE && Plugins.interceptBroadcast(intent)) return;
       super.sendBroadcast(intent, receiverPermission);
       RemoteBroadcasts.sent(self, intent, receiverPermission);
     }
@@ -976,6 +978,7 @@ public final class TestActivities {
     @Implementation(minSdk = 33)  // TIRAMISU (not a constant in the instrumented jar)
     @Override
     protected void sendBroadcast(Intent intent, String receiverPermission, Bundle options) {
+      if (Plugins.ACTIVE && Plugins.interceptBroadcast(intent)) return;
       super.sendBroadcast(intent, receiverPermission, options);
       RemoteBroadcasts.sent(self, intent, receiverPermission);
     }
@@ -983,6 +986,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void sendBroadcastAsUser(Intent intent, android.os.UserHandle user) {
+      if (Plugins.ACTIVE && Plugins.interceptBroadcast(intent)) return;
       super.sendBroadcastAsUser(intent, user);
       RemoteBroadcasts.sent(self, intent, null);
     }
@@ -990,6 +994,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void sendBroadcastAsUser(Intent intent, android.os.UserHandle user, String receiverPermission) {
+      if (Plugins.ACTIVE && Plugins.interceptBroadcast(intent)) return;
       super.sendBroadcastAsUser(intent, user, receiverPermission);
       RemoteBroadcasts.sent(self, intent, receiverPermission);
     }
@@ -997,6 +1002,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected void sendOrderedBroadcast(Intent intent, String receiverPermission) {
+      if (Plugins.ACTIVE && Plugins.interceptBroadcast(intent)) return;
       super.sendOrderedBroadcast(intent, receiverPermission);
       RemoteBroadcasts.sent(self, intent, receiverPermission);
     }
@@ -1288,6 +1294,7 @@ public final class TestActivities {
       // a standby's warm-up, which has no APK.
       if (testRun() ? !RunnerApplication.probing : instance) {
         Timing.detail("device-identity");
+        if (Plugins.ACTIVE) Plugins.onInstall(app);
         try {
           InstallState.beforeApplicationOnCreate(app);
         } catch (Throwable crash) {
@@ -1312,6 +1319,9 @@ public final class TestActivities {
         throw new IllegalStateException(e.getCause());
       } catch (ReflectiveOperationException e) {
         throw new IllegalStateException(e);
+      }
+      if (Plugins.ACTIVE && (testRun() ? !RunnerApplication.probing : instance)) {
+        Plugins.onAppCreated(app);
       }
     }
 
@@ -1430,7 +1440,8 @@ public final class TestActivities {
       boolean wasRefused = refused.remove(connection);
       // (Both: one connection may be bound to a service here and to another app's.)
       boolean remote = RemoteServices.unbind(connection);
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote) {
+      boolean external = ExternalBinders.hasEntries && ExternalBinders.unbind(connection);
+      if (!BoundServices.of(RuntimeEnvironment.getApplication()).unbind(connection) && !remote && !external) {
         List<android.content.ServiceConnection> robolectric = ReflectionHelpers.getField(this, "boundServiceConnections");
         if (wasRefused && !robolectric.contains(connection)) return;  // its binds returned false: nothing to call back
         super.unbindService(connection);
@@ -1455,8 +1466,12 @@ public final class TestActivities {
     private boolean bindHere(Intent intent, int flags, java.util.concurrent.Executor executor, android.content.ServiceConnection connection) {
       // What a test set up through ShadowApplication stays Robolectric's.
       if (setUpByTest(intent)) return false;
-      if (!BoundServices.of(RuntimeEnvironment.getApplication()).bind(intent, flags, executor, connection)
-          && !RemoteServices.bind(intent, flags, executor, connection)) return false;  // (another app's, under `apksim os`)
+      android.app.Application app = RuntimeEnvironment.getApplication();
+      if (!BoundServices.of(app).bind(intent, flags, executor, connection)
+          && !RemoteServices.bind(intent, flags, executor, connection)
+          && !(ExternalBinders.hasEntries && ExternalBinders.bind(app, intent, flags, executor, connection))) {
+        return false;
+      }
       refused.remove(connection);
       List<android.content.ServiceConnection> bound = ReflectionHelpers.getField(this, "boundServiceConnections");
       List<android.content.ServiceConnection> unbound = ReflectionHelpers.getField(this, "unboundServiceConnections");
