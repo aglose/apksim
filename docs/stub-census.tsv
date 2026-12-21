@@ -5999,11 +5999,11 @@ libcore.io.Linux	fchmod	(Ljava/io/FileDescriptor;I)V	unshadowed	public
 libcore.io.Linux	fchown	(Ljava/io/FileDescriptor;II)V	unshadowed	public
 libcore.io.Linux	fcntlInt	(Ljava/io/FileDescriptor;II)I	unshadowed	public
 libcore.io.Linux	fcntlVoid	(Ljava/io/FileDescriptor;I)I	unshadowed	public
-libcore.io.Linux	fdatasync	(Ljava/io/FileDescriptor;)V	unshadowed	public
+libcore.io.Linux	fdatasync	(Ljava/io/FileDescriptor;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fstat	(Ljava/io/FileDescriptor;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fstatvfs	(Ljava/io/FileDescriptor;)Landroid/system/StructStatVfs;	unshadowed	public
-libcore.io.Linux	fsync	(Ljava/io/FileDescriptor;)V	unshadowed	public
-libcore.io.Linux	ftruncate	(Ljava/io/FileDescriptor;J)V	unshadowed	public
+libcore.io.Linux	fsync	(Ljava/io/FileDescriptor;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	ftruncate	(Ljava/io/FileDescriptor;J)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	gai_strerror	(I)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	getenv	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	getifaddrs	()[Landroid/system/StructIfaddrs;	unshadowed	public
@@ -6035,7 +6035,7 @@ libcore.io.Linux	lchown	(Ljava/lang/String;II)V	unshadowed	public
 libcore.io.Linux	link	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	listen	(Ljava/io/FileDescriptor;I)V	unshadowed	public
 libcore.io.Linux	listxattr	(Ljava/lang/String;)[Ljava/lang/String;	unshadowed	public
-libcore.io.Linux	lseek	(Ljava/io/FileDescriptor;JI)J	unshadowed	public
+libcore.io.Linux	lseek	(Ljava/io/FileDescriptor;JI)J	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	lstat	(Ljava/lang/String;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	madvise	(JJI)V	unshadowed	public
 libcore.io.Linux	memfd_create	(Ljava/lang/String;I)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public

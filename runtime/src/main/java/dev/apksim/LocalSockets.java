@@ -316,6 +316,159 @@ public final class LocalSockets {
       applyMode(path, mode);
     }
 
+    private static void requireValid(FileDescriptor fd, String fn) throws android.system.ErrnoException {
+      if (fd == null || !fd.valid()) throw new android.system.ErrnoException(fn, OsConstants.EBADF);
+    }
+
+    @Implementation
+    protected long lseek(FileDescriptor fd, long offset, int whence) throws android.system.ErrnoException {
+      return doLseek(fd, offset, whence);
+    }
+
+    static long doLseek(FileDescriptor fd, long offset, int whence) throws android.system.ErrnoException {
+      requireValid(fd, "lseek");
+      try {
+        java.nio.channels.FileChannel ch = new java.io.FileInputStream(fd).getChannel();
+        long target;
+        if (whence == OsConstants.SEEK_SET) {
+          target = offset;
+        } else if (whence == OsConstants.SEEK_CUR) {
+          target = ch.position() + offset;
+        } else if (whence == OsConstants.SEEK_END) {
+          target = ch.size() + offset;
+        } else {
+          throw new android.system.ErrnoException("lseek", OsConstants.EINVAL);
+        }
+        if (target < 0) throw new android.system.ErrnoException("lseek", OsConstants.EINVAL);
+        ch.position(target);
+        return ch.position();
+      } catch (android.system.ErrnoException e) {
+        throw e;
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("lseek", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected void ftruncate(FileDescriptor fd, long length) throws android.system.ErrnoException {
+      requireValid(fd, "ftruncate");
+      if (length < 0) throw new android.system.ErrnoException("ftruncate", OsConstants.EINVAL);
+      try {
+        java.nio.channels.FileChannel ch = new java.io.FileOutputStream(fd).getChannel();
+        long size = ch.size();
+        if (length <= size) {
+          ch.truncate(length);
+        } else {
+          long pos = ch.position();
+          ch.write(java.nio.ByteBuffer.wrap(new byte[] {0}), length - 1);
+          ch.position(pos);
+        }
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("ftruncate", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected void fsync(FileDescriptor fd) throws android.system.ErrnoException {
+      requireValid(fd, "fsync");
+      try {
+        new java.io.FileOutputStream(fd).getChannel().force(true);
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("fsync", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected void fdatasync(FileDescriptor fd) throws android.system.ErrnoException {
+      requireValid(fd, "fdatasync");
+      try {
+        new java.io.FileOutputStream(fd).getChannel().force(false);
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("fdatasync", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected int read(FileDescriptor fd, java.nio.ByteBuffer buffer)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      requireValid(fd, "read");
+      try {
+        int n = new java.io.FileInputStream(fd).getChannel().read(buffer);
+        return Math.max(0, n);
+      } catch (java.nio.channels.AsynchronousCloseException e) {
+        throw new java.io.InterruptedIOException(e.getMessage());
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("read", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected int read(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      return read(fd, java.nio.ByteBuffer.wrap(bytes, byteOffset, byteCount));
+    }
+
+    @Implementation
+    protected int write(FileDescriptor fd, java.nio.ByteBuffer buffer)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      requireValid(fd, "write");
+      try {
+        return new java.io.FileOutputStream(fd).getChannel().write(buffer);
+      } catch (java.nio.channels.AsynchronousCloseException e) {
+        throw new java.io.InterruptedIOException(e.getMessage());
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("write", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected int write(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      return write(fd, java.nio.ByteBuffer.wrap(bytes, byteOffset, byteCount));
+    }
+
+    @Implementation
+    protected int pread(FileDescriptor fd, java.nio.ByteBuffer buffer, long offset)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      requireValid(fd, "pread");
+      if (offset < 0) throw new android.system.ErrnoException("pread", OsConstants.EINVAL);
+      try {
+        int n = new java.io.FileInputStream(fd).getChannel().read(buffer, offset);
+        return Math.max(0, n);
+      } catch (java.nio.channels.AsynchronousCloseException e) {
+        throw new java.io.InterruptedIOException(e.getMessage());
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("pread", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    @Override
+    protected int pread(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount, long offset)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      return pread(fd, java.nio.ByteBuffer.wrap(bytes, byteOffset, byteCount), offset);
+    }
+
+    @Implementation
+    protected int pwrite(FileDescriptor fd, java.nio.ByteBuffer buffer, long offset)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      requireValid(fd, "pwrite");
+      if (offset < 0) throw new android.system.ErrnoException("pwrite", OsConstants.EINVAL);
+      try {
+        return new java.io.FileOutputStream(fd).getChannel().write(buffer, offset);
+      } catch (java.nio.channels.AsynchronousCloseException e) {
+        throw new java.io.InterruptedIOException(e.getMessage());
+      } catch (IOException e) {
+        throw new android.system.ErrnoException("pwrite", OsConstants.EIO, e);
+      }
+    }
+
+    @Implementation
+    protected int pwrite(FileDescriptor fd, byte[] bytes, int byteOffset, int byteCount, long offset)
+        throws android.system.ErrnoException, java.io.InterruptedIOException {
+      return pwrite(fd, java.nio.ByteBuffer.wrap(bytes, byteOffset, byteCount), offset);
+    }
+
     public static void applyMode(String path, int mode) throws android.system.ErrnoException {
       java.nio.file.attribute.PosixFilePermission[] all = java.nio.file.attribute.PosixFilePermission.values();
       // PosixFilePermission order: OWNER_READ .. OTHERS_EXECUTE, most significant mode bit first (0..2: the owner's).
@@ -381,6 +534,26 @@ public final class LocalSockets {
           if (ours == 1) break;
         }
       }
+    }
+  }
+
+  /**
+   * Robolectric's ShadowOs intercepts Os.lseek before it reaches libcore.io.Linux and records the offset in an
+   * in-memory map without moving the real descriptor. Replace it so Os.lseek moves the actual file descriptor while
+   * keeping ShadowOs.sysconf behavior intact.
+   */
+  @Implements(android.system.Os.class)
+  public static class ShadowSimOs {
+    @Implementation
+    protected static long sysconf(int name) {
+      return org.robolectric.util.ReflectionHelpers.callStaticMethod(
+          org.robolectric.shadows.ShadowOs.class, "sysconf",
+          org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, name));
+    }
+
+    @Implementation
+    protected static long lseek(FileDescriptor fd, long offset, int whence) throws android.system.ErrnoException {
+      return ShadowSimLinux.doLseek(fd, offset, whence);
     }
   }
 }

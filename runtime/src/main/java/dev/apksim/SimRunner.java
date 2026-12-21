@@ -643,6 +643,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.net.LocalServerSocket", "dev.apksim.LocalSockets$ShadowSimLocalServerSocket", "0"},
       {"android.net.LocalSocket", "dev.apksim.LocalSockets$ShadowSimLocalSocket", "0"},
       {"libcore.io.Linux", "dev.apksim.LocalSockets$ShadowSimLinux", "0"},
+      {"android.system.Os", "dev.apksim.LocalSockets$ShadowSimOs", "0"},
       {"android.net.ssl.SSLSockets", "dev.apksim.ShadowSimSSLSockets", "0"},
       {"android.net.http.X509TrustManagerExtensions", "dev.apksim.ShadowSimX509TrustManagerExtensions", "0"},
       {"android.bluetooth.BluetoothAdapter", "dev.apksim.Bluetooth$ShadowSimBluetoothAdapter", "0"},
