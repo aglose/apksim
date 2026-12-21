@@ -541,7 +541,7 @@ public final class LocalSockets {
    * Robolectric's ShadowOs intercepts Os.lseek before it reaches libcore.io.Linux and records the offset in an
    * in-memory map without moving the real descriptor. Replace it so Os.lseek moves the actual file descriptor while
    * keeping the values a test gave ShadowOs.setSysconfValue; without one, sysconf answers what a device's does for the
-   * names an app reads /proc or sizes thread pools with, as the shim's own does (bionic.c s_sysconf).
+   * names an app reads /proc or sizes thread pools and caches with. Native code's are bionic.c's (s_sysconf).
    */
   @Implements(android.system.Os.class)
   public static class ShadowSimOs {
@@ -557,6 +557,9 @@ public final class LocalSockets {
       if (name == OsConstants._SC_NPROCESSORS_CONF || name == OsConstants._SC_NPROCESSORS_ONLN) {
         return Runtime.getRuntime().availableProcessors();
       }
+      // The memory getMemoryInfo and /proc/meminfo tell of.
+      if (name == OsConstants._SC_PHYS_PAGES) return ShadowSimActivityManager.memory()[0] / hostPage();
+      if (name == OsConstants._SC_AVPHYS_PAGES) return ShadowSimActivityManager.memory()[2] / hostPage();
       return set;
     }
 

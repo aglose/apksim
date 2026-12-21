@@ -271,11 +271,13 @@ static char *const *fts_paths(char *const *argv, char **store, char (*bufs)[PATH
 // Startup metrics take the process's start from /proc/self/stat in Application.onCreate, CPU meters its times, crash
 // reporters its status (issue 1057). Linux has the files, but they are the JVM's: its name, the host's user, and a start
 // in ticks since the host's boot, where the app's clock (SystemClock) starts with the instance. A Mac has none, and the
-// open threw. Java names the process (DevicePaths.process) before the app's first code runs.
+// open threw. Java names the process (DevicePaths.processStarts) before the app's first code runs, its Application's static
+// initializer included.
 //
 // The files, written afresh at each open: stat, status and comm of this process on both, and on a Mac statm, cmdline,
 // and /proc/meminfo (its figures are those at the process's start) and cpuinfo. Asking about one (stat, access, opendir)
-// reaches an empty file, as long as a device says they are. Everything else under /proc is not found on a Mac, among it what a device refuses an app (/proc/stat,
+// reaches an empty file, as long as a device says they are. Nothing there can be written, made, renamed or deleted
+// (proc_refuses). Everything else under /proc is not found on a Mac, among it what a device refuses an app (/proc/stat,
 // uptime, loadavg: SELinux), and /proc/self/maps, which native hooking libraries would patch code by.
 //
 // Two clocks: Java's SystemClock is Robolectric's, the app's native code reads the host's. The start is on the clock of
@@ -442,6 +444,19 @@ static const char *map_proc(const char *p, char *buf) {
   return proc_folder() && join(buf, proc_root, proc_root_len, f) ? buf : p;
 }
 
+/** Whether [p] is under /proc, where a call that would change something is refused: 1 with errno set. */
+static int proc_refuses(const char *p) {
+  char f[PATH_MAX];
+  if (!proc_path(p) || !fold(p, f) || !under(f, "/proc")) return 0;
+  errno = EACCES;
+  return 1;
+}
+/** Whether opening [p] with [flags] would write to or make a file there. A served file opened to be read is no longer here. */
+static int proc_refuses_open(const char *p, int flags) {
+  return ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) && proc_refuses(p);
+}
+static int proc_refuses_mode(const char *p, const char *mode) { return mode && strpbrk(mode, "wa+") && proc_refuses(p); }
+
 /** A descriptor on the text of [p] if it is a served file opened to be read; -1 for the call to go on. */
 static int proc_open(const char *p, int flags, const void *caller) {
   int file = proc_file(p);
@@ -514,20 +529,20 @@ static int proc_served(int fd, const char *p, int flags, const void *caller) {
 }
 #endif
 
-// One path argument, the call's own return type and arguments.
+// One path argument, the call's own return type and arguments. W: a call that changes what is there, -1 under /proc.
 #ifdef __APPLE__
-#define WRAP1(ret, name, params, args)                                                                             \
+#define WRAPW1(ret, name, params, args)                                                                            \
   static ret dp_##name params {                                                                                 \
     char b[PATH_MAX];                                                                                           \
+    if (proc_refuses(p)) return -1;                                                                             \
     p = map(p, b);                                                                                              \
     return name args;                                                                                           \
   }                                                                                                             \
   INTERPOSE(dp_##name, name)
-#define WRAP2(ret, name, params, args)                                                                             \
+#define WRAP1(ret, name, params, args)                                                                             \
   static ret dp_##name params {                                                                                 \
-    char b1[PATH_MAX], b2[PATH_MAX];                                                                            \
-    p = map(p, b1);                                                                                             \
-    q = map(q, b2);                                                                                             \
+    char b[PATH_MAX];                                                                                           \
+    p = map(p, b);                                                                                              \
     return name args;                                                                                           \
   }                                                                                                             \
   INTERPOSE(dp_##name, name)
@@ -560,6 +575,7 @@ static int dp_open(const char *p, int flags, ...) {
   }
   char b[PATH_MAX];
   int served = proc_open(p, flags, __builtin_return_address(0));
+  if (served < 0 && proc_refuses_open(p, flags)) return -1;
   return served >= 0 ? served : open(map(p, b), flags, mode);
 }
 INTERPOSE(dp_open, open)
@@ -573,6 +589,7 @@ static int dp_openat(int fd, const char *p, int flags, ...) {
   }
   char b[PATH_MAX];
   int served = proc_open(p, flags, __builtin_return_address(0));
+  if (served < 0 && proc_refuses_open(p, flags)) return -1;
   return served >= 0 ? served : openat(fd, map(p, b), flags, mode);
 }
 INTERPOSE(dp_openat, openat)
@@ -599,6 +616,7 @@ extern FILE *fopen_unix03(const char *, const char *) __asm("_fopen$DARWIN_EXTSN
 static FILE *dp_fopen_unix03(const char *p, const char *m) {
   char b[PATH_MAX];
   FILE *served = proc_fopen(p, m);
+  if (!served && proc_refuses_mode(p, m)) return NULL;
   return served ? served : fopen_unix03(map(p, b), m);
 }
 INTERPOSE(dp_fopen_unix03, fopen_unix03)
@@ -616,68 +634,93 @@ static char *dp_getcwd(char *buf, size_t size) {
 INTERPOSE(dp_getcwd, getcwd)
 WRAP1(int, stat, (const char *p, struct stat *s), (p, s))
 WRAP1(int, lstat, (const char *p, struct stat *s), (p, s))
-WRAP1(int, access, (const char *p, int m), (p, m))
-WRAP1(int, mkdir, (const char *p, mode_t m), (p, m))
-WRAP1(int, rmdir, (const char *p), (p))
-WRAP1(int, unlink, (const char *p), (p))
+static int dp_access(const char *p, int m) {
+  char b[PATH_MAX];
+  int r = access(map(p, b), m);
+  return !r && (m & W_OK) && proc_refuses(p) ? -1 : r;
+}
+INTERPOSE(dp_access, access)
+WRAPW1(int, mkdir, (const char *p, mode_t m), (p, m))
+WRAPW1(int, rmdir, (const char *p), (p))
+WRAPW1(int, unlink, (const char *p), (p))
 WRAP1(DIR *, opendir, (const char *p), (p))
-WRAP1(int, chmod, (const char *p, mode_t m), (p, m))
-WRAP1(int, chown, (const char *p, uid_t u, gid_t g), (p, u, g))
-WRAP1(int, lchown, (const char *p, uid_t u, gid_t g), (p, u, g))
-WRAP1(int, utimes, (const char *p, const struct timeval t[2]), (p, t))
-WRAP1(int, lutimes, (const char *p, const struct timeval t[2]), (p, t))
+WRAPW1(int, chmod, (const char *p, mode_t m), (p, m))
+WRAPW1(int, chown, (const char *p, uid_t u, gid_t g), (p, u, g))
+WRAPW1(int, lchown, (const char *p, uid_t u, gid_t g), (p, u, g))
+WRAPW1(int, utimes, (const char *p, const struct timeval t[2]), (p, t))
+WRAPW1(int, lutimes, (const char *p, const struct timeval t[2]), (p, t))
 WRAP1(int, statfs, (const char *p, struct statfs *s), (p, s))
-WRAP1(int, truncate, (const char *p, off_t n), (p, n))
+WRAPW1(int, truncate, (const char *p, off_t n), (p, n))
 WRAP1(ssize_t, readlink, (const char *p, char *o, size_t n), (p, o, n))
 WRAP1(long, pathconf, (const char *p, int n), (p, n))
 WRAP1(int, chdir, (const char *p), (p))
-WRAP1(int, mknod, (const char *p, mode_t m, dev_t d), (p, m, d))
-WRAP1(int, mkfifo, (const char *p, mode_t m), (p, m))
+WRAPW1(int, mknod, (const char *p, mode_t m, dev_t d), (p, m, d))
+WRAPW1(int, mkfifo, (const char *p, mode_t m), (p, m))
 static FILE *dp_fopen(const char *p, const char *m) {
   char b[PATH_MAX];
   FILE *served = proc_fopen(p, m);
+  if (!served && proc_refuses_mode(p, m)) return NULL;
   return served ? served : fopen(map(p, b), m);
 }
 INTERPOSE(dp_fopen, fopen)
-WRAP1(FILE *, freopen, (const char *p, const char *m, FILE *f), (p, m, f))
+static FILE *dp_freopen(const char *p, const char *m, FILE *f) {
+  char b[PATH_MAX];
+  return proc_refuses_mode(p, m) ? NULL : freopen(map(p, b), m, f);
+}
+INTERPOSE(dp_freopen, freopen)
 WRAP1(int, getattrlist, (const char *p, void *a, void *b2, size_t n, unsigned int o), (p, a, b2, n, o))
-WRAP1(int, setattrlist, (const char *p, void *a, void *b2, size_t n, unsigned int o), (p, a, b2, n, o))
+WRAPW1(int, setattrlist, (const char *p, void *a, void *b2, size_t n, unsigned int o), (p, a, b2, n, o))
 WRAP1(ssize_t, getxattr, (const char *p, const char *k, void *v, size_t n, u_int32_t pos, int o), (p, k, v, n, pos, o))
-WRAP1(int, setxattr, (const char *p, const char *k, const void *v, size_t n, u_int32_t pos, int o), (p, k, v, n, pos, o))
-WRAP1(int, removexattr, (const char *p, const char *k, int o), (p, k, o))
+WRAPW1(int, setxattr, (const char *p, const char *k, const void *v, size_t n, u_int32_t pos, int o), (p, k, v, n, pos, o))
+WRAPW1(int, removexattr, (const char *p, const char *k, int o), (p, k, o))
 WRAP1(ssize_t, listxattr, (const char *p, char *k, size_t n, int o), (p, k, n, o))
 static int dp_fstatat(int fd, const char *p, struct stat *s, int f) { char b[PATH_MAX]; return fstatat(fd, map(p, b), s, f); }
 INTERPOSE(dp_fstatat, fstatat)
-static int dp_faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; return faccessat(fd, map(p, b), m, f); }
+static int dp_faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; int r = faccessat(fd, map(p, b), m, f); return !r && (m & W_OK) && proc_refuses(p) ? -1 : r; }
 INTERPOSE(dp_faccessat, faccessat)
-static int dp_mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; return mkdirat(fd, map(p, b), m); }
+static int dp_mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return mkdirat(fd, map(p, b), m); }
 INTERPOSE(dp_mkdirat, mkdirat)
-static int dp_unlinkat(int fd, const char *p, int f) { char b[PATH_MAX]; return unlinkat(fd, map(p, b), f); }
+static int dp_unlinkat(int fd, const char *p, int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return unlinkat(fd, map(p, b), f); }
 INTERPOSE(dp_unlinkat, unlinkat)
-static int dp_fchmodat(int fd, const char *p, mode_t m, int f) { char b[PATH_MAX]; return fchmodat(fd, map(p, b), m, f); }
+static int dp_fchmodat(int fd, const char *p, mode_t m, int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return fchmodat(fd, map(p, b), m, f); }
 INTERPOSE(dp_fchmodat, fchmodat)
-static int dp_fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; return fchownat(fd, map(p, b), u, g, f); }
+static int dp_fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return fchownat(fd, map(p, b), u, g, f); }
 INTERPOSE(dp_fchownat, fchownat)
-static int dp_utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; return utimensat(fd, map(p, b), t, f); }
+static int dp_utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return utimensat(fd, map(p, b), t, f); }
 INTERPOSE(dp_utimensat, utimensat)
 static ssize_t dp_readlinkat(int fd, const char *p, char *o, size_t n) { char b[PATH_MAX]; return readlinkat(fd, map(p, b), o, n); }
 INTERPOSE(dp_readlinkat, readlinkat)
-WRAP2(int, rename, (const char *p, const char *q), (p, q))
-WRAP2(int, link, (const char *p, const char *q), (p, q))
-WRAP2(int, symlink, (const char *p, const char *q), (p, q))
+static int dp_rename(const char *p, const char *q) {
+  char b1[PATH_MAX], b2[PATH_MAX];
+  return proc_refuses(p) || proc_refuses(q) ? -1 : rename(map(p, b1), map(q, b2));
+}
+INTERPOSE(dp_rename, rename)
+static int dp_link(const char *p, const char *q) {
+  char b1[PATH_MAX], b2[PATH_MAX];
+  return proc_refuses(p) || proc_refuses(q) ? -1 : link(map(p, b1), map(q, b2));
+}
+INTERPOSE(dp_link, link)
+static int dp_symlink(const char *p, const char *q) {
+  char b1[PATH_MAX], b2[PATH_MAX];
+  return proc_refuses(q) ? -1 : symlink(map(p, b1), map(q, b2));
+}
+INTERPOSE(dp_symlink, symlink)
 static int dp_renameat(int f1, const char *p, int f2, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(p) || proc_refuses(q)) return -1;
   return renameat(f1, map(p, b1), f2, map(q, b2));
 }
 INTERPOSE(dp_renameat, renameat)
-WRAP1(int, remove, (const char *p), (p))
+WRAPW1(int, remove, (const char *p), (p))
 static int dp_copyfile(const char *p, const char *q, copyfile_state_t st, copyfile_flags_t f) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(q)) return -1;
   return copyfile(map(p, b1), map(q, b2), st, f);
 }
 INTERPOSE(dp_copyfile, copyfile)
 static int dp_mkstemp(char *t) {
   char b[PATH_MAX];
+  if (proc_refuses(t)) return -1;
   if (map(t, b) == t) return mkstemp(t);
   int fd = mkstemp(b);
   if (fd >= 0) filled(t, b, 6);
@@ -686,6 +729,7 @@ static int dp_mkstemp(char *t) {
 INTERPOSE(dp_mkstemp, mkstemp)
 static int dp_mkstemps(char *t, int sfx) {
   char b[PATH_MAX];
+  if (proc_refuses(t)) return -1;
   if (map(t, b) == t) return mkstemps(t, sfx);
   int fd = mkstemps(b, sfx);
   if (fd >= 0) filled(t, b, 6 + (size_t)sfx);
@@ -694,6 +738,7 @@ static int dp_mkstemps(char *t, int sfx) {
 INTERPOSE(dp_mkstemps, mkstemps)
 static int dp_mkostemp(char *t, int fl) {
   char b[PATH_MAX];
+  if (proc_refuses(t)) return -1;
   if (map(t, b) == t) return mkostemp(t, fl);
   int fd = mkostemp(b, fl);
   if (fd >= 0) filled(t, b, 6);
@@ -702,6 +747,7 @@ static int dp_mkostemp(char *t, int fl) {
 INTERPOSE(dp_mkostemp, mkostemp)
 static int dp_mkostemps(char *t, int sfx, int fl) {
   char b[PATH_MAX];
+  if (proc_refuses(t)) return -1;
   if (map(t, b) == t) return mkostemps(t, sfx, fl);
   int fd = mkostemps(b, sfx, fl);
   if (fd >= 0) filled(t, b, 6 + (size_t)sfx);
@@ -710,6 +756,7 @@ static int dp_mkostemps(char *t, int sfx, int fl) {
 INTERPOSE(dp_mkostemps, mkostemps)
 static char *dp_mkdtemp(char *t) {
   char b[PATH_MAX];
+  if (proc_refuses(t)) return NULL;
   if (map(t, b) == t) return mkdtemp(t);
   if (!mkdtemp(b)) return NULL;
   filled(t, b, 6);
@@ -718,7 +765,7 @@ static char *dp_mkdtemp(char *t) {
 INTERPOSE(dp_mkdtemp, mkdtemp)
 // Calls libc makes inside itself (creat's open, scandir's opendir, glob's and fts's walks) never reach the
 // replacements above, so these take the path on the way in.
-WRAP1(int, creat, (const char *p, mode_t m), (p, m))
+WRAPW1(int, creat, (const char *p, mode_t m), (p, m))
 static int dp_scandir(const char *p, struct dirent ***l, int (*sel)(const struct dirent *),
                       int (*cmp)(const struct dirent **, const struct dirent **)) {
   char b[PATH_MAX];
@@ -762,26 +809,32 @@ static FTS *dp_fts_open(char *const *argv, int o, int (*cmp)(const FTSENT **, co
 INTERPOSE(dp_fts_open, fts_open)
 static int dp_linkat(int f1, const char *p, int f2, const char *q, int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(p) || proc_refuses(q)) return -1;
   return linkat(f1, map(p, b1), f2, map(q, b2), fl);
 }
 INTERPOSE(dp_linkat, linkat)
 static int dp_symlinkat(const char *p, int fd, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(q)) return -1;
   return symlinkat(map(p, b1), fd, map(q, b2));
 }
 INTERPOSE(dp_symlinkat, symlinkat)
 static int dp_renamex_np(const char *p, const char *q, unsigned int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(p) || proc_refuses(q)) return -1;
   return renamex_np(map(p, b1), map(q, b2), fl);
 }
 INTERPOSE(dp_renamex_np, renamex_np)
 static int dp_renameatx_np(int f1, const char *p, int f2, const char *q, unsigned int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(p) || proc_refuses(q)) return -1;
   return renameatx_np(f1, map(p, b1), f2, map(q, b2), fl);
 }
 INTERPOSE(dp_renameatx_np, renameatx_np)
 static int dp_clonefile(const char *p, const char *q, uint32_t f) {
   char b1[PATH_MAX], b2[PATH_MAX];
+  if (proc_refuses(q)) return -1;
+  if (proc_file(p)) return errno = ENOTSUP, -1;  // the empty file: the caller then copies what it reads
   return clonefile(map(p, b1), map(q, b2), f);
 }
 INTERPOSE(dp_clonefile, clonefile)
@@ -1171,10 +1224,10 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_DevicePaths_nativeMap(JNIEnv *env, jc
 
 /**
  * The app's process, for /proc: its name, uid and start ([startMs] on SystemClock.elapsedRealtime), and on a Mac the
- * memory and processors the app is told of and [folder] (absolute, its parent exists) for the files. Before an app's
- * first code, and again at each test's setup.
+ * memory and processors the app is told of and [folder] (absolute, its parent exists) for the files. [starts]: it starts
+ * now, before an app's first code and at each test's setup; else only what is known of it changed.
  */
-JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jclass c, jstring folder, jstring name, jint uid,
+JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jclass c, jstring folder, jstring name, jint uid, jboolean starts,
                                                                  jlong startMs, jlong total, jlong available, jlong mfree, jint cpus) {
   (void)c;
   const char *f = (*env)->GetStringUTFChars(env, folder, NULL);
@@ -1188,9 +1241,11 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jc
     app_uid = uid;
     proc_start = startMs / 10;
 #ifdef __APPLE__
-    struct timespec now = {0};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    proc_start_native = now.tv_sec * 100LL + now.tv_nsec / 10000000;
+    if (starts || !proc_on) {
+      struct timespec now = {0};
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      proc_start_native = now.tv_sec * 100LL + now.tv_nsec / 10000000;
+    }
     mem_total_kb = total >> 10, mem_available_kb = available >> 10, mem_free_kb = mfree >> 10;
     proc_cpus = cpus;
     if (!proc_root_len && strlen(f) + 64 < PATH_MAX) {
@@ -1199,7 +1254,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jc
     }
     int ready = proc_root_len > 0;
 #else
-    (void)total, (void)available, (void)mfree, (void)cpus;
+    (void)starts, (void)total, (void)available, (void)mfree, (void)cpus;
     int ready = 1;
 #endif
     pthread_mutex_unlock(&proc_lock);

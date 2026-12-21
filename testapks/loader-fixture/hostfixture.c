@@ -350,7 +350,10 @@ static const char *stat_of_self(char *stat) {
   struct timespec now;
   clock_gettime(CLOCK_BOOTTIME, &now);
   long long age = now.tv_sec - start / hz;
-  if (age < -1 || age > 24 * 3600) FAIL("started %lld s ago (start %lld, %lld a second)", age, start, hz);
+  // A test's process is minutes old at most, a machine that counts from its own boot seldom. In apksim's Linux image, whose
+  // /proc/version can be read (a device refuses it, a Mac has none), it is the kernel's own answer, of a JVM of any age.
+  long long most = access("/proc/version", R_OK) ? 300 : 24 * 3600;
+  if (age < -1 || age > most) FAIL("started %lld s ago (start %lld, %lld a second)", age, start, hz);
   return NULL;
 }
 const char *check_proc(void) {
@@ -380,5 +383,7 @@ const char *check_proc(void) {
   fclose(f);
   if (pid != getpid() || tracer != 0 || threads < 2) FAIL("status: Pid %d, TracerPid %d, Threads %d", pid, tracer, threads);
   if (access("/proc/self/stat", R_OK) || access("/proc/self/no-such-file", F_OK) != -1) FAIL("access: errno %d", errno);
+  if ((fd = open("/proc/self/apksim-probe", O_RDWR | O_CREAT, 0600)) >= 0) FAIL("a file was made in /proc/self");
+  if (!unlink("/proc/self/stat") || !rename("/proc/self/stat", "/proc/self/apksim-probe") || access("/proc/self/stat", R_OK)) FAIL("/proc/self/stat could be deleted or renamed");
   return "ok";
 }

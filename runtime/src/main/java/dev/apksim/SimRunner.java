@@ -335,7 +335,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (TestActivities.testRun()) SystemLimits.testStarting(testName);
       // SystemClock's shadow reads it; super publishes it again.
       org.robolectric.config.ConfigurationRegistry.instance = new org.robolectric.config.ConfigurationRegistry(config.map());
-      ShadowSimProcess.starting();
+      ShadowSimProcess.starting(manifest);
       Device.configured = false;
       DeviceSettings.seed();
       try {

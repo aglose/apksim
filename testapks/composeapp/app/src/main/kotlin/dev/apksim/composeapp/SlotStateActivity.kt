@@ -137,9 +137,12 @@ class SlotStateActivity : ComponentActivity() {
     "missing"
   }
 
-  /** /proc/self/stat as the app start read it (ComposeApp.statAtAttach): whose it is, and whether its start is this process's. */
-  private fun proc(): String {
-    val stat = ComposeApp.statAtAttach ?: return "missing"
+  /** /proc/self/stat as the app start read it (ComposeApp's static initializer and attachBaseContext), one answer if they agree. */
+  private fun proc() = listOf(ComposeApp.statAtClassInit, ComposeApp.statAtAttach).map(::proc).distinct().joinToString(" / ")
+
+  /** Whose [stat] is, and whether its start is this process's. */
+  private fun proc(stat: String?): String {
+    if (stat == null) return "missing"
     val ticks = stat.substringAfterLast(") ").split(" ")[22 - 3].toLong()
     val before = android.os.Process.getStartElapsedRealtime() - ticks * 10  // 100 ticks a second
     val pid = if (stat.startsWith("${android.os.Process.myPid()} (")) "own pid" else "another's pid"

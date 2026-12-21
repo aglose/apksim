@@ -11,11 +11,13 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileReader
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -38,11 +40,17 @@ class ProcFilesTest {
   /** The name a process of this app has in the kernel: the last 15 characters of a longer one, as the runtime sets it. */
   private val comm = context.applicationInfo.processName.takeLast(15)
 
+  /**
+   * In the Application's static initializer, where libraries note the start too, and in attachBaseContext. A test run's
+   * process may have been named by then for another reason; apksim://slot shows a running instance's (slot-check.sh).
+   */
   @Test
-  fun statIsThereBeforeTheApplicationIsMade() {
-    val stat = ComposeApp.statAtAttach
-    assertNotNull("no /proc/self/stat in attachBaseContext", stat)
-    assertEquals("$pid", stat!!.substringBefore(' '))
+  fun theFilesAreThereBeforeTheApplicationIsMade() {
+    for ((at, stat) in listOf("static initializer" to ComposeApp.statAtClassInit, "attachBaseContext" to ComposeApp.statAtAttach)) {
+      assertNotNull("no /proc/self/stat in the $at", stat)
+      assertTrue("$at: $stat", stat!!.startsWith("$pid ($comm) "))
+    }
+    assertEquals(context.applicationInfo.processName, ComposeApp.cmdlineAtClassInit?.trimEnd('\u0000'))
   }
 
   @Test
@@ -132,6 +140,43 @@ class ProcFilesTest {
       assertEquals(info.totalMem, total * 1024)
       assertEquals(Runtime.getRuntime().availableProcessors(), processors)
     }
+  }
+
+  /** Nothing in /proc is the app's to change: root and tamper checks try. */
+  @Test
+  fun nothingThereCanBeWritten() {
+    val stat = File("/proc/self/stat")
+    for (path in listOf("/proc/apksim-probe", "/proc/self/apksim-probe")) {
+      assertThrows(path, IOException::class.java) { File(path).createNewFile() }
+      assertFalse(path, File(path).mkdir() || File(path).exists())
+      assertThrows(path, IOException::class.java) { File(path).writeText("x") }
+    }
+    assertThrows(FileNotFoundException::class.java) { RandomAccessFile("/proc/$pid/apksim-probe", "rw").close() }
+    assertThrows(IOException::class.java) { Files.delete(stat.toPath()) }
+    val mine = File(context.cacheDir, "stat")
+    assertFalse(stat.delete() || stat.renameTo(mine) || File("/proc/self").delete())
+    assertTrue(stat.exists() && stat.readText().startsWith("$pid "))
+    if (!File("/proc/version").canRead()) {  // the Linux image's user may be root
+      for (f in listOf(File("/proc"), File("/proc/self"), stat)) assertFalse("$f", f.canWrite())
+      assertThrows(FileNotFoundException::class.java) { RandomAccessFile(stat, "rw").close() }
+    }
+  }
+
+  @Test
+  fun aCopyHoldsWhatAReadDoes() {
+    val copy = File(context.cacheDir, "stat-copy").also { it.delete() }
+    Files.copy(Paths.get("/proc/self/stat"), copy.toPath())
+    assertTrue(copy.readText(), copy.readText().startsWith("$pid ($comm) "))
+    copy.delete()
+  }
+
+  /** Caches are sized by _SC_PHYS_PAGES * _SC_PAGESIZE. */
+  @Test
+  fun sysconfTellsOfTheSameMemory() {
+    val info = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+    val page = Os.sysconf(OsConstants._SC_PAGESIZE)
+    assertEquals(info.totalMem / page, Os.sysconf(OsConstants._SC_PHYS_PAGES))
+    assertTrue(Os.sysconf(OsConstants._SC_AVPHYS_PAGES) in 1..info.totalMem / page)
   }
 
   @Test
