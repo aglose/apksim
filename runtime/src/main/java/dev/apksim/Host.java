@@ -3264,6 +3264,7 @@ public class Host {
       }
       case "selftest" -> {
         if (a.length == 2 && a[1].equals("gpu")) return dev.apksim.gpu.GpuFallbackCheck.run(app);
+        if (a.length == 2 && a[1].equals("external-binders")) return ExternalBinders.selftest(app);
         // selftest [file]: libwebrtc's native scaler (19 arguments: stack arguments must be translated; needs an APK with
         // libwebrtc), and with a file, MediaCodec as media players use it: H.264 (.h264) or HEVC (.h265) to a Surface,
         // AAC (.aac, ADTS) or MP3 (.mp3) through AudioTrack to the speakers.
