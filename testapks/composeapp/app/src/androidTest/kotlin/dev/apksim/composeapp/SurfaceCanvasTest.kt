@@ -61,6 +61,27 @@ class SurfaceCanvasTest {
     assertEquals(Color.BLUE, output.getPixel(24, 16))
   }
 
+  @Test fun reusedBuffersDoNotChangeTheDisplayedFrameUntilPost() = withSurface { surface, view ->
+    val output = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+    var previous = Color.TRANSPARENT
+    // More than one trip around the three buffers, including a resize after all three are allocated.
+    for (i in 0..6) {
+      if (i == 3) checkNotNull(view.surfaceTexture).setDefaultBufferSize(24, 16)
+      val frame = surface.lockCanvas(null)
+      assertEquals(if (i < 3) 48 else 24, frame.width)
+      val color = Color.rgb(i * 30, 80, 120)
+      frame.drawColor(color)
+      if (i > 0) {
+        view.draw(Canvas(output))
+        assertEquals(previous, output.getPixel(24, 16))
+      }
+      surface.unlockCanvasAndPost(frame)
+      view.draw(Canvas(output))
+      assertEquals(color, output.getPixel(24, 16))
+      previous = color
+    }
+  }
+
   @Test fun onlyTheLockedCanvasCanBePosted() = withSurface { surface, _ ->
     val canvas = surface.lockCanvas(null)
     assertThrows(IllegalArgumentException::class.java) { surface.lockCanvas(null) }
