@@ -134,14 +134,14 @@ static.SubscriptionManager.getDefaultDataSubscriptionId	all	<0	(b) no SIM and no
 static.SubscriptionManager.getDefaultSmsSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultVoiceSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-static.TrafficStats.getMobileRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getMobileRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getMobileTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getMobileTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getTotalRxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getTotalRxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getTotalTxBytes	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
-static.TrafficStats.getTotalTxPackets	all	<0	(a) TrafficStats answers UNSUPPORTED (-1): a traffic meter shows nothing or a negative rate (#957)
+static.TrafficStats.getMobileRxBytes	all	0	(b) no cellular traffic has flowed on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getMobileRxPackets	all	0	(b) no cellular traffic has flowed on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getMobileTxBytes	all	0	(b) no cellular traffic has flowed on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getMobileTxPackets	all	0	(b) no cellular traffic has flowed on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getTotalRxBytes	all	0	(b) no socket traffic has flowed yet on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getTotalRxPackets	all	0	(b) no socket traffic has flowed yet on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getTotalTxBytes	all	0	(b) no socket traffic has flowed yet on this fresh instance; the emulator had boot traffic
+static.TrafficStats.getTotalTxPackets	all	0	(b) no socket traffic has flowed yet on this fresh instance; the emulator had boot traffic
 static.UserManager.supportsMultipleUsers	all	false	(b) a property of the device's build
 static.WebView.getSafeBrowsingPrivacyPolicyUrl	all	null	(b) null where the device's WebView package answers
 static.WebView.getWebViewClassLoader	all	null	(b) null where the device's WebView package answers
