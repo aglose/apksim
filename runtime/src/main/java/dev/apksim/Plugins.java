@@ -222,8 +222,12 @@ public final class Plugins {
     for (LoadedPlugin p : LOADED) {
       for (String prefix : p.appPackagePrefixes) {
         if (internalName.startsWith(prefix)) {
-          try (InputStream in = p.loader.getResourceAsStream(internalName + ".class")) {
-            if (in != null) return in.readAllBytes();
+          // Use findResource (not getResourceAsStream) so lookup never delegates back to the
+          // parent classloader's AppClasses URL and recurses into appClassBytes.
+          URL url = p.loader.findResource(internalName + ".class");
+          if (url == null) continue;
+          try (InputStream in = url.openStream()) {
+            return in.readAllBytes();
           } catch (IOException e) {
             return null;
           }
