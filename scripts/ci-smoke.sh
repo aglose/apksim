@@ -594,7 +594,7 @@ drive back 'wait 1000' >/dev/null
 # Headless ACTION_OPEN_DOCUMENT picker: read returned display name, size, and exact bytes, then verify cancel clears (#1015).
 PICK_DOC="$OUT/sample-doc.txt"
 printf 'apksim-doc-bytes-42' > "$PICK_DOC"
-drive 'tap 515 1690' 'wait 800' 'tap-text Open doc' 'wait 500' "pick $PICK_DOC" 'wait 800' nodes \
+drive 'tap 515 1690' 'wait 800' 'tap-text Open doc' 'wait 500' 'pick /work/sample-doc.txt' 'wait 800' nodes \
   | grep -q 'text="doc: #1 sample-doc.txt (19 bytes) = apksim-doc-bytes-42"' \
   || { echo "ACTION_OPEN_DOCUMENT pick did not return expected name, size, and bytes" >&2; exit 1; }
 drive 'tap-text Open doc' 'wait 500' 'pick cancel' 'wait 800' nodes \
