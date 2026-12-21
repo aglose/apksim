@@ -1,5 +1,7 @@
 package fixture;
 
+import android.os.SystemClock;
+import com.facebook.react.modules.core.JavaTimerManager;
 import java.lang.reflect.Method;
 
 /**
@@ -9,8 +11,24 @@ import java.lang.reflect.Method;
 public final class Checks {
   private Checks() {}
 
+  private static long createTimer() {
+    return System.nanoTime();
+  }
+
   public static String run() {
     StringBuilder out = new StringBuilder();
+    try {
+      SystemClock.reads = 0;
+      expect(out, "timer via React Native clock", 123_000_000L, JavaTimerManager.createTimer(false));
+      expect(out, "timer with inlined clock", 123_000_000L, JavaTimerManager.createTimer(true));
+      expect(out, "timer uptime reads", 2, SystemClock.reads);
+      SystemClock.reads = 0;
+      JavaTimerManager.poll();
+      createTimer();
+      expect(out, "other methods and other owners keep host time", 0, SystemClock.reads);
+    } catch (RuntimeException | LinkageError e) {
+      out.append("timer clock threw ").append(e).append('\n');
+    }
     try {
       SyncCache c = new SyncCache();
       expect(out, "SyncCache.lookup(4) empty", 0, c.lookup(4));

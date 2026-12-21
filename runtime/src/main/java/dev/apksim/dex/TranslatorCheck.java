@@ -12,7 +12,7 @@ import org.objectweb.asm.Opcodes;
  * {@code fixture.Checks.run()} (scripts/check-translator.sh, CI). The fixtures (testapks/translator-fixture) are the
  * same Java built with R8 and with D8 in debug mode, in shapes the translator once miscompiled: they need the
  * compilers' register reuse across ints, floats and objects, which ordinary test code rarely gets. Needs no Android
- * framework: the fixture uses only java.*.
+ * framework: the fixture supplies its own clock.
  */
 public final class TranslatorCheck {
   private TranslatorCheck() {}
@@ -29,7 +29,7 @@ public final class TranslatorCheck {
     Map<String, Integer> index = new HashMap<>();
     for (int i = 0; i < dex.classDefsSize; i++) index.put(internal(dex.className(i)), i);
     ClassLoader parent = TranslatorCheck.class.getClassLoader();
-    ClassLoader loader = new ClassLoader(parent) {
+    var loader = new ClassLoader(parent) {
       @Override
       protected Class<?> findClass(String name) throws ClassNotFoundException {
         Integer at = index.get(name.replace('.', '/'));
@@ -38,6 +38,8 @@ public final class TranslatorCheck {
         return defineClass(name, b, 0, b.length);
       }
     };
+    // Define the fixture clock before parent delegation can pick up the instrumented framework jar.
+    if (index.containsKey("android/os/SystemClock")) loader.findClass("android.os.SystemClock");
     String failures = (String) loader.loadClass("fixture.Checks").getMethod("run").invoke(null);
     if (!failures.isEmpty()) {
       System.err.print("translator check failed: " + path.getFileName() + "\n" + failures);
