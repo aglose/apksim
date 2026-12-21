@@ -2276,7 +2276,8 @@ public class Host {
     int action = e.type() == SimWindow.CANCEL ? MotionEvent.ACTION_CANCEL : e.type();
     // As a device delivers it: raw coordinates on the screen, x and y in the window (Compose reads the raw ones and
     // takes the window's position off them).
-    MotionEvent m = MotionEvent.obtain(downTime, now, action, e.x(), e.y(), 0);
+    MotionEvent m = MotionEvent.obtain(downTime, now, action, e.x(), e.y(), 1f, 1f, 0, 1f, 1f,
+        ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0);
     m.offsetLocation(-touchDx, -touchDy);
     m.setSource(InputDevice.SOURCE_TOUCHSCREEN);
     touchTarget.dispatchTouchEvent(m);
@@ -2304,7 +2305,8 @@ public class Host {
     }
     for (View r : watchers) {  // collected first: a dismissal removes the window from the stack
       int[] at = position(r);
-      MotionEvent m = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_OUTSIDE, e.x(), e.y(), 0);
+      MotionEvent m = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_OUTSIDE, e.x(), e.y(), 1f, 1f, 0, 1f, 1f,
+          ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0);
       m.offsetLocation(-at[0], -at[1]);
       m.setSource(InputDevice.SOURCE_TOUCHSCREEN);
       r.dispatchTouchEvent(m);
@@ -2382,7 +2384,8 @@ public class Host {
       coords[i].size = 1;
     }
     int masked = action == MotionEvent.ACTION_MOVE ? action : action | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
-    MotionEvent m = MotionEvent.obtain(downTime, now, masked, 2, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+    MotionEvent m = MotionEvent.obtain(downTime, now, masked, 2, props, coords, 0, 0, 1f, 1f,
+        ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
     m.offsetLocation(-touchDx, -touchDy);  // raw on the screen, x and y in the window
     return m;
   }
