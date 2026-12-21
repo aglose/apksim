@@ -66,7 +66,8 @@ SHA-256 signing certificate fingerprint, obtained independently of the mirror. T
 from [1Password’s published association](https://1password.com/.well-known/assetlinks.json) for its Android app.
 Use sample data only. Docker runs locally and exposes the simulator on loopback. The offline profile simulates
 loss of connectivity but does not block all native network traffic. The helper checks the default Docker image for the JNI class
-loader fix needed by the 1Password bundle before launching.
+loader fix needed by the 1Password bundle before launching. Until an image with that fix is published,
+the default Play link command stops before launch. To test a local build, set `APKSIM_PLAY_IMAGE` to its Docker tag.
 
 For an APK file you already have, such as your own debug build, you need no helper: run the first command under
 [Host your own APKs for teammates](#host-your-own-apks-for-teammates) with the file in the folder, or upload it in

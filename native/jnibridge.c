@@ -434,7 +434,7 @@ static void install_table(JNIEnv *env, jclass cls) {
   for (int f = 0; f < 4; f++) {
     for (int k = 0; k < families[f][1]; k++) {
       int slot = families[f][0] + k;
-      if (k % 3 != 2) slots[slot] = jni_stubs + 8 * slot;  // variadic and V; the A form needs no help
+      if (k % 3 != 2) slots[slot] = jni_stubs + 8 * slot;  // variadic and V need ABI adaptation; A already uses jvalue[]
     }
   }
   copy->CallObjectMethodA = s_call_object_method_a;

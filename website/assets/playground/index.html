@@ -32,7 +32,7 @@
 </script>
 <script defer src="demo.js?v=2"></script>
 <script defer src="live.js?v=5"></script>
-<script defer src="launch.js?v=4"></script>
+<script defer src="launch.js?v=5"></script>
 </head>
 <body>
 <header class="mast">
@@ -131,7 +131,7 @@
         <div id="mirror" hidden>
           <p>No phone needed. Paste your link to find a build. The local helper checks the package and publisher before starting Docker.</p>
           <div id="providers" hidden>
-            <p id="known" hidden>With Chrome and Python Playwright, the helper downloads 1Password from APKMirror and checks it against <a href="https://1password.com/.well-known/assetlinks.json" target="_blank" rel="noopener noreferrer">the publisher’s certificate ↗</a>. The provider may ask you to verify the download.</p>
+            <p id="known" hidden>The helper checks 1Password against <a href="https://1password.com/.well-known/assetlinks.json" target="_blank" rel="noopener noreferrer">the publisher’s certificate ↗</a>. For automatic download, follow the <a href="../../browser-tab/#run-a-google-play-build-on-your-own-mac" target="_blank" rel="noopener">Chrome and Playwright setup ↗</a>. Otherwise download the bundle below and select it when prompted.</p>
             <div class="manual">
               <a id="apkMirror" target="_blank" rel="noopener noreferrer">APKMirror ↗</a>
               <a id="apkPure" target="_blank" rel="noopener noreferrer">APKPure ↗</a>
@@ -157,7 +157,7 @@
     </form>
     <div id="ready" hidden>
       <h2>Start on your Mac</h2>
-      <p id="dockerSetup" hidden>Start Docker on your Apple Silicon Mac. With Python 3.9+, Java and Android SDK Build Tools installed, paste this command into Terminal. Choose your download if prompted. The app opens in a local tab. Use sample data only.</p>
+      <p id="dockerSetup" hidden>Start Docker on your Apple Silicon Mac. With Python 3.9+, Java and Android SDK Build Tools installed, paste this command into Terminal. Choose your download if prompted. The public Docker image needs the new class loader fix. Older releases stop before launch. Use sample data only.</p>
       <p id="localSetup">With <a href="../../quickstart/">apksim</a> 0.89.0+ and Python 3.9+ installed, paste the command into Terminal. It downloads and verifies the helper, then opens the app with network access.</p>
       <button type="button" class="primary" id="copy">Copy launch command</button>
       <details id="steps">

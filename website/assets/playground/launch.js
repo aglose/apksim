@@ -36,7 +36,7 @@
       }
     }
     // Run only this revision of the helper. The docs check compares the digest to the shipped file.
-    const digest = "5f956e6003852ef8b48e6f2a89f92a51ae4ec69be5adc32b763af65b8a2df798";
+    const digest = "4cc80933e31fb74b40ea45108d153fb17d0dbf73f877067c28181611b4157f0c";
     // Use only the site's version segment in shell text, never the host, query or arbitrary path.
     const site = /^\/(latest|dev|[0-9]+\.[0-9]+\.[0-9]+)\//.exec(globalThis.location?.pathname)?.[1] || "latest";
     const text = `(

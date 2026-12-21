@@ -129,13 +129,14 @@ ONEPASSWORD = "com.onepassword.android"
 SIGNER = "b35b68d5ce8450557c6a55fd64b51feac110cb36d6a3521c5948db3a380a34a9"
 MIRROR = ("https://www.apkmirror.com/apk/agilebits/1password-8/1password-password-manager-8-12-42-release/"
           "1password-password-manager-8-12-42-android-apk-download/")
+BUNDLE_BYTES = 80790934
 BUNDLE_SHA = "b60580829bd74be5ebd94c58d6c441421e3bef5f65a668c49be6f1f88902544c"
 # 1344 x 2992 at a lower stream resolution, with the same 420 x 935 dp layout.
 PHONE = "420x935@2"
 
 
 def pinned_bundle(path):
-    if not path.is_file() or path.stat().st_size != 80790934:
+    if not path.is_file() or path.stat().st_size != BUNDLE_BYTES:
         return False
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -182,6 +183,7 @@ def automatic(prompt=False):
     except ImportError:
         if prompt:
             raise ValueError("Install Playwright in a Python virtual environment and Chrome on this Mac.")
+        print("Playwright is not installed. Select your APKMirror download manually.", flush=True)
         return None
     waiting_for_link = prompt
     try:
@@ -214,10 +216,12 @@ def automatic(prompt=False):
                 browser_download(page, cache)
             browser.close()
         return cache
-    except (Error, ValueError):
+    except (Error, ValueError) as error:
         if waiting_for_link:
             raise ValueError("Could not read the Play link. Check Chrome or use the manual Play link option.") from None
-        print("Automatic download unavailable. Download the file manually from", MIRROR, flush=True)
+        # Only our validation errors are safe to display. Browser errors may include signed URLs.
+        print(str(error) if isinstance(error, ValueError) else "Chrome could not finish the download.", flush=True)
+        print("Download the file manually from", MIRROR, flush=True)
         return None
 
 
@@ -391,9 +395,13 @@ def main():
         source = args.file
         if not source and args.package == ONEPASSWORD and args.signer == SIGNER:
             source = automatic(prompt=args.source == "browser")
-        source = source or Path(subprocess.check_output([
-            "osascript", "-e", 'POSIX path of (choose file with prompt "Choose your APK, APKM or XAPK download")'
-        ], text=True).rstrip("\n"))
+        if not source:
+            try:
+                source = Path(subprocess.check_output([
+                    "osascript", "-e", 'POSIX path of (choose file with prompt "Choose your APK, APKM or XAPK download")'
+                ], text=True, stderr=subprocess.DEVNULL).rstrip("\n"))
+            except subprocess.CalledProcessError:
+                raise ValueError("No file selected. Launch cancelled.") from None
         # Colima shares the home directory with Docker, but not macOS temporary directories.
         with tempfile.TemporaryDirectory(prefix=".apksim-play-", dir=Path.home()) as directory:
             docker_serve(mirror(Path(directory), args.package, args.signer, source))

@@ -99,6 +99,76 @@ class LauncherCheck(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unencrypted"):
                     play.mirror(self.folder, self.package, "a"*64, source)
 
+    def test_sdk_tool_prefers_latest_stable(self):
+        for version in ("35.0.0-rc1", "34.0.0", "9.0.0"):
+            folder = self.folder / "build-tools" / version
+            folder.mkdir(parents=True)
+            (folder / "aapt2").touch(mode=0o755)
+        with patch.dict(os.environ, ANDROID_HOME=str(self.folder)), patch.object(play.shutil, "which", return_value=None):
+            self.assertEqual(Path(play.sdk_tool("aapt2")).parent.name, "34.0.0")
+            with self.assertRaisesRegex(ValueError, "Build Tools"):
+                play.sdk_tool("apksigner")
+
+    def test_pinned_cache_and_missing_playwright(self):
+        digest = hashlib.sha256(b"test").hexdigest()
+        cache = self.folder / "Library/Caches/apksim-play" / (digest + ".apkm")
+        cache.parent.mkdir(parents=True)
+        with patch.object(play, "BUNDLE_BYTES", 4), patch.object(play, "BUNDLE_SHA", digest), \
+                patch.object(Path, "home", return_value=self.folder), patch.dict(sys.modules, {"playwright.sync_api": None}), \
+                patch("sys.stdout", io.StringIO()):
+            cache.write_bytes(b"test")
+            self.assertEqual(play.automatic(), cache)
+            for bad in (b"t", b"fake"):
+                cache.write_bytes(bad)
+                self.assertIsNone(play.automatic())
+            with self.assertRaisesRegex(ValueError, "Install Playwright"):
+                play.automatic(prompt=True)
+
+    def test_browser_prompt(self):
+        api = MagicMock()
+        api.Error = RuntimeError
+        driver = api.sync_playwright.return_value.__enter__.return_value
+        page = driver.chromium.launch.return_value.new_page.return_value
+        listing = "https://play.google.com/store/apps/details?id=" + play.ONEPASSWORD
+        with patch.dict(sys.modules, {"playwright.sync_api": api}), patch.object(play, "pinned_bundle", return_value=False), \
+                patch.object(play, "browser_download") as download, patch("sys.stdout", io.StringIO()) as out:
+            page.wait_for_function.return_value.json_value.side_effect = ["invalid", listing, listing]
+            cache = play.automatic(prompt=True)
+            page.locator.return_value.fill.assert_called_once_with("")
+            download.assert_called_once_with(page, cache)
+            download.side_effect = ValueError("Unexpected bundle")
+            self.assertIsNone(play.automatic(prompt=True))
+            self.assertIn("Unexpected bundle", out.getvalue())
+            page.wait_for_function.side_effect = api.Error("browser closed")
+            with self.assertRaisesRegex(ValueError, "read the Play link"):
+                play.automatic(prompt=True)
+
+    def test_browser_cli(self):
+        with patch.object(sys, "argv", [str(SCRIPT), "browser"]), patch.object(play.shutil, "which", return_value="docker"), \
+                patch.object(play, "automatic", return_value=self.folder / "download.apkm") as auto, \
+                patch.object(play, "mirror") as mirror, patch.object(play, "docker_serve") as serve, \
+                patch.object(subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "osascript")):
+            play.main()
+            auto.assert_called_once_with(prompt=True)
+            self.assertEqual(mirror.call_args.args[1:], (play.ONEPASSWORD, play.SIGNER, auto.return_value))
+            serve.assert_called_once_with(mirror.return_value)
+            auto.return_value = None
+            with self.assertRaisesRegex(ValueError, "cancelled"):
+                play.main()
+            serve.assert_called_once()
+
+    def test_local_image_timeout(self):
+        with patch.dict(os.environ, APKSIM_PLAY_IMAGE="local:test"), patch.object(subprocess, "run") as run, \
+                patch.object(subprocess, "check_output", return_value="127.0.0.1:4567") as output, \
+                patch.object(play, "build_opener") as opener, patch.object(play.time, "sleep"), patch("sys.stdout", io.StringIO()):
+            opener.return_value.open.side_effect = OSError()
+            with self.assertRaisesRegex(ValueError, "did not become ready"):
+                play.docker_serve(self.folder / "app.apks")
+            output.assert_called_once()
+            command = run.call_args_list[0].args[0]
+            self.assertIn("local:test", command)
+            self.assertEqual(run.call_args.args[0], ["docker", "rm", "-f", command[command.index("--name")+1]])
+
     def test_docker_session(self):
         with patch.dict(os.environ, APKSIM_PLAY_IMAGE=""), patch.object(subprocess, "run") as run, \
                 patch.object(subprocess, "check_output") as output, patch.object(play, "build_opener") as opener, \
@@ -114,7 +184,8 @@ class LauncherCheck(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "browser"):
                 play.docker_serve(self.folder / "app.apks")
             command = run.call_args_list[1].args[0]
-            for arg in ("127.0.0.1::8080", f"{self.folder}:/apps:ro", "--no-shell", "--cap-drop=ALL", "/apps/token"):
+            for arg in ("127.0.0.1::8080", f"{self.folder}:/apps:ro", "--no-shell", "--cap-drop=ALL", "/apps/token",
+                        "--security-opt=no-new-privileges", "--pids-limit=512", "--memory=2g"):
                 self.assertIn(arg, command)
             token = (self.folder / "token").read_text()
             self.assertEqual(len(token), 64)
