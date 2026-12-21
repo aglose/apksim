@@ -1,0 +1,34 @@
+name: Issue claims
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  assign:
+    if: >-
+      !github.event.issue.pull_request && github.event.comment.user.type == 'User' &&
+      (github.event.comment.body == '/claim' || github.event.comment.body == '/unclaim') &&
+      github.run_attempt == '1'
+    # Keep every competing request in line. Each reads the assignment after the previous write.
+    concurrency:
+      group: issue-claims-${{ github.event.issue.number }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # issue_comment runs on the default branch. Never check out a contributor's branch here.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/issue-claims.mjs
+            /website/root/contribute/tasks.mjs
+      - run: node scripts/issue-claims.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

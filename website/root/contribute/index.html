@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Contribution board · apksim</title>
+<meta name="description" content="Find open apksim work, check the current GitHub assignee and claim one issue before you start.">
+<link rel="canonical" href="https://apksim.dev/contribute/">
+<link rel="icon" href="/latest/site-assets/logo.svg">
+<link rel="stylesheet" href="board.css">
+<script type="module" src="board.mjs"></script>
+</head>
+<body>
+<header>
+<a class="brand" href="/latest/"><img src="/latest/site-assets/logo.svg" alt="" width="34" height="34">apksim</a>
+<nav><a href="/dev/public-roadmap/">Roadmap</a><a href="/compatibility/">App results</a>
+<a href="https://github.com/aglose/apksim/blob/main/CONTRIBUTING.md">Guide ↗</a></nav>
+</header>
+<main>
+<h1>Contribution board</h1>
+<p class="intro">One issue, one owner. Post <code>/claim</code> on GitHub and wait until you’re the assignee before starting. To hand it back, comment <code>/unclaim</code>.</p>
+<div class="tools">
+<div id="filters" role="group" aria-label="Filter by ownership">
+<button data-state="all" aria-pressed="true">All <span></span></button>
+<button data-state="open" aria-pressed="false">Available <span></span></button>
+<button data-state="taken" aria-pressed="false">Claimed <span></span></button>
+</div>
+<div class="search">
+<input id="query" type="search" placeholder="Task, # or @owner" aria-label="Search tasks, issue numbers or owners">
+<select id="scope" aria-label="Filter by scope"><option value="">All scopes</option></select>
+</div>
+</div>
+<div class="sync"><span id="status" role="status">Checking GitHub…</span><button type="button" id="refresh">Refresh</button></div>
+<noscript>Enable JavaScript to see live assignments here, or use the GitHub links below.</noscript>
+<ul id="results" aria-label="Open tasks"></ul>
+<div id="empty" hidden>No matching tasks. <button id="reset">Clear filters</button></div>
+<footer>
+<a href="https://github.com/aglose/apksim/issues?q=is%3Aissue+is%3Aopen+assignee%3A%40me">My issues on GitHub ↗</a>
+<a href="https://github.com/aglose/apksim/issues">All issues ↗</a>
+</footer>
+<p class="note">Open, unlocked issues with a scope, “help wanted” or “good first issue” label appear here. Check the discussion for related work. Need a handoff? Ask the assignee or a maintainer on the issue.</p>
+</main>
+<dialog aria-labelledby="heading">
+<form method="dialog"><button aria-label="Close" class="close">×</button></form>
+<h2 id="heading"></h2>
+<p id="subject"></p>
+<p id="instructions"></p>
+<div class="command"><code id="command"></code><button id="copy">Copy command</button></div>
+<p id="feedback" role="status"></p>
+<a id="github" target="_blank" rel="noopener" class="primary">Open issue on GitHub ↗</a>
+</dialog>
+</body>
+</html>

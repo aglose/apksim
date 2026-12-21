@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: Find or claim a task
+    url: https://apksim.dev/contribute/
+    about: Check who owns an existing issue and how to claim it before starting.

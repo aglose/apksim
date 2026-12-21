@@ -46,6 +46,7 @@ CHECKS = [
     ("journey check", ["scripts/check-journey.sh"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
+    ("GitHub issue claims", ["node", "--test", "scripts/issue-claims-check.mjs"]),
     ("Browser frame playout under simulated jitter", ["node", "scripts/playout-check.cjs"]),
     ("serve adaptive bitrate check", ["scripts/check-bitrate.sh"]),
     ("control channel gate check", ["scripts/check-control-auth.sh"]),

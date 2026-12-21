@@ -5,6 +5,24 @@ differs from Android is useful even if you never touch the runtime.
 
 [Pick a first contribution](docs/public-roadmap.md#pick-a-first-contribution) or see the [full roadmap](docs/public-roadmap.md) for larger projects.
 
+## Claim an issue
+
+1. [Browse the contribution board](https://apksim.dev/contribute/) or [see your assignments](https://github.com/aglose/apksim/issues?q=is%3Aissue+is%3Aopen+assignee%3A%40me).
+   Check the issue discussion and open PRs for related work. An open, unlocked issue with a
+   `scope:` label, `help wanted` or `good first issue` is eligible.
+2. Post `/claim` by itself in a **new GitHub issue comment**. Maintainers use the same command.
+   The first request processed while the issue is free gets the assignment. Wait until GitHub
+   shows your name under **Assignees** before starting. If someone else owns it, coordinate with
+   them or choose another task. The board refreshes from GitHub when you return or press Refresh.
+3. Share the part you plan to tackle. Link the issue in your PR. To hand off, post a progress
+   note and then `/unclaim` in a separate comment. Only the assignee can release their own claim.
+   A maintainer can remove an inactive assignment on GitHub after checking in with the owner.
+
+A claim covers one issue. Anyone can contribute evidence, review a patch or work on a separate
+issue for the same app. For a roadmap idea without an issue, [propose a task](https://github.com/aglose/apksim/issues/new?template=feature.yml)
+with a clear outcome so a maintainer can label it. Closing an issue takes it off the board.
+Reopening keeps any existing assignment. Claims have no automatic expiry.
+
 ## App compatibility
 
 [Open the compatibility dashboard](https://apksim.dev/compatibility/) to see weekly launch results
@@ -27,8 +45,8 @@ it and checking that the text matches.
 | Documentation | [Site sources](website/) | Follow a guide from scratch, fix a missing step and check the build. |
 
 If an issue already covers your case, add the new evidence there. Before a large change, share the
-scope, a way to test it and anything another contributor is already doing. Offer to maintain a journey
-if you like. Anyone can still improve it. A small independent fix can go straight to a pull request.
+scope, a way to test it and anything another contributor is already doing. A small independent fix without an existing issue
+can go straight to a pull request.
 
 ## Where should an integration live?
 

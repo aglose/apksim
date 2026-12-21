@@ -79,8 +79,8 @@ seed at `work/site/tree/compatibility/`. A manual `--all-versions --deploy` refr
 
 1. A contributor [describes one task](../CONTRIBUTING.md#show-one-journey) with synthetic inputs.
    A maintainer checks for duplicates and records the app, host and assertion in the issue. Agree on
-   a volunteer and a small first deliverable. A volunteer can hand off by posting the last passing
-   step, next command and outstanding question. No one owns exclusive access to an app.
+   one small first deliverable. [Claim that issue](../CONTRIBUTING.md#claim-an-issue) and release it
+   when handing off. Other tasks for the same app remain available.
 2. Reproduce against the pinned build. Record the Android result when available. Reduce a runtime
    discrepancy to a fixture and link its fix. A missing Android reference stays visible.
 3. Follow [the journey checklist](corpus.md#app-journeys). Use exact visible outcomes with a fresh

@@ -4,7 +4,7 @@ Our goal is for any unmodified APK to run in apksim and for the same task to giv
 result on Android. We're starting with the things that stop people finishing a task, from a
 blank sign-in page to a file saved with the wrong contents.
 
-[See app results](https://apksim.dev/compatibility/) · [Browse open issues](https://github.com/aglose/apksim/issues) · [Build and verify a change](../CONTRIBUTING.md#build-and-verify)
+[Find an available task](https://apksim.dev/contribute/) · [See app results](https://apksim.dev/compatibility/) · [Browse open issues](https://github.com/aglose/apksim/issues) · [Build and verify a change](../CONTRIBUTING.md#build-and-verify)
 
 ## Pick a first contribution
 
@@ -16,9 +16,9 @@ blank sign-in page to a file saved with the wrong contents.
 | Android development with a device or emulator | Check the cookie removal callback in [#909](https://github.com/aglose/apksim/issues/909). | Compare an empty store with a store containing one cookie. Record both callback values on Android and apksim. This can be tested independently of page rendering. |
 
 Check the issue and [open pull requests](https://github.com/aglose/apksim/pulls) for work in progress.
-For a larger change, leave a comment like “I'll take the empty-cookie case, compare it on API 37
-and post a failing test.” If you stop there, share the last passing step and the next command.
-A reproduction is a useful contribution on its own.
+To [claim an issue](../CONTRIBUTING.md#claim-an-issue), post `/claim` by itself on GitHub.
+Wait until you're the assignee. If you stop after the reproduction, share the last passing step
+and the next command, then post `/unclaim` separately so someone can pick it up.
 
 Use public examples and synthetic inputs. [Check what to leave out](../CONTRIBUTING.md#show-one-journey)
 before sharing logs or screenshots. If there's no issue yet, [report a difference](https://github.com/aglose/apksim/issues/new?template=bug.yml)
