@@ -14,3 +14,4 @@ appId: dev.apksim.composeapp
 - tapOn: "Trips"
 - assertVisible: "Italian vacation"
 - assertNotVisible: "Roman vacation"
+- stopApp

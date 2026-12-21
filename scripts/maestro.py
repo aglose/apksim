@@ -109,6 +109,8 @@ class Device(grpc.GenericRpcHandler):
         async def call(request, context):
             async with self.lock:
                 if not self.proc:
+                    if not details.method.endswith("/launchApp"):
+                        await context.abort(grpc.StatusCode.FAILED_PRECONDITION, "App stopped. Run launchApp first.")
                     await self.start()
                 try:
                     return await self.channel.unary_unary(details.method)(request, timeout=context.time_remaining())
@@ -153,7 +155,12 @@ class Device(grpc.GenericRpcHandler):
                     return f"package:/data/app/base.apk={self.package}\n".encode()
                 if service == "sync:":
                     return self.apk
-                await self.start()
+                # The worker took its two installed driver packages with it. Maestro
+                # checks for them at teardown, even when stopApp was the last command.
+                if cmd in ("pm list packages --user 0 dev.mobile.maestro",
+                           "pm list packages --user 0 dev.mobile.maestro.test"):
+                    return b""
+                raise RuntimeError("App stopped. Run launchApp first.")
             if cmd.startswith("am instrument ") and "dev.mobile.maestro.test/" in cmd:
                 self.driver = int(re.search(r" -e port (\d+)", cmd)[1])
                 await self.instrument()
