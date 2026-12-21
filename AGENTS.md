@@ -95,6 +95,8 @@ comment that sends you to AGENTS.md for something not in this file means these n
   what a rebuilt `libandroid_runtime` needs, two bugs in the shipped one.
 - `external-binders.md`: `ExternalBinders`: lazy external bound-service registry, synthetic package merging,
   per-binding delivery tokens, and `SimRunner` teardown.
+- `external-service-trace-note.md`: two-client GMS trace note (`WearablePilot` and sibling `FusedLocationPilot`),
+  out-of-JAR packaging, and pilot limits (#1026).
 
 **Keep this file small.** A new class, option, command, measurement or fix goes into the matching
 `docs/internals/` file (and the user-facing `docs/` or `website/` page), in the style there: what it does, why,

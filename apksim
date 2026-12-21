@@ -153,6 +153,7 @@ find_java() {
   fi
 }
 # Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).
+EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 build_base_cp() {
   TMP="${TMPDIR:-/tmp}"
   LIBDIR="$ROOT/work/runtime/lib"
@@ -593,7 +594,6 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
   fi
 fi
 ENGINE=""  # not one from the environment: only --engine chooses another
-EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   case "$1" in
     # The activity to start instead of the first MAIN/LAUNCHER one: PKG/.Act, .Act, a full or simple class name;
@@ -719,7 +719,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --experimental-gms-wearable)
       EXP_JAR="$ROOT/work/experimental/gms-wearable.jar"
       [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-wearable: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
-      EXTRA+=("-Dapksim.experimental.gmsWearable=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; shift ;;
+      EXTRA+=("-Dapksim.experimental.gmsWearable=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; APK_AOT_OFF=1; shift ;;
     # Device identity (DeviceIdentity.java): Build.getSerial(), a system feature (repeatable; NAME=false removes one),
     # any Build or Build.VERSION field (repeatable: MODEL=..., VERSION.RELEASE=...).
     --serial) EXTRA+=("-Dapksim.serial=$2"); shift 2 ;;

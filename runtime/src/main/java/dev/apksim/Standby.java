@@ -233,10 +233,6 @@ final class Standby {
   /** The status an exit through the JVM's shutdown (no halt of ours) gives the client: the app's System.exit code. */
   static volatile int exitCode;
 
-  /**
-   * As {@link #halt}, for a crash: every step best-effort (an OutOfMemoryError may be why it ends), and whatever fails,
-   * the client still gets the exit code and the process halts with it.
-   */
   private static volatile java.util.concurrent.CopyOnWriteArrayList<Runnable> haltHooks;
 
   /** Registers a cleanup hook run on normal exit ({@link #halt}) and relaunch ({@link #relaunch}), since both bypass JVM shutdown hooks. */
@@ -256,16 +252,23 @@ final class Standby {
   }
 
   private static void runHaltHooks() {
-    java.util.concurrent.CopyOnWriteArrayList<Runnable> list = haltHooks;
-    if (list == null) return;
-    for (Runnable r : list) {
-      try {
-        r.run();
-      } catch (Throwable ignored) {
+    try {
+      java.util.concurrent.CopyOnWriteArrayList<Runnable> list = haltHooks;
+      if (list == null) return;
+      for (Runnable r : list) {
+        try {
+          r.run();
+        } catch (Throwable ignored) {
+        }
       }
+    } catch (Throwable ignored) {
     }
   }
 
+  /**
+   * As {@link #halt}, for a crash: every step best-effort (an OutOfMemoryError may be why it ends), and whatever fails,
+   * the client still gets the exit code and the process halts with it.
+   */
   static void haltNow(int status) {
     runHaltHooks();
     int code = ProfileRecorder.exiting(status);
