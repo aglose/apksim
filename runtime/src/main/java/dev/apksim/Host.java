@@ -2411,9 +2411,11 @@ public class Host {
     // On a watch the wheel is the crown: rotary input (what Wear's rotary scrolling reads), not a mouse wheel.
     if (rotary) props.toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
     coords.setAxisValue(rotary ? MotionEvent.AXIS_SCROLL : MotionEvent.AXIS_VSCROLL, e.value());
+    boolean crown = rotary && Device.current().watch();
     MotionEvent m = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
         new MotionEvent.PointerProperties[] {props}, new MotionEvent.PointerCoords[] {coords},
-        0, 0, 1f, 1f, 0, 0, rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
+        0, 0, 1f, 1f, crown ? ShadowSimInputManagerGlobal.ROTARY_ENCODER_ID : 0, 0,
+        rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
     List<View> roots = rootViews();
     // Rotary input goes to the focused window, as keys do; a mouse wheel to the topmost.
     View top = rotary ? keyTarget(roots) : null;
@@ -2423,7 +2425,19 @@ public class Host {
     if (top != null) {
       int[] at = position(top);
       m.offsetLocation(-at[0], -at[1]);  // raw on the screen, x and y in the window
-      top.dispatchGenericMotionEvent(m);
+      // Robolectric's ShadowInputEvent returns a stored device instead of resolving the event ID.
+      // Clear it before the pooled event can be reused for a different source.
+      if (crown) {
+        org.robolectric.shadows.ShadowInputEvent shadow = org.robolectric.shadow.api.Shadow.extract(m);
+        shadow.setDevice(InputDevice.getDevice(m.getDeviceId()));
+        try {
+          top.dispatchGenericMotionEvent(m);
+        } finally {
+          shadow.setDevice(null);
+        }
+      } else {
+        top.dispatchGenericMotionEvent(m);
+      }
     }
     m.recycle();
   }

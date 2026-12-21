@@ -266,6 +266,14 @@
                 <data android:scheme="apksim" android:host="signin-callback" />
             </intent-filter>
         </activity>
+        <activity android:name=".RotaryActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="rotary" />
+            </intent-filter>
+        </activity>
         <!-- apksim://view-animations: a fragment replace with animations and an AlphaAnimation (issue 475). -->
         <activity android:name=".ViewAnimationsActivity" android:exported="true">
             <intent-filter>

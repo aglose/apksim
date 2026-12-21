@@ -561,6 +561,14 @@ done_ms=$(grep -oE 'mp3.mp3 duration 1000 ms, completed after [0-9]+' <<<"$out" 
 echo "MediaPlayer: mp3.mp3 completed after ${done_ms:-?} ms"
 [[ -n "$done_ms" ]] && (( done_ms >= 1000 )) || { echo "MediaPlayer did not play a 1 s mp3 to its end: $out" >&2; exit 1; }
 drive 'back' 'wait 800' >/dev/null
+# An already running app gains a crown on a watch and loses it on a phone. One notch is 64 dp at xhdpi.
+rotary=$(drive 'open apksim://rotary' 'wait until text=No encoder present 5000' \
+  'device watch' 'wait until text=Encoder ready present 5000' \
+  'rotary 1' 'wait until text=Offset 128 factors 128.0/128.0 present 5000' \
+  'rotary -1' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
+  'device phone' 'wait until text=No encoder present 5000')
+[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 5 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
+drive 'back' 'wait 800' >/dev/null
 # Device kinds: what an emulator of each lists (a TV none, a watch adds heart rate, a desktop has no proximity or steps).
 kinds=""
 drive 'sensor light on' >/dev/null
