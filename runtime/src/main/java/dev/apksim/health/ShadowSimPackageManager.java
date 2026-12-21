@@ -268,25 +268,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
 
   @Implementation
   @Override
-  protected android.content.pm.ResolveInfo resolveService(android.content.Intent intent, int flags) {
-    android.content.pm.ResolveInfo ri = super.resolveService(intent, flags);
-    if (ri != null || !dev.apksim.ExternalBinders.hasEntries()) return ri;
-    return dev.apksim.ExternalBinders.resolveService(intent);
-  }
-
-  @Implementation
-  @Override
   protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(android.content.Intent intent, int flags) {
-    java.util.List<android.content.pm.ResolveInfo> base = super.queryIntentServices(intent, flags);
-    if (!dev.apksim.ExternalBinders.hasEntries()) return base;
-    return mergeExternalServices(base, dev.apksim.ExternalBinders.queryIntentServices(intent));
-  }
-
-  @Implementation(minSdk = 33)
-  @Override
-  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(
-      android.content.Intent intent,
-      @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$ResolveInfoFlags") Object flags) {
     java.util.List<android.content.pm.ResolveInfo> base = super.queryIntentServices(intent, flags);
     if (!dev.apksim.ExternalBinders.hasEntries()) return base;
     return mergeExternalServices(base, dev.apksim.ExternalBinders.queryIntentServices(intent));

@@ -93,6 +93,8 @@ comment that sends you to AGENTS.md for something not in this file means these n
 - `open-work.md`: "Open work": what is left, and perf ideas measured and not kept.
 - `hwui-gpu-spike.md`: the HWUI-on-GPU spike's go/no-go (2026-12-13): replayed frames on Skia CPU, Metal and ANGLE,
   what a rebuilt `libandroid_runtime` needs, two bugs in the shipped one.
+- `external-binders.md`: `ExternalBinders`: lazy external bound-service registry, synthetic package merging,
+  per-binding delivery tokens, and `SimRunner` teardown.
 
 **Keep this file small.** A new class, option, command, measurement or fix goes into the matching
 `docs/internals/` file (and the user-facing `docs/` or `website/` page), in the style there: what it does, why,

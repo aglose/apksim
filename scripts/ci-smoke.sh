@@ -91,6 +91,9 @@ app_first_checks() {
   # too (testapks/library-fixture; a hidden Joiner throws NoSuchMethodError before the first frame).
   cp "$ROOT/testapks/library-fixture/library-fixture.apk" "$OUT/"
   APKSIM="docker run --rm --platform $PLATFORM -v $OUT:/work $IMAGE" "$ROOT/scripts/library-fixture-check.sh" --launch-only
+  # Lazy external binder registration, PackageManager service discovery, multi-service & rebind tokens, and SimRunner teardown isolation (#1051).
+  docker run --rm --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" \
+    --entrypoint bash "$IMAGE" /checks/external-binders-check.sh /work/library-fixture.apk /opt/apksim
   # What apksim lacks is said when an app meets it: the manifest's declarations it ignores, the first WebView page, SMS or
   # recording, and a native crash's missing functions (testapks/gaps-fixture); an app that meets none hears nothing. --init:
   # abort() does not end a container's process 1 by its signal, and the status of a native crash is then 127, not 134.

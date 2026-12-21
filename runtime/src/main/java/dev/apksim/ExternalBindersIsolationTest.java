@@ -1,3 +1,5 @@
+package dev.apksim;
+
 import android.app.Application;
 import android.content.ComponentName;
 import android.content.Context;
@@ -11,9 +13,7 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Binder;
 import android.os.IBinder;
-import dev.apksim.ExternalBinders;
-import dev.apksim.SimRunner;
-import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,11 +28,13 @@ import org.junit.runners.MethodSorters;
 import org.robolectric.RuntimeEnvironment;
 
 /**
- * Two-test isolation verification in a single JVM under {@link SimRunner}:
+ * Two-test isolation verification in a single JVM under {@link SimRunner} (run by
+ * {@code scripts/external-binders-check.sh} both locally and in CI):
  * <ul>
- *   <li>{@code test1} registers an external binder + synthetic package, verifies per-binding
- *       callback isolation across bind A -&gt; unbind -&gt; bind B on the same {@link ServiceConnection},
- *       and leaves a registration plus an undrained callback behind at teardown.</li>
+ *   <li>{@code test1} registers an external binder + synthetic package, verifies multi-service
+ *       binding (bind A then B on one {@link ServiceConnection} without unbinding delivers both),
+ *       verifies per-binding callback isolation across bind A -&gt; unbind -&gt; bind B (only B
+ *       delivers), and leaves a registration plus an undrained callback behind at teardown.</li>
  *   <li>{@code test2} runs after {@code SimRunner.SimTestEnvironment.resetState()} in the same JVM
  *       and verifies that draining {@code test1}'s stale callback does nothing and that no prior
  *       registrations, synthetic packages, or bindings remain visible.</li>
@@ -52,7 +54,7 @@ public final class ExternalBindersIsolationTest {
 
   public static void main(String[] args) throws Exception {
     if (args.length < 1) {
-      System.err.println("usage: ExternalBindersIsolationTest <apk>");
+      System.err.println("usage: dev.apksim.ExternalBindersIsolationTest <apk>");
       System.exit(2);
     }
     Path apk = Path.of(args[0]).toAbsolutePath();
@@ -63,11 +65,8 @@ public final class ExternalBindersIsolationTest {
     System.setProperty("robolectric.looperMode", "PAUSED");
 
     Path cacheDir = Path.of(System.getProperty("apksim.cacheRoot"), "iso");
-    java.nio.file.Files.createDirectories(cacheDir);
-    Class<?> appInfo = Class.forName("dev.apksim.AppInfo");
-    Method load = appInfo.getDeclaredMethod("load", Path.class, Path.class);
-    load.setAccessible(true);
-    load.invoke(null, apk, cacheDir);
+    Files.createDirectories(cacheDir);
+    AppInfo.load(apk, cacheDir);
 
     Result result = new JUnitCore().run(new SimRunner(TwoTestSuite.class));
     for (Failure f : result.getFailures()) {
@@ -86,7 +85,7 @@ public final class ExternalBindersIsolationTest {
   @FixMethodOrder(MethodSorters.NAME_ASCENDING)
   public static class TwoTestSuite {
     @Test
-    public void test1_registersAndTestsRebindThenLeavesState() throws Exception {
+    public void test1_registersAndTestsMultiAndRebindThenLeavesState() {
       Application app = RuntimeEnvironment.getApplication();
       Assert.assertFalse("expected clean state before test1", ExternalBinders.hasEntries());
 
@@ -115,7 +114,28 @@ public final class ExternalBindersIsolationTest {
       ExternalBinders.register(SVC_A, i -> ACT_A.equals(i.getAction()), i -> binderA);
       ExternalBinders.register(SVC_B, i -> ACT_B.equals(i.getAction()), i -> binderB);
 
+      // Multi-service bind without unbind: bind A then bind B on the same ServiceConnection before draining.
+      // Both callbacks must deliver.
+      List<Runnable> multiQueue = new ArrayList<>();
+      List<ComponentName> multiNames = new ArrayList<>();
+      List<IBinder> multiBinders = new ArrayList<>();
+      ServiceConnection multiConn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+          multiNames.add(name);
+          multiBinders.add(service);
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {}
+      };
+      Assert.assertTrue(app.bindService(new Intent(ACT_A), Context.BIND_AUTO_CREATE, multiQueue::add, multiConn));
+      Assert.assertTrue(app.bindService(new Intent(ACT_B), Context.BIND_AUTO_CREATE, multiQueue::add, multiConn));
+      Assert.assertEquals("both callbacks must be queued before draining", 2, multiQueue.size());
+      for (Runnable r : multiQueue) r.run();
+      Assert.assertEquals(List.of(SVC_A, SVC_B), multiNames);
+      Assert.assertEquals(List.of(binderA, binderB), multiBinders);
+      app.unbindService(multiConn);
+
       // Rebind race: bind A -> unbind -> bind B with same ServiceConnection before draining executor.
+      // Only B may reach the client.
       List<Runnable> queue = new ArrayList<>();
       List<ComponentName> names = new ArrayList<>();
       List<IBinder> binders = new ArrayList<>();

@@ -135,6 +135,9 @@ public final class ExternalBinders {
             && info.signatures != null && info.signatures.length > 0) {
           existing.signatures = info.signatures;
         }
+        if (existing.signingInfo == null && info.signingInfo != null) {
+          existing.signingInfo = info.signingInfo;
+        }
         if (info.getLongVersionCode() > existing.getLongVersionCode()) {
           existing.setLongVersionCode(info.getLongVersionCode());
           if (info.versionName != null) existing.versionName = info.versionName;
@@ -187,8 +190,9 @@ public final class ExternalBinders {
         cn = new ComponentName(pkg, pkg + ".ExternalService");
       }
       final ComponentName boundComponent = cn;
-      final Object bindingToken = new Object();
-      activeBindingsForWrite().put(connection, bindingToken);
+      // Reuse the token while connection remains bound so binding A then B on one ServiceConnection
+      // delivers both callbacks; unbindService removes the token so a later rebind gets a fresh one.
+      final Object bindingToken = activeBindingsForWrite().computeIfAbsent(connection, k -> new Object());
       Runnable deliver = () -> {
         ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
         if (active != null && active.get(connection) == bindingToken) {
@@ -246,12 +250,6 @@ public final class ExternalBinders {
     return out != null ? out : List.of();
   }
 
-  /** Drops active service connections (e.g. between tests) while keeping registered factories. */
-  public static void resetConnections() {
-    ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
-    if (active != null) active.clear();
-  }
-
   /** Clears all registrations, synthetic package tracking, and active connections (for tests). */
   public static void clear() {
     synchronized (LOCK) {
@@ -278,6 +276,16 @@ public final class ExternalBinders {
     si.name = component.getClassName();
     si.exported = true;
     si.enabled = true;
+    ConcurrentHashMap<String, PackageInfo> pkgs = syntheticPackages;
+    PackageInfo pi = pkgs != null ? pkgs.get(component.getPackageName()) : null;
+    if (pi != null && pi.applicationInfo != null) {
+      si.applicationInfo = pi.applicationInfo;
+    } else {
+      android.content.pm.ApplicationInfo ai = new android.content.pm.ApplicationInfo();
+      ai.packageName = component.getPackageName();
+      ai.enabled = true;
+      si.applicationInfo = ai;
+    }
     ri.serviceInfo = si;
     return ri;
   }
@@ -286,7 +294,8 @@ public final class ExternalBinders {
    * {@code selftest external-binders}: verifies lazy allocation, lazy registration,
    * {@code PackageManager} service discovery, multi-caller synthetic package merging,
    * {@code Context.bindService}/{@code unbindService}, null-binder failure handling,
-   * per-binding callback isolation across rebind, and clean reset inside a live {@code apksim} instance.
+   * multi-service binding and per-binding callback isolation across rebind, and clean reset
+   * inside a live {@code apksim} instance.
    */
   static String selftest(Application app) {
     try {
@@ -344,13 +353,18 @@ public final class ExternalBinders {
       register(svcB, i -> actB.equals(i.getAction()), i -> null);
       register(svcC, i -> actC.equals(i.getAction()), i -> expectedBinderC);
 
-      // PackageManager discovery must find registered services without invoking lazy factories
+      // PackageManager discovery must find registered services without invoking lazy factories,
+      // and ServiceInfo.applicationInfo must be populated even for register()-only services (svcC).
       Intent intentA = new Intent(actA);
       Intent intentB = new Intent(actB);
       Intent intentC = new Intent(actC);
       if (app.getPackageManager().resolveService(intentA, 0) == null) return "fail: resolveService(A) null";
       if (app.getPackageManager().queryIntentServices(intentA, 0).size() != 1) return "fail: queryIntentServices(A) != 1";
       if (app.getPackageManager().resolveService(intentB, 0) == null) return "fail: resolveService(B) null";
+      ResolveInfo resolvedC = app.getPackageManager().resolveService(intentC, 0);
+      if (resolvedC == null || resolvedC.serviceInfo == null || resolvedC.serviceInfo.applicationInfo == null) {
+        return "fail: resolveService(C) missing applicationInfo";
+      }
       if (factoryCalls.get() != 0) return "fail: factory called eagerly during discovery";
 
       // bindService(A) invokes lazy factory once and delivers binder via Executor
@@ -377,6 +391,21 @@ public final class ExternalBinders {
       };
       boolean okB = app.bindService(intentB, android.content.Context.BIND_AUTO_CREATE, Runnable::run, connB);
       if (okB || calledB.get()) return "fail: null-binder bindService should return false without callback";
+
+      // Multi-service bind: bind A then bind C with the same ServiceConnection WITHOUT unbinding; both must deliver.
+      List<Runnable> multiQueued = new ArrayList<>();
+      List<ComponentName> multiComps = new ArrayList<>();
+      ServiceConnection multiConn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) { multiComps.add(name); }
+        @Override public void onServiceDisconnected(ComponentName name) {}
+      };
+      if (!app.bindService(intentA, android.content.Context.BIND_AUTO_CREATE, multiQueued::add, multiConn)
+          || !app.bindService(intentC, android.content.Context.BIND_AUTO_CREATE, multiQueued::add, multiConn)) {
+        return "fail: multi-service bind returned false";
+      }
+      for (Runnable r : multiQueued) r.run();
+      if (!List.of(svcA, svcC).equals(multiComps)) return "fail: multi-service delivered " + multiComps;
+      app.unbindService(multiConn);
 
       // Rebind race: bind A -> unbind -> bind C with the same ServiceConnection before draining executor.
       // Both callbacks are queued, then drained; only C may reach the client.
@@ -408,7 +437,7 @@ public final class ExternalBinders {
       if (hasEntries() || entries != null || syntheticPackages != null || activeBindings != null) {
         return "fail: state not cleared after clear()";
       }
-      return "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok rebind=ok";
+      return "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok multi=ok rebind=ok";
     } catch (Throwable t) {
       clear();
       return "fail: " + t;
