@@ -586,7 +586,11 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   Runnable that posts itself again in either clock mode, and a wait or sleep under one never ended.
 - Views draw after each traversal (`ShadowSimViewRootImpl`: recorded into a display list that is dropped, or kept for a test movie's frames, so
   View.computeScroll runs and Scroller-driven moves finish), a focusable window on top (a dialog) takes the window
-  focus (`ShadowSimWindowManagerImpl`: Espresso looks in the focused window), and Espresso's
+  focus (`ShadowSimWindowManagerImpl`: Espresso looks in the focused window; in running instances too), and when the
+  focused window goes, the topmost window left gets it, never one on its way out: one whose removal is under way (an
+  app can close another window from inside it, a detach callback) or one that is dying (removed in its own traversal,
+  it stays in WindowManagerGlobal's views until its die message runs). Either took the focus with it (issue 1090: a
+  menu popup under two dialogs, all closed together). And Espresso's
   loopMainThreadUntilIdle also waits for the Compose rule's idling resource, as it is registered on a device.
 - Compose lazy layouts prefetch: after a scroll the item past the viewport is composed and measured in idle time, as
   on a device (a suite counted a second "loading more" row only one of which was on screen). Compose picks a
