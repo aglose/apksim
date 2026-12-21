@@ -187,6 +187,15 @@ final class SimKeyStore {
     }
   }
 
+  /** In place of whatever {@code alias} holds, a key too. */
+  private static synchronized void putCertificate(String alias, Certificate cert) throws KeyStoreException {
+    Certificate[] own = readBack(cert);
+    ensureLoaded();
+    KEYS.remove(alias);
+    CERTS.put(alias, own);
+    save();
+  }
+
   // ---------------------------------------------------------------- JCA
 
   private static final class KeyProvider extends Provider {
@@ -248,7 +257,7 @@ final class SimKeyStore {
       } else if (entry instanceof KeyStore.PrivateKeyEntry pe) {
         engineSetKeyEntry(alias, pe.getPrivateKey(), null, pe.getCertificateChain());
       } else if (entry instanceof KeyStore.TrustedCertificateEntry te) {
-        engineSetCertificateEntry(alias, te.getTrustedCertificate());
+        putCertificate(alias, te.getTrustedCertificate());
       } else {
         throw new KeyStoreException("unsupported entry: " + entry);
       }
@@ -298,13 +307,11 @@ final class SimKeyStore {
 
     @Override
     public void engineSetCertificateEntry(String alias, Certificate cert) throws KeyStoreException {
-      if (cert == null) throw new KeyStoreException("certificate is null");
-      Certificate[] own = readBack(cert);
       synchronized (SimKeyStore.class) {
-        ensureLoaded();
-        KEYS.remove(alias);
-        CERTS.put(alias, own);
-        save();
+        // As on Android, where only setEntry puts a certificate in a key's place.
+        if (engineIsKeyEntry(alias)) throw new KeyStoreException("Entry exists and is not a trusted certificate");
+        if (cert == null) throw new KeyStoreException("certificate is null");
+        putCertificate(alias, cert);
       }
     }
 
