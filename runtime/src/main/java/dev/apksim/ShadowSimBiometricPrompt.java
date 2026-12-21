@@ -19,12 +19,14 @@ public class ShadowSimBiometricPrompt {
   @Implementation
   protected void authenticateInternal(BiometricPrompt.CryptoObject crypto, CancellationSignal cancel, Executor executor,
       BiometricPrompt.AuthenticationCallback callback, int userId) {
+    PermissionGuards.need(android.Manifest.permission.USE_BIOMETRIC);
     Biometrics.request(String.valueOf(real.getTitle()), crypto, cancel, executor, callback);
   }
 
   @Implementation
   protected long authenticateInternal(long operationId, CancellationSignal cancel, Executor executor,
       BiometricPrompt.AuthenticationCallback callback, int userId) {
+    PermissionGuards.need(android.Manifest.permission.USE_BIOMETRIC);
     Biometrics.request(String.valueOf(real.getTitle()), null, cancel, executor, callback);
     return 0;
   }

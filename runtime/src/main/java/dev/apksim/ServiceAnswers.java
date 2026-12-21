@@ -57,6 +57,14 @@ public final class ServiceAnswers {
     protected ManagedSubscriptionsPolicy getManagedSubscriptionsPolicy() {
       return new ManagedSubscriptionsPolicy(ManagedSubscriptionsPolicy.TYPE_ALL_PERSONAL_SUBSCRIPTIONS);
     }
+
+    /** A device throws without REQUEST_PASSWORD_COMPLEXITY (issue 955). Device owners are not modelled. */
+    @Implementation
+    @Override
+    protected int getPasswordComplexity() {
+      PermissionGuards.need("android.permission.REQUEST_PASSWORD_COMPLEXITY");
+      return super.getPasswordComplexity();
+    }
   }
 
   @Implements(LocationManager.class)

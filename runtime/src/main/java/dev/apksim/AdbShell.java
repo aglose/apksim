@@ -1637,8 +1637,9 @@ final class AdbShell {
         print(onMain(() -> {
           android.bluetooth.BluetoothAdapter ad = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
           if (ad == null) return "Bluetooth Status\n  enabled: false\n  state: none (no android.hardware.bluetooth)\n";
-          return "Bluetooth Status\n  enabled: " + ad.isEnabled() + "\n  state: " + Bluetooth.stateName(ad.getState())
-              .substring("STATE_".length()) + "\n  address: " + ad.getAddress() + "\n  name: " + ad.getName() + "\n";
+          return PermissionGuards.withoutBluetoothCheck(() ->
+              "Bluetooth Status\n  enabled: " + ad.isEnabled() + "\n  state: " + Bluetooth.stateName(ad.getState())
+                  .substring("STATE_".length()) + "\n  address: " + ad.getAddress() + "\n  name: " + ad.getName() + "\n");
         }));
         return 0;
       }

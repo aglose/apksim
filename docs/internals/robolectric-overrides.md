@@ -432,4 +432,5 @@ first call on the manager then crashed. The answers below were compared with an 
   with display motion ranges matching `Host` touch `MotionEvent` device IDs (`InputDeviceTest`); and
   `ShadowSimTelephony` (`TelephonyManager`, `TelecomManager`), `ShadowAnnouncedSmsManager.getSubscriptionId`, and a
   sticky `SIM_STATE_CHANGED = ABSENT` broadcast in `SystemBroadcasts` return consistent no-SIM answers
-  (`NoSimTelephonyTest`).
+  (`NoSimTelephonyTest`). Robolectric's telephony permission flags follow the real grant (issue 955,
+  `PermissionGuards`); `getLine1Number` checks READ_PHONE_NUMBERS, and `getOwnSelfManagedPhoneAccounts` MANAGE_OWN_CALLS.

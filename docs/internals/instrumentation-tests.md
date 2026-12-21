@@ -496,6 +496,15 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   set `checkSelfPermission` reads (`ShadowSimPackageManager`; Robolectric said granted for anything in the manifest).
   Not matched: without the permission, LocationManager still answers (docs/conformance.md), where a device throws. `InstallPermissionsTest`, also with `--grant-permissions
   -e permissions grant`.
+- **Telephony, Bluetooth and a few other permission checks** (issue 955): Robolectric's telephony, telecom, subscription
+  and carrier-config shadows read static flags that default to granted. Those flags follow the app's real grant at
+  launch, at a test's setup, and at each grant or revoke (`PermissionGuards.syncTelephony`, from `InstallState` and
+  from `ShadowContextWrapper` / `UiAutomation`). `TelephonyManager.getLine1Number` wants READ_PHONE_NUMBERS (READ_SMS,
+  or READ_PHONE_STATE below target 30). BluetoothAdapter getters a device guards (`getName`, `getBondedDevices`,
+  `getScanMode`, `isDiscovering`...) check BLUETOOTH_CONNECT or BLUETOOTH_SCAN beside `Ble`'s checks. The same for
+  `BiometricManager.canAuthenticate` (USE_BIOMETRIC), `DevicePolicyManager.getPasswordComplexity`
+  (REQUEST_PASSWORD_COMPLEXITY), `E2eeContactKeysManager` (READ_CONTACTS) and
+  `AdvancedProtectionManager` (QUERY_ADVANCED_PROTECTION_MODE). `PermissionGuardsTest`.
 - **Notifications and exact alarms by permission**, in running instances too: `ShadowSimNotificationManager`
   answers `areNotificationsEnabled` and `getImportance` by the rule notifications are shown by (`Notifications.allowed`: POST_NOTIFICATIONS
   from target 33), `canUseFullScreenIntent` by its permission and app op, and a device's default policy instead of null.

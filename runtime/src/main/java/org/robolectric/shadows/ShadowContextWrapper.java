@@ -213,11 +213,13 @@ public class ShadowContextWrapper {
   /** Grant the given permissions for the current process and user. */
   public void grantPermissions(String... permissionNames) {
     getShadowInstrumentation().grantPermissions(permissionNames);
+    dev.apksim.PermissionGuards.syncTelephony();
   }
 
   /** Grant the given permissions for the given process and user. */
   public void grantPermissions(int pid, int uid, String... permissions) {
     getShadowInstrumentation().grantPermissions(pid, uid, permissions);
+    dev.apksim.PermissionGuards.syncTelephony();
   }
 
   /**
@@ -227,11 +229,13 @@ public class ShadowContextWrapper {
    */
   public void denyPermissions(String... permissionNames) {
     getShadowInstrumentation().denyPermissions(permissionNames);
+    dev.apksim.PermissionGuards.syncTelephony();
   }
 
   /** Revoke the given permissions for the given process and user. */
   public void denyPermissions(int pid, int uid, String... permissions) {
     getShadowInstrumentation().denyPermissions(pid, uid, permissions);
+    dev.apksim.PermissionGuards.syncTelephony();
   }
 
   static ShadowInstrumentation getShadowInstrumentation() {
