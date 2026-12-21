@@ -249,6 +249,38 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   DEX code names one of them); startup unchanged (`bench.py` interleaved on the test app from two fresh checkouts,
   warm medians 662/492/322/278 ms before against 381/281/266/262 after, the machine busy); the test app's suite
   passes (535 tests, none failed).
+- **Final fields** (`dev.apksim.dex.ArtFields`, from `ArtAccess`): code written for Android makes a final field
+  writable by clearing FINAL in `java.lang.reflect.Field`'s private `int accessFlags`. Expo does it twice: the dev
+  client's `ReactActivityDelegateWrapper.onCreate` replaces `ReactActivity.mDelegate` (issue 1048: a dev build stopped
+  there with `NoSuchFieldException: accessFlags`), and `ExpoLogBoxReflectionExtensionsKt.setProtectedDeclaredField`.
+  The JDK's Field keeps the same number in `modifiers`, which reflection's filter leaves out. App code's
+  `Class.getDeclaredField` and `getDeclaredFields` go to `ArtAccess`, one comparison for any class but Field; for Field
+  it hands out the JDK's `modifiers` Field (from `Class.getDeclaredFields0`, which does not filter) under ART's name
+  and flags. What the app writes is so what `getModifiers()` answers on that object, as on ART, and the JDK then lets
+  the instance field be set; a field cleared but not made accessible is written as ART allows it (its own access
+  only). No JVM option changes.
+  - **Static final fields.** ART 17 lets `setAccessible` alone suffice while the app targets 36 or lower, and refuses
+    from 37 on whatever the flags say, reading the field's own flags (`Field.cc ThrowIAEIfFieldIsNotOverwritable`,
+    `art_field-inl.h IsUnmodifiable`). The JDK always refuses, and answers a read or write of one whose FINAL was
+    cleared with `InternalError`. So a write ART allows goes to a copy of the Field whose accessor is the JDK's own for
+    that type with a setter of `jdk.internal.misc.Unsafe`'s; the app's object is not touched, and the first such write
+    opens `jdk.internal.misc` and `jdk.internal.reflect` to the runtime. Refused ones go to a copy with the declared
+    flags, for the JDK's `IllegalAccessException`. The JDK's own classes (named modules) stay refused.
+    **The limit:** HotSpot compiles a static final field's value into hot code as a constant, so a method compiled
+    before the write keeps the old value (a getter called 2 million times first still answered it; one compiled after
+    the write answers the new one). Apps write these at startup, before anything is hot.
+  - **Not covered:** `Executable.accessFlags` and the native pointers `Executable.artMethod` and `Field.artFieldIndex`
+    and `offset` stay `NoSuchFieldException`: nothing refuses a call for a Method's FINAL, and what reads the others
+    goes on to patch ART's own structures in memory, which do not exist here (`Field.class.getDeclaredFields()` lists
+    `accessFlags` alone). Nor calls of `getDeclaredField` made through `Method.invoke` or a method handle; a write by
+    framework code with the app's Field; ART's refusal of a record's final fields (translated records carry no `Record`
+    attribute, so the JDK lets them be set).
+  - **Checks:** `fixture.FinalFields` in the translator fixture, run for targets 36 and 37 (Expo's sequence, every
+    primitive type, not accessible, refused, a class first initialized by the write), and `FinalFieldTest` in the test
+    app (its `-Papksim.targetSdk=37` build too). Expo's own `setProtectedDeclaredField`, from the corpus's syncup, throws before and writes the field after.
+    Bytecode changes only in the classes that call the two methods (`translate-all.java`: 57 of the test app's 34,862
+    classes, 70 of syncup's 27,429, exactly the callers). The test app's suite passes (1,034 tests, none failed).
+    ART's rules are read from its source (android17-release), not compared on a device.
 
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600

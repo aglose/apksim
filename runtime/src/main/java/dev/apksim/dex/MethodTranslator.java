@@ -3282,6 +3282,13 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
       return;
     }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName)
+        && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()))) {
+      // java.lang.reflect.Field's own accessFlags, which code written for ART clears FINAL in (ArtFields).
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", m.name(),
+          "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "java/lang/Runtime".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "loadLibrary".equals(m.name()) ? "runtimeLoadLibrary" : "runtimeLoad",
           "(Ljava/lang/Runtime;Ljava/lang/String;)V", false);
