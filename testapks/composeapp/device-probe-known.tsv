@@ -95,9 +95,14 @@ obj.sensor.pressure.getId	all	>0	(b) sensor ids and additional-info support are 
 obj.sensor.proximity.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
 obj.sensor.rotationVector.getId	all	>0	(b) sensor ids and additional-info support are apksim's own
 obj.sensor.stepCounter	app,activity	non-null	(b) apksim simulates a step counter; the emulator has none
-obj.serviceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
-obj.serviceState	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-obj.signalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
+obj.serviceState	test	non-null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
+obj.serviceState.getChannelNumber	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+obj.serviceState.getOperatorAlphaLong	app,activity	null	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+obj.serviceState.getOperatorAlphaShort	app,activity	null	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+obj.serviceState.getOperatorNumeric	app,activity	null	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
+obj.serviceState.getState	app,activity	>0	(b) no SIM and no telephony service: out-of-service state where the emulator has a simulated SIM with a network
+obj.signalStrength.getCellSignalStrengths	all	empty	(b) no SIM and no telephony service: empty signal strength where the emulator has a simulated SIM with a network
+obj.signalStrength.getLevel	all	0	(b) no SIM and no telephony service: empty signal strength where the emulator has a simulated SIM with a network
 obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) WindowInsets.getPrivacyIndicatorBounds is null (nullable in the SDK)
 obj.windowMetrics.insets.getPrivacyIndicatorBounds	all	null	(b) WindowInsets.getPrivacyIndicatorBounds is null (nullable in the SDK)
 obj.windowMetrics.insets.getStableInsetBottom	test	0	(b) by design: a test run's device has no system bars, as Robolectric's (`--status-bar on`, `--nav-bar gesture` add them, and then these have them)
@@ -146,7 +151,6 @@ static.UserManager.supportsMultipleUsers	all	false	(b) a property of the device'
 static.WebView.getSafeBrowsingPrivacyPolicyUrl	all	null	(b) null where the device's WebView package answers
 static.WebView.getWebViewClassLoader	all	null	(b) null where the device's WebView package answers
 sticky.battery.extra.plugged	all	0	(b) by design: the battery is not charging, so nothing is plugged in; the emulator is on AC
-sticky.simState	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.accessibility.getAccessibilityFocusColor	all	0	(b) no accessibility services are installed, focus colour and width are 0
 svc.accessibility.getAccessibilityFocusStrokeWidth	all	0	(b) no accessibility services are installed, focus colour and width are 0
 svc.accessibility.getAccessibilityServiceList	all	empty	(b) no accessibility services are installed, focus colour and width are 0
@@ -256,14 +260,12 @@ svc.phone.getNetworkType	test	0	(b) no permission check: without the permission 
 svc.phone.getPhoneAccountHandle	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getPreferredOpportunisticDataSubscription	test	>0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getPrimaryImei	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
-svc.phone.getServiceState	app,activity	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
-svc.phone.getServiceState	test	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.phone.getSignalStrength	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
+svc.phone.getServiceState	test	non-null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.phone.getSimCarrierId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getSimCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.phone.getSimCountryIso	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getSimOperator	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-svc.phone.getSimOperatorName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
+svc.phone.getSimOperatorName	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getSimSerialNumber	all	null	(b) privileged identifier: a device throws SecurityException for an ordinary app, apksim answers null
 svc.phone.getSimSpecificCarrierId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.phone.getSimSpecificCarrierIdName	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
@@ -294,14 +296,13 @@ svc.sensor.getSensors	all	0	(b) the deprecated bit mask of sensors is 0
 svc.sms.getCarrierConfigValues	all	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.sms.getSmsCapacityOnIcc	test	0	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.sms.getSmscAddress	all	null	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
-svc.sms.getSubscriptionId	all	EXCEPTION:UnsupportedOperationException	(a) no SIM or telephony service: EXCEPTION:UnsupportedOperationException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
+svc.sms.getSubscriptionId	all	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.storage.getStorageVolumesIncludingSharedProfiles	all	non-empty	(b) a device throws SecurityException for the app (no permission); apksim answers non-empty
 svc.storage.isCheckpointSupported	all	false	(b) no checkpoints (a property of the device's file system)
 svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 svc.telecom.getCallCapablePhoneAccounts	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.telecom.getDefaultDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
-svc.telecom.getOwnSelfManagedPhoneAccounts	test	EXCEPTION:IllegalStateException	(b) without MANAGE_OWN_CALLS a device throws SecurityException, apksim another exception
-svc.telecom.getOwnSelfManagedPhoneAccounts	app,activity	EXCEPTION:IllegalStateException	(a) throws IllegalStateException (no telecom service) where a device gives an empty list to an app that holds MANAGE_OWN_CALLS (#959)
+svc.telecom.getOwnSelfManagedPhoneAccounts	test	empty	(b) no permission check: without MANAGE_OWN_CALLS a device throws SecurityException, apksim returns an empty list
 svc.telecom.getRegisteredPhoneAccounts	all	EXCEPTION:IllegalStateException	(a) no SIM or telephony service: EXCEPTION:IllegalStateException where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
 svc.telecom.getSelfManagedPhoneAccounts	test	empty	(b) no permission check: without the permission a device throws SecurityException, so an app that forgets to ask for it works here and crashes there
 svc.telecom.getSystemDialerPackage	all	null	(a) no SIM or telephony service: null where a phone (here the emulator's simulated SIM) has a value, with the permission granted; a call on it throws (#959)
