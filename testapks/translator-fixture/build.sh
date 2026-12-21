@@ -31,3 +31,20 @@ mkdir -p "$OUT/d8"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/d8" "$OUT/in.jar"
 cp "$OUT/d8/classes.dex" "$HERE/fixture-d8-debug.dex"
 echo "wrote fixture.dex (R8) and fixture-d8-debug.dex (D8 debug), build-tools $(basename "$BT")"
+
+# One straight-line block, with invoke/move-result pairs across the chunk boundaries. Generate the
+# repetition here so the source stays small. Each increment must see the previous write.
+mkdir -p "$OUT/long"
+{
+  echo 'package fixture; public class Checks {'
+  echo '  static int inc(int n) { return n + 1; }'
+  echo '  static void update(int[] a) {'
+  for ((i=0; i<6000; i++)); do echo '    a[0] = inc(a[0]);'; done
+  echo '  }'
+  echo '  public static String run() { int[] a = {0}; update(a); return a[0] == 6000 ? "" : "wrong sum: " + a[0]; }'
+  echo '}'
+} > "$OUT/Checks.java"
+javac --release 8 -nowarn -g:none -d "$OUT/long" "$OUT/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/long" "$OUT/long/fixture/Checks.class"
+cp "$OUT/long/classes.dex" "$HERE/long-block.dex"

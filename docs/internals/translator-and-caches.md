@@ -180,7 +180,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction that can throw (returns cannot), and only there: merging more (a handler's live registers at every
   block of its range, or at a return) typed ints and floats as references and dropped them
   (`-Dapksim.debugTypes=owner/Class.method` reports such a merge). Methods over 64 KB are split automatically
-  (`emitSplit`). It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
+  (`emitSplit`). In methods without explicit monitors, long straight-line blocks get extra boundaries
+  so they fit into chunks. An invoke or filled-new-array stays with its move-result. A single oversized
+  instruction or a long block in a method with monitor operations can still exceed the limit.
+  It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,
   `Clock.system*`, `new Date()`, `Calendar.getInstance`) → `SimClock`, and Compose's `CursorAnimationState(animate)`

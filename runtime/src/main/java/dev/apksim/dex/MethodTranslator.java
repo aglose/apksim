@@ -683,8 +683,10 @@ final class MethodTranslator implements Opcodes {
   private void buildBlocks() {
     BitSet leaders = new BitSet(count + 1);
     leaders.set(0);
+    boolean hasMonitor = false;
     for (int i = 0; i < count; i++) {
       int o = op[i];
+      if (o == 0x1d || o == 0x1e) hasMonitor = true;
       if (isGoto(o)) {
         leaders.set(insnAt(a[i]));
         leaders.set(i + 1);
@@ -706,6 +708,18 @@ final class MethodTranslator implements Opcodes {
         leaders.set(at);
         // A split method resumes after a handler's move-exception, possibly from another chunk.
         if (op[at] == 0x0d) leaders.set(at + 1);
+      }
+    }
+    // A single straight-line block can exceed the JVM limit. Keep move-result with its producer
+    // and avoid adding boundaries inside explicit monitor regions (locks cannot span JVM calls).
+    if (splitInto != null && !hasMonitor) {
+      int start = 0;
+      for (int i = 1; i < count; i++) {
+        if (leaders.get(i)) start = i;
+        else if (addr[i] - addr[start] >= CHUNK_UNITS && (op[i] < 0x0a || op[i] > 0x0d)) {
+          leaders.set(i);
+          start = i;
+        }
       }
     }
     blockOf = new int[count + 1];
