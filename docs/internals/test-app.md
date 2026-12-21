@@ -168,3 +168,9 @@ UiAutomation's cache is cleared before walking the active window. Test Storage c
 under the run ID. The test checks weak references after the fifth dismissal and again after teardown.
 The report records the jar and APK hashes and rejects changes to those files during a run.
 See docs/conformance.md "Visual and motion checks".
+
+## Wear Compose
+
+`testapks/wearapp` builds separately so the phone test app has no Wear dependencies.
+`MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`.
+Both keep the same list state through ambient. See the fixture README for commands.

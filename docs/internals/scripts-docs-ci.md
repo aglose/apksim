@@ -656,3 +656,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   cache, `throughput.py` in one container beside `instrument.py`) and `mac` (`macos-15`, built and cached as `mac-native`,
   then trained) measure the test app's suite. The table is each job's summary, the JSON, logs and JUnit XML its artifact.
   Not run yet: GitHub starts a dispatched workflow only once the file is on `main` (checked with actionlint).
+
+## Wear activity checks
+
+`scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible
+rows after rotary input and compares the PNG before ambient with the restored frame.
+The Linux app leg builds the fixture and requires it with `SMOKE_WEAR=required`. It also runs
+the modern activity when the runtime includes AmbientManager.

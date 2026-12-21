@@ -71,6 +71,13 @@ wait_health() {  # wait_health PORT TOKEN_FILE [MAX_TRIES=240]
 }
 
 if part app; then
+wear="$ROOT/testapks/wearapp/build/outputs/apk/debug/wearapp-debug.apk"
+if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then
+  "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear" "$IMAGE"
+  if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
+    WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
+  fi
+fi
 # scripts/conformance.py reads `am instrument` output and tables two runs (docs/conformance.md); no device needed.
 python3 "$ROOT/scripts/conformance-check.py"
 python3 "$ROOT/scripts/visual-conformance-check.py"
