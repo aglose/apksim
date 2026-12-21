@@ -44,6 +44,7 @@ CHECKS = [
     ("Asset listing check", ["scripts/check-asset-list.sh"]),
     ("Mapped ZIP and class path check", ["scripts/check-mapped-zip.sh"]),
     ("journey check", ["scripts/check-journey.sh"]),
+    ("instrument runners check", ["scripts/check-instrument-runners.sh"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
     ("GitHub issue claims", ["node", "--test", "scripts/issue-claims-check.mjs"]),
