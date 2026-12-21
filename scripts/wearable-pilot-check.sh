@@ -129,10 +129,22 @@ OUT_WATCH1="$(python3 "$ROOT/scripts/drive.py" 17693 'tap-text NODES' 'wait 400'
 echo "WATCH1: $OUT_WATCH1"
 grep -q 'phone-1' <<<"$OUT_WATCH1"
 
-# Phone -> watch-1 (first peer): watch-1 receives, watch-2 MUST stay empty
+# Phone -> watch-1 with space-containing path (/sync today): watch-1 receives exact path+payload, watch-2 stays empty
+OUT_SYNC_P="$(python3 "$ROOT/scripts/drive.py" 17692 'tap-text SYNC' 'wait 500' 'nodes')"
+echo "PHONE SYNC: $OUT_SYNC_P"
+grep -q 'SEND#1 OK req=1 to=watch-1' <<<"$OUT_SYNC_P"
+
+OUT_RECV_W1_SYNC="$(python3 "$ROOT/scripts/drive.py" 17693 'wait 300' 'nodes')"
+echo "WATCH1 RECV SYNC: $OUT_RECV_W1_SYNC"
+grep -q 'INBOX /sync today=payload with spaces from=phone-1' <<<"$OUT_RECV_W1_SYNC"
+
+OUT_RECV_W2_SYNC="$(python3 "$ROOT/scripts/drive.py" 17694 'wait 300' 'nodes')"
+grep -q 'INBOX empty' <<<"$OUT_RECV_W2_SYNC"
+
+# Follow-up message over the SAME connection (/ping=hello-wear): proves connection stayed open
 OUT_SEND_P="$(python3 "$ROOT/scripts/drive.py" 17692 'tap-text SEND' 'wait 500' 'nodes')"
 echo "PHONE SEND: $OUT_SEND_P"
-grep -q 'SEND#1 OK req=1 to=watch-1' <<<"$OUT_SEND_P"
+grep -q 'SEND#2 OK req=2 to=watch-1' <<<"$OUT_SEND_P"
 
 OUT_RECV_W1="$(python3 "$ROOT/scripts/drive.py" 17693 'wait 300' 'nodes')"
 echo "WATCH1 RECV: $OUT_RECV_W1"

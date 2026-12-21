@@ -330,12 +330,18 @@ public final class WearablePilot {
         nodeWriters.remove(id);
       }
       case "MSG" -> {
-        // MSG <targetNode> <sourceNode> <path> <base64Payload>
+        // MSG <targetNode> <sourceNode> <base64Path> <base64Payload>
         if (parts.length < 5) return;
         String targetNode = parts[1];
         String sourceNode = parts[2];
-        String path = parts[3];
-        byte[] payload = Base64.getDecoder().decode(parts[4]);
+        String path;
+        byte[] payload;
+        try {
+          path = new String(Base64.getDecoder().decode(parts[3]), StandardCharsets.UTF_8);
+          payload = Base64.getDecoder().decode(parts[4]);
+        } catch (IllegalArgumentException ignored) {
+          return;
+        }
         if (targetNode.equals(nodeId)) {
           deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, sourceNode);
         } else if (relay) {
@@ -441,7 +447,8 @@ public final class WearablePilot {
           if (!hasTarget || path == null) {
             status = STATUS_TARGET_NODE_NOT_CONNECTED;
           } else {
-            String wire = "MSG " + targetNode + " " + nodeId + " " + path + " "
+            String wire = "MSG " + targetNode + " " + nodeId + " "
+                + encode(path.getBytes(StandardCharsets.UTF_8)) + " "
                 + encode(payload == null ? new byte[0] : payload);
             boolean delivered = sendToNode(targetNode, wire);
             status = delivered ? 0 : STATUS_TARGET_NODE_NOT_CONNECTED;

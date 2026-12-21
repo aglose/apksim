@@ -60,8 +60,13 @@ public final class MainActivity extends Activity implements MessageClient.OnMess
 
         Button sendBtn = new Button(this);
         sendBtn.setText("SEND");
-        sendBtn.setOnClickListener(v -> sendPing());
+        sendBtn.setOnClickListener(v -> sendMessage("/ping", "hello-wear"));
         root.addView(sendBtn);
+
+        Button syncBtn = new Button(this);
+        syncBtn.setText("SYNC");
+        syncBtn.setOnClickListener(v -> sendMessage("/sync today", "payload with spaces"));
+        root.addView(syncBtn);
 
         setContentView(root);
         messageClient.addListener(this);
@@ -102,10 +107,10 @@ public final class MainActivity extends Activity implements MessageClient.OnMess
                         "NODES#" + n + " ERR " + formatErr(e) + " avail=" + avail));
     }
 
-    private void sendPing() {
+    private void sendMessage(String path, String payload) {
         final int n = ++sendCall;
         String target = lastPeerNodeId;
-        messageClient.sendMessage(target, "/ping", "hello-wear".getBytes(StandardCharsets.UTF_8))
+        messageClient.sendMessage(target, path, payload.getBytes(StandardCharsets.UTF_8))
                 .addOnSuccessListener(reqId ->
                         sendView.setText("SEND#" + n + " OK req=" + reqId + " to=" + target))
                 .addOnFailureListener(e ->
