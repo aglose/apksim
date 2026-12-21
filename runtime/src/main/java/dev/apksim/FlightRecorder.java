@@ -875,14 +875,7 @@ final class FlightRecorder {
         try {
           // Down first (top first, as a device pauses and stops), every one saves (bottom first), then back up.
           for (ActivityController<? extends Activity> c : topFirst) Host.moveTo(c, 0);
-          for (ActivityController<? extends Activity> c : bottomFirst) {
-            Activity act = c.get();
-            names.add(act.getClass().getName());
-            intents.add(marshall(p -> act.getIntent().writeToParcel(p, 0), act.getClass().getName() + "'s intent", notes));
-            Bundle b = new Bundle();
-            c.saveInstanceState(b);
-            states.add(marshall(p -> p.writeBundle(b), act.getClass().getName() + "'s state", notes));
-          }
+          saveActivities(bottomFirst, names, intents, states, notes);
         } finally {
           for (int i = topFirst.size() - 1; i >= 0; i--) Host.moveTo(topFirst.get(i), before[i]);
           // Put the stack as a device has it after coming back (windows shown and touchable again, in order), or
@@ -897,12 +890,7 @@ final class FlightRecorder {
       }
       long stateMs = (System.nanoTime() - t0) / 1_000_000;
       try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(dir.resolve("state.bin")))) {
-        out.writeInt(names.size());
-        for (int i = 0; i < names.size(); i++) {
-          out.writeUTF(names.get(i));
-          writeBytes(out, intents.get(i));
-          writeBytes(out, states.get(i));
-        }
+        writeActivities(out, names, intents, states);
       }
       Path data = Host.dataDir();
       if (data != null) {
@@ -1135,6 +1123,41 @@ final class FlightRecorder {
       for (int i = 0; i < sa.size(); i++) n += readValue(sa.valueAt(i), loader);
     }
     return n;
+  }
+
+  private static void saveActivities(List<ActivityController<? extends Activity>> bottomFirst, List<String> names,
+      List<byte[]> intents, List<byte[]> states, List<String> notes) {
+    for (ActivityController<? extends Activity> c : bottomFirst) {
+      Activity act = c.get();
+      names.add(act.getClass().getName());
+      intents.add(marshall(p -> act.getIntent().writeToParcel(p, 0), act.getClass().getName() + "'s intent", notes));
+      Bundle b = new Bundle();
+      c.saveInstanceState(b);
+      states.add(marshall(p -> p.writeBundle(b), act.getClass().getName() + "'s state", notes));
+    }
+  }
+
+  private static void writeActivities(DataOutputStream out, List<String> names, List<byte[]> intents,
+      List<byte[]> states) throws IOException {
+    out.writeInt(names.size());
+    for (int i = 0; i < names.size(); i++) {
+      out.writeUTF(names.get(i));
+      writeBytes(out, intents.get(i));
+      writeBytes(out, states.get(i));
+    }
+  }
+
+  // The task alone crosses the process boundary. Keep using the live data slot, including its databases.
+  void saveTask(Path file) throws IOException {
+    List<ActivityController<? extends Activity>> bottomFirst = new ArrayList<>(stack);
+    java.util.Collections.reverse(bottomFirst);
+    List<String> names = new ArrayList<>(), notes = new ArrayList<>();
+    List<byte[]> intents = new ArrayList<>(), states = new ArrayList<>();
+    Crashes.app(() -> saveActivities(bottomFirst, names, intents, states, notes));
+    if (!notes.isEmpty()) throw new IOException(String.join("; ", notes));
+    try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(file))) {
+      writeActivities(out, names, intents, states);
+    }
   }
 
   /** A parcelable's bytes, or null (noted) when it cannot be flattened: a Binder in a Bundle, say. */

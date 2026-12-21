@@ -227,7 +227,18 @@ public class Host {
         // --record-deps, docs/crawl.md); the first activity's span begins now.
         if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.endStartSpan();
         // --no-activity: the process alone. An activity comes when the system hands it an intent (`system deliver`).
-        if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
+        String restore = Restarts.restoreId();
+        if (restore != null) {
+          Path task = taskFile(restore);
+          byte[] saved;
+          try {
+            saved = Files.readAllBytes(task);
+          } finally {
+            Files.deleteIfExists(task);
+          }
+          Replay.restoreStack(app, stack, saved, new ArrayList<>());
+          restoredTask = restore;
+        } else if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
       } else {
         try {
           replay.restore(app, stack, controls);
@@ -2996,9 +3007,33 @@ public class Host {
     return cursor != null ? cursor : FlightRecorder.input;
   }
 
+  private String restoredTask;
+
+  private static Path taskFile(String id) {
+    return SlotDevice.currentDir().resolve("task-" + id);
+  }
+
+  private String killRestore(String[] a) throws Exception {
+    if (a.length == 2 && a[1].equals("status")) return restoredTask == null ? "none" : restoredTask;
+    if (a.length != 2 || !a[1].matches("[a-f0-9]{32}")) return "error: expected a task id";
+    if (stack.isEmpty() || dataDir == null || Control.port() == 0 || Restarts.mode() == Restarts.SESSION
+        || System.getProperty("apksim.replay") != null) return "error: need a standalone app with a task";
+    if (!controls.hidden()) controls.run(new String[] {"home"});
+    Path task = Files.createFile(taskFile(a[1]), java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+    try {
+      recorder.saveTask(task);
+      // Success replaces this JVM and closes the requesting socket. No onDestroy or app shutdown hooks.
+      return "error: could not restart: " + Restarts.restoreTask(a[1]);
+    } finally {
+      Files.deleteIfExists(task);
+    }
+  }
+
   private String runCommand(String[] a) throws Exception {
     FlightRecorder.commandRan(a);
     switch (a[0]) {
+      case "kill-restore" -> { return killRestore(a); }
       case "events", "what-happened" -> {
         String result = AgentEvents.command(a, stack.isEmpty() ? null : stack.peek().get());
         events = AgentEvents.current();

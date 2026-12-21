@@ -42,7 +42,7 @@ first request. Only tools are offered.
 | `tap` | By `ref` (`e3`), by `text` (exact, else substring; several matches answer with their refs), by `selector` (below; it must name one node), or `x`,`y`. |
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text`/`selector` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
 | `steps` | Run up to 50 actions on one instance in order. Return the trace through the first failure. |
-| `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`. Values are matched against a pattern per setting. |
+| `device` | `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, plus `timezone`, `animscale`, `bluetooth`, `device`, `lock`, `unlock`, `home`, `resume`, `recreate`, `process-death`. Values are matched against a pattern per setting. |
 | `nodes` | The screen, filtered by `text`; `bounds` adds coordinates. With `selector`: its matches, a line each: ref (or `@l,t,r,b` for a node `nodes` folds away), label, `#tag`, role, actions. |
 | `inspect` | The UI hierarchy for layout questions, views and Compose layout nodes together (docs/ui-inspection.md). `action` `tree` (default): an outline, a line a node (`id`, composable or class, `#resource-id` or test tag, text, bounds, state, `(File.kt:line)` or the layout XML, recompositions), at most `max_lines` (150), narrowed by `under` (an id), `depth`, `text`; `node`: everything about one `id` as JSON; `at`: the node at `x`,`y` and its path; `names` `on`/`off`: composables' names and call sites (on composes the screen again); `recompositions` `on`/`off`/`reset`. |
 | `screenshot` | An image, long side 640 px unless `max_size` says otherwise (0: full size). Only when called. |
@@ -51,6 +51,22 @@ first request. Only tools are offered.
 | `cursor` | Show scripted touches in a Mac window. Set `value` to `on` or `off`, or omit for status. |
 | `claim` | Reserve writes for this MCP instance. Choose `action` from `acquire` (default), `status`, `release` or `force`. |
 | `record` | `start`/`stop`/`status` of the flight recorder; `save` writes a `.apkrec` into `--out` (`docs/flight-recorder.md`; the replay lane plays it). |
+
+### Testing process death
+
+Type a draft, call `device` with `{"setting":"process-death"}`, then call `nodes` to check the draft.
+The tool backgrounds the app, saves the activity stack, replaces the JVM and brings the task back
+in the same MCP instance. To spend time in the background first, call `device` with
+`{"setting":"home"}` before `process-death`. The tool returns with the app in the foreground.
+
+The new Application sees the same app data, even with `fresh` enabled. Activities get their original
+intents and saved instance state. A draft kept in `rememberSaveable` or a persisted file can come
+back. One kept only in a ViewModel, singleton or `remember` is lost. Use `recreate` to test a
+configuration change that keeps ViewModels.
+
+This triggers death on demand. It does not model Android's memory pressure or choice of victim.
+apksim rebuilds the whole stack eagerly. Launch options apply again, so transient device changes
+can reset. Save any recording first. Event history and write leases end with the old process.
 
 ### Sharing an instance
 

@@ -92,7 +92,14 @@ only record of it; name Build.MODEL, address
 android.hardware.bluetooth; in test runs each test starts with the launch's state, and `executeShellCommand("svc
 bluetooth disable")` switches it, `BluetoothTest`), `recreate` (as a configuration change: ViewModels kept),
 `process-death` (state saved, activities destroyed and rebuilt from it; statics and the Application survive, so this
-tests state saving, not a cold start), `debug layout on|off|toggle` (Show layout bounds, Views and Compose; minified
+tests state saving, not a cold start), `kill-restore ID` (MCP's `device` setting `process-death`, a standalone
+launch with control). Host backgrounds the task and FlightRecorder writes the intents and saved bundles
+in checkpoint format to a private file in the slot's device folder. A failed parcel stops the handoff.
+Restarts passes the 32 lowercase hex digits in `restore=` through Standby.relaunch. The replacement JVM
+consumes the file once and runs Replay.restoreStack in place of the launcher activity. The socket closes
+on success. MCP reconnects and requires the same ID from `kill-restore status` before reporting success.
+An exec can keep the PID. A failed launch before Host starts can leave the file until the slot is cleared.
+Other controls include `debug layout on|off|toggle` (Show layout bounds, Views and Compose; minified
 Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch targets under 48 dp), `pick FILE...|cancel`
 (answers a document/photo picker). Activities started for a result now get one (`ActivityResults`): an in-app
 activity's setResult when it finishes; OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
