@@ -54,7 +54,8 @@ import androidx.compose.ui.unit.dp
  *   one-way call whose callback, a binder of this app, the peer calls back), echo (this app's binder handed back
  *   must be the same object, not a proxy), then 10,000 calls of add: the "latency" line is the mean per call.
  *   The "files" line: openNote returns a ParcelFileDescriptor of the peer's own file, which this app reads; readFile
- *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on.
+ *   hands the peer one of this app's files, opened here and read 4 bytes in, which the peer reads from there on; then
+ *   copies (dup) of both, which must cross the same way.
  * - "Bind a private one": the peer's PrivateService is not exported, so the bind throws SecurityException.
  * - "Unbind": unbindService; no onServiceDisconnected, as on a device.
  *
@@ -169,9 +170,13 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
         val note = ParcelFileDescriptor.AutoCloseInputStream(p.openNote()).use { String(it.readBytes()) }
         val mine = java.io.File(cacheDir, "for-peer.txt").apply { writeText("skipHello from the test app") }
         val given = ParcelFileDescriptor.open(mine, ParcelFileDescriptor.MODE_READ_ONLY)
-        java.io.FileInputStream(given.fileDescriptor).skip(4)  // the offset goes with the descriptor
-        val read = given.use { p.readFile(it) }
-        runOnUiThread { files = "$note, peer read: $read" }
+        val (copy, read) = listOf(given.dup(), given).map { pfd ->
+          android.system.Os.lseek(pfd.fileDescriptor, 4, android.system.OsConstants.SEEK_SET)  // the offset goes with the descriptor
+          pfd.use(p::readFile)
+        }
+        val noteCopy = p.openNote().use { it.dup().use(p::readFile) }
+        val copies = if (copy == read && noteCopy == note) "copies too" else "but the copies: $copy, $noteCopy"
+        runOnUiThread { files = "$note, peer read: $read, $copies" }
         val n = 10_000
         val start = System.nanoTime()
         var total = 0L

@@ -39,7 +39,7 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
  * because Robolectric's pipes are files too. What differs from a device: the two apps' offsets move apart after the
  * hand-over, and a file deleted while open (a temporary file unlinked at once) cannot be reopened, so it is refused.
- * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd) has no file Robolectric can read in the
+ * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) has no file Robolectric can read in the
  * other app either, and crosses as its number, as before. A bare Parcel.writeFileDescriptor is not carried.
  */
 final class RemoteFds {
@@ -161,6 +161,25 @@ final class RemoteFds {
     try {
       reflect();
       return file.get(s) != null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A duplicate of one that has a file, which can go into a Parcel and to another app as [s] can. */
+  static ParcelFileDescriptor dup(ShadowParcelFileDescriptor s) throws IOException {
+    try {
+      reflect();
+      RandomAccessFile f = (RandomAccessFile) file.get(s);
+      RandomAccessFile copy = Descriptors.dupAsFile(f.getFD());
+      ParcelFileDescriptor out = new ParcelFileDescriptor(new FileDescriptor());  // as Robolectric's open makes one
+      ShadowParcelFileDescriptor o = org.robolectric.shadow.api.Shadow.extract(out);
+      file.set(o, copy);
+      origFile.set(o, origFile.get(s));
+      origMode.setInt(o, origMode.getInt(s));
+      Ref from = opened.get(f);
+      if (from != null) opened.put(copy, from);
+      return out;
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }

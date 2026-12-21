@@ -24,6 +24,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   some later collection, so `Descriptors.take` goes through `FileDescriptor.set(-1)`, which drops it. `adoptFd` and
   `fromFd` register one (`owning`), so close, and the collector, close the number; before, nothing did, and `getFd`
   and `getStatSize` threw on them. A Parcel that holds the file keeps a duplicate when its writer detaches.
+  Both `dup`s are `fcntl(F_DUPFD_CLOEXEC)`: the copy shares the open file and its offset and closes on its own.
+  Robolectric's opened the path again (at offset 0, truncating again, failing once unlinked), returned a wrapper that
+  closed the original with it when it knew no path (ContentResolver's, one read from a Parcel), and for a
+  FileDescriptor gave a copy of the content in a temporary file, so writes were lost. The copy of one that has a file
+  has one too (`Descriptors.dupAsFile`, `RemoteFds.dup`), with its path and mode, so it still goes into a Parcel and
+  to another app.
   Not done: `Os.close` still does nothing (Robolectric's), so a number the app opened with `Os.open` closes when its
   object is collected. Making it real needs `Parcel.writeFileDescriptor` to duplicate first: it writes the bare number,
   and a sender that closes its own would take the reader's file with it.

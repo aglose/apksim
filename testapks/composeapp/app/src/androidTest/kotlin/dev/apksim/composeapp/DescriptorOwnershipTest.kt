@@ -1,5 +1,6 @@
 package dev.apksim.composeapp
 
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Parcel
@@ -10,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -136,6 +138,96 @@ class DescriptorOwnershipTest {
     // The three share one open file, so its offset.
     assertEquals("cdef", readAndClose(second.detachFd()))
     assertEquals(0, FdFixture.close(fd))
+  }
+
+  @Test
+  fun aContentUrisCopyLeavesTheOriginalOpen() {
+    val uri = Uri.parse("content://${context.packageName}.shared/note")
+    context.contentResolver.openFileDescriptor(uri, "r")!!.use { pfd ->
+      val number = pfd.fd
+      repeat(2) {
+        val fd = pfd.dup().detachFd()
+        assertNotEquals(number, fd)
+        assertEquals("shar", read(fd, 4))
+        assertEquals(0, FdFixture.close(fd))
+        assertEquals(number, pfd.fd)
+        assertEquals(22L, pfd.statSize)
+        Os.lseek(pfd.fileDescriptor, 0, OsConstants.SEEK_SET)
+      }
+      pfd.dup().close()
+      assertEquals("shared by the test app", read(pfd.fd))
+    }
+  }
+
+  @Test
+  fun aCopyIsOfTheOpenFileNotOfItsPath() {
+    val f = file("reopened", "abcdef")
+    val mode = ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE
+    ParcelFileDescriptor.open(f, mode).use { pfd ->
+      assertEquals(3, FdFixture.write(pfd.fd, "xyz".toByteArray()))
+      assertTrue(f.delete())
+      val copy = pfd.dup()
+      assertEquals(3L, copy.statSize)  // not truncated again
+      assertEquals(1L, Os.lseek(pfd.fileDescriptor, 1, OsConstants.SEEK_SET))
+      assertEquals("yz", readAndClose(copy.detachFd()))
+      pfd.close()
+      assertThrows(IOException::class.java) { pfd.dup() }
+    }
+  }
+
+  @Test
+  fun aCopyOfAStreamsDescriptorWritesTheSameFile() {
+    val f = file("stream", "abcdef")
+    RandomAccessFile(f, "rw").use { stream ->
+      val copy = ParcelFileDescriptor.dup(stream.fd)
+      val number = copy.fd
+      val inode = FdFixture.inode(number)
+      val fd = copy.dup().detachFd()
+      copy.close()
+      assertClosed(number, inode)
+      assertEquals(2, FdFixture.write(fd, "AB".toByteArray()))
+      assertEquals(0, FdFixture.close(fd))
+      assertEquals(2L, stream.filePointer)
+      assertEquals("ABcdef", f.readText())
+    }
+  }
+
+  @Test
+  fun aSocketsDescriptorIsCopied() {
+    ParcelFileDescriptor.adoptFd(FdFixture.socket()).use { pfd ->
+      val fd = ParcelFileDescriptor.dup(pfd.fileDescriptor).detachFd()
+      assertNotEquals(pfd.fd, fd)
+      assertEquals(FdFixture.inode(pfd.fd), FdFixture.inode(fd))
+      assertEquals(0, FdFixture.close(fd))
+    }
+  }
+
+  @Test
+  fun aCopyGoesThroughAParcel() {
+    val pfd = readOnly(file("copied-parcel", "abcdef"))
+    val received = throughAParcel(pfd.dup())
+    val again = throughAParcel(received.dup())
+    val fd = again.dup().detachFd()
+    assertEquals("abc", read(fd, 3))
+    assertEquals("def", ParcelFileDescriptor.AutoCloseInputStream(again).use { String(it.readBytes()) })
+    assertEquals(0, FdFixture.close(fd))
+    assertEquals(6L, received.statSize)
+    received.close()
+    assertEquals(6L, pfd.statSize)
+    pfd.close()
+  }
+
+  /** [pfd] as a call's receiver gets it; [pfd] itself is closed, as its sender does. */
+  private fun throughAParcel(pfd: ParcelFileDescriptor): ParcelFileDescriptor {
+    val parcel = Parcel.obtain()
+    try {
+      pfd.writeToParcel(parcel, 0)
+      pfd.close()
+      parcel.setDataPosition(0)
+      return ParcelFileDescriptor.CREATOR.createFromParcel(parcel)
+    } finally {
+      parcel.recycle()
+    }
   }
 
   @Test

@@ -131,6 +131,21 @@ public final class Descriptors {
     }
   }
 
+  /** {@link #dup(int)} of what [fd] has open; IOException when it is closed. */
+  static int dup(FileDescriptor fd) throws IOException {
+    synchronized (fd) {  // not closed, and its number not another file's, meanwhile
+      return dup(number(fd));
+    }
+  }
+
+  /** {@link #dup(FileDescriptor)} as a RandomAccessFile, which has no constructor for a descriptor: one opened on nothing gets it. */
+  static java.io.RandomAccessFile dupAsFile(FileDescriptor fd) throws IOException {
+    java.io.RandomAccessFile f = new java.io.RandomAccessFile("/dev/null", "rw");
+    closeOwned(f.getFD());
+    own(f.getFD(), dup(fd));
+    return f;
+  }
+
   private static MethodHandle fcntl;
 
   /** A new number for the same open file, sharing its offset. */

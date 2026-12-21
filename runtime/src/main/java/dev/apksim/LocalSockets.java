@@ -632,11 +632,23 @@ public final class LocalSockets {
       }
     }
 
+    /**
+     * A descriptor of its own for the same open file, so with its offset. Robolectric's opens the path again, or, for one
+     * it has no path of (ContentResolver's, one read from a Parcel), wraps this one, which then closes with the copy.
+     */
     @Implementation
     @Override
     protected android.os.ParcelFileDescriptor dup() throws IOException {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) return inner.dup();
       FileDescriptor fd = getFileDescriptor();
-      return RemoteFds.hasFile(this) ? super.dup() : fromFd(Descriptors.number(fd));
+      return RemoteFds.hasFile(this) ? RemoteFds.dup(this) : dup(fd);
+    }
+
+    /** Robolectric's gives a descriptor of a copy of the file's content, so what was written to it was lost. */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor dup(FileDescriptor fd) throws IOException {
+      return adoptFd(Descriptors.dup(fd));
     }
 
     @Implementation
