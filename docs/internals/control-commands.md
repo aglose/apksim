@@ -263,7 +263,8 @@ thread.
 `keyboard soft on|off` / `keyboard show|hide` (`SoftKeyboard`): as in the iOS Simulator a hardware keyboard counts as
 connected, so no soft keyboard by default; with it on (Device > Software Keyboard Cmd+K, `--soft-keyboard`) a focused
 text field raises a drawn keyboard and the app gets real IME insets (imePadding/adjustResize), Back closes it first.
-`rotary N` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
+`rotary N [COUNT [INTERVAL_MS]]` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
+Each repeat is a separate event at display centre, at least 20 ms apart by default.
 On a watch, `ShadowSimInputManagerGlobal` lists the encoder with an `AXIS_SCROLL` range. `Host.dispatchWheel`
 sets both the event ID and Robolectric's separate device reference. `apksim://rotary` checks both directions
 and the framework scroll factors across device switches in `ci-smoke.sh`.

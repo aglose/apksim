@@ -56,7 +56,8 @@ same names, with each phone's punch-hole camera reported to the app as its displ
 - **What the app sees:** `isScreenRound`, watch UI mode and `android.hardware.type.watch`.
 - **Input:** the wheel is the crown (rotary input; `rotary N`), and `key STEM_1`, `STEM_2` and `STEM_PRIMARY` are
     the buttons. Positive `rotary N` scrolls down, negative scrolls up. Apps can query the crown through
-    `InputDevice` and read its `AXIS_SCROLL` range.
+    `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
+    (default interval 20 ms).
 - **Ambient mode:** `ambient on|off` enters it through a stand-in `com.google.android.wearable` library.
 - **Shape:** `serve` streams the frame with the corners cleared; the Mac window shows a square.
 

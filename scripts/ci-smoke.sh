@@ -564,8 +564,8 @@ drive 'back' 'wait 800' >/dev/null
 # An already running app gains a crown on a watch and loses it on a phone. One notch is 64 dp at xhdpi.
 rotary=$(drive 'open apksim://rotary' 'wait until text=No encoder present 5000' \
   'device watch' 'wait until text=Encoder ready present 5000' \
-  'rotary 1' 'wait until text=Offset 128 factors 128.0/128.0 present 5000' \
-  'rotary -1' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
+  'rotary 1 2 30' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
+  'rotary -1 2' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
   'device phone' 'wait until text=No encoder present 5000')
 [[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 5 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
 drive 'back' 'wait 800' >/dev/null

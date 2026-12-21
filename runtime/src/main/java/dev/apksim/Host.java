@@ -297,7 +297,7 @@ public class Host {
         SimWindow.Event replayed = replay != null ? replay.next(!firstFrame, replaySide) : null;
         if (replayed != null || start - lastInput >= (OFF_VSYNC_FRAMES ? 8_000_000L : drag != null ? 4_000_000L : 7_000_000L)) {
           boolean scripted = replayed != null || drag != null || !pendingScript.isEmpty();
-          SimWindow.Event e = replayed != null ? replayed : nextInput(start);
+          SimWindow.Event e = replayed != null ? replayed : nextInput(start, lastInput);
           if (e != null) {
             // A swipe lifts with its final MOVE. Another turn can take >40 ms and make
             // VelocityTracker see a stationary finger (#948). A drag holds on purpose.
@@ -316,7 +316,7 @@ public class Host {
             } else if (!controls.hidden()) {
               closed = dispatch(e);
               if (lift && !closed) {
-                SimWindow.Event up = nextInput(start);
+                SimWindow.Event up = nextInput(start, lastInput);
                 if (cursorOn()) SimWindow.cursor(up);
                 closed = dispatch(up);
               }
@@ -1285,6 +1285,8 @@ public class Host {
 
   /** In pendingScript: the next of {@link #drags} starts here. */
   private static final int DRAG = 100;
+  // Queue marker only. x counts turns remaining, y is the minimum interval in ms.
+  private static final int REPEAT_ROTARY = 101;
   /** How long a `drag` stays still at its end before lifting, so it does not fling. */
   private static final long HOLD_NANOS = 120_000_000L;
   /**
@@ -1398,11 +1400,20 @@ public class Host {
   }
 
   /** The next input to dispatch: a timed drag's, else scripted input, else the window's. */
-  private SimWindow.Event nextInput(long now) {
+  private SimWindow.Event nextInput(long now, long lastInput) {
     if (drag != null) {
       SimWindow.Event e = drag.next(now);
       if (e.type() == SimWindow.UP) drag = null;
       return e;
+    }
+    SimWindow.Event repeat = pendingScript.peek();
+    if (repeat != null && repeat.type() == REPEAT_ROTARY) {
+      if (now - lastInput < (long) repeat.y() * 1_000_000L) return null;
+      pendingScript.remove();
+      if (repeat.x() > 1) {
+        pendingScript.addFirst(new SimWindow.Event(REPEAT_ROTARY, repeat.x() - 1, repeat.y(), repeat.value()));
+      }
+      return new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, repeat.value());
     }
     SimWindow.Event e = pendingScript.isEmpty() ? SimWindow.poll() : pendingScript.poll();
     if (e != null) e = mergeQueued(e);
@@ -3147,9 +3158,16 @@ public class Host {
         pendingScript.add(new SimWindow.Event(SimWindow.TOUCH2_UP, cx - to / 2, cy, 0));
       }
       case "rotary" -> {
-        // rotary N: the crown turned N notches (positive: clockwise, scrolling down), as rotary input on any device.
-        float n = Float.parseFloat(a[1]);
-        pendingScript.add(new SimWindow.Event(SimWindow.ROTARY, 0, 0, -n));
+        // Positive turns scroll down. Android reports them as negative AXIS_SCROLL deltas.
+        int count = a.length > 2 ? Integer.parseInt(a[2]) : 1;
+        int interval = a.length > 3 ? Integer.parseInt(a[3]) : 20;
+        if (a.length < 2 || a.length > 4 || count < 1 || count > 1000 || interval < 1 || interval > 60000) {
+          return "usage: rotary N [COUNT (1-1000) [INTERVAL_MS (1-60000)]]";
+        }
+        float delta = -Float.parseFloat(a[1]);
+        if (!Float.isFinite(delta)) return "error: rotary delta must be finite";
+        pendingScript.add(new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, delta));
+        if (count > 1) pendingScript.add(new SimWindow.Event(REPEAT_ROTARY, count - 1, interval, delta));
       }
       case "key" -> {
         // key NAME [COUNT] [ctrl|shift|alt|meta ...]: a raw key, such as DEL, MOVE_END or A with ctrl.
