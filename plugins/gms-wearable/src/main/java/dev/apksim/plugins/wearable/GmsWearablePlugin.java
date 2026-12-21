@@ -123,15 +123,23 @@ public final class GmsWearablePlugin implements ApksimPlugin {
   private final List<IBinder> liveListeners = new CopyOnWriteArrayList<>();
   private final AtomicInteger nextRequestId = new AtomicInteger(1);
 
+  private record PeerNode(String id, String displayName) {}
+
   private volatile ServerSocketChannel brokerServer;
   private volatile Path ownedUnixSocket;
   private volatile String brokerEndpointDesc = "none";
   private final List<PrintWriter> brokerClients = new CopyOnWriteArrayList<>();
+  private final Map<String, PeerNode> connectedPeers = Collections.synchronizedMap(new LinkedHashMap<>());
+  private final Map<PrintWriter, String> clientNodeIds = new java.util.concurrent.ConcurrentHashMap<>();
+  private final java.util.ArrayDeque<String> heldFrames = new java.util.ArrayDeque<>();
+  private int heldBytes;
+  private int maxHeldBytes = DEFAULT_MAX_HELD_BYTES;
   private volatile SocketChannel peerChannel;
   private volatile PrintWriter peerOut;
   private volatile boolean running;
 
   public static final int DEFAULT_TCP_PORT = 17420;
+  public static final int DEFAULT_MAX_HELD_BYTES = 1024 * 1024;
 
   @Override
   public String id() {
@@ -196,10 +204,15 @@ public final class GmsWearablePlugin implements ApksimPlugin {
 
   @Override
   public void onShutdown() {
+    if (running && nodeId != null) {
+      sendRaw("BYE " + nodeId);
+    }
     running = false;
     RemoteInteractionsManager.setCompanionTransport(null);
     closeQuietly(peerChannel);
     closeQuietly(brokerServer);
+    connectedPeers.clear();
+    clientNodeIds.clear();
     Path sock = ownedUnixSocket;
     ownedUnixSocket = null;
     if (sock != null) {
@@ -411,6 +424,8 @@ public final class GmsWearablePlugin implements ApksimPlugin {
           SocketChannel ch = brokerServer.accept();
           PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
           brokerClients.add(pw);
+          pw.println(helloLine());
+          drainHeldFrames(pw);
           RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_AVAILABLE);
           Thread reader = new Thread(() -> readLoop(ch, pw, true), "apksim-wearable-broker-client");
           reader.setDaemon(true);
@@ -435,12 +450,19 @@ public final class GmsWearablePlugin implements ApksimPlugin {
           ch.connect(ep.address());
           attempts = 0;
           peerChannel = ch;
-          peerOut = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
+          PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
+          peerOut = pw;
+          pw.println(helloLine());
+          drainHeldFrames(pw);
           RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_AVAILABLE);
-          readLoop(ch, peerOut, false);
+          readLoop(ch, pw, false);
           peerChannel = null;
           peerOut = null;
-          RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_UNAVAILABLE);
+          String removed = clientNodeIds.remove(pw);
+          if (removed != null) connectedPeers.remove(removed);
+          if (!isPeerConnected()) {
+            RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_UNAVAILABLE);
+          }
         } catch (IOException e) {
           attempts++;
         }
@@ -456,6 +478,10 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     t.start();
   }
 
+  private String helloLine() {
+    return "HELLO " + nodeId + " " + encode(nodeDisplayName.getBytes(StandardCharsets.UTF_8));
+  }
+
   private void readLoop(SocketChannel ch, PrintWriter sender, boolean relay) {
     try (BufferedReader br = new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8))) {
       String line;
@@ -465,35 +491,67 @@ public final class GmsWearablePlugin implements ApksimPlugin {
             if (client != sender) client.println(line);
           }
         }
-        handleWireLine(line);
+        handleWireLine(line, sender);
       }
     } catch (IOException ignored) {
     } finally {
       brokerClients.remove(sender);
+      String removedId = clientNodeIds.remove(sender);
+      if (removedId != null) {
+        connectedPeers.remove(removedId);
+        if (relay) {
+          for (PrintWriter client : brokerClients) client.println("BYE " + removedId);
+        }
+      }
+      if (!isPeerConnected()) {
+        RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_UNAVAILABLE);
+      }
       closeQuietly(ch);
     }
   }
 
-  private void handleWireLine(String line) {
+  private void handleWireLine(String line, PrintWriter sender) {
     String[] parts = line.split(" ", 4);
-    if (parts.length < 3) return;
+    if (parts.length < 2) return;
     switch (parts[0]) {
+      case "HELLO" -> {
+        if (parts.length < 3) return;
+        String id = parts[1];
+        String name = new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
+        if (!id.equals(nodeId)) {
+          connectedPeers.put(id, new PeerNode(id, name));
+          if (sender != null) clientNodeIds.put(sender, id);
+          RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_AVAILABLE);
+        }
+      }
+      case "BYE" -> {
+        String id = parts[1];
+        connectedPeers.remove(id);
+        if (!isPeerConnected()) {
+          RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_UNAVAILABLE);
+        }
+      }
       case "MSG" -> {
+        if (parts.length < 3) return;
         String path = parts[1];
         byte[] payload = Base64.getDecoder().decode(parts[2]);
+        String source = sender != null ? clientNodeIds.getOrDefault(sender, peerNodeId) : peerNodeId;
         String text = new String(payload, StandardCharsets.UTF_8);
         receivedMessages.add(path + "=" + text);
-        deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, peerNodeId);
+        deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, source);
         notifyWearableBroadcast(ACTION_MESSAGE_RECEIVED, path, text);
       }
       case "DATA" -> {
+        if (parts.length < 3) return;
         String path = parts[1];
         byte[] val = Base64.getDecoder().decode(parts[2]);
+        String source = sender != null ? clientNodeIds.getOrDefault(sender, peerNodeId) : peerNodeId;
         dataItems.put(path, val);
-        deliverDataToListeners(path, val, peerNodeId);
+        deliverDataToListeners(path, val, source);
         notifyWearableBroadcast(ACTION_DATA_CHANGED, path, new String(val, StandardCharsets.UTF_8));
       }
       case "CAP" -> {
+        if (parts.length < 3) return;
         String op = parts[1];
         String cap = parts[2];
         if ("ADD".equals(op)) capabilities.add(cap);
@@ -577,22 +635,91 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     app.sendBroadcast(event);
   }
 
-  private void broadcastLine(String line) {
+  private void sendRaw(String line) {
     PrintWriter out = peerOut;
     if (out != null) out.println(line);
     for (PrintWriter client : brokerClients) client.println(line);
   }
 
+  private void broadcastLine(String line) {
+    PrintWriter out = peerOut;
+    boolean delivered = false;
+    if (out != null) {
+      out.println(line);
+      delivered = true;
+    }
+    if (!brokerClients.isEmpty()) {
+      for (PrintWriter client : brokerClients) client.println(line);
+      delivered = true;
+    }
+    if (!delivered && isHoldable(line)) {
+      enqueueHeld(line);
+    }
+  }
+
+  private static boolean isHoldable(String line) {
+    return line.startsWith("MSG ") || line.startsWith("DATA ")
+        || line.startsWith("CAP ") || line.startsWith("REMOTE_ACT ");
+  }
+
+  private void enqueueHeld(String line) {
+    int size = line.length() + 1;
+    if (size > maxHeldBytes) return;
+    synchronized (heldFrames) {
+      while (heldBytes + size > maxHeldBytes && !heldFrames.isEmpty()) {
+        String dropped = heldFrames.removeFirst();
+        heldBytes -= dropped.length() + 1;
+      }
+      heldFrames.addLast(line);
+      heldBytes += size;
+    }
+  }
+
+  private void drainHeldFrames(PrintWriter target) {
+    List<String> drained;
+    synchronized (heldFrames) {
+      if (heldFrames.isEmpty()) return;
+      drained = new java.util.ArrayList<>(heldFrames);
+      heldFrames.clear();
+      heldBytes = 0;
+    }
+    for (String line : drained) {
+      target.println(line);
+    }
+  }
+
+  private List<PeerNode> snapshotConnectedPeers() {
+    synchronized (connectedPeers) {
+      if (!connectedPeers.isEmpty()) {
+        return new java.util.ArrayList<>(connectedPeers.values());
+      }
+    }
+    if (isPeerConnected()) {
+      return List.of(new PeerNode(peerNodeId, peerDisplayName));
+    }
+    return List.of();
+  }
+
   private String handleCommand(String[] a) {
     if (a.length < 2 || "status".equals(a[1])) {
-      return "wearable node=" + nodeId + " peer=" + peerNodeId + " connected=" + isPeerConnected()
+      int held;
+      synchronized (heldFrames) {
+        held = heldFrames.size();
+      }
+      return "wearable node=" + nodeId + " peers=" + snapshotConnectedPeers().size()
+          + " connected=" + isPeerConnected()
           + " broker=" + brokerEndpointDesc
+          + " held=" + held
           + " listeners=" + liveListeners.size()
           + " messages=" + receivedMessages.size() + " data=" + dataItems.size()
           + " caps=" + capabilities.size();
     }
     return switch (a[1]) {
-      case "nodes" -> "nodes " + nodeId + " " + peerNodeId;
+      case "nodes" -> {
+        StringBuilder sb = new StringBuilder("nodes ").append(nodeId);
+        for (PeerNode p : snapshotConnectedPeers()) sb.append(' ').append(p.id());
+        yield sb.toString();
+      }
       case "send" -> {
         if (a.length < 4) yield "error: usage: wearable send PATH PAYLOAD";
         broadcastLine("MSG " + a[2] + " " + encode(a[3].getBytes(StandardCharsets.UTF_8)));
@@ -747,18 +874,17 @@ public final class GmsWearablePlugin implements ApksimPlugin {
       int hdr = beginSafeParcel(p);
       writeIntField(p, 2, 0);
       int listPos = beginField(p, 3);
-      if (isPeerConnected()) {
-        p.writeInt(1);
+      List<PeerNode> peers = snapshotConnectedPeers();
+      p.writeInt(peers.size());
+      for (PeerNode peer : peers) {
         int itemPos = p.dataPosition();
         p.writeInt(0);
         int start = p.dataPosition();
-        writeNodeParcelable(p, peerNodeId, peerDisplayName, 1, true);
+        writeNodeParcelable(p, peer.id(), peer.displayName(), 1, true);
         int end = p.dataPosition();
         p.setDataPosition(itemPos);
         p.writeInt(end - start);
         p.setDataPosition(end);
-      } else {
-        p.writeInt(0);
       }
       finishField(p, listPos);
       finishSafeParcel(p, hdr);
