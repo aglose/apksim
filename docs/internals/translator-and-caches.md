@@ -193,6 +193,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction only with debug info), DEX references sit in arrays by index shared across threads' views. That
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
+- **React Native timers**: `JavaTimerManager.createTimer` compares a deadline from `nanoTime()` with a
+  Choreographer frame timestamp. The host JVM can have days of uptime while the simulated frame clock has seconds.
+  `MethodTranslator` uses `android.os.SystemClock.uptimeNanos()` for that read, both through the React Native
+  wrapper and after R8 inlines it (`ReactTimerTest`). Other reads keep host time, so polling loops can make progress.
 - **Super calls to an interface's default**: HotSpot takes an `invokespecial` of an interface method only through a
   direct superinterface of the caller; ART's invoke-super naming an interface runs that interface's default
   (`FindVirtualMethodForInterfaceSuper` on the named interface) whatever the path to it. R8 leaves calls naming an
