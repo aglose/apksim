@@ -13,26 +13,31 @@ static void (^present)(BOOL);
 static IOSurfaceRef (^screen)(long *);
 static NSStatusItem *status;
 static BOOL waiting, pending;
+static NSDictionary *lastAnnouncement;
 static NSMutableDictionary<NSString *, NSDictionary *> *instances;
 static NSMutableDictionary<NSString *, id> *peers;  // retained CFMessagePortRefs
 
 // Don't publish screens to the old well-known, unauthenticated label service. Scope this version's
 // rendezvous to processes with access to the login user's private temporary directory. Only a random
 // name lives there, never a frame. If unavailable, keep this instance's canvas local.
-static NSString *serviceName(void) {
+static NSString *servicePath(void) {
   char dir[PATH_MAX];
   size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, dir, sizeof(dir));
   if (!length || length > sizeof(dir)) return nil;
-  NSString *path = [@(dir) stringByAppendingPathComponent:@"dev.apksim.canvas.2"];
+  return [@(dir) stringByAppendingPathComponent:@"dev.apksim.canvas.2"];
+}
+
+static NSString *serviceNameAt(NSString *path) {
+  if (!path) return nil;
   int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT | O_NOFOLLOW | O_EXLOCK | O_NONBLOCK, 0600);
   if (fd < 0) return nil;
   struct stat st;
   uuid_t bytes;
   NSString *name = nil;
   if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077)) {
-    if (st.st_size == 0) {
+    if (st.st_size < (off_t)sizeof(bytes)) {
       uuid_generate_random(bytes);
-      pwrite(fd, bytes, sizeof(bytes), 0);
+      if (pwrite(fd, bytes, sizeof(bytes), 0) != sizeof(bytes)) { close(fd); return nil; }
     }
     if (pread(fd, bytes, sizeof(bytes), 0) == sizeof(bytes))
       name = [@"dev.apksim.canvas.2." stringByAppendingString:[[NSUUID alloc] initWithUUIDBytes:bytes].UUIDString];
@@ -51,6 +56,7 @@ typedef struct {
 } PictureHeader;
 
 static NSData *thumbnail(long previous) {
+  if (!screen) return nil;  // The producer enforces the opt-out, even for a direct request.
   PictureHeader h = {0};
   IOSurfaceRef s = screen(&h.serial);
   if (!s || h.serial == previous) return nil;
@@ -70,12 +76,14 @@ static NSData *thumbnail(long previous) {
 }
 
 static BOOL sendMessage(CFMessagePortRef port, SInt32 op, NSData *data) {
-  return CFMessagePortSendRequest(port, op, (__bridge CFDataRef)data, op == Join ? 0.05 : 0, 0, NULL, NULL) == 0;
+  // Drop preview traffic immediately under pressure. Give a user's action a short chance to queue.
+  CFTimeInterval timeout = (op == Sample || op == PreviewFrame) ? 0 : .05;
+  return CFMessagePortSendRequest(port, op, (__bridge CFDataRef)data, timeout, 0, NULL, NULL) == 0;
 }
 
 static NSDictionary *details(void) {
   return @{@"id":identity, @"owner":launcher, @"title":simulator.title, @"pid":@(getpid()),
-           @"waiting":@(waiting), @"shown":@(simulator.visible && !simulator.miniaturized && !NSApp.hidden)};
+           @"preview":@(screen != nil), @"waiting":@(waiting), @"shown":@(simulator.visible && !simulator.miniaturized && !NSApp.hidden)};
 }
 
 static void choose(NSString *chosen) {
@@ -181,7 +189,12 @@ static void symbol(NSString *name, NSRect box, NSColor *color) {
     [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] addClip];
     [_picture drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
     [NSGraphicsContext restoreGraphicsState];
-  } else symbol(@"iphone", NSInsetRect(well, 44, 58), muted);
+  } else if ([_info[@"preview"] boolValue]) {
+    symbol(@"iphone", NSInsetRect(well, 44, 58), muted);
+  } else {
+    symbol(@"eye.slash", NSMakeRect(61, 65, 30, 25), muted);
+    label(@"Preview off", NSMakeRect(45, 96, 80, 18), [NSFont systemFontOfSize:12], muted);
+  }
 
   NSString *title = _info[@"title"];
   NSRange split = [title rangeOfString:@" - " options:NSBackwardsSearch];
@@ -331,7 +344,7 @@ static CanvasMenu *menu;
 - (void)sample {
   for (NSString *key in _rows) {
     CanvasRow *row = _rows[key];
-    if (NSIsEmptyRect(row.visibleRect)) continue;
+    if (![row.info[@"preview"] boolValue] || NSIsEmptyRect(row.visibleRect)) continue;
     long previous = row.serial;
     if ([key isEqual:identity]) [self displayPicture:thumbnail(previous)];
     else sendMessage((__bridge CFMessagePortRef)peers[key], Sample, [NSData dataWithBytes:&previous length:sizeof(previous)]);
@@ -343,7 +356,7 @@ static CanvasMenu *menu;
   if (!_rows || data.length < sizeof(h)) return;
   [data getBytes:&h length:sizeof(h)];
   CanvasRow *row = _rows[[[NSUUID alloc] initWithUUIDBytes:h.sender].UUIDString];
-  if (!row || h.serial <= row.serial || !h.width || h.width > PreviewWidth || !h.height || h.height > PreviewHeight ||
+  if (![row.info[@"preview"] boolValue] || h.serial <= row.serial || !h.width || h.width > PreviewWidth || !h.height || h.height > PreviewHeight ||
       data.length != sizeof(h) + h.width * h.height * 4) return;
   CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)[data subdataWithRange:
     NSMakeRange(sizeof(h), data.length - sizeof(h))]);
@@ -422,7 +435,7 @@ static CFDataRef receive(CFMessagePortRef port, SInt32 op, CFDataRef data, void 
     if (![info isKindOfClass:NSDictionary.class]) return NULL;
     for (NSString *field in @[@"id", @"owner", @"title"])
       if (![info[field] isKindOfClass:NSString.class]) return NULL;
-    for (NSString *field in @[@"shown", @"waiting", @"pid"])
+    for (NSString *field in @[@"shown", @"waiting", @"pid", @"preview"])
       if (![info[field] isKindOfClass:NSNumber.class]) return NULL;
     NSString *key = info[@"id"];
     if (![[[NSUUID alloc] initWithUUIDString:key].UUIDString isEqual:key] || [key isEqual:identity]) return NULL;
@@ -446,7 +459,11 @@ static CFMessagePortRef listenOn(NSString *name) {
 }
 
 static BOOL announce(void) {
-  return sendMessage(host, Join, [NSJSONSerialization dataWithJSONObject:details() options:0 error:nil]);
+  NSDictionary *info = details();
+  if ([lastAnnouncement isEqual:info]) return YES;
+  if (!sendMessage(host, Join, [NSJSONSerialization dataWithJSONObject:info options:0 error:nil])) return NO;
+  lastAnnouncement = info;
+  return YES;
 }
 
 void canvasAttention(BOOL needsInput) {
@@ -466,11 +483,12 @@ void canvasChanged(void) {
 
 static void connectMenu(void) {
   static int retries;
-  if (!service) service = serviceName();
+  if (!service) service = serviceNameAt(servicePath());
   if (service && !inbox) inbox = listenOn([service stringByAppendingPathExtension:identity]);
   if (inbox && (host = remote(service))) {
     // A busy menu has a valid owner. Don't open a competing menu just because its queue is full.
     retries = 0;
+    lastAnnouncement = nil;  // A newly elected host has never seen this row.
     if (announce()) return;
     CFRelease(host);
     host = NULL;
@@ -505,7 +523,8 @@ void canvasJoin(NSString *owner, NSWindow *window, void (^show)(BOOL), IOSurface
 
 NSString *canvasState(void) {
   if (!identity) return @"";
-  if (!status) return host ? @", canvas member" : @", canvas connecting";
-  return [NSString stringWithFormat:@", canvas menu (%lu)%@", (unsigned long)instances.count,
-                                   pending ? @", needs input" : @""];
+  NSString *role = status ? [NSString stringWithFormat:@", canvas menu (%lu)%@", (unsigned long)instances.count,
+                                         pending ? @", needs input" : @""]
+                          : host ? @", canvas member" : @", canvas connecting";
+  return screen ? role : [role stringByAppendingString:@", preview off"];
 }

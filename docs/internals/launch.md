@@ -6,6 +6,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## The launcher
 - Mac launches default to `--window canvas` (mac-window.md). The launcher passes `-Dapksim.owner` on every
   hand-off, even for `--headless` (`ctl.py list`). A standby's environment belongs to an earlier caller.
+  The same applies to `APKSIM_CANVAS_PREVIEW` (`apksim.canvasPreview`, default 1, 0 disables the preview for this run).
   `APKSIM_OWNER` takes precedence, then T3 Code with the agent when known, Codex, Claude Code or Cursor,
   else Local. At most the last eight characters of a thread or session ID go in the label. Beam passes an empty owner.
 - `apksim compat [--json] APP.apk` runs scripts/compat.py under isolated Python 3 after handing off to a

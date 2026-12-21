@@ -43,6 +43,16 @@ int main(int argc, char **argv) {
       until(^BOOL{ return getppid() == 1; });
       return 0;
     }
+    // Interrupted creation leaves a short file. Only its owner, holding the lock, can repair it.
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    int fd = open(path.fileSystemRepresentation, O_CREAT | O_EXCL | O_RDWR | O_EXLOCK, 0600);
+    assert(fd >= 0 && write(fd, "x", 1) == 1);
+    assert(!serviceNameAt(path));
+    close(fd);
+    NSString *name = serviceNameAt(path);
+    assert(name && [name isEqual:serviceNameAt(path)]);
+    assert(chmod(path.fileSystemRepresentation, 0644) == 0 && !serviceNameAt(path));
+    unlink(path.fileSystemRepresentation);
     NSTask *peer = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@(argv[0])]
                        arguments:@[service] error:nil terminationHandler:nil];
     assert(peer);
@@ -55,6 +65,20 @@ int main(int argc, char **argv) {
     until(^BOOL{ return local.picture && remoteRow.picture; });
     assert(local.picture.size.height == PreviewHeight / 2 && remoteRow.picture.size.width == PreviewWidth / 2);
     assert(!thumbnail(local.serial));
+    // Invalid metadata and incomplete frames must leave the last good row and picture intact.
+    NSMutableDictionary *bad = [remoteRow.info mutableCopy];
+    bad[@"title"] = @42;
+    NSData *body = [NSJSONSerialization dataWithJSONObject:bad options:0 error:nil];
+    receive(server, Join, (__bridge CFDataRef)body, NULL);
+    assert(![remoteRow.info isEqual:bad]);
+    PictureHeader header = { .serial = 100, .width = PreviewWidth + 1, .height = 1 };
+    [[[NSUUID alloc] initWithUUIDString:identity] getUUIDBytes:header.sender];
+    NSMutableData *data = [NSMutableData dataWithBytes:&header length:sizeof(header)];
+    [data increaseLengthBy:header.width * 4];
+    [menu displayPicture:data];
+    header.width = 42;
+    [menu displayPicture:[NSData dataWithBytes:&header length:sizeof(header)]];
+    assert(local.serial == 1 && local.picture);
     [remoteRow performClick:nil];
     until(^BOOL{ return [remoteRow.info[@"shown"] boolValue]; });
     [menu sample];
@@ -72,6 +96,9 @@ int main(int argc, char **argv) {
     [peer waitUntilExit];
     until(^BOOL{ return instances.count == 1; });
     assert(!remoteRow.superview);
+    screen = nil;
+    canvasChanged();
+    assert(!thumbnail(-1) && ![local.info[@"preview"] boolValue]);
     [menu clearPreviews];
     assert(!local.superview);
     CFRelease(surface);

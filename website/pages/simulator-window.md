@@ -42,7 +42,7 @@ Mac launches start in the **apksim canvas** by default. Click the stack icon in 
 
 Previews update up to five times a second while the canvas is open. They show the app display without the Mac window, device skin or permission sheets. Open the window to interact with the app.
 
-An exclamation mark on the menu and the affected row means a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
+An exclamation mark in the menu bar and a “Waiting for input” label on the row mean a prompt is waiting. Choose that instance to answer it or use the control channel. Permission, biometric and file picker sheets wait for you to show the window.
 
 Each row shows who launched the instance, the APK and the process ID. Find control ports separately with `scripts/ctl.py list` in a checkout.
 
@@ -52,7 +52,15 @@ apksim recognizes T3 Code, Codex, Claude Code and Cursor from their environment 
 APKSIM_OWNER="Checkout flow" apksim app-debug.apk
 ```
 
-The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. While the canvas is open, visible rows send small screen images to the instance hosting the menu. The canvas keeps previews in memory and discards them when you close it. This assumes you trust other processes running under your Mac account. Older builds use a separate menu. Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
+The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. Older builds use a separate menu.
+
+**Preview privacy.** The canvas reads frames directly from the simulator, so macOS Screen Recording permission does not protect these images. The menu keeps previews in memory and discards them when you close it. Another process running under your Mac account could impersonate the menu and request previews even when the popover is closed. For a sensitive run, disable previews at launch. Show and Hide still work.
+
+```bash
+APKSIM_CANVAS_PREVIEW=0 apksim app-debug.apk
+```
+
+Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
 
 ## Menus
 

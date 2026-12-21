@@ -144,7 +144,7 @@ static NSRunningApplication *launchedOver;  // the app that was frontmost when t
 // with no vsync from a hidden window Host paces on its 120 Hz grid). A click on the Dock icon shows it, focused.
 enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN, WIN_CANVAS };
 static NSString *canvasOwner;
-static BOOL restoreCanvasWindow;
+static BOOL restoreCanvasWindow, canvasPreview;
 static void presentCanvasSheets(void);
 static BOOL hideWhenDeminiaturized, minimizeWhenUnhidden;
 static void applyWindowMode(int mode) {
@@ -238,10 +238,10 @@ static void setZoom(int how);
   if (launchMode == WIN_CANVAS) {
     canvasJoin(canvasOwner, simWindow, ^(BOOL show) {
       if (show || simWindow.visible || simWindow.miniaturized || NSApp.hidden) applyWindowMode(show ? WIN_FRONT : WIN_HIDDEN);
-    }, ^IOSurfaceRef(long *serial) {
+    }, canvasPreview ? ^IOSurfaceRef(long *serial) {
       *serial = commits;
       return (__bridge IOSurfaceRef)frameLayer.contents;
-    });
+    } : NULL);
     // Preserve a selected window across a process restart, without asking for activation on the user's behalf.
     if (restoreCanvasWindow) applyWindowMode(WIN_BACKGROUND);
     return;
@@ -794,11 +794,12 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   if (mode == WIN_FRONT) applyWindowMode(mode);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown) {
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown, jboolean preview) {
   const jchar *u = (*env)->GetStringChars(env, owner, NULL);
   canvasOwner = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, owner)];
   (*env)->ReleaseStringChars(env, owner, u);
   restoreCanvasWindow = shown;
+  canvasPreview = preview;
 }
 
 // Before nativeOpen: the window opens floating (--float-on-top).
