@@ -160,6 +160,24 @@ t, res = c.tool("tap", selector="desc=Rename")
 check(res.get("isError") and "3 nodes match" in t and "#rename-2" in t, "an ambiguous selector names its matches, taps none: " + t)
 t = c.ok("tap", selector="desc=Rename resId=rename-0")
 check('"Roman vacation" -> "Italian vacation"' in t, "the first trip's icon by its tag renames it back")
+# After leaving and returning to Trips, re-query Rename nodes and act on a fresh unique selector (#1024).
+c.ok("tap", text="Home")
+c.ok("tap", text="Trips")
+t, res = c.tool("tap", selector="desc=Rename")
+check(res.get("isError") and "3 nodes match" in t, "ambiguous Rename still refused after returning to screen: " + t)
+after_ambig = c.ok("nodes")
+check("Italian vacation" in after_ambig and "Tokyo weekend" in after_ambig and "Alps ski trip" in after_ambig,
+      "ambiguous Rename left all trip names unchanged")
+matches = c.ok("nodes", selector="desc=Rename")
+check("#rename-0" in matches and "#rename-1" in matches and "#rename-2" in matches,
+      "fresh Rename query lists all three tags: " + matches)
+t = c.ok("tap", selector="desc=Rename resId=rename-1")
+check('"Tokyo weekend" -> "Kyoto weekend"' in t or "Tokyo weekend" in t,
+      "unique selector renamed second trip after screen return: " + t)
+after_one = c.ok("nodes")
+check("Italian vacation" in after_one and "Alps ski trip" in after_one and "Tokyo weekend" not in after_one,
+      "only the targeted trip changed")
+c.ok("tap", selector="desc=Rename resId=rename-1")
 t = c.ok("type", selector="field=true", text="z")
 check("typed 1 chars" in t, "type into the field a selector names: " + t.splitlines()[0])
 check(c.tool("nodes", selector="colour=red")[1].get("isError"), "a selector with an unknown key is an error")

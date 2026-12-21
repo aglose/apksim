@@ -591,6 +591,17 @@ drive back 'wait 1000' nodes | grep -q 'text="settings: wifi=notfound, scoped=no
   || { echo "Back did not return to the app with the expected Settings fallbacks" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
 
+# Headless ACTION_OPEN_DOCUMENT picker: read returned display name, size, and exact bytes, then verify cancel clears (#1015).
+PICK_DOC="$OUT/sample-doc.txt"
+printf 'apksim-doc-bytes-42' > "$PICK_DOC"
+drive 'tap 515 1690' 'wait 800' 'tap-text Open doc' 'wait 500' "pick $PICK_DOC" 'wait 800' nodes \
+  | grep -q 'text="doc: #1 sample-doc.txt (19 bytes) = apksim-doc-bytes-42"' \
+  || { echo "ACTION_OPEN_DOCUMENT pick did not return expected name, size, and bytes" >&2; exit 1; }
+drive 'tap-text Open doc' 'wait 500' 'pick cancel' 'wait 800' nodes \
+  | grep -q 'text="doc: #2 cancelled"' \
+  || { echo "ACTION_OPEN_DOCUMENT pick cancel did not clear previous selection" >&2; exit 1; }
+rm -f "$PICK_DOC"
+
 # A frame rate cap (maxfps, as --max-fps): the Shader tab animates without end, and draws no faster than the cap.
 # Counted from `stats` over a timed window, not `frames`: that leaves out intervals of 100 ms or more, and under
 # Rosetta a CPU-drawn Shader frame can take that long.

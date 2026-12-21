@@ -214,6 +214,65 @@ def record(fport):
     return bundle, end
 
 
+def replay_isolation(bundle):
+    """Two concurrent replays from one checkpoint keep edits separate and leave the bundle intact (#1021)."""
+    print("== two replays from one checkpoint stay isolated")
+    t0 = time.time()
+    p1, port1 = launch("replaycheck-iso-1", ["replay", "--out", wpath(os.path.join(a.out, "iso-1")), "--headless",
+                                             "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
+                                             wpath(bundle)], "iso-1.log", port=True)
+    p2, port2 = launch("replaycheck-iso-2", ["replay", "--out", wpath(os.path.join(a.out, "iso-2")), "--headless",
+                                             "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
+                                             wpath(bundle)], "iso-2.log", port=True)
+    d1 = Drive(port1, os.path.join(a.out, "iso-1.log"))
+    d2 = Drive(port2, os.path.join(a.out, "iso-2.log"))
+    for label, d in (("iso-1", d1), ("iso-2", d2)):
+        st = ""
+        for _ in range(600):
+            st = d("replay")
+            if re.match(r"replay: (matched|diverged|crashed)", st):
+                break
+            time.sleep(0.2)
+        check(st.startswith("replay: matched"), f"{label} matched: {st[:160]}")
+        check("Roman vacation" in d.texts(), f"{label} starts on Roman vacation")
+    print(f"  ..    two replays restored in {time.time() - t0:.1f} s")
+    # Edit a different synthetic Trip note in each replay instance, then switch tabs and return.
+    d1("tap 300 1520")
+    d1("type branch-alpha")
+    d2("tap 300 1520")
+    d2("type branch-beta")
+    for d in (d1, d2):
+        d("settle 3000")
+        d("tap 130 1690")  # Home
+        d("settle 3000")
+        d("tap 300 1690")  # Trips
+        d("settle 3000")
+    t1, t2 = d1.texts(), d2.texts()
+    check("branch-alpha" in t1 and "branch-beta" not in t1, f"iso-1 kept only its own edit: {t1[:10]}")
+    check("branch-beta" in t2 and "branch-alpha" not in t2, f"iso-2 kept only its own edit: {t2[:10]}")
+    d1("quit")
+    d2("quit")
+    finish(p1, 60)
+    finish(p2, 60)
+    # Replay the original bundle again and verify neither edit leaked into the checkpoint.
+    p3, port3 = launch("replaycheck-iso-3", ["replay", "--out", wpath(os.path.join(a.out, "iso-3")), "--headless",
+                                             "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
+                                             wpath(bundle)], "iso-3.log", port=True)
+    d3 = Drive(port3, os.path.join(a.out, "iso-3.log"))
+    st3 = ""
+    for _ in range(600):
+        st3 = d3("replay")
+        if re.match(r"replay: (matched|diverged|crashed)", st3):
+            break
+        time.sleep(0.2)
+    check(st3.startswith("replay: matched"), f"iso-3 matched: {st3[:160]}")
+    t3 = d3.texts()
+    check("Roman vacation" in t3 and "branch-alpha" not in t3 and "branch-beta" not in t3,
+          f"original checkpoint intact after both replays: {t3[:10]}")
+    d3("quit")
+    finish(p3, 60)
+
+
 def replay_control(bundle, until=None):
     name = "replay-a" if until is None else "takeover"
     print(f"== replay with --control (fixture stopped, {name})")
@@ -732,6 +791,7 @@ def main():
             fixture.wait()
             fixture = None
         ra = replay_control(bundle)
+        replay_isolation(bundle)
         check(any(p["label"].startswith("before back") for p in ra.get("points", [])),
               "a point on the network screen (its fetch answered from the HAR) was compared")
         qa = ra.get("requests", {})
@@ -804,7 +864,7 @@ def main():
             if p.poll() is None:
                 p.kill()
         if a.image:
-            for n in ["rec", "replay-a", "takeover", "quiet", "zero", "past-end", "no-input", "undated",
+            for n in ["rec", "replay-a", "iso-1", "iso-2", "iso-3", "takeover", "quiet", "zero", "past-end", "no-input", "undated",
                       "replay-b", "replay-c", "replay-d", "crash", "replay-crash", "rec2", "signin-a", "signin-b", "signin-c", "signin-d"]:
                 subprocess.run(["docker", "rm", "-f", f"replaycheck-{n}"], capture_output=True)
     done()

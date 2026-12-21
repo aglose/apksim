@@ -100,6 +100,32 @@ python3 scripts/ctl.py @7400 events off                # discards history
 A persistent control connection can send `claim` once and keep writing. Use `claim use ID` to
 resume on another connection, `claim status` to check ownership or `claim --force` to take over.
 
+### Disambiguating repeated actions after screen changes
+
+When several rows share an accessibility label (such as the three `Rename` icons on ComposeApp's Trips screen),
+a broad selector is refused without changing the app:
+
+```json
+{"tool": "tap", "arguments": {"selector": "desc=Rename"}}
+```
+
+```text
+error: 3 nodes match desc=Rename:
+  e4 "Rename" #rename-0 View [click]
+  e8 "Rename" #rename-1 View [click]
+  e12 "Rename" #rename-2 View [click]
+```
+
+After navigating away and back (or rotating), do not reuse earlier `eN` refs or fixed coordinates. Re-query the
+current screen with `nodes` and target the row by its unique tag:
+
+```json
+{"tool": "nodes", "arguments": {"selector": "desc=Rename"}}
+{"tool": "tap", "arguments": {"selector": "desc=Rename resId=rename-1"}}
+```
+
+The second call renames only the second row while leaving the others unchanged.
+
 ### Waiting for a change
 
 On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching visible node

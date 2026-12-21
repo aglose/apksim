@@ -100,6 +100,23 @@ fun DeviceFeatures() {
       "$name, $bytes bytes"
     } ?: "unreadable"
   }
+  var docCallbacks by remember { mutableStateOf(0) }
+  var openedDoc by remember { mutableStateOf("none") }
+  val openDoc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    docCallbacks++
+    openedDoc = if (uri == null) {
+      "#$docCallbacks cancelled"
+    } else {
+      val meta = context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+        c.moveToFirst()
+        val name = c.getString(c.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME))
+        val size = c.getLong(c.getColumnIndexOrThrow(android.provider.OpenableColumns.SIZE))
+        name to size
+      }
+      val body = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+      if (meta != null && body != null) "#$docCallbacks ${meta.first} (${meta.second} bytes) = $body" else "#$docCallbacks unreadable"
+    }
+  }
   var trip by remember { mutableStateOf("none") }
   val chooseTrip = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
     trip = if (r.resultCode == android.app.Activity.RESULT_OK) r.data?.getStringExtra("trip") ?: "?" else "cancelled"
@@ -131,6 +148,7 @@ fun DeviceFeatures() {
         })
     })
     FeatureRow("Pick file", "file: $picked", { pickFile.launch("*/*") })
+    FeatureRow("Open doc", "doc: $openedDoc", { openDoc.launch(arrayOf("*/*")) })
     FeatureRow("Choose trip", "trip: $trip", { chooseTrip.launch(android.content.Intent(context, TripChooserActivity::class.java)) })
     FeatureRow("Share", null, {
       val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
