@@ -9,6 +9,9 @@ commands and the rules. How each subsystem works, why, what was measured and wha
 `docs/internals/*.md` ("Reference notes" below), which nothing loads by itself. Before changing or debugging an
 area, read its file; to find a class, option, command or issue number, `grep -rn NAME docs/internals docs`.
 
+For an app adopting apksim in CI, start with [the app-side skill](docs/skills/apksim-ci/SKILL.md)
+and [workflow templates](docs/ci-quickstart.md).
+
 ## Owner's goals (in order asked)
 1. **Launch as fast as possible:** done. A launch is handed to a pre-booted standby JVM: first frame ~0.22 s (test
    app), ~0.36 s (the owner's R8 app); what is left is mostly the app's own startup code. `scripts/bench.py` measures

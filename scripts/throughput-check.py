@@ -88,6 +88,24 @@ def run(*args, status=0, env=None):
     return r.stdout + r.stderr
 
 
+def comparable(tmp):
+    """The same number of tests can hide a missing case, a duplicate or a different skip."""
+    import throughput as t
+
+    def outcome(*cases):
+        path = os.path.join(tmp, "results.xml")
+        with open(path, "w") as f:
+            f.write("<testsuite>" + "".join(f'<testcase classname="C" name="{c}">{status}</testcase>'
+                                           for c, status in cases) + "</testsuite>")
+        return t.read_xml(path)
+
+    a, b, skip = ("a", ""), ("b", ""), ("b", "<skipped/>")
+    assert outcome(a, b)[-1] == outcome(b, a)[-1]
+    assert outcome(a, b)[-1] != outcome(a, a)[-1]
+    assert outcome(a, b)[-1] != outcome(a, skip)[-1]
+    assert outcome(("a", "<error/>"))[1] == {"C#a": "failed"}
+
+
 def workers(tmp):
     """Exercise the worker protocol with instrument-check's stand-in, including automatic sizing."""
     path = os.path.join(tmp, "workers.json")
@@ -125,6 +143,8 @@ def grid(tmp):
     assert doc["warm_up"]["wall_s"] <= spans[1] - spans[0] + 1, f"the wrapper's 5 s are not the run's: {doc['warm_up']}, {spans}"
     assert by["one"]["processes"] <= 1 < by["shards-3"]["processes"], by
     assert by["alone"]["skipped"] == [1, 1] and by["one"]["skipped"] == [0, 0], by
+    assert "left_out" not in by["one"] and "left_out" not in by["shards-3"]
+    assert all("outcomes differ" in by[key]["left_out"] for key in ("groups-2", "alone"))
     # groups-2: p.Alone's one test is a group of one, so a process of its own too
     for line in ("p.Alone#skipsAlone passed -> skipped: groups-2, alone",
                  "longest single test: 1.", "(p.Slow#sleeps)", "fastest: "):
@@ -136,6 +156,12 @@ def grid(tmp):
     assert "shards-3" in run("--table", path)
     both = run("--table", path, path, "--markdown", os.path.join(tmp, "b.md"))
     assert "skipped: groups-2, alone\n" in both and "medians of 4 runs" in open(os.path.join(tmp, "b.md")).read(), both
+    # Unstable baseline, older records and nonzero exits cannot supply a recommendation.
+    import throughput as t
+    first = doc["runs"][0]
+    for changes in ({"outcomes_sha256": "different"}, {"status": 1}, {"outcomes_sha256": None}):
+        changed = dict(doc, runs=[dict(first, **changes)] + doc["runs"][1:])
+        assert all("left_out" in a for a in t.summarise(changed).values())
     doc["runs"][0]["others_cores"], doc["runs"][1]["others_cores"] = 1e6, 0
     busy = os.path.join(tmp, "busy.json")
     with open(busy, "w") as f:
@@ -180,6 +206,9 @@ def retries(tmp):
     assert [(s["failed"], s["retried"]) for s in doc["summary"].values()] == [([0], [0]), ([1], [0]), ([0], [1])], doc["summary"]
     assert "p.C0#m0 passed -> failed beside others, passed alone: groups-2" in out and "1 retried alone" in out, out
     assert "p.C0#m0 passed -> failed: one" in out, out
+    assert "failed tests" in doc["summary"]["one"]["left_out"]
+    assert "retried tests" in doc["summary"]["groups-2"]["left_out"]
+    assert "fastest:" not in out
     del by["groups-2"]["retried"]  # a file from before the count
     with open(path, "w") as f:
         json.dump(doc, f)
@@ -271,7 +300,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--fake-docker"]:
         fake_docker()
     else:
-        for check in (limits, workers, errors, retries, signals, containers, grid):
+        for check in (limits, comparable, workers, errors, retries, signals, containers, grid):
             with tempfile.TemporaryDirectory(prefix="throughput-check-") as tmp:
                 t0 = time.time()
                 check(tmp)

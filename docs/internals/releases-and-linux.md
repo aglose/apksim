@@ -4,6 +4,10 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Releases (Homebrew, install.sh)
+The Mac package and both Linux images ship `scripts/throughput.py` beside `instrument.py` so an app can
+measure its own suites without a checkout. The release checks run `--machine` from the package and the
+images. The manual throughput workflow uses the image's own copy.
+
 `scripts/package-release.sh VERSION` turns a built checkout (`scripts/setup.sh --no-train`) into
 `dist/apksim-VERSION-macos-arm64.tar.gz`: the launcher, `apksim.jar`, `work/runtime/lib` (the runtime's class path,
 with its own libraries relocated: translator-and-caches.md "The runtime's libraries"; `work/lib` does not ship; without `nativeruntime-dist`, whose

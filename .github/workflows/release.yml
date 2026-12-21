@@ -84,8 +84,8 @@ jobs:
           package=true image=true
           if [ "${{ github.event_name }}" = pull_request ]; then
             files=$(git diff --no-renames --name-only "$BASE...$HEAD_SHA")
-            img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-wait-artifact\.sh|promote-release\.py)$|\.github/actions/linux-build/)'
-            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|notarize-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|affected|accounting|suites|suitetimes|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|promote-release)\.py)$|^packaging/'
+            img='^(\.github/workflows/release\.yml|docker/|scripts/(docker-build\.sh|ci-wait-artifact\.sh|promote-release\.py|throughput\.py)$|\.github/actions/linux-build/)'
+            pkg='^(\.github/workflows/release\.yml|scripts/(package-release|notarize-release|setup|train|jdk|use|ci-wait-artifact)\.sh|apksim|install\.sh|scripts/(ctl|drive|instrument|throughput|affected|accounting|suites|suitetimes|workers|coverage|snapshot|crawl|crawl-select|pr-evidence|device-profile|replay-adb|mcp|sign-macos|sign-macos-check|promote-release)\.py)$|^packaging/'
             compat='^scripts/(compat-stubs\.tsv|(compat|compat-check|so-imports|subsystem-audit)\.py)$'
             printf '%s\n' "$files" | grep -qE "$img|$compat" || image=false
             printf '%s\n' "$files" | grep -qE "$pkg|$compat" || package=false
@@ -299,6 +299,7 @@ jobs:
           ln -s "$D/apksim" "$RUNNER_TEMP/bin/apksim"
           export APKSIM_HOME="$RUNNER_TEMP/state" APKSIM_STANDBY=0
           "$RUNNER_TEMP/bin/apksim" --version | grep -qx "apksim $VERSION"
+          python3 "$D/scripts/throughput.py" --machine
           du -h "dist/apksim-$VERSION-macos-arm64.tar.gz"
           # The test app is not in the bundle: training downloads it and checks it against work/testapp.sha256.
           [[ ! -e "$D/work/testapp.apk" && -s "$D/work/testapp.sha256" ]]
@@ -562,6 +563,7 @@ jobs:
           mkdir -p tests
           cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk tests/app.apk
           cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk tests/test.apk
+          docker run --rm --entrypoint throughput.py "$IMAGE:$VERSION-${{ matrix.arch }}" --machine
           docker run --rm -v "$PWD/tests:/work" --entrypoint instrument.py "$IMAGE:$VERSION-${{ matrix.arch }}" app.apk test.apk \
             --isolate -j 2 --shards 2 --shard "${{ matrix.leg == 'tests-0' && 0 || 1 }}" --xml junit.xml
       - uses: actions/upload-artifact@v4

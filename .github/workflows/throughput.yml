@@ -82,8 +82,8 @@ jobs:
           mkdir -p out
           cp testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk out/app.apk
           cp testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk out/test.apk
-          docker run --rm --init -v "$PWD/out:/work" -v "$PWD/scripts:/opt/apksim/scripts:ro" --entrypoint python3 \
-            apksim:throughput /opt/apksim/scripts/throughput.py app.apk test.apk --rounds "$ROUNDS" --arms "$ARMS" \
+          docker run --rm --init -v "$PWD/out:/work" --entrypoint throughput.py \
+            apksim:throughput app.apk test.apk --rounds "$ROUNDS" --arms "$ARMS" \
             --json throughput.json --markdown throughput.md --logs logs
       - name: The table
         if: always()

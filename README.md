@@ -37,6 +37,17 @@ apksim --instrument app-debug-androidTest.apk app-debug.apk
 
 The first launch builds a startup cache in the background. See the [quick start](https://apksim.dev/latest/quickstart/), [installation options](https://apksim.dev/latest/installation/) and [Linux image](https://apksim.dev/latest/linux-and-docker/) for CI.
 
+## Speed up Android tests in CI
+
+Give your coding agent this prompt from the app repository:
+
+> Follow https://raw.githubusercontent.com/aglose/apksim/main/docs/skills/apksim-ci/SKILL.md to add apksim
+> to our CI. Benchmark our APKs, verify the same tests and outcomes, and keep the fastest reliable setup.
+
+[CI quick start](https://github.com/aglose/apksim/blob/main/docs/ci-quickstart.md) ·
+[Single suite on Linux](https://github.com/aglose/apksim/blob/main/docs/examples/device-tests.yml) ·
+[Multiple suites on Mac or Linux](https://github.com/aglose/apksim/blob/main/docs/examples/parallel-tests.yml)
+
 ## Features
 
 <table>

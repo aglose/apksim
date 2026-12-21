@@ -22,10 +22,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   over a grid of workers, shards, isolation and groups (a number, `-auto` or several sizes), arms interleaved as in `bench.py`; usable
   cores and memory from the affinity and the cgroup; `--wrap CMD` puts each run under a lock and starts the clock inside
   it, `--max-others CORES` leaves out runs beside a busy neighbour, `--table FILE...` pools `--json` files; tests that passed only when `--retry-isolated` ran them
-  again are counted apart (`apksim.retried` in the XML), an arm that lost part of the suite is never the fastest, a run of no
-  tests exits 1, and a signal ends the run with its processes; in the Linux
-  image mounted at `/opt/apksim/scripts`, not shipped; `throughput-check.py` in CI's quick checks runs it and the real
+  again are counted apart (`apksim.retried` in the XML). The JSON stores `outcomes_sha256` over sorted (class, method,
+  outcome) triples including repeats. Only complete, successful runs matching the first arm without retries can win.
+  A missing digest (older JSON) leaves the table readable but the arm out of the recommendations. A run of no
+  tests exits 1, and a signal ends the run with its processes; shipped beside `instrument.py` on Mac and in the Linux
+  image; `throughput-check.py` in CI's quick checks runs it and the real
   `instrument.py` against a stand-in apksim, and `.github/workflows/throughput.yml` on GitHub's runners, by hand; docs/parallel.md "Measuring a machine").
+  `docs/ci-quickstart.md` links the app-side `docs/skills/apksim-ci/SKILL.md` and both example workflows. Its nav
+  entry puts it in the site's generated llms.txt when the release becomes latest. `docs/examples/device-tests.yml`
+  runs one suite on Linux and optionally compares worker counts after the test gate.
   `docs/examples/parallel-tests.yml` shows a multi-suite job on a hosted Mac, a persistent Mac or a Linux runner
   (docs/parallel.md "Runner recipes"). The experiment and the remaining measurements are in docs/throughput-plan.md.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,

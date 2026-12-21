@@ -29,8 +29,8 @@ of memory compresses idle pages, which leave `rss` and stay in `private`, so siz
 processes over 100 MB at once, failures, retries and skips. `retried` are the tests that failed beside others and ran again in
 a process of their own (--retry-isolated): passing there is no failure, so they are counted and named apart, and
 their second run is in the arm's time and CPU. Below the table: the tests that ended differently from the first arm's, the
-longest single test (no run can be shorter), and the cheapest arm within 10% of the fastest, out of the arms whose every
-run ran the whole suite (the others are named: a process that died early is quick). `others` is the CPU the rest
+longest single test (no run can be shorter), and the cheapest arm within 10% of the fastest, among arms whose every
+run passed without retries and matched the first arm's test names and skips. Put a known-good schedule first. `others` is the CPU the rest
 of the machine used meanwhile, in cores: a run beside a busy neighbour is not comparable with one beside an idle machine, and --max-others CORES leaves such runs
 out of the table (the JSON keeps every run).
 
@@ -41,7 +41,7 @@ started meanwhile on Linux, and not measured elsewhere. Better: run this script 
 is run there (docs/parallel.md "Measuring a machine").
 Exits 1 when a run gave no results or ran no test. A suite's own failures are reported, not an error. SIGINT, SIGTERM and
 SIGHUP end the run under way with all its processes first."""
-import argparse, ctypes, json, os, platform, shlex, signal, statistics, subprocess, sys, tempfile, threading, time
+import argparse, ctypes, hashlib, json, os, platform, shlex, signal, statistics, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -280,12 +280,16 @@ class Sampler(threading.Thread):
 
 def read_xml(path):
     """(tests, {Class#method: "failed" | "skipped"} of those that did not pass, the 10 longest [[test, seconds]...],
-    {Class#method: first failure} of those that failed in a shared process and ran again alone, however that ended)."""
+    {Class#method: first failure} of those that failed in a shared process and ran again alone, however that ended,
+    and a digest of the test identities and results, including repeats but independent of order)."""
+    outcomes = []
     tests, other, times, retried = 0, {}, [], {}
     for c in ET.parse(path).iter("testcase"):
         cls, name = c.get("classname") or "", c.get("name") or ""
         test = f"{cls}#{name}"
-        status = "failed" if c.find("failure") is not None else "skipped" if c.find("skipped") is not None else None
+        failed = c.find("failure") is not None or c.find("error") is not None
+        status = "failed" if failed else "skipped" if c.find("skipped") is not None else None
+        outcomes.append((cls, name, status or "passed"))
         if status:
             other[test] = status
         if cls.startswith("(") or (name in ("", "null") and status == "failed"):
@@ -300,7 +304,8 @@ def read_xml(path):
                 # alone in its process: the time is the process's, so without its start-up and exit
                 sec = max(0.0, sec - float(prop["apksim.startup_seconds"]) - float(prop["apksim.exit_seconds"]))
             times.append([test, round(sec, 3)])
-    return tests, other, sorted(times, key=lambda t: -t[1])[:10], retried
+    digest = hashlib.sha256(json.dumps(sorted(outcomes)).encode()).hexdigest()
+    return tests, other, sorted(times, key=lambda t: -t[1])[:10], retried, digest
 
 
 def measure(spec):
@@ -351,7 +356,7 @@ def measure(spec):
     else:
         out.update({k: round(v) for k, v in sampler.peak.items()})
     try:
-        out["tests"], out["not_passed"], out["longest"], out["retried"] = read_xml(spec["xml"])
+        out["tests"], out["not_passed"], out["longest"], out["retried"], out["outcomes_sha256"] = read_xml(spec["xml"])
         if not out["tests"]:
             out["error"] = f"no test ran (instrument.py exited with {p.returncode}): {', '.join(out['not_passed']) or 'none found'}"
     except (OSError, ET.ParseError) as e:
@@ -466,6 +471,8 @@ def med(values):
 def summarise(doc):
     """--json's document -> its "summary": one entry per arm, in order."""
     out, whole = {}, max((r["tests"] for r in doc["runs"] if "error" not in r), default=0)
+    baseline = next(iter(doc["arms"]))
+    expected = next((r.get("outcomes_sha256") for r in doc["runs"] if r["arm"] == baseline and "error" not in r), None)
     for arm in doc["arms"]:
         all_runs = [r for r in doc["runs"] if r["arm"] == arm]
         runs = [r for r in all_runs if "error" not in r]
@@ -497,8 +504,19 @@ def summarise(doc):
         why = ([f"{len(all_runs) - len(runs)} of {len(all_runs)} runs gave no results"] if len(runs) < len(all_runs) else []) \
             + ([f"a process did not finish in {dead} of {len(runs)} runs"] if dead else []) \
             + ([f"ran {fewest:g} of {whole:g} tests"] if fewest < whole else [])
+        if any(r["status"] or "failed" in r["not_passed"].values() for r in runs):
+            why.append("failed tests or nonzero exit")
+        if any(r.get("retried") for r in runs):
+            why.append("retried tests")
+        if not all(r.get("outcomes_sha256") for r in runs):
+            why.append("older results without test identities")
+        elif expected and any(r["outcomes_sha256"] != expected for r in runs):
+            why.append(f"test names or outcomes differ from {baseline}'s first run")
         if why:
             out[arm]["left_out"] = ", ".join(why)
+    if out[baseline].get("left_out"):
+        for stats in out.values():
+            stats.setdefault("left_out", f"no reliable baseline from {baseline}")
     return out
 
 
@@ -567,6 +585,8 @@ def notes(doc, summary):
             line += (f"; least CPU within 10% of it: {cheap} ({good[cheap]['wall_s']:.0f} s, "
                      f"{good[cheap]['cpu_s']:.0f} CPU-s)" if cheap != fast else ", and the least CPU within 10% of it")
         out.append(line)
+    elif len(good) == 1 and len(summary) > 1:
+        out.append(f"only {next(iter(good))} matched the baseline without failures or retries")
     out += [f"{a} is not compared with the others: {s['left_out']}" for a, s in summary.items() if s.get("left_out")]
     if doc.get("warm_up") and "error" not in doc["warm_up"]:
         w = doc["warm_up"]

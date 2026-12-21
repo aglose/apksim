@@ -52,6 +52,8 @@ options go after `--` (for example `-- --device tablet`), as on the Mac:
 
 ## GitHub Actions
 
+For a complete job with timing history and a worker benchmark, see the [CI quick start](ci-quickstart.md).
+
 Two steps for a job on `ubuntu-24.04`, after the Gradle build of the APKs:
 
 ```yaml

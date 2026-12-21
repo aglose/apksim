@@ -134,6 +134,7 @@ nav:
           - 'Health Connect': health-connect.md
           - 'Scenes': scenes.md
   - 'Testing & CI':
+      - 'CI Quick Start': ci-quickstart.md
       - 'Instrumented Tests': instrumented-tests.md
       - 'Linux and Docker':
           - 'Overview': linux-and-docker.md

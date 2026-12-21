@@ -5,6 +5,9 @@ side by side, one suite split over several processes, or a fleet of instances dr
 page is how to do each, what was measured on a large app (2026-11-04), and the limits found. The app is the one in
 [ci-testbed.md](ci-testbed.md): 4,134 device tests in 11 suites, Compose, R8, SQLite and WebRTC.
 
+Setting up an app repository? The [CI quick start](ci-quickstart.md) has two GitHub Actions workflows
+and a ready-to-use prompt for a coding agent.
+
 ## How
 
 For a single suite on one runner, start with `scripts/instrument.py app.apk test.apk --workers auto --xml results.xml`.
@@ -469,7 +472,7 @@ The hosted jobs restore timings for the same runner and release, then save a new
 
 ## Measuring a machine
 
-`scripts/throughput.py APP.apk TEST.apk` (from a checkout) runs a suite over a grid of `instrument.py` configurations, the arms
+`scripts/throughput.py APP.apk TEST.apk` (in the Mac release or a checkout) runs a suite over a grid of `instrument.py` configurations, the arms
 interleaved over `--rounds`, and prints for each how many tests a minute it gives, what a test costs in CPU-seconds,
 how many of the usable cores were busy, the peak memory, and which tests ended differently:
 
@@ -478,8 +481,8 @@ scripts/throughput.py app.apk app-androidTest.apk --json out.json               
 scripts/throughput.py app.apk app-androidTest.apk --arms 'one workers-4 workers-auto shards-4 groups-6' \
   --arm 'timed-8=--shards 8 --timings last.xml' -- -e package com.example.checkout -- --device tablet
 # in the Linux image: one container, so the test processes are its own and share the class cache
-docker run --rm --init -v "$PWD:/work" -v "$APKSIM_CHECKOUT/scripts:/opt/apksim/scripts:ro" --entrypoint python3 \
-  ghcr.io/aglose/apksim:VERSION /opt/apksim/scripts/throughput.py app.apk app-androidTest.apk --arms 'one shards groups'
+docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py \
+  ghcr.io/aglose/apksim:VERSION app.apk app-androidTest.apk --arms 'one workers-4 workers-auto'
 ```
 
 `workers-N` is `--workers N`, `shards-N` is `--shards N`, `groups-N` is `--isolate -j N --group-size 10 --retry-isolated 1`, `isolate-N` is `--isolate
@@ -487,8 +490,16 @@ docker run --rm --init -v "$PWD:/work" -v "$APKSIM_CHECKOUT/scripts:/opt/apksim/
 the host's. `others` is the CPU the rest of the machine used meanwhile: compare runs where it is small
 (`--max-others CORES` leaves the rest out). `retried` is the tests that failed beside others and then passed or failed
 alone (`--retry-isolated`, in the `groups` arms): they are named under the table, because a pass on the second attempt is
-no `failed`, and the second run is in the arm's time and CPU. An arm with a run that ran fewer tests than the others, or whose
-process did not finish, is named and never called the fastest; a run of no tests at all makes the script exit 1. `--wrap CMD` runs each under a lock or `nice`. `--help` has the
+no `failed`, and the second run is in the arm's time and CPU.
+
+Put the reference schedule first. To qualify for a speed recommendation every measured run must complete,
+exit successfully without failures or retries, run the full count and match the first schedule's test names
+and outcomes (including duplicates and skips, in any order). If that schedule itself varies, there is no
+recommendation. Older JSON without the outcome digest still gives a table. Use `--logs DIR` to compare the
+XML with your existing CI job. The benchmark reports test failures but only a missing or empty test result
+makes a measured run fail the command. Keep `instrument.py` as the test gate.
+
+`--wrap CMD` runs each under a lock or `nice`. `--help` has the
 rest, and what each column is made of. `.github/workflows/throughput.yml` (by hand) measures the test app's suite on
 GitHub's `macos-15`, `ubuntu-24.04` and `ubuntu-24.04-arm` runners. Its default includes workers. The local
 script keeps the original default grid, so request `workers` or `workers-auto` there.
