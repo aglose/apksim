@@ -64,6 +64,23 @@ only visits settings or finds a view. Track codec, audio and engine failures sep
 Vulkan, 32-bit ARM execution and Flutter debug builds are separate projects.
 See the [graphics implementation plan](internals/rendering.md#visible-gles-and-native-egl-plan).
 
+### Flutter and WebView checks
+
+- **Flutter release builds.** Connect `FlutterActivity` and `FlutterJNI` to the native surface.
+  Check that Impeller can use GLES, that Flutter finds Android fonts and that frames follow
+  the host clock through resize and rotation. Run a Dart AOT snapshot alongside the JVM and
+  check thread stacks, signal handling and crash reports. Evaluate debug builds and Dart JIT
+  separately once release builds work.
+- **Flutter regression test.** Add a small headless CI app with a scrolling list, a text
+  field and an animation. Verify the composed screenshot and accessibility nodes, and set
+  a memory budget for the fixture. Measure scrolling at 120 Hz and keyboard input in LocalSend.
+- **WebView pages.** Prototype a Mac provider using WKWebView. Test URL and inline loads,
+  navigation callbacks, synchronous JavaScript bridge results, user agent, cookie sharing,
+  touch, scrolling and typing. Check that screenshots include the page in headless runs,
+  that the network tap sees requests and that `--no-network` blocks them. Target under
+  40 MB of added in-process memory for one page and no startup cost for apps without a
+  WebView. Track a Linux provider separately.
+
 ## Next — cover more of Android
 
 - **Native libraries and processes.** Reduce a [native library failure](https://github.com/aglose/apksim/issues/866)
@@ -81,6 +98,15 @@ See the [graphics implementation plan](internals/rendering.md#visible-gles-and-n
   Android's ART and the JVM. Compare [failed class initialization in two DEX loaders (#1017)](https://github.com/aglose/apksim/issues/1017)
   using the [conformance guide](conformance.md).
 
+### Apps that load code at startup
+
+Expand the [weekly corpus](corpus.md) across stacks, starting with a public app that loads
+a plugin or dynamic feature on launch. Verify a visible result from the plugin. Compare
+reflective access to `pathList` through `Context.getClassLoader()` and
+`SomeClass.class.getClassLoader()` on Android and apksim. Test a hot fix both after first
+use in the same process and on relaunch. Use Android's class identity and behavior as the
+reference for when the fix should take effect.
+
 ## Where we're headed
 
 These experiments can start alongside compatibility work. Check the linked issue for the
@@ -95,6 +121,20 @@ current assignee and how to verify the result. There are no promised release dat
 | AI and automation — agents that can explore several paths from one saved state | Drive a sample flow through [MCP](mcp.md). [Distinguish repeated Rename buttons (#1024)](https://github.com/aglose/apksim/issues/1024) using [UI details](ui-inspection.md) after the screen changes. |
 | Distribution and collaboration — instant previews and shared debugging sessions | Try the [same recorded task on two builds](bug-to-pr.md). [Show the first visible difference (#1025)](https://github.com/aglose/apksim/issues/1025) a reviewer can use to verify a fix. |
 | Platform and ecosystem — a stable API for reusable integrations | [Trace two independent clients (#1026)](https://github.com/aglose/apksim/issues/1026) that need the same missing capability. Use both traces to [scope an integration](../CONTRIBUTING.md#where-should-an-integration-live) before proposing a plugin API. |
+
+### More experiments
+
+- **Run Maestro YAML directly.** Drive a test-app flow over `--control` with `nodes` and
+  `settle`. Cover launch, taps, text, visibility assertions, scrolling, swipes, back,
+  waits, nested flows and environment variables. Report unsupported steps before launch.
+  Check JUnit XML in CI and capture a screenshot, node tree, recent events and an optional
+  recording on failure.
+- **Generate store screenshots.** Describe named screens, device skins and localized
+  captions in YAML or JSON. Run the snapshot matrix headlessly across devices, locales,
+  appearance and font scale. Verify two CI runs produce identical framed images.
+- **Separate disposable caches from app data (optional).** Evaluate moving rebuildable
+  files to the macOS or XDG cache directory. Check that clearing it preserves installed
+  app data and that path-dependent startup caches retrain only when needed.
 
 ## How we measure progress
 
