@@ -104,6 +104,32 @@ def data_command(argv):
     return 0
 
 
+def shown_command(cmd):
+    """Redacts command payloads (typed text, autofill values, secrets) the way Host.java logs them."""
+    stripped = cmd.lstrip()
+    parts = stripped.split()
+    if not parts:
+        return cmd
+    verb = parts[0]
+    if verb == "type":
+        text = stripped[5:] if stripped.startswith("type ") else ""
+        return f"type ({len(text)} characters)"
+    if verb == "type64":
+        return f"type64 ({len(parts[1]) if len(parts) > 1 else 0} Base64 characters)"
+    if verb == "autofill" and len(parts) > 2 and parts[1] == "fill":
+        return f"autofill fill ({len(stripped.split(None, 2)[2])} characters)"
+    if verb == "devpush" and len(parts) > 1:
+        rest = stripped.split(None, 2)[2] if len(parts) > 2 else ""
+        return f"devpush {parts[1]} ({len(rest)} characters)"
+    if verb == "system" and len(parts) > 2 and parts[1] in ("deliver", "result", "bind", "broadcast"):
+        return f"{' '.join(parts[:-1])} ({len(parts[-1])} characters)"
+    if verb == "clipboard" and len(parts) > 2 and parts[1] == "set":
+        return f"clipboard set ({len(stripped.split(None, 2)[2])} characters)"
+    if verb == "auth" and len(parts) > 1:
+        return f"auth ({len(stripped.split(None, 1)[1])} characters)"
+    return cmd
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -149,7 +175,7 @@ def main(argv):
         f.write(cmd + "\n")
         f.flush()
         reply = f.readline().strip()
-        print(reply if len(cmds) == 1 else f"{cmd} -> {reply}")
+        print(reply if len(cmds) == 1 else f"{shown_command(cmd)} -> {reply}")
         if reply.startswith("error:") and ("write lease" in reply or cmd.startswith("claim")):
             return 1
     return 0
