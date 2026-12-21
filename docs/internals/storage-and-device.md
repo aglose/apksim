@@ -95,7 +95,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `Os.sysconf` also answers `_SC_PHYS_PAGES` and `_SC_AVPHYS_PAGES`, from the memory `getMemoryInfo` tells of. Native code's `sysconf` still tells of the host's memory (bionic.c).
   - The name in brackets is the last 15 characters of the process name, as the runtime sets it.
   - Not there on a Mac (ENOENT, as before): `/proc/stat`, `uptime`, `loadavg` and `version`, which SELinux refuses an app on a device (there: EACCES;
-    in the Linux image the host's can be read), and, though a device has them, `maps` (native hooking libraries would patch code by it), `smaps`, `limits`, `io`, `fd`, `task` and other processes. Fields nothing here knows are 0. With `APKSIM_DEVICE_PATHS=0` only `cmdline` is served (`SysFiles`).
+    in the Linux image the host's can be read), and, though a device has them, `maps` (native hooking libraries would patch code by it), `smaps`, `limits`, `io`, `fd`, `task` and other processes. The same goes for every other name (but native code's `/proc/self/auxv`, which bionic.c answers), `cgroup`, `oom_score_adj` and `/proc/sys/kernel/random/boot_id` among them (whether an app may read those on a device was not checked). Fields nothing here knows are 0. With `APKSIM_DEVICE_PATHS=0` only `cmdline` is served (`SysFiles`).
   - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc` (`hostfixture.c` `proc`) and the "proc:" line of `apksim://slot`
     (`slot-check.sh`: a running instance's static initializer and `attachBaseContext`); on a Mac in CI by `native-loader-check.sh` (`mac-native`). Not compared with a device.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,
