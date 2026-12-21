@@ -395,8 +395,13 @@ final class RealTimeClock {
   public static class ShadowRealTimeSystemClock extends ShadowPausedSystemClock {
     @Implementation
     protected static long uptimeMillis() {
+      return uptimeNanos() / 1_000_000L;
+    }
+
+    @Implementation
+    protected static long uptimeNanos() {
       catchUp();
-      return readNanos(ApksimClock.uptimeNanos(), simBaseNanos) / 1_000_000L;
+      return readNanos(ApksimClock.uptimeNanos(), simBaseNanos);
     }
 
     @Implementation

@@ -204,8 +204,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction only with debug info), DEX references sit in arrays by index shared across threads' views. That
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
-- **React Native timers**: `JavaTimerManager.createTimer` compares a deadline from `nanoTime()` with a
-  Choreographer frame timestamp. The host JVM can have days of uptime while the simulated frame clock has seconds.
+- **React Native timers** use a deadline from `nanoTime()` in `JavaTimerManager.createTimer`. The frame
+  callback compares it with a Choreographer timestamp. The host JVM can have days of uptime while the simulated frame clock has seconds.
   `MethodTranslator` uses `android.os.SystemClock.uptimeNanos()` for that read, both through the React Native
   wrapper and after R8 inlines it (`ReactTimerTest`). Other reads keep host time, so polling loops can make progress.
   The match needs the timer class and method names. The D8 and R8 fixtures count both clock reads and check
