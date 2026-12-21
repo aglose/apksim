@@ -11,11 +11,11 @@ jobs:
   assign:
     if: >-
       !github.event.issue.pull_request && github.event.comment.user.type == 'User' &&
-      (github.event.comment.body == '/claim' || github.event.comment.body == '/unclaim') &&
+      (startsWith(github.event.comment.body, '/claim') || startsWith(github.event.comment.body, '/unclaim')) &&
       github.run_attempt == '1'
-    # Keep every competing request in line. Each reads the assignment after the previous write.
+    # Serialize across issues too, so simultaneous requests from one account share its limit.
     concurrency:
-      group: issue-claims-${{ github.event.issue.number }}
+      group: issue-claims
       queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 3

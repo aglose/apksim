@@ -18,6 +18,10 @@ differs from Android is useful even if you never touch the runtime.
    note and then `/unclaim` in a separate comment. Only the assignee can release their own claim.
    A maintainer can remove an inactive assignment on GitHub after checking in with the owner.
 
+Outside contributors can hold up to three active board assignments at a time. Repository owners,
+collaborators and organization members are exempt. If you get no confirmation, check the issue's
+assignees before trying a new comment. The site can lag behind GitHub.
+
 A claim covers one issue. Anyone can contribute evidence, review a patch or work on a separate
 issue for the same app. For a roadmap idea without an issue, [propose a task](https://github.com/aglose/apksim/issues/new?template=feature.yml)
 with a clear outcome so a maintainer can label it. Closing an issue takes it off the board.

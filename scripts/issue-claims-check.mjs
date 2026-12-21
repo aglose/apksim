@@ -11,10 +11,18 @@ const open = {number: 42, id: 777, title: 'Example', state: 'open',
   labels: [{name: 'scope: core'}, {name: 'priority: P1'}], assignees: []};
 const event = (user, body) => ({action: 'created', issue: open, comment: {user, body}});
 
-function fixture(changes = {}, beforeAdd = () => {}) {
+function fixture(changes = {}, beforeAdd = () => {}, assigned = []) {
   const live = {...open, assignees: [], ...changes};
   const replies = [];
   async function request(path, method = 'GET', data) {
+    if (path.startsWith('/issues?')) {
+      assert.equal(method, 'GET');
+      const query = new URLSearchParams(path.split('?')[1]);
+      assert.equal(query.get('state'), 'open');
+      const rows = assigned.filter(i => i.assignees.some(a => a.login === query.get('assignee')));
+      const start = (Number(query.get('page')) - 1) * 100;
+      return rows.slice(start, start + 100);
+    }
     if (method === 'GET') assert.equal(path, '/issues/42');
     else if (path === '/issues/42/comments' && method === 'POST') replies.push(data.body);
     else {
@@ -31,16 +39,16 @@ function fixture(changes = {}, beforeAdd = () => {}) {
     }
     return structuredClone(live);
   }
-  return {live, replies, run: (who, command) => processComment(event(who, command), request)};
+  return {live, replies, request, run: (who, command) => processComment(event(who, command), request)};
 }
 
-test('one queued writer per issue, even when many requests are waiting', () => {
+test('workflow declares a shared queue across all issues', () => {
   const workflow = readFileSync('.github/workflows/issue-claims.yml', 'utf8');
-  assert.match(workflow, /concurrency:\s+group: issue-claims-\$\{\{ github.event.issue.number \}\}\s+queue: max/);
+  assert.match(workflow, /concurrency:\s+group: issue-claims\s+queue: max/);
   assert.match(workflow, /github.run_attempt == '1'/);
 });
 
-test('two comments seeing the same empty issue cannot both claim it', async () => {
+test('sequential commands re-read the owner even with stale issue payloads', async () => {
   const {run, live, replies} = fixture();
   await run(one, '/claim');
   await run(two, '/claim');
@@ -66,6 +74,7 @@ test('manual assignment before or during a claim survives', async () => {
 test('never report a silently refused assignment as success', async () => {
   const replies = [];
   await processComment(event(one, '/claim'), async (path, method, data) => {
+    if (path.startsWith('/issues?')) return [];
     if (path.endsWith('/comments')) replies.push(data.body);
     return open;
   });
@@ -73,7 +82,7 @@ test('never report a silently refused assignment as success', async () => {
 });
 
 test('only explicit new user comments on issues enter the queue', async () => {
-  for (const e of [event(one, '/claim extra'), event({...one, type:'Bot'}, '/claim'),
+  for (const e of [event(one, '/claimant'), event({...one, type:'Bot'}, '/claim'),
     {...event(one, '/claim'), action:'edited'}, {...event(one, '/claim'), issue:{pull_request:{}}}]) {
     await processComment(e, () => assert.fail('unexpected API call'));
   }
@@ -101,4 +110,57 @@ test('release is by account id and preserves other manual assignees even after l
   assert.deepEqual(f.live.assignees, [one, two]);
   await f.run(one, '/unclaim');
   assert.deepEqual(f.live.assignees, [two]);
+});
+
+test('accept trailing whitespace but never execute a command with arguments', async () => {
+  const f = fixture();
+  await f.run(one, '/claim extra');
+  assert.match(f.replies[0], /alone/);
+  assert.deepEqual(f.live.assignees, []);
+  await f.run(one, '/claim \r\n');
+  assert.deepEqual(f.live.assignees, [one]);
+  await f.run(one, '/unclaim\n');
+  assert.deepEqual(f.live.assignees, []);
+});
+
+test('a timeout after a write leaves recovery instructions without retrying the assignment', async () => {
+  const replies = [];
+  let writes = 0;
+  await assert.rejects(processComment(event(one, '/claim'), async (path, method, data) => {
+    if (path.endsWith('/assignees')) {
+      writes++;
+      throw new Error('timeout');
+    }
+    if (path.startsWith('/issues?')) return [];
+    if (path.endsWith('/comments')) replies.push(data.body);
+    return open;
+  }), /timeout/);
+  assert.equal(writes, 1);
+  assert.match(replies[0], /Assignees/);
+});
+
+test('outside claim limit counts only assigned board tasks, including later pages', async () => {
+  const assigned = id => ({...open, id, assignees:[one]});
+  const rows = [assigned(1), assigned(2), {...assigned(3), locked:true},
+    ...Array(97).fill({...assigned(4), pull_request:{}})];
+  const below = fixture({}, undefined, rows);
+  await below.run(one, '/claim');
+  assert.deepEqual(below.live.assignees, [one]);
+  const full = fixture({}, undefined, [...rows, assigned(5)]);
+  await full.run(one, '/claim');
+  assert.match(full.replies[0], /3 active/);
+  assert.deepEqual(full.live.assignees, []);
+  await full.run(two, '/claim');
+  assert.deepEqual(full.live.assignees, [two]);
+});
+
+test('the owner can claim more tasks and outside contributors can always release their own', async () => {
+  const rows = [1,2,3].map(id => ({...open, id, assignees:[one]}));
+  const f = fixture({}, undefined, rows);
+  const claim = event(one, '/claim');
+  claim.comment.author_association = 'OWNER';
+  await processComment(claim, f.request);
+  assert.deepEqual(f.live.assignees, [one]);
+  await f.run(one, '/unclaim');
+  assert.deepEqual(f.live.assignees, []);
 });

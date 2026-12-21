@@ -3,7 +3,7 @@ import {task} from './tasks.mjs';
 const $ = selector => document.querySelector(selector);
 const filters = [...document.querySelectorAll('#filters button')];
 const repo = 'https://github.com/aglose/apksim/issues/';
-let tasks = [], state = 'all', refreshed = 0;
+let tasks = [], state = 'all', refreshed = 0, nextCheck = 0;
 
 function element(tag, text, className) {
   const el = document.createElement(tag);
@@ -59,6 +59,7 @@ function render() {
 async function refresh() {
   if ($('#refresh').disabled) return;
   if ($('dialog').open) $('dialog').close();
+  nextCheck = Date.now() + 10000;
   $('#refresh').disabled = true;
   $('#status').textContent = 'Checking GitHub…';
   try {
@@ -67,7 +68,7 @@ async function refresh() {
     for (let page = 1; ; page++) {
       const url = 'https://api.github.com/repos/aglose/apksim/issues?state=open&per_page=100&page=' + page;
       const response = await fetch(url, {cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12000)});
-      if (!response.ok) throw new Error('GitHub ' + response.status);
+      if (!response.ok) throw response;
       for (const issue of await response.json()) {
         const item = task(issue);
         if (item) byNumber.set(item.number, item);
@@ -83,11 +84,16 @@ async function refresh() {
     refreshed = Date.now();
     $('#status').textContent = tasks.length ? 'Checked GitHub at ' + new Date(refreshed).toLocaleTimeString() :
       'No open tasks right now. See all issues below.';
-  } catch {
+  } catch (error) {
     // Never present stale availability as a reservation.
     tasks = [];
     refreshed = 0;
-    $('#status').textContent = 'Couldn’t check assignments. Retry or open all issues on GitHub below.';
+    nextCheck = Date.now() + 60000;
+    const limited = error.status === 429 || (error.status === 403 && error.headers.get('x-ratelimit-remaining') === '0');
+    if (limited) nextCheck = Math.max(nextCheck, Number(error.headers.get('x-ratelimit-reset')) * 1000 || 0);
+    $('#status').textContent = limited
+      ? 'GitHub rate limit reached. Try again later or open all issues below.'
+      : 'Couldn’t check assignments. Retry or open all issues on GitHub below.';
   } finally {
     $('#refresh').disabled = false;
     render();
@@ -113,7 +119,7 @@ $('#copy').onclick = async () => {
 $('#github').onclick = () => $('dialog').close();
 $('#refresh').onclick = refresh;
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && Date.now() - refreshed > 10000) refresh();
+  if (!document.hidden && Date.now() >= nextCheck) refresh();
 });
-window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+window.addEventListener('pageshow', event => { if (event.persisted && Date.now() >= nextCheck) refresh(); });
 refresh();

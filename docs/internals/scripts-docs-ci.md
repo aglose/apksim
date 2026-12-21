@@ -567,8 +567,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the timerfd race native.md describes.
 
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)
-  on new issue comments. Its per-issue concurrency group uses `queue: max` to keep requests waiting
-  behind a running assignment. A rerun cannot replay a claim. `scripts/issue-claims.mjs` reads the
+  on new issue comments. One repository-wide `queue: max` group serializes commands so claims on
+  different issues share the outside contributor limit of three active tasks. A rerun cannot replay a claim. `scripts/issue-claims.mjs` reads the
   current assignment, adds one commenter or removes only their own assignment and checks the reply.
   Only default-branch code runs with issue write permission. A manual GitHub assignment bypasses
   this queue, so maintainers should use the commands too. GitHub allows multiple manual assignees.

@@ -1,21 +1,53 @@
-// The per-issue Actions queue serializes commands. Only the fresh GitHub assignee list is authoritative.
+// The repository Actions queue serializes commands. Only the fresh GitHub assignee list is authoritative.
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {task} from '../website/root/contribute/tasks.mjs';
 
+const limit = 3;
+
+async function atLimit(comment, request) {
+  if (['OWNER', 'MEMBER', 'COLLABORATOR'].includes(comment.author_association)) return false;
+  const login = encodeURIComponent(comment.user.login);
+  const active = new Set();
+  for (let page = 1; ; page++) {
+    const issues = await request('/issues?state=open&assignee=' + login + '&per_page=100&page=' + page);
+    for (const issue of issues) {
+      if (task(issue) && issue.assignees.some(a => a.id === comment.user.id)) active.add(issue.id);
+      if (active.size >= limit) return true;
+    }
+    if (issues.length < 100) return false;
+  }
+}
+
 export async function processComment(event, request) {
   const {issue, comment} = event;
   if (event.action !== 'created' || issue.pull_request || comment.user.type !== 'User' ||
-      !['/claim', '/unclaim'].includes(comment.body)) return;
+      !/^\/(un)?claim(?:\s|$)/i.test(comment.body)) return;
   const path = '/issues/' + issue.number;
   const reply = body => request(path + '/comments', 'POST', {body});
+  try {
+    await handle(issue, comment, path, request, reply);
+  } catch (error) {
+    // A timed-out write may have succeeded. Don't repeat it or promise anything about ownership.
+    try {
+      await reply('Could not confirm this command. Check **Assignees** before starting. If needed, post a new command or ask a maintainer.');
+    } catch {
+      console.error('Could not post the recovery instructions on the issue.');
+    }
+    throw error;
+  }
+}
+
+async function handle(issue, comment, path, request, reply) {
   const live = await request(path);
   if (live.id !== issue.id || live.pull_request || live.locked || live.state !== 'open') return;
+  const command = comment.body.trimEnd().toLowerCase();
+  if (!['/claim', '/unclaim'].includes(command)) return reply('Post `/claim` or `/unclaim` alone in a new comment.');
   const {login, id} = comment.user;
   const owns = row => row.assignees.some(a => a.id === id);
   const assign = (method, name) => request(path + '/assignees', method, {assignees: [name]});
 
-  if (comment.body === '/unclaim') {
+  if (command === '/unclaim') {
     if (!owns(live)) return reply('Only the current assignee can release their claim. For a handoff, ask a maintainer.');
     const result = await assign('DELETE', live.assignees.find(a => a.id === id).login);
     if (owns(result)) throw new Error('GitHub did not remove the assignee');
@@ -27,6 +59,10 @@ export async function processComment(event, request) {
   if (!task(live)) return reply('This issue needs a scope, `help wanted` or `good first issue` label before it can be claimed.');
   if (owns(live)) return reply('You already own this task. Comment `/unclaim` to release it.');
   if (live.assignees.length) return reply('Already claimed. Please coordinate with the assignee before starting, or [choose another task](https://apksim.dev/contribute/).');
+
+  if (await atLimit(comment, request)) {
+    return reply('You already have ' + limit + ' active tasks. Finish one or comment `/unclaim` on it before taking another.');
+  }
 
   // POST adds instead of replacing. Never displace a manual assignment made during this request.
   const result = await assign('POST', login);
