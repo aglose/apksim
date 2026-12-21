@@ -219,8 +219,11 @@ class Plan:
         elif name == "locale" and args and re.fullmatch(r"[A-Za-z0-9-]+", args[0]):
             steps.append((off, "shell", "cmd locale set-app-locales %s --locales %s" % (self.pkg, args[0])))
         elif name == "open" and args and re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*:[^\x00-\x20\x7f]+", args[0]):
-            # No BROWSABLE: `open` also takes a link whose filter has only DEFAULT (issue 1046), and a filter with both takes this.
-            steps.append((off, "shell", "am start -a android.intent.action.VIEW -p %s -d %s" % (self.pkg, shlex.quote(args[0]))))
+            # As DeviceControls.link resolves it: a browser's intent first, then a plain VIEW for a filter with DEFAULT
+            # alone (issue 1046). Plain at once would ask "Open with" where one of the app's activities takes each.
+            view, link = "am start -a android.intent.action.VIEW", " -p %s -d %s" % (self.pkg, shlex.quote(args[0]))
+            steps.append((off, "shell", 'o=$(%s 2>&1); case "$o" in *"unable to resolve Intent"*) %s;; *) echo "$o";; esac'
+                          % (view + " -c android.intent.category.BROWSABLE" + link, view + link)))
         elif name == "home":
             steps.append((off, "key", 3))
         elif name == "back":

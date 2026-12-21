@@ -1198,7 +1198,8 @@ final class DeviceControls {
    * The intent that opens `url` in the app, its component set (an alias stays the alias), or null when no activity's
    * filter takes the link. As a browser sends it first ({@link #browserLink}); a link no BROWSABLE filter takes is
    * then the plain VIEW intent of `am start -a VIEW -d URL`, for one a filter keeps from web pages (test automation's
-   * and other apps' links: issue 1046). The filter must have DEFAULT, without which a device starts no implicit intent.
+   * and other apps' links: issue 1046). For that one the filter must have DEFAULT, without which a device starts no
+   * implicit intent; the browser's is not held to it, so that a link opens as it did before.
    */
   static Intent link(Application app, String url) {
     Intent browser = browserLink(app, url);
