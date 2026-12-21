@@ -278,22 +278,43 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Stand-ins for the JDK classes the framework calls
 
 On a device the framework and libcore's `sun.*` and `jdk.internal.*` are one boot class path. Here those are the JDK's,
-in packages java.base does not export, or gone from it: such a call throws IllegalAccessError or NoClassDefFoundError.
-No `--add-exports`: that would change every launch and the AOT cache, and open the JDK's internals to app code.
+in packages java.base does not export, or gone from it: such a call threw IllegalAccessError or NoClassDefFoundError
+(issue 1078). `FrameworkFlattener` (`JdkInternalRefs`) rewrites the references in `android-all-flat.jar` to the nested
+classes of `JdkInternals`, which have the members the framework uses, on public API. No `--add-exports`: that would
+change every launch and the AOT cache, and open the JDK's internals to app code.
 
+- `PKCS7`, `SignerInfo`: `RecoverySystem.verifyPackage` (public API) reads the block and checks the signature with the
+  framework's own Bouncy Castle (CMS), streaming the package. The framework's body still finds the footer, compares the
+  key with the trusted certificates and reports progress. As in libcore, an expired certificate passes, and one whose key
+  usage excludes signing does not. `RecoverySystemTest`: blocks made with OpenSSL, RSA without signed attributes and EC
+  with; a changed package, a changed signature and an untrusted certificate are SignatureExceptions.
+- `CalendarDataUtility`, `LanguageTag`: `libcore.icu.LocaleData`, and through it `SimpleDateFormatData` and
+  `DecimalFormatData`. Hidden API, which older code reads by reflection for month names or the first day of the week.
+- `CompoundEnumeration` (gone since JDK 9): `getResources` of a `BaseDexClassLoader` with shared libraries
+  (`DexLoadingTest.resourcesOfSharedLibrariesAreListed`).
+- `java.text.DateFormat.is24Hour`, a field libcore added to a public class, is read from `Settings.System.TIME_12_24`,
+  from which ActivityThread sets it on a device. `getTimeFormat` threw NoSuchFieldError.
 - `ShadowSimSystemCleaner`: `android.system.SystemCleaner.cleaner()` (API 33) is one shared `java.lang.ref.Cleaner`,
   made on the first call, with an `apksim-system-cleaner` daemon thread set up as the JDK's common cleaner's is (its
   priority, no context class loader, no inherited thread-locals), whichever thread asks first. The framework's body
   returns `jdk.internal.ref.CleanerFactory.cleaner()`, so the first call threw, and with it every library whose
   uniffi-generated Kotlin bindings free their Rust objects through it (issue 1077, `SystemCleanerTest`). The
   framework's own callers (`JobParameters`, `TaskSnapshotManager`, `CancellationSignalBeamer`) get the same cleaner.
-- Still throwing (issue 1078): `RecoverySystem.verifyPackage` (public API, `sun.security.pkcs`),
-  `libcore.icu.LocaleData` with `SimpleDateFormatData` and `DecimalFormatData` (hidden API, `sun.util.locale*`), and
-  `BaseDexClassLoader.getResources` with shared libraries (`sun.misc.CompoundEnumeration`, gone since JDK 9;
-  `DelegateLastClassLoader`'s own is shadowed). The internal classes the framework refers to:
+- `ShadowSimICU`: `ICU.getBestDateTimePattern`, which those time patterns come from. Robolectric's shadow answers four
+  skeletons in US English and gives any other back as it is ("Hm" for "HH:mm"); ICU's own generator answers now.
+  `LocaleDataTest` compares names, weeks, date patterns and number symbols with `android.icu` for 19 locales (right to
+  left, Persian, Buddhist and Japanese calendars, other digits, `-u-fw-` and `-u-nu-`), and a few with CLDR's values.
 
-      jdeps --multi-release 21 --ignore-missing-deps -verbose:class -e '^(jdk\.internal|sun)\..*' \
-        work/lib/android-all-instrumented-*.jar
+`JDK_INTERNALS_LEFT` names each framework class whose references stay, with the reason. **`build.sh` fails** for a
+reference that is in neither table, a stand-in without a member the framework calls, and a reason no longer needed, so a
+framework upgrade cannot bring one in unseen. The list by hand (its `sun.misc.Unsafe` rows are fine, `jdk.unsupported`
+exports it; the `java.*` classes are the JDK's own copies here):
+
+    jdeps --multi-release 21 --ignore-missing-deps -verbose:class -e '^(jdk\.internal|sun)\..*' \
+      work/lib/android-all-instrumented-*.jar
+
+Not done: other members libcore added to public `java.*` classes are not checked (many are Robolectric's interceptors');
+reflection into the JDK's internals is not seen; nothing was compared with a device.
 
 ## Services Robolectric lacks
 
