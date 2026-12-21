@@ -101,7 +101,8 @@ const char *check_own_memory(void) {
   char x[4] = "", y[8] = "";
   struct iovec to[2] = {{x, 3}, {y, 5}}, from = {two + page - 8, 8}, over = {two + page - 4, 8}, bad = {two + page, 8};
   if (process_vm_readv(getpid(), to, 2, &from, 1, 0) != 8 || memcmp(x, "abc", 3) || memcmp(y, "defgh", 5)) FAIL("process_vm_readv: errno %d, \"%.3s\" \"%.5s\"", errno, x, y);
-  if (syscall(__NR_process_vm_readv, getpid(), to, 2, &from, 1, 0) != 8) FAIL("the process_vm_readv system call: errno %d", errno);
+  // Longs: the last argument is on the stack on x86_64, where an int leaves its upper half to chance.
+  if (syscall(__NR_process_vm_readv, getpid(), to, 2L, &from, 1L, 0L) != 8) FAIL("the process_vm_readv system call: errno %d", errno);
   // What libunwind asks: may this address be read?
   errno = 0;
   if (process_vm_readv(getpid(), to, 2, &bad, 1, 0) != -1 || errno != EFAULT) FAIL("process_vm_readv of no access: errno %d", errno);
@@ -112,9 +113,9 @@ const char *check_own_memory(void) {
   if (process_vm_writev(getpid(), to, 1, &from, 1, 0) != 3 || memcmp(two + page - 8, "efgdefgh", 8)) FAIL("process_vm_writev: errno %d", errno);
   // And newer ones, and Abseil: a signal mask at that address, with a `how` there is none of.
   errno = 0;
-  if (syscall(__NR_rt_sigprocmask, ~0, two + page, NULL, 8) != -1 || errno != EFAULT) FAIL("rt_sigprocmask of no access: errno %d", errno);
+  if (syscall(__NR_rt_sigprocmask, ~0, two + page, NULL, 8L) != -1 || errno != EFAULT) FAIL("rt_sigprocmask of no access: errno %d", errno);
   errno = 0;
-  if (syscall(__NR_rt_sigprocmask, ~0, two, NULL, 8) != -1 || errno != EINVAL) FAIL("rt_sigprocmask of a good address: errno %d", errno);
+  if (syscall(__NR_rt_sigprocmask, ~0, two, NULL, 8L) != -1 || errno != EINVAL) FAIL("rt_sigprocmask of a good address: errno %d", errno);
   munmap(two, (size_t)page * 2);
   return "ok";
 }
