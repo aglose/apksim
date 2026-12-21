@@ -123,3 +123,4 @@ option	value	cli	serve	beam	mcp	note
 --record-profile	value	yes	no: writes files	no: writes files	no: writes files	
 --record-startup-profile	value	yes	no: writes files	no: writes files	no: writes files	
 --profile-hot	value	yes	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	no: only with --record-profile (writes files)	
+--experimental-gms-wearable	flag	yes	no: experimental opt-in pilot	no: experimental opt-in pilot	no: experimental opt-in pilot	issue 1026 / 1054 GMS Wearable pilot
