@@ -60,13 +60,11 @@ obj.configuration.hardKeyboardHidden	all	0	(b) UNDEFINED (0) where a device says
 obj.configuration.mcc	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 obj.configuration.mnc	all	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 obj.context.getBaseContext	test	non-null	(b) a test run's target context is the Application here, a plain ContextImpl on a device
-obj.context.getDisplay	test,app	non-null	(b) the application context answers its display; a device throws UnsupportedOperationException for a context that is not visual, so an app that does it works here and crashes there
 obj.context.getLaunchedFromUid	activity	0	(b) the launching uid is 0 (a device: -1, not told to the app)
 obj.context.getWallpaper	all	null	(b) a device throws SecurityException without the storage permission; apksim has no wallpaper (null)
 obj.context.getWallpaperDesiredMinimumHeight	all	0	(b) no wallpaper: its wanted size is 0
 obj.context.getWallpaperDesiredMinimumWidth	all	0	(b) no wallpaper: its wanted size is 0
 obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
-obj.context.isUiContext	activity	false	(a) an Activity says it is not a UI context: a library that checks it before using WindowManager or Display takes the other way (#954)
 obj.deviceConfigurationInfo.reqInputFeatures	all	0	(b) by design: no hardware keyboard, as Configuration.keyboard says (the AVD has hw.keyboard=yes)
 obj.display.deviceProductInfo	all	null	(b) Display.getDeviceProductInfo is null, which the SDK documents for a display without product information
 obj.display.getDeviceProductInfo	all	null	(b) Display.getDeviceProductInfo is null, which the SDK documents for a display without product information
