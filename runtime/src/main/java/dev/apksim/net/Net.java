@@ -988,15 +988,45 @@ public final class Net {
     return mode == Mode.REPLAY || !hostMap.isEmpty() || conditions.shaped() || Inspector.on && Inspector.hasRules();
   }
 
-  /** `socket.getInputStream()` in app code: the socket's own stream, read by the tap as it passes while that is on. */
+  /** `socket.getInputStream()` in app code: counts bytes for TrafficStats and feeds the tap while that is on. */
   public static InputStream inputStream(Socket s) throws IOException {
     InputStream in = s.getInputStream();
-    return Tap.on ? Tap.in(s, in) : in;
+    if (Tap.on) in = Tap.in(s, in);
+    boolean loopback = s.getInetAddress() != null && s.getInetAddress().isLoopbackAddress();
+    return new java.io.FilterInputStream(in) {
+      @Override
+      public int read() throws IOException {
+        int b = in.read();
+        if (b >= 0) TrafficCounters.record(false, 1, loopback);
+        return b;
+      }
+
+      @Override
+      public int read(byte[] b, int off, int len) throws IOException {
+        int n = in.read(b, off, len);
+        if (n > 0) TrafficCounters.record(false, n, loopback);
+        return n;
+      }
+    };
   }
 
   public static OutputStream outputStream(Socket s) throws IOException {
     OutputStream out = s.getOutputStream();
-    return Tap.on ? Tap.out(s, out) : out;
+    if (Tap.on) out = Tap.out(s, out);
+    boolean loopback = s.getInetAddress() != null && s.getInetAddress().isLoopbackAddress();
+    return new java.io.FilterOutputStream(out) {
+      @Override
+      public void write(int b) throws IOException {
+        out.write(b);
+        TrafficCounters.record(true, 1, loopback);
+      }
+
+      @Override
+      public void write(byte[] b, int off, int len) throws IOException {
+        out.write(b, off, len);
+        if (len > 0) TrafficCounters.record(true, len, loopback);
+      }
+    };
   }
 
   /** A socket already connected to the relay's host (the factory's two-argument forms). */

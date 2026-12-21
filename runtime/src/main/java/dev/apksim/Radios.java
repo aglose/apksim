@@ -44,6 +44,7 @@ final class Radios {
     String s = System.getProperty("apksim.wifiSignal");
     rssi = s == null ? DEFAULT_RSSI : parseSignal(s.replace(':', ' '));
     dev.apksim.net.Net.setRadiosDown(!wifi && !cellular);
+    dev.apksim.net.TrafficCounters.mobile = !wifi && cellular;
   }
 
   /** Anything other than a device's usual state (Wi-Fi on at full signal, no mobile data): ConnectivityManager is ours to set. */
@@ -186,6 +187,7 @@ final class Radios {
 
   /** A radio switched: offline when neither is up, ConnectivityManager's networks as the radios now are. */
   private static void changed() {
+    dev.apksim.net.TrafficCounters.mobile = !wifi && cellular;
     String before = activeType();
     // Being offline changing tells NetConnectivity itself (Net's offline listener), which publishes.
     if (!dev.apksim.net.Net.setRadiosDown(!wifi && !cellular)) NetConnectivity.publish();
