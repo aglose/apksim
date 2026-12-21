@@ -281,6 +281,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a native of a `callNativeMethodsByDefault` class that nothing registers, which throws UnsatisfiedLinkError.
   It also fails when a registered shadow breaks the chain: every framework class below one whose shadow apksim replaces
   must have a shadow that extends the replacement (`checkReplacements`, robolectric-overrides.md "Replaced shadows"); that half has no table),
+  and when a framework method that runs here calls a method of `java.io.FileDescriptor` only ART has (`checkDescriptorCalls`,
+  issue 1053; no table either),
   `make-media.sh` (test clips), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI; the image's build stage itself checks `libvtdecoder.so` on a clip per codec, media.md, and `libh264enc.so` with `native/linux/h264enc_bench.c --selftest`: keyframes only when asked, every frame decoding at once, the PSNR floor, the conversion against its reference, opening at 20000 and 100000 kbps, only JNI exports and no OpenH264 or FFmpeg linked; serve-and-beam.md "Linux encoder";
   `libvp9enc.so` with `vp9enc_check.c`; `libaudioenc.so` with `native/linux/opusenc_check.c`: a tone per channel decoded
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,

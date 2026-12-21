@@ -59,7 +59,7 @@ final class RemoteFds {
    */
   private static final java.util.Set<Integer> sentAway = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber, pledged;
+  private static Field file, origFile, origMode, lazyFileId, transit, nextFileId, fdNumber, pledged, closed, listener, handler;
 
   private RemoteFds() {}
 
@@ -73,6 +73,9 @@ final class RemoteFds {
     transit = field(s, "filesInTransitById");
     nextFileId = field(s, "NEXT_FILE_ID");
     pledged = field(s, "fileIdPledgedOnClose");
+    closed = field(s, "closed");
+    listener = field(s, "onCloseListener");
+    handler = field(s, "handler");
     fdNumber = field(FileDescriptor.class, "fd");
   }
 
@@ -140,6 +143,59 @@ final class RemoteFds {
       mode = Files.isWritable(Path.of(path)) ? "rw" : "r";
     }
     return new Ref(path, mode, f.getFilePointer(), returned);
+  }
+
+  // ---------------------------------------------------------------- Robolectric's private state, for LocalSockets' shadow
+
+  static boolean closed(ShadowParcelFileDescriptor s) {
+    try {
+      reflect();
+      return closed.getBoolean(s);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether Robolectric opened the file: it has none for a ParcelFileDescriptor made from a descriptor or its number. */
+  static boolean hasFile(ShadowParcelFileDescriptor s) {
+    try {
+      reflect();
+      return file.get(s) != null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Whether a Parcel holds this one's file, which moves to its reader when this one is closed. */
+  static boolean inParcel(ShadowParcelFileDescriptor s) {
+    try {
+      reflect();
+      return pledged.getInt(s) != 0 && file.get(s) != null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Has the close tell [l] on [h]'s thread. */
+  static void tell(ShadowParcelFileDescriptor s, android.os.Handler h, ParcelFileDescriptor.OnCloseListener l) {
+    try {
+      reflect();
+      handler.set(s, h);
+      listener.set(s, l);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** What the close listener is told at the close, which Robolectric makes null (no error). */
+  static void closesWith(ShadowParcelFileDescriptor s, IOException error) {
+    try {
+      reflect();
+      ParcelFileDescriptor.OnCloseListener l = (ParcelFileDescriptor.OnCloseListener) listener.get(s);
+      if (l != null) listener.set(s, (ParcelFileDescriptor.OnCloseListener) none -> l.onClose(error));
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /** The item's file, if it is a marked one. */

@@ -1,0 +1,232 @@
+package dev.apksim.composeapp
+
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Parcel
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Who owns an open file: detachFd gives its caller the number and lets go of it, adoptFd takes a number over, and a
+ * close really closes. Native code (testapks/fd-fixture) reads, writes and closes the numbers and asks the kernel
+ * which file they have open. On a device all of these end in ART's own methods of java.io.FileDescriptor (getInt$,
+ * release$, getOwnerId$, isSocket$...), which the host's JDK lacks.
+ */
+@RunWith(AndroidJUnit4::class)
+class DescriptorOwnershipTest {
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+  private fun file(name: String, text: String) = File(context.cacheDir, "fd-$name").apply { writeText(text) }
+
+  private fun readOnly(f: File) = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+
+  private fun read(fd: Int, max: Int = 256) = FdFixture.read(fd, max)?.let { String(it) }
+
+  /** [fd], which had [inode] open, is closed: another thread may be given the number at once, for another file. */
+  private fun assertClosed(fd: Int, inode: Long) = assertNotEquals(inode, FdFixture.inode(fd))
+
+  /** What native code reads from [fd], which it then closes. */
+  private fun readAndClose(fd: Int): String? {
+    val text = read(fd)
+    assertEquals(0, FdFixture.close(fd))
+    return text
+  }
+
+  /** Has the collector run and cleaners act: an owner nobody holds any more closes its descriptor here. */
+  private fun collect() {
+    repeat(3) {
+      Runtime.getRuntime().gc()
+      Thread.sleep(50)
+    }
+  }
+
+  @Test
+  fun anApksDescriptorIsDetachedForNativeCode() {
+    val fd = ParcelFileDescriptor.open(File(context.packageCodePath), ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
+    assertTrue("$fd", fd > 2)
+    collect()
+    assertEquals("PK", read(fd, 2))
+    assertEquals(0, FdFixture.close(fd))
+  }
+
+  @Test
+  fun aDetachedDescriptorIsNoLongerItsParcelFileDescriptors() {
+    val pfd = readOnly(file("detached", "abcdef"))
+    val number = pfd.fd
+    val javas = pfd.fileDescriptor
+    val fd = pfd.detachFd()
+    assertEquals(number, fd)
+    assertFalse(javas.valid())
+    assertFalse(pfd.fileDescriptor.valid())
+    assertThrows(IllegalStateException::class.java) { pfd.fd }
+    assertThrows(IllegalStateException::class.java) { pfd.detachFd() }
+    pfd.close()
+    assertEquals("abcdef", readAndClose(fd))
+  }
+
+  @Test
+  fun theOffsetGoesWithTheDescriptor() {
+    val pfd = readOnly(file("offset", "abcdef"))
+    val start = ByteArray(2)
+    assertEquals(2, Os.read(pfd.fileDescriptor, start, 0, 2))
+    assertEquals("cdef", readAndClose(pfd.detachFd()))
+  }
+
+  @Test
+  fun aDetachedDescriptorIsAdopted() {
+    val fd = readOnly(file("adopted", "abcdef")).detachFd()
+    val inode = FdFixture.inode(fd)
+    assertEquals("ab", read(fd, 2))
+    val pfd = ParcelFileDescriptor.adoptFd(fd)
+    assertEquals(fd, pfd.fd)
+    assertEquals(6L, pfd.statSize)
+    assertEquals("cdef", ParcelFileDescriptor.AutoCloseInputStream(pfd).use { String(it.readBytes()) })
+    assertClosed(fd, inode)
+    assertThrows(IllegalStateException::class.java) { pfd.fd }
+  }
+
+  @Test
+  fun aNativeDescriptorIsAdoptedAndDetachedAgain() {
+    val f = file("native", "abcdef")
+    val fd = FdFixture.open(f.path)
+    assertTrue("$fd", fd > 2)
+    val pfd = ParcelFileDescriptor.adoptFd(fd)
+    assertEquals(1L, Os.lseek(pfd.fileDescriptor, 1, OsConstants.SEEK_SET))
+    assertEquals(fd, pfd.detachFd())
+    pfd.close()
+    assertEquals(1, FdFixture.write(fd, "B".toByteArray()))
+    assertEquals("cdef", readAndClose(fd))
+    assertEquals("aBcdef", f.readText())
+  }
+
+  @Test
+  fun anAdoptedSocketIsClosed() {
+    val fd = FdFixture.socket()
+    assertTrue("$fd", fd > 2)
+    val inode = FdFixture.inode(fd)
+    ParcelFileDescriptor.adoptFd(fd).close()
+    assertClosed(fd, inode)
+  }
+
+  @Test
+  fun aCopyOfANumberIsADescriptorOfItsOwn() {
+    val fd = FdFixture.open(file("copy", "abcdef").path)
+    val copy = ParcelFileDescriptor.fromFd(fd)
+    assertNotEquals(fd, copy.fd)
+    assertTrue("${copy.fd}", copy.fd > 2)
+    val second = copy.dup()
+    assertNotEquals(copy.fd, second.fd)
+    copy.close()
+    assertEquals("ab", read(fd, 2))
+    // The three share one open file, so its offset.
+    assertEquals("cdef", readAndClose(second.detachFd()))
+    assertEquals(0, FdFixture.close(fd))
+  }
+
+  @Test
+  fun aWrappedDescriptorIsDetachedFromBoth() {
+    val inner = readOnly(file("wrapped", "abcdef"))
+    val outer = ParcelFileDescriptor(inner)
+    val fd = outer.detachFd()
+    outer.close()
+    inner.close()
+    assertThrows(IllegalStateException::class.java) { inner.fd }
+    assertThrows(IllegalStateException::class.java) { outer.fd }
+    assertEquals("abcdef", readAndClose(fd))
+  }
+
+  @Test
+  fun aPipesEndsAreDetached() {
+    val (reads, writes) = ParcelFileDescriptor.createPipe()
+    val w = writes.detachFd()
+    assertEquals(3, FdFixture.write(w, "abc".toByteArray()))
+    assertEquals(0, FdFixture.close(w))
+    assertEquals("abc", readAndClose(reads.detachFd()))
+  }
+
+  @Test
+  fun aParcelKeepsItsOwnDescriptor() {
+    val pfd = readOnly(file("parcel", "abcdef"))
+    val parcel = Parcel.obtain()
+    try {
+      pfd.writeToParcel(parcel, 0)
+      val fd = pfd.detachFd()
+      assertEquals(0, FdFixture.close(fd))
+      parcel.setDataPosition(0)
+      val received = ParcelFileDescriptor.CREATOR.createFromParcel(parcel)
+      assertEquals("abcdef", ParcelFileDescriptor.AutoCloseInputStream(received).use { String(it.readBytes()) })
+    } finally {
+      parcel.recycle()
+    }
+  }
+
+  @Test
+  fun theCloseListenerIsToldOfADetach() {
+    val thread = HandlerThread("fd-listener").apply { start() }
+    try {
+      val told = CountDownLatch(1)
+      var error: IOException? = null
+      val f = file("listener", "abcdef")
+      val fd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY, Handler(thread.looper)) {
+        error = it
+        told.countDown()
+      }.detachFd()
+      assertTrue(told.await(5, TimeUnit.SECONDS))
+      assertTrue("$error", error is ParcelFileDescriptor.FileDescriptorDetachedException)
+      assertEquals("abcdef", readAndClose(fd))
+    } finally {
+      thread.quitSafely()
+    }
+  }
+
+  @Test
+  fun aWrappedDescriptorTellsItsListener() {
+    val thread = HandlerThread("fd-wrap").apply { start() }
+    try {
+      val told = CountDownLatch(1)
+      var error: IOException? = IOException("not told")
+      val fd = FdFixture.open(file("wrap", "abcdef").path)
+      val inode = FdFixture.inode(fd)
+      val pfd = ParcelFileDescriptor.wrap(ParcelFileDescriptor.adoptFd(fd), Handler(thread.looper)) {
+        error = it
+        told.countDown()
+      }
+      assertEquals(fd, pfd.fd)
+      assertEquals(1L, told.count)
+      pfd.close()
+      assertTrue(told.await(5, TimeUnit.SECONDS))
+      assertNull(error)
+      assertClosed(fd, inode)
+    } finally {
+      thread.quitSafely()
+    }
+  }
+
+  @Test
+  fun adoptedDescriptorsNobodyHoldsAreClosed() {
+    val f = file("dropped", "abcdef")
+    val numbers = List(10) { FdFixture.open(f.path) }
+    val inode = FdFixture.inode(numbers[0])
+    adoptAndDrop(numbers)
+    val end = System.nanoTime() + 10_000_000_000L
+    while (numbers.any { FdFixture.inode(it) == inode } && System.nanoTime() < end) collect()
+    numbers.forEach { assertClosed(it, inode) }
+  }
+
+  private fun adoptAndDrop(numbers: List<Int>) = numbers.forEach { assertEquals(it, ParcelFileDescriptor.adoptFd(it).fd) }
+}

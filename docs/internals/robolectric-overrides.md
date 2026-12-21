@@ -10,7 +10,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
   descriptor as its int, so a bare descriptor cannot cross. `RemoteFds` subclasses `ShadowParcelFileDescriptor`
   (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`, `lazyFileId`,
-  `fileIdPledgedOnClose`, `filesInTransitById` and `NEXT_FILE_ID`: the same rule applies to them.
+  `fileIdPledgedOnClose`, `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
+  `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
+- ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
+  `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
+  answers the first three at the call site; `ShadowIoUtils.setFdOwner` and `ShadowBlockGuardOs.close` replace callers of
+  the others. `IoUtils.acquireRawFd` was the one caller left, so `ParcelFileDescriptor.detachFd` (and `wrap`, which calls
+  it) threw NoSuchMethodError (issue 1053). `Descriptors.ShadowSimIoUtils` replaces it, and
+  `scripts/stub-census.sh` (CI's quick checks) now fails for a framework method that calls such a method, runs here and
+  has no registered shadow (`checkDescriptorCalls`; the system server's and zygote's code is listed as never run).
+  Who owns a number: the JDK has no owner tag but a cleanup on each FileDescriptor it opened, which closes the number when
+  the object is collected. `release$` alone leaves that cleanup behind, and the caller's number would be closed under it at
+  some later collection, so `Descriptors.take` goes through `FileDescriptor.set(-1)`, which drops it. `adoptFd` and
+  `fromFd` register one (`owning`), so close, and the collector, close the number; before, nothing did, and `getFd`
+  and `getStatSize` threw on them. A Parcel that holds the file keeps a duplicate when its writer detaches.
+  Not done: `Os.close` still does nothing (Robolectric's), so a number the app opened with `Os.open` closes when its
+  object is collected. Making it real needs `Parcel.writeFileDescriptor` to duplicate first: it writes the bare number,
+  and a sender that closes its own would take the reader's file with it.
 - `org.robolectric.internal.bytecode.InvokeDynamicSupport` and `ShadowInvalidator` (apksim's copies, ahead of
   Robolectric's on the class path): every framework call site is bound straight to its shadow or original, without
   Robolectric's SwitchPoint guard, fallback and per-site stack-trace cleaning (a quarter of a cold launch in method
@@ -280,7 +296,8 @@ first call on the manager then crashed. The answers below were compared with an 
 - `SystemServiceManagersTest` and `ServiceAnswersTest` in the test app's suite state the behaviour; the latter's
   `theHeadroomFollowsTheThermalStatus` needs apksim's `thermal` command and is skipped on a device.
 - Additional device-probe shadows: `LocalSockets.ShadowSimOs` / `ShadowSimParcelFileDescriptor` / `ShadowSimLinux`
-  implement real fd `lseek`, `ftruncate`, `fsync`, `fdatasync`, `read`/`write`/`pread`/`pwrite` (`OsLinuxFdTest`);
+  implement real fd `lseek`, `ftruncate`, `fsync`, `fdatasync`, `read`/`write`/`pread`/`pwrite` (`OsLinuxFdTest`), and who
+  owns a descriptor (`DescriptorOwnershipTest`; "ART's own methods of `java.io.FileDescriptor`" above);
   `ShadowSimInputMethodManager` lists a default `en_US` system keyboard subtype and focused-window `isActive`
   (`InputMethodManagerTest`); `ShadowSimInputManagerGlobal` exposes a virtual keyboard (`-1`) and touchscreen (`1`)
   with display motion ranges matching `Host` touch `MotionEvent` device IDs (`InputDeviceTest`); and

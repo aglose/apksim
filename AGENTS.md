@@ -44,7 +44,7 @@ and [workflow templates](docs/ci-quickstart.md).
 - `docs/`: user-facing specs (one per feature) and `docs/internals/` (these notes). `website/` plus
   `scripts/docs-site.py`: the documentation site, https://apksim.dev.
 - `testapks/composeapp`: the test app (and its `src/androidTest` suite), with an `apksim://...` screen per feature;
-  `translator-fixture`, `loader-fixture`, `bitmap-fixture`, `media-fixture`: regression fixtures (test-app.md).
+  `translator-fixture`, `loader-fixture`, `bitmap-fixture`, `fd-fixture`, `media-fixture`: regression fixtures (test-app.md).
 - `.github/workflows/`: `ci.yml` (`linux-smoke`, `startup-gate`), `release.yml` (`release-checks`), `docs.yml`, `corpus.yml`.
 - `work/` (not source): `lib/` jars as Gradle fetched them, `runtime/lib/` the runtime's class path made from them
   (`build.sh`), `runtime/` dylibs, fonts and ICU, `apksim.jar`, `app.aot`, `cache/` (per-APK manifest, extracted
