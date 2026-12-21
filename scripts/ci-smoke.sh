@@ -239,6 +239,14 @@ drive back 'wait 500' back 'wait 500' >/dev/null
 focus="$(awk '{ f = / focused / ? 1 : 0; n += f; top = f } END { print n + 0 " " top + 0 }' <<<"$sheetwins")"
 echo "Compose sheet focus: $focus"
 [[ "$focus" == '1 1' ]] || { echo "a Compose sheet over its activity: not only the top window focused ($focus: $sheetwins)" >&2; exit 1; }
+# A field's whole text set at once is laid out in the frame that recomposes it, before the app's later messages: an
+# effect keyed on the text and its layout never sees the new text with the old layout (issue 1079).
+drive 'open apksim://settext' 'wait 2000' 'tap-text Set text' 'wait 1500' >/dev/null
+settext="$(drive nodes | grep -oE 'text="(stale layouts|cursor at)[^"]*"' | tr '\n' ' ')"
+drive back 'wait 500' >/dev/null
+echo "Set text: $settext"
+[[ "$settext" == 'text="stale layouts: 0" text="cursor at 30, x='* ]] \
+  || { echo "an effect saw a field's new text before its layout" >&2; exit 1; }
 for kind in 1 offscreen; do
   drive "open apksim://floating?popup=$kind" 'wait 2500' >/dev/null
   popupat="$(drive windows | grep -oE 'PopupDecorView@-?[0-9]+,[0-9]+ [0-9x]+( focused)? \.FloatingActivity\{resumed\}' | sed -E 's/ [0-9x]+( focused)? .*//')"

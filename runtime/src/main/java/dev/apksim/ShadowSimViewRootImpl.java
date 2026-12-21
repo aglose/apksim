@@ -18,7 +18,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * still until a screenshot drew the window, and a view not drawn since its last invalidate drops the next one as
  * already pending. The views draw into a display list that is then thrown away: recording only, nothing rasterized.
  *
- * <p>In a running instance a window's frame starts where Host shows the window ({@link #setFrame}).
+ * <p>In a running instance each window draw records the window for Host's next frame ({@link Host#windowDraw}), and
+ * a window's frame starts where Host shows the window ({@link #setFrame}).
  */
 @Implements(value = ViewRootImpl.class, isInAndroidSdk = false)
 public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
@@ -34,6 +35,7 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
     try {
       drew = super.draw(fullRedrawNeeded, activeSyncGroup, syncBuffer);
       if (TestActivities.testRun()) record();
+      else if (realObject.getView() != null) Host.windowDraw(realObject.getView());
     } finally {
       drawing--;
     }

@@ -2562,7 +2562,7 @@ public class Host {
     int n = 0;
     for (View r : roots) {
       if (!HwRenderer.drawn(r)) continue;
-      if (r.isDirty() || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
+      if (r.isDirty() || hw.recorded(r) || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
       n++;
     }
     return n != lastDrawn.size();
@@ -2570,6 +2570,18 @@ public class Host {
 
   /** The windows the last frame drew, bottom to top. */
   private List<View> lastDrawn = List.of();
+
+  /**
+   * ViewRootImpl.draw in a running instance: records the window in the traversal, as a device's renderer does. Recorded
+   * only in {@link #render}, messages posted during the Choreographer's frame ran before Compose's measure and layout in
+   * dispatchDraw, and an effect saw a field's new text with its old TextLayoutResult (issue 1079).
+   */
+  static void windowDraw(View root) {
+    Host h = current;
+    if (h == null || h.hw == null || !HwRenderer.drawn(root)) return;
+    if (root.isDirty() || !h.lastDrawn.contains(root)) root.getViewTreeObserver().dispatchOnDraw();
+    h.hw.recordWindow(root);
+  }
 
   /** Where a window sits on screen, from its layout params (the window manager's job on a device). */
   private int[] position(View root) {
@@ -2732,7 +2744,7 @@ public class Host {
    */
   private void dispatchOnDraw(List<View> roots) {
     for (View r : roots) {
-      if (HwRenderer.drawn(r) && (r.isDirty() || !lastDrawn.contains(r))) r.getViewTreeObserver().dispatchOnDraw();
+      if (HwRenderer.drawn(r) && !hw.recorded(r) && (r.isDirty() || !lastDrawn.contains(r))) r.getViewTreeObserver().dispatchOnDraw();
     }
   }
 

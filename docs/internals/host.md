@@ -80,6 +80,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   never ran, and androidx's ComponentActivity, whose `FullyDrawnReporter` (`ReportDrawnWhen`) waits for one, never
   called `reportFullyDrawn`. Running instances only: a test run does not draw frames through Host. Checked by
   `apksim://fullydrawn` (`baseline-profile-check.py`).
+- `Host.windowDraw` (from `ShadowSimViewRootImpl.draw`, running instances only): a traversal's window draw records
+  the window then, in the Choreographer's frame, as a device's renderer does (`OnDrawListener`s first), and the next
+  `render` draws that recording (`recorded` marks the window as wanting a frame, though its dirty flags are clear).
+  Recorded only in `render`, after the looper turn, the app's messages queued during the frame (`AndroidUiDispatcher`'s
+  trampoline, which resumes effects) ran before the views drew, so before Compose's measure and layout in
+  `dispatchDraw`: an effect saw a text field's new text with its old `TextLayoutResult` and `getCursorRect` threw
+  (issue 1079). Checked by `apksim://settext` (`ci-smoke.sh`).
 - `TestActivities.ShadowSimActivity.recreate` (running instances only; test runs keep Robolectric's):
   `Activity.recreate()` relaunches the activity as the `recreate` command does, through a configuration change on
   that one activity (`Host.recreate`, `DeviceControls.recreate`), then `Host.arrange`. Robolectric's own

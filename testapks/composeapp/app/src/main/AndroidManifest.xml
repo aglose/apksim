@@ -584,6 +584,15 @@
             </intent-filter>
         </activity>
         <activity android:name=".FaultsViewsActivity" android:exported="false" />
+        <!-- apksim://settext: a field's whole text set at once, read by an effect with its latest layout (issue 1079). -->
+        <activity android:name=".SetTextActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="settext" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

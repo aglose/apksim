@@ -200,6 +200,9 @@ reports only the dialog. Each counts taps on its "Count" button, for clicks at a
 (`CoveredWindowsTest`, `adb-check.py`).
 `apksim://fullydrawn` opens `FullyDrawnActivity`: its content comes 700 ms after it opens, then androidx's `ReportDrawnWhen` reports it fully drawn (logged), and 1.5 s later it
 shows "After the start" (`baseline-profile-check.py`).
+`apksim://settext` opens `SetTextActivity`: "Set text" replaces a field's whole text at once, and an effect keyed on
+the text and its latest layout counts the times it saw the new text with the old layout ("stale layouts: N", 0 on a
+device; `ci-smoke.sh`, issue 1079).
 `apksim://settings-intent` starts general Android Settings without catching an exception. For an unresolved,
 implicit ACTION_SETTINGS with no package or result requested, Host shows a notice on the current activity.
 Back dismisses it. The simulator's language can be changed with `locale fr-FR` or at launch with `--locale fr-FR`.

@@ -131,10 +131,11 @@ final class HwRenderer {
     if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.recordOnly");
     try {
       for (View root : roots) {
-        if (!drawn(root)) continue;
+        if (!drawn(root) || recorded.containsKey(root)) continue;
         DrawingTime.stamp(root);
         displayList(root);
       }
+      recorded.clear();
     } finally {
       if (tracing) dev.apksim.trace.PerfettoTracer.endSection("gfx");
     }
@@ -172,6 +173,23 @@ final class HwRenderer {
     return node;
   }
 
+  /** Windows recorded by their window draw since the last frame ({@link Host#windowDraw}), with their recordings. */
+  private final java.util.Map<View, RenderNode> recorded = new java.util.WeakHashMap<>();
+
+  /**
+   * Records a window in its traversal's window draw. The next frame draws this recording rather than recording again:
+   * a view that invalidates while it draws (computeScroll) draws once a frame, as on a device.
+   */
+  void recordWindow(View root) {
+    DrawingTime.stamp(root);
+    recorded.put(root, displayList(root));
+  }
+
+  /** Whether a window draw recorded this window since the last frame: the next frame shows it. */
+  boolean recorded(View root) {
+    return recorded.containsKey(root);
+  }
+
   /** Records the windows bottom-to-top and starts rasterizing them; returns once HWUI has synced. */
   void draw(List<View> roots, Placer placer) {
     boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;
@@ -199,10 +217,15 @@ final class HwRenderer {
       }
       int[] at = placer.position(root);
       c.translate(at[0], at[1]);
-      DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
-      c.drawRenderNode(displayList(root));
+      RenderNode node = recorded.get(root);
+      if (node == null) {
+        DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
+        node = displayList(root);
+      }
+      c.drawRenderNode(node);
       c.restoreToCount(save);
     }
+    recorded.clear();
     rootNode.endRecording();
     // Layers with a runtime-shader RenderEffect over their content: rasterize that content and run the shader
     // on Metal now, so HWUI only draws the result (see GpuRenderNode).
