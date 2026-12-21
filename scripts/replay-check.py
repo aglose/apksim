@@ -126,17 +126,18 @@ def launch(name, args, log, port=None, pre="", detach=True):
         raise SystemExit(f"{name}: no control port: " + read(logp)[-3000:])
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     at = 1 if args[:1] == ["replay"] else 0
-    if port is not None:
-        args = args[:at] + ["--control", str(PORT), "--control-bind", "0.0.0.0"] + args[at:]
+    cport = None if port is None else (PORT if port is True else int(port))
+    if cport is not None:
+        args = args[:at] + ["--control", str(cport), "--control-bind", "0.0.0.0"] + args[at:]
     quoted = " ".join("'" + x.replace("'", "'\\''") + "'" for x in args)
     script = f"{pre}exec apksim {quoted} > /work/{log} 2>&1"
     cmd = ["docker", "run", "--name", name, "--platform", a.platform, "-v", f"{a.out}:/work"]
-    if port is not None:
-        cmd += ["-p", f"127.0.0.1:{PORT}:{PORT}"]
+    if cport is not None:
+        cmd += ["-p", f"127.0.0.1:{cport}:{cport}"]
     cmd += ["--entrypoint", "bash", a.image, "-c", script]
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     procs.append(p)
-    return p, PORT if port is not None else None
+    return p, cport
 
 
 def finish(p, seconds=240):
@@ -220,10 +221,10 @@ def replay_isolation(bundle):
     t0 = time.time()
     p1, port1 = launch("replaycheck-iso-1", ["replay", "--out", wpath(os.path.join(a.out, "iso-1")), "--headless",
                                              "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
-                                             wpath(bundle)], "iso-1.log", port=True)
+                                             wpath(bundle)], "iso-1.log", port=PORT)
     p2, port2 = launch("replaycheck-iso-2", ["replay", "--out", wpath(os.path.join(a.out, "iso-2")), "--headless",
                                              "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem")),
-                                             wpath(bundle)], "iso-2.log", port=True)
+                                             wpath(bundle)], "iso-2.log", port=PORT + 1)
     d1 = Drive(port1, os.path.join(a.out, "iso-1.log"))
     d2 = Drive(port2, os.path.join(a.out, "iso-2.log"))
     for label, d in (("iso-1", d1), ("iso-2", d2)):
@@ -236,11 +237,9 @@ def replay_isolation(bundle):
         check(st.startswith("replay: matched"), f"{label} matched: {st[:160]}")
         check("Roman vacation" in d.texts(), f"{label} starts on Roman vacation")
     print(f"  ..    two replays restored in {time.time() - t0:.1f} s")
-    # Edit a different synthetic Trip note in each replay instance, then switch tabs and return.
-    d1("tap 300 1520")
-    d1("type branch-alpha")
-    d2("tap 300 1520")
-    d2("type branch-beta")
+    # Mutate different SQLite rows in each concurrent replay, then switch tabs so Trips re-reads db.all() from disk.
+    d1.tap_text("Roman vacation")   # row 0 -> "Italian vacation"; "Tokyo weekend" unchanged
+    d2.tap_text("Tokyo weekend")    # row 1 -> "Roman vacation"; "Italian vacation" absent
     for d in (d1, d2):
         d("settle 3000")
         d("tap 130 1690")  # Home
@@ -248,8 +247,9 @@ def replay_isolation(bundle):
         d("tap 300 1690")  # Trips
         d("settle 3000")
     t1, t2 = d1.texts(), d2.texts()
-    check("branch-alpha" in t1 and "branch-beta" not in t1, f"iso-1 kept only its own edit: {t1[:10]}")
-    check("branch-beta" in t2 and "branch-alpha" not in t2, f"iso-2 kept only its own edit: {t2[:10]}")
+    check("Italian vacation" in t1 and "Tokyo weekend" in t1, f"iso-1 kept only its own SQLite edit: {t1[:6]}")
+    check("Roman vacation" in t2 and "Italian vacation" not in t2 and "Tokyo weekend" not in t2,
+          f"iso-2 kept only its own SQLite edit: {t2[:6]}")
     d1("quit")
     d2("quit")
     finish(p1, 60)
@@ -267,8 +267,8 @@ def replay_isolation(bundle):
         time.sleep(0.2)
     check(st3.startswith("replay: matched"), f"iso-3 matched: {st3[:160]}")
     t3 = d3.texts()
-    check("Roman vacation" in t3 and "branch-alpha" not in t3 and "branch-beta" not in t3,
-          f"original checkpoint intact after both replays: {t3[:10]}")
+    check("Roman vacation" in t3 and "Tokyo weekend" in t3 and "Italian vacation" not in t3,
+          f"original checkpoint intact after both replays: {t3[:6]}")
     d3("quit")
     finish(p3, 60)
 
