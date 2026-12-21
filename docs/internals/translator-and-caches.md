@@ -492,8 +492,9 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   with dots, a missing class is a ClassNotFoundException. Native code comes by `loadFromNative`; for Java code
   `MethodTranslator.byJniName` puts a test of the name before each `loadClass` call on a class loader (super calls too)
   and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged.
-  `NativeLoaderTest.ownLoadersFindClassesByJniName` and `DexLoadingTest.loadersTakeNamesWithSlashes` pin it. Not covered:
-  `loadClass` called by reflection, `CallNonvirtualObjectMethod`. More lenient than a device: ART's boot loader refuses
+  `NativeLoaderTest.ownLoadersFindClassesByJniName` and `DexLoadingTest.loadersTakeNamesWithSlashes` pin it. Not covered,
+  so the JDK's error still comes out: `loadClass` called by reflection (`Method.invoke` then throws it inside an
+  InvocationTargetException) and by native code through `CallNonvirtualObjectMethod`. More lenient than a device: ART's boot loader refuses
   a slashed name of a platform class nothing has loaded yet when it is asked directly.
 - `ShadowSimClassPathUrls` (`libcore.io.ClassPathURLStreamHandler`): Java resources of an archive on a loader's path.
   libcore opens it with a `JarFile` constructor only Android has (NoSuchMethodError); the shadow reads it with the
