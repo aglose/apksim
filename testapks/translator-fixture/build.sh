@@ -54,3 +54,32 @@ javac --release 8 -nowarn -g:none -d "$OUT/long" "$OUT/Checks.java"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
   --output "$OUT/long" "$OUT/long/fixture/Checks.class"
 cp "$OUT/long/classes.dex" "$HERE/long-block.dex"
+
+# Calls with 40 arguments: 3 DEX code units each, over 200 bytes of JVM code in a chunk of a split method, so chunks of
+# the usual size are over the JVM's limit too. In a static initializer, and in two overloads, whose chunks must not
+# share names (issue 1047): their array is in different registers, so either one's code fails for the other.
+mkdir -p "$OUT/wide"
+{
+  # Constants up to 5 are one byte for javac, which has the 64 KB limit too. Each counts by its position.
+  sum="p0"; params="int p0"; args="0"; want=0
+  for ((i=1; i<40; i++)); do sum+=" + $i * p$i"; params+=", int p$i"; args+=", $((i % 6))"; want=$((want + i * (i % 6))); done
+  want=$((want * 1000))
+  calls() { for ((i=0; i<1000; i++)); do echo "    add(a, $args);"; done; }
+  echo 'package fixture; public class Checks {'
+  echo "  static final int WANT = $want;"
+  echo '  static final int[] INIT;'
+  echo '  static { int[] a = {0};'; calls; echo '    INIT = a; }'
+  echo "  static void add(int[] a, $params) { a[0] += $sum; }"
+  echo '  static void fill(int[] a) {'; calls; echo '  }'
+  echo '  static void fill(int more, int[] a) {'; calls; echo '    a[0] += more; }'
+  echo '  static String check(String what, int got, int want) { return got == want ? "" : what + ": " + got + ", not " + want + "\n"; }'
+  echo '  public static String run() {'
+  echo '    int[] one = {0}, two = {0}; fill(one); fill(7, two);'
+  echo '    return check("static initializer", INIT[0], WANT) + check("fill(int[])", one[0], WANT) + check("fill(int, int[])", two[0], WANT + 7);'
+  echo '  }'
+  echo '}'
+} > "$OUT/wide/Checks.java"
+javac --release 8 -nowarn -g:none -d "$OUT/wide" "$OUT/wide/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/wide" "$OUT/wide/fixture/Checks.class"
+cp "$OUT/wide/classes.dex" "$HERE/wide-calls.dex"

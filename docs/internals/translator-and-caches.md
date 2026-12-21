@@ -189,8 +189,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   block of its range, or at a return) typed ints and floats as references and dropped them
   (`-Dapksim.debugTypes=owner/Class.method` reports such a merge). Methods over 64 KB are split automatically
   (`emitSplit`). In methods without explicit monitors, long straight-line blocks get extra boundaries
-  so they fit into chunks. An invoke or filled-new-array stays with its move-result. A single oversized
-  instruction or a long block in a method with monitor operations can still exceed the limit.
+  so they fit into chunks. An invoke or filled-new-array stays with its move-result. A chunk holds 2,500 DEX code
+  units, about 12 KB of JVM code in most initializers. When a chunk is still over the limit (a call with 40 arguments
+  is 3 units and over 200 bytes), `ClassTranslator` translates the class again with half as many units for that
+  method, until every chunk fits (issue 1047, `wide-calls.dex`). Overloads that are both split name their chunks apart
+  (`fill$apksim$0`, `fill$1$apksim$0`): with one name the JVM ran one overload's code for both. A single oversized
+  instruction or a long block in a method with monitor operations can still exceed the limit. Not done: a split
+  method whose chunks divide a `synchronized` block fails with IllegalMonitorStateException when it runs, since a JVM
+  method must release the locks it took.
   It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,

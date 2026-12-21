@@ -42,13 +42,17 @@ final class MethodTranslator implements Opcodes {
   private static final int L_OBJECTS = 4;
   private static final int L_BLOCK = 5;
   private static final int L_TMP = 6;
-  private static final int CHUNK_UNITS = 2500; // Dalvik code units per chunk; well under 64 KB of JVM code.
-  private static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
+  // Dalvik code units per chunk, usually well under 64 KB of JVM code; ClassTranslator retries with fewer when it is not.
+  static final int CHUNK_UNITS = 2500;
+  static final String CHUNK_MARK = "$apksim$"; // A chunk's name: chunkBase, this, its number.
+  static final String CHUNK_DESC = "([I[J[F[D[Ljava/lang/Object;I)I";
 
   private final DexFile dex;
   private MethodVisitor mv;
   private final ClassVisitor splitInto; // Non-null if this method exceeds the JVM's size limit.
   private final String methodName;
+  private String chunkBase;
+  private int chunkUnits = CHUNK_UNITS;
   private boolean inChunk;
   private final Predicate<String> isInterface;
   private final Hierarchy hierarchy;
@@ -147,6 +151,12 @@ final class MethodTranslator implements Opcodes {
   private int covMethod;
   private boolean covIface;
   private Map<Integer, Integer> covLines; // source line -> slot, for this method
+
+  /** For a split method: what its chunks are named after (unique in the class) and the code units each may hold. */
+  void chunks(String base, int units) {
+    chunkBase = base;
+    chunkUnits = units;
+  }
 
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
@@ -716,7 +726,7 @@ final class MethodTranslator implements Opcodes {
       int start = 0;
       for (int i = 1; i < count; i++) {
         if (leaders.get(i)) start = i;
-        else if (addr[i] - addr[start] >= CHUNK_UNITS && (op[i] < 0x0a || op[i] > 0x0d)) {
+        else if (addr[i] - addr[start] >= chunkUnits && (op[i] < 0x0a || op[i] > 0x0d)) {
           leaders.set(i);
           start = i;
         }
@@ -1815,7 +1825,7 @@ final class MethodTranslator implements Opcodes {
     int units = 0;
     for (int bl = 0; bl < blockCount; bl++) {
       int size = addr[blockStart[bl + 1]] - addr[blockStart[bl]];
-      if (units > 0 && units + size > CHUNK_UNITS) {
+      if (units > 0 && units + size > chunkUnits) {
         chunks.add(new int[] {first, bl});
         first = bl;
         units = 0;
@@ -1828,8 +1838,7 @@ final class MethodTranslator implements Opcodes {
   }
 
   private String chunkName(int c) {
-    String base = methodName.replace('<', '_').replace('>', '_');
-    return base + "$apksim$" + c;
+    return chunkBase + CHUNK_MARK + c;
   }
 
   private void emitDriver(List<int[]> chunks) {
