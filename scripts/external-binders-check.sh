@@ -51,6 +51,7 @@ ISO_OUT="$("$JAVA" --enable-native-access=ALL-UNNAMED \
   -Dapksim.root="$APKSIM_ROOT" -Dapksim.runtime="$APKSIM_ROOT/work/runtime" \
   -Dapksim.qualifiers="w411dp-h891dp-xhdpi" \
   -Dapksim.cacheRoot="$TMP/cache" -Dapksim.dataRoot="$TMP/data" \
+  -Drobolectric.offline=true -Drobolectric.dependency.dir="$APKSIM_ROOT/work/runtime/lib" -Drobolectric.enabledSdks=37 \
   -Djava.awt.headless=true \
   -cp "$CP" dev.apksim.ExternalBindersIsolationTest "$APK")"
 echo "$ISO_OUT"
