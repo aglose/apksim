@@ -168,6 +168,7 @@ nav:
   - 'Project':
       - 'System Design': system-design.md
       - 'How It Was Built': how-it-was-built.md
+      - 'Roadmap': public-roadmap.md
       - 'Building and Contributing': building-and-contributing.md
       - 'License': license.md
       - 'Releases ↗': https://github.com/aglose/apksim/releases

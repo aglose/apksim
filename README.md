@@ -10,7 +10,7 @@
 
 apksim is an open-source Android simulator (Apache 2.0). It runs unmodified APKs in one process, with no emulator, VM or install step. On a warm launch, your app appears in a resizable Mac window in ~0.2–0.5 s and renders at up to 120 fps. Drive it by hand, from scripts or with `adb`. Run Compose, Espresso and UiAutomator suites on macOS or headless in Docker on Linux (x86_64 and arm64, no KVM).
 
-[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [App compatibility](https://apksim.dev/compatibility/) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
+[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [App compatibility](https://apksim.dev/compatibility/) · [Roadmap](docs/public-roadmap.md) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
 
 ## Quick start
 
@@ -159,7 +159,7 @@ Use a real device for release verification. Check the [compatibility guide](http
 
 ## Contributing
 
-[Pick an app journey, report a difference or contribute a fix](CONTRIBUTING.md). A repeatable example helps even without a source build.
+[Pick a first task from the roadmap](docs/public-roadmap.md#pick-a-first-contribution) or [follow the contribution guide](CONTRIBUTING.md). A repeatable example helps even without a source build.
 
 ## Building from source
 

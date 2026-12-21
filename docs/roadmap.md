@@ -1,5 +1,7 @@
 # Roadmap: 14 features over three releases (started 2026-11-10)
 
+> This is the November 2026 release plan. See the [current roadmap and contributor tasks](public-roadmap.md).
+
 The building blocks of the last week (flight recorder, network replay, snapshots, per-method probes, fleets, kept
 sessions, the accessibility tree, `settle`) exist but are mostly used alone. These features combine them. All of them
 are worked on at once, in nine lanes; each pull request carries a label saying which release it belongs to.

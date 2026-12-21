@@ -4,7 +4,7 @@ description: "Build apksim from a source checkout on an Apple Silicon Mac, rebui
 
 # Building from source and contributing
 
-Start with the [contribution guide](https://github.com/aglose/apksim/blob/main/CONTRIBUTING.md) for ways to help, a task template for AI agents and local checks by subsystem. You can [propose an app journey](https://github.com/aglose/apksim/issues/new?template=journey.yml) without building apksim.
+Find a first task on the [roadmap](public-roadmap.md#pick-a-first-contribution). See the [contribution guide](https://github.com/aglose/apksim/blob/main/CONTRIBUTING.md) for ways to help, a task template for AI agents and local checks by subsystem. You can [propose an app journey](https://github.com/aglose/apksim/issues/new?template=journey.yml) without building apksim.
 
 ```bash
 git clone https://github.com/aglose/apksim && cd apksim
