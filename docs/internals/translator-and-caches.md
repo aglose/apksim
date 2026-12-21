@@ -194,9 +194,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   is 3 units and over 200 bytes), `ClassTranslator` translates the class again with half as many units for that
   method, until every chunk fits (issue 1047, `wide-calls.dex`). Overloads that are both split name their chunks apart
   (`fill$apksim$0`, `fill$1$apksim$0`): with one name the JVM ran one overload's code for both. A single oversized
-  instruction or a long block in a method with monitor operations can still exceed the limit. Not done: a split
-  method whose chunks divide a `synchronized` block fails with IllegalMonitorStateException when it runs, since a JVM
-  method must release the locks it took.
+  instruction can still exceed the limit. Not done: splitting a method with monitor operations. A long block in one is
+  not cut, so it can still fail with MethodTooLargeException, and one whose chunks divide a `synchronized` block fails
+  with IllegalMonitorStateException when it runs, since a JVM method must release the locks it took (`emitSplit` groups
+  blocks without looking at locks). Both were reproduced with generated classes; no fixture covers them.
   It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,

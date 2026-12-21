@@ -126,8 +126,7 @@
     "hidden by conscrypt-openjdk-uber-2.8.0.jar",
     "link no-such-method de.gultsch.minidns.DNSSocket$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$OQuWYm__zPPq9kShEglo_NxnAbU(Lorg/conscrypt/metrics/StatsLogImpl;)V",
     "link no-such-method org.conscrypt.KitKatPlatformOpenSSLSocketImplAdapter.<init>(Lorg/conscrypt/AbstractConscryptSocket;)V invokespecial com/android/org/conscrypt/OpenSSLSocketImpl.<init>(Lcom/android/org/conscrypt/SSLParametersImpl;)V",
-    "link no-such-method org.conscrypt.metrics.StatsLogImpl$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$I-3lzyF6kWnYekRwXrV5YH1mo-I(IZIIII[I)V",
-    "translate Lgnu/inet/encoding/NFKC;"
+    "link no-such-method org.conscrypt.metrics.StatsLogImpl$$ExternalSyntheticLambda0.run()V invokestatic org/conscrypt/metrics/StatsLogImpl.$r8$lambda$I-3lzyF6kWnYekRwXrV5YH1mo-I(IZIIII[I)V"
    ],
    "imports": {
     "darwin": {},
