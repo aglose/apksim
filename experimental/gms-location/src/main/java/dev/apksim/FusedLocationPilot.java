@@ -175,10 +175,17 @@ public final class FusedLocationPilot {
         == PackageManager.PERMISSION_GRANTED;
   }
 
+  private static double wrapLongitude(double lon) {
+    while (lon > 180.0) lon -= 360.0;
+    while (lon < -180.0) lon += 360.0;
+    return lon;
+  }
+
   /**
    * Returns a coarsened copy of {@code fine}, matching Android's {@code LocationFudger} behavior
    * when the caller holds only {@code ACCESS_COARSE_LOCATION} (never returns precise coordinates,
-   * accuracy &gt;= 2000 m, fine-only fields stripped).
+   * accuracy &gt;= 2000 m, fine-only fields stripped, latitude in [-90, 90], longitude wrapped to
+   * [-180, 180]).
    */
   private static Location coarsenLocation(Location fine) {
     Location coarse = new Location(fine);
@@ -186,12 +193,14 @@ public final class FusedLocationPilot {
     double cosLat = Math.max(0.01, Math.cos(Math.toRadians(fine.getLatitude())));
     double lonDeg = COARSE_GRID_METERS / (111_000.0 * cosLat);
     double cLat = Math.round(fine.getLatitude() / latDeg) * latDeg;
-    double cLon = Math.round(fine.getLongitude() / lonDeg) * lonDeg;
+    double cLon = wrapLongitude(Math.round(fine.getLongitude() / lonDeg) * lonDeg);
     // Guarantee the coarsened point never accidentally equals the exact fine coordinates.
-    if (Math.abs(cLat - fine.getLatitude()) < 1e-5 && Math.abs(cLon - fine.getLongitude()) < 1e-5) {
-      cLat += latDeg * 0.5;
+    if (Math.abs(cLat - fine.getLatitude()) < 1e-5
+        && Math.abs(wrapLongitude(cLon - fine.getLongitude())) < 1e-5) {
+      cLat = (cLat + latDeg * 0.5 <= 90.0) ? (cLat + latDeg * 0.5) : (cLat - latDeg * 0.5);
     }
     cLat = Math.max(-90.0, Math.min(90.0, cLat));
+    cLon = wrapLongitude(cLon);
     coarse.setLatitude(cLat);
     coarse.setLongitude(cLon);
     coarse.setAccuracy(Math.max(fine.getAccuracy(), COARSE_ACCURACY_METERS));

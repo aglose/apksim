@@ -108,19 +108,56 @@ if grep -q '37\.77490,-122\.41940' <<<"$OUT"; then
 fi
 echo "OK: coarse-only returned coarsened coordinates (acc=2000.0) without exposing fine fix"
 
+check_coarse_dateline() {
+  local label="$1" lat="$2" lon="$3" seq="$4"
+  local out
+  out="$(python3 "$ROOT/scripts/drive.py" "$CUR_PORT" "location $lat $lon" 'wait 200' 'tap-text REFRESH' 'wait 500' 'nodes')"
+  echo "$label: $out"
+  python3 - "$out" "$lat" "$lon" "$seq" <<'PY'
+import math, re, sys
+out, orig_lat, orig_lon, seq = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4]
+m = re.search(rf'FUSED#{seq} OK ([-0-9.]+),([-0-9.]+) acc=([0-9.]+) avail=0', out)
+if not m:
+    sys.exit(f"FAIL: missing FUSED#{seq} OK line in: {out}")
+clat, clon, acc = float(m.group(1)), float(m.group(2)), float(m.group(3))
+if not (-90.0 <= clat <= 90.0):
+    sys.exit(f"FAIL: latitude out of bounds: {clat}")
+if not (-180.0 <= clon <= 180.0):
+    sys.exit(f"FAIL: longitude out of bounds: {clon}")
+if acc < 2000.0:
+    sys.exit(f"FAIL: expected coarse accuracy >= 2000.0, got {acc}")
+if abs(clat - orig_lat) < 1e-5 and abs(clon - orig_lon) < 1e-5:
+    sys.exit(f"FAIL: coarse coordinates matched exact fine fix ({clat}, {clon})")
+# Great-circle haversine distance handles date-line wrapping naturally.
+r = 6371000.0
+p1, p2 = math.radians(orig_lat), math.radians(clat)
+dp = math.radians(clat - orig_lat)
+dl = math.radians(clon - orig_lon)
+a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+dist_m = 2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+if dist_m > 3000.0:
+    sys.exit(f"FAIL: coarsened fix ({clat}, {clon}) too far from ({orig_lat}, {orig_lon}): {dist_m:.1f} m")
+print(f"OK: ({orig_lat}, {orig_lon}) -> ({clat}, {clon}) acc={acc} dist={dist_m:.1f} m")
+PY
+}
+
+echo "--- Coarse-only date-line checks (both sides at lat 80) ---"
+check_coarse_dateline "DATELINE +179.999" 80 179.999 4
+check_coarse_dateline "DATELINE -179.999" 80 -179.999 5
+
 echo "--- Revoking ACCESS_COARSE_LOCATION too ---"
 OUT="$(python3 "$ROOT/scripts/drive.py" "$CUR_PORT" \
   'permission revoke android.permission.ACCESS_COARSE_LOCATION' \
   'wait 200' 'tap-text REFRESH' 'wait 500' 'nodes')"
 echo "$OUT"
-grep -q 'FUSED#4 ERR SecurityException:' <<<"$OUT"
+grep -q 'FUSED#6 ERR SecurityException:' <<<"$OUT"
 
 OUT="$(python3 "$ROOT/scripts/drive.py" "$CUR_PORT" \
   'permission grant android.permission.ACCESS_FINE_LOCATION' \
   'permission grant android.permission.ACCESS_COARSE_LOCATION' \
   'location none' 'wait 200' 'tap-text REFRESH' 'wait 500' 'nodes')"
 echo "$OUT"
-grep -q 'FUSED#5 OK null avail=0' <<<"$OUT"
+grep -q 'FUSED#7 OK null avail=0' <<<"$OUT"
 stop_cur
 
 echo "=== 7. Fresh launch: no leaked fix ==="
