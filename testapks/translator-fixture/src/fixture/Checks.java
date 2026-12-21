@@ -125,6 +125,12 @@ public final class Checks {
     } catch (ReflectiveOperationException | RuntimeException e) {
       out.append("Reflect threw ").append(e).append('\n');
     }
+    try {
+      expect(out, "protected sibling receiver", "ok",
+          new ProtectedSibling.Item("item").readSibling(new ProtectedSibling.Asset("ok")));
+    } catch (Throwable e) {
+      out.append("ProtectedSibling threw ").append(e).append('\n');
+    }
     return out.toString();
   }
 
