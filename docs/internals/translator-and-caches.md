@@ -272,9 +272,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - **Not covered:** `Executable.accessFlags` and the native pointers `Executable.artMethod` and `Field.artFieldIndex`
     and `offset` stay `NoSuchFieldException`: nothing refuses a call for a Method's FINAL, and what reads the others
     goes on to patch ART's own structures in memory, which do not exist here (`Field.class.getDeclaredFields()` lists
-    `accessFlags` alone). Nor calls of `getDeclaredField` made through `Method.invoke` or a method handle; a write by
-    framework code with the app's Field; ART's refusal of a record's final fields (translated records carry no `Record`
-    attribute, so the JDK lets them be set).
+    `accessFlags` alone). `Class` and `AccessibleObject` are passed to the JDK unchanged, so these throw it too:
+    `Class.accessFlags` (HotSpot takes a loaded class's FINAL from its own structures, so a number handed out would not
+    let anything extend the class) and the VM state ART keeps beside it (`classLoader`, `dexCache`, `status`,
+    `vtable`...), and `AccessibleObject.override`, which `setAccessible` and `isAccessible` write and read. Whether a
+    device's hidden-API policy lets an app reach those was not checked. Nor calls of `getDeclaredField` made through
+    `Method.invoke` or a method handle; a write by framework code with the app's Field; ART's refusal of a record's
+    final fields (translated records carry no `Record` attribute, so the JDK lets them be set).
   - **Checks:** `fixture.FinalFields` in the translator fixture, run for targets 36 and 37 (Expo's sequence, every
     primitive type, not accessible, refused, a class first initialized by the write), and `FinalFieldTest` in the test
     app (its `-Papksim.targetSdk=37` build too). Expo's own `setProtectedDeclaredField`, from the corpus's syncup, throws before and writes the field after.
