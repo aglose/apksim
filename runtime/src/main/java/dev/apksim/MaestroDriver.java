@@ -50,15 +50,18 @@ public final class MaestroDriver {
 
   // Android kills the driver's process at uninstall. Here the test sleeps until interrupted
   // and drops its reference to the server immediately after start(), so close both explicitly.
-  static synchronized boolean stop() {
-    if (server == null) return false;
+  static synchronized boolean stop(boolean interrupt) {
+    if (server == null) {
+      if (!interrupt) devicePort = 0;
+      return false;
+    }
     try {
       server.getClass().getMethod("shutdownNow").invoke(server);
     } catch (ReflectiveOperationException e) {
       System.err.println("[apksim] stopping Maestro: " + e);
-      return false;
+      if (interrupt) return false;
     }
-    runner.interrupt();
+    if (interrupt) runner.interrupt();
     runner = null;
     server = null;
     devicePort = 0;

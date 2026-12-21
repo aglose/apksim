@@ -251,4 +251,5 @@ stopped. The next launch installs the driver's pair again from the CLI jar. Inst
 `pm grant` and `pm revoke` choices for requested runtime permissions before onCreate (`apksim.maestroPermissions`).
 Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk scripts/maestro-lifecycle.yaml`:
 rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
-This local check needs Maestro 2.2.0. The proxy handles the services this client uses, not arbitrary adb clients.
+A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
+and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. The proxy handles the services this client uses, not arbitrary adb clients.

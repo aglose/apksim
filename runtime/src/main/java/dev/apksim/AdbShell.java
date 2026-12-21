@@ -1306,7 +1306,7 @@ final class AdbShell {
           print("Failure [DELETE_FAILED_INTERNAL_ERROR: " + pkg + " is the app this instance runs]\n");
           return 1;
         }
-        if (LiveInstrumentation.running(which) != null && !(which.equals(Packages.MAESTRO_TEST) && MaestroDriver.stop())) {
+        if (!LiveInstrumentation.canUninstall(which)) {
           print("Failure [DELETE_FAILED_INTERNAL_ERROR: " + which + " is running its instrumentation]\n");
           return 1;
         }

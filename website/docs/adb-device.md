@@ -112,6 +112,9 @@ apksim maestro app.apk flow.yaml
 The runner looks for `~/.maestro/lib/maestro-client.jar`. For another installation pass `--client PATH` before
 the APK. It runs `maestro test` headless on a temporary device with its own app data. Each invocation starts clean
 and discards that device on exit. One invocation can take a flow directory. Use the default local adb server.
+The temporary adb and driver listeners are unauthenticated on loopback. Run on a trusted host.
+The runner replays Maestro's runtime permission commands after restart. Grants made only through an app
+dialog do not carry over.
 
 - `stopApp` ends the app JVM. A subsequent `launchApp` runs a new process with the same files and databases.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external

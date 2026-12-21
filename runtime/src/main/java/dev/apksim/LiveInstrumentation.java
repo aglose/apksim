@@ -51,6 +51,19 @@ final class LiveInstrumentation {
     return BY_INSTANCE.get(i);
   }
 
+  /** Wait for finish to release the package before pm deletes the APK or the next run installs it. */
+  static boolean canUninstall(String name) throws Exception {
+    LiveInstrumentation live = running(name);
+    if (live == null) return true;
+    if (!name.equals(Packages.MAESTRO_TEST) || !MaestroDriver.stop(true)) return false;
+    try {
+      live.done.get(5, java.util.concurrent.TimeUnit.SECONDS);
+      return true;
+    } catch (java.util.concurrent.TimeoutException timeout) {
+      return false;
+    }
+  }
+
   static LiveInstrumentation running(String pkg) {
     return BY_PACKAGE.get(pkg);
   }
@@ -89,6 +102,7 @@ final class LiveInstrumentation {
       }
       live.launch(args, helper);
     } catch (Throwable t) {
+      if (maestro) MaestroDriver.stop(false);
       BY_PACKAGE.remove(pkg.pkg(), live);
       BY_INSTANCE.values().remove(live);
       if (live.context != null) {
@@ -189,6 +203,7 @@ final class LiveInstrumentation {
     print(b.toString());
     System.err.println("[apksim] am instrument: " + component.flattenToShortString() + " finished (" + code + ")");
     if (AdbServer.TRACE) new Throwable("finish(" + code + ", " + results + ") called from").printStackTrace();
+    if (pkg.pkg().equals(Packages.MAESTRO_TEST)) MaestroDriver.stop(false);
     BY_PACKAGE.remove(pkg.pkg(), this);
     // Nothing here keeps the finished instrumentation, so its loader and classes can go once its threads end.
     BY_INSTANCE.values().remove(this);
@@ -227,7 +242,7 @@ final class LiveInstrumentation {
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
       synchronized (getClassLoadingLock(name)) {
         // AndroidJUnit4 probes for this host runner. The instrumentation brings its own Android JUnit.
-        if (name.equals("org.robolectric.RobolectricTestRunner")) throw new ClassNotFoundException(name);
+        if (classes.length == 2 && name.equals("org.robolectric.RobolectricTestRunner")) throw new ClassNotFoundException(name);
         Class<?> c = findLoadedClass(name);
         if (c == null) {
           byte[] bytes = null;

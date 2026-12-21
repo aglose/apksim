@@ -22,15 +22,16 @@ LOCAL = "127.0.0.1"
 
 
 async def adb(*args):
-    proc = await asyncio.create_subprocess_exec("adb", *args, stdout=asyncio.subprocess.PIPE)
+    proc = await asyncio.create_subprocess_exec("adb", *args, stdout=asyncio.subprocess.PIPE,
+                                                stderr=asyncio.subprocess.PIPE)
     try:
-        output, _ = await asyncio.wait_for(proc.communicate(), 60)
+        output, error = await asyncio.wait_for(proc.communicate(), 60)
     finally:
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
-    if proc.returncode:
-        raise RuntimeError(f"adb {args}: {output.decode()}")
+    if proc.returncode or (args[0] == "connect" and not output.startswith((b"connected to ", b"already connected to "))):
+        raise RuntimeError(f"adb {args}: {(output + error).decode(errors='replace').strip()}")
     return output.decode().strip()
 
 
@@ -45,7 +46,19 @@ class Device(grpc.GenericRpcHandler):
         self.package = None
         self.permissions = {}
 
+    async def reap(self):
+        # An app can exit without a stop command. Discard its transport before the next launch.
+        if self.proc and self.proc.returncode is not None:
+            await self.stop()
+
     async def start(self):
+        try:
+            await self._start()
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def _start(self):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0")
         permissions = ",".join(op + name for name, op in self.permissions.items())
         self.proc = await asyncio.create_subprocess_exec(
@@ -108,6 +121,7 @@ class Device(grpc.GenericRpcHandler):
     def service(self, details):
         async def call(request, context):
             async with self.lock:
+                await self.reap()
                 if not self.proc:
                     if not details.method.endswith("/launchApp"):
                         await context.abort(grpc.StatusCode.FAILED_PRECONDITION, "App stopped. Run launchApp first.")
@@ -134,6 +148,7 @@ class Device(grpc.GenericRpcHandler):
         if service == f"tcp:{self.driver}":
             return await asyncio.open_connection(LOCAL, self.grpc_port)
         async with self.lock:
+            await self.reap()
             if cmd in ("am force-stop " + self.package, "am kill " + self.package, "pm clear " + self.package):
                 await self.stop()
                 if cmd.startswith("pm clear"):
@@ -321,6 +336,11 @@ if __name__ == "__main__":
     parser.add_argument("apk", type=Path)
     parser.add_argument("flow", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    for program in ("adb", "maestro"):
+        if not shutil.which(program):
+            parser.error(f"cannot find {program} on PATH")
+    if os.getenv("ADB_SERVER_SOCKET") or os.getenv("ANDROID_ADB_SERVER_PORT", "5037") != "5037":
+        parser.error("Maestro requires the default local adb server on port 5037")
     if not args.flow:
         parser.error("supply a Maestro flow or directory")
     if not args.client.is_file():
