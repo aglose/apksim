@@ -157,6 +157,28 @@ cache's written pages as `mapped file`).
 
 ## A self-hosted Mac
 
+### One reviewed pull request job
+
+For an occasional Mac, leave `STARTUP_GATE_RUNNER` unset. After reviewing the exact commit and approving CI,
+start a [just-in-time runner](https://docs.github.com/en/rest/actions/self-hosted-runners#generate-configuration-for-a-just-in-time-runner-for-a-repository)
+in a fresh VM with a unique label. Once it is listening, set one repository variable to that label (plain text).
+Use `MAC_STARTUP_GATE_<head SHA>_<run>_<attempt>` for `startup-gate` or `MAC_NATIVE_<head SHA>_<run>_<attempt>` for
+`mac-native`. Use the full PR head SHA, not the merge commit. Set it before opening the PR or pushing the
+reviewed commit (attempt 1), or before requesting a rerun (the next run attempt). Use `NEW` for `<run>` on
+attempt 1 and the numeric workflow run ID on retries. The usual path filters still
+apply. Delete the variable when the job starts or the reservation expires, and discard the VM after one job.
+If the runner goes away after routing, remove the variable and rerun the job on GitHub.
+
+Only a pull request from the same repository can use this route. A push to main, a manual run, a fork, a new
+commit or another attempt cannot inherit the reservation. As with the persistent runner below, routing alone
+cannot enforce this. Install a trusted job-started hook outside the checkout that checks the expected repository,
+head repository, workflow, PR event, job, head SHA and attempt against the local approval before any step.
+For retries also pin the run ID. Reject mismatches by stopping the worker as in `scripts/runner-job-started.sh`.
+That script alone is for the persistent setting and does not check an individual approval. Keep the host's
+files, credentials and clipboard out of the guest.
+
+### Persistent runner
+
 GitHub's `macos-15` runners are sometimes all taken, and the job then waits for one, for an hour or more. The
 repository variable `STARTUP_GATE_RUNNER` sends the job to a self-hosted Apple Silicon Mac instead:
 

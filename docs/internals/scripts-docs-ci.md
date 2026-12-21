@@ -568,14 +568,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   hide another shard's absence. `coverage-diff.py` merges even after a failed run, marks it partial and writes the job
   summary and `coverage-diff` artifact. A depth-two checkout includes the base parent of the merge commit the APK came
   from. Checked on a three-shard Mac run and the diff of PR 831 against JaCoCo XML (docs/coverage.md).
-  `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner in parallel with `build` using `ci-wait-artifact.sh` and `buildcache-arm64`, then checked in four parallel legs; on pull requests only when natives, the image, the Gradle build or the smoke script change, always on `main`; not required), and
+  `build-arm64`, `linux-arm64` (`app`, `serve-tests`, `device-replay`, `crawl`) and `linux-smoke-arm64` (the arm64 image built on an arm64 runner in parallel with `build` using `ci-wait-artifact.sh` and `buildcache-arm64`, then checked in four parallel legs; on pull requests only when natives, the image, the Gradle build or the smoke script change, always on `main`; not required).
+  A reviewed same-repository PR can reserve a disposable Mac for one job by head SHA and attempt
+  (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). Otherwise CI runs
   `startup-gate` on an Apple Silicon runner (`macos-15`, or a self-hosted Mac while the `STARTUP_GATE_RUNNER` repository variable is set; caches `work/jdk-24` and Gradle on GitHub-hosted runners only, packages with `APKSIM_PACKAGE_DIR_ONLY=1` to skip tar/untar, trains both caches in parallel, snapshots fresh APFS clones of the newly trained homes for `footprint-gate` when both gates name the same anchor release; the Mac's job-started hook, `scripts/runner-job-started.sh`, refuses every other job and forks' pull requests: docs/startup-gate.md). A `changes` job runs the personal-information check and skips the build, test and Mac jobs for a pull request or push to `main` that
   touches only Markdown, `.txt`, `docs/`, `.claude/`, LICENSE or NOTICE, and `startup-gate` for one that touches
   nothing a packaged Mac launch is built from (only the test app, `docker/`, `native/linux/`, CI's check scripts or
   Python tools; skipped jobs count as passed for the required checks, which a workflow path filter would leave pending).
   Concurrency cancels superseded runs on both pull requests and pushes to `main` (scoped by `event_name` so a push never cancels a manual `workflow_dispatch` run).
   `.github/workflows/retry-hosted-runner.yml`: on `workflow_run` completion of `ci` or `release` pushes to `main`, if `main` has not moved on, `run_attempt < 3`, and every non-success/non-skipped non-gate job was cancelled with `"not acquired by Runner of type hosted"`, reruns the failed jobs (`gh run rerun --failed`); never reruns real test/build failures.
-  `mac-native` (a `macos-15` runner, always GitHub's; after `build`, for its APKs; on pull requests only when `native/`,
+  `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
   the loader's Java, the fixture libraries or their tests change, always on `main`; not required): `setup.sh --no-train`
   with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh`. Its first runs here found
   the timerfd race native.md describes.
