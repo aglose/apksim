@@ -159,23 +159,32 @@ cache's written pages as `mapped file`).
 
 ### One reviewed pull request job
 
-For an occasional Mac, leave `STARTUP_GATE_RUNNER` unset. After reviewing the exact commit and approving CI,
-start a [just-in-time runner](https://docs.github.com/en/rest/actions/self-hosted-runners#generate-configuration-for-a-just-in-time-runner-for-a-repository)
-in a fresh VM with a unique label. Once it is listening, set one repository variable to that label (plain text).
-Use `MAC_STARTUP_GATE_<head SHA>_<run>_<attempt>` for `startup-gate` or `MAC_NATIVE_<head SHA>_<run>_<attempt>` for
-`mac-native`. Use the full PR head SHA, not the merge commit. Set it before opening the PR or pushing the
-reviewed commit (attempt 1), or before requesting a rerun (the next run attempt). Use `NEW` for `<run>` on
-attempt 1 and the numeric workflow run ID on retries. The usual path filters still
-apply. Delete the variable when the job starts or the reservation expires, and discard the VM after one job.
-If the runner goes away after routing, remove the variable and rerun the job on GitHub.
+For an occasional Mac, leave `STARTUP_GATE_RUNNER` unset. Review the exact head commit's diff against `main`,
+including the workflow. GitHub runs the workflow and checks out the merge of that head with the base for the
+PR event. The reservation below is the operator's approval to run one job on the Mac. It is separate from
+GitHub's workflow approvals and PR reviews.
 
-Only a pull request from the same repository can use this route. A push to main, a manual run, a fork, a new
-commit or another attempt cannot inherit the reservation. As with the persistent runner below, routing alone
-cannot enforce this. Install a trusted job-started hook outside the checkout that checks the expected repository,
-head repository, workflow, PR event, job, head SHA and attempt against the local approval before any step.
-For retries also pin the run ID. Reject mismatches by stopping the worker as in `scripts/runner-job-started.sh`.
-That script alone is for the persistent setting and does not check an individual approval. Keep the host's
-files, credentials and clipboard out of the guest.
+1. Start a [just-in-time runner](https://docs.github.com/en/rest/actions/self-hosted-runners#generate-configuration-for-a-just-in-time-runner-for-a-repository)
+   in a fresh VM with a unique label and the hook described below.
+2. Once it is listening, set one repository variable to that label (plain text). Use
+   `MAC_STARTUP_GATE_<head SHA>_<run>_<attempt>` for `startup-gate` or `MAC_NATIVE_<head SHA>_<run>_<attempt>`
+   for `mac-native`. Use the full PR head SHA. For the first attempt, use `NEW_1` after the SHA and set the
+   variable **before opening the PR or pushing the reviewed update**. GitHub can route `startup-gate` within
+   seconds. For a retry, use the numeric workflow run ID and next attempt number before requesting the rerun.
+3. Delete the variable when the job starts or the reservation expires. The normal path filters can skip the job.
+   Discard the VM after one job. If the runner disappears, remove the variable, cancel any run still waiting for
+   that runner and rerun the job on GitHub.
+
+The first attempt has no run ID when reserved. While the variable exists, another first attempt at the same
+head SHA can match it, including a reopened PR. A stale variable can leave a job waiting for a runner that
+has already gone away. A new SHA or a different attempt needs its own reservation.
+
+Only same-repository pull requests qualify. Because a PR can change the routing, install a trusted job-started
+hook outside the checkout. Before any step, check the PR event, both repositories, head and base branches,
+workflow, job, head SHA, attempt and expiry against the local approval. For retries also pin the run ID.
+Reject mismatches by stopping the worker as in `scripts/runner-job-started.sh`. That script alone is for the
+persistent setting and does not check an individual approval. Keep the host's files, credentials and clipboard
+out of the guest.
 
 ### Persistent runner
 
