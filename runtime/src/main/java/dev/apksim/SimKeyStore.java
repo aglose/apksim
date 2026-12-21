@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.Key;
 import java.security.KeyFactory;
@@ -146,8 +147,15 @@ final class SimKeyStore {
         }
         p.setProperty(e.getKey(), v.toString());
       }
-      try (OutputStream out = Files.newOutputStream(file)) {
-        p.store(out, "apksim test keystore: keys in the clear");
+      // Written beside it and renamed: a save cut short leaves the last whole file, not a part of this one.
+      Path tmp = file.resolveSibling(file.getFileName() + Storage.tmpTag());
+      try {
+        try (OutputStream out = Files.newOutputStream(tmp)) {
+          p.store(out, "apksim test keystore: keys in the clear");
+        }
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } finally {
+        Files.deleteIfExists(tmp);
       }
     } catch (IOException | CertificateException e) {
       System.err.println("[apksim] cannot save the keystore: " + e);
