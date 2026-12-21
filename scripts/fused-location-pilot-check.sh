@@ -7,9 +7,10 @@
 #   2. Adapter enabled, no fix: FUSED#1 OK null avail=0.
 #   3. Synthetic fix via `location 37.7749 -122.4194` (fine+coarse): exact 37.77490,-122.41940 acc=5.0.
 #   4. Revoke ACCESS_FINE_LOCATION while fix is present (coarse-only): returns coarsened
-#      coordinates (NOT 37.77490,-122.41940) with acc=2000.0, matching Android's LocationFudger.
-#   5. Revoke ACCESS_COARSE_LOCATION too: FUSED#4 ERR SecurityException.
-#   6. Re-grant permissions + `location none`: FUSED#5 OK null avail=0.
+#      coordinates (NOT 37.77490,-122.41940) with acc=2000.0, matching Android's LocationFudger,
+#      plus date-line boundary checks at (80, +179.999) and (80, -179.999) (FUSED#4, FUSED#5).
+#   5. Revoke ACCESS_COARSE_LOCATION too: FUSED#6 ERR SecurityException.
+#   6. Re-grant permissions + `location none`: FUSED#7 OK null avail=0.
 #   7. Fresh enabled launch: FUSED#1 OK null avail=0 (no leaked fix across launches).
 #   8. Instrumentation journey (`--instrument --experimental-gms-location --location ...`):
 #      FusedLocationInstrumentTest passes under apksim --instrument.

@@ -153,6 +153,7 @@ find_java() {
   fi
 }
 # Resolves LIBS (space-free symlink to work/runtime/lib) and base CP (without trailing colon).
+EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 build_base_cp() {
   TMP="${TMPDIR:-/tmp}"
   LIBDIR="$ROOT/work/runtime/lib"
@@ -594,7 +595,6 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
   fi
 fi
 ENGINE=""  # not one from the environment: only --engine chooses another
-EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   case "$1" in
     # The activity to start instead of the first MAIN/LAUNCHER one: PKG/.Act, .Act, a full or simple class name;
@@ -787,7 +787,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --experimental-gms-location)
       EXP_JAR="$ROOT/work/experimental/gms-location.jar"
       [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-location: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
-      EXTRA+=("-Dapksim.experimental.gmsLocation=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; shift ;;
+      EXTRA+=("-Dapksim.experimental.gmsLocation=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; APK_AOT_OFF=1; shift ;;
     # Scripted BLE peripherals (dev.apksim.ble, docs/ble.md): a JSON file or a preset (heart-rate, battery). Repeatable.
     --ble) EXTRA+=("-Dapksim.ble.${BLE_N:-0}=$2"); BLE_N=$((${BLE_N:-0} + 1)); shift 2 ;;
     # Health Connect records to start with (dev.apksim.health, docs/health-connect.md): a JSON file or a preset (week).
