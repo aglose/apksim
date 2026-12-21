@@ -96,6 +96,8 @@ expect "external storage path" "$(text 'paths:')" '^paths: /storage/emulated/0 /
 expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
 # /proc/self/stat, which startup metrics open before the first frame (issue 1057): a Mac has none, the image's is the JVM's.
 expect "/proc/self/stat at app start" "$(text 'proc:')" '^proc: own pid, started with the process$'
+# Native libraries give up without these two (issue 1045); restart-check.py reads them again after a restart in place.
+expect "the processors' files" "$(text 'processors:')" '^processors: 0(-[0-9]+)?, [1-9][0-9]* in cpuinfo$'
 expect "MediaStore before" "$(text 'media:')" '^media: none$'
 # A seed of a key a device control owns does what the control does (fontscale; the last one given wins, also after
 # Host.run's setQualifiers), and is not kept for the next launch.

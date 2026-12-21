@@ -551,8 +551,9 @@ long linux_syscall(long n, long a, long b, long c, long d, long e, long f) {
     case 135:  // rt_sigprocmask
       if (d != 8) return -A_EINVAL;
       // With a `how` there is none of, a question whether the mask's address can be read (LLVM's libunwind, Abseil's
-      // AddressIsReadable): the kernel copies the mask before it looks at `how`.
-      if (b && (a < 0 || a > 2)) {
+      // AddressIsReadable): the kernel copies the mask before it looks at `how`, an int: the register's upper half is
+      // whatever the caller left there.
+      if (b && ((int)a < 0 || (int)a > 2)) {
         uint64_t mask;
         long to[2] = {(long)&mask, 8}, from[2] = {b, 8};
         return linux_syscall(270, getpid(), (long)to, 1, (long)from, 1, 0) == 8 ? -A_EINVAL : -A_EFAULT;

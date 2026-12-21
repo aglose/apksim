@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,11 +86,30 @@ const char *check_processors(void) {
   long fd = syscall(__NR_openat, AT_FDCWD, CPU "present", O_RDONLY);
   if (fd < 0 || syscall(__NR_read, fd, line, sizeof line) < 2) FAIL("the openat system call: errno %d", errno);
   close((int)fd);
+  // None of it is the app's to change, by any call.
+  int made = open(CPU "apksim-probe", O_WRONLY | O_CREAT, 0600);
+  if (made >= 0 || !unlink(CPU "online") || !rename(CPU "online", CPU "apksim-probe") || !mkdir(CPU "apksim-folder", 0700) || !rmdir(CPU "cpu0/topology") || access(CPU "online", R_OK)) FAIL("the processors' files can be changed");
   unsigned cpu = ~0u, node = ~0u;
   int at = sched_getcpu();
   if (at < 0 || at >= counts[0]) FAIL("sched_getcpu is %d", at);
   if (syscall(__NR_getcpu, &cpu, &node, NULL) || cpu >= (unsigned)counts[0] || node == ~0u) FAIL("getcpu is %u, node %u", cpu, node);
   return "ok";
+}
+
+// The kernel's files an app on any device may read and libraries do read: one that is missing here is a fault of the kind of
+// issues 1045 and 1057. Left out on purpose: /proc/self/maps and the like (storage-and-device.md says which and why).
+const char *check_kernel_files(void) {
+  static const char *const files[] = {
+      "/proc/cpuinfo", "/proc/meminfo", "/proc/self/cmdline", "/proc/self/comm", "/proc/self/stat", "/proc/self/statm", "/proc/self/status",
+      CPU "kernel_max", CPU "offline", CPU "online", CPU "possible", CPU "present", CPU "cpu0/topology/core_id",
+      CPU "cpu0/topology/core_siblings_list", CPU "cpu0/topology/physical_package_id", CPU "cpu0/topology/thread_siblings_list"};
+  static char text[1 << 18];
+  size_t at = 0;
+  err[0] = 0;
+  for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+    if (slurp(files[i], text, sizeof text) <= 0 && at < sizeof err) at += (size_t)snprintf(err + at, sizeof err - at, "%s%s", at ? ", " : "missing or empty: ", files[i]);
+  }
+  return at ? err : "ok";
 }
 
 // ---------------------------------------------------------------- the process's own memory
@@ -117,6 +137,9 @@ const char *check_own_memory(void) {
   errno = 0;
   if (syscall(__NR_rt_sigprocmask, ~0, two, NULL, 8L) != -1 || errno != EINVAL) FAIL("rt_sigprocmask of a good address: errno %d", errno);
   munmap(two, (size_t)page * 2);
+  // `how` is an int: what is above it in its register is not the kernel's to read.
+  uint64_t none = 0, was = 0;
+  if (syscall(__NR_rt_sigprocmask, 0x7700000000L | SIG_BLOCK, &none, &was, 8L)) FAIL("rt_sigprocmask, how with a dirty upper half: errno %d", errno);
   return "ok";
 }
 

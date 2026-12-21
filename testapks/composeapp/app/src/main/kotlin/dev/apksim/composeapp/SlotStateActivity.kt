@@ -58,6 +58,7 @@ class SlotStateActivity : ComponentActivity() {
       // A hardware state node read straight from /sys, as a camera privacy cover's app does (--sysfs, `sysfs` command).
       Text("sysfs: $sysfs")
       Text("proc: ${proc()}")
+      Text("processors: ${processors()}")
       Button(onClick = { sysfs = sysfs() }, Modifier.testTag("reread")) { Text("Reread") }
       Text("font scale: ${resources.configuration.fontScale}")
       Button(onClick = {
@@ -139,6 +140,13 @@ class SlotStateActivity : ComponentActivity() {
 
   /** /proc/self/stat as the app start read it (ComposeApp's static initializer and attachBaseContext), one answer if they agree. */
   private fun proc() = listOf(ComposeApp.statAtClassInit, ComposeApp.statAtAttach).map(::proc).distinct().joinToString(" / ")
+
+  /** The kernel's list of possible processors and how many /proc/cpuinfo has, as this process reads them: a Mac has neither file. */
+  private fun processors(): String = try {
+    "${File("/sys/devices/system/cpu/possible").readText().trim()}, ${File("/proc/cpuinfo").readLines().count { it.startsWith("processor\t") }} in cpuinfo"
+  } catch (e: java.io.IOException) {
+    "missing (${e.message})"
+  }
 
   /** Whose [stat] is, and whether its start is this process's. */
   private fun proc(stat: String?): String {

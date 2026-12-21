@@ -99,7 +99,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - The processors' files (Mac only; Linux has its own): `/sys/devices/system/cpu` goes the same way as `/proc` (`kernels` in `devicepaths.c`; issue 1045; why,
     native.md), from the same moment and with the same refusals. `possible`, `present`, `online`, `offline`, `kernel_max` and `cpuN/topology/` (one package,
     no hyperthreads) hold their text, as it never changes: they are written in `device-proc/sys` at the first look at one of them, so a launch that reads
-    none pays nothing, and written again by a cold restart's JVM, which has the last one's PID and folder. `online` lists the processors of
+    none pays nothing, and written again by a cold restart's JVM, which has the last one's PID and folder (`restart-check.py`). `online` lists the processors of
     `/proc/cpuinfo`, which are `Runtime.availableProcessors()`; `possible` and `present` list `sysconf`'s, which `sched_getcpu` stays below. They are the same
     but under `-XX:ActiveProcessorCount`: then the files call the rest offline, while native code's `sysconf` still counts all as online. A `--sysfs` value for
     one of these paths wins in Java code. The features in `/proc/cpuinfo` are those of `/proc/self/auxv` (`bionic.c` `open_auxv`): keep them the same.

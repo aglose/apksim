@@ -300,7 +300,7 @@ what Flutter's engine and Dart need first (`pipe2`, `eventfd`, epoll level-trigg
 properties, CPU affinity; libandroid's asset calls, `assets`; native.md), ioctl's FIOCLEX with a stale third
 argument, bionic-only fortify calls, h_errno and ATrace (`ioctl`, `bionicExtras`), overloads bound by their long JNI
 names with a nested class in the signature (`overloaded`), bionic's structs (guard bytes after each), flags, signal and
-resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`), the processors' files,
+resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`), the processors' files and the kernel's others,
 `process_vm_readv` and `nftw` (`processorfixture.c`),
 imports nothing implements (`missingfixture.c`, a library of its own), JNI `IsAssignableFrom`'s argument order (`assignable`), and `onloadfixture.c`'s pair (a library loaded
 first as another's DT_NEEDED, then by the app: its JNI_OnLoad must run; `nativeLibraryDir` and `mapLibraryName` as
