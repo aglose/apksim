@@ -179,6 +179,9 @@ only the 6-arg `WorkSource` overload), enforcing the AOSP null checks and forwar
 `apksim://composeapp/trips?overlay=1` adds an empty, non-focusable overlay window after the activity's window (issue 123); `?overlay=full` adds a full-screen `FLAG_NOT_TOUCHABLE` one (issue 323: a window flagged so takes no touch or wheel, inside it or not, as InputDispatcher decides; `ci-smoke.sh` taps through it);
 `scripts/overlay-input-check.py PORT` types into the Trip note field under it over `--control` and expects "ab", so typing
 that reaches the wrong window fails it (`keyTarget` in `Host`: keys go to the topmost shown, sized, focusable window).
+`apksim://frame-order` (`FrameOrderActivity`) shows whether a frame's drawing comes before the messages posted while the
+frame ran (issue 1079), for a Compose text set in one step and for a View, and that a view which asks for its next
+draw from `onDraw` is drawn once a frame (`scripts/frame-order-check.sh PORT`, in `ci-smoke.sh`; host.md `Host.recordIfRunning`).
 `apksim://popup-trace` opens `PopupTraceActivity`: "Trace twice" begins one Trace async section twice, and dragging
 its slider leaves a non-focusable value Popup up, which a tap on "Tap me" outside it must not reach (`ci-smoke.sh`
 drives it; `PopupTouchTest` in a test run). The tap also gives the popup ACTION_OUTSIDE, so its `onDismissRequest` runs once ("outside: 1"). "Open menu" shows a framework PopupMenu, whose rows

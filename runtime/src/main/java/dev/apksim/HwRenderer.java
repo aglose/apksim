@@ -131,13 +131,39 @@ final class HwRenderer {
     if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.recordOnly");
     try {
       for (View root : roots) {
-        if (!drawn(root)) continue;
-        DrawingTime.stamp(root);
-        displayList(root);
+        if (drawn(root)) recording(root);
       }
+      recorded.clear();
     } finally {
       if (tracing) dev.apksim.trace.PerfettoTracer.endSection("gfx");
     }
+  }
+
+  /** The windows recorded in their own traversals since the last frame, with their display lists. */
+  private final java.util.Map<View, RenderNode> recorded = new java.util.WeakHashMap<>();
+
+  /** Records a window's display list in its traversal ({@link Host#recordIfRunning}), for the next frame to show. */
+  void record(View root) {
+    DrawingTime.stamp(root);
+    recorded.put(root, displayList(root));
+  }
+
+  /** Whether the window was recorded in its traversal and no frame has shown that yet. */
+  boolean recorded(View root) {
+    return recorded.containsKey(root);
+  }
+
+  /**
+   * What a frame draws of the window: the recording its traversal made, else one made now. A window recorded in its
+   * traversal is not recorded again when it is dirty by now (a view that invalidates itself in its onDraw, or a message
+   * that ran since): its views would draw twice a frame, and an animation that steps in onDraw run at twice its speed.
+   * That change has the next traversal, as on a device.
+   */
+  private RenderNode recording(View root) {
+    RenderNode node = recorded.get(root);
+    if (node != null && node.hasDisplayList() && node.getWidth() == root.getWidth() && node.getHeight() == root.getHeight()) return node;
+    DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
+    return displayList(root);
   }
 
   /**
@@ -199,11 +225,11 @@ final class HwRenderer {
       }
       int[] at = placer.position(root);
       c.translate(at[0], at[1]);
-      DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
-      c.drawRenderNode(displayList(root));
+      c.drawRenderNode(recording(root));
       c.restoreToCount(save);
     }
     rootNode.endRecording();
+    recorded.clear();
     // Layers with a runtime-shader RenderEffect over their content: rasterize that content and run the shader
     // on Metal now, so HWUI only draws the result (see GpuRenderNode).
     dev.apksim.gpu.GpuRenderNode.beforeSync();

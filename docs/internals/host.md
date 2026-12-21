@@ -75,7 +75,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
-- `Host.dispatchOnDraw`: each window about to be drawn gets `ViewTreeObserver.dispatchOnDraw`, as from
+- `Host.recordIfRunning` (issue 1079): a window's display list is recorded at the end of its traversal, where
+  ViewRootImpl draws it (`ShadowSimViewRootImpl.draw`), so its views' draw code runs inside the Choreographer's frame. On a device
+  the whole frame (callbacks, measure, layout, draw) is one message of the main looper, before any the frame posted. The
+  loop renders only once the looper has nothing due, and the recording used to happen there, after those messages:
+  Compose lays out a node whose size cannot change its window's in the draw (`AndroidComposeView.dispatchDraw`; a text
+  field in a fixed-size `ComposeView`), so an effect the recomposition started read the `TextLayoutResult` of the text
+  before, and `getCursorRect` threw. A View's `onDraw` came after a message posted beside its `invalidate()` too.
+  `Host.render` still rasterizes in the loop, and shows a window as its traversal recorded it (`HwRenderer.recording`), even
+  when it is dirty again: a view that invalidates itself in `onDraw`, or from a message its `onDraw` posts, would
+  otherwise draw twice a frame. That change has the next vsync's traversal. A window dirtied outside a traversal is
+  recorded by `render` as before. Checked by `scripts/frame-order-check.sh` on `apksim://frame-order` (`ci-smoke.sh`) and, in
+  a test run, which always drew in the traversal, by `FrameOrderTest`. Not compared with a device here: the issue's log
+  from an emulator gives the order for the text. A message that removes a view right after the frame still shows in
+  that frame (its display list goes with it), one frame early, as before.
+- `Host.dispatchOnDraw`: each window about to be drawn (in its traversal, or by `render`) gets `ViewTreeObserver.dispatchOnDraw`, as from
   ViewRootImpl.draw, which never reaches its own call here (its surface is not valid). Without it `OnDrawListener`s
   never ran, and androidx's ComponentActivity, whose `FullyDrawnReporter` (`ReportDrawnWhen`) waits for one, never
   called `reportFullyDrawn`. Running instances only: a test run does not draw frames through Host. Checked by
