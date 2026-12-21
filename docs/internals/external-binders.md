@@ -12,8 +12,14 @@ synthetic package/service visibility on `PackageManager`:
   `PackageInfo` (preserving signing certificates and the higher `longVersionCode`) plus activities
   and services on `ShadowPackageManager`, so independent subsystems targeting the same external
   package (for example `com.google.android.gms` or `com.android.vending`) do not clobber each other.
-- **Fast path:** `ExternalBinders.hasEntries()` is a single volatile boolean (`false` on ordinary
-  launches and standby JVMs), so `TestActivities` and `ShadowSimPackageManager` allocate nothing
-  and do no extra work unless an external binder is registered.
-- **Reset:** `ExternalBinders.resetConnections()` drops active bindings between test runs while
-  keeping registered factories; `ExternalBinders.clear()` clears everything for isolated unit tests.
+- **Fast path & lazy allocation:** `ExternalBinders.hasEntries()` is a single volatile boolean
+  (`false` on ordinary launches and standby JVMs), and all internal registry collections remain
+  `null` until the first registration, so `TestActivities` and `ShadowSimPackageManager` allocate
+  nothing and do no extra work unless an external binder is registered.
+- **Per-binding delivery:** each `bind` records a fresh token for the `ServiceConnection`, so
+  unbinding and rebinding the same connection before a queued callback runs never delivers the
+  stale binder.
+- **Reset & instrumentation teardown:** `SimRunner.SimTestEnvironment.resetState()` calls
+  `ExternalBinders.clear()` (only if `ExternalBinders` was loaded), clearing registrations,
+  synthetic package tracking, and active bindings between tests in the same JVM.
+  `ExternalBinders.resetConnections()` drops active bindings while keeping registered factories.

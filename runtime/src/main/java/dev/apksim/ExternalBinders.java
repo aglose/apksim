@@ -41,12 +41,55 @@ public final class ExternalBinders {
       Predicate<Intent> matcher,
       Function<Intent, IBinder> factory) {}
 
-  private static final List<Entry> ENTRIES = new CopyOnWriteArrayList<>();
-  private static final Map<String, PackageInfo> SYNTHETIC_PACKAGES = new ConcurrentHashMap<>();
-  private static final Set<ServiceConnection> ACTIVE_CONNECTIONS = ConcurrentHashMap.newKeySet();
+  private static final Object LOCK = new Object();
+  private static volatile CopyOnWriteArrayList<Entry> entries;
+  private static volatile ConcurrentHashMap<String, PackageInfo> syntheticPackages;
+  private static volatile ConcurrentHashMap<ServiceConnection, Object> activeBindings;
   private static volatile boolean hasEntries;
 
   private ExternalBinders() {}
+
+  private static CopyOnWriteArrayList<Entry> entriesForWrite() {
+    CopyOnWriteArrayList<Entry> list = entries;
+    if (list == null) {
+      synchronized (LOCK) {
+        list = entries;
+        if (list == null) {
+          list = new CopyOnWriteArrayList<>();
+          entries = list;
+        }
+      }
+    }
+    return list;
+  }
+
+  private static ConcurrentHashMap<String, PackageInfo> syntheticPackagesForWrite() {
+    ConcurrentHashMap<String, PackageInfo> map = syntheticPackages;
+    if (map == null) {
+      synchronized (LOCK) {
+        map = syntheticPackages;
+        if (map == null) {
+          map = new ConcurrentHashMap<>();
+          syntheticPackages = map;
+        }
+      }
+    }
+    return map;
+  }
+
+  private static ConcurrentHashMap<ServiceConnection, Object> activeBindingsForWrite() {
+    ConcurrentHashMap<ServiceConnection, Object> map = activeBindings;
+    if (map == null) {
+      synchronized (LOCK) {
+        map = activeBindings;
+        if (map == null) {
+          map = new ConcurrentHashMap<>();
+          activeBindings = map;
+        }
+      }
+    }
+    return map;
+  }
 
   /** Fast-path guard: {@code false} on ordinary launches and standby JVMs with no external binders. */
   public static boolean hasEntries() {
@@ -65,7 +108,7 @@ public final class ExternalBinders {
     if (matcher == null || factory == null) {
       throw new IllegalArgumentException("matcher and factory are required");
     }
-    ENTRIES.add(new Entry(component, matcher, factory));
+    entriesForWrite().add(new Entry(component, matcher, factory));
     hasEntries = true;
   }
 
@@ -84,7 +127,7 @@ public final class ExternalBinders {
     if (app == null) throw new IllegalArgumentException("app is required");
     ShadowPackageManager spm = shadowOf(app.getPackageManager());
     if (info != null && info.packageName != null) {
-      PackageInfo existing = SYNTHETIC_PACKAGES.putIfAbsent(info.packageName, info);
+      PackageInfo existing = syntheticPackagesForWrite().putIfAbsent(info.packageName, info);
       if (existing == null) {
         spm.installPackage(info);
       } else {
@@ -132,7 +175,9 @@ public final class ExternalBinders {
    */
   static int bind(Intent intent, Executor executor, ServiceConnection connection) {
     if (!hasEntries || intent == null || connection == null) return NOT_HANDLED;
-    for (Entry e : ENTRIES) {
+    CopyOnWriteArrayList<Entry> list = entries;
+    if (list == null) return NOT_HANDLED;
+    for (Entry e : list) {
       if (!e.matcher.test(intent)) continue;
       IBinder binder = e.factory.apply(intent);
       if (binder == null) return REFUSED;
@@ -142,9 +187,11 @@ public final class ExternalBinders {
         cn = new ComponentName(pkg, pkg + ".ExternalService");
       }
       final ComponentName boundComponent = cn;
-      ACTIVE_CONNECTIONS.add(connection);
+      final Object bindingToken = new Object();
+      activeBindingsForWrite().put(connection, bindingToken);
       Runnable deliver = () -> {
-        if (ACTIVE_CONNECTIONS.contains(connection)) {
+        ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
+        if (active != null && active.get(connection) == bindingToken) {
           connection.onServiceConnected(boundComponent, binder);
         }
       };
@@ -161,13 +208,16 @@ public final class ExternalBinders {
   /** Unbinds {@code connection} if it was bound via {@link #bind}; returns {@code true} if owned here. */
   static boolean unbind(ServiceConnection connection) {
     if (!hasEntries || connection == null) return false;
-    return ACTIVE_CONNECTIONS.remove(connection);
+    ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
+    return active != null && active.remove(connection) != null;
   }
 
   /** Returns the first matching {@link ResolveInfo} for {@code PackageManager.resolveService}, or {@code null}. */
   public static ResolveInfo resolveService(Intent intent) {
     if (!hasEntries || intent == null) return null;
-    for (Entry e : ENTRIES) {
+    CopyOnWriteArrayList<Entry> list = entries;
+    if (list == null) return null;
+    for (Entry e : list) {
       if (e.component != null && e.matcher.test(intent)) {
         return toResolveInfo(e.component);
       }
@@ -178,9 +228,11 @@ public final class ExternalBinders {
   /** Returns all matching {@link ResolveInfo} entries for {@code PackageManager.queryIntentServices}. */
   public static List<ResolveInfo> queryIntentServices(Intent intent) {
     if (!hasEntries || intent == null) return List.of();
+    CopyOnWriteArrayList<Entry> list = entries;
+    if (list == null) return List.of();
     List<ResolveInfo> out = null;
     Set<ComponentName> seen = null;
-    for (Entry e : ENTRIES) {
+    for (Entry e : list) {
       if (e.component != null && e.matcher.test(intent)) {
         if (out == null) {
           out = new ArrayList<>(2);
@@ -196,15 +248,27 @@ public final class ExternalBinders {
 
   /** Drops active service connections (e.g. between tests) while keeping registered factories. */
   public static void resetConnections() {
-    ACTIVE_CONNECTIONS.clear();
+    ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
+    if (active != null) active.clear();
   }
 
   /** Clears all registrations, synthetic package tracking, and active connections (for tests). */
   public static void clear() {
-    ENTRIES.clear();
-    SYNTHETIC_PACKAGES.clear();
-    ACTIVE_CONNECTIONS.clear();
-    hasEntries = false;
+    synchronized (LOCK) {
+      if (entries != null) {
+        entries.clear();
+        entries = null;
+      }
+      if (syntheticPackages != null) {
+        syntheticPackages.clear();
+        syntheticPackages = null;
+      }
+      if (activeBindings != null) {
+        activeBindings.clear();
+        activeBindings = null;
+      }
+      hasEntries = false;
+    }
   }
 
   private static ResolveInfo toResolveInfo(ComponentName component) {
@@ -219,19 +283,25 @@ public final class ExternalBinders {
   }
 
   /**
-   * {@code selftest external-binders}: verifies lazy registration, {@code PackageManager} service
-   * discovery, multi-caller synthetic package merging, {@code Context.bindService}/{@code unbindService},
-   * null-binder failure handling, and clean reset inside a live {@code apksim} instance.
+   * {@code selftest external-binders}: verifies lazy allocation, lazy registration,
+   * {@code PackageManager} service discovery, multi-caller synthetic package merging,
+   * {@code Context.bindService}/{@code unbindService}, null-binder failure handling,
+   * per-binding callback isolation across rebind, and clean reset inside a live {@code apksim} instance.
    */
   static String selftest(Application app) {
     try {
       if (hasEntries()) return "fail: expected hasEntries=false on ordinary launch";
+      if (entries != null || syntheticPackages != null || activeBindings != null) {
+        return "fail: collections allocated before first registration";
+      }
 
       String pkg = "com.example.extbinders";
       ComponentName svcA = new ComponentName(pkg, pkg + ".ServiceA");
       ComponentName svcB = new ComponentName(pkg, pkg + ".ServiceB");
+      ComponentName svcC = new ComponentName(pkg, pkg + ".ServiceC");
       String actA = pkg + ".ACTION_A";
       String actB = pkg + ".ACTION_B";
+      String actC = pkg + ".ACTION_C";
 
       // Caller 1 registers package with signature + v100 and ServiceA
       PackageInfo p1 = new PackageInfo();
@@ -265,16 +335,19 @@ public final class ExternalBinders {
       if (merged.signatures == null || merged.signatures.length == 0) return "fail: merged signatures lost";
 
       java.util.concurrent.atomic.AtomicInteger factoryCalls = new java.util.concurrent.atomic.AtomicInteger();
-      android.os.Binder expectedBinder = new android.os.Binder();
+      android.os.Binder expectedBinderA = new android.os.Binder();
+      android.os.Binder expectedBinderC = new android.os.Binder();
       register(svcA, i -> actA.equals(i.getAction()), i -> {
         factoryCalls.incrementAndGet();
-        return expectedBinder;
+        return expectedBinderA;
       });
       register(svcB, i -> actB.equals(i.getAction()), i -> null);
+      register(svcC, i -> actC.equals(i.getAction()), i -> expectedBinderC);
 
-      // PackageManager discovery must find both services without invoking lazy factories
+      // PackageManager discovery must find registered services without invoking lazy factories
       Intent intentA = new Intent(actA);
       Intent intentB = new Intent(actB);
+      Intent intentC = new Intent(actC);
       if (app.getPackageManager().resolveService(intentA, 0) == null) return "fail: resolveService(A) null";
       if (app.getPackageManager().queryIntentServices(intentA, 0).size() != 1) return "fail: queryIntentServices(A) != 1";
       if (app.getPackageManager().resolveService(intentB, 0) == null) return "fail: resolveService(B) null";
@@ -293,7 +366,7 @@ public final class ExternalBinders {
       boolean okA = app.bindService(intentA, android.content.Context.BIND_AUTO_CREATE, Runnable::run, connA);
       if (!okA) return "fail: bindService(A) returned false";
       if (factoryCalls.get() != 1) return "fail: factoryCalls=" + factoryCalls.get();
-      if (boundBinder.get() != expectedBinder || !svcA.equals(boundComp.get())) return "fail: wrong binder/component";
+      if (boundBinder.get() != expectedBinderA || !svcA.equals(boundComp.get())) return "fail: wrong binder/component";
       app.unbindService(connA);
 
       // bindService(B) where factory returns null must fail cleanly with false and no callback
@@ -305,9 +378,37 @@ public final class ExternalBinders {
       boolean okB = app.bindService(intentB, android.content.Context.BIND_AUTO_CREATE, Runnable::run, connB);
       if (okB || calledB.get()) return "fail: null-binder bindService should return false without callback";
 
+      // Rebind race: bind A -> unbind -> bind C with the same ServiceConnection before draining executor.
+      // Both callbacks are queued, then drained; only C may reach the client.
+      List<Runnable> queued = new ArrayList<>();
+      List<ComponentName> deliveredComps = new ArrayList<>();
+      List<IBinder> deliveredBinders = new ArrayList<>();
+      ServiceConnection reused = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+          deliveredComps.add(name);
+          deliveredBinders.add(service);
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {}
+      };
+      if (!app.bindService(intentA, android.content.Context.BIND_AUTO_CREATE, queued::add, reused)) {
+        return "fail: rebind bindService(A) returned false";
+      }
+      app.unbindService(reused);
+      if (!app.bindService(intentC, android.content.Context.BIND_AUTO_CREATE, queued::add, reused)) {
+        return "fail: rebind bindService(C) returned false";
+      }
+      if (queued.size() != 2) return "fail: expected 2 queued callbacks, got " + queued.size();
+      for (Runnable r : queued) r.run();
+      if (deliveredComps.size() != 1 || !svcC.equals(deliveredComps.get(0)) || deliveredBinders.get(0) != expectedBinderC) {
+        return "fail: rebind delivered " + deliveredComps;
+      }
+      app.unbindService(reused);
+
       clear();
-      if (hasEntries()) return "fail: hasEntries still true after clear()";
-      return "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok";
+      if (hasEntries() || entries != null || syntheticPackages != null || activeBindings != null) {
+        return "fail: state not cleared after clear()";
+      }
+      return "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok rebind=ok";
     } catch (Throwable t) {
       clear();
       return "fail: " + t;

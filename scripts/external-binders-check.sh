@@ -23,5 +23,24 @@ done
 
 OUT="$(python3 "$ROOT/scripts/drive.py" "$PORT" 'selftest external-binders')"
 echo "$OUT"
-grep -q "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok" <<<"$OUT"
+grep -q "ok external-binders merged=200 lazy=1 bind=ok nullFail=ok rebind=ok" <<<"$OUT"
+
+echo "=== Two-test instrumentation isolation in one JVM ==="
+CP="$ROOT/work/apksim.jar:$ROOT/work/runtime/android-all-flat.jar:$(ls "$ROOT"/work/runtime/lib/*.jar | grep -v nativeruntime-dist | grep -v android-all-instrumented- | tr '\n' ':')"
+mkdir -p "$TMP/iso"
+"$JDK/bin/javac" --release 22 -cp "$CP" -d "$TMP/iso" "$ROOT/scripts/ExternalBindersIsolationTest.java"
+ISO_OUT="$("$JDK/bin/java" --enable-native-access=ALL-UNNAMED \
+  --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
+  --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED \
+  --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED \
+  --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-opens=java.base/jdk.internal.access=ALL-UNNAMED \
+  --add-exports=java.base/sun.net.www.protocol.jar=ALL-UNNAMED --add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED \
+  --add-opens=java.base/jdk.internal.loader=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
+  -Dapksim.root="$ROOT" -Dapksim.runtime="$ROOT/work/runtime" \
+  -Dapksim.qualifiers="w411dp-h891dp-xhdpi" \
+  -Dapksim.cacheRoot="$TMP/cache" -Dapksim.dataRoot="$TMP/data" \
+  -Djava.awt.headless=true \
+  -cp "$TMP/iso:$CP" ExternalBindersIsolationTest "$APK")"
+echo "$ISO_OUT"
+grep -q "ok external-binders-isolation tests=2" <<<"$ISO_OUT"
 echo "external-binders-check: ALL PASSED"
