@@ -22,10 +22,18 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -115,13 +123,15 @@ public final class GmsWearablePlugin implements ApksimPlugin {
   private final List<IBinder> liveListeners = new CopyOnWriteArrayList<>();
   private final AtomicInteger nextRequestId = new AtomicInteger(1);
 
-  private volatile ServerSocket brokerServer;
+  private volatile ServerSocketChannel brokerServer;
+  private volatile Path ownedUnixSocket;
+  private volatile String brokerEndpointDesc = "none";
   private final List<PrintWriter> brokerClients = new CopyOnWriteArrayList<>();
-  private volatile Socket peerSocket;
+  private volatile SocketChannel peerChannel;
   private volatile PrintWriter peerOut;
   private volatile boolean running;
 
-  public static final int DEFAULT_BROKER_PORT = 17420;
+  public static final int DEFAULT_TCP_PORT = 17420;
 
   @Override
   public String id() {
@@ -143,23 +153,27 @@ public final class GmsWearablePlugin implements ApksimPlugin {
 
     String brokerListen = ctx.options().get("brokerListen");
     String brokerConnect = ctx.options().getOrDefault("broker", ctx.scenePeerSocket());
+    String pairName = ctx.options().get("pair");
     boolean listenOff = "off".equalsIgnoreCase(brokerListen) || "none".equalsIgnoreCase(brokerListen);
     boolean connectOff = "off".equalsIgnoreCase(brokerConnect) || "none".equalsIgnoreCase(brokerConnect);
     boolean explicitListen = brokerListen != null && !brokerListen.isEmpty() && !listenOff;
     boolean explicitConnect = brokerConnect != null && !brokerConnect.isEmpty() && !connectOff;
 
     if (explicitListen) {
-      startBroker(Integer.parseInt(brokerListen), false);
+      startBroker(parseEndpoint(brokerListen, true), false);
     } else if (!explicitConnect && !listenOff && !connectOff) {
-      // Default: the mobile (phone) apksim hosts the loopback broker, and the watch connects to it.
+      // Default: project-scoped Unix domain socket hosted by the mobile (phone) apksim;
+      // watch connects/reconnects automatically. Use broker=tcp or brokerListen=tcp:PORT for TCP.
+      BrokerEndpoint def = BrokerEndpoint.unix(defaultUnixSocketPath(pairName));
       if ("watch".equals(role)) {
-        connectToBroker("127.0.0.1:" + DEFAULT_BROKER_PORT);
+        connectToBroker(def);
       } else {
-        startBroker(DEFAULT_BROKER_PORT, true);
+        startBroker(def, true);
       }
     }
-    if (explicitConnect && brokerConnect.contains(":")) {
-      connectToBroker(brokerConnect);
+    if (explicitConnect) {
+      BrokerEndpoint ep = parseEndpoint(brokerConnect, false);
+      if (ep != null) connectToBroker(ep);
     }
 
     RemoteInteractionsManager.setCompanionTransport(new RemoteInteractionsManager.CompanionTransport() {
@@ -184,8 +198,16 @@ public final class GmsWearablePlugin implements ApksimPlugin {
   public void onShutdown() {
     running = false;
     RemoteInteractionsManager.setCompanionTransport(null);
-    closeQuietly(peerSocket);
+    closeQuietly(peerChannel);
     closeQuietly(brokerServer);
+    Path sock = ownedUnixSocket;
+    ownedUnixSocket = null;
+    if (sock != null) {
+      try {
+        Files.deleteIfExists(sock);
+      } catch (IOException ignored) {
+      }
+    }
   }
 
   private boolean isPeerConnected() {
@@ -237,25 +259,160 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     return cn != null && COMPONENT.equals(cn);
   }
 
-  private void startBroker(int port, boolean bestEffort) throws IOException {
+  private record BrokerEndpoint(boolean isUnix, Path unixPath, String host, int port) {
+    static BrokerEndpoint unix(Path p) {
+      return new BrokerEndpoint(true, p, null, 0);
+    }
+
+    static BrokerEndpoint tcp(String host, int port) {
+      return new BrokerEndpoint(false, null, host, port);
+    }
+
+    SocketAddress address() throws IOException {
+      if (isUnix) return UnixDomainSocketAddress.of(unixPath);
+      return new InetSocketAddress(
+          "127.0.0.1".equals(host) || "localhost".equals(host) ? InetAddress.getLoopbackAddress() : InetAddress.getByName(host),
+          port);
+    }
+
+    String describe() {
+      return isUnix ? "unix:" + unixPath : "tcp:" + host + ":" + port;
+    }
+  }
+
+  private static BrokerEndpoint parseEndpoint(String raw, boolean listen) {
+    String s = raw.trim();
+    if (s.startsWith("unix:")) {
+      return BrokerEndpoint.unix(Path.of(s.substring("unix:".length())));
+    }
+    if (s.equalsIgnoreCase("tcp")) {
+      return BrokerEndpoint.tcp("127.0.0.1", DEFAULT_TCP_PORT);
+    }
+    if (s.startsWith("tcp:")) {
+      String rest = s.substring("tcp:".length());
+      int colon = rest.lastIndexOf(':');
+      if (colon > 0) {
+        return BrokerEndpoint.tcp(rest.substring(0, colon), Integer.parseInt(rest.substring(colon + 1)));
+      }
+      return BrokerEndpoint.tcp("127.0.0.1", Integer.parseInt(rest));
+    }
+    if (s.startsWith("/") || s.startsWith("./") || s.endsWith(".sock")) {
+      return BrokerEndpoint.unix(Path.of(s));
+    }
+    if (listen && s.matches("\\d+")) {
+      return BrokerEndpoint.tcp("127.0.0.1", Integer.parseInt(s));
+    }
+    int colon = s.lastIndexOf(':');
+    if (colon > 0) {
+      return BrokerEndpoint.tcp(s.substring(0, colon), Integer.parseInt(s.substring(colon + 1)));
+    }
+    return BrokerEndpoint.unix(Path.of(s));
+  }
+
+  /**
+   * Computes a short, project-scoped Unix socket path under {@code /tmp/apksim-wear-<user>/}
+   * (outside {@code $HOME} so macOS {@code sandbox-exec} allows it, never dirties {@code git status},
+   * and stays well under macOS's 104-byte {@code sun_path} limit).
+   */
+  private static Path defaultUnixSocketPath(String pairName) {
+    String user = System.getProperty("user.name", "user").replaceAll("[^a-zA-Z0-9._-]", "_");
+    Path base = Files.isDirectory(Path.of("/tmp")) && Files.isWritable(Path.of("/tmp"))
+        ? Path.of("/tmp", "apksim-wear-" + user)
+        : Path.of(System.getProperty("java.io.tmpdir", "/tmp"), "apksim-wear-" + user);
+    if (pairName != null && !pairName.isEmpty()) {
+      String clean = pairName.replaceAll("[^a-zA-Z0-9._-]", "_");
+      if (clean.length() > 32) clean = clean.substring(0, 32);
+      return base.resolve("pair-" + clean + ".sock");
+    }
+    Path cwd = Path.of(System.getProperty("apksim.cwd", System.getProperty("user.dir", "."))).toAbsolutePath().normalize();
+    Path projectRoot = findProjectRoot(cwd);
+    String slug = projectRoot.getFileName() != null ? projectRoot.getFileName().toString() : "default";
+    slug = slug.replaceAll("[^a-zA-Z0-9._-]", "_");
+    if (slug.length() > 20) slug = slug.substring(0, 20);
+    String hash = shortHash(projectRoot.toString());
+    return base.resolve(slug + "-" + hash + ".sock");
+  }
+
+  private static Path findProjectRoot(Path start) {
+    Path cur = start;
+    while (cur != null) {
+      if (Files.exists(cur.resolve(".git"))
+          || Files.exists(cur.resolve("settings.gradle.kts"))
+          || Files.exists(cur.resolve("settings.gradle"))
+          || Files.exists(cur.resolve("build.gradle.kts"))
+          || Files.exists(cur.resolve("build.gradle"))
+          || Files.exists(cur.resolve("MODULE.bazel"))
+          || Files.exists(cur.resolve("WORKSPACE"))) {
+        return cur;
+      }
+      cur = cur.getParent();
+    }
+    return start;
+  }
+
+  private static String shortHash(String input) {
+    try {
+      byte[] d = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
+      StringBuilder sb = new StringBuilder(8);
+      for (int i = 0; i < 4; i++) sb.append(String.format("%02x", d[i] & 0xff));
+      return sb.toString();
+    } catch (Exception e) {
+      return Integer.toHexString(input.hashCode());
+    }
+  }
+
+  private static boolean isUnixSocketAlive(Path p) {
+    if (!Files.exists(p)) return false;
+    try (SocketChannel probe = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+      probe.connect(UnixDomainSocketAddress.of(p));
+      return true;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  private void startBroker(BrokerEndpoint ep, boolean bestEffort) throws IOException {
     running = true;
     try {
-      brokerServer = new ServerSocket(port, 50, java.net.InetAddress.getLoopbackAddress());
+      ServerSocketChannel ssc;
+      if (ep.isUnix()) {
+        Path p = ep.unixPath();
+        if (p.getParent() != null) Files.createDirectories(p.getParent());
+        if (Files.exists(p)) {
+          if (isUnixSocketAlive(p)) {
+            if (bestEffort) {
+              System.err.println("[gms-wearable] broker already active at " + ep.describe());
+              return;
+            }
+            throw new IOException("broker already active at " + p);
+          }
+          Files.deleteIfExists(p);
+        }
+        ssc = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        ssc.bind(ep.address());
+        ownedUnixSocket = p;
+      } else {
+        ssc = ServerSocketChannel.open(StandardProtocolFamily.INET);
+        ssc.socket().setReuseAddress(true);
+        ssc.bind(ep.address());
+      }
+      brokerServer = ssc;
+      brokerEndpointDesc = ep.describe();
     } catch (IOException e) {
       if (bestEffort) {
-        System.err.println("[gms-wearable] default broker port " + port + " already in use: " + e.getMessage());
+        System.err.println("[gms-wearable] default broker " + ep.describe() + " unavailable: " + e.getMessage());
         return;
       }
       throw e;
     }
     Thread accept = new Thread(() -> {
-      while (running && !brokerServer.isClosed()) {
+      while (running && brokerServer != null && brokerServer.isOpen()) {
         try {
-          Socket s = brokerServer.accept();
-          PrintWriter pw = new PrintWriter(s.getOutputStream(), true, StandardCharsets.UTF_8);
+          SocketChannel ch = brokerServer.accept();
+          PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
           brokerClients.add(pw);
           RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_AVAILABLE);
-          Thread reader = new Thread(() -> readLoop(s, pw, true), "apksim-wearable-broker-client");
+          Thread reader = new Thread(() -> readLoop(ch, pw, true), "apksim-wearable-broker-client");
           reader.setDaemon(true);
           reader.start();
         } catch (IOException e) {
@@ -267,23 +424,21 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     accept.start();
   }
 
-  private void connectToBroker(String hostPort) {
-    String[] parts = hostPort.split(":");
-    String host = parts[0];
-    int port = Integer.parseInt(parts[1]);
+  private void connectToBroker(BrokerEndpoint ep) {
     running = true;
+    brokerEndpointDesc = ep.describe();
     Thread t = new Thread(() -> {
       int attempts = 0;
       while (running) {
         try {
-          Socket s = new Socket();
-          s.connect(new InetSocketAddress(host, port), 1000);
+          SocketChannel ch = SocketChannel.open(ep.isUnix() ? StandardProtocolFamily.UNIX : StandardProtocolFamily.INET);
+          ch.connect(ep.address());
           attempts = 0;
-          peerSocket = s;
-          peerOut = new PrintWriter(s.getOutputStream(), true, StandardCharsets.UTF_8);
+          peerChannel = ch;
+          peerOut = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
           RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_AVAILABLE);
-          readLoop(s, peerOut, false);
-          peerSocket = null;
+          readLoop(ch, peerOut, false);
+          peerChannel = null;
           peerOut = null;
           RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_UNAVAILABLE);
         } catch (IOException e) {
@@ -301,8 +456,8 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     t.start();
   }
 
-  private void readLoop(Socket s, PrintWriter sender, boolean relay) {
-    try (BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8))) {
+  private void readLoop(SocketChannel ch, PrintWriter sender, boolean relay) {
+    try (BufferedReader br = new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8))) {
       String line;
       while (running && (line = br.readLine()) != null) {
         if (relay) {
@@ -315,7 +470,7 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     } catch (IOException ignored) {
     } finally {
       brokerClients.remove(sender);
-      closeQuietly(s);
+      closeQuietly(ch);
     }
   }
 
@@ -431,6 +586,7 @@ public final class GmsWearablePlugin implements ApksimPlugin {
   private String handleCommand(String[] a) {
     if (a.length < 2 || "status".equals(a[1])) {
       return "wearable node=" + nodeId + " peer=" + peerNodeId + " connected=" + isPeerConnected()
+          + " broker=" + brokerEndpointDesc
           + " listeners=" + liveListeners.size()
           + " messages=" + receivedMessages.size() + " data=" + dataItems.size()
           + " caps=" + capabilities.size();

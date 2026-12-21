@@ -45,8 +45,11 @@ with zero startup or memory regression on ordinary phone launches and standby JV
    `--plugin gms-wearable` implements real GMS `IGmsServiceBroker.getService` (tx 46) → `IWearableService`
    SafeParcelable Binder IPC (`NodeClient`, `MessageClient`, `DataClient`, `IWearableListener`) and registers
    synthetic `com.google.android.gms` with the GMS signing certificate. By default, the mobile (`phone`) `apksim`
-   hosts the loopback TCP broker on `127.0.0.1:17420` and the watch `apksim` connects/reconnects automatically
-   (override with `--plugin-opt gms-wearable.brokerListen=PORT` / `broker=HOST:PORT`, or `off` to disable).
+   hosts a project-scoped Unix domain socket broker at `/tmp/apksim-wear-<user>/<project>-<hash>.sock` (derived
+   from the project root so separate checkouts never collide, outside `$HOME` for macOS `sandbox-exec`, and
+   under macOS's 104-byte `sun_path` limit) and the watch `apksim` connects/reconnects automatically. Override
+   with `--plugin-opt gms-wearable.pair=NAME`, an explicit Unix path (`broker=/path/to.sock`), TCP mode
+   (`brokerListen=tcp:PORT` / `broker=tcp:HOST:PORT` or `tcp`), or `off` to disable.
    `ClassTranslator.readMethods` widens `ACC_PROTECTED` methods to `ACC_PUBLIC` to match ART's looser
    cross-package protected check (needed by GMS `play-services-wearable` `DataItemRef.getAssets`).
 10. **Fixture & CI verification:** `testapks/wearapp/` + `scripts/wear-check.sh`.
