@@ -33,9 +33,33 @@ project forward. The linked issues track current work and discussion.
 |---|---|---|
 | WebView | An embedded page renders, accepts input, runs JavaScript and shares cookies with the app. | Start with the [offline page](https://github.com/aglose/apksim/issues/903). Check visible text, the load callback and the result of evaluating JavaScript. Then test the [app bridge](https://github.com/aglose/apksim/issues/916). |
 | Flutter | A [LocalSend](https://apksim.dev/compatibility/#localsend) user can open Send and see its offline choices. | Trace the first failure loading the Flutter engine. Check the [native EGL requirement](internals/native.md) before diagnosing a missing ABI. Once the engine runs, verify the [Send tab](../scripts/journeys/localsend/send.json). |
-| Native graphics | Android surfaces display the frames apps draw into them. | [Post a known pattern to a SurfaceView](https://github.com/aglose/apksim/issues/899) and check the pixels. Repeat for [EGL on a TextureView](https://github.com/aglose/apksim/issues/900). |
+| Native graphics | Show [Java and native GLES frames](#visible-gles-and-native-egl) in the app and in headless captures. | [Post a known pattern to a SurfaceView](https://github.com/aglose/apksim/issues/899) and check the pixels. Repeat for [EGL on a TextureView](https://github.com/aglose/apksim/issues/900). |
 | Android framework | Apps can trust file operations, permissions and text entry. | In [#966](https://github.com/aglose/apksim/issues/966), write at two offsets and verify the bytes after reopening. Separate tasks cover [permission denial](https://github.com/aglose/apksim/issues/955) and [Cyrillic input](https://github.com/aglose/apksim/issues/915). |
 | Google Play services | Test whether one opt-in simulation can serve an unmodified client. | Follow the [fused location pilot](../CONTRIBUTING.md#suggested-google-play-services-pilot). Check a known fix, no fix and permission denial. With the simulation off, the client must still see missing services. |
+
+### Visible GLES and native EGL
+
+With `--gles on`, Java OpenGL ES (GLES) already draws offscreen through ANGLE on Metal
+on a Mac and Mesa in Linux CI. The view stays blank because the frame never reaches it.
+Apps that draw from C or C++ also need an Android window and native EGL calls to create
+a graphics context and present frames. We can check these pieces independently.
+
+| Milestone | What proves it works |
+|---|---|
+| Show Java GLES frames | Draw a pattern with different colors in each corner. Check orientation and alpha in [TextureView.getBitmap()](https://github.com/aglose/apksim/issues/900) and a screenshot. Repeat the screenshot with a GLSurfaceView. |
+| Let native code draw into an Android Surface | [Lock an ANativeWindow and post pixels](https://github.com/aglose/apksim/issues/899) from C++. Resize the view, destroy it and verify that the new surface receives only its own frames. |
+| Run native EGL and GLES | Draw a textured triangle from an APK's native library. Check [the current context](https://github.com/aglose/apksim/issues/897), rotate, pause and resume. Verify the pixels on macOS and in a headless Linux capture. |
+| Keep frames visible under load | Compare a recorded animation with the live view and browser preview. Measure missed frames at 60 and 120 Hz on a Mac, input latency and memory after repeated surface recreation. Keep startup and UI test costs stable for apps that never use GLES. |
+
+**First app target.** Run a Flutter release build, enter text and scroll, then complete
+[LocalSend's offline Send task](../scripts/journeys/localsend/send.json). Check fonts, Dart
+startup, input and accessibility separately. A rendered frame alone leaves those untested.
+
+**What this opens up.** Check a rendered map in Organic Maps, video playback in mpv and a
+game scene after resume in Godot Dice or Luanti. Add pixel checks where the existing task
+only visits settings or finds a view. Track codec, audio and engine failures separately.
+Vulkan, 32-bit ARM execution and Flutter debug builds are separate projects.
+See the [graphics implementation plan](internals/rendering.md#visible-gles-and-native-egl-plan).
 
 ## Next — cover more of Android
 

@@ -170,6 +170,38 @@ a pbuffer. Either way **the view stays blank**: nothing reads a window surface b
 - Not done: `EGLContext.getGL()` is null, so an OpenGL ES 1 renderer that uses its `GL10` argument fails.
 `scripts/replaced-class-check.sh`.
 
+### Visible GLES and native EGL plan
+
+[Roadmap and acceptance tests](../public-roadmap.md#visible-gles-and-native-egl). Proposed steps,
+keeping the existing HWUI pipeline and loading graphics libraries only when needed.
+
+1. **Present a window frame** (issue 900). Associate the EGL window handle with the attached
+   `SurfaceTexture` and its buffer size. Start with a readback of the default framebuffer at swap,
+   preserving the app's GL state. Publish through `VideoSurfaces` so the view, `shot`, recording and
+   browser stream see the same content. Check row order, alpha, transforms, clipping and overlays.
+   Leave true offscreen pbuffers alone. Use a headless running instance for the view test given
+   the instrumentation SurfaceHolder behavior above.
+2. **Share surface ownership** (issue 899). Give `ANativeWindow_fromSurface` a reference-counted
+   handle with dimensions, format, stride and buffer geometry. Exercise lock and unlock-and-post
+   without EGL first. Bound the buffers in flight, release them after the last reader and reject
+   stale posts after detach. Stress resize, context loss and teardown alongside video playback.
+3. **Expose EGL and GLES to APK libraries.** Route ELF imports, dynamic lookup and
+   `eglGetProcAddress` through the same backend as Java. Adapt window configs and swaps, share
+   thread-local current context state across JNI (issue 897) and preserve the Mac serialization
+   and wait rules above. Test a Java-bound context from C and a native-created one. Run the
+   existing offscreen, WebRTC and concurrent context checks on the applicable hosts.
+4. **Measure presentation separately.** The [HWUI experiment](hwui-gpu-spike.md) measured
+   9–11 ms for ANGLE readback in a different workload. Measure the new path against the 8.33 ms
+   budget at 120 Hz. Probe the shipped ANGLE for `EGL_ANGLE_iosurface_client_buffer`, then compare
+   synchronized IOSurface buffers and Metal composition with readback. Check capture parity,
+   p95 frame intervals, missed presentations and idle and peak memory. Retain a headless Mesa
+   path. Check unrelated launches and UI suites against the same build without the change.
+5. **Validate Flutter release APKs.** The [Mac import baseline at 2e2d5714](https://github.com/aglose/apksim/blob/2e2d5714fc66f72a5308080ae029a87da79b9f44/scripts/corpus-baseline.json)
+   lists the same 7 missing window, 19 EGL and 105 GL imports for `libflutter.so` in LocalSend,
+   Trudido, Sossoldi and TU Expense. Trace calls actually reached. Keep the [loader diagnostic](native.md)
+   when native EGL is unavailable. Exercise assets, fonts, Dart startup, Host-driven vsync, text,
+   scrolling and accessibility in a small fixture, then rerun all four pinned journeys.
+
 ## Rules
 - **Native memory counts towards collection** (`NativeMemory`, running instances on macOS via `phys_footprint` and on
   Linux via `RssAnon` from `/proc/self/status` plus `HeapTrim.trimMalloc()`, from 2 s after the
