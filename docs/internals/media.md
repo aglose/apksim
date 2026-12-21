@@ -264,6 +264,11 @@ ImageReader's buffer is the scene turned so that the rotation apps compute ((sen
 display) back) makes it upright; a TextureView shows the buffer as the camera's transform turns it (mirrored for the
 front camera) and CameraX's PreviewView corrects for the display with the view's transform, which `ShadowSimTextureView`
 now applies; a SurfaceView's buffer is composited with the display's rotation, so it shows the scene upright.
+A software producer can also lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
+size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
+This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
+`SurfaceCanvasTest` checks the posted pixels and invalid lock calls. Hardware canvas locks remain unsupported.
+
 Two framework gaps this needed: a Surface made from a SurfaceTexture had no native object, so `isValid()` was false and
 CameraX's SurfaceRequest refused the preview ("invalid surface"): `video.ShadowSimSurface` gives it a negative handle that
 no native code sees (every native Surface method answers for it), and answers for SurfaceNatives' JNI methods Robolectric's

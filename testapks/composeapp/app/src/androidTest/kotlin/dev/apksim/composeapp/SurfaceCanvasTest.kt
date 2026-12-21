@@ -1,0 +1,71 @@
+package dev.apksim.composeapp
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Build
+import android.view.Surface
+import android.view.TextureView
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SurfaceCanvasTest {
+  // A software draw creates the texture on apksim. A device needs a hardware window traversal.
+  private fun withSurface(check: (Surface, TextureView) -> Unit) {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      scenario.onActivity { activity ->
+        val view = TextureView(activity)
+        activity.setContentView(view)
+        view.layout(0, 0, 48, 32)
+        view.draw(Canvas())
+        val surface = Surface(checkNotNull(view.surfaceTexture))
+        try {
+          check(surface, view)
+        } finally {
+          surface.release()
+        }
+      }
+    }
+  }
+
+  @Test fun postedCanvasReachesTheTextureView() = withSurface { surface, view ->
+    val output = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+    val first = surface.lockCanvas(null)
+    assertEquals(48, first.width)
+    assertEquals(32, first.height)
+    first.drawColor(Color.RED)
+    surface.unlockCanvasAndPost(first)
+    view.draw(Canvas(output))
+    assertEquals(Color.RED, output.getPixel(24, 16))
+
+    checkNotNull(view.surfaceTexture).setDefaultBufferSize(24, 16)
+    val dirty = Rect(1, 1, 4, 4)
+    val next = surface.lockCanvas(dirty)
+    assertEquals(Rect(0, 0, 24, 16), dirty)
+    assertEquals(24, next.width)
+    assertEquals(16, next.height)
+    next.drawColor(Color.BLUE)
+    view.draw(Canvas(output))
+    assertEquals(Color.RED, output.getPixel(24, 16))
+    surface.unlockCanvasAndPost(next)
+    view.draw(Canvas(output))
+    assertEquals(Color.BLUE, output.getPixel(24, 16))
+  }
+
+  @Test fun onlyTheLockedCanvasCanBePosted() = withSurface { surface, _ ->
+    val canvas = surface.lockCanvas(null)
+    assertThrows(IllegalArgumentException::class.java) { surface.lockCanvas(null) }
+    assertThrows(IllegalArgumentException::class.java) { surface.unlockCanvasAndPost(Canvas()) }
+    surface.unlockCanvasAndPost(canvas)
+    assertThrows(IllegalStateException::class.java) { surface.unlockCanvasAndPost(canvas) }
+  }
+}

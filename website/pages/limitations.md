@@ -36,6 +36,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | **WebView** | Pages do not load: `loadUrl`, `loadData` and `postUrl` return, the view stays blank, and `WebViewClient` is never called. See [WebView pages](#webview-pages). |
 | **SMS, microphone** | `SmsManager` sends nothing and calls no sent or delivered intent back; `MediaRecorder` writes silent AAC audio. It never opens the host microphone. |
 | **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. See [One process per app](#one-process-per-app). |
+| **Software rendering into a texture** | `Surface.lockCanvas` on a TextureView's surface supports full-frame redraws, including Rive's Canvas fallback. `lockHardwareCanvas` on that surface is unsupported. |
 | **`GLSurfaceView` and `VideoView`** | They run, but show nothing yet. A `GLSurfaceView` calls its renderer at the display's rate (on a real OpenGL ES with `--gles on`), and the view stays blank. A `VideoView` prepares, reports its position and completes on time, without picture or sound. Media3 (ExoPlayer) shows video. |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
 
