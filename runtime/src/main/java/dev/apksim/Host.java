@@ -216,7 +216,13 @@ public class Host {
     if (shaders != null) dev.apksim.gpu.ShaderProfile.start(shaders);
 
     if (Boolean.getBoolean("apksim.experimental.gmsWearable")) {
-      WearablePilot.install(app);
+      try {
+        Class.forName("dev.apksim.WearablePilot", true, ClassLoader.getSystemClassLoader())
+            .getMethod("install", Application.class)
+            .invoke(null, app);
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException("Failed to install --experimental-gms-wearable pilot", e);
+      }
     }
 
     boolean background = AppInfo.noActivity();

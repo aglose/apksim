@@ -2,7 +2,6 @@ package dev.apksim;
 
 import android.app.Application;
 import android.content.ComponentName;
-import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -36,21 +35,24 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Opt-in GMS Wearable Data Layer pilot ({@code --experimental-gms-wearable}) for issue #1026 / #1054.
+ * Opt-in GMS Wearable pilot for issue #1026 / #1054, built into
+ * {@code work/experimental/gms-wearable.jar} (outside the default {@code work/apksim.jar}) and
+ * loaded only when {@code --experimental-gms-wearable} is passed.
  *
- * <p>Registered strictly on opt-in cold launches so ordinary launches and standbys never load this
- * class. Uses {@link ExternalBinders} for synthetic Play Services package/service discovery and
- * lazy {@code com.google.android.gms.wearable.BIND} Binder hand-off. Supports single-instance
- * checks as well as two paired apksim instances bridged over a Unix domain socket via
- * {@code -Dapksim.experimental.wearablePeer=listen:/path.sock} and {@code connect:/path.sock}.
+ * <p>Backed by {@link ExternalBinders}. Serves unmodified
+ * {@code com.google.android.gms:play-services-wearable} clients for {@code NodeClient},
+ * {@code MessageClient.sendMessage}, and live {@code MessageClient.OnMessageReceivedListener}.
+ * Messages are routed strictly to the requested {@code targetNode} (never broadcast to other
+ * peers), and Unix domain socket listeners refuse to overwrite an existing socket path so parallel
+ * CI runs stay isolated.
  */
-final class WearablePilot {
+public final class WearablePilot {
   private static final String GMS_PACKAGE = "com.google.android.gms";
   private static final String VENDING_PACKAGE = "com.android.vending";
   private static final long GMS_VERSION_CODE = 243635000L;
   private static final String ACTION_BIND = "com.google.android.gms.wearable.BIND";
   private static final ComponentName COMPONENT =
-      new ComponentName(GMS_PACKAGE, GMS_PACKAGE + ".wearable.service.WearableService");
+      new ComponentName(GMS_PACKAGE, "com.google.android.gms.wearable.service.WearableService");
 
   private static final String DESCRIPTOR = "com.google.android.gms.wearable.internal.IWearableService";
   private static final String GMS_BROKER_DESCRIPTOR = "com.google.android.gms.common.internal.IGmsServiceBroker";
@@ -112,6 +114,7 @@ final class WearablePilot {
   private final Map<String, PeerNode> connectedPeers = Collections.synchronizedMap(new LinkedHashMap<>());
   private final CopyOnWriteArrayList<PrintWriter> brokerClients = new CopyOnWriteArrayList<>();
   private final Map<PrintWriter, String> clientNodeIds = Collections.synchronizedMap(new LinkedHashMap<>());
+  private final Map<String, PrintWriter> nodeWriters = Collections.synchronizedMap(new LinkedHashMap<>());
   private volatile PrintWriter peerOut;
   private volatile ServerSocketChannel brokerServer;
   private volatile Path ownedUnixSocket;
@@ -123,7 +126,7 @@ final class WearablePilot {
     this.nodeDisplayName = nodeDisplayName;
   }
 
-  static void install(Application app) {
+  public static void install(Application app) {
     String peerSpec = System.getProperty("apksim.experimental.wearablePeer", "").trim();
     boolean isListen = peerSpec.startsWith("listen:");
     boolean isConnect = peerSpec.startsWith("connect:");
@@ -184,9 +187,20 @@ final class WearablePilot {
     running = true;
     try {
       if (sockPath.getParent() != null) Files.createDirectories(sockPath.getParent());
-      Files.deleteIfExists(sockPath);
+      if (Files.exists(sockPath)) {
+        System.err.println(
+            "[wearable-pilot] socket already exists: " + sockPath
+                + " (refusing to overwrite; pass a unique per-run socket path)");
+        return;
+      }
       ServerSocketChannel ssc = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
-      ssc.bind(UnixDomainSocketAddress.of(sockPath));
+      try {
+        ssc.bind(UnixDomainSocketAddress.of(sockPath));
+      } catch (IOException e) {
+        closeQuietly(ssc);
+        System.err.println("[wearable-pilot] failed to bind " + sockPath + ": " + e.getMessage());
+        return;
+      }
       brokerServer = ssc;
       ownedUnixSocket = sockPath;
       Thread accept = new Thread(() -> {
@@ -195,7 +209,14 @@ final class WearablePilot {
             SocketChannel ch = ssc.accept();
             PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
             brokerClients.add(pw);
-            pw.println(helloLine());
+            pw.println(helloLine(nodeId, nodeDisplayName));
+            List<PeerNode> existing;
+            synchronized (connectedPeers) {
+              existing = new ArrayList<>(connectedPeers.values());
+            }
+            for (PeerNode peer : existing) {
+              pw.println(helloLine(peer.id(), peer.displayName()));
+            }
             Thread reader = new Thread(() -> readLoop(ch, pw, true), "apksim-wearable-pilot-client");
             reader.setDaemon(true);
             reader.start();
@@ -207,7 +228,7 @@ final class WearablePilot {
       accept.setDaemon(true);
       accept.start();
     } catch (IOException e) {
-      System.err.println("[wearable-pilot] failed to bind " + sockPath + ": " + e.getMessage());
+      System.err.println("[wearable-pilot] failed to prepare socket dir for " + sockPath + ": " + e.getMessage());
     }
   }
 
@@ -222,11 +243,14 @@ final class WearablePilot {
           attempts = 0;
           PrintWriter pw = new PrintWriter(Channels.newOutputStream(ch), true, StandardCharsets.UTF_8);
           peerOut = pw;
-          pw.println(helloLine());
+          pw.println(helloLine(nodeId, nodeDisplayName));
           readLoop(ch, pw, false);
           peerOut = null;
           String removed = clientNodeIds.remove(pw);
-          if (removed != null) connectedPeers.remove(removed);
+          if (removed != null) {
+            nodeWriters.remove(removed, pw);
+            connectedPeers.remove(removed);
+          }
         } catch (IOException ignored) {
           attempts++;
         }
@@ -253,8 +277,8 @@ final class WearablePilot {
     }
   }
 
-  private String helloLine() {
-    return "HELLO " + nodeId + " " + encode(nodeDisplayName.getBytes(StandardCharsets.UTF_8));
+  private static String helloLine(String id, String displayName) {
+    return "HELLO " + id + " " + encode(displayName.getBytes(StandardCharsets.UTF_8));
   }
 
   private void readLoop(SocketChannel ch, PrintWriter sender, boolean relay) {
@@ -262,18 +286,19 @@ final class WearablePilot {
         new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8))) {
       String line;
       while (running && (line = br.readLine()) != null) {
-        if (relay) {
+        if (relay && (line.startsWith("HELLO ") || line.startsWith("BYE "))) {
           for (PrintWriter client : brokerClients) {
             if (client != sender) client.println(line);
           }
         }
-        handleWireLine(line, sender);
+        handleWireLine(line, sender, relay);
       }
     } catch (IOException ignored) {
     } finally {
       brokerClients.remove(sender);
       String removedId = clientNodeIds.remove(sender);
       if (removedId != null) {
+        nodeWriters.remove(removedId, sender);
         connectedPeers.remove(removedId);
         if (relay) {
           for (PrintWriter client : brokerClients) client.println("BYE " + removedId);
@@ -283,8 +308,8 @@ final class WearablePilot {
     }
   }
 
-  private void handleWireLine(String line, PrintWriter sender) {
-    String[] parts = line.split(" ", 4);
+  private void handleWireLine(String line, PrintWriter sender, boolean relay) {
+    String[] parts = line.split(" ", 5);
     if (parts.length < 2) return;
     switch (parts[0]) {
       case "HELLO" -> {
@@ -293,33 +318,49 @@ final class WearablePilot {
         String name = new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
         if (!id.equals(nodeId)) {
           connectedPeers.put(id, new PeerNode(id, name));
-          if (sender != null) clientNodeIds.put(sender, id);
+          if (sender != null) {
+            clientNodeIds.put(sender, id);
+            nodeWriters.put(id, sender);
+          }
         }
       }
-      case "BYE" -> connectedPeers.remove(parts[1]);
+      case "BYE" -> {
+        String id = parts[1];
+        connectedPeers.remove(id);
+        nodeWriters.remove(id);
+      }
       case "MSG" -> {
-        if (parts.length < 3) return;
-        String path = parts[1];
-        byte[] payload = Base64.getDecoder().decode(parts[2]);
-        String source = sender != null ? clientNodeIds.getOrDefault(sender, "peer") : "peer";
-        deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, source);
+        // MSG <targetNode> <sourceNode> <path> <base64Payload>
+        if (parts.length < 5) return;
+        String targetNode = parts[1];
+        String sourceNode = parts[2];
+        String path = parts[3];
+        byte[] payload = Base64.getDecoder().decode(parts[4]);
+        if (targetNode.equals(nodeId)) {
+          deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, sourceNode);
+        } else if (relay) {
+          PrintWriter dst = nodeWriters.get(targetNode);
+          if (dst != null && dst != sender) {
+            dst.println(line);
+          }
+        }
       }
       default -> {}
     }
   }
 
-  private boolean broadcastLine(String line) {
-    boolean sent = false;
+  /** Routes a wire message strictly to {@code targetNode}; never broadcasts to unrelated peers. */
+  private boolean sendToNode(String targetNode, String wireLine) {
+    if (brokerServer != null) {
+      PrintWriter dst = nodeWriters.get(targetNode);
+      if (dst == null) return false;
+      dst.println(wireLine);
+      return !dst.checkError();
+    }
     PrintWriter out = peerOut;
-    if (out != null) {
-      out.println(line);
-      sent = true;
-    }
-    for (PrintWriter client : brokerClients) {
-      client.println(line);
-      sent = true;
-    }
-    return sent;
+    if (out == null) return false;
+    out.println(wireLine);
+    return !out.checkError();
   }
 
   private void deliverMessageToListeners(int requestId, String path, byte[] payload, String sourceNode) {
@@ -397,11 +438,12 @@ final class WearablePilot {
           int reqId = nextRequestId.getAndIncrement();
           boolean hasTarget = targetNode != null && connectedPeers.containsKey(targetNode);
           int status;
-          if (!hasTarget) {
+          if (!hasTarget || path == null) {
             status = STATUS_TARGET_NODE_NOT_CONNECTED;
           } else {
-            boolean delivered = path != null
-                && broadcastLine("MSG " + path + " " + encode(payload == null ? new byte[0] : payload));
+            String wire = "MSG " + targetNode + " " + nodeId + " " + path + " "
+                + encode(payload == null ? new byte[0] : payload);
+            boolean delivered = sendToNode(targetNode, wire);
             status = delivered ? 0 : STATUS_TARGET_NODE_NOT_CONNECTED;
           }
           if (cb != null) sendMessageCallback(cb, status, status == 0 ? reqId : -1);
