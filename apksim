@@ -747,6 +747,15 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --plugin-opt)
       [[ "$2" =~ ^[A-Za-z0-9._-]+\.[^=]+=.*$ ]] || { echo "--plugin-opt takes <id>.<key>=<value>" >&2; exit 2; }
       EXTRA+=("-Dapksim.pluginOpt.$2"); shift 2 ;;
+    # Wear OS headless hosts (dev.apksim.wear): TileService/GlanceWearWidgetService, WallpaperService watch face,
+    # Watch Face Format (DWF) runtime APK, and opt-in Wear System UI launcher shell.
+    --tile) EXTRA+=("-Dapksim.tile=$2"); shift 2 ;;
+    --watchface) EXTRA+=("-Dapksim.watchface=$2"); shift 2 ;;
+    --dwf-runtime)
+      DWF_RT="$2"; [[ "$DWF_RT" == /* ]] || DWF_RT="$PWD/$DWF_RT"
+      [[ -f "$DWF_RT" ]] || { echo "--dwf-runtime: cannot read $2" >&2; exit 2; }
+      EXTRA+=("-Dapksim.dwfRuntime=$DWF_RT"); shift 2 ;;
+    --launcher) EXTRA+=("-Dapksim.wearLauncher=true"); shift ;;
     # Device identity (DeviceIdentity.java): Build.getSerial(), a system feature (repeatable; NAME=false removes one),
     # any Build or Build.VERSION field (repeatable: MODEL=..., VERSION.RELEASE=...).
     --serial) EXTRA+=("-Dapksim.serial=$2"); shift 2 ;;

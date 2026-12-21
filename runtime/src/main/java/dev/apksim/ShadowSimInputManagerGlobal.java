@@ -22,6 +22,7 @@ import org.robolectric.util.ReflectionHelpers;
 @Implements(value = InputManagerGlobal.class, isInAndroidSdk = false)
 public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
   public static final int TOUCHSCREEN_ID = 1;
+  public static final int ROTARY_ENCODER_ID = 2;
 
   @Implementation
   @Override
@@ -71,6 +72,21 @@ public class ShadowSimInputManagerGlobal extends ShadowInputManagerGlobal {
 
     devices.put(virtualKeyboard.getId(), virtualKeyboard);
     devices.put(touchscreen.getId(), touchscreen);
+
+    if (Device.peek().watch()) {
+      InputDevice rotary = new InputDevice.Builder()
+          .setId(ROTARY_ENCODER_ID)
+          .setName("apksim-rotary-encoder")
+          .setDescriptor("apksim-rotary-encoder")
+          .setExternal(false)
+          .setSources(InputDevice.SOURCE_ROTARY_ENCODER)
+          .setKeyCharacterMap(kcm)
+          .setAssociatedDisplayId(Display.DEFAULT_DISPLAY)
+          .setEnabled(true)
+          .addMotionRange(MotionEvent.AXIS_SCROLL, InputDevice.SOURCE_ROTARY_ENCODER, -1f, 1f, 0f, 0f, 1f)
+          .build();
+      devices.put(rotary.getId(), rotary);
+    }
   }
 
   @Implementation

@@ -1294,6 +1294,9 @@ public final class TestActivities {
       // a standby's warm-up, which has no APK.
       if (testRun() ? !RunnerApplication.probing : instance) {
         Timing.detail("device-identity");
+        if (Device.peek().watch() || System.getProperty("apksim.dwfRuntime") != null) {
+          dev.apksim.wear.WearServices.install(app);
+        }
         if (Plugins.ACTIVE) Plugins.onInstall(app);
         try {
           InstallState.beforeApplicationOnCreate(app);

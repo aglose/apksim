@@ -696,14 +696,25 @@ final class DeviceControls {
         return dev.apksim.health.Health.command(a);
       }
       case "ambient" -> {
-        // ambient [on|off]: Wear OS ambient mode (the stand-in com.google.android.wearable library): the activities that
-        // enabled it get onEnterAmbient/onExitAmbient. Never entered otherwise.
-        if (a.length < 2) return com.google.android.wearable.compat.WearableActivityController.ambient() ? "ambient on" : "ambient off";
-        if (!a[1].equals("on") && !a[1].equals("off")) return "usage: ambient [on|off]";
+        // ambient [on [burnin] [lowbit] | off]: Wear OS ambient mode (drives both WearableActivityController and AmbientManager).
+        if (a.length < 2) {
+          boolean on = com.google.android.wearable.compat.WearableActivityController.ambient()
+              || dev.apksim.wear.WatchState.ambient();
+          return on ? "ambient on" : "ambient off";
+        }
+        if (!a[1].equals("on") && !a[1].equals("off")) return "usage: ambient [on [burnin] [lowbit] | off]";
         boolean on = a[1].equals("on");
+        boolean burnIn = false;
+        boolean lowBit = false;
+        for (int i = 2; i < a.length; i++) {
+          if ("burnin".equals(a[i])) burnIn = true;
+          else if ("lowbit".equals(a[i])) lowBit = true;
+        }
+        final boolean fBurnIn = burnIn;
+        final boolean fLowBit = lowBit;
         boolean[] told = new boolean[1];
         Crashes.app(() -> {
-          told[0] = com.google.android.wearable.compat.WearableActivityController.setAmbient(on);
+          told[0] = dev.apksim.wear.WatchState.setAmbient(on, fBurnIn, fLowBit);
         });
         return told[0] ? "ok" : "ok (no activity has ambient mode enabled)";
       }

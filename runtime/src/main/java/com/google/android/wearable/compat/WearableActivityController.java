@@ -94,11 +94,21 @@ public class WearableActivityController {
     }
   }
 
+  private static boolean burnInNow;
+  private static boolean lowBitNow;
+
   /** Enters or leaves ambient mode for every live controller whose activity enabled it; true if any was told. */
   public static boolean setAmbient(boolean on) {
+    return setAmbient(on, burnInNow, lowBitNow);
+  }
+
+  /** Enters or leaves ambient mode with burn-in protection and low-bit ambient details. */
+  public static boolean setAmbient(boolean on, boolean burnIn, boolean lowBit) {
     List<WearableActivityController> now;
     synchronized (LIVE) {
       ambientNow = on;
+      burnInNow = burnIn;
+      lowBitNow = lowBit;
       now = new ArrayList<>(LIVE);
     }
     boolean told = false;
@@ -142,8 +152,8 @@ public class WearableActivityController {
     if (callback == null) return;
     if (on) {
       Bundle b = new Bundle();
-      b.putBoolean(EXTRA_BURN_IN_PROTECTION, false);
-      b.putBoolean(EXTRA_LOWBIT_AMBIENT, false);
+      b.putBoolean(EXTRA_BURN_IN_PROTECTION, burnInNow);
+      b.putBoolean(EXTRA_LOWBIT_AMBIENT, lowBitNow);
       callback.onEnterAmbient(b);
     } else {
       callback.onExitAmbient();

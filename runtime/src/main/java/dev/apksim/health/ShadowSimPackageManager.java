@@ -297,4 +297,129 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     merged.addAll(fromPlugins);
     return merged;
   }
+
+  private static final java.util.Map<String, java.util.Map<String, PackageManager.Property>> SYNTHETIC_PROPERTIES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  private static volatile String cachedManifestApk;
+  private static volatile java.util.Map<String, PackageManager.Property> cachedManifestProperties;
+
+  /** Registers a synthetic {@code <property>} for a package (e.g. DWF face format version). */
+  public static void registerSyntheticProperty(String packageName, String propertyName, String value) {
+    if (packageName == null || propertyName == null) return;
+    SYNTHETIC_PROPERTIES
+        .computeIfAbsent(packageName, k -> new java.util.concurrent.ConcurrentHashMap<>())
+        .put(propertyName, makeProperty(propertyName, packageName, null, value));
+  }
+
+  public static void clearSyntheticProperties() {
+    SYNTHETIC_PROPERTIES.clear();
+  }
+
+  @Implementation(minSdk = 31)
+  protected PackageManager.Property getProperty(String propertyName, String packageName)
+      throws PackageManager.NameNotFoundException {
+    if (propertyName == null || packageName == null) {
+      throw new PackageManager.NameNotFoundException("property or package is null");
+    }
+    java.util.Map<String, PackageManager.Property> synth = SYNTHETIC_PROPERTIES.get(packageName);
+    if (synth != null && synth.containsKey(propertyName)) return synth.get(propertyName);
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app != null && packageName.equals(app.getPackageName())) {
+      PackageManager.Property p = loadManifestProperties(packageName).get(propertyName);
+      if (p != null) return p;
+    }
+    throw new PackageManager.NameNotFoundException(propertyName + " not found in " + packageName);
+  }
+
+  @Implementation(minSdk = 31)
+  protected PackageManager.Property getProperty(String propertyName, android.content.ComponentName component)
+      throws PackageManager.NameNotFoundException {
+    if (propertyName == null || component == null) {
+      throw new PackageManager.NameNotFoundException("property or component is null");
+    }
+    String pkg = component.getPackageName();
+    String key = component.getClassName() + "#" + propertyName;
+    java.util.Map<String, PackageManager.Property> synth = SYNTHETIC_PROPERTIES.get(pkg);
+    if (synth != null) {
+      if (synth.containsKey(key)) return synth.get(key);
+      if (synth.containsKey(propertyName)) return synth.get(propertyName);
+    }
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app != null && pkg.equals(app.getPackageName())) {
+      java.util.Map<String, PackageManager.Property> props = loadManifestProperties(pkg);
+      PackageManager.Property p = props.get(key);
+      if (p == null) p = props.get(propertyName);
+      if (p != null) return p;
+    }
+    throw new PackageManager.NameNotFoundException(propertyName + " not found on " + component);
+  }
+
+  private static java.util.Map<String, PackageManager.Property> loadManifestProperties(String pkg) {
+    String apk = System.getProperty("apksim.apk", "");
+    if (apk.equals(cachedManifestApk) && cachedManifestProperties != null) {
+      return cachedManifestProperties;
+    }
+    java.util.Map<String, PackageManager.Property> map = new java.util.HashMap<>();
+    String cacheDir = System.getProperty("apksim.cache");
+    if (cacheDir != null) {
+      Path manifest = Path.of(cacheDir, "AndroidManifest.xml");
+      if (java.nio.file.Files.isRegularFile(manifest)) {
+        try {
+          var dbf = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+          dbf.setNamespaceAware(true);
+          org.w3c.dom.Document doc = dbf.newDocumentBuilder().parse(manifest.toFile());
+          org.w3c.dom.NodeList nodes = doc.getElementsByTagName("property");
+          for (int i = 0; i < nodes.getLength(); i++) {
+            if (!(nodes.item(i) instanceof org.w3c.dom.Element el)) continue;
+            String name = attr(el, "name");
+            if (name == null || name.isEmpty()) continue;
+            String value = attr(el, "value");
+            String res = attr(el, "resource");
+            String className = null;
+            if (el.getParentNode() instanceof org.w3c.dom.Element parent) {
+              String tag = parent.getTagName();
+              if ("activity".equals(tag) || "service".equals(tag) || "receiver".equals(tag) || "provider".equals(tag)) {
+                String cn = attr(parent, "name");
+                if (cn != null && cn.startsWith(".")) cn = pkg + cn;
+                className = cn;
+              }
+            }
+            PackageManager.Property prop = makeProperty(name, pkg, className, value != null ? value : res);
+            if (className != null) map.put(className + "#" + name, prop);
+            else map.put(name, prop);
+          }
+        } catch (Exception ignored) {
+        }
+      }
+    }
+    cachedManifestApk = apk;
+    cachedManifestProperties = map;
+    return map;
+  }
+
+  private static String attr(org.w3c.dom.Element el, String local) {
+    String v = el.getAttributeNS("http://schemas.android.com/apk/res/android", local);
+    if (v != null && !v.isEmpty()) return v;
+    v = el.getAttribute("android:" + local);
+    if (v != null && !v.isEmpty()) return v;
+    v = el.getAttribute(local);
+    return (v != null && !v.isEmpty()) ? v : null;
+  }
+
+  private static PackageManager.Property makeProperty(String name, String pkg, String className, String rawValue) {
+    if (rawValue != null) {
+      if ("true".equalsIgnoreCase(rawValue) || "false".equalsIgnoreCase(rawValue)) {
+        return new PackageManager.Property(name, Boolean.parseBoolean(rawValue), pkg, className);
+      }
+      try {
+        return new PackageManager.Property(name, Integer.parseInt(rawValue), false, pkg, className);
+      } catch (NumberFormatException ignored) {
+      }
+      try {
+        return new PackageManager.Property(name, Float.parseFloat(rawValue), pkg, className);
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return new PackageManager.Property(name, rawValue == null ? "" : rawValue, pkg, className);
+  }
 }

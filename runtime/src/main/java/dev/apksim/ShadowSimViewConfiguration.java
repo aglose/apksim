@@ -34,4 +34,24 @@ public class ShadowSimViewConfiguration extends ShadowViewConfiguration {
   protected static int getDoubleTapTimeout() {
     return Shadow.directlyOn(ViewConfiguration.class, "getDoubleTapTimeout");
   }
+
+  @Implementation
+  protected float getScaledVerticalScrollFactor() {
+    if (Device.peek().watch()) {
+      return 64f * Device.peek().density();
+    }
+    return Shadow.directlyOn(realViewConfiguration(), ViewConfiguration.class, "getScaledVerticalScrollFactor");
+  }
+
+  @Implementation
+  protected float getScaledHorizontalScrollFactor() {
+    if (Device.peek().watch()) {
+      return 64f * Device.peek().density();
+    }
+    return Shadow.directlyOn(realViewConfiguration(), ViewConfiguration.class, "getScaledHorizontalScrollFactor");
+  }
+
+  private ViewConfiguration realViewConfiguration() {
+    return org.robolectric.util.ReflectionHelpers.getField(this, "realViewConfiguration");
+  }
 }

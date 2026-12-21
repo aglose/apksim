@@ -94,6 +94,18 @@ final class DeviceSettings {
     global("adb_enabled", bit(System.getProperty("apksim.adb") != null));
     global("device_name", DeviceIdentity.model());
     secure("ui_night_mode", night(launchesDark()));
+    if (Device.peek().watch()) {
+      global("ambient_enabled", "1");
+      global("ambient_tilt_to_wake", "1");
+      global("ambient_touch_to_wake", "1");
+      global("burn_in_protection", "0");
+      global("obtain_paired_device_location", "1");
+      global("wear_os_version_string", "5.0");
+      global("wet_mode_on", "0");
+      global("bedtime_mode", "0");
+      global("theater_mode_on", "0");
+      secure("clockwork_sysui_package", "com.google.android.wearable.app");
+    }
   }
 
   private static void global(String key, String value) {

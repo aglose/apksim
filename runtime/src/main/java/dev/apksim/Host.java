@@ -223,6 +223,11 @@ public class Host {
     try {
       if (replay == null) {
         LaunchBroadcasts.send(app);  // --broadcast: after Application.onCreate, before the first activity
+        if (System.getProperty("apksim.tile") != null
+            || System.getProperty("apksim.watchface") != null
+            || Boolean.getBoolean("apksim.wearLauncher")) {
+          dev.apksim.wear.WearServices.startLaunchHosts(app);
+        }
         // -Dapksim.deps: the app's start (launch to here) is a span of its own, kept for `deps start` (crawl.py
         // --record-deps, docs/crawl.md); the first activity's span begins now.
         if (dev.apksim.dex.Probes.ON) dev.apksim.dex.Probes.endStartSpan();
@@ -2404,7 +2409,8 @@ public class Host {
     coords.setAxisValue(rotary ? MotionEvent.AXIS_SCROLL : MotionEvent.AXIS_VSCROLL, e.value());
     MotionEvent m = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
         new MotionEvent.PointerProperties[] {props}, new MotionEvent.PointerCoords[] {coords},
-        0, 0, 1f, 1f, 0, 0, rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
+        0, 0, 1f, 1f, rotary ? ShadowSimInputManagerGlobal.ROTARY_ENCODER_ID : 0, 0,
+        rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
     List<View> roots = rootViews();
     // Rotary input goes to the focused window, as keys do; a mouse wheel to the topmost.
     View top = rotary ? keyTarget(roots) : null;
@@ -2870,19 +2876,38 @@ public class Host {
   }
 
   private void saveFrame(String path, boolean display) throws Exception {
+    saveFrame(path, display, false);
+  }
+
+  private void saveFrame(String path, boolean display, boolean round) throws Exception {
     flushRaster();
     Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
     try {
       hw.withLatestFrame(pixels -> {
         pixels.rewind();
-        bitmap.copyPixelsFromBuffer(pixels);
-        pixels.rewind();
+        if (round) {
+          byte[] buf = new byte[w * h * 4];
+          pixels.get(buf);
+          pixels.rewind();
+          FrameStream.roundMask(buf, w, h);
+          bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(buf));
+        } else {
+          bitmap.copyPixelsFromBuffer(pixels);
+          pixels.rewind();
+        }
       });
       if (display && SimWindow.displayAvailable()) {
         ByteBuffer shot = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder());
         if (SimWindow.displayImage(shot, w, h)) {
           shot.rewind();
-          bitmap.copyPixelsFromBuffer(shot);
+          if (round) {
+            byte[] buf = new byte[w * h * 4];
+            shot.get(buf);
+            FrameStream.roundMask(buf, w, h);
+            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(buf));
+          } else {
+            bitmap.copyPixelsFromBuffer(shot);
+          }
         }
       }
       try (FileOutputStream out = new FileOutputStream(path)) {
@@ -3128,16 +3153,40 @@ public class Host {
         return "pasted " + n + " characters";
       }
       case "shot" -> {
-        // shot FILE: the app's pixels; --display: as the display shows them (bars, keyboard); --skin: in the skin's frame.
-        boolean display = a.length > 2 && a[1].equals("--display");
-        boolean skinned = a.length > 2 && a[1].equals("--skin");
+        // shot [--display] [--round] FILE | shot --skin FILE
+        boolean display = false;
+        boolean skinned = false;
+        boolean round = false;
+        String file = null;
+        for (int i = 1; i < a.length; i++) {
+          switch (a[i]) {
+            case "--display" -> display = true;
+            case "--skin" -> skinned = true;
+            case "--round" -> round = true;
+            default -> file = a[i];
+          }
+        }
+        if (file == null) return "error: usage: shot [--display] [--round] FILE";
         if (skinned) {
           Skinning.Layout l = Skinning.layout(w, h, SkinShape.rotation);
           if (l == null) return "error: no skin (skin NAME, or --skin at launch)";
-          saveSkinned(a[2], l);
+          saveSkinned(file, l);
         } else {
-          saveFrame(display ? a[2] : a[1], display);
+          saveFrame(file, display, round);
         }
+      }
+      case "stem" -> {
+        // stem [primary|1|2|3]: hardware watch stem buttons (KEYCODE_STEM_PRIMARY, KEYCODE_STEM_1/2/3).
+        String which = a.length > 1 ? a[1].toLowerCase(java.util.Locale.ROOT) : "primary";
+        int code = switch (which) {
+          case "primary", "0" -> KeyEvent.KEYCODE_STEM_PRIMARY;
+          case "1" -> KeyEvent.KEYCODE_STEM_1;
+          case "2" -> KeyEvent.KEYCODE_STEM_2;
+          case "3" -> KeyEvent.KEYCODE_STEM_3;
+          default -> -1;
+        };
+        if (code < 0) return "error: usage: stem [primary|1|2|3]";
+        pendingScript.add(new SimWindow.Event(SimWindow.KEY, 0, 0, code));
       }
       case "restart" -> {
         return restart(a.length > 1 ? a[1] : null);
@@ -3361,6 +3410,9 @@ public class Host {
       case "redraw" -> {
         // Draws a frame now even if nothing changed (a frame stream that just started needs the current screen).
         for (View r : rootViews()) r.invalidate();
+      }
+      case "watch", "whs", "tile", "complication", "watchface", "launcher" -> {
+        return dev.apksim.wear.WearServices.command(app, a);
       }
       default -> {
         String r = controls.run(a);
