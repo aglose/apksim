@@ -85,6 +85,19 @@ final class SimKeyStoreCheck {
         .generateCertificate(new ByteArrayInputStream(Base64.getDecoder().decode(base64)));
   }
 
+  private interface KeyStoreCall {
+    void run() throws Exception;
+  }
+
+  private static boolean refuses(KeyStoreCall call) throws Exception {
+    try {
+      call.run();
+      return false;
+    } catch (KeyStoreException expected) {
+      return true;
+    }
+  }
+
   /** Every way of asking says {@code alias} is a trusted certificate, and gives back {@code cert} itself. */
   private static boolean isTrusted(KeyStore ks, String alias, Certificate cert) throws Exception {
     return ks.getEntry(alias, null) instanceof KeyStore.TrustedCertificateEntry te
@@ -235,14 +248,23 @@ final class SimKeyStoreCheck {
       fail("alias overwrite transitions", t);
     }
 
-    boolean refused = false;
-    try {
-      ks.setCertificateEntry("secret_via_key", fakeCert(ecPair.getPublic()));
-    } catch (KeyStoreException expected) {
-      refused = true;
-    }
-    expect("a certificate that could not be read back is refused and leaves the alias alone",
-        refused && ks.entryInstanceOf("secret_via_key", KeyStore.SecretKeyEntry.class) && ks.getCertificate("secret_via_key") == null);
+    // setCertificateEntry replaces a certificate but, unlike setEntry, never a key
+    Certificate unreadable = fakeCert(ecPair.getPublic());
+    ks.setCertificateEntry("cert_via_set", trustedCert);
+    expect("setCertificateEntry refuses a certificate that could not be read back and leaves the alias alone",
+        refuses(() -> ks.setCertificateEntry("cert_via_set", unreadable)) && isTrusted(ks, "cert_via_set", trustedCert));
+    ks.setCertificateEntry("cert_via_set", replacementCert);
+    expect("setCertificateEntry replaces a certificate", isTrusted(ks, "cert_via_set", replacementCert));
+    expect("setEntry refuses a certificate that could not be read back and leaves the key alone",
+        refuses(() -> ks.setEntry("secret_via_key", new KeyStore.TrustedCertificateEntry(unreadable), null))
+            && secret1.equals(ks.getKey("secret_via_key", null)));
+    boolean refused = refuses(() -> ks.setCertificateEntry("secret_via_key", trustedCert))
+        && refuses(() -> ks.setCertificateEntry("ec_pair", trustedCert));
+    SimKeyStore.resetForTest(backing);
+    expect("setCertificateEntry refuses an alias that holds a key and leaves the key alone",
+        refused && secret1.equals(ks.getKey("secret_via_key", null)) && ks.getCertificate("secret_via_key") == null
+            && ecPair.getPrivate().equals(ks.getKey("ec_pair", null))
+            && ecPair.getPublic().equals(ks.getCertificate("ec_pair").getPublicKey()));
 
     // 7. Unsupported entry type throws KeyStoreException
     boolean threwUnsupported = false;

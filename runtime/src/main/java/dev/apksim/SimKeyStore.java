@@ -157,6 +157,21 @@ final class SimKeyStore {
     save();
   }
 
+  /** In place of whatever {@code alias} holds, a key too. */
+  private static synchronized void putCertificate(String alias, Certificate cert) throws KeyStoreException {
+    if (!(cert instanceof KeyCertificate)) {
+      try {  // Our own copy, as a reload reads it: one that would not come back is refused before the alias changes.
+        cert = CertificateFactory.getInstance(cert.getType()).generateCertificate(new ByteArrayInputStream(cert.getEncoded()));
+      } catch (CertificateException e) {
+        throw new KeyStoreException(e);
+      }
+    }
+    ensureLoaded();
+    KEYS.remove(alias);
+    CERTS.put(alias, cert);
+    save();
+  }
+
   // ---------------------------------------------------------------- JCA
 
   private static final class KeyProvider extends Provider {
@@ -219,7 +234,7 @@ final class SimKeyStore {
         Certificate[] chain = pe.getCertificateChain();
         put(alias, pe.getPrivateKey(), chain != null && chain.length > 0 ? chain[0].getPublicKey() : null);
       } else if (entry instanceof KeyStore.TrustedCertificateEntry te) {
-        engineSetCertificateEntry(alias, te.getTrustedCertificate());
+        putCertificate(alias, te.getTrustedCertificate());
       } else {
         throw new KeyStoreException("unsupported entry: " + entry);
       }
@@ -268,19 +283,11 @@ final class SimKeyStore {
 
     @Override
     public void engineSetCertificateEntry(String alias, Certificate cert) throws KeyStoreException {
-      if (cert == null) throw new KeyStoreException("certificate is null");
-      if (!(cert instanceof KeyCertificate)) {
-        try {  // Our own copy, as a reload reads it: one that would not come back is refused before the alias changes.
-          cert = CertificateFactory.getInstance(cert.getType()).generateCertificate(new ByteArrayInputStream(cert.getEncoded()));
-        } catch (CertificateException e) {
-          throw new KeyStoreException(e);
-        }
-      }
       synchronized (SimKeyStore.class) {
-        ensureLoaded();
-        KEYS.remove(alias);
-        CERTS.put(alias, cert);
-        save();
+        // As on Android, where only setEntry puts a certificate in a key's place.
+        if (engineIsKeyEntry(alias)) throw new KeyStoreException("Entry exists and is not a trusted certificate");
+        if (cert == null) throw new KeyStoreException("certificate is null");
+        putCertificate(alias, cert);
       }
     }
 
