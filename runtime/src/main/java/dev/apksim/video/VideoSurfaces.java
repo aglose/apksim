@@ -22,7 +22,7 @@ public final class VideoSurfaces {
     /** Pictures published to this surface so far (the totals below are process-wide, this one is the view's own). */
     final java.util.concurrent.atomic.AtomicLong pictures = new java.util.concurrent.atomic.AtomicLong();
     /** A codec was configured with this surface, or something published to it (camera, WebRTC). */
-    volatile boolean producer;
+    volatile boolean producer, software;
     /** The surface's buffer size (setDefaultBufferSize; a SurfaceView's fixed size or its own), packed, or 0. */
     volatile long bufferSize;
 
@@ -195,5 +195,32 @@ public final class VideoSurfaces {
       }
       e.view.invalidate();
     });
+  }
+
+  // R8 can rename FlutterView. Identify the embedding by its active software surface instead.
+  public static boolean softwareEditor(View focused) {
+    if (focused == null) return false;
+    for (Entry entry : ENTRIES.values()) {
+      if (entry.software && entry.view.getParent() == focused) return true;
+    }
+    return false;
+  }
+
+  /** Called by software_window.c. surfaceCreated can precede the first bufferSize call. */
+  public static long nativeSize(android.view.Surface surface) {
+    SurfaceTexture t = textureOf(surface);
+    int[] size = bufferSize(t);
+    if (size == null) size = viewSize(t);
+    return size == null ? 0 : ((long) size[0] << 32) | size[1];
+  }
+
+  public static void postPixels(android.view.Surface surface, int width, int height, java.nio.ByteBuffer bgra) {
+    SurfaceTexture t = textureOf(surface);
+    Entry entry = t == null ? null : ENTRIES.get(t);
+    if (entry == null) return;
+    entry.software = true;
+    Bitmap frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    frame.copyPixelsFromBuffer(bgra);
+    publish(t, frame);
   }
 }

@@ -89,6 +89,10 @@ static char *l_fgetln(FILE *f, size_t *n) { return fgetln(F, n); }
 static int l_fpurge(FILE *f) { return fpurge(F); }
 // macOS takes fopen's "e" (close on exec) and does nothing for it, and popen refuses it.
 static FILE *l_fopen(const char *path, const char *mode) {
+#ifdef __APPLE__
+  char font[PATH_MAX];
+  if (*mode == 'r' && !strchr(mode, '+')) path = android_font_path(path, font, sizeof font);
+#endif
   FILE *f = fopen(path, mode);
   if (f && strchr(mode, 'e')) fcntl(fileno(f), F_SETFD, FD_CLOEXEC);
   return f;

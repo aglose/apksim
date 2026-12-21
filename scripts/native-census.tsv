@@ -250,16 +250,16 @@ ANativeActivity_hideSoftInput	android	missing	missing
 ANativeActivity_setWindowFlags	android	missing	missing
 ANativeActivity_setWindowFormat	android	missing	missing
 ANativeActivity_showSoftInput	android	missing	missing
-ANativeWindow_acquire	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_fromSurface	android	host-differs	missing	mac: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_getFormat	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_getHeight	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_getWidth	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
-ANativeWindow_lock	android,nativewindow	missing	missing
-ANativeWindow_release	android,nativewindow	host-differs	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Robolectric's copy: no Surface here has a buffer queue behind it (issue 899)
+ANativeWindow_acquire	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_fromSurface	android	shim	missing	mac: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_getFormat	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_getHeight	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_getWidth	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_lock	android,nativewindow	shim	missing		mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
+ANativeWindow_release	android,nativewindow	shim	host-differs	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
 ANativeWindow_setBuffersGeometry	android,nativewindow	missing	missing
 ANativeWindow_toSurface	android	missing	missing
-ANativeWindow_unlockAndPost	android,nativewindow	missing	missing
+ANativeWindow_unlockAndPost	android,nativewindow	shim	missing		mac: opt-in CPU window (APKSIM_FLUTTER_SOFTWARE=1); no Android buffer queue on Linux
 AObbInfo_delete	android	missing	missing
 AObbInfo_getFlags	android	missing	missing
 AObbInfo_getPackageName	android	missing	missing

@@ -91,6 +91,23 @@ def checks(path):
     refused = [b"setitimer", b"ANativeWindow_fromSurface", b"mach_absolute_time" if sys.platform == "darwin" else b"gnu_get_libc_version"]
     check("the host's sqrt is bound", lib.bionic_lookup(b"sqrt") is not None, True)
     check("setitimer and what Android has not are refused", [lib.bionic_lookup(n) for n in refused], [None] * 3)
+    if sys.platform == "darwin":
+        from unittest.mock import patch
+        windows = [b"ANativeWindow_" + name for name in
+                   (b"fromSurface", b"acquire", b"release", b"getWidth", b"getHeight", b"getFormat", b"lock", b"unlockAndPost")]
+        lib.android_font_path.restype = C.c_char_p
+        lib.android_font_path.argtypes = [C.c_char_p, C.c_char_p, C.c_size_t]
+        buf = C.create_string_buffer(256)
+        config = b"/system/etc/fonts.xml"
+        with patch.dict(os.environ, ANDROID_ROOT="/test", APKSIM_FLUTTER_SOFTWARE="0"):
+            check("software windows are opt-in", [n for n in windows if lib.bionic_lookup(n)], [])
+            check("default font path", lib.android_font_path(config, buf, len(buf)), config)
+            os.environ["APKSIM_FLUTTER_SOFTWARE"] = "1"
+            check("all software window symbols bind", [n for n in windows if not lib.bionic_lookup(n)], [])
+            check("software font config", lib.android_font_path(config, buf, len(buf)), b"/test/fonts/fonts.xml")
+            check("truncated paths are never mapped", lib.android_font_path(config, buf, 4), config)
+            for invalid in (b"/system/fonts/../data", b"/system/fonts/sub/file", b"/system/fonts/.hidden"):
+                check("only single font filenames are mapped", lib.android_font_path(invalid, buf, len(buf)), invalid)
     same = host_same()
     lost = [n for n in same if lib.bionic_lookup(n.encode()) is None]
     check(f"the census's {len(same)} host-same names are there", lost, [])

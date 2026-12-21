@@ -207,7 +207,12 @@ def native(z, entries, abi, add):
             add(2, "elf", f"{name}: unreadable ELF ({exc})")
             continue
         if name == "libflutter.so" and "libEGL.so" in libs[name][0]:
-            add(2, "flutter", "The loader refuses Flutter's native EGL renderer.")
+            if sys.platform == "darwin" and abi == "arm64-v8a":
+                enabled = os.environ.get("APKSIM_FLUTTER_SOFTWARE") == "1"
+                add(1 if enabled else 2, "flutter", "Native EGL is unavailable. Experimental ARM64 release mode: "
+                    "APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk (requires Flutter software rendering).")
+            else:
+                add(2, "flutter", "The loader refuses Flutter's native EGL renderer.")
     missing = so.missing(libs, set(tables["symbols"][abi]))
     for row in rows:
         if "error" in row:

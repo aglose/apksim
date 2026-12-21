@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <malloc/malloc.h>
@@ -1121,7 +1122,23 @@ static void to_astat(const struct stat *s, AStat *a) {
   a->st_ctim = s->st_ctimespec;
 }
 
+// Only map single filenames for read-only callers. Skia reads fonts.xml before opening the faces.
+const char *android_font_path(const char *path, char *out, size_t capacity) {
+  if (!path || strncmp(path, "/system/", 8)) return path;
+  const char *dir = getenv("ANDROID_ROOT");
+  if (!dir || !flutter_software_enabled()) return path;
+  const char *file;
+  if (!strcmp(path, "/system/etc/fonts.xml")) file = "fonts.xml";
+  else if (!strncmp(path, "/system/fonts/", 14)) file = path + 14;
+  else return path;
+  if (!*file || *file == '.' || strchr(file, '/')) return path;
+  int n = snprintf(out, capacity, "%s/fonts/%s", dir, file);
+  return n > 0 && (size_t)n < capacity ? out : path;
+}
+
 static int s_stat(const char *p, AStat *a) {
+  char font[PATH_MAX];
+  p = android_font_path(p, font, sizeof font);
   struct stat s;
   int r = stat(p, &s);
   if (!r) to_astat(&s, a);
@@ -1185,6 +1202,8 @@ static int open_auxv(void) {
 }
 static int s_openat(int d, const char *p, int flags, int mode) {
   if (p && p[0] == '/' && p[1] == 'p' && !strcmp(p, "/proc/self/auxv") && !(flags & 3)) return open_auxv();
+  char font[PATH_MAX];
+  if (!(map_open_flags(flags) & (O_ACCMODE | O_CREAT | O_TRUNC))) p = android_font_path(p, font, sizeof font);
   return openat(d == -100 ? AT_FDCWD : d, p, map_open_flags(flags), mode);
 }
 static int s_open(const char *p, int flags, int mode) { return s_openat(-100, p, flags, mode); }
@@ -1880,6 +1899,8 @@ void *bionic_lookup(const char *name) {
   if (libc) return libc;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
+  void *window = window_lookup(name);
+  if (window) return window;
   void *assets = assets_lookup(name);
   if (assets) return assets;
   void *looper = alooper_lookup(name);

@@ -1120,6 +1120,10 @@ fi
 # next launch to keep a standby (~56 MB of an arm64 container's memory, ~105 MB on amd64) booted for. (cold: the
 # client handed this launch back; it still starts the next standby.)
 STANDBY_ON=""
+# A standby inherits its own environment, including the native renderer setting.
+if [[ "$OS" == Darwin && "${APKSIM_FLUTTER_SOFTWARE:-}" == 1 ]]; then
+  export APKSIM_STANDBY=0 ANDROID_ROOT="$ROOT/work/runtime"
+fi
 if [[ "$OS" == Darwin ]]; then [[ "${APKSIM_STANDBY:-1}" != 0 ]] && STANDBY_ON=1
 elif [[ "$OS" == Linux && ( "${APKSIM_STANDBY:-}" == 1 || "${APKSIM_STANDBY:-}" == cold ) ]]; then STANDBY_ON=1; fi
 WARM_OK="" COLD_OPT=""

@@ -152,7 +152,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter apps are currently unsupported.
+- All apps run on Android 17. Play Services are absent, and apksim simulates the camera and sensors. Flutter software rendering is experimental on Apple Silicon. See [Flutter release APKs](#flutter-release-apks).
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.
@@ -176,3 +176,21 @@ See [building and contributing](https://apksim.dev/latest/building-and-contribut
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Provided as is, with no warranty. Not affiliated with Google or Apple.
+
+### Flutter release APKs
+
+On Apple Silicon, build this checkout with `scripts/setup.sh --no-train`. For a trusted ARM64 Flutter release APK run
+
+```bash
+scripts/flutter-run.sh /path/to/app-release.apk --window front
+```
+
+The helper stages a temporary copy of the runtime and APK so a checkout under Desktop or Documents can keep the
+macOS sandbox. App data is temporary by default. Outside those folders you can also run
+`APKSIM_FLUTTER_SOFTWARE=1 ./apksim app-release.apk` to use the checkout's normal state directory.
+
+The smoke test covers the Flutter 3.50.2 counter, taps and rotation. This uses Flutter's
+deprecated Impeller opt-out. It requires an engine with the software backend and the supported FlutterJNI
+signature. Native EGL, Vulkan, debug/JIT, external textures and plugins requiring Android services are outside
+this experiment. The JVM and Dart VM share a process. An intermittent JVM crash occurred during development.
+See the [test procedure](docs/internals/native.md#experimental-flutter-software-rendering).

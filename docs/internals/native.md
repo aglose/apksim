@@ -265,14 +265,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - *Not done*: `glob` with `GLOB_ALTDIRFUNC` on the Mac (the app's `readdir` gives Android's structs: it fails with ENOSYS); `%Lf` of an x86_64 app prints
     the x87's number on Linux; the rest of the long double functions on the Mac (`sqrtl`, `fmodl`, ...) and x86_64 Linux are refused.
 - **Flutter, what is left** (`scripts/so-imports.py` on the four corpus apps, December 2026, less what the loader
-  binds): EGL, GLES and `ANativeWindow_*` (C2). `elf_load` refuses `libflutter.so` with a DT_NEEDED on `libEGL.so`
+  binds): EGL, GLES and full `ANativeWindow_*` support (C2). By default, `elf_load` refuses `libflutter.so` with a DT_NEEDED on `libEGL.so`
   before its constructors run (issue 845). Log why as well as returning a load error: ReLinker catches it and can
   report a missing ABI instead. Checked on the Mac with the corpus's trudido, default and `--gles on`: the native
   EGL diagnostic and exit 10. Before, Impeller used a NULL config after the EGL stubs failed (SIGSEGV).
   Other missing imports include
   `inotify_init1`, `inotify_add_watch`, `inotify_rm_watch` (Dart's `FileSystemEntity.watch`);
   in some apps also `__poll_chk`, `sched_getcpu` and `libvulkan.so`'s
-  `vk*` (tu-expense's llama.cpp libraries). Android's font files for Skia (`/system/etc/fonts.xml`) are C2.
+  `vk*` (tu-expense's llama.cpp libraries). See [the opt-in Mac software path](#experimental-flutter-software-rendering) for Skia fonts and CPU windows.
 - `elfloader.c` logs, once per library as it loads, the imports nothing implements (neither another loaded library,
   the shim nor a `host-same` row of the census): `[apksim] lib/arm64-v8a/NAME.so: N imports have no implementation: a, b, c` (names
   counted once each, the list cut at ~400 characters with `(list cut)`, weak imports left out), and after it those the
@@ -455,3 +455,34 @@ rewriting a particular reference will succeed or whether a missing import will b
   any thread in `vsnprintf` (a JIT compiler thread crashed in `localeconv_l` while a standby booted, under load). The
   launcher sets `LC_NUMERIC=en_US.UTF-8` on macOS, the value libandroid_runtime's `JNI_OnLoad` sets, so its
   `setlocale` changes nothing. Check new native libraries for `setlocale` imports (`nm -u`).
+
+## Experimental Flutter software rendering
+
+On macOS, `APKSIM_FLUTTER_SOFTWARE=1` uses a cold JVM. For FlutterJNI.nativeInit with a trailing
+`long, int`, the JNI bridge passes `--enable-impeller=false` and `--enable-software-rendering` to the engine.
+This avoids the native EGL path without modifying the APK. The normal EGL refusal remains in place otherwise.
+Skia finds the runtime's fonts through ANDROID_ROOT and the read-only fonts.xml mapping. software_window.c
+exposes an RGBA buffer to AndroidSurfaceSoftware and posts a copy through VideoSurfaces. The focused parent
+of that surface receives printable characters through InputConnection even when R8 has renamed FlutterView.
+Frame copies cost memory and CPU. The implementation does not supply an EGL display or GPU textures.
+
+Local smoke check on an Apple Silicon Mac with Flutter 3.50.2 and JDK 24, after setup, from the repo root
+(use a fresh fixture directory and a free port):
+
+```bash
+flutter create --platforms android work/flutter_counter
+(cd work/flutter_counter && flutter build apk --release --target-platform android-arm64)
+scripts/flutter-run.sh work/flutter_counter/build/app/outputs/flutter-apk/app-release.apk --headless --no-network --control 17643
+```
+
+In another terminal, after first frame:
+
+```bash
+python3 scripts/flutter-counter-check.py 17643 "$(mktemp -d)"
+python3 scripts/drive.py 17643 quit
+```
+
+The check assumes the standard 822 x 1782 phone and default counter layout. It checks title pixels, a change
+in the digit region after tapping +, and text in the rotated counter region. Inspect the images for the exact
+values.
+One development run crashed in HotSpot's CLDScanClosure during young GC at startup. The cause remains unknown.

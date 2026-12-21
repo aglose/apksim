@@ -371,6 +371,48 @@ static void *native_entry(const char *sig, void *target) {
   return NULL;
 }
 
+int flutter_software_enabled(void) {
+  const char *v = getenv("APKSIM_FLUTTER_SOFTWARE");
+  return v && !strcmp(v, "1");
+}
+
+// Supply engine settings at the embedding boundary, including release builds that ignore intent extras.
+typedef void (*FlutterInit)(JNIEnv *, jobject, jobject, jobjectArray, jstring, jstring, jstring, jlong, jint);
+static FlutterInit engine_init;
+
+static int flutter_jni_class(jclass c) {
+  char *sig = NULL;
+  if ((*jvmti)->GetClassSignature(jvmti, c, &sig, NULL) != JVMTI_ERROR_NONE || !sig) return 0;
+  int match = !strcmp(sig, "Lio/flutter/embedding/engine/FlutterJNI;");
+  (*jvmti)->Deallocate(jvmti, (unsigned char *)sig);
+  return match;
+}
+
+static void software_init(JNIEnv *e, jobject self, jobject context, jobjectArray args,
+                          jstring bundle, jstring storage, jstring cache, jlong elapsed, jint api) {
+  jsize n = args ? (*e)->GetArrayLength(e, args) : 0;
+  jclass string = (*e)->FindClass(e, "java/lang/String");
+  if (!string) return;
+  jobjectArray out = (*e)->NewObjectArray(e, n + 2, string, NULL);
+  if (!out) return;
+  for (jsize i = 0; i < n; ++i) {
+    jobject arg = (*e)->GetObjectArrayElement(e, args, i);
+    if ((*e)->ExceptionCheck(e)) return;
+    (*e)->SetObjectArrayElement(e, out, i, arg);
+    if ((*e)->ExceptionCheck(e)) return;
+    if (arg) (*e)->DeleteLocalRef(e, arg);
+  }
+  const char *flags[] = {"--enable-impeller=false", "--enable-software-rendering"};
+  for (int i = 0; i < 2; ++i) {
+    jstring flag = (*e)->NewStringUTF(e, flags[i]);
+    if (!flag) return;
+    (*e)->SetObjectArrayElement(e, out, n + i, flag);
+    (*e)->DeleteLocalRef(e, flag);
+    if ((*e)->ExceptionCheck(e)) return;
+  }
+  engine_init(e, self, context, out, bundle, storage, cache, elapsed, api);
+}
+
 // RegisterNatives from ELF code (JNI_OnLoad): methods implemented in the ELF arena get the same trampolines.
 static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *methods, jint n) {
   JNINativeMethod *copy = malloc(sizeof *copy * (size_t)(n > 0 ? n : 1));
@@ -379,6 +421,18 @@ static jint s_register_natives(JNIEnv *env, jclass c, const JNINativeMethod *met
     uintptr_t f = (uintptr_t)methods[i].fnPtr;
     if (f >= elf_arena_lo && f < elf_arena_hi) {
       copy[i].fnPtr = native_entry(methods[i].signature, methods[i].fnPtr);
+      if (copy[i].fnPtr && !strcmp(methods[i].name, "nativeInit") && flutter_software_enabled() && flutter_jni_class(c)) {
+        if (strcmp(methods[i].signature, "(Landroid/content/Context;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JI)V")
+            || (engine_init && engine_init != (FlutterInit)copy[i].fnPtr)) {
+          free(copy);
+          (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"),
+                           "Unsupported FlutterJNI.nativeInit signature or second engine library");
+          return JNI_ERR;
+        }
+        engine_init = (FlutterInit)copy[i].fnPtr;
+        copy[i].fnPtr = (void *)software_init;
+        fprintf(stderr, "[apksim] Flutter software rendering enabled\n");
+      }
       if (!copy[i].fnPtr) {
         free(copy);
         (*env)->ThrowNew(env, (*env)->FindClass(env, "java/lang/UnsatisfiedLinkError"), "out of native JNI trampolines");

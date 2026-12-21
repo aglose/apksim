@@ -2495,6 +2495,11 @@ public class Host {
       }
       commitText(root, String.valueOf(hi), now, pasted);
     }
+    // Flutter handles printable text through the IME. Mapped physical key events alone can disappear.
+    if (!Character.isISOControl(ch) && dev.apksim.video.VideoSurfaces.softwareEditor(root.findFocus())) {
+      commitText(root, String.valueOf(ch), now, pasted);
+      return;
+    }
     KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[] {ch});
     if (hasMappedKey(events)) {
       for (KeyEvent k : events) {
