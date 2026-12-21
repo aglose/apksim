@@ -171,6 +171,7 @@ build_base_cp() {
     CP="$ROOT/work/apksim.jar:$(ls "$LIBS"/ | sed "s#^#$LIBS/#" | grep "\.jar$" | grep -v nativeruntime-dist | tr '\n' ':')"
   fi
   CP="${CP%:}"
+  if [[ -n "${EXTRA_CP:-}" ]]; then CP="$CP:$EXTRA_CP"; fi
 }
 # An installed release builds the startup cache in the background (once, and after an upgrade: a new folder or release), from the
 # first launch that finds app.aot.root naming another folder, or when the beam agent starts. Detached, so the launch goes
@@ -780,9 +781,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --location)
       [[ "$2" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "--location takes LAT,LNG (51.5007,-0.1246)" >&2; exit 2; }
       EXTRA+=("-Dapksim.location=${2/,/ }"); shift 2 ;;
-    # Opt-in GMS Fused Location pilot (issue #1011): always cold launch, never loaded into standbys.
+    # Opt-in GMS Fused Location pilot (issue #1011): outside work/apksim.jar, cold-only, never loaded into standbys.
     --experimental-gms-location)
-      EXTRA+=("-Dapksim.experimental.gmsLocation=true"); WARM_OK=""; COLD_OPT="--experimental-gms-location"; shift ;;
+      EXP_JAR="$ROOT/work/experimental/gms-location.jar"
+      [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-location: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
+      EXTRA+=("-Dapksim.experimental.gmsLocation=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; WARM_OK=""; COLD_OPT="--experimental-gms-location"; shift ;;
     # Scripted BLE peripherals (dev.apksim.ble, docs/ble.md): a JSON file or a preset (heart-rate, battery). Repeatable.
     --ble) EXTRA+=("-Dapksim.ble.${BLE_N:-0}=$2"); BLE_N=$((${BLE_N:-0} + 1)); shift 2 ;;
     # Health Connect records to start with (dev.apksim.health, docs/health-connect.md): a JSON file or a preset (week).

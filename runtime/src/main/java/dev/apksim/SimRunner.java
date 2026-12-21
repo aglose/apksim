@@ -386,6 +386,9 @@ public class SimRunner extends RobolectricTestRunner {
       } catch (Exception e) {
         System.err.println("[apksim] gesture thresholds: " + e);
       }
+      if (Boolean.getBoolean("apksim.experimental.gmsLocation")) {
+        installExperimentalPilot("dev.apksim.FusedLocationPilot", RuntimeEnvironment.getApplication());
+      }
     }
 
     private static boolean conscryptStarted;
@@ -484,6 +487,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.net.TrafficCounters")) dev.apksim.net.TrafficCounters.reset();
       if (isLoaded(loader, "dev.apksim.camera.FakeCamera")) dev.apksim.camera.FakeCamera.reset();
       if (isLoaded(loader, "dev.apksim.ExternalBinders")) ExternalBinders.clear();
+      if (isLoaded(loader, "dev.apksim.FusedLocationPilot")) resetExperimentalPilot("dev.apksim.FusedLocationPilot");
       if (mediaCodecInstalled) {
         mediaCodecInstalled = false;
         dev.apksim.video.ShadowSimMediaCodec.resetInstalled();
@@ -752,5 +756,27 @@ public class SimRunner extends RobolectricTestRunner {
       String pkg = System.getProperty("apksim.package");
       return new ManifestIdentifier(pkg, cache.resolve("AndroidManifest.xml"), null, null, List.of(), apk);
     };
+  }
+
+  /** Loads and installs an optional experimental pilot from {@code work/experimental/*.jar} without linking it into {@code apksim.jar}. */
+  static void installExperimentalPilot(String className, android.app.Application app) {
+    try {
+      Class.forName(className, true, ClassLoader.getSystemClassLoader())
+          .getMethod("install", android.app.Application.class)
+          .invoke(null, app);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Failed to install experimental pilot " + className, e);
+    }
+  }
+
+  /** Resets an experimental pilot between instrumentation tests if its class was loaded. */
+  static void resetExperimentalPilot(String className) {
+    try {
+      Class.forName(className, false, ClassLoader.getSystemClassLoader())
+          .getMethod("reset")
+          .invoke(null);
+    } catch (ReflectiveOperationException e) {
+      System.err.println("[apksim] reset " + className + ": " + e);
+    }
   }
 }

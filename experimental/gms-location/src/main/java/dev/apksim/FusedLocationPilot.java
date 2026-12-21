@@ -3,7 +3,6 @@ package dev.apksim;
 import android.Manifest;
 import android.app.Application;
 import android.content.ComponentName;
-import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -19,25 +18,27 @@ import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.Process;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import java.util.Base64;
 import java.util.List;
 
 /**
- * Opt-in Fused Location pilot for issue #1011 ({@code --experimental-gms-location}).
+ * Opt-in GMS Fused Location pilot for issue #1011, built into {@code work/experimental/gms-location.jar}
+ * (outside the default {@code work/apksim.jar}) and loaded only when {@code --experimental-gms-location}
+ * is passed.
  *
- * <p>Loaded strictly on demand when {@code -Dapksim.experimental.gmsLocation=true} is set (never
- * loaded on ordinary launches or standby JVMs). Uses {@link ExternalBinders} to register synthetic
- * {@code com.google.android.gms} visibility and {@code GoogleLocationManagerService.START}, and
- * consumes simulated fixes from {@link LocationSim} to serve unmodified
- * {@code FusedLocationProviderClient.getLastLocation()} calls.
+ * <p>Backed by {@link ExternalBinders} and {@link LocationSim}. Serves unmodified
+ * {@code com.google.android.gms:play-services-location} clients for {@code getLastLocation()}
+ * with fine vs. coarse-only permission enforcement matching Android's {@code LocationFudger}
+ * (~2 km coarsening when only {@code ACCESS_COARSE_LOCATION} is granted).
  */
-final class FusedLocationPilot {
+public final class FusedLocationPilot {
   private static final String GMS_PACKAGE = "com.google.android.gms";
   private static final String VENDING_PACKAGE = "com.android.vending";
   private static final String ACTION_START =
       "com.google.android.location.internal.GoogleLocationManagerService.START";
-  private static final ComponentName COMPONENT =
-      new ComponentName(GMS_PACKAGE, "com.google.android.location.internal.GoogleLocationManagerService");
+  private static final ComponentName COMPONENT = new ComponentName(
+      GMS_PACKAGE, "com.google.android.location.internal.GoogleLocationManagerService");
 
   private static final String GMS_BROKER_DESCRIPTOR =
       "com.google.android.gms.common.internal.IGmsServiceBroker";
@@ -49,14 +50,16 @@ final class FusedLocationPilot {
       "com.google.android.gms.location.internal.ILocationStatusCallback";
 
   private static final int TX_GMS_GET_SERVICE = 46;
-  // IGoogleLocationManagerService getLastLocation variants across play-services-location 18..21.3.0
   private static final int TX_GET_LAST_LOCATION_LEGACY = 7;
   private static final int TX_GET_LAST_LOCATION_V2 = 80;
-  private static final int TX_GET_LAST_LOCATION_V3 = 82; // getLastLocationWithRequest(LastLocationRequest, ILocationStatusCallback)
-
+  private static final int TX_GET_LAST_LOCATION_V3 = 82;
   private static final int SAFE_PARCEL_MAGIC = 0x4f45;
 
-  // Standard Google Play Services public X.509 signing certificate (needed by GooglePlayServicesUtil).
+  // Android LocationFudger default coarse accuracy / grid step (~2000 m).
+  private static final double COARSE_GRID_METERS = 2000.0;
+  private static final float COARSE_ACCURACY_METERS = 2000.0f;
+
+  // Valid X.509 certificate for synthetic com.google.android.gms PackageInfo.
   private static final String GMS_CERTIFICATE =
       "MIIEQzCCAyugAwIBAgIJAMLgh0ZkSjCNMA0GCSqGSIb3DQEBBAUAMHQxCzAJBgNVBAYTAlVTMRMwEQYD"
           + "VQQIEwpDYWxpZm9ybmlhMRYwFAYDVQQHEw1Nb3VudGFpbiBWaWV3MRQwEgYDVQQKEwtHb29nbGUgSW5j"
@@ -79,13 +82,11 @@ final class FusedLocationPilot {
           + "X3WfMBEmh/9iFBDAaTCK";
 
   private static volatile Location lastLocation;
-  private static volatile Application installedApp;
 
   private FusedLocationPilot() {}
 
-  static void install(Application app) {
-    installedApp = app;
-    lastLocation = null;
+  public static void install(Application app) {
+    lastLocation = initialLocationFromProperty();
 
     Signature gmsSig = new Signature(Base64.getDecoder().decode(GMS_CERTIFICATE));
     PackageInfo gms = new PackageInfo();
@@ -139,16 +140,75 @@ final class FusedLocationPilot {
     });
   }
 
-  static void reset() {
+  public static void reset() {
     lastLocation = null;
+    LocationSim.setObserver(null);
   }
 
-  private static boolean hasLocationPermission(Application app) {
+  private static Location initialLocationFromProperty() {
+    String prop = System.getProperty("apksim.location");
+    if (prop == null || prop.isBlank()) return null;
+    String[] parts = prop.trim().split("[,\\s]+");
+    if (parts.length < 2) return null;
+    try {
+      Location l = new Location("fused");
+      l.setLatitude(Double.parseDouble(parts[0]));
+      l.setLongitude(Double.parseDouble(parts[1]));
+      l.setAccuracy(5f);
+      l.setTime(System.currentTimeMillis());
+      l.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
+      return l;
+    } catch (NumberFormatException ignored) {
+      return null;
+    }
+  }
+
+  private static boolean hasFinePermission(Application app) {
     if (app == null) return false;
-    int pid = Process.myPid();
-    int uid = Process.myUid();
-    return app.checkPermission(Manifest.permission.ACCESS_FINE_LOCATION, pid, uid) == PackageManager.PERMISSION_GRANTED
-        || app.checkPermission(Manifest.permission.ACCESS_COARSE_LOCATION, pid, uid) == PackageManager.PERMISSION_GRANTED;
+    return app.checkPermission(Manifest.permission.ACCESS_FINE_LOCATION, Process.myPid(), Process.myUid())
+        == PackageManager.PERMISSION_GRANTED;
+  }
+
+  private static boolean hasCoarsePermission(Application app) {
+    if (app == null) return false;
+    return app.checkPermission(Manifest.permission.ACCESS_COARSE_LOCATION, Process.myPid(), Process.myUid())
+        == PackageManager.PERMISSION_GRANTED;
+  }
+
+  /**
+   * Returns a coarsened copy of {@code fine}, matching Android's {@code LocationFudger} behavior
+   * when the caller holds only {@code ACCESS_COARSE_LOCATION} (never returns precise coordinates,
+   * accuracy &gt;= 2000 m, fine-only fields stripped).
+   */
+  private static Location coarsenLocation(Location fine) {
+    Location coarse = new Location(fine);
+    double latDeg = COARSE_GRID_METERS / 111_000.0;
+    double cosLat = Math.max(0.01, Math.cos(Math.toRadians(fine.getLatitude())));
+    double lonDeg = COARSE_GRID_METERS / (111_000.0 * cosLat);
+    double cLat = Math.round(fine.getLatitude() / latDeg) * latDeg;
+    double cLon = Math.round(fine.getLongitude() / lonDeg) * lonDeg;
+    // Guarantee the coarsened point never accidentally equals the exact fine coordinates.
+    if (Math.abs(cLat - fine.getLatitude()) < 1e-5 && Math.abs(cLon - fine.getLongitude()) < 1e-5) {
+      cLat += latDeg * 0.5;
+    }
+    cLat = Math.max(-90.0, Math.min(90.0, cLat));
+    coarse.setLatitude(cLat);
+    coarse.setLongitude(cLon);
+    coarse.setAccuracy(Math.max(fine.getAccuracy(), COARSE_ACCURACY_METERS));
+    coarse.removeAltitude();
+    coarse.removeSpeed();
+    coarse.removeBearing();
+    coarse.removeVerticalAccuracy();
+    coarse.removeSpeedAccuracy();
+    coarse.removeBearingAccuracy();
+    return coarse;
+  }
+
+  private static Location locationForCaller(Application app) {
+    Location l = lastLocation;
+    if (l == null) return null;
+    if (hasFinePermission(app)) return new Location(l);
+    return coarsenLocation(l);
   }
 
   private static final class LocationServiceBinder extends Binder {
@@ -189,11 +249,12 @@ final class FusedLocationPilot {
       data.enforceInterface(LOCATION_SERVICE_DESCRIPTOR);
       switch (code) {
         case TX_GET_LAST_LOCATION_LEGACY, TX_GET_LAST_LOCATION_V2 -> {
-          if (!hasLocationPermission(app)) {
+          boolean permitted = hasFinePermission(app) || hasCoarsePermission(app);
+          if (!permitted) {
             throw new SecurityException("Client must have ACCESS_COARSE_LOCATION or ACCESS_FINE_LOCATION permission");
           }
           reply.writeNoException();
-          Location l = lastLocation;
+          Location l = locationForCaller(app);
           if (l != null) {
             reply.writeInt(1);
             l.writeToParcel(reply, Parcelable.PARCELABLE_WRITE_RETURN_VALUE);
@@ -206,7 +267,7 @@ final class FusedLocationPilot {
           // getLastLocationWithRequest(LastLocationRequest, ILocationStatusCallback)
           if (data.readInt() != 0) skipSafeParcel(data);
           IBinder statusCb = data.readStrongBinder();
-          boolean permitted = hasLocationPermission(app);
+          boolean permitted = hasFinePermission(app) || hasCoarsePermission(app);
           if (statusCb != null) {
             sendLocationStatusCallback(statusCb, permitted);
           }
@@ -234,8 +295,8 @@ final class FusedLocationPilot {
         writeIntField(p, 1000, 1);
         finishSafeParcel(p, sh);
 
-        // Arg 2: Location (nullable)
-        Location l = permitted ? lastLocation : null;
+        // Arg 2: Location (nullable; coarsened when only ACCESS_COARSE_LOCATION is held)
+        Location l = permitted ? locationForCaller(app) : null;
         if (l != null) {
           p.writeInt(1);
           l.writeToParcel(p, 0);
