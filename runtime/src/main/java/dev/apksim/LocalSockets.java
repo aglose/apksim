@@ -556,4 +556,21 @@ public final class LocalSockets {
       return ShadowSimLinux.doLseek(fd, offset, whence);
     }
   }
+
+  /**
+   * ParcelFileDescriptor.seekTo passes mFd to Os.lseek, which is null on Robolectric's ShadowParcelFileDescriptor
+   * (its real descriptor lives on its RandomAccessFile and is exposed through getFileDescriptor()). Seek through
+   * getFileDescriptor() so ParcelFileDescriptor.seekTo and BlobStoreManager.Session.openWrite move the real offset.
+   */
+  @Implements(android.os.ParcelFileDescriptor.class)
+  public static class ShadowSimParcelFileDescriptor extends org.robolectric.shadows.ShadowParcelFileDescriptor {
+    @Implementation
+    protected long seekTo(long pos) throws IOException {
+      try {
+        return ShadowSimLinux.doLseek(getFileDescriptor(), pos, OsConstants.SEEK_SET);
+      } catch (android.system.ErrnoException e) {
+        throw e.rethrowAsIOException();
+      }
+    }
+  }
 }

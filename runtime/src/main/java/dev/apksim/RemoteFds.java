@@ -90,7 +90,7 @@ final class RemoteFds {
 
   /** Running instances only (SimRunner adds it outside test runs): marks the item writeToParcel writes. */
   @Implements(ParcelFileDescriptor.class)
-  public static class ShadowSharedParcelFileDescriptor extends ShadowParcelFileDescriptor {
+  public static class ShadowSharedParcelFileDescriptor extends LocalSockets.ShadowSimParcelFileDescriptor {
     @Implementation
     @Override
     protected void writeToParcel(Parcel out, int flags) {
