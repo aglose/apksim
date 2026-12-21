@@ -20,6 +20,9 @@ Install with Homebrew, then point apksim at your APK.
 
 ```bash
 brew install aglose/apksim/apksim
+```
+
+```bash
 apksim app-debug.apk
 ```
 
