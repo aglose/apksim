@@ -386,9 +386,6 @@ public class SimRunner extends RobolectricTestRunner {
       } catch (Exception e) {
         System.err.println("[apksim] gesture thresholds: " + e);
       }
-      if (Boolean.getBoolean("apksim.experimental.gmsLocation")) {
-        installExperimentalPilot("dev.apksim.FusedLocationPilot", RuntimeEnvironment.getApplication());
-      }
     }
 
     private static boolean conscryptStarted;

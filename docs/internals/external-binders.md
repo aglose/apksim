@@ -24,3 +24,21 @@ synthetic package/service visibility on `PackageManager`:
 - **Reset & instrumentation teardown:** `SimRunner.SimTestEnvironment.resetState()` calls
   `ExternalBinders.clear()` (only if `ExternalBinders` was loaded), clearing registrations,
   synthetic package tracking, and active bindings between tests in the same JVM.
+
+## Opt-in Fused Location pilot (`--experimental-gms-location`, #1011)
+
+Built from `experimental/gms-location/` into `work/experimental/gms-location.jar` by
+`scripts/build.sh` (kept outside `work/apksim.jar` and not staged in Docker/release packages).
+Added to `-cp` only when `--experimental-gms-location` is passed (cold launches only) and
+installed reflectively from `ShadowSimInstrumentation.callApplicationOnCreate` before
+`InstallState.beforeApplicationOnCreate` so startup providers and `Application.onCreate` see GMS
+in both live launches and `--instrument` runs.
+
+- **Scope & limits:** implements `FusedLocationProviderClient.getLastLocation()` backed by
+  `LocationSim` (no `requestLocationUpdates` or geofences). With only `ACCESS_COARSE_LOCATION`,
+  coordinates are coarsened to a ~2000 m grid (accuracy `>= 2000 m`, latitude clamped to
+  `[-90, 90]`, longitude wrapped to `[-180, 180]`, fine-only fields stripped).
+- **Verification:** `scripts/fused-location-pilot-check.sh` is a manual source-checkout check
+  (not wired into `ci-smoke.sh`, since the Docker image does not stage `work/experimental/`). It
+  verifies out-of-JAR packaging, disabled zero-classload baseline, fine/coarse-only/date-line/
+  revoked/cleared/fresh-launch cases, and an `--instrument` journey (`FusedLocationInstrumentTest`).

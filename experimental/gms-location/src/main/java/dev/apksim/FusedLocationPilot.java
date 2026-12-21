@@ -176,9 +176,9 @@ public final class FusedLocationPilot {
   }
 
   private static double wrapLongitude(double lon) {
-    while (lon > 180.0) lon -= 360.0;
-    while (lon < -180.0) lon += 360.0;
-    return lon;
+    if (!Double.isFinite(lon)) return 0.0;
+    double wrapped = Math.IEEEremainder(lon, 360.0);
+    return wrapped == -0.0 ? 0.0 : wrapped;
   }
 
   /**

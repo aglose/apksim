@@ -202,9 +202,6 @@ public class Host {
     w = app.getResources().getDisplayMetrics().widthPixels;
     h = app.getResources().getDisplayMetrics().heightPixels;
     hw = new HwRenderer(app, w, h);
-    if (Boolean.getBoolean("apksim.experimental.gmsLocation")) {
-      SimRunner.installExperimentalPilot("dev.apksim.FusedLocationPilot", app);
-    }
     controls = new DeviceControls(app, stack, w, h, this::resizeDisplay);
     // A folding device starts in its natural orientation, as a `device` switch to it leaves the display: Robolectric
     // counts a display wider than tall (the Galaxy Z TriFold's inner one) as ROTATION_90, which turned its skin's cutout
