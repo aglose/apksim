@@ -281,8 +281,8 @@ Robolectric's no bars unless `--status-bar`/`--nav-bar` ask for them, reset at e
 `apksim://systembars` screen shows its insets ("bars: status=48 nav=48") and has buttons that hide the bars each way.
 The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore": KeyStore including `KeyStore.Entry` methods
 `getEntry`/`setEntry`/`entryInstanceOf` without entry passwords, AES/HMAC KeyGenerator, EC/RSA
-KeyPairGenerator with KeyGenParameterSpec) is a test keystore: keys persist in the app's data folder in the clear and
-no use restriction is enforced (`scripts/check-simkeystore.sh`, `SimKeyStoreCheck`).
+KeyPairGenerator with KeyGenParameterSpec) is a test keystore: keys and trusted certificates persist in the app's
+data folder in the clear and no use restriction is enforced (`scripts/check-simkeystore.sh`, `SimKeyStoreCheck`).
 `record` without a Mac window (headless, Linux) writes Motion-JPEG `.avi` (`MjpegRecorder`, 30 fps, Android's JPEG
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.
