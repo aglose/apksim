@@ -6,37 +6,50 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
+import android.util.DisplayMetrics;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ServiceController;
 
 /**
  * Headless Wear Tiles & Wear Widgets host ({@code TileService} / {@code GlanceWearWidgetService}).
  *
- * <p>Discovers providers from the APK manifest, binds in-process, and speaks {@code TileProvider}
- * AIDL reflectively against the APK's own classes (zero AndroidX Tiles dependency in core).
- * Completely inert unless {@code --tile} or the {@code tile} control command is explicitly invoked.
+ * <p>Discovers providers from the APK manifest, binds in-process, and speaks the real AndroidX
+ * {@code TileProvider} AIDL ({@code onTileAddEvent}, {@code onTileEnterEvent}, {@code onTileRequest},
+ * {@code onResourcesRequest}) reflectively against the APK's own {@code androidx.wear.tiles} and
+ * {@code androidx.wear.protolayout} classes (zero compile-time dependency in core). Completely inert
+ * unless {@code --tile} or the {@code tile} control command is explicitly invoked.
  */
 public final class TileHost {
   public static final String ACTION_BIND_TILE_PROVIDER = "androidx.wear.tiles.action.BIND_TILE_PROVIDER";
   public static final String ACTION_BIND_WIDGET_PROVIDER = "androidx.glance.wear.widget.action.BIND_WIDGET_PROVIDER";
 
+  private static final String TILES = "androidx.wear.tiles.";
+  private static final String PROTOLAYOUT = "androidx.wear.protolayout.";
+  private static final int VERSION_PROTOBUF = 1;
+
   private record BoundTile(
       ComponentName component,
       String kind,
+      int tileId,
       ServiceController<? extends Service> controller,
       IBinder binder,
       int refreshCount,
-      String lastEvent) {}
+      String lastEvent,
+      String lastSummary) {}
 
   private static final Map<ComponentName, BoundTile> BOUND = new LinkedHashMap<>();
   private static ComponentName activeTile;
+  private static int nextTileId = 1;
 
   private TileHost() {}
 
@@ -70,8 +83,11 @@ public final class TileHost {
         ServiceController<? extends Service> sc = Robolectric.buildService(cls, intent).create();
         IBinder binder = sc.get().onBind(intent);
         String kind = isGlanceWidget(cls) ? "widget" : "tile";
-        existing = new BoundTile(cn, kind, sc, binder, 0, "");
+        int tileId = nextTileId++;
+        existing = new BoundTile(cn, kind, tileId, sc, binder, 0, "", "");
         BOUND.put(cn, existing);
+        sendLifecycleEvent(app, binder, tileId, "TileAddEvent", "onTileAddEvent");
+        sendLifecycleEvent(app, binder, tileId, "TileEnterEvent", "onTileEnterEvent");
       }
       activeTile = cn;
       return refresh(app, cn);
@@ -80,14 +96,15 @@ public final class TileHost {
     }
   }
 
-  /** Requests a tile/widget frame refresh via reflective TileProvider AIDL / service invocation. */
+  /** Requests a tile/widget frame refresh via reflective TileProvider AIDL. */
   public static String refresh(Application app, ComponentName target) {
     ComponentName cn = target != null ? target : activeTile;
     if (cn == null) return "error: no active tile (use `tile show COMPONENT`)";
     BoundTile bt = BOUND.get(cn);
     if (bt == null) return "error: tile not bound: " + cn.flattenToShortString();
-    String detail = invokeTileRequest(bt.binder);
-    BoundTile updated = new BoundTile(bt.component, bt.kind, bt.controller, bt.binder, bt.refreshCount + 1, bt.lastEvent);
+    String detail = invokeTileRequest(app, bt.binder, bt.tileId);
+    BoundTile updated = new BoundTile(
+        bt.component, bt.kind, bt.tileId, bt.controller, bt.binder, bt.refreshCount + 1, bt.lastEvent, detail);
     BOUND.put(cn, updated);
     return "ok " + bt.kind + " " + cn.flattenToShortString() + " refreshes=" + updated.refreshCount + detail;
   }
@@ -97,7 +114,8 @@ public final class TileHost {
     if (activeTile == null) return "error: no active tile";
     BoundTile bt = BOUND.get(activeTile);
     if (bt == null) return "error: tile not bound";
-    BoundTile updated = new BoundTile(bt.component, bt.kind, bt.controller, bt.binder, bt.refreshCount, eventId);
+    BoundTile updated = new BoundTile(
+        bt.component, bt.kind, bt.tileId, bt.controller, bt.binder, bt.refreshCount, eventId, bt.lastSummary);
     BOUND.put(activeTile, updated);
     return "ok event=" + eventId + " tile=" + activeTile.flattenToShortString();
   }
@@ -135,12 +153,70 @@ public final class TileHost {
     }
     BOUND.clear();
     activeTile = null;
+    nextTileId = 1;
   }
 
-  private static String invokeTileRequest(IBinder binder) {
-    if (binder == null) return " binder=null";
+  private static void sendLifecycleEvent(
+      Application app, IBinder binder, int tileId, String eventClass, String methodName) {
+    if (binder == null) return;
     try {
-      // Check reflective getApiVersion() on TileProvider.Stub if present
+      ClassLoader cl = app.getClassLoader();
+      Object provider = cl.loadClass(TILES + "TileProvider$Stub")
+          .getMethod("asInterface", IBinder.class)
+          .invoke(null, binder);
+      Object builder = cl.loadClass(TILES + "EventBuilders$" + eventClass + "$Builder")
+          .getConstructor().newInstance();
+      callIfPresent(builder, "setTileId", tileId);
+      Object built = builder.getClass().getMethod("build").invoke(builder);
+      byte[] bytes = (byte[]) built.getClass().getMethod("toProto").invoke(built)
+          .getClass().getMethod("toByteArray").invoke(built.getClass().getMethod("toProto").invoke(built));
+      Class<?> dataType = cl.loadClass(TILES + eventClass + "Data");
+      Object data = dataType.getConstructor(byte[].class, int.class).newInstance(bytes, VERSION_PROTOBUF);
+      cl.loadClass(TILES + "TileProvider").getMethod(methodName, dataType).invoke(provider, data);
+    } catch (Throwable ignored) {
+    }
+  }
+
+  private static String invokeTileRequest(Application app, IBinder binder, int tileId) {
+    if (binder == null) return " binder=null";
+    // 1. Try real AndroidX TileProvider AIDL (onTileRequest -> TileCallback.updateTileData)
+    try {
+      ClassLoader cl = app.getClassLoader();
+      Class<?> stubCls = cl.loadClass(TILES + "TileProvider$Stub");
+      Class<?> providerCls = cl.loadClass(TILES + "TileProvider");
+      Object provider = stubCls.getMethod("asInterface", IBinder.class).invoke(null, binder);
+      if (provider != null) {
+        Object reqBuilder = cl.loadClass(TILES + "RequestBuilders$TileRequest$Builder")
+            .getConstructor().newInstance();
+        callIfPresent(reqBuilder, "setTileId", tileId);
+        Object devParams = buildDeviceParameters(app, cl);
+        if (devParams != null) {
+          callIfPresent(reqBuilder, "setDeviceConfiguration", devParams);
+        }
+        Object req = reqBuilder.getClass().getMethod("build").invoke(reqBuilder);
+        Object proto = req.getClass().getMethod("toProto").invoke(req);
+        byte[] bytes = (byte[]) proto.getClass().getMethod("toByteArray").invoke(proto);
+        Class<?> dataType = cl.loadClass(TILES + "TileRequestData");
+        Object reqData = dataType.getConstructor(byte[].class, int.class).newInstance(bytes, VERSION_PROTOBUF);
+        Class<?> cbType = cl.loadClass(TILES + "TileCallback");
+        AtomicReference<Integer> tileBytes = new AtomicReference<>(-1);
+        Object cb = Proxy.newProxyInstance(cl, new Class<?>[] {cbType}, (proxy, method, args) -> {
+          if ("asBinder".equals(method.getName())) return new Binder();
+          if ("updateTileData".equals(method.getName()) && args != null && args.length == 1 && args[0] != null) {
+            byte[] contents = (byte[]) args[0].getClass().getMethod("getContents").invoke(args[0]);
+            tileBytes.set(contents == null ? 0 : contents.length);
+          }
+          return null;
+        });
+        providerCls.getMethod("onTileRequest", int.class, dataType, cbType)
+            .invoke(provider, tileId, reqData, cb);
+        int got = tileBytes.get();
+        return " binder=" + binder.getInterfaceDescriptor() + " protoBytes=" + got;
+      }
+    } catch (Throwable ignored) {
+    }
+    // 2. Fallback: reflective getApiVersion() for minimal/fixture TileProviders
+    try {
       Method apiVer = binder.getClass().getMethod("getApiVersion");
       Object ver = apiVer.invoke(binder);
       return " binder=" + binder.getInterfaceDescriptor() + " apiVersion=" + ver;
@@ -163,6 +239,34 @@ public final class TileHost {
     } catch (Throwable ignored) {
     }
     return " binder=present";
+  }
+
+  private static Object buildDeviceParameters(Application app, ClassLoader cl) {
+    try {
+      DisplayMetrics dm = app.getResources().getDisplayMetrics();
+      Object b = cl.loadClass(PROTOLAYOUT + "DeviceParametersBuilders$DeviceParameters$Builder")
+          .getConstructor().newInstance();
+      callIfPresent(b, "setScreenWidthDp", Math.round(dm.widthPixels / dm.density));
+      callIfPresent(b, "setScreenHeightDp", Math.round(dm.heightPixels / dm.density));
+      callIfPresent(b, "setScreenDensity", dm.density);
+      callIfPresent(b, "setFontScale", app.getResources().getConfiguration().fontScale);
+      callIfPresent(b, "setScreenShape", 1); // SCREEN_SHAPE_ROUND
+      callIfPresent(b, "setDevicePlatform", 1); // DEVICE_PLATFORM_WEAR_OS
+      return b.getClass().getMethod("build").invoke(b);
+    } catch (Throwable t) {
+      return null;
+    }
+  }
+
+  private static void callIfPresent(Object target, String name, Object arg) {
+    for (Method m : target.getClass().getMethods()) {
+      if (!m.getName().equals(name) || m.getParameterCount() != 1) continue;
+      try {
+        m.invoke(target, arg);
+        return;
+      } catch (Throwable ignored) {
+      }
+    }
   }
 
   private static boolean isGlanceWidget(Class<?> cls) {

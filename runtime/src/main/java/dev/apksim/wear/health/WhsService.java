@@ -30,22 +30,23 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class WhsService {
   public static final String PACKAGE = "com.google.android.wearable.healthservices";
   public static final String ACTION_BIND = "com.google.android.wearable.healthservices.BIND";
-  public static final String ACTION_VERSION = "com.google.android.wearable.healthservices.VERSION_API";
-  public static final String ACTION_EXERCISE = "com.google.android.wearable.healthservices.EXERCISE";
-  public static final String ACTION_MEASURE = "com.google.android.wearable.healthservices.MEASURE";
-  public static final String ACTION_PASSIVE = "com.google.android.wearable.healthservices.PASSIVE";
+  public static final String ACTION_EXERCISE = "hs.exerciseclient.BIND";
+  public static final String ACTION_MEASURE = "hs.measureclient.BIND";
+  public static final String ACTION_PASSIVE = "hs.passiveclient.BIND";
+  public static final String ACTION_HEALTH_SERVICES = "hs.healthservicesclient.BIND";
+  public static final String ACTION_VERSION = "hs.versionclient.BIND";
   public static final ComponentName COMPONENT = new ComponentName(PACKAGE, PACKAGE + ".HealthServicesService");
 
   public static final int API_VERSION = 3;
 
-  // Deterministic transaction codes for raw Parcel/Binder clients and tests
-  public static final int TX_GET_API_VERSION = IBinder.FIRST_CALL_TRANSACTION;
-  public static final int TX_GET_CAPABILITIES = IBinder.FIRST_CALL_TRANSACTION + 1;
-  public static final int TX_START_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 2;
-  public static final int TX_PAUSE_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 3;
-  public static final int TX_RESUME_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 4;
-  public static final int TX_END_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 5;
-  public static final int TX_GET_EXERCISE_STATE = IBinder.FIRST_CALL_TRANSACTION + 6;
+  // Transaction codes matching androidx.health.services.client.impl.I*ApiService
+  public static final int TX_GET_API_VERSION = IBinder.FIRST_CALL_TRANSACTION; // 1
+  public static final int TX_START_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 1; // 2
+  public static final int TX_PAUSE_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 2; // 3
+  public static final int TX_RESUME_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 3; // 4
+  public static final int TX_END_EXERCISE = IBinder.FIRST_CALL_TRANSACTION + 4; // 5
+  public static final int TX_GET_EXERCISE_STATE = IBinder.FIRST_CALL_TRANSACTION + 6; // 7
+  public static final int TX_GET_CAPABILITIES = IBinder.FIRST_CALL_TRANSACTION + 11; // 12
   public static final int TX_REGISTER_MEASURE = IBinder.FIRST_CALL_TRANSACTION + 7;
   public static final int TX_UNREGISTER_MEASURE = IBinder.FIRST_CALL_TRANSACTION + 8;
   public static final int TX_SET_PASSIVE_LISTENER = IBinder.FIRST_CALL_TRANSACTION + 9;
@@ -77,7 +78,7 @@ public final class WhsService {
   private static boolean matches(Intent intent) {
     if (intent == null) return false;
     String action = intent.getAction();
-    if (action != null && action.startsWith(PACKAGE)) return true;
+    if (action != null && (action.startsWith(PACKAGE) || action.startsWith("hs."))) return true;
     if (PACKAGE.equals(intent.getPackage())) return true;
     ComponentName cn = intent.getComponent();
     return cn != null && PACKAGE.equals(cn.getPackageName());

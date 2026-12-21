@@ -4,9 +4,11 @@ import android.app.Application;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.content.pm.Signature;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -24,7 +26,6 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -34,14 +35,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Opt-in GMS Wearable Data Layer plugin ({@code --plugin gms-wearable}).
  *
- * <p>Implements {@code com.google.android.gms.wearable.BIND} ({@code MessageClient},
- * {@code DataClient}, {@code CapabilityClient}, {@code NodeClient}, and
+ * <p>Implements real GMS {@code IGmsServiceBroker.getService} (tx 46) → {@code IWearableService}
+ * SafeParcelable Binder IPC ({@code NodeClient}, {@code MessageClient}, {@code DataClient},
+ * {@code CapabilityClient}, live {@code IWearableListener} callbacks, and
  * {@code WearableListenerService} delivery), integrates with {@link RemoteInteractionsManager},
- * and bridges paired phone and watch JVMs over a lightweight loopback TCP broker.
+ * and bridges paired phone and watch JVMs over a loopback TCP broker.
  */
 public final class GmsWearablePlugin implements ApksimPlugin {
   public static final String GMS_PACKAGE = "com.google.android.gms";
@@ -49,29 +52,76 @@ public final class GmsWearablePlugin implements ApksimPlugin {
   public static final String ACTION_MESSAGE_RECEIVED = "com.google.android.gms.wearable.MESSAGE_RECEIVED";
   public static final String ACTION_DATA_CHANGED = "com.google.android.gms.wearable.DATA_CHANGED";
   public static final String ACTION_CAPABILITY_CHANGED = "com.google.android.gms.wearable.CAPABILITY_CHANGED";
+
   public static final String DESCRIPTOR = "com.google.android.gms.wearable.internal.IWearableService";
+  private static final String GMS_BROKER_DESCRIPTOR = "com.google.android.gms.common.internal.IGmsServiceBroker";
+  private static final String GMS_CALLBACKS_DESCRIPTOR = "com.google.android.gms.common.internal.IGmsCallbacks";
+  private static final String WEARABLE_CALLBACKS_DESCRIPTOR = "com.google.android.gms.wearable.internal.IWearableCallbacks";
+  private static final String WEARABLE_LISTENER_DESCRIPTOR = "com.google.android.gms.wearable.internal.IWearableListener";
+
   public static final ComponentName COMPONENT =
       new ComponentName(GMS_PACKAGE, GMS_PACKAGE + ".wearable.service.WearableService");
 
-  public static final int TX_GET_CONNECTED_NODES = IBinder.FIRST_CALL_TRANSACTION;
-  public static final int TX_SEND_MESSAGE = IBinder.FIRST_CALL_TRANSACTION + 1;
-  public static final int TX_PUT_DATA_ITEM = IBinder.FIRST_CALL_TRANSACTION + 2;
-  public static final int TX_GET_DATA_ITEMS = IBinder.FIRST_CALL_TRANSACTION + 3;
-  public static final int TX_ADD_CAPABILITY = IBinder.FIRST_CALL_TRANSACTION + 4;
-  public static final int TX_GET_CAPABILITIES = IBinder.FIRST_CALL_TRANSACTION + 5;
+  // Real GMS IWearableService transaction codes
+  private static final int TX_GMS_GET_SERVICE = 46;
+  private static final int GMS_TX_PUT_DATA_ITEM = 6;
+  private static final int GMS_TX_SEND_MESSAGE = 12;
+  private static final int GMS_TX_GET_LOCAL_NODE = 14;
+  private static final int GMS_TX_GET_CONNECTED_NODES = 15;
+  private static final int GMS_TX_ADD_LISTENER = 16;
+  private static final int GMS_TX_REMOVE_LISTENER = 17;
+
+  // Real GMS IWearableCallbacks transaction codes
+  private static final int CB_ON_PUT_DATA_ITEM = 6;
+  private static final int CB_ON_SEND_MESSAGE = 7;
+  private static final int CB_ON_GET_LOCAL_NODE = 9;
+  private static final int CB_ON_GET_CONNECTED_NODES = 10;
+  private static final int CB_ON_STATUS = 11;
+
+  // Real GMS IWearableListener transaction codes
+  private static final int LISTENER_ON_MESSAGE_RECEIVED = 2;
+
+  private static final int SAFE_PARCEL_MAGIC = 0x4f45;
+
+  private static final String GMS_CERTIFICATE =
+      "MIIEQzCCAyugAwIBAgIJAMLgh0ZkSjCNMA0GCSqGSIb3DQEBBAUAMHQxCzAJBgNVBAYTAlVTMRMwEQYD"
+          + "VQQIEwpDYWxpZm9ybmlhMRYwFAYDVQQHEw1Nb3VudGFpbiBWaWV3MRQwEgYDVQQKEwtHb29nbGUgSW5j"
+          + "LjEQMA4GA1UECxMHQW5kcm9pZDEQMA4GA1UEAxMHQW5kcm9pZDAeFw0wODA4MjEyMzEzMzRaFw0zNjAx"
+          + "MDcyMzEzMzRaMHQxCzAJBgNVBAYTAlVTMRMwEQYDVQQIEwpDYWxpZm9ybmlhMRYwFAYDVQQHEw1Nb3Vu"
+          + "dGFpbiBWaWV3MRQwEgYDVQQKEwtHb29nbGUgSW5jLjEQMA4GA1UECxMHQW5kcm9pZDEQMA4GA1UEAxMH"
+          + "QW5kcm9pZDCCASAwDQYJKoZIhvcNAQEBBQADggENADCCAQgCggEBAKtWLgDYO6IIrgqWbxJOKdoR8qtW"
+          + "0I9Y4sypEwPpt1TTcvZApxsdyxMJZ2JORland2qSGT2y5b+3JKkedxiLDmpHpDsz2WCbdxgxRczfey5Y"
+          + "ZnTJ4VZbH0xqWVW/8lGmPav5xVwnIiJS6HXk+BVKZF+JcWjAsb/GEuq/eFdpuzSqeYTcfi6idkyugwfY"
+          + "wXFU1+5fZKUaRKYCwkkFQVfcAs1fXA5V+++FGfvjJ/CxURaSxaBvGdGDhfXE28LWuT9ozCl5xw4Yq5OG"
+          + "azvV24mZVSoOO0yZ31j7kYvtwYK6NeADwbSxDdJEqO4k//0zOHKrUiGYXtqw/A0LFFtqoZKFjnkCAQOj"
+          + "gdkwgdYwHQYDVR0OBBYEFMd9jMIhF1Ylmn/Tgt9r45jk14alMIGmBgNVHSMEgZ4wgZuAFMd9jMIhF1Yl"
+          + "mn/Tgt9r45jk14aloXikdjB0MQswCQYDVQQGEwJVUzETMBEGA1UECBMKQ2FsaWZvcm5pYTEWMBQGA1UE"
+          + "BxMNTW91bnRhaW4gVmlldzEUMBIGA1UEChMLR29vZ2xlIEluYy4xEDAOBgNVBAsTB0FuZHJvaWQxEDAO"
+          + "BgNVBAMTB0FuZHJvaWSCCQDC4IdGZEowjTAMBgNVHRMEBTADAQH/MA0GCSqGSIb3DQEBBAUAA4IBAQBt"
+          + "0lLO74UwLDYKqs6Tm8/yzKkEu116FmH4rkaymUIE0P9KaMftGlMexFlaYjzmB2OxZyl6euNXEsQH8gjw"
+          + "yxCUKRJNexBiGcCEyj6z+a1fuHHvkiaai+KL8W1EyNmgjmyy8AW7P+LLlkR+ho5zEHatRbM/YAnqGcFh"
+          + "5iZBqpknHf1SKMXFh4dd239FJ1jWYfbMDMy3NS5CTMQ2XFI1MvcyUTdZPErjQfTbQe3aDQsQcafEQPD+"
+          + "nqActifKZ0Np0IS9L9kR/wbNvyz6ENwPiTrjV2KRkEjH78ZMcUQXg0L3BYHJ3lc69Vs5Ddf9uUGGMYld"
+          + "X3WfMBEmh/9iFBDAaTCK";
 
   private PluginContext ctx;
   private String nodeId;
+  private String nodeDisplayName;
   private String peerNodeId;
-  private final Map<String, String> dataItems = Collections.synchronizedMap(new LinkedHashMap<>());
+  private String peerDisplayName;
+  private final Map<String, byte[]> dataItems = Collections.synchronizedMap(new LinkedHashMap<>());
   private final Set<String> capabilities = Collections.synchronizedSet(new LinkedHashSet<>());
   private final List<String> receivedMessages = new CopyOnWriteArrayList<>();
+  private final List<IBinder> liveListeners = new CopyOnWriteArrayList<>();
+  private final AtomicInteger nextRequestId = new AtomicInteger(1);
 
   private volatile ServerSocket brokerServer;
   private final List<PrintWriter> brokerClients = new CopyOnWriteArrayList<>();
   private volatile Socket peerSocket;
   private volatile PrintWriter peerOut;
   private volatile boolean running;
+
+  public static final int DEFAULT_BROKER_PORT = 17420;
 
   @Override
   public String id() {
@@ -83,7 +133,9 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     this.ctx = ctx;
     String role = ctx.options().getOrDefault("role", ctx.deviceRole());
     this.nodeId = ctx.options().getOrDefault("nodeId", role + "-node");
+    this.nodeDisplayName = ctx.options().getOrDefault("displayName", "watch".equals(role) ? "Pixel Watch" : "Pixel Phone");
     this.peerNodeId = ctx.options().getOrDefault("peerNodeId", "watch".equals(role) ? "phone-node" : "watch-node");
+    this.peerDisplayName = ctx.options().getOrDefault("peerDisplayName", "watch".equals(role) ? "Pixel Phone" : "Pixel Watch");
 
     registerSyntheticGms(ctx);
     ctx.addBoundService(COMPONENT, this::matchesWearableBind, intent -> new WearableBinder());
@@ -91,17 +143,29 @@ public final class GmsWearablePlugin implements ApksimPlugin {
 
     String brokerListen = ctx.options().get("brokerListen");
     String brokerConnect = ctx.options().getOrDefault("broker", ctx.scenePeerSocket());
-    if (brokerListen != null && !brokerListen.isEmpty()) {
-      startBroker(Integer.parseInt(brokerListen));
+    boolean listenOff = "off".equalsIgnoreCase(brokerListen) || "none".equalsIgnoreCase(brokerListen);
+    boolean connectOff = "off".equalsIgnoreCase(brokerConnect) || "none".equalsIgnoreCase(brokerConnect);
+    boolean explicitListen = brokerListen != null && !brokerListen.isEmpty() && !listenOff;
+    boolean explicitConnect = brokerConnect != null && !brokerConnect.isEmpty() && !connectOff;
+
+    if (explicitListen) {
+      startBroker(Integer.parseInt(brokerListen), false);
+    } else if (!explicitConnect && !listenOff && !connectOff) {
+      // Default: the mobile (phone) apksim hosts the loopback broker, and the watch connects to it.
+      if ("watch".equals(role)) {
+        connectToBroker("127.0.0.1:" + DEFAULT_BROKER_PORT);
+      } else {
+        startBroker(DEFAULT_BROKER_PORT, true);
+      }
     }
-    if (brokerConnect != null && !brokerConnect.isEmpty() && brokerConnect.contains(":")) {
+    if (explicitConnect && brokerConnect.contains(":")) {
       connectToBroker(brokerConnect);
     }
 
     RemoteInteractionsManager.setCompanionTransport(new RemoteInteractionsManager.CompanionTransport() {
       @Override
       public int status() {
-        return (peerOut != null || !brokerClients.isEmpty() || Boolean.parseBoolean(ctx.options().getOrDefault("paired", "false")))
+        return isPeerConnected()
             ? RemoteInteractionsManager.STATUS_AVAILABLE
             : RemoteInteractionsManager.STATUS_UNAVAILABLE;
       }
@@ -110,7 +174,7 @@ public final class GmsWearablePlugin implements ApksimPlugin {
       public void startRemoteActivity(
           Intent intent, String targetNode, Executor executor, OutcomeReceiver<Void, Throwable> callback) {
         String uri = intent != null && intent.getDataString() != null ? intent.getDataString() : "";
-        broadcastLine("REMOTE_ACT " + (targetNode != null ? targetNode : peerNodeId) + " " + encode(uri));
+        broadcastLine("REMOTE_ACT " + (targetNode != null ? targetNode : peerNodeId) + " " + encode(uri.getBytes(StandardCharsets.UTF_8)));
         if (callback != null) executor.execute(() -> callback.onResult(null));
       }
     });
@@ -124,11 +188,24 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     closeQuietly(brokerServer);
   }
 
+  private boolean isPeerConnected() {
+    return peerOut != null || !brokerClients.isEmpty()
+        || Boolean.parseBoolean(ctx.options().getOrDefault("paired", "false"));
+  }
+
   private void registerSyntheticGms(PluginContext ctx) {
+    Signature gmsSig = new Signature(Base64.getDecoder().decode(GMS_CERTIFICATE));
     PackageInfo pkg = new PackageInfo();
     pkg.packageName = GMS_PACKAGE;
-    pkg.versionName = "24.45.0";
-    pkg.setLongVersionCode(244500000L);
+    pkg.versionName = "26.48.32 (260800-1038320082)";
+    pkg.setLongVersionCode(264_832_038L);
+    pkg.signatures = new Signature[] {gmsSig};
+    ApplicationInfo ai = new ApplicationInfo();
+    ai.packageName = GMS_PACKAGE;
+    ai.name = GMS_PACKAGE;
+    ai.enabled = true;
+    ai.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
+    pkg.applicationInfo = ai;
     ResolveInfo ri = new ResolveInfo();
     ServiceInfo si = new ServiceInfo();
     si.packageName = GMS_PACKAGE;
@@ -138,6 +215,19 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     ri.serviceInfo = si;
     ri.filter = new IntentFilter(ACTION_BIND);
     ctx.addPackage(pkg, List.of(), List.of(ri));
+
+    PackageInfo vending = new PackageInfo();
+    vending.packageName = "com.android.vending";
+    vending.versionName = "55.0.19-34";
+    vending.setLongVersionCode(85_501_940L);
+    vending.signatures = new Signature[] {gmsSig};
+    ApplicationInfo vai = new ApplicationInfo();
+    vai.packageName = "com.android.vending";
+    vai.name = "com.android.vending";
+    vai.enabled = true;
+    vai.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
+    vending.applicationInfo = vai;
+    ctx.addPackage(vending, List.of(), List.of());
   }
 
   private boolean matchesWearableBind(Intent intent) {
@@ -147,9 +237,17 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     return cn != null && COMPONENT.equals(cn);
   }
 
-  private void startBroker(int port) throws IOException {
+  private void startBroker(int port, boolean bestEffort) throws IOException {
     running = true;
-    brokerServer = new ServerSocket(port);
+    try {
+      brokerServer = new ServerSocket(port, 50, java.net.InetAddress.getLoopbackAddress());
+    } catch (IOException e) {
+      if (bestEffort) {
+        System.err.println("[gms-wearable] default broker port " + port + " already in use: " + e.getMessage());
+        return;
+      }
+      throw e;
+    }
     Thread accept = new Thread(() -> {
       while (running && !brokerServer.isClosed()) {
         try {
@@ -175,21 +273,27 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     int port = Integer.parseInt(parts[1]);
     running = true;
     Thread t = new Thread(() -> {
-      for (int attempt = 0; attempt < 20 && running; attempt++) {
+      int attempts = 0;
+      while (running) {
         try {
           Socket s = new Socket();
           s.connect(new InetSocketAddress(host, port), 1000);
+          attempts = 0;
           peerSocket = s;
           peerOut = new PrintWriter(s.getOutputStream(), true, StandardCharsets.UTF_8);
           RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_AVAILABLE);
           readLoop(s, peerOut, false);
-          return;
+          peerSocket = null;
+          peerOut = null;
+          RemoteInteractionsManager.notifyStatus(RemoteInteractionsManager.STATUS_UNAVAILABLE);
         } catch (IOException e) {
-          try {
-            Thread.sleep(100);
-          } catch (InterruptedException ie) {
-            return;
-          }
+          attempts++;
+        }
+        if (!running) return;
+        try {
+          Thread.sleep(attempts < 20 ? 100 : 500);
+        } catch (InterruptedException ie) {
+          return;
         }
       }
     }, "apksim-wearable-peer");
@@ -221,28 +325,93 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     switch (parts[0]) {
       case "MSG" -> {
         String path = parts[1];
-        String payload = decode(parts[2]);
-        receivedMessages.add(path + "=" + payload);
-        notifyWearableListeners(ACTION_MESSAGE_RECEIVED, path, payload);
+        byte[] payload = Base64.getDecoder().decode(parts[2]);
+        String text = new String(payload, StandardCharsets.UTF_8);
+        receivedMessages.add(path + "=" + text);
+        deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, peerNodeId);
+        notifyWearableBroadcast(ACTION_MESSAGE_RECEIVED, path, text);
       }
       case "DATA" -> {
         String path = parts[1];
-        String val = decode(parts[2]);
+        byte[] val = Base64.getDecoder().decode(parts[2]);
         dataItems.put(path, val);
-        notifyWearableListeners(ACTION_DATA_CHANGED, path, val);
+        deliverDataToListeners(path, val, peerNodeId);
+        notifyWearableBroadcast(ACTION_DATA_CHANGED, path, new String(val, StandardCharsets.UTF_8));
       }
       case "CAP" -> {
         String op = parts[1];
         String cap = parts[2];
         if ("ADD".equals(op)) capabilities.add(cap);
         else capabilities.remove(cap);
-        notifyWearableListeners(ACTION_CAPABILITY_CHANGED, cap, op);
+        notifyWearableBroadcast(ACTION_CAPABILITY_CHANGED, cap, op);
       }
       default -> {}
     }
   }
 
-  private void notifyWearableListeners(String action, String path, String payload) {
+  private void deliverDataToListeners(String path, byte[] payload, String sourceNode) {
+    if (liveListeners.isEmpty()) return;
+    Application app = ctx != null ? ctx.application() : null;
+    if (app == null) return;
+    try {
+      ClassLoader cl = app.getClassLoader();
+      Class<?> dhCls = cl.loadClass("com.google.android.gms.common.data.DataHolder");
+      String[] cols = {"event_type", "path", "data", "tags", "asset_id", "asset_key"};
+      for (IBinder listener : liveListeners) {
+        try {
+          java.lang.reflect.Method onData = findOnDataChanged(listener.getClass(), dhCls);
+          if (onData != null) {
+            Object builder = dhCls.getMethod("builder", String[].class).invoke(null, (Object) cols);
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put("event_type", 1); // DataEvent.TYPE_CHANGED
+            cv.put("path", "wear://" + sourceNode + (path.startsWith("/") ? path : "/" + path));
+            cv.put("data", payload == null ? new byte[0] : payload);
+            builder.getClass().getMethod("withRow", android.content.ContentValues.class).invoke(builder, cv);
+            Object dataHolder = builder.getClass().getMethod("build", int.class).invoke(builder, 0);
+            onData.setAccessible(true);
+            onData.invoke(listener, dataHolder);
+          }
+        } catch (Throwable ignored) {
+        }
+      }
+    } catch (Throwable t) {
+      System.err.println("[gms-wearable] deliverDataToListeners failed: " + t);
+    }
+  }
+
+  private static java.lang.reflect.Method findOnDataChanged(Class<?> cls, Class<?> dhCls) {
+    for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+      for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+        if (m.getParameterCount() == 1 && m.getParameterTypes()[0] == dhCls) {
+          return m;
+        }
+      }
+    }
+    return null;
+  }
+
+  private void deliverMessageToListeners(int requestId, String path, byte[] payload, String sourceNode) {
+    for (IBinder listener : liveListeners) {
+      Parcel data = Parcel.obtain();
+      try {
+        data.writeInterfaceToken(WEARABLE_LISTENER_DESCRIPTOR);
+        data.writeInt(1); // non-null MessageEventParcelable
+        int hdr = beginSafeParcel(data);
+        writeIntField(data, 2, requestId);
+        writeStringField(data, 3, path);
+        writeByteArrayField(data, 4, payload);
+        writeStringField(data, 5, sourceNode);
+        finishSafeParcel(data, hdr);
+        listener.transact(LISTENER_ON_MESSAGE_RECEIVED, data, null, IBinder.FLAG_ONEWAY);
+      } catch (RemoteException e) {
+        liveListeners.remove(listener);
+      } finally {
+        data.recycle();
+      }
+    }
+  }
+
+  private void notifyWearableBroadcast(String action, String path, String payload) {
     Application app = ctx != null ? ctx.application() : null;
     if (app == null) return;
     Intent event = new Intent(action);
@@ -261,8 +430,8 @@ public final class GmsWearablePlugin implements ApksimPlugin {
 
   private String handleCommand(String[] a) {
     if (a.length < 2 || "status".equals(a[1])) {
-      boolean connected = peerOut != null || !brokerClients.isEmpty();
-      return "wearable node=" + nodeId + " peer=" + peerNodeId + " connected=" + connected
+      return "wearable node=" + nodeId + " peer=" + peerNodeId + " connected=" + isPeerConnected()
+          + " listeners=" + liveListeners.size()
           + " messages=" + receivedMessages.size() + " data=" + dataItems.size()
           + " caps=" + capabilities.size();
     }
@@ -270,27 +439,23 @@ public final class GmsWearablePlugin implements ApksimPlugin {
       case "nodes" -> "nodes " + nodeId + " " + peerNodeId;
       case "send" -> {
         if (a.length < 4) yield "error: usage: wearable send PATH PAYLOAD";
-        String path = a[2];
-        String payload = a[3];
-        broadcastLine("MSG " + path + " " + encode(payload));
-        yield "ok sent " + path;
+        broadcastLine("MSG " + a[2] + " " + encode(a[3].getBytes(StandardCharsets.UTF_8)));
+        yield "ok sent " + a[2];
       }
       case "put" -> {
         if (a.length < 4) yield "error: usage: wearable put PATH VALUE";
-        String path = a[2];
-        String val = a[3];
-        dataItems.put(path, val);
-        broadcastLine("DATA " + path + " " + encode(val));
-        yield "ok put " + path;
+        byte[] bytes = a[3].getBytes(StandardCharsets.UTF_8);
+        dataItems.put(a[2], bytes);
+        broadcastLine("DATA " + a[2] + " " + encode(bytes));
+        yield "ok put " + a[2];
       }
       case "cap" -> {
         if (a.length < 4) yield "error: usage: wearable cap add|remove NAME";
         String op = a[2].toUpperCase();
-        String name = a[3];
-        if ("ADD".equals(op)) capabilities.add(name);
-        else capabilities.remove(name);
-        broadcastLine("CAP " + op + " " + name);
-        yield "ok cap " + op + " " + name;
+        if ("ADD".equals(op)) capabilities.add(a[3]);
+        else capabilities.remove(a[3]);
+        broadcastLine("CAP " + op + " " + a[3]);
+        yield "ok cap " + op + " " + a[3];
       }
       case "inbox" -> receivedMessages.isEmpty() ? "inbox: empty" : "inbox: " + String.join(" ", receivedMessages);
       default -> "error: usage: wearable status|nodes|send PATH PAYLOAD|put PATH VALUE|cap add|remove NAME|inbox";
@@ -308,57 +473,88 @@ public final class GmsWearablePlugin implements ApksimPlugin {
         reply.writeString(DESCRIPTOR);
         return true;
       }
+      if (code == TX_GMS_GET_SERVICE) {
+        data.enforceInterface(GMS_BROKER_DESCRIPTOR);
+        IBinder callbacks = data.readStrongBinder();
+        if (callbacks != null) {
+          Parcel cbData = Parcel.obtain();
+          Parcel cbReply = Parcel.obtain();
+          try {
+            cbData.writeInterfaceToken(GMS_CALLBACKS_DESCRIPTOR);
+            cbData.writeInt(0); // ConnectionResult.SUCCESS
+            cbData.writeStrongBinder(this);
+            cbData.writeInt(0); // null Bundle
+            callbacks.transact(IBinder.FIRST_CALL_TRANSACTION, cbData, cbReply, 0);
+          } finally {
+            cbData.recycle();
+            cbReply.recycle();
+          }
+        }
+        if (reply != null) reply.writeNoException();
+        return true;
+      }
       switch (code) {
-        case TX_GET_CONNECTED_NODES -> {
+        case GMS_TX_GET_LOCAL_NODE -> {
           data.enforceInterface(DESCRIPTOR);
-          reply.writeNoException();
-          reply.writeStringArray(new String[] {peerNodeId});
+          IBinder cb = data.readStrongBinder();
+          if (cb != null) sendLocalNodeCallback(cb);
+          if (reply != null) reply.writeNoException();
           return true;
         }
-        case TX_SEND_MESSAGE -> {
+        case GMS_TX_GET_CONNECTED_NODES -> {
           data.enforceInterface(DESCRIPTOR);
-          String target = data.readString();
+          IBinder cb = data.readStrongBinder();
+          if (cb != null) sendConnectedNodesCallback(cb);
+          if (reply != null) reply.writeNoException();
+          return true;
+        }
+        case GMS_TX_SEND_MESSAGE -> {
+          data.enforceInterface(DESCRIPTOR);
+          IBinder cb = data.readStrongBinder();
+          String targetNode = data.readString();
           String path = data.readString();
           byte[] payload = data.createByteArray();
-          String text = payload == null ? "" : new String(payload, StandardCharsets.UTF_8);
-          broadcastLine("MSG " + path + " " + encode(text));
-          reply.writeNoException();
-          reply.writeInt(1); // requestId
-          return true;
-        }
-        case TX_PUT_DATA_ITEM -> {
-          data.enforceInterface(DESCRIPTOR);
-          String path = data.readString();
-          String value = data.readString();
-          dataItems.put(path, value);
-          broadcastLine("DATA " + path + " " + encode(value));
-          reply.writeNoException();
-          reply.writeInt(1);
-          return true;
-        }
-        case TX_GET_DATA_ITEMS -> {
-          data.enforceInterface(DESCRIPTOR);
-          Bundle b = new Bundle();
-          synchronized (dataItems) {
-            for (var e : dataItems.entrySet()) b.putString(e.getKey(), e.getValue());
+          int reqId = nextRequestId.getAndIncrement();
+          if (path != null) {
+            broadcastLine("MSG " + path + " " + encode(payload == null ? new byte[0] : payload));
           }
-          reply.writeNoException();
-          reply.writeInt(1);
-          b.writeToParcel(reply, 0);
+          if (cb != null) sendMessageCallback(cb, 0, reqId);
+          if (reply != null) reply.writeNoException();
           return true;
         }
-        case TX_ADD_CAPABILITY -> {
+        case GMS_TX_PUT_DATA_ITEM -> {
           data.enforceInterface(DESCRIPTOR);
-          String cap = data.readString();
-          capabilities.add(cap);
-          broadcastLine("CAP ADD " + cap);
-          reply.writeNoException();
+          IBinder cb = data.readStrongBinder();
+          String[] parsedPath = new String[1];
+          byte[][] parsedBytes = new byte[1][];
+          readPutDataRequest(data, parsedPath, parsedBytes);
+          if (parsedPath[0] != null) {
+            byte[] bytes = parsedBytes[0] == null ? new byte[0] : parsedBytes[0];
+            dataItems.put(parsedPath[0], bytes);
+            broadcastLine("DATA " + parsedPath[0] + " " + encode(bytes));
+          }
+          if (cb != null) sendPutDataCallback(cb, 0);
+          if (reply != null) reply.writeNoException();
           return true;
         }
-        case TX_GET_CAPABILITIES -> {
+        case GMS_TX_ADD_LISTENER -> {
           data.enforceInterface(DESCRIPTOR);
-          reply.writeNoException();
-          reply.writeStringArray(capabilities.toArray(String[]::new));
+          IBinder cb = data.readStrongBinder();
+          IBinder listener = readFirstBinderFromSafeParcel(data);
+          if (listener != null && !liveListeners.contains(listener)) {
+            liveListeners.add(listener);
+          }
+          if (cb != null) sendStatusCallback(cb, 0);
+          if (reply != null) reply.writeNoException();
+          return true;
+        }
+        case GMS_TX_REMOVE_LISTENER -> {
+          data.enforceInterface(DESCRIPTOR);
+          IBinder cb = data.readStrongBinder();
+          IBinder listener = readFirstBinderFromSafeParcel(data);
+          if (listener != null) liveListeners.remove(listener);
+          if (cb != null) sendStatusCallback(cb, 0);
+          if (reply != null) reply.writeNoException();
           return true;
         }
         default -> {
@@ -368,12 +564,219 @@ public final class GmsWearablePlugin implements ApksimPlugin {
     }
   }
 
-  private static String encode(String s) {
-    return Base64.getEncoder().encodeToString((s == null ? "" : s).getBytes(StandardCharsets.UTF_8));
+  private void sendLocalNodeCallback(IBinder cb) {
+    Parcel p = Parcel.obtain();
+    Parcel r = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
+      p.writeInt(1);
+      int hdr = beginSafeParcel(p);
+      writeIntField(p, 2, 0);
+      writeParcelableField(p, 3, out -> writeNodeParcelable(out, nodeId, nodeDisplayName, 0, true));
+      finishSafeParcel(p, hdr);
+      cb.transact(CB_ON_GET_LOCAL_NODE, p, r, 0);
+    } catch (RemoteException ignored) {
+    } finally {
+      p.recycle();
+      r.recycle();
+    }
   }
 
-  private static String decode(String b64) {
-    return new String(Base64.getDecoder().decode(b64), StandardCharsets.UTF_8);
+  private void sendConnectedNodesCallback(IBinder cb) {
+    Parcel p = Parcel.obtain();
+    Parcel r = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
+      p.writeInt(1);
+      int hdr = beginSafeParcel(p);
+      writeIntField(p, 2, 0);
+      int listPos = beginField(p, 3);
+      if (isPeerConnected()) {
+        p.writeInt(1);
+        int itemPos = p.dataPosition();
+        p.writeInt(0);
+        int start = p.dataPosition();
+        writeNodeParcelable(p, peerNodeId, peerDisplayName, 1, true);
+        int end = p.dataPosition();
+        p.setDataPosition(itemPos);
+        p.writeInt(end - start);
+        p.setDataPosition(end);
+      } else {
+        p.writeInt(0);
+      }
+      finishField(p, listPos);
+      finishSafeParcel(p, hdr);
+      cb.transact(CB_ON_GET_CONNECTED_NODES, p, r, 0);
+    } catch (RemoteException ignored) {
+    } finally {
+      p.recycle();
+      r.recycle();
+    }
+  }
+
+  private void sendMessageCallback(IBinder cb, int statusCode, int requestId) {
+    Parcel p = Parcel.obtain();
+    Parcel r = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
+      p.writeInt(1);
+      int hdr = beginSafeParcel(p);
+      writeIntField(p, 2, statusCode);
+      writeIntField(p, 3, requestId);
+      finishSafeParcel(p, hdr);
+      cb.transact(CB_ON_SEND_MESSAGE, p, r, 0);
+    } catch (RemoteException ignored) {
+    } finally {
+      p.recycle();
+      r.recycle();
+    }
+  }
+
+  private void sendPutDataCallback(IBinder cb, int statusCode) {
+    Parcel p = Parcel.obtain();
+    Parcel r = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
+      p.writeInt(1);
+      int hdr = beginSafeParcel(p);
+      writeIntField(p, 2, statusCode);
+      finishSafeParcel(p, hdr);
+      cb.transact(CB_ON_PUT_DATA_ITEM, p, r, 0);
+    } catch (RemoteException ignored) {
+    } finally {
+      p.recycle();
+      r.recycle();
+    }
+  }
+
+  private void sendStatusCallback(IBinder cb, int statusCode) {
+    Parcel p = Parcel.obtain();
+    Parcel r = Parcel.obtain();
+    try {
+      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
+      p.writeInt(1);
+      int hdr = beginSafeParcel(p);
+      writeIntField(p, 1, statusCode);
+      writeIntField(p, 1000, 1);
+      finishSafeParcel(p, hdr);
+      cb.transact(CB_ON_STATUS, p, r, 0);
+    } catch (RemoteException ignored) {
+    } finally {
+      p.recycle();
+      r.recycle();
+    }
+  }
+
+  private static void writeNodeParcelable(Parcel p, String id, String name, int hop, boolean nearby) {
+    int hdr = beginSafeParcel(p);
+    writeStringField(p, 2, id);
+    writeStringField(p, 3, name);
+    writeIntField(p, 4, hop);
+    writeBoolField(p, 5, nearby);
+    finishSafeParcel(p, hdr);
+  }
+
+  private static IBinder readFirstBinderFromSafeParcel(Parcel data) {
+    if (data.dataAvail() < 4 || data.readInt() == 0) return null;
+    int header = data.readInt();
+    if ((header & 0xFFFF) != SAFE_PARCEL_MAGIC) return null;
+    int size = (header >>> 16) == 0xFFFF ? data.readInt() : (header >>> 16);
+    int end = data.dataPosition() + size;
+    while (data.dataPosition() < end) {
+      int fieldHeader = data.readInt();
+      int fieldId = fieldHeader & 0xFFFF;
+      int fieldSize = (fieldHeader >>> 16) == 0xFFFF ? data.readInt() : (fieldHeader >>> 16);
+      int next = data.dataPosition() + fieldSize;
+      if (fieldId == 2) {
+        return data.readStrongBinder();
+      }
+      data.setDataPosition(next);
+    }
+    return null;
+  }
+
+  private static void readPutDataRequest(Parcel data, String[] outPath, byte[][] outBytes) {
+    if (data.dataAvail() < 4 || data.readInt() == 0) return;
+    int header = data.readInt();
+    if ((header & 0xFFFF) != SAFE_PARCEL_MAGIC) return;
+    int size = (header >>> 16) == 0xFFFF ? data.readInt() : (header >>> 16);
+    int end = data.dataPosition() + size;
+    while (data.dataPosition() < end) {
+      int fieldHeader = data.readInt();
+      int fieldId = fieldHeader & 0xFFFF;
+      int fieldSize = (fieldHeader >>> 16) == 0xFFFF ? data.readInt() : (fieldHeader >>> 16);
+      int next = data.dataPosition() + fieldSize;
+      if (fieldId == 2 && fieldSize > 0) {
+        android.net.Uri uri = android.net.Uri.CREATOR.createFromParcel(data);
+        if (uri != null) outPath[0] = uri.getPath();
+      } else if (fieldId == 5 && fieldSize > 0) {
+        outBytes[0] = data.createByteArray();
+      }
+      data.setDataPosition(next);
+    }
+  }
+
+  // Minimal GMS SafeParcel writer helpers (zero external deps)
+  private static int beginSafeParcel(Parcel p) {
+    p.writeInt(0xFFFF0000 | SAFE_PARCEL_MAGIC);
+    int pos = p.dataPosition();
+    p.writeInt(0);
+    return pos;
+  }
+
+  private static void finishSafeParcel(Parcel p, int pos) {
+    int end = p.dataPosition();
+    p.setDataPosition(pos);
+    p.writeInt(end - pos - 4);
+    p.setDataPosition(end);
+  }
+
+  private static int beginField(Parcel p, int fieldId) {
+    p.writeInt(0xFFFF0000 | (fieldId & 0xFFFF));
+    int pos = p.dataPosition();
+    p.writeInt(0);
+    return pos;
+  }
+
+  private static void finishField(Parcel p, int pos) {
+    int end = p.dataPosition();
+    p.setDataPosition(pos);
+    p.writeInt(end - pos - 4);
+    p.setDataPosition(end);
+  }
+
+  private static void writeIntField(Parcel p, int fieldId, int val) {
+    p.writeInt((4 << 16) | (fieldId & 0xFFFF));
+    p.writeInt(val);
+  }
+
+  private static void writeBoolField(Parcel p, int fieldId, boolean val) {
+    p.writeInt((4 << 16) | (fieldId & 0xFFFF));
+    p.writeInt(val ? 1 : 0);
+  }
+
+  private static void writeStringField(Parcel p, int fieldId, String val) {
+    if (val == null) return;
+    int pos = beginField(p, fieldId);
+    p.writeString(val);
+    finishField(p, pos);
+  }
+
+  private static void writeByteArrayField(Parcel p, int fieldId, byte[] val) {
+    if (val == null) return;
+    int pos = beginField(p, fieldId);
+    p.writeByteArray(val);
+    finishField(p, pos);
+  }
+
+  private static void writeParcelableField(Parcel p, int fieldId, java.util.function.Consumer<Parcel> writer) {
+    int pos = beginField(p, fieldId);
+    writer.accept(p);
+    finishField(p, pos);
+  }
+
+  private static String encode(byte[] bytes) {
+    return Base64.getEncoder().encodeToString(bytes);
   }
 
   private static void closeQuietly(java.io.Closeable c) {

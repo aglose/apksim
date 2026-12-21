@@ -346,6 +346,10 @@ public final class ClassTranslator implements Opcodes {
       int rawAccess = cur.uleb();
       int code = cur.uleb();
       int access = rawAccess & 0xffff;
+      // Protected becomes public: HotSpot's verifier only lets a cross-package subclass call a
+      // protected method on a receiver of its own type, whereas ART allows sibling receivers
+      // (e.g. GMS play-services-wearable DataItemRef calling DataBufferRef.getString on DataItemAssetRef).
+      if ((access & ACC_PROTECTED) != 0) access = (access & ~ACC_PROTECTED) | ACC_PUBLIC;
       DexFile.MethodRef m = dex.method(idx);
       String sig = null;
       String[] exceptions = null;

@@ -1,6 +1,7 @@
 package com.google.wear.services.ambient;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -9,14 +10,35 @@ import java.util.List;
 import java.util.concurrent.Executor;
 
 /**
- * Stand-in for {@code com.google.wear.services.ambient.AmbientManager} (Wear SDK API 34+).
- * Unified with legacy {@code WearableActivityController} so {@code ambient on|off [burnin] [lowbit]}
- * drives both APIs consistently.
+ * Stand-in for {@code com.google.wear.services.ambient.AmbientManager} (Wear SDK API 34–37).
+ *
+ * <p>Supports both the real {@code createController(Context, AmbientOptions)} API used by Wear
+ * Compose ({@code rememberAmbientModeManager()}) and DWF runtimes, as well as the simplified
+ * {@link #registerAmbientCallback} API, unified with legacy {@code WearableActivityController}.
  */
-public class AmbientManager {
+public final class AmbientManager {
   public static final String EXTRA_BURN_IN_PROTECTION = "com.google.android.wearable.compat.extra.BURN_IN_PROTECTION";
   public static final String EXTRA_LOWBIT_AMBIENT = "com.google.android.wearable.compat.extra.LOWBIT_AMBIENT";
 
+  public static final AmbientManager INSTANCE = new AmbientManager();
+
+  /** Real wear-sdk component listener used by Wear Compose and DWF runtimes. */
+  public interface AmbientComponentListener {
+    void onEnterAmbient(ConfigurationDetails details, boolean isAmbientOffloadEnabled);
+    void onExitAmbient();
+    void onUpdateAmbient();
+  }
+
+  /** Real wear-sdk transition listener. */
+  public interface AmbientTransitionListener {}
+
+  /** Real wear-sdk display ambient constraints. */
+  public interface ConfigurationDetails {
+    boolean isBurnInProtectionEnabled();
+    boolean isLowBitDepthEnabled();
+  }
+
+  /** Simplified callback interface. */
   public interface AmbientCallback {
     default void onEnterAmbient(Bundle ambientDetails) {}
     default void onUpdateAmbient() {}
@@ -24,9 +46,53 @@ public class AmbientManager {
     default void onAmbientOffloadInvalidated() {}
   }
 
+  /** One component's registration from {@link #createController}. */
+  public static final class Controller {
+    private final Context context;
+    private final AmbientOptions options;
+    private boolean inAmbient;
+
+    Controller(Context context, AmbientOptions options) {
+      this.context = context;
+      this.options = options;
+    }
+
+    public boolean isAmbient() {
+      return inAmbient;
+    }
+
+    public void destroy() {
+      synchronized (CONTROLLERS) {
+        CONTROLLERS.remove(this);
+      }
+    }
+
+    void dispatch(boolean on, boolean burnIn, boolean lowBit) {
+      if (options == null || options.listener == null) return;
+      if (options.registry != null && !options.registry.resumed) return;
+      inAmbient = on;
+      if (on) {
+        options.listener.onEnterAmbient(
+            new ConfigurationDetails() {
+              @Override public boolean isBurnInProtectionEnabled() { return burnIn; }
+              @Override public boolean isLowBitDepthEnabled() { return lowBit; }
+            },
+            false);
+      } else {
+        options.listener.onExitAmbient();
+      }
+    }
+
+    void update() {
+      if (inAmbient && options != null && options.listener != null) {
+        options.listener.onUpdateAmbient();
+      }
+    }
+  }
+
   private record Registration(Executor executor, AmbientCallback callback) {}
 
-  private static final AmbientManager INSTANCE = new AmbientManager();
+  private static final List<Controller> CONTROLLERS = new ArrayList<>();
   private static final List<Registration> LISTENERS = new ArrayList<>();
   private static volatile boolean ambient;
   private static volatile boolean burnInProtection;
@@ -36,6 +102,20 @@ public class AmbientManager {
 
   public static AmbientManager getInstance() {
     return INSTANCE;
+  }
+
+  /** Real wear-sdk controller factory used by Wear Compose {@code rememberAmbientModeManager()}. */
+  public Controller createController(Context context, AmbientOptions options) {
+    Controller c = new Controller(context, options);
+    if (options != null && options.watchFace == null) {
+      synchronized (CONTROLLERS) {
+        CONTROLLERS.add(c);
+      }
+      if (ambient) {
+        c.dispatch(true, burnInProtection, lowBitAmbient);
+      }
+    }
+    return c;
   }
 
   public boolean isAmbient() {
@@ -50,9 +130,7 @@ public class AmbientManager {
     return lowBitAmbient;
   }
 
-  public void setAmbientEnabled(Activity activity, boolean enabled) {
-    // Tracked by ambient registration; no-op when no activity callback is bound.
-  }
+  public void setAmbientEnabled(Activity activity, boolean enabled) {}
 
   public void registerAmbientCallback(Executor executor, AmbientCallback callback) {
     if (callback == null) return;
@@ -74,34 +152,50 @@ public class AmbientManager {
     }
   }
 
-  /** Dispatches ambient state transitions to all modern AmbientManager listeners. */
+  /** Dispatches ambient state transitions to all controllers and callback listeners. */
   public static boolean dispatchAmbient(boolean on, boolean burnIn, boolean lowBit) {
     ambient = on;
     burnInProtection = burnIn;
     lowBitAmbient = lowBit;
-    List<Registration> snapshot;
-    synchronized (LISTENERS) {
-      snapshot = new ArrayList<>(LISTENERS);
+    List<Controller> ctrlSnap;
+    synchronized (CONTROLLERS) {
+      ctrlSnap = new ArrayList<>(CONTROLLERS);
     }
-    if (snapshot.isEmpty()) return false;
+    List<Registration> cbSnap;
+    synchronized (LISTENERS) {
+      cbSnap = new ArrayList<>(LISTENERS);
+    }
+    boolean told = false;
+    Handler main = new Handler(Looper.getMainLooper());
+    for (Controller c : ctrlSnap) {
+      told = true;
+      Runnable r = () -> c.dispatch(on, burnIn, lowBit);
+      if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+      else main.post(r);
+    }
     Bundle details = ambientDetails();
-    for (Registration reg : snapshot) {
+    for (Registration reg : cbSnap) {
+      told = true;
       reg.executor.execute(() -> {
         if (on) reg.callback.onEnterAmbient(new Bundle(details));
         else reg.callback.onExitAmbient();
       });
     }
-    return true;
+    return told;
   }
 
-  /** Triggers an ambient minute-tick update on all registered listeners while in ambient mode. */
   public static void dispatchUpdateAmbient() {
     if (!ambient) return;
-    List<Registration> snapshot;
-    synchronized (LISTENERS) {
-      snapshot = new ArrayList<>(LISTENERS);
+    List<Controller> ctrlSnap;
+    synchronized (CONTROLLERS) {
+      ctrlSnap = new ArrayList<>(CONTROLLERS);
     }
-    for (Registration reg : snapshot) {
+    for (Controller c : ctrlSnap) c.update();
+    List<Registration> cbSnap;
+    synchronized (LISTENERS) {
+      cbSnap = new ArrayList<>(LISTENERS);
+    }
+    for (Registration reg : cbSnap) {
       reg.executor.execute(reg.callback::onUpdateAmbient);
     }
   }
@@ -110,6 +204,9 @@ public class AmbientManager {
     ambient = false;
     burnInProtection = false;
     lowBitAmbient = false;
+    synchronized (CONTROLLERS) {
+      CONTROLLERS.clear();
+    }
     synchronized (LISTENERS) {
       LISTENERS.clear();
     }

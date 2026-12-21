@@ -93,7 +93,7 @@ wait "${PIDS[-1]}" || true
 
 STATUS_LINE="$(grep "WearApp.*STATUS " "$TMP/watch.log" | tail -1 || true)"
 echo "final wearapp status: $STATUS_LINE"
-for expected in "sdk=35" "dwf=2" "wearOs=5.0" "vScroll=128" "rotaryDev=true" "scrollY=256" "stem=1" "ambient=true/true/true" "whs=3" "weather=SUNNY:21"; do
+for expected in "sdk=37" "dwf=2" "wearOs=5.0" "vScroll=128" "rotaryDev=true" "scrollY=256" "stem=1" "ambient=true/true/true" "whs=3" "weather=SUNNY:21"; do
   grep -q "$expected" <<<"$STATUS_LINE" || { echo "FAIL: missing '$expected' in: $STATUS_LINE" >&2; exit 1; }
 done
 

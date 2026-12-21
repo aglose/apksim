@@ -1,6 +1,8 @@
 package com.google.wear.services.remoteinteractions;
 
+import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.OutcomeReceiver;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,7 +12,8 @@ import java.util.function.Consumer;
 /**
  * Stand-in for {@code com.google.wear.services.remoteinteractions.RemoteInteractionsManager}.
  *
- * <p>Defaults to {@link #STATUS_UNAVAILABLE} and delegates to a companion transport when the
+ * <p>Matches real {@code androidx.wear.remote.interactions.RemoteActivityHelper} (API 34–37),
+ * defaulting to {@link #STATUS_UNAVAILABLE} and delegating to a companion transport when the
  * {@code gms-wearable} opt-in plugin is active and connected to a paired peer.
  */
 public class RemoteInteractionsManager {
@@ -19,7 +22,6 @@ public class RemoteInteractionsManager {
   public static final int STATUS_TEMPORARILY_UNAVAILABLE = 2;
   public static final int STATUS_AVAILABLE = 3;
 
-  /** Bridge implemented by opt-in companion plugins (e.g. {@code gms-wearable}). */
   public interface CompanionTransport {
     int status();
     void startRemoteActivity(Intent intent, String nodeId, Executor executor, OutcomeReceiver<Void, Throwable> callback);
@@ -27,20 +29,28 @@ public class RemoteInteractionsManager {
 
   private record StatusListener(Executor executor, Consumer<Integer> listener) {}
 
-  private static final RemoteInteractionsManager INSTANCE = new RemoteInteractionsManager();
+  private static final RemoteInteractionsManager INSTANCE = new RemoteInteractionsManager(null);
   private static final List<StatusListener> LISTENERS = new ArrayList<>();
   private static volatile CompanionTransport transport;
 
-  private RemoteInteractionsManager() {}
+  private final Context context;
+
+  public RemoteInteractionsManager(Context context) {
+    this.context = context != null && context.getApplicationContext() != null
+        ? context.getApplicationContext() : context;
+  }
 
   public static RemoteInteractionsManager getInstance() {
     return INSTANCE;
   }
 
+  public static RemoteInteractionsManager forContext(Context context) {
+    return context == null ? INSTANCE : new RemoteInteractionsManager(context);
+  }
+
   public static void setCompanionTransport(CompanionTransport t) {
     transport = t;
-    int status = t != null ? t.status() : STATUS_UNAVAILABLE;
-    notifyStatus(status);
+    notifyStatus(t != null ? t.status() : STATUS_UNAVAILABLE);
   }
 
   public static void notifyStatus(int status) {
@@ -78,6 +88,19 @@ public class RemoteInteractionsManager {
     synchronized (LISTENERS) {
       LISTENERS.removeIf(l -> l.listener == listener);
     }
+  }
+
+  /** Real wear-sdk API 36+ signature called by {@code androidx.wear.remote.interactions.RemoteActivityHelper}. */
+  public void startRemoteActivity(
+      Uri dataUri,
+      List<String> additionalCategories,
+      Executor executor,
+      OutcomeReceiver<Void, Throwable> outcomeReceiver) {
+    Intent view = new Intent(Intent.ACTION_VIEW, dataUri).addCategory(Intent.CATEGORY_BROWSABLE);
+    if (additionalCategories != null) {
+      for (String cat : additionalCategories) view.addCategory(cat);
+    }
+    startRemoteActivity(view, null, executor, outcomeReceiver);
   }
 
   public void startRemoteActivity(
