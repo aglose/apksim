@@ -34,9 +34,6 @@ feature.software.device_admin	all	false	(b) not simulated: the system feature is
 feature.software.picture_in_picture	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
 feature.software.print	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
 feature.software.webview	all	false	(b) not simulated: the system feature is not listed (webview, device_admin, print, picture_in_picture)
-ime.enabledCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (#953)
-ime.isActive	app,activity	false	(b) InputMethodManager.isActive() is false without a focused editor; a device says true for the focused window
-ime.listCount	all	0	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (#953)
 obj.activityInfo.attributionTags	activity	null	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
 obj.applicationInfo.className	app,activity	non-empty	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
 obj.applicationInfo.getNativeHeapZeroInitialized	all	<0	(b) a manifest detail the parser fills differently from a device (class name default, heap tagging, profileable, attribution tags)
@@ -68,7 +65,6 @@ obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interac
 obj.deviceConfigurationInfo.reqInputFeatures	all	0	(b) by design: no hardware keyboard, as Configuration.keyboard says (the AVD has hw.keyboard=yes)
 obj.display.deviceProductInfo	all	null	(b) Display.getDeviceProductInfo is null, which the SDK documents for a display without product information
 obj.display.getDeviceProductInfo	all	null	(b) Display.getDeviceProductInfo is null, which the SDK documents for a display without product information
-obj.inputMethod	all	EXCEPTION:NoSuchElementException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
 obj.location.gps.hasNetworkRequirement	all	true	(b) the provider's properties are apksim's own, not this emulator's
 obj.location.network.hasBearingSupport	all	true	(b) the provider's properties are apksim's own, not this emulator's
 obj.location.network.hasNetworkRequirement	all	false	(b) the provider's properties are apksim's own, not this emulator's
@@ -199,12 +195,6 @@ svc.device_policy.isStatusBarDisabled	all	false	(b) for a device or profile owne
 svc.display.getDisplayTopology	all	null	(b) DisplayManager.getDisplayTopology is null (nullable in the SDK: a device without display topology)
 svc.euicc	all	android.telephony.euicc.EuiccManager	(b) getSystemService gives a manager where this device has no such hardware and answers null
 svc.grammatical_inflection.getSystemGrammaticalGender	all	0	(b) a device throws SecurityException for the app (no permission); apksim answers 0
-svc.input_method.getCurrentInputMethodInfo	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
-svc.input_method.getCurrentInputMethodSubtype	all	null	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
-svc.input_method.getEnabledInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
-svc.input_method.getInputMethodList	all	empty	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
-svc.input_method.getShortcutInputMethodsAndSubtypes	all	EXCEPTION:UnsupportedOperationException	(a) no input method is installed or enabled (device: at least one): an app that asks the user to enable a keyboard, or picks the default IME, finds none (null, an empty list or an exception) (#953)
-svc.input_method.isActive	app,activity	false	(b) InputMethodManager.isActive() is false without a focused editor; a device says true for the focused window
 svc.location.getGnssHardwareModelName	all	null	(b) no GNSS hardware description (nullable in the SDK, with getGnssYearOfHardware 0)
 svc.location.getGnssYearOfHardware	all	0	(b) no GNSS hardware description
 svc.media_session.getMediaKeyEventSession	all	null	(b) a device throws SecurityException for the app (no permission); apksim answers null

@@ -51,7 +51,8 @@ public class ShadowSimInputMethodManager extends ShadowInputMethodManager {
       serviceInfo.applicationInfo = appInfo;
       ResolveInfo resolveInfo = new ResolveInfo();
       resolveInfo.serviceInfo = serviceInfo;
-      defaultIme = new InputMethodInfo(resolveInfo, false, null, List.of(defaultSubtype()), 0, false);
+      defaultIme = new InputMethodInfo(resolveInfo, false, "dev.apksim.inputmethod.SettingsActivity",
+          List.of(defaultSubtype()), 0, false);
     }
     return defaultIme;
   }
@@ -82,6 +83,11 @@ public class ShadowSimInputMethodManager extends ShadowInputMethodManager {
   }
 
   @Implementation
+  protected InputMethodInfo getCurrentInputMethodInfo() {
+    return defaultIme();
+  }
+
+  @Implementation
   @Override
   protected InputMethodSubtype getCurrentInputMethodSubtype() {
     InputMethodSubtype sub = super.getCurrentInputMethodSubtype();
@@ -90,7 +96,7 @@ public class ShadowSimInputMethodManager extends ShadowInputMethodManager {
 
   @Implementation
   protected Map<InputMethodInfo, List<InputMethodSubtype>> getShortcutInputMethodsAndSubtypes() {
-    return Collections.emptyMap();
+    return Map.of(defaultIme(), List.of(defaultSubtype()));
   }
 
   @Implementation
