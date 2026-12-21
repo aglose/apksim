@@ -602,7 +602,7 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   copy is what its classes get from a `DelegateLastClassLoader`, and from a `PathClassLoader` or `DexClassLoader` whose
   parent is null or `getSystemClassLoader()`. With the app's loader as parent, a parent-first loader gives the
   runtime's copy, where a device, whose app has none, gives the plugin's.
-- Checked: `DexLoadingTest` (testapks/composeapp, 32 tests over the `:plugin` module's APK, test-app.md). The first 14
+- Checked: `DexLoadingTest` (testapks/composeapp, 34 tests over the `:plugin` module's APK, test-app.md). The first 14
   also passed on an API 37 emulator; the later ones follow libcore's source and the DEX format's specification, not a
   device. `scripts/dex-cache-check.sh` (CI): a second launch translates none of the classes the first did, and a
   replaced class stays replaced. The container reader, once by hand, on what R8 9.6.0-alpha16 writes with

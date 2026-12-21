@@ -190,6 +190,95 @@ class DexLoadingTest {
     assertEquals(1, first.loadClass(GREETER).getField("instances").getInt(null))
   }
 
+  /**
+   * Failed initialization is per class, and a class is per loader (JLS §12.4.2). `FailInit` lives only in the plugin
+   * APK. The attempt counter is the host's `FailInitAttempts` (parent-first), so a second loader's initializer is the
+   * next attempt rather than a count of its own. Exception classes and cause classes are compared; message text is not.
+   */
+  @Test
+  fun aFailingInitializerIsTriedOncePerLoader() {
+    assertThrows(ClassNotFoundException::class.java) { host.loadClass(FAIL_INIT) }
+    failedInitOncePerLoader("DexClassLoader") { DexClassLoader(pluginApk().path, null, null, host) }
+  }
+
+  @Test
+  fun otherDexLoadersKeepFailedInitApart() {
+    failedInitOncePerLoader("PathClassLoader") { PathClassLoader(pluginApk().path, host) }
+    val buffers = pluginDex().map { ByteBuffer.wrap(it) }.toTypedArray()
+    failedInitOncePerLoader("InMemoryDexClassLoader") { InMemoryDexClassLoader(buffers, host) }
+  }
+
+  /** The sequence issue 1017 asks for, on two independent loaders of the same plugin DEX. */
+  private fun failedInitOncePerLoader(kind: String, make: () -> ClassLoader) {
+    dev.apksim.plugin.FailInitAttempts.reset()
+    val loader1 = make()
+    val cls1 = Class.forName(FAIL_INIT, false, loader1)
+    assertSame("$kind: loader1 defines FailInit", loader1, cls1.classLoader)
+    assertEquals("$kind: forName(false) does not run <clinit>", 0, attempts())
+
+    val first1 = thrown { Class.forName(FAIL_INIT, true, loader1) }
+    assertEquals("$kind: first init in loader1", ExceptionInInitializerError::class.java, first1.javaClass)
+    assertNotNull("$kind: first init cause", first1.cause)
+    assertEquals("$kind: first init cause class", IllegalStateException::class.java, first1.cause!!.javaClass)
+    assertEquals("$kind: <clinit> ran once", 1, attempts())
+
+    val second1 = thrown { Class.forName(FAIL_INIT, true, loader1) }
+    assertEquals("$kind: second init in loader1", NoClassDefFoundError::class.java, second1.javaClass)
+    assertRepeatInitCause("$kind: second init in loader1", second1)
+    assertEquals("$kind: <clinit> did not run again", 1, attempts())
+
+    val again1 = Class.forName(FAIL_INIT, false, loader1)
+    assertSame("$kind: forName(false) after a failed init", cls1, again1)
+    assertEquals("$kind: forName(false) after a failed init still does not run <clinit>", 1, attempts())
+
+    val loader2 = make()
+    assertNotSame("$kind: two loaders", loader1, loader2)
+    val cls2 = Class.forName(FAIL_INIT, false, loader2)
+    assertNotSame("$kind: each loader has its own FailInit", cls1, cls2)
+    assertSame("$kind: loader2 defines FailInit", loader2, cls2.classLoader)
+    assertEquals("$kind: forName(false) in loader2 does not run <clinit>", 1, attempts())
+
+    val first2 = thrown { Class.forName(FAIL_INIT, true, loader2) }
+    assertEquals("$kind: first init in loader2", ExceptionInInitializerError::class.java, first2.javaClass)
+    assertNotNull("$kind: loader2 first init cause", first2.cause)
+    assertEquals("$kind: loader2 first init cause class", IllegalStateException::class.java, first2.cause!!.javaClass)
+    assertEquals("$kind: loader2 runs its own <clinit>", 2, attempts())
+
+    val second2 = thrown { Class.forName(FAIL_INIT, true, loader2) }
+    assertEquals("$kind: second init in loader2", NoClassDefFoundError::class.java, second2.javaClass)
+    assertRepeatInitCause("$kind: second init in loader2", second2)
+    assertEquals("$kind: loader2 <clinit> did not run again", 2, attempts())
+
+    val again2 = Class.forName(FAIL_INIT, false, loader2)
+    assertSame("$kind: loader2 forName(false) after a failed init", cls2, again2)
+    assertEquals(2, attempts())
+  }
+
+  private fun attempts(): Int = dev.apksim.plugin.FailInitAttempts.get()
+
+  private fun thrown(block: () -> Unit): Throwable {
+    try {
+      block()
+    } catch (t: Throwable) {
+      return t
+    }
+    throw AssertionError("expected a failure")
+  }
+
+  /**
+   * A later use of a class whose initializer failed is a NoClassDefFoundError (JLS §12.4.2). ART and HotSpot 21+
+   * both set its cause to an ExceptionInInitializerError; older HotSpot left the cause null. The nested cause of
+   * that ExceptionInInitializerError is recorded by class when it is there, never by message text.
+   */
+  private fun assertRepeatInitCause(where: String, thrown: Throwable) {
+    val cause = thrown.cause ?: return
+    assertEquals("$where cause", ExceptionInInitializerError::class.java, cause.javaClass)
+    val nested = cause.cause
+    if (nested != null) {
+      assertEquals("$where nested cause", IllegalStateException::class.java, nested.javaClass)
+    }
+  }
+
   @Test
   fun aParentIsAskedFirst() {
     // The test APK has dev.apksim.plugin.Which too.
@@ -629,6 +718,7 @@ class DexLoadingTest {
   private companion object {
     const val GREETER = "dev.apksim.plugin.Greeter"
     const val WHICH = "dev.apksim.plugin.Which"
+    const val FAIL_INIT = "dev.apksim.plugin.FailInit"
     const val PING = "dev.apksim.plugin.Ping"
     const val PONG = "dev.apksim.plugin.part.Pong"
     const val LIBRARY = "org.objectweb.asm.Type"

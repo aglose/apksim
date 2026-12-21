@@ -503,3 +503,53 @@ webview, print, picture_in_picture); Wi-Fi, vibrator and Bluetooth capabilities 
 spell checking, widgets, accounts and bubbles, of which there are none; sensor ids; `Debug`'s heap statistics.
 
 Not covered: getters with arguments beyond the hand-written ones, services reached through Google Play services or AndroidX, what a getter's value is beyond its class, setters and callbacks.
+
+## Failed class initialization across two DEX loaders
+
+`DexLoadingTest.aFailingInitializerIsTriedOncePerLoader` and `otherDexLoadersKeepFailedInitApart` load
+`dev.apksim.plugin.FailInit` from the test plugin APK. That class is not on the parent class path. Its static
+initializer increments `dev.apksim.plugin.FailInitAttempts` (the test APK's copy, which a parent-first loader finds)
+and throws `IllegalStateException`. The tests call `Class.forName` with initialization off, then initialize twice in
+the same loader and once in a fresh loader of the same DEX, and compare loader identity, attempt counts, exception
+classes and cause classes. Message text is not asserted.
+
+```bash
+(cd testapks/composeapp && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+# apksim (Linux image or a checkout):
+python3 scripts/instrument.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk \
+  testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+  -e class dev.apksim.composeapp.DexLoadingTest
+# The same fixture on an Android emulator or device (ART):
+adb install -r -t testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -r -e class dev.apksim.composeapp.DexLoadingTest \
+  dev.apksim.composeapp.test/dev.apksim.composeapp.HarnessRunner
+# or, from the test app folder, with a device attached:
+# (cd testapks/composeapp && ./gradlew :app:connectedDebugAndroidTest \
+#   -Pandroid.testInstrumentationRunnerArguments.class=dev.apksim.composeapp.DexLoadingTest)
+```
+
+JLS §12.4.2: the first failed initialization is `ExceptionInInitializerError`; a later use of that class in the same
+loader is `NoClassDefFoundError`; `Class.forName(name, false, loader)` still returns the same `Class` object. A
+second loader defines its own class and runs the initializer again. ART stores the first failure and wraps it as the
+`NoClassDefFoundError`'s cause (`ExceptionInInitializerError`). HotSpot 21 and later do the same for the top-level
+cause; older HotSpot left that cause null. The tests accept a null cause or an `ExceptionInInitializerError`, and if
+that error still has a cause they require `IllegalStateException`.
+
+Observed on apksim (Linux image `ghcr.io/aglose/apksim:0.101.0`, `DexClassLoader`, `PathClassLoader` and
+`InMemoryDexClassLoader`; the three loaders agreed). The same chain was observed on a desktop HotSpot 24 JVM.
+No Android emulator or KVM was available on the Linux build VM, so ART was not run; ART's `ClassLinker` wraps the
+stored initializer error as the `NoClassDefFoundError`'s cause. Run the emulator commands above for that baseline.
+
+| Step | Attempts | Loader identity | Exception | Cause chain on apksim |
+|---|---|---|---|---|
+| `Class.forName(FailInit, false, loader1)` | 0 | `cls1.classLoader === loader1` | none | |
+| first `Class.forName(FailInit, true, loader1)` | 1 | | `ExceptionInInitializerError` | `IllegalStateException` |
+| second `Class.forName(FailInit, true, loader1)` | 1 | | `NoClassDefFoundError` | `ExceptionInInitializerError` (that error's cause null) |
+| `Class.forName(FailInit, false, loader1)` after the failure | 1 | same `cls1` | none | |
+| `Class.forName(FailInit, false, loader2)` | 1 | `cls2 !== cls1`, `cls2.classLoader === loader2` | none | |
+| first `Class.forName(FailInit, true, loader2)` | 2 | | `ExceptionInInitializerError` | `IllegalStateException` |
+| second `Class.forName(FailInit, true, loader2)` | 2 | | `NoClassDefFoundError` | `ExceptionInInitializerError` (that error's cause null) |
+
+loader2 did not inherit loader1's failed state: its first initialization ran `<clinit>` again and threw
+`ExceptionInInitializerError`, not `NoClassDefFoundError`. No runtime change.
