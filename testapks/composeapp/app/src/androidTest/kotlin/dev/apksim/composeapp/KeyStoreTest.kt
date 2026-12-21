@@ -9,6 +9,8 @@ import java.io.ByteArrayOutputStream
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -151,10 +153,26 @@ class KeyStoreTest {
       assertFalse(ks.entryInstanceOf(certAlias, KeyStore.SecretKeyEntry::class.java))
       val certEntry = ks.getEntry(certAlias, null) as KeyStore.TrustedCertificateEntry
       assertArrayEquals(cert.publicKey.encoded, certEntry.trustedCertificate.publicKey.encoded)
+
+      // Replaces the entry above; the certificate itself comes back, not only its public key.
+      val x509 = CertificateFactory.getInstance("X.509")
+        .generateCertificate(ByteArrayInputStream(Base64.getDecoder().decode(TRUSTED_CERT)))
+      ks.setEntry(certAlias, KeyStore.TrustedCertificateEntry(x509), null)
+      assertEquals(x509, (ks.getEntry(certAlias, null) as KeyStore.TrustedCertificateEntry).trustedCertificate)
     } finally {
       ks.deleteEntry(secretAlias)
       ks.deleteEntry(pairAlias)
       ks.deleteEntry(certAlias)
     }
+  }
+
+  private companion object {
+    /** A self-signed EC certificate made for this test, CN=standalone.example. */
+    const val TRUSTED_CERT =
+      "MIIBUTCB+aADAgECAggBYN7YYgfvTTAKBggqhkjOPQQDAzAdMRswGQYDVQQDExJzdGFuZGFsb25lLmV4YW1wbGUwIBcNMjYxMjIx" +
+        "MjEwNzI3WhgPMjEyNjExMjcyMTA3MjdaMB0xGzAZBgNVBAMTEnN0YW5kYWxvbmUuZXhhbXBsZTBZMBMGByqGSM49AgEGCCqGSM49" +
+        "AwEHA0IABKXF/SUtO2ANZ5bvkCtbLK7A5L/gPkpXezwORJUtMMa75E8ioIhyKU6MMPsihX3Gf6Q1E+z5Ue5Xy3lK1+Yk8I+jITAf" +
+        "MB0GA1UdDgQWBBRfaaE9gvUvPaPC1iCUylN/VLGkBjAKBggqhkjOPQQDAwNHADBEAiBpWhr+mgEWzvj9WyRteUPjvhLWS1ues036" +
+        "5Sc495WdgAIgecDWNG5TTUg542cMDMRCrsEzmsvtLtZQq7NtI/UAbIo="
   }
 }

@@ -1,5 +1,6 @@
 package dev.apksim;
 
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,8 +11,13 @@ import java.security.KeyStoreException;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
 import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -58,6 +64,37 @@ final class SimKeyStoreCheck {
         return pub;
       }
     };
+  }
+
+  /** Two self-signed EC certificates made for this check, CN=standalone.example and CN=replacement.example. */
+  private static final String STANDALONE =
+      "MIIBUTCB+aADAgECAggBYN7YYgfvTTAKBggqhkjOPQQDAzAdMRswGQYDVQQDExJzdGFuZGFsb25lLmV4YW1wbGUwIBcNMjYxMjIx"
+          + "MjEwNzI3WhgPMjEyNjExMjcyMTA3MjdaMB0xGzAZBgNVBAMTEnN0YW5kYWxvbmUuZXhhbXBsZTBZMBMGByqGSM49AgEGCCqGSM49"
+          + "AwEHA0IABKXF/SUtO2ANZ5bvkCtbLK7A5L/gPkpXezwORJUtMMa75E8ioIhyKU6MMPsihX3Gf6Q1E+z5Ue5Xy3lK1+Yk8I+jITAf"
+          + "MB0GA1UdDgQWBBRfaaE9gvUvPaPC1iCUylN/VLGkBjAKBggqhkjOPQQDAwNHADBEAiBpWhr+mgEWzvj9WyRteUPjvhLWS1ues036"
+          + "5Sc495WdgAIgecDWNG5TTUg542cMDMRCrsEzmsvtLtZQq7NtI/UAbIo=";
+  private static final String REPLACEMENT =
+      "MIIBVDCB+6ADAgECAghTHu/t57OyaDAKBggqhkjOPQQDAzAeMRwwGgYDVQQDExNyZXBsYWNlbWVudC5leGFtcGxlMCAXDTI2MTIy"
+          + "MTIxMDcyN1oYDzIxMjYxMTI3MjEwNzI3WjAeMRwwGgYDVQQDExNyZXBsYWNlbWVudC5leGFtcGxlMFkwEwYHKoZIzj0CAQYIKoZI"
+          + "zj0DAQcDQgAEbNBdFEJEWtp5/80iK0TcxRqNmu2AKJp9HIoOekdrmHCzqYWsa31nzBNx45wmhKWftXkPgQXX2RJ75jI7zy33lKMh"
+          + "MB8wHQYDVR0OBBYEFFHpQlEymA50fmu/Wgv5GmYgdn/iMAoGCCqGSM49BAMDA0gAMEUCIQDwaCpd7pc4FsKABqOa1Ge/zuwlB1Px"
+          + "l54K7JZrddWeogIgWEMeH3aB9jSYRGilFeIGKcPYtG0DR67vS7ANadqfWa0=";
+
+  private static Certificate x509(String base64) throws Exception {
+    return CertificateFactory.getInstance("X.509")
+        .generateCertificate(new ByteArrayInputStream(Base64.getDecoder().decode(base64)));
+  }
+
+  /** Every way of asking says {@code alias} is a trusted certificate, and gives back {@code cert} itself. */
+  private static boolean isTrusted(KeyStore ks, String alias, Certificate cert) throws Exception {
+    return ks.getEntry(alias, null) instanceof KeyStore.TrustedCertificateEntry te
+        && te.getTrustedCertificate().equals(cert)
+        && cert.equals(ks.getCertificate(alias))
+        && ks.entryInstanceOf(alias, KeyStore.TrustedCertificateEntry.class)
+        && ks.isCertificateEntry(alias)
+        && !ks.isKeyEntry(alias)
+        && ks.containsAlias(alias)
+        && Collections.list(ks.aliases()).contains(alias);
   }
 
   public static void main(String[] args) throws Exception {
@@ -165,14 +202,13 @@ final class SimKeyStoreCheck {
     }
 
     // 5. TrustedCertificateEntry via setEntry and getEntry(alias, null)
-    KeyPair certPair = ecGen.generateKeyPair();
-    Certificate trustedCert = fakeCert(certPair.getPublic());
+    Certificate trustedCert = x509(STANDALONE);
+    Certificate replacementCert = x509(REPLACEMENT);
     try {
       ks.setEntry("trusted_cert", new KeyStore.TrustedCertificateEntry(trustedCert), null);
-      KeyStore.Entry e = ks.getEntry("trusted_cert", null);
-      expect("setEntry/getEntry(alias, null) round-trips TrustedCertificateEntry",
-          e instanceof KeyStore.TrustedCertificateEntry te
-              && Arrays.equals(te.getTrustedCertificate().getPublicKey().getEncoded(), certPair.getPublic().getEncoded()));
+      expect("setEntry/getEntry(alias, null) round-trips TrustedCertificateEntry", isTrusted(ks, "trusted_cert", trustedCert));
+      SimKeyStore.resetForTest(backing);  // before any other write, which would save this entry too
+      expect("a standalone TrustedCertificateEntry survives a reload", isTrusted(ks, "trusted_cert", trustedCert));
       expect("entryInstanceOf matches TrustedCertificateEntry only",
           !ks.entryInstanceOf("trusted_cert", KeyStore.SecretKeyEntry.class)
               && !ks.entryInstanceOf("trusted_cert", KeyStore.PrivateKeyEntry.class)
@@ -190,16 +226,23 @@ final class SimKeyStoreCheck {
               && ks.entryInstanceOf("overwrite", KeyStore.SecretKeyEntry.class)
               && !ks.entryInstanceOf("overwrite", KeyStore.PrivateKeyEntry.class)
               && ks.getEntry("overwrite", null) instanceof KeyStore.SecretKeyEntry);
-      ks.setEntry("overwrite", new KeyStore.TrustedCertificateEntry(trustedCert), null);
+      ks.setEntry("overwrite", new KeyStore.TrustedCertificateEntry(replacementCert), null);
       expect("overwriting SecretKeyEntry with TrustedCertificateEntry clears stale key",
-          !ks.isKeyEntry("overwrite")
-              && ks.isCertificateEntry("overwrite")
-              && !ks.entryInstanceOf("overwrite", KeyStore.SecretKeyEntry.class)
-              && ks.entryInstanceOf("overwrite", KeyStore.TrustedCertificateEntry.class)
-              && ks.getEntry("overwrite", null) instanceof KeyStore.TrustedCertificateEntry);
+          !ks.entryInstanceOf("overwrite", KeyStore.SecretKeyEntry.class) && isTrusted(ks, "overwrite", replacementCert));
+      SimKeyStore.resetForTest(backing);
+      expect("a TrustedCertificateEntry that replaced a key survives a reload", isTrusted(ks, "overwrite", replacementCert));
     } catch (Throwable t) {
       fail("alias overwrite transitions", t);
     }
+
+    boolean refused = false;
+    try {
+      ks.setCertificateEntry("secret_via_key", fakeCert(ecPair.getPublic()));
+    } catch (KeyStoreException expected) {
+      refused = true;
+    }
+    expect("a certificate that could not be read back is refused and leaves the alias alone",
+        refused && ks.entryInstanceOf("secret_via_key", KeyStore.SecretKeyEntry.class) && ks.getCertificate("secret_via_key") == null);
 
     // 7. Unsupported entry type throws KeyStoreException
     boolean threwUnsupported = false;
@@ -236,7 +279,10 @@ final class SimKeyStoreCheck {
       fail("load(LoadStoreParameter)", t);
     }
 
-    // 10. Reload from backing file preserves SecretKeyEntry and PrivateKeyEntry
+    // 10. Reload from backing file preserves every entry kind, including a certificate that replaced a key and the reverse
+    ks.setCertificateEntry("key_over_cert", trustedCert);
+    ks.setKeyEntry("key_over_cert", secret1, null, null);
+    ks.setCertificateEntry("cert_of_pair", ks.getCertificate("ec_pair"));
     SimKeyStore.resetForTest(backing);
     try {
       KeyStore.Entry reloadedSecret = ks.getEntry("secret_via_entry", null);
@@ -250,8 +296,12 @@ final class SimKeyStoreCheck {
               && Arrays.equals(pe.getPrivateKey().getEncoded(), ecPair.getPrivate().getEncoded())
               && Arrays.equals(pe.getCertificate().getPublicKey().getEncoded(), ecPair.getPublic().getEncoded())
               && ks.entryInstanceOf("ec_pair", KeyStore.PrivateKeyEntry.class));
-      expect("reload from disk does not resurrect key overwritten by cert",
-          !ks.isKeyEntry("overwrite") && !ks.entryInstanceOf("overwrite", KeyStore.SecretKeyEntry.class));
+      expect("reload from disk restores both trusted certificates after later writes",
+          isTrusted(ks, "trusted_cert", trustedCert) && isTrusted(ks, "overwrite", replacementCert));
+      expect("reload from disk restores the key that replaced a certificate",
+          ks.getEntry("key_over_cert", null) instanceof KeyStore.SecretKeyEntry && ks.getCertificate("key_over_cert") == null);
+      expect("reload from disk restores a key pair's own certificate stored as trusted",
+          isTrusted(ks, "cert_of_pair", ks.getCertificate("ec_pair")));
     } catch (Throwable t) {
       fail("reload from disk", t);
     }
@@ -261,6 +311,29 @@ final class SimKeyStoreCheck {
     expect("deleteEntry clears getEntry and entryInstanceOf",
         ks.getEntry("secret_via_entry", null) == null
             && !ks.entryInstanceOf("secret_via_entry", KeyStore.SecretKeyEntry.class));
+    ks.deleteEntry("trusted_cert");
+    SimKeyStore.resetForTest(backing);
+    expect("a deleted trusted certificate stays deleted after a reload",
+        !ks.containsAlias("trusted_cert") && ks.getEntry("trusted_cert", null) == null && ks.getCertificate("trusted_cert") == null);
+
+    // 12. A file from before certificates were saved loads, and entries that cannot be read do not take the others along
+    Base64.Encoder b64 = Base64.getEncoder();
+    List<String> saved = List.of(
+        "old_secret=secret:AES:" + b64.encodeToString(secret1.getEncoded()),
+        "old_pair=private:EC:" + b64.encodeToString(ecPair.getPrivate().getEncoded())
+            + "," + b64.encodeToString(ecPair.getPublic().getEncoded()));
+    List<String> damaged = List.of("bad_cert=cert:X.509:" + STANDALONE.substring(0, 100), "bad_secret=secret:AES:?", "bad_line=sec",
+        saved.get(1).replace("old_pair", "bad_pair").substring(0, saved.get(1).length() - 8));  // cut in the public half
+    for (boolean withDamage : new boolean[] {false, true}) {
+      List<String> lines = new ArrayList<>(saved);
+      if (withDamage) lines.addAll(damaged);
+      Files.write(backing, lines);
+      SimKeyStore.resetForTest(backing);
+      expect(withDamage ? "unreadable entries are skipped and the rest still load" : "a file without certificates still loads",
+          Collections.list(ks.aliases()).equals(List.of("old_pair", "old_secret"))
+              && ks.getEntry("old_secret", null) instanceof KeyStore.SecretKeyEntry
+              && ks.getEntry("old_pair", null) instanceof KeyStore.PrivateKeyEntry);
+    }
     } finally {
       Files.deleteIfExists(backing);
       Files.deleteIfExists(dir);
