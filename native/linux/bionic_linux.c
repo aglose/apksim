@@ -704,6 +704,8 @@ void *bionic_lookup(const char *name) {
   if (assets) return assets;
   void *looper = alooper_lookup(name);
   if (looper) return looper;
+  void *atrace = atrace_lookup(name);
+  if (atrace) return atrace;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }

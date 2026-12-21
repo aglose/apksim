@@ -127,10 +127,16 @@ final class HwRenderer {
    * are only needed when `shot` runs (which then calls {@link #draw} once).
    */
   void recordOnly(List<View> roots) {
-    for (View root : roots) {
-      if (!drawn(root)) continue;
-      DrawingTime.stamp(root);
-      displayList(root);
+    boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;
+    if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.recordOnly");
+    try {
+      for (View root : roots) {
+        if (!drawn(root)) continue;
+        DrawingTime.stamp(root);
+        displayList(root);
+      }
+    } finally {
+      if (tracing) dev.apksim.trace.PerfettoTracer.endSection("gfx");
     }
   }
 
@@ -168,6 +174,9 @@ final class HwRenderer {
 
   /** Records the windows bottom-to-top and starts rasterizing them; returns once HWUI has synced. */
   void draw(List<View> roots, Placer placer) {
+    boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;
+    if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.draw");
+    try {
     long t0 = System.nanoTime();
     RecordingCanvas c = rootNode.beginRecording(width, height);
     // An opaque first window covers everything, so clearing first would only waste a full-screen fill. The first one
@@ -227,6 +236,9 @@ final class HwRenderer {
     }
     recordNanos += t1 - t0;
     syncWaitNanos += System.nanoTime() - t1;
+    } finally {
+      if (tracing) dev.apksim.trace.PerfettoTracer.endSection("gfx");
+    }
   }
 
   /** Percentiles of the time between frames reaching the window since the last call. */

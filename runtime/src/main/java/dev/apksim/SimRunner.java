@@ -561,6 +561,9 @@ public class SimRunner extends RobolectricTestRunner {
             "dev.apksim.ShadowRepeatingAnimator", false);
       }
     } else if (!testRun) {
+      // running instances: android.os.Trace feeds PerfettoTracer when active, fast-off when inactive
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.Trace",
+          "dev.apksim.trace.ShadowSimTrace", false);
       // running instances: SystemClock.sleep takes real time, not simulated
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.os.SystemClock",
           "dev.apksim.ShadowRealSleep", false);
@@ -648,6 +651,18 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.bluetooth.BluetoothDevice", "dev.apksim.ble.Devices$ShadowSimBluetoothDevice", "0"},
       {"android.view.MotionEvent", "dev.apksim.ShadowSimMotionEvent", "0"},
       {"android.view.ViewRootImpl", "dev.apksim.ShadowSimViewRootImpl", "0"},
+      {"android.os.PerfettoTrace", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace", "0"},
+      {"android.os.PerfettoTrace$Category", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCategory", "0"},
+      {"android.os.PerfettoTrackEventExtra", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowTrackEventExtra", "0"},
+      {"android.os.PerfettoTrackEventExtra$CounterInt64", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterInt64", "0"},
+      {"android.os.PerfettoTrackEventExtra$CounterDouble", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterDouble", "0"},
+      {"android.os.PerfettoTrackEventExtra$NamedTrack", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNamedTrack", "0"},
+      {"android.os.PerfettoTrackEventExtra$CounterTrack", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterTrack", "0"},
+      {"android.os.PerfettoTrackEventExtra$ArgBool", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArgBool", "0"},
+      {"android.os.PerfettoTrackEventExtra$ArgInt64", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArgInt64", "0"},
+      {"android.os.PerfettoTrackEventExtra$ArgDouble", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArgDouble", "0"},
+      {"android.os.PerfettoTrackEventExtra$ArgString", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArgString", "0"},
+      {"android.os.PerfettoTrackEventExtra$Flow", "dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow", "0"},
       {"android.view.WindowManagerImpl", "dev.apksim.ShadowSimWindowManagerImpl", "0"},
       {"android.graphics.RenderNode", "dev.apksim.gpu.ShadowGpuRenderNode", "1"},
       {"android.graphics.RenderEffect", "dev.apksim.gpu.ShadowGpuRenderEffect", "1"},

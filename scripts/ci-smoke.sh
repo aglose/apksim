@@ -622,6 +622,7 @@ if [[ -n "$UISERVER" ]]; then
   python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER" "$APK"
   adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 fi
+python3 "$ROOT/scripts/perfetto-check.py" --port "$PORT" --adb-port "$ADB_PORT" --traces /work "$OUT"
 # Wait for the short sibling app lanes (aux and crashes) before running timing-sensitive input, stream and drag checks
 # so VelocityTracker, still-frame timing and drag determinism are never perturbed by concurrent container starts.
 for _ in $(seq 1 600); do [[ -f "$OUT/.lane-aux-done" && -f "$OUT/.lane-crashes-done" ]] && break; sleep 0.5; done

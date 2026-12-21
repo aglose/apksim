@@ -351,6 +351,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `crashnotes.c` (Mac and Linux): what a native crash's summary says besides the signal: a library's unimplemented
   imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
+- `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
 
 ## Libraries that make their own system calls
 

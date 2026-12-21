@@ -3871,18 +3871,18 @@ android.os.SystemProperties	native_get_long	(JJ)J	registered-unbound	internal
 android.os.SystemProperties	native_get_long	(Ljava/lang/String;J)J	shadowed-by org.robolectric.shadows.ShadowSystemProperties	internal
 android.os.SystemProperties	native_report_sysprop_change	()V	registered-unbound	internal
 android.os.SystemProperties	native_set	(Ljava/lang/String;Ljava/lang/String;)V	shadowed-by org.robolectric.shadows.ShadowSystemProperties	internal
-android.os.Trace	nativeAsyncTraceBegin	(JLjava/lang/String;I)V	unshadowed	internal
-android.os.Trace	nativeAsyncTraceEnd	(JLjava/lang/String;I)V	unshadowed	internal
-android.os.Trace	nativeAsyncTraceForTrackBegin	(JLjava/lang/String;Ljava/lang/String;I)V	unshadowed	internal
-android.os.Trace	nativeAsyncTraceForTrackEnd	(JLjava/lang/String;I)V	unshadowed	internal
-android.os.Trace	nativeInstant	(JLjava/lang/String;)V	unshadowed	internal
-android.os.Trace	nativeInstantForTrack	(JLjava/lang/String;Ljava/lang/String;)V	unshadowed	internal
-android.os.Trace	nativeIsTagEnabled	(J)Z	unshadowed	internal
+android.os.Trace	nativeAsyncTraceBegin	(JLjava/lang/String;I)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeAsyncTraceEnd	(JLjava/lang/String;I)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeAsyncTraceForTrackBegin	(JLjava/lang/String;Ljava/lang/String;I)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeAsyncTraceForTrackEnd	(JLjava/lang/String;I)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeInstant	(JLjava/lang/String;)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeInstantForTrack	(JLjava/lang/String;Ljava/lang/String;)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeIsTagEnabled	(J)Z	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
 android.os.Trace	nativeSetAppTracingAllowed	(Z)V	unshadowed	internal
 android.os.Trace	nativeSetTracingEnabled	(Z)V	unshadowed	internal
-android.os.Trace	nativeTraceBegin	(JLjava/lang/String;)V	unshadowed	internal
-android.os.Trace	nativeTraceCounter	(JLjava/lang/String;J)V	unshadowed	internal
-android.os.Trace	nativeTraceEnd	(J)V	unshadowed	internal
+android.os.Trace	nativeTraceBegin	(JLjava/lang/String;)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeTraceCounter	(JLjava/lang/String;J)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
+android.os.Trace	nativeTraceEnd	(J)V	shadowed-by dev.apksim.trace.ShadowSimTrace	internal
 android.os.UEventObserver	nativeAddMatch	(Ljava/lang/String;)V	unshadowed	internal
 android.os.UEventObserver	nativeRemoveMatch	(Ljava/lang/String;)V	unshadowed	internal
 android.os.UEventObserver	nativeSetup	()V	unshadowed	internal

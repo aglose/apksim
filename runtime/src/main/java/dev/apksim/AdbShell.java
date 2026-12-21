@@ -460,6 +460,12 @@ final class AdbShell {
       case "screenrecord" -> {
         return screenrecord(args);
       }
+      case "perfetto" -> {
+        return perfetto(args);
+      }
+      case "atrace" -> {
+        return atrace(args);
+      }
       case "uiautomator" -> {
         return uiautomator(args);
       }
@@ -1937,6 +1943,246 @@ final class AdbShell {
   }
 
   /**
+   * Minimal {@code perfetto} CLI for {@code adb shell perfetto} and tools such as {@code record_android_trace} or
+   * AndroidX Benchmark. Supports {@code -o/--out FILE} (including {@code -} for stdout), {@code -t DURATION}
+   * ({@code 500ms}, {@code 5s}, {@code 1m}), {@code -c CONFIG} (textproto {@code duration_ms} or binary
+   * {@code TraceConfig} field 2), {@code --txt}, {@code --samples}, {@code -b/-s/--app} (accepted), and Ctrl-C stop.
+   */
+  private int perfetto(List<String> opts) throws Exception {
+    List<String> a = new ArrayList<>(opts);
+    String outPath = null;
+    String configPath = null;
+    long durationMs = -1;
+    boolean samples = false;
+    long sampleMs = 5L;
+    for (int i = 0; i < a.size(); i++) {
+      String o = a.get(i);
+      if (o.startsWith("--") && o.indexOf('=') > 0) {
+        a.set(i, o.substring(0, o.indexOf('=')));
+        a.add(i + 1, o.substring(o.indexOf('=') + 1));
+        o = a.get(i);
+      }
+      switch (o) {
+        case "-o", "--out" -> outPath = i + 1 < a.size() ? a.get(++i) : null;
+        case "-c", "--config" -> configPath = i + 1 < a.size() ? a.get(++i) : null;
+        case "-t", "--time" -> {
+          String raw = i + 1 < a.size() ? a.get(++i) : "";
+          durationMs = parseDurationMs(raw);
+          if (durationMs < 0) {
+            print("perfetto: invalid duration: " + raw + "\n");
+            return 2;
+          }
+        }
+        case "--samples" -> {
+          samples = true;
+          if (i + 1 < a.size() && a.get(i + 1).matches("[0-9]+")) sampleMs = Long.parseLong(a.get(++i));
+        }
+        case "-b", "--buffer", "-s", "--size", "--app", "--attach", "--detach", "--dropbox", "--upload", "--query" -> {
+          if (i + 1 < a.size()) i++;
+        }
+        case "--txt", "-d", "--background", "--background-wait", "--stop", "--is-detached", "--reset-guardrails", "--save-for-bugreport" -> {
+        }
+        case "-h", "--help" -> {
+          print("Usage: perfetto [-t DURATION] [-c CONFIG [--txt]] [-o FILE|-] [--samples [MS]] [CATEGORIES...]\n");
+          return 0;
+        }
+        default -> {
+          // Positional atrace categories (e.g. gfx view sched): accepted.
+        }
+      }
+    }
+    if (configPath != null && !configPath.equals("-") && durationMs < 0) {
+      Path cp = Paths.host(configPath, cwd);
+      if (cp != null && Files.isRegularFile(cp)) {
+        long parsed = parsePerfettoConfigDurationMs(Files.readAllBytes(cp));
+        if (parsed > 0) durationMs = parsed;
+      }
+    }
+    if (durationMs <= 0) durationMs = 10_000L;
+    if (outPath == null) outPath = "/data/misc/perfetto-traces/trace.perfetto-trace";
+    boolean toStdout = outPath.equals("-");
+    Path hostOut = null;
+    if (!toStdout) {
+      hostOut = Paths.host(outPath, cwd);
+      if (hostOut == null) {
+        print("perfetto: cannot write '" + outPath + "': Read-only file system\n");
+        return 1;
+      }
+      Files.createDirectories(hostOut.getParent());
+    }
+    if (Looper.getMainLooper().isCurrentThread()) {
+      print("perfetto: cannot run on the app's main thread\n");
+      return 1;
+    }
+    dev.apksim.trace.PerfettoTracer.start(hostOut, samples, sampleMs);
+    long end = System.nanoTime() + durationMs * 1_000_000L;
+    try {
+      boolean interrupted = false;
+      while (!interrupted && System.nanoTime() < end && !gone.getAsBoolean()) {
+        Thread.sleep(25);
+        while (keys != null && !interrupted && keys.available() > 0) interrupted = keys.read() == 0x03;
+      }
+      if (interrupted && !toStdout) print("^C\n");
+    } catch (InterruptedException e) {
+      // client left: stop and flush
+    } finally {
+      if (toStdout) {
+        byte[] bytes = dev.apksim.trace.PerfettoTracer.stopToBytes();
+        out.write(bytes);
+        out.flush();
+      } else {
+        String res = dev.apksim.trace.PerfettoTracer.stop(hostOut);
+        print(res + "\n");
+      }
+    }
+    return 0;
+  }
+
+  /** Minimal {@code atrace} CLI delegating to {@link dev.apksim.trace.PerfettoTracer}. */
+  private int atrace(List<String> opts) throws Exception {
+    boolean asyncStart = false;
+    boolean asyncStop = false;
+    boolean asyncDump = false;
+    long durationMs = 5_000L;
+    String outPath = null;
+    for (int i = 0; i < opts.size(); i++) {
+      String o = opts.get(i);
+      switch (o) {
+        case "--async_start" -> asyncStart = true;
+        case "--async_stop" -> asyncStop = true;
+        case "--async_dump" -> asyncDump = true;
+        case "-t" -> {
+          if (i + 1 < opts.size()) durationMs = Math.max(100L, Long.parseLong(opts.get(++i)) * 1000L);
+        }
+        case "-o" -> {
+          if (i + 1 < opts.size()) outPath = opts.get(++i);
+        }
+        case "-b", "-a", "-k" -> {
+          if (i + 1 < opts.size()) i++;
+        }
+        case "-z", "-c", "-n", "--list_categories" -> {
+          if (o.equals("--list_categories")) {
+            print("  app - Application\n  gfx - Graphics\n  view - View System\n  input - Input\n  am - Activity Manager\n  wm - Window Manager\n");
+            return 0;
+          }
+        }
+        default -> {
+        }
+      }
+    }
+    Path hostOut = null;
+    if (outPath != null) {
+      hostOut = Paths.host(outPath, cwd);
+      if (hostOut == null) {
+        print("atrace: cannot write '" + outPath + "': Read-only file system\n");
+        return 1;
+      }
+      Files.createDirectories(hostOut.getParent());
+    }
+    if (asyncStart) {
+      print(dev.apksim.trace.PerfettoTracer.start(hostOut, false, 5L) + "\n");
+      return 0;
+    }
+    if (asyncStop || asyncDump) {
+      if (hostOut != null) {
+        print(dev.apksim.trace.PerfettoTracer.stop(hostOut) + "\n");
+      } else {
+        byte[] bytes = dev.apksim.trace.PerfettoTracer.stopToBytes();
+        out.write(bytes);
+        out.flush();
+      }
+      return 0;
+    }
+    dev.apksim.trace.PerfettoTracer.start(hostOut, false, 5L);
+    long end = System.nanoTime() + durationMs * 1_000_000L;
+    try {
+      while (System.nanoTime() < end && !gone.getAsBoolean()) Thread.sleep(25);
+    } catch (InterruptedException ignored) {
+    } finally {
+      if (hostOut != null) {
+        print(dev.apksim.trace.PerfettoTracer.stop(hostOut) + "\n");
+      } else {
+        byte[] bytes = dev.apksim.trace.PerfettoTracer.stopToBytes();
+        out.write(bytes);
+        out.flush();
+      }
+    }
+    return 0;
+  }
+
+  private static long parseDurationMs(String s) {
+    if (s == null || s.isEmpty()) return -1;
+    try {
+      if (s.endsWith("ms")) return Long.parseLong(s.substring(0, s.length() - 2));
+      if (s.endsWith("s")) return Long.parseLong(s.substring(0, s.length() - 1)) * 1000L;
+      if (s.endsWith("m")) return Long.parseLong(s.substring(0, s.length() - 1)) * 60_000L;
+      if (s.endsWith("h")) return Long.parseLong(s.substring(0, s.length() - 1)) * 3_600_000L;
+      return Long.parseLong(s) * 1000L;
+    } catch (NumberFormatException e) {
+      return -1;
+    }
+  }
+
+  /** Extracts {@code duration_ms} from a textproto or binary {@code perfetto.protos.TraceConfig}. */
+  private static long parsePerfettoConfigDurationMs(byte[] data) {
+    if (data == null || data.length == 0) return -1;
+    // Try textproto first if printable ASCII
+    boolean text = true;
+    for (int i = 0; i < Math.min(data.length, 256); i++) {
+      int b = data[i] & 0xFF;
+      if (b < 9 || (b > 13 && b < 32) || b > 126) { text = false; break; }
+    }
+    if (text) {
+      String s = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+      java.util.regex.Matcher m = java.util.regex.Pattern.compile("duration_ms\\s*:\\s*([0-9]+)").matcher(s);
+      if (m.find()) return Long.parseLong(m.group(1));
+      return -1;
+    }
+    // Binary protobuf: TraceConfig.duration_ms is field 2 (varint, tag = (2 << 3) | 0 = 0x10)
+    int pos = 0;
+    while (pos < data.length) {
+      long tag = 0;
+      int shift = 0;
+      while (pos < data.length) {
+        int b = data[pos++] & 0xFF;
+        tag |= (long) (b & 0x7F) << shift;
+        if ((b & 0x80) == 0) break;
+        shift += 7;
+      }
+      int field = (int) (tag >>> 3);
+      int wt = (int) (tag & 7);
+      if (wt == 0) {
+        long val = 0;
+        shift = 0;
+        while (pos < data.length) {
+          int b = data[pos++] & 0xFF;
+          val |= (long) (b & 0x7F) << shift;
+          if ((b & 0x80) == 0) break;
+          shift += 7;
+        }
+        if (field == 2) return val;
+      } else if (wt == 1) {
+        pos += 8;
+      } else if (wt == 2) {
+        long len = 0;
+        shift = 0;
+        while (pos < data.length) {
+          int b = data[pos++] & 0xFF;
+          len |= (long) (b & 0x7F) << shift;
+          if ((b & 0x80) == 0) break;
+          shift += 7;
+        }
+        pos += (int) len;
+      } else if (wt == 5) {
+        pos += 4;
+      } else {
+        break;
+      }
+    }
+    return -1;
+  }
+
+  /**
    * The stock `uiautomator dump [--compressed] [--windows] [FILE]` (UiDump): the active window's accessibility tree as
    * XML, to /sdcard/window_dump.xml by default, or printed for /dev/tty (`adb exec-out uiautomator dump /dev/tty`).
    * As the tool does, it first waits up to a second for the UI to go idle. Tests (`runtest`) and `events` are not here.
@@ -2283,6 +2529,9 @@ final class AdbShell {
       Path tmp = Path.of(System.getProperty("java.io.tmpdir"), "data-local-tmp");
       Files.createDirectories(tmp);
       m.put("/data/local/tmp", tmp);
+      Path traces = tmp.resolve("perfetto-traces");
+      Files.createDirectories(traces);
+      m.put("/data/misc/perfetto-traces", traces);
       Application app = app();
       if (app != null) {
         Path data = app.getDataDir().toPath();
@@ -2299,7 +2548,8 @@ final class AdbShell {
       String pkg = pkg();
       Map<String, List<String>> v = new HashMap<>();
       v.put("/", List.of("data", "mnt", "sdcard", "storage"));
-      v.put("/data", List.of("data", "local", "user"));
+      v.put("/data", List.of("data", "local", "misc", "user"));
+      v.put("/data/misc", List.of("perfetto-traces"));
       v.put("/data/data", List.of(pkg));
       v.put("/data/user", List.of("0"));
       v.put("/data/user/0", List.of(pkg));

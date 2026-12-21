@@ -690,6 +690,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # Where a crash's bundle goes, for serve and beam (issue 516): RID names it, DIR is serve's folder (a beam sandbox uses its own).
     --rec-crash-id) EXTRA+=("-Dapksim.rec.crashId=$2"); shift 2 ;;
     --rec-crash-dir) EXTRA+=("-Dapksim.rec.crashDir=$2"); shift 2 ;;
+    --trace)
+      TRACE_FILE="$2"
+      [[ "$TRACE_FILE" != /* ]] && TRACE_FILE="$PWD/$TRACE_FILE"
+      EXTRA+=("-Dapksim.trace=$TRACE_FILE"); shift 2 ;;
+    --trace-samples) EXTRA+=("-Dapksim.trace.samples=true"); shift ;;
     # Screenshot tests (docs/snapshots.md): CPU-only drawing and carets that do not blink, for the same pixels each run.
     --snapshot) EXTRA+=("-Dapksim.snapshot=true"); shift ;;
     # Made here, as --bundles is: under the sandbox only the folder itself is writable, not a missing parent.
@@ -1130,6 +1135,8 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.timeout=*|-Dapksim.anrTimeout=*|-Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.forwardLink=*) ;;
       # The flight recorder keeps everything in memory and saves into STATE, which every instance may write.
       -Dapksim.rec=*|-Dapksim.rec.*|-Dapksim.replay=*) ;;
+      -Dapksim.trace=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;
+      -Dapksim.trace.*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
       -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*) ;;
       -Dapksim.timing=*|-Dapksim.noBoost=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
@@ -1312,7 +1319,8 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (subpath \"$COVERAGE_DIR\"))}${RECORD_DIR:+
 (allow file-write* (subpath \"$RECORD_DIR\"))}${REPLAY_OUT:+
 (allow file-write* (subpath \"$REPLAY_OUT\"))}${NET_RECORD_FILE:+
-(allow file-write* (literal \"$NET_RECORD_FILE\") (literal \"$NET_RECORD_FILE.apksim-tmp\"))}${PROFILE_FILE:+
+(allow file-write* (literal \"$NET_RECORD_FILE\") (literal \"$NET_RECORD_FILE.apksim-tmp\"))}${TRACE_FILE:+
+(allow file-write* (literal \"$TRACE_FILE\") (literal \"$TRACE_FILE.apksim-tmp\"))}${PROFILE_FILE:+
 (allow file-write* (literal \"$PROFILE_FILE\") (literal \"$PROFILE_FILE.apksim-tmp\"))}${PROFILE_STARTUP_FILE:+
 (allow file-write* (literal \"$PROFILE_STARTUP_FILE\") (literal \"$PROFILE_STARTUP_FILE.apksim-tmp\"))}${NET_FETCH_FILE:+
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+

@@ -150,3 +150,6 @@ void *assets_lookup(const char *name);
 // alooper.c: the NDK's ALooper_*, backed by a thread's Java Looper when it has one (dev.apksim.NativeLoopers).
 void alooper_init(void *env);
 void *alooper_lookup(const char *name);
+// atrace.c: libandroid's ATrace_*, through dev.apksim.NativeTrace -> PerfettoTracer.
+void atrace_init(void *env);
+void *atrace_lookup(const char *name);

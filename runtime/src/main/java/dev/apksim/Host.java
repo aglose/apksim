@@ -498,6 +498,9 @@ public class Host {
         // ~170 frames a second at 120 Hz, the rest replaced before the display showed them), as a device never does:
         // its input is handled in the vsync's frame.
         boolean ranVsync = vsyncDue != 0 && SystemClock.uptimeMillis() * 1_000_000L >= vsyncDue;
+        if (ranVsync && dev.apksim.trace.PerfettoTracer.enabled) {
+          dev.apksim.trace.PerfettoTracer.instant(null, "apksim", "Host.vsync");
+        }
         boolean offVsync = !firstFrame && !ranVsync && ShadowChoreographer.getNextVsyncTimeNanos() != 0;
         // Its display vsync is used: the next vsync asked for waits for the display's next one (above).
         if (ranVsync && !OFF_VSYNC_FRAMES) frameAtNanos = 0;
@@ -1480,6 +1483,7 @@ public class Host {
   }
 
   private static void exit(int code, String reason) {
+    dev.apksim.trace.PerfettoTracer.stopOnExit();
     Exits.log(code, reason);
     SlotDevice.flush();
     ClassCache.flush();
@@ -2643,20 +2647,27 @@ public class Host {
   }
 
   private void render(List<View> roots) {
-    settledTreeFrame = -1;
-    lastRenderMs = SystemClock.uptimeMillis();
-    dispatchOnDraw(roots);
-    lastDrawn = roots.stream().filter(HwRenderer::drawn).toList();
-    if (deferRaster()) {
-      hw.recordOnly(roots);
-      rasterDirty = true;
-    } else {
-      hw.draw(roots, this::position);
-      rasterDirty = false;
+    boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;
+    if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("apksim", "Host.render");
+    try {
+      settledTreeFrame = -1;
+      lastRenderMs = SystemClock.uptimeMillis();
+      dispatchOnDraw(roots);
+      lastDrawn = roots.stream().filter(HwRenderer::drawn).toList();
+      if (deferRaster()) {
+        hw.recordOnly(roots);
+        rasterDirty = true;
+      } else {
+        hw.draw(roots, this::position);
+        rasterDirty = false;
+      }
+      frames++;
+      if (tracing) dev.apksim.trace.PerfettoTracer.counter("apksim", "apksim.frames", frames);
+      Inspect.frame(frames, roots);  // `ui rev`
+      if (postInputFrames > 0) postInputFrames--;
+    } finally {
+      if (tracing) dev.apksim.trace.PerfettoTracer.endSection("apksim");
     }
-    frames++;
-    Inspect.frame(frames, roots);  // `ui rev`
-    if (postInputFrames > 0) postInputFrames--;
   }
 
   /**
@@ -2960,6 +2971,9 @@ public class Host {
       }
       case "rec" -> {
         return recorder.command(a);
+      }
+      case "trace" -> {
+        return dev.apksim.trace.PerfettoTracer.command(a, Storage::absolute);
       }
       case "replay" -> {
         return Replay.commandNow();

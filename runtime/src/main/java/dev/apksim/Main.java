@@ -60,6 +60,7 @@ public final class Main {
     if (System.getProperty("apksim.replay.secrets") != null) Secrets.readLauncher();
     Watchdog.startTimeout();  // --timeout
     if (Boolean.getBoolean("apksim.profile")) Sampler.start();
+    if (System.getProperty("apksim.trace") != null) dev.apksim.trace.PerfettoTracer.startFromProperties(Storage::absolute);
     java.util.Map<String, String> downloadHeaders = takeDownloadHeaders();
     boolean downloadNetrc = Boolean.parseBoolean(System.clearProperty("apksim.downloadNetrc"));
     launchArgs = args;
