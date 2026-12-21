@@ -207,6 +207,74 @@ class CameraTest {
   }
 
   @Test
+  fun switchingCameraOffAndBackToPatternRecoversInSameSession() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    val device = open(cm)
+    val reader = ImageReader.newInstance(640, 480, Formats.YUV_420_888, 4)
+    val frames = CopyOnWriteArrayList<Triple<Long, Long, Int>>() // (timestamp, checksum, maxLuma)
+    reader.setOnImageAvailableListener({ r ->
+      r.acquireLatestImage()?.use { image ->
+        val y = image.planes[0].buffer
+        var sum = 0L
+        var maxY = 0
+        for (i in 0 until y.remaining() step 97) {
+          val v = y.get(i).toInt() and 0xff
+          sum += v.toLong() * (i % 13 + 1)
+          if (v > maxY) maxY = v
+        }
+        frames.add(Triple(image.timestamp, sum, maxY))
+      }
+    }, handler)
+    var session: CameraCaptureSession? = null
+    try {
+      val outputs = listOf(OutputConfiguration(reader.surface))
+      device.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, { handler.post(it) },
+        object : CameraCaptureSession.StateCallback() {
+          override fun onConfigured(s: CameraCaptureSession) { session = s }
+          override fun onConfigureFailed(s: CameraCaptureSession) { fail("session configure failed") }
+        }))
+      waitFor("camera session") { session != null }
+      val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+        addTarget(reader.surface)
+      }.build()
+      session!!.setRepeatingRequest(request, null, handler)
+
+      // 1. Moving pattern frames with changing content.
+      waitFor("changing pattern frames") { frames.size >= 6 && frames.map { it.second }.distinct().size >= 2 }
+      assertTrue("pattern should not be all black", frames.last().third > 30)
+
+      // 2. Switch live source to `camera off`: drain buffered frames and observe black frames with advancing timestamps.
+      shell("apksim camera off")
+      val afterOff = frames.size
+      waitFor("drain buffered frames after off") { frames.size >= afterOff + 3 }
+      frames.clear()
+      waitFor("black frames while off") { frames.size >= 4 }
+      val offSnap = frames.toList()
+      assertTrue("off frames should be black: $offSnap", offSnap.all { it.third <= 20 })
+      for (i in 1 until offSnap.size) {
+        assertTrue("timestamps must advance while off: $offSnap", offSnap[i].first > offSnap[i - 1].first)
+      }
+
+      // 3. Switch back to `camera pattern` on the SAME session: moving non-black content returns.
+      shell("apksim camera pattern")
+      val afterPattern = frames.size
+      waitFor("drain buffered frames after pattern") { frames.size >= afterPattern + 3 }
+      frames.clear()
+      waitFor("moving pattern frames after recovery") {
+        frames.size >= 6 && frames.any { it.third > 30 } && frames.map { it.second }.distinct().size >= 2
+      }
+      session!!.stopRepeating()
+    } finally {
+      shell("apksim camera pattern")
+      session?.close()
+      reader.close()
+      device.close()
+    }
+  }
+
+  @Test
   fun availabilityCallbacksReportEveryCameraThenOpenAndClose() {
     assumeTrue(mode == "fake")
     val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager

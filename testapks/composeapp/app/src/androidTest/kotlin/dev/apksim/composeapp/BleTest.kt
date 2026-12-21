@@ -448,6 +448,45 @@ class BleTest {
   }
 
   @Test
+  fun c_acDisconnectDuringPendingReadThenReconnectReadsNewValue() {
+    val file = java.io.File(context.cacheDir, "slow-disconnect-read.json")
+    file.writeText("""[{"address": "C0:FF:EE:00:00:53", "name": "slow-read-drop", "latencyMs": 1000,
+      "advertisement": {"serviceUuids": ["180D"]},
+      "services": [{"uuid": "180D", "characteristics": [{"uuid": "2A38", "properties": ["read"], "value": "01"}]}]}]""")
+    shell("apksim ble add ${file.absolutePath}")
+
+    val cb1 = Recorder()
+    val gatt1 = connect("C0:FF:EE:00:00:53", cb1)
+    waitFor("initial connect", 3_000) { cb1.has("state 0 2") }
+    assertTrue(gatt1.discoverServices())
+    waitFor("initial discover", 3_000) { cb1.has("discovered 0 1") }
+    val ch1 = gatt1.getService(uuid16(0x180D))!!.getCharacteristic(uuid16(0x2A38))!!
+
+    // Start a read (accepted before disconnect), then disconnect before the 1000 ms latency fires.
+    assertTrue("read should be accepted before disconnect", gatt1.readCharacteristic(ch1))
+    pass(300)
+    shell("apksim ble disconnect C0:FF:EE:00:00:53")
+    waitFor("disconnect event") { cb1.events.any { it.startsWith("state ") && it.endsWith(" 0") } }
+    pass(1_500)
+    assertEquals("no stale read from dropped link: ${cb1.events}", 0, cb1.count("read "))
+    gatt1.close()
+
+    // Change the value, reconnect, rediscover, and read again: exactly one read with the new value.
+    shell("apksim ble set C0:FF:EE:00:00:53 2A38 07")
+    val cb2 = Recorder()
+    val gatt2 = connect("C0:FF:EE:00:00:53", cb2)
+    waitFor("reconnect", 3_000) { cb2.has("state 0 2") }
+    assertTrue(gatt2.discoverServices())
+    waitFor("rediscover", 3_000) { cb2.has("discovered 0 1") }
+    val ch2 = gatt2.getService(uuid16(0x180D))!!.getCharacteristic(uuid16(0x2A38))!!
+    assertTrue(gatt2.readCharacteristic(ch2))
+    waitFor("new read value", 3_000) { cb2.has("read 07 0") }
+    pass(1_200)
+    assertEquals("exactly one read on recovered link: ${cb2.events}", 1, cb2.count("read "))
+    assertEquals("no stale read ever arrived on old link: ${cb1.events}", 0, cb1.count("read "))
+  }
+
+  @Test
   fun c_bADirectConnectionToNothingFailsAfterThirtySeconds() {
     // Measured on the uptime clock the timeout runs on, not by counting pass() steps: with --realtime-clock the clock
     // follows real time, and each step's own work moves it on as well.

@@ -376,6 +376,50 @@ class SensorsTest {
   }
 
   @Test
+  fun lightSensorListenerAcrossRemovalAndRestoration() {
+    assumeTrue("the sensor shell command is apksim's", onApksim)
+    val pm = context.packageManager
+    val initialSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+    assertNotNull("light sensor present initially", initialSensor)
+    assertTrue("light feature initially true", pm.hasSystemFeature("android.hardware.sensor.light"))
+
+    val first = Collector(initialSensor!!, SensorManager.SENSOR_DELAY_GAME)
+    assertTrue(first.ok)
+    assertTrue("initial light event", first.await())
+    shell("apksim sensor light 120")
+    assertTrue("120 lux delivered", first.until { abs(it[0] - 120f) < 0.5f })
+
+    // Remove the light sensor and verify discovery, feature flag, and silence on the live listener.
+    shell("apksim sensor light off")
+    assertNull("light sensor absent when off", sm.getDefaultSensor(Sensor.TYPE_LIGHT))
+    assertFalse("light feature false when off", pm.hasSystemFeature("android.hardware.sensor.light"))
+    pause(150)
+    val countWhileOff = first.events.size
+    pause(250)
+    assertEquals("no events while light sensor is removed", countWhileOff, first.events.size)
+
+    // Unregister the old listener before restoring.
+    sm.unregisterListener(first)
+
+    // Restore the light sensor and register a fresh listener.
+    shell("apksim sensor light on")
+    val restored = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+    assertNotNull("light sensor restored", restored)
+    assertTrue("light feature restored", pm.hasSystemFeature("android.hardware.sensor.light"))
+
+    val fresh = Collector(restored!!, SensorManager.SENSOR_DELAY_GAME)
+    assertTrue(fresh.ok)
+    assertTrue("fresh listener receives initial event", fresh.await())
+    val beforeUpdate = fresh.events.size
+    shell("apksim sensor light 333")
+    assertTrue("fresh listener receives 333 lux", fresh.until { abs(it[0] - 333f) < 0.5f })
+    pause(150)
+    val hits = fresh.events.drop(beforeUpdate).count { abs(it[0] - 333f) < 0.5f }
+    assertEquals("new value reaches fresh listener once", 1, hits)
+    assertEquals("unregistered listener stays silent after restore", countWhileOff, first.events.size)
+  }
+
+  @Test
   fun aSensorTakenAwayStopsItsEventsAndComesBackWithItsListener() {
     assumeTrue("the sensor shell command is apksim's", onApksim)
     val c = Collector(sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)!!, SensorManager.SENSOR_DELAY_GAME)
