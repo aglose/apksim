@@ -13,6 +13,11 @@ Checked:
 - the test app's startActivityForResult with the peer's implicit ANSWER action goes to the peer, which shows the
   question, and its answer comes back to the test app ("answer: ok, 42 from dev.apksim.peer");
 - Decline comes back as cancelled;
+- a no-switch control: a unique token is answered once, and a Decline is cancelled once (the caller counts callbacks);
+- a request left pending while the peer is left, an unrelated app is visited and the peer is opened again: no result
+  arrives early; the peer then answers with the unique token, the caller gets exactly one callback, and another switch
+  does not deliver it again. The same pending switch is repeated for cancellation. This is the headless protocol path
+  (this script stands in for the shell); the macOS shell path is scripts/multiapp-check.sh;
 - an explicit intent for the peer's activity that is not exported is refused in the test app (cancelled), and never
   reaches the system;
 - services across apps (phase 4), each app's binder endpoint closing a connection that does not open with its key; the test app binds the peer's exported PeerService (`bind` to the system, `system
@@ -198,6 +203,136 @@ def main():
             ok("a declined request comes back cancelled")
         else:
             fail("the declined request did not come back cancelled")
+
+        # 3b. Unique answers, callback counts, and a task switch while a request is pending. A third instance of the
+        # test app is the unrelated app the switch visits. This script is the system: it homes and resumes instances
+        # as the shell does, and it does not deliver a result until the peer actually answers.
+        other = Instance(launcher, os.path.abspath(app_apk), "other")
+        switch_tokens = iter(range(21, 80))
+
+        def field(inst, label):
+            text = inst.ctl("nodes")
+            m = re.search(rf"{re.escape(label)}: ([^|\n\"]*)", text)
+            return None if not m else m.group(1).strip()
+
+        def show(inst):
+            r = inst.ctl("resume")
+            if r not in ("ok", "not hidden"):
+                raise RuntimeError(f"{inst.name} resume: {r}")
+            inst.ctl("settle")
+
+        def hide(inst):
+            r = inst.ctl("home")
+            if r not in ("ok", "already home"):
+                raise RuntimeError(f"{inst.name} home: {r}")
+
+        def caller_view():
+            show(app)
+            return field(app, "callbacks"), field(app, "answer"), field(app, "asked"), app.ctl("nodes")
+
+        def start_unique():
+            show(app)
+            app.ctl("open apksim://crossapp")
+            app.ctl("settle")
+            app.ctl("tap-text Ask uniquely")
+            ev = app.next_event(20)
+            if not ev or ev[0] != "start" or len(ev) < 4:
+                raise RuntimeError(f"no start from the test app after Ask uniquely: {ev}")
+            req, intent, target = ev[1], ev[2], " ".join(ev[3:])
+            if target != peer.apk:
+                raise RuntimeError(f"the intent went to {target}, not the peer's APK")
+            token = str(next(switch_tokens))
+            r = peer.ctl(f"system deliver {token} {intent}")
+            if r != "ok":
+                raise RuntimeError(f"system deliver: {r}")
+            asked = field(app, "asked")
+            hide(app)  # the shell backgrounds the caller while the peer is in front
+            show(peer)
+            if not peer.shows("question: six times seven?"):
+                raise RuntimeError("the peer does not show the question it was asked")
+            peer_token = field(peer, "token")
+            if not asked or asked == "none" or peer_token != asked:
+                raise RuntimeError(f"unique token mismatch: caller asked {asked!r}, peer token {peer_token!r}")
+            return req, token, asked
+
+        def answer_pending(req, token, button):
+            show(peer)
+            peer.ctl(f"tap-text {button}")
+            ev = peer.next_event(20)
+            if not ev or ev[0] != "result" or ev[1] != token:
+                raise RuntimeError(f"no result from the peer after {button}: {ev}")
+            r = app.ctl(f"system result {req} {ev[2]} {ev[3]}")
+            if r != "ok":
+                raise RuntimeError(f"system result: {r}")
+            show(app)
+
+        def switch_through_other(leave):
+            """Leave LEAVE before it answers, visit the unrelated app, and open LEAVE again."""
+            hide(leave)
+            show(other)
+            hide(other)
+            show(leave)
+
+        def expect_pending(asked, when):
+            callbacks, answer, seen, nodes = caller_view()
+            hide(app)
+            if callbacks != "0" or answer != "asking":
+                fail(f"{when}: a result arrived early (callbacks: {callbacks}, answer: {answer})")
+                return False
+            if seen != asked:
+                fail(f"{when}: the pending request's token changed ({seen!r}, wanted {asked!r})")
+                return False
+            stray = peer.next_event(0.4)
+            if stray:
+                fail(f"{when}: the peer produced a result while the request was still pending: {stray[:3]}")
+                return False
+            return True
+
+        def expect_once(asked, want_answer, when):
+            callbacks, answer, seen, nodes = caller_view()
+            if callbacks != "1" or answer != want_answer:
+                fail(f"{when}: wanted callbacks: 1 and {want_answer!r}, got callbacks: {callbacks}, answer: {answer}")
+                return False
+            return True
+
+        try:
+            if not other.ready.wait(300) or other.port is None:
+                raise RuntimeError("the unrelated app did not start:\n" + "\n".join(other.log[-30:]))
+            other.ctl("settle")
+            hide(other)
+
+            # No-switch control: unique answer, then cancellation.
+            req, token, asked = start_unique()
+            answer_pending(req, token, "Answer")
+            if expect_once(asked, f"ok, {asked} from dev.apksim.peer", "no-switch unique answer"):
+                ok("no-switch control: a unique answer arrives once")
+            req, token, asked = start_unique()
+            answer_pending(req, token, "Decline")
+            if expect_once(asked, "cancelled", "no-switch cancellation"):
+                ok("no-switch control: a declined request is cancelled once")
+
+            # Pending request, leave the peer, visit an unrelated app, come back: no early result.
+            req, token, asked = start_unique()
+            switch_through_other(peer)
+            if expect_pending(asked, "after leaving the peer and visiting another app"):
+                ok("a pending request is not answered by leaving the peer and switching apps")
+            answer_pending(req, token, "Answer")
+            if expect_once(asked, f"ok, {asked} from dev.apksim.peer", "unique answer after a pending switch"):
+                switch_through_other(app)
+                if expect_once(asked, f"ok, {asked} from dev.apksim.peer", "unique answer after another switch"):
+                    ok("after a pending switch, the unique answer arrives once and stays once")
+
+            req, token, asked = start_unique()
+            switch_through_other(peer)
+            if expect_pending(asked, "after leaving the peer, before cancellation"):
+                ok("a pending request is not cancelled by leaving the peer and switching apps")
+            answer_pending(req, token, "Decline")
+            if expect_once(asked, "cancelled", "cancellation after a pending switch"):
+                switch_through_other(app)
+                if expect_once(asked, "cancelled", "cancellation after another switch"):
+                    ok("after a pending switch, cancellation arrives once and stays once")
+        finally:
+            other.quit()
 
         # 4. Not exported: refused in the test app, nothing for the system.
         app.ctl("open apksim://crossapp")

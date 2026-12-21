@@ -919,7 +919,8 @@ device_net_cache_crossapp() {
   APKCACHECHECK_PORT=7490 "$ROOT/scripts/apk-cache-check.sh" "$APK" "$OUT/apk-cache" "$IMAGE"
   # Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
   # instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a
-  # refused activity; the peer's AIDL service bound and called (a callback, 10,000 timed calls), unbound, and its death.
+  # refused activity, a pending result across a task switch that must arrive once; the peer's AIDL service bound and
+  # called (a callback, 10,000 timed calls), unbound, and its death.
   PEER_APK="$(dirname "$APK")/../../../../../peer/build/outputs/apk/debug/peer-debug.apk"
   if [[ -f "$PEER_APK" ]]; then
     cp "$PEER_APK" "$OUT/peer.apk"

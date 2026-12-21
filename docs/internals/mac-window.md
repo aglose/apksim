@@ -138,8 +138,9 @@ and finishes (urgent on a high-importance channel: a heads-up; progress with a b
 cannot be dismissed); each opens `apksim://composeapp/trips`. For the system shell's notification shade
 (`scripts/multiapp-check.sh`); the app needs POST_NOTIFICATIONS.
 `apksim://crossapp` opens `CrossAppActivity`: whether PackageManager shows the peer fixture (named in the test app's
-`<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask its activity that is not
-exported (answered cancelled), and open its launcher activity (docs/multi-app.md phase 3); below them the peer's
+`<queries>`), and buttons that ask the peer for an answer with startActivityForResult, ask with a unique token the
+peer echoes back, ask its activity that is not exported (answered cancelled), and open its launcher activity
+(docs/multi-app.md phase 3). The screen counts result callbacks, so a check can tell none, one and a duplicate apart; below them the peer's
 service (phase 4): bind and unbind it, call it through AIDL on a worker thread (a sum, a greeting, a one-way ping
 whose callback the peer calls back, the callback echoed back as itself, then 10,000 timed calls), bind its service
 that is not exported (refused), and lines for the connection's state and whether `linkToDeath` was told; below those

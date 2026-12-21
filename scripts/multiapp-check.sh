@@ -9,7 +9,8 @@
 # the weather line; the apps' icons are cached for the next start; an app closed and opened again shows its
 # new instance's frames; quitting the shell ends every app, and so does SIGTERM while an app is still starting; an HTTP
 # request to the control port runs nothing. With the peer fixture (testapks/composeapp: ./gradlew :peer:assembleDebug) as a third app, also the
-# test app's startActivityForResult answered by the peer across processes (phase 3), and the peer's service bound and
+# test app's startActivityForResult answered by the peer across processes (phase 3), including a request left pending
+# across a task switch that must arrive once (issue 1023), and the peer's service bound and
 # called through AIDL, its app started in the background, and its death seen by the test app (phase 4). Mac only (shared
 # IOSurfaces).
 # Needs scripts/build.sh and scripts/build-native.sh. Usage: scripts/multiapp-check.sh [APK] [OUT] [PEER_APK]
@@ -303,6 +304,83 @@ if [[ -n "$PEER" ]]; then
   wait_for "the peer's answer in the test app" 20 answered
   sh "shot $OUT/crossapp-answered.png" >/dev/null
   ok "across apps: the peer answered the test app's request (port $PP)"
+
+  # 6b2. A result after a task switch (issue 1023): the caller counts callbacks, a unique token is the answer, and a
+  # request left pending while the peer is left and an unrelated app (the second test-app instance) is visited must
+  # not arrive early, must arrive once, and must stay once after another switch. Same for cancellation.
+  # This is the macOS shell path. scripts/crossapp-check.py covers the same scenarios on the headless protocol path.
+  peer_token() { python3 "$ROOT/scripts/drive.py" "$PP" nodes | sed -n 's/.*token: \([^ |]*\).*/\1/p' | head -1; }
+  ask_uniquely() {
+    sh "open $APP" >/dev/null
+    wait_for "the test app in front" 20 running "$APP"
+    python3 "$ROOT/scripts/drive.py" "$P1" 'open apksim://crossapp' settle 'tap-text Ask uniquely' >/dev/null
+    wait_for "the peer in front" 20 front peer-debug
+    PP="$(app peer-debug | cut -d: -f2)"
+    asked() { python3 "$ROOT/scripts/drive.py" "$PP" nodes | grep -q "question: six times seven?"; }
+    wait_for "the question on the peer's screen" 20 asked
+    TOKEN="$(peer_token)"
+    [[ -n "$TOKEN" && "$TOKEN" != "(none)" ]] || fail "the peer did not show a unique token: $(python3 "$ROOT/scripts/drive.py" "$PP" nodes)"
+  }
+  pending_unanswered() {
+    python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "callbacks: 0" \
+      && python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "answer: asking"
+  }
+  answered_once() {
+    python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "callbacks: 1" \
+      && python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "$1"
+  }
+  switch_through_other() {
+    local leave="$1"
+    sh home >/dev/null
+    sleep 0.4
+    sh "open $APP-2" >/dev/null
+    wait_for "the unrelated app in front" 20 front "$APP-2"
+    sh home >/dev/null
+    sleep 0.4
+    sh "open $leave" >/dev/null
+    wait_for "$leave in front again" 20 front "$leave"
+  }
+
+  # No-switch control: unique answer, then cancellation.
+  ask_uniquely
+  python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Answer' >/dev/null
+  wait_for "the test app back in front" 20 front "$APP"
+  wait_for "one unique answer with no switch" 20 answered_once "answer: ok, $TOKEN from dev.apksim.peer"
+  ok "no-switch control: a unique answer arrives once ($TOKEN)"
+  ask_uniquely
+  python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Decline' >/dev/null
+  wait_for "the test app back in front" 20 front "$APP"
+  wait_for "one cancelled callback with no switch" 20 answered_once "answer: cancelled"
+  ok "no-switch control: a declined request is cancelled once"
+
+  # Leave the peer before it answers, visit the unrelated app, come back: no early result.
+  ask_uniquely
+  switch_through_other peer-debug
+  python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
+  pending_unanswered || fail "leaving the peer and switching apps delivered a result early: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+  ok "a pending request is not answered by leaving the peer and switching apps"
+  sh "open peer-debug" >/dev/null
+  wait_for "the peer in front to answer" 20 front peer-debug
+  python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Answer' >/dev/null
+  wait_for "the test app back in front" 20 front "$APP"
+  wait_for "one unique answer after the pending switch" 20 answered_once "answer: ok, $TOKEN from dev.apksim.peer"
+  switch_through_other "$APP"
+  answered_once "answer: ok, $TOKEN from dev.apksim.peer" || fail "another switch delivered the unique answer again: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+  ok "after a pending switch, the unique answer arrives once and stays once ($TOKEN)"
+
+  ask_uniquely
+  switch_through_other peer-debug
+  python3 "$ROOT/scripts/drive.py" "$P1" settle >/dev/null
+  pending_unanswered || fail "leaving the peer and switching apps cancelled the request early: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+  ok "a pending request is not cancelled by leaving the peer and switching apps"
+  sh "open peer-debug" >/dev/null
+  wait_for "the peer in front to decline" 20 front peer-debug
+  python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Decline' >/dev/null
+  wait_for "the test app back in front" 20 front "$APP"
+  wait_for "one cancelled callback after the pending switch" 20 answered_once "answer: cancelled"
+  switch_through_other "$APP"
+  answered_once "answer: cancelled" || fail "another switch delivered the cancellation again: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
+  ok "after a pending switch, cancellation arrives once and stays once"
 
   # 6c. A service across apps (phase 4): with the peer closed, the test app binds its service; the shell starts the
   # peer in the background (the test app stays in front, and the peer stays out of recents), the two call each other

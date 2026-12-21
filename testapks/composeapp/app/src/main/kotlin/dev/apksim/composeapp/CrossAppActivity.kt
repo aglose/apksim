@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
  * - "peer installed": whether PackageManager knows dev.apksim.peer, and whether it did in Application.onCreate
  *   (apksim tells an instance of the other apps at its launch, `--peer`, or once it runs, `system peer`).
  * - "Ask the peer": startActivityForResult with the peer's dev.apksim.peer.ANSWER action (an implicit intent); the
- *   "answer" line shows the result code and the peer's answer.
+ *   "answer" line shows the result code and the peer's answer. "callbacks" counts every result this screen received,
+ *   so a check can tell none, one and a duplicate apart.
+ * - "Ask uniquely": the same request with a unique token extra; the peer echoes that token as its answer.
  * - "Ask a hidden activity": an explicit intent for the peer's activity that is not exported, which must be refused
  *   (answer: cancelled).
  * - "Open the peer": a plain startActivity of the peer's launcher activity.
@@ -69,6 +71,9 @@ import androidx.compose.ui.unit.dp
  */
 class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var answer by mutableStateOf("none yet")
+  private var callbacks by mutableStateOf(0)
+  private var asked by mutableStateOf("none")
+  private var nextAsk = 1
   private var service by mutableStateOf("not bound")
   private var calls by mutableStateOf("none yet")
   private var callback by mutableStateOf("none yet")
@@ -188,11 +193,27 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   }
 
   private val ask = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+    callbacks += 1
     answer = if (r.resultCode == Activity.RESULT_OK) {
       "ok, ${r.data?.getStringExtra("answer")} from ${r.data?.getStringExtra("from")}"
     } else {
       "cancelled"
     }
+  }
+
+  private fun askPeer(unique: Boolean) {
+    callbacks = 0
+    answer = "asking"
+    val intent = Intent("$PEER.ANSWER").putExtra("question", "six times seven?")
+    if (unique) {
+      val token = "ask-$nextAsk-${android.os.SystemClock.elapsedRealtimeNanos()}"
+      nextAsk += 1
+      asked = token
+      intent.putExtra("token", token)
+    } else {
+      asked = "none"
+    }
+    ask.launch(intent)
   }
 
   override fun onDestroy() {
@@ -217,10 +238,15 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
             Text("Another app", style = MaterialTheme.typography.headlineMedium)
             Text("peer installed: $installed, at the app's start: ${if (ComposeApp.peerAtCreate) "yes" else "no"}", Modifier.padding(top = 16.dp))
             Text("answer: $answer", Modifier.padding(top = 8.dp))
-            Button({ answer = "asking"; ask.launch(Intent("$PEER.ANSWER").putExtra("question", "six times seven?")) }, Modifier.fillMaxWidth().padding(top = 24.dp)) {
+            Text("callbacks: $callbacks", Modifier.padding(top = 4.dp))
+            Text("asked: $asked", Modifier.padding(top = 4.dp))
+            Button({ askPeer(false) }, Modifier.fillMaxWidth().padding(top = 24.dp)) {
               Text("Ask the peer")
             }
-            OutlinedButton({ answer = "asking"; ask.launch(Intent().setComponent(ComponentName(PEER, "$PEER.SecretActivity"))) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            OutlinedButton({ askPeer(true) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+              Text("Ask uniquely")
+            }
+            OutlinedButton({ callbacks = 0; answer = "asking"; asked = "none"; ask.launch(Intent().setComponent(ComponentName(PEER, "$PEER.SecretActivity"))) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
               Text("Ask a hidden activity")
             }
             OutlinedButton({ startActivity(Intent().setComponent(ComponentName(PEER, "$PEER.MainActivity"))) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {

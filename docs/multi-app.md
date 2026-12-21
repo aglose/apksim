@@ -149,6 +149,11 @@ it finishes, or Back leaves its last activity, the first app slides back. A resu
 Activity Result APIs) comes back to the requester, and RESULT_CANCELED when the other app ends without answering. An
 activity that is not exported is refused (by the app that has it too, whatever the sender says): a request is answered
 RESULT_CANCELED, where a device would throw SecurityException. Only the app a request went to can answer it.
+Leaving the other app, or switching through a third app, while a request is still pending does not deliver a result:
+the request stays open until that app answers or ends. The requester then gets exactly one callback, and another
+switch does not deliver it again. `scripts/crossapp-check.py` checks this on the headless protocol path (it stands in
+for the shell, homes and resumes the instances, and visits a third instance as the unrelated app).
+`scripts/multiapp-check.sh` checks the same scenarios on the macOS shell.
 
 How it works: the shell tells each instance about the others (`system peer APK`); an instance prints an intent for
 another app on its output (`[apksim] system: start ID INTENT APK`, the intent as base64 of its Parcel), the shell opens
