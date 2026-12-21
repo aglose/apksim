@@ -15,8 +15,12 @@ differs from Android is useful even if you never touch the runtime.
    shows your name under **Assignees** before starting. If someone else owns it, coordinate with
    them or choose another task. The board refreshes from GitHub when you return or press Refresh.
 3. Share the part you plan to tackle. Link the issue in your PR. To hand off, post a progress
-   note and then `/unclaim` in a separate comment. Only the assignee can release their own claim.
-   A maintainer can remove an inactive assignment on GitHub after checking in with the owner.
+   note and then `/unclaim` in a separate comment. This releases only your own claim.
+
+**Manual override.** To transfer a task directly, change **Assignees** on the GitHub issue.
+The repository owner can also post `/unclaim @username` as a new comment to release a specific
+assignee. If the named person is no longer assigned, the command leaves the new owner in place.
+The board’s **Handoff** dialog shows the command for each current assignee.
 
 Outside contributors can hold up to three active board assignments at a time. Repository owners,
 collaborators and organization members are exempt. If you get no confirmation, check the issue's

@@ -569,7 +569,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)
   on new issue comments. One repository-wide `queue: max` group serializes commands so claims on
   different issues share the outside contributor limit of three active tasks. A rerun cannot replay a claim. `scripts/issue-claims.mjs` reads the
-  current assignment, adds one commenter or removes only their own assignment and checks the reply.
+  current assignment and verifies changes. Only the repository owner can use `/unclaim @username`
+  to release someone else. The action compares the numeric GitHub account IDs on the event and
+  removes only the named login from the live assignee list.
   Only default-branch code runs with issue write permission. A manual GitHub assignment bypasses
   this queue, so maintainers should use the commands too. GitHub allows multiple manual assignees.
   The board at `website/root/contribute/` shares the eligibility rule and reads the public issues

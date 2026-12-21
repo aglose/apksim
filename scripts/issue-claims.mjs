@@ -26,7 +26,7 @@ export async function processComment(event, request) {
   const path = '/issues/' + issue.number;
   const reply = body => request(path + '/comments', 'POST', {body});
   try {
-    await handle(issue, comment, path, request, reply);
+    await handle(event, path, request, reply);
   } catch (error) {
     // A timed-out write may have succeeded. Don't repeat it or promise anything about ownership.
     try {
@@ -38,21 +38,31 @@ export async function processComment(event, request) {
   }
 }
 
-async function handle(issue, comment, path, request, reply) {
+async function handle({issue, comment, repository}, path, request, reply) {
   const live = await request(path);
   if (live.id !== issue.id || live.pull_request || live.locked || live.state !== 'open') return;
   const command = comment.body.trimEnd().toLowerCase();
-  if (!['/claim', '/unclaim'].includes(command)) return reply('Post `/claim` or `/unclaim` alone in a new comment.');
+  const override = /^\/unclaim[ \t]+@([a-z0-9-]+)$/.exec(command);
+  if (override) {
+    const owner = repository?.owner;
+    if (owner?.type !== 'User' || !owner.id || owner.id !== comment.user.id) {
+      return reply('Only the repository owner can release another person’s claim with this command.');
+    }
+  } else if (!['/claim', '/unclaim'].includes(command)) {
+    return reply('Post `/claim` or `/unclaim` alone in a new comment.');
+  }
   const {login, id} = comment.user;
   const owns = row => row.assignees.some(a => a.id === id);
   const assign = (method, name) => request(path + '/assignees', method, {assignees: [name]});
 
-  if (command === '/unclaim') {
-    if (!owns(live)) return reply('Only the current assignee can release their claim. For a handoff, ask a maintainer.');
-    const result = await assign('DELETE', live.assignees.find(a => a.id === id).login);
-    if (owns(result)) throw new Error('GitHub did not remove the assignee');
+  if (command === '/unclaim' || override) {
+    const target = live.assignees.find(a => override ? a.login.toLowerCase() === override[1] : a.id === id);
+    if (!target) return reply(override ? 'That account is no longer assigned. No change made.' :
+      'Only the current assignee can release their claim with `/unclaim`. For a handoff, ask a maintainer.');
+    const result = await assign('DELETE', target.login);
+    if (result.assignees.some(a => a.id === target.id)) throw new Error('GitHub did not remove the assignee');
     if (!task(result)) return reply('Claim released. This issue is no longer on the contribution board.');
-    return reply(result.assignees.length ? 'Your assignment was removed. Other assignees remain.' :
+    return reply(result.assignees.length ? 'Assignment removed. Other assignees remain.' :
       'Claim released. The next contributor can comment `/claim`.');
   }
 

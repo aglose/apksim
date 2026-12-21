@@ -17,9 +17,12 @@ function details(item) {
   $('#heading').textContent = claimed ? 'Hand off #' + item.number : 'Claim #' + item.number;
   $('#subject').textContent = item.title;
   $('#instructions').textContent = claimed
-    ? 'Only the assignee can release this task. Leave a progress note, then post this command as a separate GitHub comment.'
+    ? 'If you’re the assignee, leave a progress note and post this command as a separate GitHub comment. Otherwise, ask the assignee to hand it off.'
     : 'Open the issue and check the assignees. If it’s still free, post this command as a new comment. Wait for GitHub to list you as the assignee.';
   $('#command').textContent = claimed ? '/unclaim' : '/claim';
+  $('#override').hidden = !claimed;
+  $('#override').open = false;
+  $('#targets').replaceChildren(...item.owners.map(name => element('code', '/unclaim @' + name, 'target')));
   $('#feedback').textContent = '';
   $('#github').href = repo + item.number;
   $('dialog').showModal();

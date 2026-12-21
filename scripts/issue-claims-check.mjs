@@ -164,3 +164,32 @@ test('the owner can claim more tasks and outside contributors can always release
   await f.run(one, '/unclaim');
   assert.deepEqual(f.live.assignees, []);
 });
+
+test('repository owner can release a named assignee, preserving other and replacement assignees', async () => {
+  const owner = {id:3, type:'User', login:'maintainer'};
+  const request = {...event(owner, '/unclaim @First'), repository:{owner}};
+  const f = fixture({assignees:[one, two]});
+  await processComment(request, f.request);
+  assert.deepEqual(f.live.assignees, [two]);
+  await processComment(request, f.request);
+  assert.deepEqual(f.live.assignees, [two]);
+  assert.match(f.replies[1], /No change/);
+  const single = fixture({assignees:[one]});
+  await processComment(request, single.request);
+  assert.deepEqual(task(single.live).owners, []);
+});
+
+test('only the repository owner account can override, even with a matching name or association', async () => {
+  const f = fixture({assignees:[one]});
+  for (const owner of [undefined, {...two, id:3}, {...two, type:'Organization'}]) {
+    const e = event(two, '/unclaim @first');
+    e.comment.author_association = 'OWNER';
+    await processComment({...e, repository:{owner}}, f.request);
+    assert.deepEqual(f.live.assignees, [one]);
+    assert.match(f.replies.at(-1), /Only the repository owner/);
+  }
+  for (const command of ['/unclaim @first @second', '/unclaim @first extra', '/unclaim']) {
+    await processComment({...event(two, command), repository:{owner:two}}, f.request);
+    assert.deepEqual(f.live.assignees, [one]);
+  }
+});
