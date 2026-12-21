@@ -1483,7 +1483,6 @@ public class Host {
   }
 
   private static void exit(int code, String reason) {
-    dev.apksim.trace.PerfettoTracer.stopOnExit();
     Exits.log(code, reason);
     SlotDevice.flush();
     ClassCache.flush();

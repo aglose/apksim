@@ -9,22 +9,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * In-process Perfetto trace recorder for running apksim instances.
  *
  * <p>When tracing is off, {@link #enabled} is {@code false} and every hot-path hook returns after a single volatile
- * read. When active, events from {@code android.os.Trace}, {@code android.os.PerfettoTrace}, native {@code ATrace_*},
- * {@code Host}/{@code HwRenderer}, and optional CPU stack samples are buffered in memory and serialized on stop as a
- * standard {@code .perfetto-trace} protobuf via {@link PerfettoWriter}.
+ * read. When active, events from {@code android.os.Trace}, {@code com.android.internal.dev.perfetto.sdk.PerfettoTrace},
+ * native {@code ATrace_*}, {@code Host}/{@code HwRenderer}, and optional runnable-thread stack samples are buffered in
+ * memory and serialized on stop as a standard {@code .perfetto-trace} protobuf via {@link PerfettoWriter}.
  */
 public final class PerfettoTracer {
   /** Fast-path gate: single volatile read when tracing is off. */
@@ -38,24 +41,29 @@ public final class PerfettoTracer {
   static final int KIND_SAMPLE = 6;
 
   private static final int DEFAULT_MAX_EVENTS = 500_000;
-  private static final Object LOCK = new Object();
+  private static final int DEFAULT_MAX_SAMPLES = 200_000;
+  private static final int MAX_INTERNED_STACKS = 16_384;
+  private static final ReentrantLock LOCK = new ReentrantLock();
 
   private static volatile Session active;
   private static final AtomicLong NEXT_SESSION_ID = new AtomicLong(1);
   private static volatile ConcurrentHashMap<Long, Session> sdkSessions;
 
+  private PerfettoTracer() {}
+
   private static ConcurrentHashMap<Long, Session> sdkSessions() {
     ConcurrentHashMap<Long, Session> m = sdkSessions;
     if (m == null) {
-      synchronized (LOCK) {
+      LOCK.lock();
+      try {
         m = sdkSessions;
         if (m == null) sdkSessions = m = new ConcurrentHashMap<>();
+      } finally {
+        LOCK.unlock();
       }
     }
     return m;
   }
-
-  private PerfettoTracer() {}
 
   public static final class Arg {
     public static final int BOOL = 1;
@@ -117,33 +125,61 @@ public final class PerfettoTracer {
     }
   }
 
+  private static final class StackKey {
+    final StackTraceElement[] frames;
+    final int hash;
+
+    StackKey(StackTraceElement[] frames) {
+      this.frames = frames;
+      this.hash = Arrays.hashCode(frames);
+    }
+
+    @Override public int hashCode() { return hash; }
+    @Override public boolean equals(Object o) {
+      return o instanceof StackKey other && other.hash == hash && Arrays.equals(frames, other.frames);
+    }
+  }
+
   private static final class Session {
     final Path outFile;
     final long startedNs;
     final int maxEvents;
+    final int maxSamples;
     final ConcurrentLinkedQueue<Event> events = new ConcurrentLinkedQueue<>();
     final ConcurrentHashMap<Long, String> threadNames = new ConcurrentHashMap<>();
-    final AtomicInteger count = new AtomicInteger();
+    final AtomicInteger eventCount = new AtomicInteger();
     final AtomicInteger sampleCount = new AtomicInteger();
-    final AtomicInteger dropped = new AtomicInteger();
+    final AtomicInteger droppedEvents = new AtomicInteger();
+    final AtomicInteger droppedSamples = new AtomicInteger();
     volatile boolean stopped;
     Thread samplerThread;
 
-    Session(Path outFile, int maxEvents) {
+    Session(Path outFile, int maxEvents, int maxSamples) {
       this.outFile = outFile;
       this.startedNs = System.nanoTime();
       this.maxEvents = maxEvents;
+      this.maxSamples = maxSamples;
     }
 
-    void record(Event ev) {
+    void recordEvent(Event ev) {
       if (stopped) return;
-      int n = count.incrementAndGet();
+      int n = eventCount.incrementAndGet();
       if (n > maxEvents) {
-        count.decrementAndGet();
-        dropped.incrementAndGet();
+        eventCount.decrementAndGet();
+        droppedEvents.incrementAndGet();
         return;
       }
-      if (ev.kind == KIND_SAMPLE) sampleCount.incrementAndGet();
+      events.add(ev);
+    }
+
+    void recordSample(Event ev) {
+      if (stopped) return;
+      int n = sampleCount.incrementAndGet();
+      if (n > maxSamples) {
+        sampleCount.decrementAndGet();
+        droppedSamples.incrementAndGet();
+        return;
+      }
       events.add(ev);
     }
 
@@ -163,15 +199,27 @@ public final class PerfettoTracer {
     start(path, samples, sampleMs);
   }
 
-  /** Starts a new tracing session, replacing any unstopped session without writing it. */
+  /** Starts a new tracing session. Refuses if a session is already active. */
   public static String start(Path outFile, boolean samples, long sampleIntervalMs) {
-    synchronized (LOCK) {
+    LOCK.lock();
+    try {
       if (active != null) {
-        stopSampler(active);
-        active.stopped = true;
+        return "error: already tracing to " + (active.outFile != null ? active.outFile : "(memory)")
+            + " (stop it first)";
+      }
+      if (outFile != null) {
+        Path parent = outFile.toAbsolutePath().getParent();
+        if (parent != null) {
+          try {
+            Files.createDirectories(parent);
+          } catch (IOException e) {
+            return "error: cannot create directory for " + outFile + ": " + e.getMessage();
+          }
+        }
       }
       int maxEvents = Integer.getInteger("apksim.trace.maxEvents", DEFAULT_MAX_EVENTS);
-      Session s = new Session(outFile, Math.max(1000, maxEvents));
+      int maxSamples = Integer.getInteger("apksim.trace.maxSamples", DEFAULT_MAX_SAMPLES);
+      Session s = new Session(outFile, Math.max(1000, maxEvents), Math.max(1000, maxSamples));
       active = s;
       enabled = true;
       NativeTrace.setEnabled(true);
@@ -179,15 +227,19 @@ public final class PerfettoTracer {
         startSampler(s, Math.max(1L, sampleIntervalMs));
       }
       return "tracing to " + (outFile != null ? outFile : "(memory)")
-          + (samples ? " (samples every " + Math.max(1L, sampleIntervalMs) + " ms)" : "");
+          + (samples ? " (stack samples every " + Math.max(1L, sampleIntervalMs) + " ms)" : "");
+    } finally {
+      LOCK.unlock();
     }
   }
 
-  /** Starts an in-memory session for {@code android.os.PerfettoTrace.native_start_session}. */
+  /** Starts an in-memory session for {@code PerfettoTrace.native_start_session}. */
   public static long startSdkSession() {
-    synchronized (LOCK) {
+    LOCK.lock();
+    try {
       int maxEvents = Integer.getInteger("apksim.trace.maxEvents", DEFAULT_MAX_EVENTS);
-      Session s = new Session(null, Math.max(1000, maxEvents));
+      int maxSamples = Integer.getInteger("apksim.trace.maxSamples", DEFAULT_MAX_SAMPLES);
+      Session s = new Session(null, Math.max(1000, maxEvents), Math.max(1000, maxSamples));
       long handle = NEXT_SESSION_ID.getAndIncrement();
       sdkSessions().put(handle, s);
       if (active == null) {
@@ -196,13 +248,16 @@ public final class PerfettoTracer {
         NativeTrace.setEnabled(true);
       }
       return handle;
+    } finally {
+      LOCK.unlock();
     }
   }
 
   /** Stops an SDK session and returns the serialized {@code .perfetto-trace} bytes. */
   public static byte[] stopSdkSession(long handle) {
     Session s;
-    synchronized (LOCK) {
+    LOCK.lock();
+    try {
       ConcurrentHashMap<Long, Session> m = sdkSessions;
       s = m != null ? m.remove(handle) : null;
       if (s == null) return new byte[0];
@@ -213,6 +268,8 @@ public final class PerfettoTracer {
         enabled = false;
         NativeTrace.setEnabled(false);
       }
+    } finally {
+      LOCK.unlock();
     }
     try {
       return serializeToBytes(s);
@@ -224,36 +281,29 @@ public final class PerfettoTracer {
   /** Stops the active session and writes the {@code .perfetto-trace} file. */
   public static String stop(Path overrideOut) {
     Session s;
-    synchronized (LOCK) {
+    Path dest;
+    LOCK.lock();
+    try {
       s = active;
       if (s == null) return "error: not tracing";
+      dest = overrideOut != null ? overrideOut : s.outFile;
+      if (dest == null) return "error: no output file (pass a path to trace stop FILE)";
       stopSampler(s);
       s.stopped = true;
       active = null;
       enabled = false;
       NativeTrace.setEnabled(false);
+    } finally {
+      LOCK.unlock();
     }
-    Path dest = overrideOut != null ? overrideOut : s.outFile;
-    if (dest == null) return "error: no output file";
-    try {
-      long bytes = writeToFile(s, dest);
-      int evCount = s.count.get();
-      int samp = s.sampleCount.get();
-      int drop = s.dropped.get();
-      long durMs = (System.nanoTime() - s.startedNs) / 1_000_000L;
-      return "trace saved to " + dest + " (" + evCount + " events"
-          + (samp > 0 ? ", " + samp + " samples" : "")
-          + (drop > 0 ? ", " + drop + " dropped" : "")
-          + ", " + bytes + " bytes, " + durMs + " ms)";
-    } catch (IOException e) {
-      return "error: cannot write trace " + dest + ": " + e.getMessage();
-    }
+    return flushSessionToFile(s, dest);
   }
 
   /** Stops the active session and returns the serialized bytes without writing to disk. */
   public static byte[] stopToBytes() throws IOException {
     Session s;
-    synchronized (LOCK) {
+    LOCK.lock();
+    try {
       s = active;
       if (s == null) return new byte[0];
       stopSampler(s);
@@ -261,16 +311,72 @@ public final class PerfettoTracer {
       active = null;
       enabled = false;
       NativeTrace.setEnabled(false);
+    } finally {
+      LOCK.unlock();
     }
     return serializeToBytes(s);
   }
 
-  /** Flushes an active {@code --trace} session when the instance exits. */
+  /**
+   * Flushes an active {@code --trace} session on process exit (normal quit, crash, ANR/timeout, {@code System.exit},
+   * {@code quit fast}, {@code adb emu kill}). Uses a bounded {@code tryLock} so crash/halt paths never hang.
+   */
   public static void stopOnExit() {
-    Session s = active;
-    if (s == null || s.outFile == null) return;
-    String msg = stop(null);
+    if (active == null) return;
+    boolean locked;
+    try {
+      locked = LOCK.tryLock(500, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return;
+    }
+    if (!locked) return;
+    Session s;
+    try {
+      s = active;
+      if (s == null || s.outFile == null) return;
+      stopSampler(s);
+      s.stopped = true;
+      active = null;
+      enabled = false;
+      NativeTrace.setEnabled(false);
+    } finally {
+      LOCK.unlock();
+    }
+    String msg = flushSessionToFile(s, s.outFile);
     System.err.println("[apksim] " + msg);
+  }
+
+  private static String flushSessionToFile(Session s, Path dest) {
+    int evCount = s.eventCount.get();
+    int samp = s.sampleCount.get();
+    int dropEv = s.droppedEvents.get();
+    int dropSamp = s.droppedSamples.get();
+    long durMs = (System.nanoTime() - s.startedNs) / 1_000_000L;
+    try {
+      long bytes = writeToFile(s, dest);
+      return formatSaved(dest, evCount, samp, dropEv, dropSamp, bytes, durMs);
+    } catch (IOException e) {
+      // Fall back to a writable temp path inside the sandbox so the captured trace is not lost.
+      Path fallback = Path.of(System.getProperty("java.io.tmpdir"),
+          "apksim-trace-fallback-" + ProcessHandle.current().pid() + ".perfetto-trace");
+      try {
+        long bytes = writeToFile(s, fallback);
+        return "error: cannot write trace " + dest + " (" + e.getMessage() + "); "
+            + formatSaved(fallback, evCount, samp, dropEv, dropSamp, bytes, durMs);
+      } catch (IOException e2) {
+        return "error: cannot write trace " + dest + ": " + e.getMessage();
+      }
+    }
+  }
+
+  private static String formatSaved(Path dest, int evCount, int samp, int dropEv, int dropSamp, long bytes, long durMs) {
+    int total = evCount + samp;
+    int drop = dropEv + dropSamp;
+    return "trace saved to " + dest + " (" + total + " events"
+        + (samp > 0 ? ", " + samp + " samples" : "")
+        + (drop > 0 ? ", " + drop + " dropped" : "")
+        + ", " + bytes + " bytes, " + durMs + " ms)";
   }
 
   /** Status line for the {@code trace} control command. */
@@ -278,8 +384,9 @@ public final class PerfettoTracer {
     Session s = active;
     if (s == null) return "trace off";
     long durMs = (System.nanoTime() - s.startedNs) / 1_000_000L;
+    int total = s.eventCount.get() + s.sampleCount.get();
     return "tracing to " + (s.outFile != null ? s.outFile : "(memory)")
-        + " (" + s.count.get() + " events"
+        + " (" + total + " events"
         + (s.sampleCount.get() > 0 ? ", " + s.sampleCount.get() + " samples" : "")
         + ", " + durMs + " ms)";
   }
@@ -308,7 +415,9 @@ public final class PerfettoTracer {
             return "error: usage: trace [status | start [FILE] [--samples [MS]] | stop [FILE]]";
           }
         }
-        Path p = pathResolver.apply(file != null ? file : "trace.perfetto-trace");
+        Path p = file != null
+            ? pathResolver.apply(file)
+            : Path.of(System.getProperty("java.io.tmpdir"), "trace.perfetto-trace");
         return start(p, samples, sampleMs);
       }
       case "stop" -> {
@@ -328,7 +437,7 @@ public final class PerfettoTracer {
     if (s == null) return;
     Thread t = Thread.currentThread();
     s.noteThread(t);
-    s.record(new Event(KIND_SLICE_BEGIN, System.nanoTime(), t.threadId(), null,
+    s.recordEvent(new Event(KIND_SLICE_BEGIN, System.nanoTime(), t.threadId(), null,
         category, name != null ? name : "", 0L, 0.0, 0L, 0L, null, null));
   }
 
@@ -337,7 +446,7 @@ public final class PerfettoTracer {
     if (s == null) return;
     Thread t = Thread.currentThread();
     s.noteThread(t);
-    s.record(new Event(KIND_SLICE_END, System.nanoTime(), t.threadId(), null,
+    s.recordEvent(new Event(KIND_SLICE_END, System.nanoTime(), t.threadId(), null,
         category, null, 0L, 0.0, 0L, 0L, null, null));
   }
 
@@ -345,7 +454,7 @@ public final class PerfettoTracer {
     Session s = active;
     if (s == null) return;
     String track = asyncTrackKey(trackName, name, cookie);
-    s.record(new Event(KIND_SLICE_BEGIN, System.nanoTime(), Thread.currentThread().threadId(), track,
+    s.recordEvent(new Event(KIND_SLICE_BEGIN, System.nanoTime(), Thread.currentThread().threadId(), track,
         category, name != null ? name : "", 0L, 0.0, 0L, 0L, null, null));
   }
 
@@ -353,7 +462,7 @@ public final class PerfettoTracer {
     Session s = active;
     if (s == null) return;
     String track = asyncTrackKey(trackName, name, cookie);
-    s.record(new Event(KIND_SLICE_END, System.nanoTime(), Thread.currentThread().threadId(), track,
+    s.recordEvent(new Event(KIND_SLICE_END, System.nanoTime(), Thread.currentThread().threadId(), track,
         category, null, 0L, 0.0, 0L, 0L, null, null));
   }
 
@@ -362,21 +471,21 @@ public final class PerfettoTracer {
     if (s == null) return;
     Thread t = Thread.currentThread();
     if (trackName == null) s.noteThread(t);
-    s.record(new Event(KIND_INSTANT, System.nanoTime(), t.threadId(), trackName,
+    s.recordEvent(new Event(KIND_INSTANT, System.nanoTime(), t.threadId(), trackName,
         category, name != null ? name : "", 0L, 0.0, 0L, 0L, null, null));
   }
 
   public static void counter(String category, String name, long value) {
     Session s = active;
     if (s == null) return;
-    s.record(new Event(KIND_COUNTER_INT, System.nanoTime(), Thread.currentThread().threadId(), null,
+    s.recordEvent(new Event(KIND_COUNTER_INT, System.nanoTime(), Thread.currentThread().threadId(), null,
         category, name != null ? name : "counter", value, 0.0, 0L, 0L, null, null));
   }
 
   public static void counterDouble(String category, String name, double value) {
     Session s = active;
     if (s == null) return;
-    s.record(new Event(KIND_COUNTER_DOUBLE, System.nanoTime(), Thread.currentThread().threadId(), null,
+    s.recordEvent(new Event(KIND_COUNTER_DOUBLE, System.nanoTime(), Thread.currentThread().threadId(), null,
         category, name != null ? name : "counter", 0L, value, 0L, 0L, null, null));
   }
 
@@ -403,7 +512,7 @@ public final class PerfettoTracer {
       case PerfettoWriter.TYPE_COUNTER -> hasDouble ? KIND_COUNTER_DOUBLE : KIND_COUNTER_INT;
       default -> KIND_INSTANT;
     };
-    s.record(new Event(kind, System.nanoTime(), t.threadId(), trackName,
+    s.recordEvent(new Event(kind, System.nanoTime(), t.threadId(), trackName,
         category, name, longVal, doubleVal, flowId, terminatingFlowId, args, null));
   }
 
@@ -414,20 +523,30 @@ public final class PerfettoTracer {
     return (name != null && !name.isEmpty() ? name : "async") + " #" + cookie;
   }
 
-  // --- CPU Callstack Sampler ---
+  // --- Stack Sampler (runnable threads by default; stacks interned to bound heap) ---
 
   private static void startSampler(Session s, long intervalMs) {
+    boolean allThreads = Boolean.getBoolean("apksim.trace.sampleAllThreads");
     Thread t = new Thread(() -> {
+      Map<StackKey, StackTraceElement[]> interned = new HashMap<>(512);
       while (!s.stopped) {
         long now = System.nanoTime();
         Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
         for (Map.Entry<Thread, StackTraceElement[]> e : all.entrySet()) {
           Thread th = e.getKey();
           if (th == Thread.currentThread()) continue;
+          if (!allThreads && th.getState() != Thread.State.RUNNABLE) continue;
           StackTraceElement[] st = e.getValue();
           if (st == null || st.length == 0) continue;
+          StackKey key = new StackKey(st);
+          StackTraceElement[] canon = interned.get(key);
+          if (canon != null) {
+            st = canon;
+          } else if (interned.size() < MAX_INTERNED_STACKS) {
+            interned.put(key, st);
+          }
           s.noteThread(th);
-          s.record(new Event(KIND_SAMPLE, now, th.threadId(), null, null, null,
+          s.recordSample(new Event(KIND_SAMPLE, now, th.threadId(), null, null, null,
               0L, 0.0, 0L, 0L, null, st));
         }
         try {

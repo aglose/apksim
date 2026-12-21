@@ -4509,38 +4509,38 @@ com.android.internal.content.om.OverlayConfig	createIdmap	(Ljava/lang/String;[Lj
 com.android.internal.content.om.OverlayManagerImpl	createFrroFile	(Ljava/lang/String;Landroid/os/FabricatedOverlayInternal;)V	unshadowed	internal
 com.android.internal.content.om.OverlayManagerImpl	createIdmapFile	(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZZ)V	unshadowed	internal
 com.android.internal.content.om.OverlayManagerImpl	getFabricatedOverlayInfo	(Ljava/lang/String;)Landroid/os/FabricatedOverlayInfo;	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoNativeMemoryCleaner	applyNativeFunction	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_activate_trigger	(Ljava/lang/String;I)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_get_process_track_uuid	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_get_thread_track_uuid	(J)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_register	(Z)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_start_session	(Z[B)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_stop_session	(J)[B	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_init	(Ljava/lang/String;[Ljava/lang/String;)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_is_enabled	(J)Z	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_register	(J)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_unregister	(J)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_add_arg	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_clear_args	(J)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_emit	(IJLjava/lang/String;J)V	unshadowed	public
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_init	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_get_extra_ptr	(J)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_init	(Ljava/lang/String;)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_bool	(JZ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_double	(JD)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_int64	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_string	(JLjava/lang/String;)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_get_extra_ptr	(J)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_init	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_set_value_double	(JD)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_set_value_int64	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_get_extra_ptr	(J)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_init	(Ljava/lang/String;J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoNativeMemoryCleaner	applyNativeFunction	(JJ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNativeMemoryCleaner	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_activate_trigger	(Ljava/lang/String;I)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_get_process_track_uuid	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_get_thread_track_uuid	(J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_register	(Z)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_start_session	(Z[B)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace	native_stop_session	(J)[B	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowPerfettoTrace	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCategory	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_init	(Ljava/lang/String;[Ljava/lang/String;)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCategory	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_is_enabled	(J)Z	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCategory	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_register	(J)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCategory	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category	native_unregister	(J)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCategory	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_add_arg	(JJ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowTrackEventExtra	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_clear_args	(J)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowTrackEventExtra	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowTrackEventExtra	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_emit	(IJLjava/lang/String;J)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowTrackEventExtra	public
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra	native_init	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowTrackEventExtra	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_get_extra_ptr	(J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_init	(Ljava/lang/String;)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_bool	(JZ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_double	(JD)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_int64	(JJ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg	native_set_value_string	(JLjava/lang/String;)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowArg	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounter	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_get_extra_ptr	(J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounter	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_init	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounter	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_set_value_double	(JD)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounter	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter	native_set_value_int64	(JJ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounter	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterTrack	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_get_extra_ptr	(J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterTrack	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack	native_init	(Ljava/lang/String;J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowCounterTrack	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_delete	()J	unshadowed	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_get_extra_ptr	(J)J	unshadowed	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Field	native_init	()J	unshadowed	internal
@@ -4553,14 +4553,14 @@ com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_get_extra_ptr	(J)J	unshadowed	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_init	()J	unshadowed	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$FieldNested	native_set_id	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_get_extra_ptr	(J)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_init	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_set_process_flow	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_set_process_terminating_flow	(JJ)V	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_delete	()J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_get_extra_ptr	(J)J	unshadowed	internal
-com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_init	(JLjava/lang/String;J)J	unshadowed	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_get_extra_ptr	(J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_init	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_set_process_flow	(JJ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow	native_set_process_terminating_flow	(JJ)V	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowFlow	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_delete	()J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNamedTrack	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_get_extra_ptr	(J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNamedTrack	internal
+com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack	native_init	(JLjava/lang/String;J)J	shadowed-by dev.apksim.trace.ShadowSimPerfettoTrace$ShadowNamedTrack	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_add_field	(JJ)V	unshadowed	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_clear_fields	(J)V	unshadowed	internal
 com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Proto	native_delete	()J	unshadowed	internal

@@ -345,6 +345,7 @@ rate. It is the biggest saving for many headless instances: the test app's Shade
 | Option | Effect |
 |---|---|
 | `--record-profile FILE` | Write a [Baseline Profile](baseline-profile.md) of what this run of the app executes, for the Android Gradle plugin; `--record-startup-profile FILE` the start's rules alone, `--profile-hot N` how many calls make a method hot (1000) |
+| `--trace FILE` | Record a `.perfetto-trace` (open in `ui.perfetto.dev` or `trace_processor`) capturing `android.os.Trace`, platform Perfetto SDK, native `ATrace_*`, and `Host`/`HwRenderer` spans; add `--trace-samples` for periodic runnable-thread stack samples (flushed on exit; running instances only, not `--instrument`) |
 | `--rec all\|CHANNEL,...` | The flight recorder: keep the last 2 minutes of input, logcat, network, SQLite calls and the screen |
 
 **`--rec`** takes `all` or a list of channels, and `--rec-window SECONDS` sets how much is kept. The recording

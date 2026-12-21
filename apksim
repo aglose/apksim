@@ -691,8 +691,9 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --rec-crash-id) EXTRA+=("-Dapksim.rec.crashId=$2"); shift 2 ;;
     --rec-crash-dir) EXTRA+=("-Dapksim.rec.crashDir=$2"); shift 2 ;;
     --trace)
-      TRACE_FILE="$2"
-      [[ "$TRACE_FILE" != /* ]] && TRACE_FILE="$PWD/$TRACE_FILE"
+      TRACE_DIR="$(cd "$(dirname "$2")" 2>/dev/null && pwd -P)" || { echo "no folder $(dirname "$2") for $2" >&2; exit 2; }  # (-P: the sandbox matches real paths)
+      TRACE_FILE="$TRACE_DIR/$(basename "$2")"
+      [[ "$TRACE_FILE" == *'"'* || "$TRACE_FILE" == *'\'* || -d "$TRACE_FILE" ]] && { echo "--trace: cannot write $2" >&2; exit 2; }
       EXTRA+=("-Dapksim.trace=$TRACE_FILE"); shift 2 ;;
     --trace-samples) EXTRA+=("-Dapksim.trace.samples=true"); shift ;;
     # Screenshot tests (docs/snapshots.md): CPU-only drawing and carets that do not blink, for the same pixels each run.
@@ -965,6 +966,9 @@ if [[ -n "${PROFILE_STARTUP_FILE:-}${PROFILE_HOT:-}" && -z "${PROFILE_FILE:-}" ]
 fi
 if [[ -n "${PROFILE_FILE:-}" && -n "${TEST_RUN:-}" ]]; then
   echo "--record-profile records a run of the app, not --instrument (docs/baseline-profile.md)" >&2; exit 2
+fi
+if [[ -n "${TRACE_FILE:-}" && -n "${TEST_RUN:-}" ]]; then
+  echo "--trace traces a running app, not --instrument" >&2; exit 2
 fi
 # A profile that cannot be written stops the launch, not the journey's end. Both temporary files at once tell whether the
 # two names are one file, on a disk that ignores case too.

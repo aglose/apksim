@@ -124,7 +124,7 @@ line; the main ones, with arguments and behaviour in control-commands.md): input
 `timezone`, `clock`, `device`, `size`, `rotate`, `fold`, `skin`, `bars`, `keyboard`, `touchmode`, `screenreader`, `animscale`,
 `maxfps`, `window`, `zoom`; simulated hardware and services `network`, `location`, `sensor`, `camera`, `bluetooth`,
 `ble`, `health`, `thermal`, `biometrics`, `permission`, `notifications`, `push`, `clipboard`, `pick`, `sysfs`,
-`jobs`, `services`, `alarms`; tools `record`, `rec`, `diff`, `a11y`, `debug layout`, `autofill`, `selftest`, `profile`.
+`jobs`, `services`, `alarms`; tools `record`, `rec`, `trace`, `diff`, `a11y`, `debug layout`, `autofill`, `selftest`, `profile`.
 
 ## Git and pull requests
 The repo is public (https://github.com/aglose/apksim, Apache 2.0). `main` takes changes only through pull requests: a

@@ -1433,9 +1433,6 @@ static void s_assert2(const char *file, int line, const char *fn, const char *ms
 }
 // h_errno is a function call in bionic; macOS's netdb functions set its global h_errno.
 static int *s_get_h_errno(void) { return &h_errno; }
-// libandroid's ATrace: no systrace here, so tracing is off and its sections are no-ops.
-static void s_atrace_noop(void) {}
-static int s_atrace_enabled(void) { return 0; }
 static char abort_msg[512];
 static void s_set_abort_message(const char *m) {
   fprintf(stderr, "F/libc: %s\n", m ? m : "(null)");
@@ -1859,8 +1856,6 @@ static const Entry table[] = {
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
     E("__gnu_strerror_r", s_gnu_strerror_r), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
-    E("ATrace_beginSection", s_atrace_noop), E("ATrace_endSection", s_atrace_noop), E("ATrace_isEnabled", s_atrace_enabled),
-    E("ATrace_beginAsyncSection", s_atrace_noop), E("ATrace_endAsyncSection", s_atrace_noop), E("ATrace_setCounter", s_atrace_noop),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),
 };

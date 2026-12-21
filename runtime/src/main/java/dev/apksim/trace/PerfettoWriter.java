@@ -324,8 +324,8 @@ final class PerfettoWriter {
     te.writeVarintField(TE_TRACK_UUID, trackUuid);
     if (hasLong) te.writeVarintField(TE_COUNTER_VALUE, longVal);
     if (hasDouble) te.writeDoubleField(TE_DOUBLE_COUNTER_VALUE, doubleVal);
-    if (flowId != 0) te.writeVarintField(TE_FLOW_IDS, flowId);
-    if (terminatingFlowId != 0) te.writeVarintField(TE_TERMINATING_FLOW_IDS, terminatingFlowId);
+    if (flowId != 0) te.writeFixed64Field(TE_FLOW_IDS, flowId);
+    if (terminatingFlowId != 0) te.writeFixed64Field(TE_TERMINATING_FLOW_IDS, terminatingFlowId);
     if (args != null) {
       for (PerfettoTracer.Arg a : args) {
         Buf da = subBuf.resetBuf();
@@ -506,13 +506,16 @@ final class PerfettoWriter {
       writeVarint(v);
     }
 
-    void writeDoubleField(int field, double v) {
+    void writeFixed64Field(int field, long v) {
       writeTag(field, WT_FIXED64);
-      long bits = Double.doubleToRawLongBits(v);
       for (int i = 0; i < 8; i++) {
-        write((int) (bits & 0xFF));
-        bits >>>= 8;
+        write((int) (v & 0xFF));
+        v >>>= 8;
       }
+    }
+
+    void writeDoubleField(int field, double v) {
+      writeFixed64Field(field, Double.doubleToRawLongBits(v));
     }
 
     void writeStringField(int field, String s) {

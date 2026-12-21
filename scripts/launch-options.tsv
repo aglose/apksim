@@ -110,7 +110,7 @@ option	value	cli	serve	beam	mcp	note
 --timeout	value	yes	no: the session's own limit	no: the session's own limit	no: the session's own limit	
 --timezone	value	yes	yes	yes	yes	
 --trace	value	yes	no: writes a file	no: writes a file	no: writes a file	Perfetto .perfetto-trace output file (docs/internals/recording.md)
---trace-samples	flag	yes	no: only with --trace	no: only with --trace	no: only with --trace	CPU callstack samples alongside --trace
+--trace-samples	flag	yes	no: only with --trace	no: only with --trace	no: only with --trace	runnable-thread stack samples alongside --trace
 --ui-inspect	value	yes	no: a tab has no `ui` command to read it with	no: a tab has no `ui` command to read it with	yes	
 --uia	value	yes	no: test runs only	no: test runs only	no: test runs only	
 --video	value	yes	yes	yes	yes	

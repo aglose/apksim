@@ -240,6 +240,10 @@ final class Standby {
   static void haltNow(int status) {
     int code = ProfileRecorder.exiting(status);
     try {
+      dev.apksim.trace.PerfettoTracer.stopOnExit();
+    } catch (Throwable ignored) {
+    }
+    try {
       dev.apksim.net.Net.flush();
     } catch (Throwable ignored) {
       // A recording in progress loses its end.
@@ -273,6 +277,10 @@ final class Standby {
    */
   static String relaunch(String state) {
     ProfileRecorder.flush();
+    try {
+      dev.apksim.trace.PerfettoTracer.stopOnExit();
+    } catch (Throwable ignored) {
+    }
     try {
       dev.apksim.net.Net.flush();
     } catch (Throwable ignored) {
@@ -314,6 +322,7 @@ final class Standby {
   /** Ends the process, passing the exit code to the launcher's client when this instance came from a standby. */
   static void halt(int status) {
     long t0 = System.nanoTime();
+    dev.apksim.trace.PerfettoTracer.stopOnExit();
     dev.apksim.net.Net.flush();  // a recording in progress
     int code = ProfileRecorder.exiting(status);
     spawnNext();

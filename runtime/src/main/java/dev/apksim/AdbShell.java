@@ -1991,10 +1991,16 @@ final class AdbShell {
         }
       }
     }
-    if (configPath != null && !configPath.equals("-") && durationMs < 0) {
-      Path cp = Paths.host(configPath, cwd);
-      if (cp != null && Files.isRegularFile(cp)) {
-        long parsed = parsePerfettoConfigDurationMs(Files.readAllBytes(cp));
+    if (configPath != null && durationMs < 0) {
+      byte[] cfgBytes = null;
+      if (configPath.equals("-")) {
+        cfgBytes = readStdinConfig(in, 1024 * 1024);
+      } else {
+        Path cp = Paths.host(configPath, cwd);
+        if (cp != null && Files.isRegularFile(cp)) cfgBytes = Files.readAllBytes(cp);
+      }
+      if (cfgBytes != null && cfgBytes.length > 0) {
+        long parsed = parsePerfettoConfigDurationMs(cfgBytes);
         if (parsed > 0) durationMs = parsed;
       }
     }
@@ -2014,7 +2020,11 @@ final class AdbShell {
       print("perfetto: cannot run on the app's main thread\n");
       return 1;
     }
-    dev.apksim.trace.PerfettoTracer.start(hostOut, samples, sampleMs);
+    String started = dev.apksim.trace.PerfettoTracer.start(hostOut, samples, sampleMs);
+    if (started.startsWith("error:")) {
+      print("perfetto: " + started + "\n");
+      return 1;
+    }
     long end = System.nanoTime() + durationMs * 1_000_000L;
     try {
       boolean interrupted = false;
@@ -2080,12 +2090,15 @@ final class AdbShell {
       Files.createDirectories(hostOut.getParent());
     }
     if (asyncStart) {
-      print(dev.apksim.trace.PerfettoTracer.start(hostOut, false, 5L) + "\n");
-      return 0;
+      String r = dev.apksim.trace.PerfettoTracer.start(hostOut, false, 5L);
+      print(r + "\n");
+      return r.startsWith("error:") ? 1 : 0;
     }
     if (asyncStop || asyncDump) {
       if (hostOut != null) {
-        print(dev.apksim.trace.PerfettoTracer.stop(hostOut) + "\n");
+        String r = dev.apksim.trace.PerfettoTracer.stop(hostOut);
+        print(r + "\n");
+        return r.startsWith("error:") ? 1 : 0;
       } else {
         byte[] bytes = dev.apksim.trace.PerfettoTracer.stopToBytes();
         out.write(bytes);
@@ -2093,7 +2106,11 @@ final class AdbShell {
       }
       return 0;
     }
-    dev.apksim.trace.PerfettoTracer.start(hostOut, false, 5L);
+    String started = dev.apksim.trace.PerfettoTracer.start(hostOut, false, 5L);
+    if (started.startsWith("error:")) {
+      print("atrace: " + started + "\n");
+      return 1;
+    }
     long end = System.nanoTime() + durationMs * 1_000_000L;
     try {
       while (System.nanoTime() < end && !gone.getAsBoolean()) Thread.sleep(25);
@@ -2108,6 +2125,38 @@ final class AdbShell {
       }
     }
     return 0;
+  }
+
+  /**
+   * Reads a Perfetto config from stdin ({@code -c -}). ADB v1 {@code shell:}/{@code exec:} streams have no half-close
+   * for stdin, so we wait briefly for the first bytes and stop once the stream goes idle for 50 ms (or hits EOF).
+   */
+  private byte[] readStdinConfig(InputStream s, int limit) throws IOException {
+    if (s == null) return new byte[0];
+    java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+    byte[] buf = new byte[4096];
+    long deadline = System.nanoTime() + 500_000_000L;
+    long idleSince = 0;
+    while (b.size() < limit && !gone.getAsBoolean()) {
+      int avail = s.available();
+      if (avail > 0) {
+        int n = s.read(buf, 0, Math.min(buf.length, Math.min(avail, limit - b.size())));
+        if (n <= 0) break;
+        b.write(buf, 0, n);
+        idleSince = System.nanoTime();
+      } else {
+        long now = System.nanoTime();
+        if (b.size() > 0 && now - idleSince >= 50_000_000L) break;
+        if (b.size() == 0 && now >= deadline) break;
+        try {
+          Thread.sleep(5);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          break;
+        }
+      }
+    }
+    return b.toByteArray();
   }
 
   private static long parseDurationMs(String s) {

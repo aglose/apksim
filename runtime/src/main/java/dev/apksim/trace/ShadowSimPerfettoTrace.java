@@ -8,10 +8,12 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
 /**
- * Shadows for API 35+ {@code android.os.PerfettoTrace} and {@code android.os.PerfettoTrackEventExtra} so apps using
- * the platform Perfetto SDK emit slices, instants, counters, flows, and debug annotations into {@link PerfettoTracer}.
+ * Shadows for API 37 {@code com.android.internal.dev.perfetto.sdk.PerfettoTrace}, {@code PerfettoTrackEventExtra},
+ * and {@code PerfettoNativeMemoryCleaner} so framework and app code using the platform Perfetto SDK emit slices,
+ * instants, counters, flows, and debug annotations into {@link PerfettoTracer} and free handles cleanly on GC.
  */
 public final class ShadowSimPerfettoTrace {
+  private static final long FREE_FN_PTR = 1L;
   private static final AtomicLong NEXT_HANDLE = new AtomicLong(1000L);
   private static final ConcurrentHashMap<Long, Object> HANDLES = new ConcurrentHashMap<>();
 
@@ -27,19 +29,45 @@ public final class ShadowSimPerfettoTrace {
   private record NamedTrackState(String name) {}
   private record CounterTrackState(String name) {}
 
-  private static final class CounterInt64State { volatile long value; }
-  private static final class CounterDoubleState { volatile double value; }
-  private static final class ArgBoolState { final String name; volatile boolean value; ArgBoolState(String n) { name = n; } }
-  private static final class ArgInt64State { final String name; volatile long value; ArgInt64State(String n) { name = n; } }
-  private static final class ArgDoubleState { final String name; volatile double value; ArgDoubleState(String n) { name = n; } }
-  private static final class ArgStringState { final String name; volatile String value; ArgStringState(String n) { name = n; } }
-  private static final class FlowState { volatile long flowId; volatile boolean terminating; }
+  private static final class CounterState {
+    volatile boolean isDouble;
+    volatile long longVal;
+    volatile double doubleVal;
+  }
+
+  private static final class ArgState {
+    final String name;
+    volatile int kind;
+    volatile boolean boolVal;
+    volatile long longVal;
+    volatile double doubleVal;
+    volatile String strVal;
+
+    ArgState(String name) {
+      this.name = name != null ? name : "";
+    }
+  }
+
+  private static final class FlowState {
+    volatile long flowId;
+    volatile boolean terminating;
+  }
 
   private static final class ExtraState {
     final List<Long> argPtrs = new ArrayList<>();
   }
 
-  @Implements(className = "android.os.PerfettoTrace", isInAndroidSdk = false)
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoNativeMemoryCleaner", isInAndroidSdk = false)
+  public static class ShadowNativeMemoryCleaner {
+    @Implementation
+    protected static void applyNativeFunction(long freeFunction, long ptr) {
+      if (freeFunction == FREE_FN_PTR && ptr != 0L) {
+        HANDLES.remove(ptr);
+      }
+    }
+  }
+
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrace", isInAndroidSdk = false)
   public static class ShadowPerfettoTrace {
     @Implementation
     protected static void native_register(boolean isBackendInProcess) {
@@ -70,16 +98,16 @@ public final class ShadowSimPerfettoTrace {
     }
   }
 
-  @Implements(className = "android.os.PerfettoTrace$Category", isInAndroidSdk = false)
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrace$Category", isInAndroidSdk = false)
   public static class ShadowCategory {
     @Implementation
-    protected static long native_init(String name, String tag, String severity) {
+    protected static long native_init(String name, String[] tags) {
       return alloc(new CategoryState(name != null ? name : "perfetto"));
     }
 
     @Implementation
     protected static long native_delete() {
-      return 0L;
+      return FREE_FN_PTR;
     }
 
     @Implementation
@@ -94,14 +122,9 @@ public final class ShadowSimPerfettoTrace {
     protected static boolean native_is_enabled(long ptr) {
       return PerfettoTracer.enabled;
     }
-
-    @Implementation
-    protected static long native_get_extra_ptr(long ptr) {
-      return ptr;
-    }
   }
 
-  @Implements(className = "android.os.PerfettoTrackEventExtra", isInAndroidSdk = false)
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra", isInAndroidSdk = false)
   public static class ShadowTrackEventExtra {
     @Implementation
     protected static long native_init() {
@@ -110,7 +133,7 @@ public final class ShadowSimPerfettoTrace {
 
     @Implementation
     protected static long native_delete() {
-      return 0L;
+      return FREE_FN_PTR;
     }
 
     @Implementation
@@ -132,7 +155,7 @@ public final class ShadowSimPerfettoTrace {
     }
 
     @Implementation
-    protected static void native_emit(int type, long catPtr, String name, long extraPtr) {
+    public static void native_emit(int type, long catPtr, String name, long extraPtr) {
       if (!PerfettoTracer.enabled) return;
       String category = "perfetto";
       if (HANDLES.get(catPtr) instanceof CategoryState cs) {
@@ -159,27 +182,25 @@ public final class ShadowSimPerfettoTrace {
           } else if (o instanceof CounterTrackState ct) {
             trackName = ct.name;
             if (name == null || name.isEmpty()) name = ct.name;
-          } else if (o instanceof CounterInt64State ci) {
-            longVal = ci.value;
-            hasLong = true;
-          } else if (o instanceof CounterDoubleState cd) {
-            doubleVal = cd.value;
-            hasDouble = true;
+          } else if (o instanceof CounterState cs) {
+            if (cs.isDouble) {
+              doubleVal = cs.doubleVal;
+              hasDouble = true;
+            } else {
+              longVal = cs.longVal;
+              hasLong = true;
+            }
           } else if (o instanceof FlowState fl) {
             if (fl.terminating) termFlowId = fl.flowId;
             else flowId = fl.flowId;
-          } else if (o instanceof ArgBoolState ab) {
+          } else if (o instanceof ArgState as && as.kind != 0) {
             if (args == null) args = new ArrayList<>();
-            args.add(PerfettoTracer.Arg.ofBool(ab.name, ab.value));
-          } else if (o instanceof ArgInt64State ai) {
-            if (args == null) args = new ArrayList<>();
-            args.add(PerfettoTracer.Arg.ofInt64(ai.name, ai.value));
-          } else if (o instanceof ArgDoubleState ad) {
-            if (args == null) args = new ArrayList<>();
-            args.add(PerfettoTracer.Arg.ofDouble(ad.name, ad.value));
-          } else if (o instanceof ArgStringState as) {
-            if (args == null) args = new ArrayList<>();
-            args.add(PerfettoTracer.Arg.ofString(as.name, as.value));
+            switch (as.kind) {
+              case PerfettoTracer.Arg.BOOL -> args.add(PerfettoTracer.Arg.ofBool(as.name, as.boolVal));
+              case PerfettoTracer.Arg.INT64 -> args.add(PerfettoTracer.Arg.ofInt64(as.name, as.longVal));
+              case PerfettoTracer.Arg.DOUBLE -> args.add(PerfettoTracer.Arg.ofDouble(as.name, as.doubleVal));
+              case PerfettoTracer.Arg.STRING -> args.add(PerfettoTracer.Arg.ofString(as.name, as.strVal));
+            }
           }
         }
       }
@@ -188,88 +209,60 @@ public final class ShadowSimPerfettoTrace {
     }
   }
 
-  @Implements(className = "android.os.PerfettoTrackEventExtra$CounterInt64", isInAndroidSdk = false)
-  public static class ShadowCounterInt64 {
-    @Implementation protected static long native_init() { return alloc(new CounterInt64State()); }
-    @Implementation protected static long native_delete() { return 0L; }
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Arg", isInAndroidSdk = false)
+  public static class ShadowArg {
+    @Implementation protected static long native_init(String name) { return alloc(new ArgState(name)); }
+    @Implementation protected static long native_delete() { return FREE_FN_PTR; }
     @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
-    @Implementation protected static void native_set_value(long ptr, long v) {
-      if (HANDLES.get(ptr) instanceof CounterInt64State s) s.value = v;
+    @Implementation protected static void native_set_value_bool(long ptr, boolean v) {
+      if (HANDLES.get(ptr) instanceof ArgState s) { s.kind = PerfettoTracer.Arg.BOOL; s.boolVal = v; }
+    }
+    @Implementation protected static void native_set_value_int64(long ptr, long v) {
+      if (HANDLES.get(ptr) instanceof ArgState s) { s.kind = PerfettoTracer.Arg.INT64; s.longVal = v; }
+    }
+    @Implementation protected static void native_set_value_double(long ptr, double v) {
+      if (HANDLES.get(ptr) instanceof ArgState s) { s.kind = PerfettoTracer.Arg.DOUBLE; s.doubleVal = v; }
+    }
+    @Implementation protected static void native_set_value_string(long ptr, String v) {
+      if (HANDLES.get(ptr) instanceof ArgState s) { s.kind = PerfettoTracer.Arg.STRING; s.strVal = v; }
     }
   }
 
-  @Implements(className = "android.os.PerfettoTrackEventExtra$CounterDouble", isInAndroidSdk = false)
-  public static class ShadowCounterDouble {
-    @Implementation protected static long native_init() { return alloc(new CounterDoubleState()); }
-    @Implementation protected static long native_delete() { return 0L; }
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Counter", isInAndroidSdk = false)
+  public static class ShadowCounter {
+    @Implementation protected static long native_init() { return alloc(new CounterState()); }
+    @Implementation protected static long native_delete() { return FREE_FN_PTR; }
     @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
-    @Implementation protected static void native_set_value(long ptr, double v) {
-      if (HANDLES.get(ptr) instanceof CounterDoubleState s) s.value = v;
+    @Implementation protected static void native_set_value_int64(long ptr, long v) {
+      if (HANDLES.get(ptr) instanceof CounterState s) { s.isDouble = false; s.longVal = v; }
+    }
+    @Implementation protected static void native_set_value_double(long ptr, double v) {
+      if (HANDLES.get(ptr) instanceof CounterState s) { s.isDouble = true; s.doubleVal = v; }
     }
   }
 
-  @Implements(className = "android.os.PerfettoTrackEventExtra$NamedTrack", isInAndroidSdk = false)
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$NamedTrack", isInAndroidSdk = false)
   public static class ShadowNamedTrack {
     @Implementation protected static long native_init(long id, String name, long parentUuid) {
       return alloc(new NamedTrackState(name != null ? name : "track-" + id));
     }
-    @Implementation protected static long native_delete() { return 0L; }
+    @Implementation protected static long native_delete() { return FREE_FN_PTR; }
     @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
   }
 
-  @Implements(className = "android.os.PerfettoTrackEventExtra$CounterTrack", isInAndroidSdk = false)
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$CounterTrack", isInAndroidSdk = false)
   public static class ShadowCounterTrack {
     @Implementation protected static long native_init(String name, long parentUuid) {
       return alloc(new CounterTrackState(name != null ? name : "counter"));
     }
-    @Implementation protected static long native_delete() { return 0L; }
+    @Implementation protected static long native_delete() { return FREE_FN_PTR; }
     @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
   }
 
-  @Implements(className = "android.os.PerfettoTrackEventExtra$ArgBool", isInAndroidSdk = false)
-  public static class ShadowArgBool {
-    @Implementation protected static long native_init(String name) { return alloc(new ArgBoolState(name)); }
-    @Implementation protected static long native_delete() { return 0L; }
-    @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
-    @Implementation protected static void native_set_value(long ptr, boolean v) {
-      if (HANDLES.get(ptr) instanceof ArgBoolState s) s.value = v;
-    }
-  }
-
-  @Implements(className = "android.os.PerfettoTrackEventExtra$ArgInt64", isInAndroidSdk = false)
-  public static class ShadowArgInt64 {
-    @Implementation protected static long native_init(String name) { return alloc(new ArgInt64State(name)); }
-    @Implementation protected static long native_delete() { return 0L; }
-    @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
-    @Implementation protected static void native_set_value(long ptr, long v) {
-      if (HANDLES.get(ptr) instanceof ArgInt64State s) s.value = v;
-    }
-  }
-
-  @Implements(className = "android.os.PerfettoTrackEventExtra$ArgDouble", isInAndroidSdk = false)
-  public static class ShadowArgDouble {
-    @Implementation protected static long native_init(String name) { return alloc(new ArgDoubleState(name)); }
-    @Implementation protected static long native_delete() { return 0L; }
-    @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
-    @Implementation protected static void native_set_value(long ptr, double v) {
-      if (HANDLES.get(ptr) instanceof ArgDoubleState s) s.value = v;
-    }
-  }
-
-  @Implements(className = "android.os.PerfettoTrackEventExtra$ArgString", isInAndroidSdk = false)
-  public static class ShadowArgString {
-    @Implementation protected static long native_init(String name) { return alloc(new ArgStringState(name)); }
-    @Implementation protected static long native_delete() { return 0L; }
-    @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
-    @Implementation protected static void native_set_value(long ptr, String v) {
-      if (HANDLES.get(ptr) instanceof ArgStringState s) s.value = v;
-    }
-  }
-
-  @Implements(className = "android.os.PerfettoTrackEventExtra$Flow", isInAndroidSdk = false)
+  @Implements(className = "com.android.internal.dev.perfetto.sdk.PerfettoTrackEventExtra$Flow", isInAndroidSdk = false)
   public static class ShadowFlow {
     @Implementation protected static long native_init() { return alloc(new FlowState()); }
-    @Implementation protected static long native_delete() { return 0L; }
+    @Implementation protected static long native_delete() { return FREE_FN_PTR; }
     @Implementation protected static long native_get_extra_ptr(long ptr) { return ptr; }
     @Implementation protected static void native_set_process_flow(long ptr, long id) {
       if (HANDLES.get(ptr) instanceof FlowState s) { s.flowId = id; s.terminating = false; }
