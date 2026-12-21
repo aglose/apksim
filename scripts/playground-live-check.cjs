@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const sockets = [], elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, {
-    hidden: id === "stream",
+    hidden: id === "stream", dataset: {},
     classList: {add(){}, remove(){}, replace(){}, toggle(){}},
     querySelectorAll: () => [], querySelector: element, contains: () => true,
     focus(){}, setAttribute(){}, getContext: () => ({clearRect(){}, drawImage(){}}),
@@ -28,22 +28,47 @@ require("../website/assets/playground/live.js");
   await element("live").onclick();
   const first = sockets[0];
   assert(first.url.endsWith("/vp9"));
+  function phase(step, title) {
+    assert.equal(Number(element("stages").dataset.step), step);
+    assert.equal(element("phase").textContent, title);
+    assert(element("detail").textContent);
+    assert(element(".glass").inert && element("stream").hidden);
+  }
+  phase(1, "Connecting to Cloud Run");
+  assert.match(element("detail").textContent, /Docker/);
+  first.onopen();
+  phase(2, "Launching ComposeApp");
   first.onmessage({data:"c vp9"});
+  phase(3, "Opening the live stream");
   first.onmessage({data:new ArrayBuffer(24)});
   assert.deepEqual(first.sent, ["stop"]);
   await Promise.resolve();
   assert.equal(sockets.length, 1, "wait for the old app to exit before JPEG fallback");
+  phase(1, "Switching video formats");
   first.close();
-  await Promise.resolve();
+  await new Promise(setImmediate);
   const second = sockets[1];
   assert(second.url.endsWith("/jpeg"));
+  phase(1, "Connecting to Cloud Run");
+  first.onopen(); // A late callback from the failed decoder's session cannot advance the new one.
+  phase(1, "Connecting to Cloud Run");
+  second.onopen();
+  phase(2, "Launching ComposeApp");
+  second.onmessage({data:"c jpeg"});
+  phase(3, "Opening the live stream");
+  global.createImageBitmap = async () => ({width:600, height:1140, close(){}});
+  second.onmessage({data:new ArrayBuffer(24)});
+  await new Promise(setImmediate);
+  assert(!element("stream").hidden && element(".glass").hidden);
+  assert.equal(second.sent[0], "ack");
   element("turn").onclick();
   element("end").onclick();
-  assert.deepEqual(second.sent, ["rotate right", "stop"]);
+  assert.deepEqual(second.sent, ["ack", "rotate right", "stop"]);
   assert(!element(".glass").hidden && !element("live").hidden);
   const restart = element("live").onclick();
   await Promise.resolve();
   assert.equal(sockets.length, 2);
+  phase(1, "Closing the last session");
   second.close();
   await restart;
   assert.equal(sockets.length, 3);

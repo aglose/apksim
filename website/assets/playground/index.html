@@ -16,7 +16,7 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../logo.svg">
-<link rel="stylesheet" href="playground.css?v=3">
+<link rel="stylesheet" href="playground.css?v=4">
 <script>
   const root = document.documentElement;
   if (new URLSearchParams(location.search).has("embed")) root.classList.add("embed");
@@ -31,7 +31,7 @@
   else preference.addEventListener("change", syncPalette);
 </script>
 <script defer src="demo.js?v=2"></script>
-<script defer src="live.js?v=3"></script>
+<script defer src="live.js?v=4"></script>
 <script defer src="launch.js?v=2"></script>
 </head>
 <body>
@@ -62,6 +62,38 @@
     </div>
     <div class="phone">
       <canvas id="stream" tabindex="0" hidden aria-label="Live ComposeApp. Use touch, mouse or keyboard."></canvas>
+      <div class="boot">
+        <svg viewBox="0 0 200 164" aria-hidden="true">
+          <defs>
+            <linearGradient id="tile" x2="0.8" y2="1">
+              <stop stop-color="#dfd3ff"/><stop offset="1" stop-color="#9975ff"/>
+            </linearGradient>
+            <linearGradient id="edge">
+              <stop stop-color="#7752d9"/><stop offset=".5" stop-color="#5435a5"/><stop offset="1" stop-color="#382074"/>
+            </linearGradient>
+            <g id="layer">
+              <path fill="url(#edge)" d="M37 52v10q0 4 6 7l49 25q8 4 16 0l49-25q6-3 6-7V52Z"/>
+              <path fill="url(#tile)" stroke="#e4daff" stroke-width="1.5" d="M43 45l49-25q8-4 16 0l49 25q12 7 0 14l-49 25q-8 4-16 0L43 59q-12-7 0-14Z"/>
+              <path stroke="#c1fd92" stroke-width="3" stroke-linecap="round" d="M139 73l9-4.5m6-3 .2-.1"/>
+            </g>
+          </defs>
+          <ellipse cx="100" cy="136" rx="52" ry="12" fill="#472096" opacity=".16"/>
+          <use href="#layer" y="48"/>
+          <use href="#layer" y="25" class="middle"/>
+          <g class="top">
+            <use href="#layer"/>
+            <path fill="#39236f" d="M100 29l7 9 20-2-4 11 16 5-16 5 4 11-20-2-7 9-7-9-20 2 4-11-16-5 16-5-4-11 20 2Z"/>
+            <path fill="#c1fd92" stroke="#c1fd92" stroke-linejoin="round" stroke-width="3" d="M93 45l19 7-19 7Z"/>
+          </g>
+          <path class="glint" fill="currentColor" d="M42 10q1 12 11 13-10 1-11 13-1-12-11-13 10-1 11-13ZM176 83q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Z"/>
+          <path class="glint" fill="currentColor" d="M154 9q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM24 96q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Z"/>
+        </svg>
+        <div role="status" aria-atomic="true">
+          <strong id="phase"></strong>
+          <div id="stages" aria-hidden="true"><i></i><i></i><i></i></div>
+          <p id="detail"></p>
+        </div>
+      </div>
       <div class="glass">
         <div class="status" aria-hidden="true">9:41<span></span><svg width="38" height="12" viewBox="0 0 38 12" fill="currentColor"><path d="M0 3Q7-2 14 3L7 11ZM15 11L24 1V11Z"/><rect x="29" y="2" width="7" height="9" rx="1"/><path d="M31 1h3v2h-3z"/></svg></div>
         <div class="bar"><strong>ComposeApp</strong><button data-action="menu" aria-expanded="false" aria-label="Sample menu">⋮</button></div>

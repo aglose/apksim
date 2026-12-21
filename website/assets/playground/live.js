@@ -8,7 +8,13 @@
   const local = studio.querySelectorAll(".tools [data-action]:not(.expand)");
   const remote = [$("previous"), $("turn"), $("night")];
   let active, clearStatus, pointer, move, scroll, wheel = 0;
-  let released = Promise.resolve();
+  let released;
+
+  function progress(step, title, detail) {
+    $("stages").dataset.step = step;
+    $("phase").textContent = title;
+    $("detail").textContent = detail;
+  }
 
   function send(cmd) {
     if (active?.socket?.readyState === WebSocket.OPEN) active.socket.send(cmd);
@@ -28,7 +34,7 @@
       released = new Promise(resolve => {
         const timeout = setTimeout(() => { session.socket.close(); resolve(); }, 15000);
         session.socket.onclose = () => { clearTimeout(timeout); resolve(); };
-      });
+      }).then(() => { released = null; });
       session.socket.send("stop");
     } else session.socket?.close();
     if (session.decoder && session.decoder.state !== "closed") session.decoder.close();
@@ -81,7 +87,7 @@
     studio.classList.add("connecting");
     preview.inert = $("hint").hidden = $("live").hidden = true;
     status.hidden = $("end").hidden = false;
-    status.textContent = "Starting Android · Avoid personal data";
+    status.textContent = "Live demo · Use sample data only";
     $("night").setAttribute("aria-pressed", "false");
     for (const el of local) el.hidden = true;
     $("end").focus({preventScroll:true});
@@ -89,8 +95,14 @@
       if (active === session) finish("Live unavailable. Web preview active.", true);
     };
     if (typeof WebSocket !== "function" || globalThis.navigator?.onLine === false) return failed();
-    await released;
-    if (active !== session) return;
+    if (released) {
+      progress(1, jpeg ? "Switching video formats" : "Closing the last session",
+        jpeg ? "We’ll restart the app with a stream your browser can display." :
+               "We’re waiting for the previous app to exit before starting a new one.");
+      await released;
+      if (active !== session) return;
+    }
+    progress(1, "Connecting to Cloud Run", "We’re requesting a Docker container for your live session.");
     session.timer = setTimeout(failed, 20000);
     const fallback = () => {
       if (active !== session) return;
@@ -102,6 +114,10 @@
     try { socket = session.socket = new WebSocket(endpoint + (video ? "/vp9" : "/jpeg")); }
     catch { return failed(); }
     socket.binaryType = "arraybuffer";
+    socket.onopen = () => {
+      if (active === session)
+        progress(2, "Launching ComposeApp", "apksim is starting the sample APK in your Docker container.");
+    };
     socket.onerror = failed;
     socket.onclose = event => {
       if (active !== session) return;
@@ -113,7 +129,10 @@
       if (typeof data === "string") {
         if (data === "rate") return finish("Input too fast. Start again anytime.");
         if (data === "limit") return finish("Stream limit reached. Start again anytime.");
+        if (data !== "c vp9" && data !== "c jpeg") return;
         session.video = data === "c vp9";
+        if (canvas.hidden)
+          progress(3, "Opening the live stream", "Your browser is waiting for the app’s first frame.");
         return;
       }
       // FrameStream sends a 20-byte header. VP9 adds a keyframe flag before the encoded data.

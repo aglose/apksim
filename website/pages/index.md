@@ -21,7 +21,7 @@ hide:
 <p class="hero-release">Try the sample APK in your browser with no install: it runs on Cloud Run for up to five minutes, with sample data only. <a href="site-assets/playground/index.html#play">Use a Google Play build ↗</a></p>
 <a class="skip-demo" href="#after-demo">Skip the interactive demo</a>
 </div>
-<iframe allowfullscreen class="try-demo" title="Sample app preview and live Android simulator" src="site-assets/playground/index.html?embed=1&amp;v=3"></iframe>
+<iframe allowfullscreen class="try-demo" title="Sample app preview and live Android simulator" src="site-assets/playground/index.html?embed=1&amp;v=4"></iframe>
 </div>
 
 <div class="benchline" id="after-demo" tabindex="-1" markdown>
