@@ -3018,15 +3018,21 @@ public class Host {
     if (a.length != 2 || !a[1].matches("[a-f0-9]{32}")) return "error: expected a task id";
     if (stack.isEmpty() || dataDir == null || Control.port() == 0 || Restarts.mode() == Restarts.SESSION
         || System.getProperty("apksim.replay") != null) return "error: need a standalone app with a task";
-    if (!controls.hidden()) controls.run(new String[] {"home"});
+    boolean foreground = !controls.hidden();
     Path task = Files.createFile(taskFile(a[1]), java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
         java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
     try {
+      if (foreground) controls.run(new String[] {"home"});
       recorder.saveTask(task);
       // Success replaces this JVM and closes the requesting socket. No onDestroy or app shutdown hooks.
       return "error: could not restart: " + Restarts.restoreTask(a[1]);
     } finally {
-      Files.deleteIfExists(task);
+      try {
+        Files.deleteIfExists(task);
+      } finally {
+        // Only reached on failure. Leave an already backgrounded task alone.
+        if (foreground && controls.hidden()) controls.run(new String[] {"resume"});
+      }
     }
   }
 

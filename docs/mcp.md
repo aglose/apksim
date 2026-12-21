@@ -65,8 +65,13 @@ back. One kept only in a ViewModel, singleton or `remember` is lost. Use `recrea
 configuration change that keeps ViewModels.
 
 This triggers death on demand. It does not model Android's memory pressure or choice of victim.
-apksim rebuilds the whole stack eagerly. Launch options apply again, so transient device changes
-can reset. Save any recording first. Event history and write leases end with the old process.
+apksim rebuilds the whole stack eagerly. Changes made through `device` such as rotation, locale,
+appearance and network conditions can reset to launch defaults. The restore skips launch
+broadcasts and file seeds. `--no-relaunch-on-exit` applies to exits initiated by the app.
+An explicit `process-death` still restores the task.
+
+Save any recording first. Unsaved recording history, events and write leases end with the old
+process. If you launched with `record: true`, the new JVM starts a fresh recording.
 
 ### Sharing an instance
 

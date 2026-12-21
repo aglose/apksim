@@ -98,7 +98,7 @@ in checkpoint format to a private file in the slot's device folder. A failed par
 Restarts passes the 32 lowercase hex digits in `restore=` through Standby.relaunch. The replacement JVM
 consumes the file once and runs Replay.restoreStack in place of the launcher activity. The socket closes
 on success. MCP reconnects and requires the same ID from `kill-restore status` before reporting success.
-An exec can keep the PID. A failed launch before Host starts can leave the file until the slot is cleared.
+A failed save or relaunch returns a previously visible task to the foreground. An exec can keep the PID. A failed launch before Host starts can leave the file until the slot is cleared.
 Other controls include `debug layout on|off|toggle` (Show layout bounds, Views and Compose; minified
 Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch targets under 48 dp), `pick FILE...|cancel`
 (answers a document/photo picker). Activities started for a result now get one (`ActivityResults`): an in-app
