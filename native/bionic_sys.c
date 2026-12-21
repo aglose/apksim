@@ -153,7 +153,9 @@ static int s_linkat(int fd, const char *p, int fd2, const char *p2, int flags) {
 }
 static int s_symlinkat(const char *target, int fd, const char *p) { return result(symlinkat(target, at_fd(fd), p)); }
 static int s_renameat(int fd, const char *p, int fd2, const char *p2) { return result(renameat(at_fd(fd), p, at_fd(fd2), p2)); }
+ssize_t android_readlink(const char *p, char *buf, size_t size);
 static ssize_t s_readlinkat(int fd, const char *p, char *b, size_t n) {
+  if (p && *p == '/') return android_readlink(p, b, n);
   ssize_t r = readlinkat(at_fd(fd), p, b, n);
   if (r < 0) bionic_set_errno(errno);
   return r;

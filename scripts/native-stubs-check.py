@@ -22,6 +22,37 @@ def host_same():
     return sorted(so.answered(sys.platform == "darwin", arch) - so.shim_symbols(sys.platform == "darwin", arch))
 
 
+def mac_descriptors(lib, check):
+    # Exercise the guest ABI through the loader, including close (which releases shim state).
+    def fn(name, *args):
+        return C.CFUNCTYPE(C.c_int, *args)(lib.bionic_lookup(name.encode()))
+
+    num, ptr = C.c_int, C.c_void_p
+    create = fn("epoll_create1", num)
+    ctl = fn("epoll_ctl", num, num, num, ptr)
+    wait = fn("epoll_wait", num, ptr, num, num)
+    close = fn("close", num)
+    fcntl = fn("fcntl", num, num, C.c_long)
+    rd, wr = os.pipe()
+    ep = create(0)
+    copy = fcntl(ep, 1030, 3)  # Android F_DUPFD_CLOEXEC
+    other = fn("dup", num)(copy)
+    target = create(0)
+    try:
+        event = (C.c_uint64 * 2)(1, 123)  # arm64 epoll_event: EPOLLIN, padding, data
+        check("cloned epoll is close-on-exec", fcntl(copy, 1, 0) & 1, 1)
+        check("register on cloned epoll", ctl(copy, 1, rd, event), 0)
+        check("dup2 replaces another epoll", fn("dup2", num, num)(other, target), target)
+        os.write(wr, b"x")
+        for fd in (ep, copy, other, target):
+            out = (C.c_uint64 * 2)()
+            check("shared epoll registrations survive closing aliases", (wait(fd, out, 1, 0), out[1]), (1, 123))
+            close(fd)
+    finally:
+        close(rd)
+        close(wr)
+
+
 def checks(path):
     lib = C.CDLL(path)
     lib.missing_stub.restype = lib.bionic_lookup.restype = C.c_void_p
@@ -93,6 +124,7 @@ def checks(path):
     check("setitimer and what Android has not are refused", [lib.bionic_lookup(n) for n in refused], [None] * 3)
     if sys.platform == "darwin":
         from unittest.mock import patch
+        mac_descriptors(lib, check)
         windows = [b"ANativeWindow_" + name for name in
                    (b"fromSurface", b"acquire", b"release", b"getWidth", b"getHeight", b"getFormat", b"lock", b"unlockAndPost")]
         lib.android_font_path.restype = C.c_char_p
@@ -103,6 +135,13 @@ def checks(path):
             check("software windows are opt-in", [n for n in windows if lib.bionic_lookup(n)], [])
             check("default font path", lib.android_font_path(config, buf, len(buf)), config)
             os.environ["APKSIM_FLUTTER_SOFTWARE"] = "1"
+            link = C.CFUNCTYPE(C.c_ssize_t, C.c_char_p, C.c_void_p, C.c_size_t)(lib.bionic_lookup(b"readlink"))
+            path = b"/proc/self/exe"
+            target = b"/system/bin/app_process64"
+            check("Dart executable path length", link(path, buf, len(buf)), len(target))
+            check("Dart executable path", buf.value, target)
+            buf.value = b"unchanged"
+            check("short readlink preserves trailing bytes", (link(path, buf, 2), buf.value), (2, b"/schanged"))
             check("all software window symbols bind", [n for n in windows if not lib.bionic_lookup(n)], [])
             check("software font config", lib.android_font_path(config, buf, len(buf)), b"/test/fonts/fonts.xml")
             check("truncated paths are never mapped", lib.android_font_path(config, buf, 4), config)

@@ -897,7 +897,7 @@ dprintf	c	shim	host-same
 drand48	c	host-same	host-same
 drem	m	missing	host-same
 dremf	m	missing	host-same
-dup	c	host-same	host-same
+dup	c	shim	host-same
 dup2	c	shim	shim
 dup3	c	shim	shim
 duplocale	c	host-same	host-same
@@ -2487,7 +2487,7 @@ readdir	c	shim	host-same
 readdir64	c	missing	host-same
 readdir64_r	c	missing	host-same
 readdir_r	c	host-differs	host-same	mac: dirent is 280 bytes against 1048	Mac: dirent is another struct (readdir is a shim)
-readlink	c	host-same	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: takes none of the AT_* constants
+readlink	c	shim	host-same	mac: AT_EACCESS 512/16, AT_FDCWD -100/-2, AT_REMOVEDIR 512/128, AT_SYMLINK_FOLLOW 1024/64 and 3 more	Mac: Flutter reads the simulated /proc/self/exe
 readlinkat	c	shim	host-same
 readv	c	host-same	host-same
 realloc	c	host-same	host-same

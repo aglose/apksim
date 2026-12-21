@@ -177,8 +177,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   disabled once one fires, until EPOLL_CTL_MOD); the two filters' results for one fd merged into one event, at most
   `maxevents` knotes read per wait so no edge-triggered event is dropped; a pipe with no writer is EPOLLHUP, with no
   reader EPOLLERR, a socket's end of stream EPOLLIN | EPOLLRDHUP; EEXIST, ENOENT, EBADF, EINVAL (the epoll fd itself)
-  and EPERM (regular files and folders) as Linux. `net_close` (every close of ELF code) frees an eventfd or epoll
-  instance and forgets a closed fd in every instance, and so does `dup2` or `dup3` over one. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
+  and EPERM (regular files and folders) as Linux. Duplicating an epoll descriptor with `fcntl` (F_DUPFD or
+  F_DUPFD_CLOEXEC), `dup`, `dup2` or `dup3` shares the kqueue and registration table. Rust async runtimes
+  can register through a copy and wait on the original. Closing or replacing the last descriptor frees the table.
+  Closing a watched fd forgets it in every instance. Not done: an eventfd or watched fd `dup`ed (the copy is a plain
   socket, and epoll does not follow it), EPOLLPRI, EPOLLEXCLUSIVE and EPOLLWAKEUP (ignored), the signal mask of
   `epoll_pwait` (the JVM's), EPOLLHUP for an fd registered without EPOLLIN. `loaderfixture.c` `pipe2`,
   `eventfd`, `epoll` / `NativeLoaderTest.pipe2TakesLinuxFlags`, `eventfdCountsLikeLinux`, `epollLevelEdgeAndOneShot`.
@@ -486,3 +488,27 @@ The check assumes the standard 822 x 1782 phone and default counter layout. It c
 in the digit region after tapping +, and text in the rotated counter region. Inspect the images for the exact
 values.
 One development run crashed in HotSpot's CLDScanClosure during young GC at startup. The cause remains unknown.
+
+Dart can query the current executable during startup. With the software option enabled, the Mac shim
+presents `/proc/self/exe` as a link to `/system/bin/app_process64` for link metadata and readlink calls.
+This provides an Android path without exposing the host JVM path.
+
+### LocalSend offline check
+
+Use the arm64 LocalSend APK pinned in `scripts/corpus.json` (build 643). Verify its SHA-256 first.
+Run from a built checkout with a free port. Leave network access off.
+
+```bash
+scripts/flutter-run.sh org.localsend.localsend_app_643.apk --fresh --headless --no-network --control 17643
+```
+
+After the Receive screen loads, enable accessibility so Flutter publishes its semantics tree. In another terminal run
+
+```bash
+python3 scripts/drive.py 17643 'screenreader on'
+python3 scripts/journey.py scripts/journeys/localsend/send.json --port 17643 --xml work/localsend-send.xml
+python3 scripts/drive.py 17643 quit
+```
+
+The journey selects Send by its description and checks Selection, File, Text and Folder. This exercises the
+offline chooser only. Discovery, transfers and network permissions are separate checks.

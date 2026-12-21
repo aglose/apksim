@@ -212,7 +212,9 @@ static int s_eventfd_write(int fd, uint64_t v) { return events_write(fd, &v, siz
 
 typedef struct { uint32_t events; uint32_t pad; uint64_t data; } AEpollEvent;  // arm64: not packed
 typedef struct { uint32_t events; unsigned char added, sock; } EpReg;
+typedef struct Alias { int fd; struct Alias *next; } Alias;
 typedef struct Epoll {
+  Alias *aliases;
   int kq;
   int cap;
   EpReg *regs;  // by fd
@@ -241,25 +243,34 @@ static int s_epoll_create(int size) {
   return ep_create(0);
 }
 static Epoll *ep_find_locked(int epfd) {
-  for (Epoll *e = epolls; e; e = e->next)
+  for (Epoll *e = epolls; e; e = e->next) {
     if (e->kq == epfd) return e;
+    for (Alias *a = e->aliases; a; a = a->next)
+      if (a->fd == epfd) return e;
+  }
   return NULL;
 }
 
-static void ep_closing(int fd) {
-  pthread_mutex_lock(&ep_mu);
+static void ep_closing_locked(int fd) {
   for (Epoll **p = &epolls; *p;) {
     Epoll *e = *p;
-    if (e->kq == fd) {
+    if (e->kq == fd && !e->aliases) {
       *p = e->next;
       free(e->regs);
       free(e);
       continue;
     }
-    if (fd < e->cap) e->regs[fd].added = 0;  // the kernel drops a closed fd's knotes, as epoll forgets it
+    Alias **link = &e->aliases;
+    if (e->kq == fd) e->kq = (*link)->fd;
+    else while (*link && (*link)->fd != fd) link = &(*link)->next;
+    if (*link) {
+      Alias *old = *link;
+      *link = old->next;
+      free(old);
+    }
+    if ((unsigned)fd < (unsigned)e->cap) e->regs[fd].added = 0;  // the kernel drops a closed fd's knotes, as epoll forgets it
     p = &e->next;
   }
-  pthread_mutex_unlock(&ep_mu);
 }
 
 static int s_epoll_ctl(int epfd, int op, int fd, AEpollEvent *ev) {
@@ -269,7 +280,7 @@ static int s_epoll_ctl(int epfd, int op, int fd, AEpollEvent *ev) {
   if (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) { bionic_set_errno(EPERM); return -1; }
   pthread_mutex_lock(&ep_mu);
   Epoll *e = ep_find_locked(epfd);
-  if (!e || fd == epfd) { pthread_mutex_unlock(&ep_mu); bionic_set_errno(EINVAL); return -1; }
+  if (!e || ep_find_locked(fd) == e) { pthread_mutex_unlock(&ep_mu); bionic_set_errno(EINVAL); return -1; }
   if (fd >= e->cap) {
     int cap = e->cap ? e->cap : 64;
     while (cap <= fd) cap *= 2;
@@ -426,13 +437,41 @@ static int s_epoll_pwait(int epfd, AEpollEvent *events, int maxevents, int timeo
 // From the close shim (bionic_net.c's net_close, which every close of ELF code goes through).
 void events_closing(int fd) {
   eventfd_closing(fd);
-  ep_closing(fd);
+  pthread_mutex_lock(&ep_mu);
+  ep_closing_locked(fd);
+  pthread_mutex_unlock(&ep_mu);
 }
+
+// Rust's async runtime registers through a duplicate and waits on the original.
+// Keep a single registration table until the last descriptor for the kqueue closes.
+// cmd == -1 replaces a specific descriptor (dup2), otherwise use F_DUPFD[_CLOEXEC].
+int events_dupfd(int fd, int cmd, int target) {
+  pthread_mutex_lock(&ep_mu);
+  Epoll *ep = ep_find_locked(fd);
+  Alias *alias = ep ? malloc(sizeof *alias) : NULL;
+  if (ep && !alias) {
+    pthread_mutex_unlock(&ep_mu);
+    bionic_set_errno(ENOMEM);
+    return -1;
+  }
+  int result = cmd == -1 ? dup2(fd, target) : fcntl(fd, cmd, target);
+  int err = errno;
+  if (cmd == -1 && result >= 0) ep_closing_locked(target);
+  if (alias && result >= 0) {
+    *alias = (Alias){result, ep->aliases};
+    ep->aliases = alias;
+  } else free(alias);
+  pthread_mutex_unlock(&ep_mu);
+  if (cmd == -1 && result >= 0) eventfd_closing(target);
+  if (result < 0) bionic_set_errno(err);
+  return result;
+}
+static int s_dup(int fd) { return events_dupfd(fd, F_DUPFD, 0); }
 
 // dup2 over an eventfd or an epoll fd (or a watched one) closes it, as close does.
 static int s_dup2(int oldfd, int newfd) {
   if (bionic_keeps_output(oldfd, newfd)) return newfd;
-  if (oldfd != newfd && fcntl(oldfd, F_GETFD) >= 0) events_closing(newfd);
+  if (oldfd != newfd) return events_dupfd(oldfd, -1, newfd);
   int r = dup2(oldfd, newfd);
   if (r < 0) bionic_set_errno(errno);
   return r;
@@ -448,7 +487,7 @@ static int s_dup3(int oldfd, int newfd, int flags) {
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("eventfd_read", s_eventfd_read), E("eventfd_write", s_eventfd_write), E("read", events_read), E("write", events_write), E("dup2", s_dup2), E("dup3", s_dup3),
+    E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("eventfd_read", s_eventfd_read), E("eventfd_write", s_eventfd_write), E("read", events_read), E("write", events_write), E("dup", s_dup), E("dup2", s_dup2), E("dup3", s_dup3),
     E("epoll_create", s_epoll_create), E("epoll_create1", s_epoll_create1), E("epoll_ctl", s_epoll_ctl),
     E("epoll_wait", s_epoll_wait), E("epoll_pwait", s_epoll_pwait),
 };
