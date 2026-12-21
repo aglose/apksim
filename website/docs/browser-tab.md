@@ -42,16 +42,31 @@ in a local browser tab through `apksim serve`.
 | Source | What the helper does | What it needs |
 |---|---|---|
 | **Sample APK** | Downloads the sample APK of the latest apksim release from GitHub | Nothing more |
-| **Play link** | Opens links to APKMirror and APKPure. Download an ARM64 APK, unencrypted APKM or XAPK yourself. Select the file when prompted. The helper checks each APK’s package and signing certificate, then starts a local Docker session | Docker, Python 3.9+, Java and Android SDK Build Tools (`apksigner` and `aapt2`). No device or local apksim installation required |
+| **Play link** | Tries a browser download for supported links. For manual import, select an ARM64 APK, unencrypted APKM or XAPK from APKMirror or APKPure. The helper checks each APK’s package and signing certificate, then starts a local Docker session | Docker, Python 3.9+, Java and Android SDK Build Tools (`apksigner` and `aapt2`). No device or local apksim installation required |
 | **Play device** | Copies the app's APK and its splits over adb from an Android device you control. Android must list Google Play as the app's installer. It installs nothing on the device and copies no app data | `adb` on the `PATH`, and the device connected and authorized |
 | **Play Console** | For your own published app: downloads a signed universal APK, by package name and bundle version code, from the Play Developer API | [Publisher access](https://developers.google.com/android-publisher/getting_started), [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) with the Android Publisher scope, and `google-auth[requests]` in a Python virtual environment |
+
+**Paste a link on your Mac.** For a local paste-only window, download `apksim-play.py` from the playground,
+install Chrome and run these commands in the download directory. The first two commands are one-time setup.
+
+```bash
+python3 -m venv .play-env
+.play-env/bin/python -m pip install playwright
+.play-env/bin/python -I apksim-play.py browser
+```
+
+Paste the Google Play listing for 1Password. It is the first supported automatic download. The helper
+opens the APKMirror release in a fresh Chrome profile, waits for any manual checks and tries the download
+button. It caches only the exact 8.12.42 ARM64 bundle under `~/Library/Caches/apksim-play` and rechecks
+the hash and every APK signature on reuse. If the provider blocks automation, download the bundle yourself
+and select it in the file chooser. For other apps use **Play link** on the website with the publisher’s fingerprint.
 
 For **Play link**, only use downloads you trust and have permission to run. Compare against the publisher’s
 SHA-256 signing certificate fingerprint, obtained independently of the mirror. The form includes the fingerprint
 from [1Password’s published association](https://1password.com/.well-known/assetlinks.json) for its Android app.
 Use sample data only. Docker runs locally and exposes the simulator on loopback. The offline profile simulates
-loss of connectivity but does not block all native network traffic. The Docker image must include the JNI class
-loader fix for the 1Password bundle (newer than 0.99.0).
+loss of connectivity but does not block all native network traffic. The helper checks the default Docker image for the JNI class
+loader fix needed by the 1Password bundle before launching.
 
 For an APK file you already have, such as your own debug build, you need no helper: run the first command under
 [Host your own APKs for teammates](#host-your-own-apks-for-teammates) with the file in the folder, or upload it in
@@ -60,7 +75,7 @@ the tab.
 **What the command does.** It downloads the helper, `apksim-play.py`, from this site to a temporary file, checks its
 SHA-256 and runs it; a mismatch stops with a request to reload the playground and copy the command again. The
 playground also has the Python file as a download and a link to its source, to read before you run it. The helper
-puts the APK in a temporary folder, starts `apksim serve` on loopback, on a port the system picks and for one session
+puts the launch copy in a temporary folder, starts `apksim serve` on loopback, on a port the system picks and for one session
 at a time, and opens its one app in your browser. Keep Terminal open. Ctrl+C stops the server and removes the
 helper's temporary files; apksim's usual caches remain.
 

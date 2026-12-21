@@ -30,16 +30,16 @@ async def check(url, origin, codec, idle):
                     if struct.unpack_from(">II", data) == expected:
                         return
 
-        await frame((600, 1140))
-        for cmd in ("touch down 536 976", "touch up 536 976", "appearance dark", "rotate right"):
+        await frame((504, 1122))
+        for cmd in ("touch down 451 992", "touch up 451 992", "appearance dark", "rotate right"):
             await socket.send(cmd)
-        await frame((1140, 600))
+        await frame((1122, 504))
         await socket.send("rotate left")
-        await frame((600, 1140))
+        await frame((504, 1122))
         if idle:
             # Keep the shader animating. Frame acknowledgements must not extend an idle session.
-            await socket.send("touch down 524 1084")
-            await socket.send("touch up 524 1084")
+            await socket.send("touch down 441 1065")
+            await socket.send("touch up 441 1065")
             last = time.monotonic()
             async with asyncio.timeout(85):
                 async for data in socket:

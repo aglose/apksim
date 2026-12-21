@@ -226,7 +226,7 @@ RUN --mount=type=bind,source=train.apk,target=/tmp/train.apk \
     rm -rf /opt/apksim/work/tmp/* /opt/apksim/work/train-*.log /opt/apksim/work/app.aotconf
 # A release build names its version (`apksim --version` and the label); set after training, which it does not change.
 ARG VERSION=
-LABEL org.opencontainers.image.version=$VERSION
+LABEL org.opencontainers.image.version=$VERSION dev.apksim.jni.context-loader=1
 # The cache is stamped with the release it was built for (the launcher compares app.aot.release with work/release).
 RUN if [ -n "$VERSION" ]; then echo "$VERSION" > /opt/apksim/work/release; [ ! -f /opt/apksim/work/app.aot ] || cp /opt/apksim/work/release /opt/apksim/work/app.aot.release; fi
 ENV PATH=/opt/apksim:/opt/apksim/scripts:$PATH

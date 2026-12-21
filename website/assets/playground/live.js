@@ -62,6 +62,7 @@
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
+        studio.style.setProperty("--stream-ratio", String(w / h));
         studio.classList.toggle("landscape", w > h);
       }
       ctx.drawImage(image, 0, 0);

@@ -36,7 +36,7 @@
       }
     }
     // Run only this revision of the helper. The docs check compares the digest to the shipped file.
-    const digest = "a582e32c309fb9309b44f0294c9f6b00327f89dcddeb9dcfa9349912bf246039";
+    const digest = "5f956e6003852ef8b48e6f2a89f92a51ae4ec69be5adc32b763af65b8a2df798";
     // Use only the site's version segment in shell text, never the host, query or arbitrary path.
     const site = /^\/(latest|dev|[0-9]+\.[0-9]+\.[0-9]+)\//.exec(globalThis.location?.pathname)?.[1] || "latest";
     const text = `(
@@ -82,6 +82,11 @@
       $("apkPure").href = app?.pure || "https://apkpure.com/search?q=" + pkg;
       $("known").hidden = !app;
       $("custom").hidden = !!app;
+      if (app) {
+        command.textContent = launchCommand("mirror", pkg).text;
+        $("prepare").hidden = true;
+        $("ready").hidden = false;
+      }
     }
     $("device").hidden = source() !== "device";
     $("publisher").hidden = source() !== "publisher";

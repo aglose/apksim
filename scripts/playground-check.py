@@ -10,7 +10,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,93 @@ class LauncherCheck(unittest.TestCase):
         with ZipFile(apk, "w") as z:
             z.writestr("AndroidManifest.xml", b"stub")
         self.apk = apk.getvalue()
+
+    def test_download_route(self):
+        listing = "https://play.google.com/store/apps/details?id=" + play.ONEPASSWORD
+        self.assertEqual(play.pasted_package(listing + "&hl=en"), play.ONEPASSWORD)
+        for url in (listing + "&id=com.other", listing.replace("play.google.com", "other.example"),
+                    listing.replace("https:", "http:"), listing.replace(play.ONEPASSWORD, "com.other")):
+            with self.assertRaises(ValueError):
+                play.pasted_package(url)
+        js = SCRIPT.with_name("launch.js").read_text()
+        for value in (play.MIRROR, play.SIGNER, play.ONEPASSWORD):
+            self.assertIn(value, js)
+
+    def test_browser_download(self):
+        path = self.folder / "cached.apkm"
+        page = MagicMock()
+        page.url = play.MIRROR
+        page.title.return_value = "APKMirror"
+        download = page.expect_download.return_value.__enter__.return_value.value
+        download.save_as.side_effect = lambda dest: dest.write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            play.browser_download(page, path)
+        self.assertFalse(path.exists())
+        with patch.object(play, "pinned_bundle", return_value=True):
+            play.browser_download(page, path)
+        self.assertTrue(path.exists())
+        page.get_by_role.return_value.first.click.assert_called()
+        page.title.return_value = "Attention Required"
+        with self.assertRaisesRegex(ValueError, "declined"):
+            play.browser_download(page, path)
+
+    def test_mirror_cli(self):
+        source = self.folder / "app.apk"
+        source.write_bytes(self.apk)
+        args = [str(SCRIPT), "mirror", self.package, "a"*64, "--file", str(source)]
+        with patch.object(sys, "argv", args), patch.object(play.shutil, "which", return_value="docker") as which, \
+                patch.object(play, "verify_apk") as verify, patch.object(play, "docker_serve") as serve, \
+                patch("sys.stderr", io.StringIO()):
+            play.main()
+            verify.assert_called_once()
+            serve.assert_called_once()
+            self.assertFalse(serve.call_args.args[0].exists())
+            which.return_value = None
+            with self.assertRaises(SystemExit):
+                play.main()
+            which.return_value = "docker"
+            args[3] = "invalid"
+            with self.assertRaises(SystemExit):
+                play.main()
+            serve.assert_called_once()
+
+    def test_mirror_limits(self):
+        source = self.folder / "download.apkm"
+        for count in (0, 257):
+            with ZipFile(source, "w") as z:
+                for i in range(count):
+                    z.writestr(f"{i}.apk", self.apk)
+            with self.assertRaisesRegex(ValueError, "256"):
+                play.mirror(self.folder, self.package, "a"*64, source)
+        with ZipFile(source, "w") as z:
+            z.writestr("base.apk", self.apk)
+        with patch.object(play.ZipFile, "infolist") as parts:
+            for size, flags in ((1024**3 + 1, 0), (20, 1)):
+                parts.return_value = [SimpleNamespace(filename="base.apk", file_size=size, flag_bits=flags)]
+                with self.assertRaisesRegex(ValueError, "unencrypted"):
+                    play.mirror(self.folder, self.package, "a"*64, source)
+
+    def test_docker_session(self):
+        with patch.dict(os.environ, APKSIM_PLAY_IMAGE=""), patch.object(subprocess, "run") as run, \
+                patch.object(subprocess, "check_output") as output, patch.object(play, "build_opener") as opener, \
+                patch.object(play.webbrowser, "open") as browser, patch("sys.stdout", io.StringIO()):
+            output.return_value = "<no value>"
+            with self.assertRaisesRegex(ValueError, "class loader"):
+                play.docker_serve(self.folder / "app.apks")
+            browser.assert_not_called()
+            run.reset_mock()
+            output.side_effect = ["1", "127.0.0.1:4567"]
+            opener.return_value.open.return_value = io.BytesIO(b'[{"id":"c123"}]')
+            browser.return_value = False
+            with self.assertRaisesRegex(ValueError, "browser"):
+                play.docker_serve(self.folder / "app.apks")
+            command = run.call_args_list[1].args[0]
+            for arg in ("127.0.0.1::8080", f"{self.folder}:/apps:ro", "--no-shell", "--cap-drop=ALL", "/apps/token"):
+                self.assertIn(arg, command)
+            token = (self.folder / "token").read_text()
+            self.assertEqual(len(token), 64)
+            browser.assert_called_once_with("http://127.0.0.1:4567/?app=c123&token=" + token)
+            self.assertEqual(run.call_args.args[0], ["docker", "rm", "-f", command[command.index("--name")+1]])
 
     def test_mirror_import(self):
         signer = "a" * 64
@@ -159,7 +247,7 @@ class LauncherCheck(unittest.TestCase):
             self.assertEqual(opener.call_args.args[0].proxies, {})
             opener.return_value.open.assert_called_once_with("http://localhost:4567/api/apps", timeout=15)
             browser.assert_called_once_with("http://localhost:4567/?app=c123")
-            self.assertEqual((self.folder / "apps.txt").read_text(), "fixture.apks\n")
+            self.assertEqual((self.folder / "apps.txt").read_text(), "fixture.apks -- --device 420x935@2\n")
             process.poll.return_value = None
             opener.return_value.open.side_effect = OSError()
             with self.assertRaisesRegex(ValueError, "local simulator"):

@@ -6,8 +6,8 @@ COPY sample.apk websockets.whl /work/
 USER 10001:10001
 # Pretranslate this exact APK once. Never ship the test launch's app data.
 RUN python3 -m zipfile -e websockets.whl /work && \
-    apksim --headless --exit-after-first-frame --device 400x760@1.5 --network-profile offline /work/sample.apk && \
+    apksim --headless --exit-after-first-frame --device 420x935@1.2 --network-profile offline /work/sample.apk && \
     rm -rf /opt/apksim/work/cache/data && \
-    echo '/work/sample.apk ComposeApp -- --device 400x760@1.5 --max-fps 30 --network-profile offline' > /work/apps.txt
+    echo '/work/sample.apk ComposeApp -- --device 420x935@1.2 --max-fps 30 --network-profile offline' > /work/apps.txt
 COPY gateway.py /work/
 ENTRYPOINT ["tini", "--", "python3", "-Bu", "/work/gateway.py"]

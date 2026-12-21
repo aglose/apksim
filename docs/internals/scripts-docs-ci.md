@@ -388,7 +388,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the package and independent signing pin on each APK with Android Build Tools and repacks only checked APKs.
   Docker mounts that temporary folder read-only, with a random token and a host port on loopback. Ctrl+C removes
   the container. `APKSIM_PLAY_IMAGE` selects a local test image instead of pulling latest. Use `--file PATH`
-  to test without the Mac file chooser. No third-party APK goes through the Cloud Run demo.
+  to test without the Mac file chooser. The browser subcommand accepts the pinned Play listing in a fresh Chrome
+  profile through Playwright. Only the fixed APKMirror release page is opened. The original APKM stays under
+  ~/Library/Caches/apksim-play only after its SHA-256 matches. Verify the package and signature again on every
+  launch. Keep the 1Password pin and URL in launch.js and apksim-play.py in sync. The standard Docker image
+  must carry the dev.apksim.jni.context-loader label. An explicit test image skips that release check.
+  The preview and helper use Pixel 10 Pro XL proportions (420 × 935 dp at 2x locally). The canvas follows
+  the actual frame ratio across rotation and older deployments. No third-party APK goes through the Cloud Run demo.
   `scripts/playground-check.py` tests the Play sources, sample download, local launch
   and the form and helper’s argument checks offline in docs CI (Python and Node). Check the real sample by
   running the helper with `sample` and rotating the app.

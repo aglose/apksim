@@ -4,6 +4,7 @@ const sockets = [], elements = new Map();
 function element(id) {
   if (!elements.has(id)) elements.set(id, {
     hidden: id === "stream", dataset: {},
+    style: {setProperty(name, value){ this[name] = value; }},
     classList: {add(){}, remove(){}, replace(){}, toggle(){}},
     querySelectorAll: () => [], querySelector: element, contains: () => true,
     focus(){}, setAttribute(){}, getContext: () => ({clearRect(){}, drawImage(){}}),
@@ -61,6 +62,7 @@ require("../website/assets/playground/live.js");
   await new Promise(setImmediate);
   assert(!element("stream").hidden && element(".glass").hidden);
   assert.equal(second.sent[0], "ack");
+  assert.equal(Number(element(".studio").style["--stream-ratio"]), 600/1140);
   element("turn").onclick();
   element("end").onclick();
   assert.deepEqual(second.sent, ["ack", "rotate right", "stop"]);

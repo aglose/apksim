@@ -265,6 +265,8 @@ gcloud run deploy apksim-demo --project="$PROJECT" --region=us-central1 --image=
 
 With Python 3.11+ and websockets 15, `python3 docker/playground/check.py wss://SERVICE` checks first frame,
 input and rotation. Repeat with `--restart` (back-to-back), `--codec jpeg` and `--idle` (the shader should stop after a minute).
+The Pixel 10 Pro XL layout uses 420 × 935 dp at 1.2x (504 × 1122). Both axes must be even for video.
+The local amd64 image streamed and rotated with both JPEG and VP9. The website and image deploy separately.
 The gateway waits for the loopback status list to empty after Stop, since the socket closes before
 the JVM exits. A check on entry covers a disconnected tab whose cleanup lost CPU. For Docker, publish
 the container port on loopback only and use a ws URL. Cloud Run logs report the container

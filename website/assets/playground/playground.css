@@ -36,7 +36,6 @@ fieldset label:has(:checked) { background:var(--paper); color:var(--accent); box
 fieldset label:focus-within { outline:2px solid var(--accent) }
 #play label { font-weight:600; font-size:.9rem }
 #play input { background:var(--paper); border:1px solid var(--stroke); border-radius:10px; width:100%; margin:.35rem 0 1rem; padding:.8rem }
-#providers .manual { margin-bottom:.65rem }
 #play .notice, footer { font-size:.83rem }
 #providers .manual { margin-bottom:.65rem }
 #play .notice { padding-left:12px; border-left:3px solid var(--stroke) }
@@ -55,7 +54,7 @@ footer, #ready { border-top:1px solid var(--stroke); margin-top:1.35rem; padding
 .manual a:first-child { font-weight:600 }
 .studio {
   isolation:isolate; display:grid; place-items:center; position:sticky; top:1rem;
-  height:clamp(660px,calc(100svh - 112px),920px); border-radius:26px;
+  height:clamp(730px,calc(100svh - 96px),990px); border-radius:26px;
   border:1px solid var(--stroke); overflow:hidden; container-type:size;
   background:radial-gradient(ellipse at center,#936fff38,transparent 76%),
     radial-gradient(circle,#927abd35 1px,transparent 1.3px) center / 18px 18px, var(--surface);
@@ -82,7 +81,10 @@ footer, #ready { border-top:1px solid var(--stroke); margin-top:1.35rem; padding
 .ico { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.85; stroke-linejoin:round; stroke-linecap:round; flex:none }
 .phone {
   --space:calc(100cqh - 119px);
-  width:min(calc(var(--space) * .565),88cqw,390px); height:min(var(--space),166cqw,750px);
+  /* Pixel 10 Pro XL display. Keep the 3px shell and 4px bezel outside the screen ratio. */
+  --ratio:calc(1344 / 2992);
+  --display-width:min(calc((var(--space) - 14px) * var(--ratio)),calc(88cqw - 14px),396px);
+  width:calc(var(--display-width) + 14px); height:calc(var(--display-width) / var(--ratio) + 14px);
   top:43px; position:relative;
   background:linear-gradient(115deg,#a6a4b3 1%,#383543 26%,#9a97ac 50%,#23202c 82%);
   padding:3px; border-radius:16% / 8%; container-type:inline-size; box-shadow:0 22px 42px -14px #20104488,0 6px 14px #1a0d3644;
@@ -156,7 +158,7 @@ textarea { resize:none }
 #toast:not(:empty) { position:absolute; left:10%; bottom:29cqw; width:80%; border-radius:4cqw; padding:3cqw; color:white; background:#281844; text-align:center; pointer-events:none }
 @media (max-width:850px) {
   main { grid-template-columns:1fr; max-width:625px; gap:0 }
-  .studio { position:relative; top:0; height:clamp(575px,163vw,720px) }
+  .studio { position:relative; top:0; height:clamp(620px,188vw,820px) }
   .mast { height:70px }
   .mast span { display:none }
   html:not(.embed) .launcher { order:-1 }
@@ -171,7 +173,7 @@ textarea { resize:none }
   .tools .expand .ico { display:none }
 }
 @container (max-height:540px) {
-  .phone { width:min(280px,80cqw); height:calc(100cqh - 68px); top:28px }
+  .phone { --space:calc(100cqh - 68px); top:28px }
   .caption { display:none }
 }
 .studio:not(.used) .place:first-child .heart { position:relative }
@@ -231,17 +233,23 @@ textarea { resize:none }
 }
 @keyframes sweep { to { transform:translateX(66.67%) } }
 @container (max-height:540px) {
-  .connecting .phone { top:39px; height:calc(100cqh - 88px) }
+  .connecting .phone { top:39px; --space:calc(100cqh - 88px) }
   .boot svg { margin-bottom:2cqw }
   #stages { margin:3cqw auto }
+}
+/* On very short displays keep startup text readable until the actual phone appears. */
+@container (max-height:490px) {
+  .connecting .phone { width:min(90cqw,290px); height:var(--space); border-radius:32px }
+  .boot { border-radius:30px }
 }
 #stream { width:100%; height:100%; border:4px solid #111015; border-radius:8% / 4.2%; touch-action:none; display:block }
 .connected .phone {
   border-radius:10% / 5.3%;
-  width:min(88cqw,calc((100cqh - 112px) / 1.9),410px); height:auto; aspect-ratio:10/19;
+  --ratio:var(--stream-ratio);
 }
 .connected.landscape .phone {
-  width:min(94cqw,calc((100cqh - 112px) * 1.9),900px); aspect-ratio:19/10; border-radius:5.3% / 10%
+  --display-width:min(calc((var(--space) - 14px) * var(--ratio)),calc(94cqw - 14px),886px);
+  border-radius:5.3% / 10%
 }
 .landscape #stream { border-radius:4.2% / 8% }
 #previous, #turn, #night { font-size:21px }
@@ -251,7 +259,7 @@ textarea { resize:none }
 }
 @container (max-height:540px) {
   #connection { display:block; top:59px }
-  .connected .phone { top:39px }
+  .connected .phone { top:39px; --space:calc(100cqh - 88px) }
 }
 #unavailable {
   display:flex; align-items:center; justify-content:center; gap:12px;
@@ -263,5 +271,5 @@ textarea { resize:none }
 }
 @container (max-height:540px) {
   #unavailable { top:57px }
-  #unavailable:not([hidden]) + .phone { top:39px; height:calc(100cqh - 88px) }
+  #unavailable:not([hidden]) + .phone { top:39px; --space:calc(100cqh - 88px) }
 }
