@@ -474,6 +474,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.ShadowSimNotificationManager")) ShadowSimNotificationManager.resetSim();
       if (isLoaded(loader, "dev.apksim.SimServices")) SimServices.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
+      if (isLoaded(loader, "dev.apksim.ShadowSimCookieManager")) ShadowSimCookieManager.reset();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
       if (isLoaded(loader, "dev.apksim.FoldExtensions")) FoldExtensions.reset();
@@ -695,6 +696,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.view.InsetsController", "dev.apksim.SkinShape$ShadowSimInsetsController", "0"},
       {"android.app.ApplicationPackageManager", "dev.apksim.health.ShadowSimPackageManager", "0"},
       {"android.webkit.WebView", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedWebView", "0"},
+      {"android.webkit.CookieManager", "dev.apksim.ShadowSimCookieManager", "0"},
       {"android.telephony.SmsManager", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedSmsManager", "0"},
       {"android.media.MediaRecorder", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder", "0"},
       {"android.content.pm.PackageParser", "dev.apksim.ShadowSimPackageParser", "0"},
