@@ -57,6 +57,16 @@ public interface PluginContext {
   /** Registers a text control command dispatched over the {@code --control} channel. */
   void addCommand(String name, CommandHandler handler);
 
+  /** Registers a system feature flag on {@code PackageManager} (e.g. automotive, XR, NFC HCE, Thread). */
+  default void addSystemFeature(String feature, int version) {}
+
+  /** Posts {@code action} onto Android's main looper thread. */
+  default void postOnMain(Runnable action) {
+    if (action != null) {
+      new android.os.Handler(android.os.Looper.getMainLooper()).post(action);
+    }
+  }
+
   /** Registers an observer receiving simulated fixes from core {@code LocationSim}. */
   void addLocationObserver(Consumer<Location> observer);
 

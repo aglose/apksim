@@ -80,6 +80,7 @@ public final class Plugins {
   private static final List<Consumer<Location>> LOCATION_OBSERVERS = new CopyOnWriteArrayList<>();
   private static final List<ResolveInfo> EXTRA_ACTIVITIES = new CopyOnWriteArrayList<>();
   private static final List<ResolveInfo> EXTRA_SERVICES = new CopyOnWriteArrayList<>();
+  private static final Map<String, PackageInfo> INSTALLED_PACKAGES = new ConcurrentHashMap<>();
   private static volatile boolean hasAppPackagePrefixes;
   private static volatile Application currentApp;
   private static volatile boolean shutdownCalled;
@@ -353,7 +354,15 @@ public final class Plugins {
 
   /** Dispatches a control command if a plugin registered {@code args[0]}; returns null otherwise. */
   static String runCommand(String[] args) throws Exception {
-    if (!ACTIVE || args == null || args.length == 0 || COMMANDS.isEmpty()) return null;
+    if (!ACTIVE || args == null || args.length == 0) return null;
+    if ("plugins".equals(args[0])) {
+      List<String> ids = new ArrayList<>();
+      for (LoadedPlugin p : LOADED) ids.add(p.id);
+      List<String> cmds = new ArrayList<>(COMMANDS.keySet());
+      Collections.sort(cmds);
+      return "plugins=" + String.join(",", ids) + " commands=" + String.join(",", cmds);
+    }
+    if (COMMANDS.isEmpty()) return null;
     CommandHandler handler = COMMANDS.get(args[0]);
     if (handler == null) return null;
     return handler.handle(args);
@@ -465,8 +474,21 @@ public final class Plugins {
       @Override
       public void addPackage(PackageInfo info, List<ResolveInfo> activities, List<ResolveInfo> services) {
         ShadowPackageManager spm = shadowOf(app.getPackageManager());
-        if (info != null) {
-          spm.installPackage(info);
+        if (info != null && info.packageName != null) {
+          PackageInfo existing = INSTALLED_PACKAGES.putIfAbsent(info.packageName, info);
+          if (existing == null) {
+            spm.installPackage(info);
+          } else {
+            // Merge signatures and higher version code without clobbering services registered by earlier plugins.
+            if ((existing.signatures == null || existing.signatures.length == 0)
+                && info.signatures != null && info.signatures.length > 0) {
+              existing.signatures = info.signatures;
+            }
+            if (info.getLongVersionCode() > existing.getLongVersionCode()) {
+              existing.setLongVersionCode(info.getLongVersionCode());
+              if (info.versionName != null) existing.versionName = info.versionName;
+            }
+          }
         }
         if (activities != null) {
           EXTRA_ACTIVITIES.addAll(activities);
@@ -488,6 +510,13 @@ public final class Plugins {
             }
           }
         }
+      }
+
+      @Override
+      public void addSystemFeature(String feature, int version) {
+        if (feature == null || feature.isEmpty()) return;
+        ShadowPackageManager spm = shadowOf(app.getPackageManager());
+        spm.setSystemFeature(feature, true);
       }
 
       @Override
