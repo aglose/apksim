@@ -284,8 +284,10 @@ final class AdbServer {
         String host = colon < 0 ? null : name.substring(0, colon);
         Socket s = new Socket();
         try {
+          int port = Integer.parseInt(name.substring(colon + 1));
+          if (host == null) port = MaestroDriver.forward(port);
           s.connect(new java.net.InetSocketAddress(host == null ? InetAddress.getLoopbackAddress() : InetAddress.getByName(host),
-              Integer.parseInt(name.substring(colon + 1))), 10_000);
+              port), 10_000);
         } catch (IOException | RuntimeException e) {
           s.close();
           throw e;
@@ -341,6 +343,11 @@ final class AdbServer {
           // the raw stream here never has either: both deliver bytes as written.
           String cmd = service.substring(service.indexOf(':') + 1);
           boolean exec = service.startsWith("exec:");
+          if (service.startsWith("shell,v2,") || service.startsWith("shell,v2:")) {
+            shellV2(s, cmd);
+            s.out.flush();
+            return;
+          }
           if (!awaitFramework()) {
             // Handling a command first would initialise framework classes (Looper) outside the sandbox.
             s.out.write("apksim: still starting, retry\n".getBytes(StandardCharsets.UTF_8));
@@ -365,6 +372,28 @@ final class AdbServer {
       } finally {
         s.close();
       }
+    }
+
+    // dadb requests v2 directly. Frame stdout (1) and exit (3) for single commands.
+    // Keep it out of CNXN until interactive input and separate stderr work too.
+    private void shellV2(Stream s, String cmd) throws IOException {
+      OutputStream stdout = new OutputStream() {
+        public void write(int b) throws IOException { write(new byte[] {(byte) b}); }
+        public synchronized void write(byte[] b, int off, int len) throws IOException {
+          s.out.write(ByteBuffer.allocate(5).order(ByteOrder.LITTLE_ENDIAN).put((byte) 1).putInt(len).array());
+          s.out.write(b, off, len);
+        }
+        public void flush() throws IOException { s.out.flush(); }
+      };
+      int status = 1;
+      try {
+        if (!awaitFramework()) throw new IOException("apksim: still starting, retry");
+        if (s.isClosed()) return;
+        status = new AdbShell(stdout, InputStream.nullInputStream(), s::isClosed).run(cmd);
+      } catch (Exception e) {
+        stdout.write(("error: " + e + "\n").getBytes(StandardCharsets.UTF_8));
+      }
+      s.out.write(new byte[] {3, 1, 0, 0, 0, (byte) status});
     }
 
     private String banner() {

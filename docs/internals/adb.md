@@ -100,7 +100,7 @@ one it runs (a split for another ABI, which the launch left out, included), and 
 not launched with, or another app's splits, with the reason (`Packages.installSplits`; `split-fixture-check.sh`).
 Not supported: other apps beside the running one, installing a new build or new splits into a running instance
 (relaunch with them), an instrumentation with splits, `am force-stop`
-(it is this process; `adb shell apksim quit`), `jdwp`, shell_v2 (so no exit codes or separate stderr) and
+(it is this process; `adb shell apksim quit`), `jdwp`, interactive shell_v2 and separate stderr and
 logcat's `--proto`. Bound to loopback, or to the `--control-bind` address (containers). The adb server only discovers emulator ports at its own start, so use `adb connect`, not port 5555, or `--adb emulator`, which tells the server (below).
 
 ## Code notes
@@ -226,3 +226,29 @@ emulator's gRPC `EmulatorController`; the instance shows in apksim's window), Ru
 registered APK (refused as for any instance; relaunch-on-install is a follow-up), a Wipe Data click (its code is run,
 not its button), cold boot and snapshots (no effect on app data), `-netspeed`/`-netdelay`/`-port`, `apksim os` or several APKs per AVD, and whether Studio's
 Edit wizard keeps `emulatorBinary` (`avd status` says when it is gone; `install` again repairs).
+
+## Maestro
+Maestro CLI 2.2.0 uses dadb, which requests `shell,v2,raw:` even without shell_v2 in CNXN. AdbServer frames
+stdout and exit status for one command. Keep the feature unadvertised until stdin and stderr are supported.
+`Packages` also accepts Maestro's companion APK. Only its test APK can target it. LiveInstrumentation searches
+both DEX sets in one isolated loader and hides the host RobolectricTestRunner so AndroidJUnit4 picks the Android
+runner. ShadowSimPackageManager supplies the instrumentation info AndroidJUnitRunner reads at startup.
+
+The CLI forwards the same TCP port on host and device. Both live on the Mac, so a direct forward would connect
+back to the CLI in a loop. MaestroDriver adapts the translated grpcServer method in the tool's loader to bind
+Netty on an ephemeral loopback port and records the started server. AdbServer routes the requested device port
+there. Uninstall shuts down gRPC and interrupts the waiting test thread so a later run can start a new driver.
+Check with `maestro --device localhost:PORT test scripts/maestro-check.yaml` against the headless Compose app.
+The flow goes Home → Trips → Home and checks Trip note appears and disappears. No process reset or pm clear on a plain --adb connection.
+
+`apksim maestro APP.apk FLOW.yaml` runs `scripts/maestro.py` with the active Python (grpcio). It keeps the
+CLI's adb transport and unary gRPC calls on loopback across changes of worker. The worker is a headless cold JVM
+(standbys off so its PID and scratch are known), on an auto adb port under a temporary APKSIM_HOME. The script
+forwards adb shell and sync streams through the local adb server, intercepting the target's force-stop, kill and
+pm clear. Stop waits for exit before deleting anything. Clear removes only this package's data, leaving Settings
+and public files. The package queries and sync RECV of the APK that Maestro issues before launching work while
+stopped. The next launch installs the driver's pair again from the CLI jar. InstallState applies the saved
+`pm grant` and `pm revoke` choices for requested runtime permissions before onCreate (`apksim.maestroPermissions`).
+Check with `./apksim maestro testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk scripts/maestro-lifecycle.yaml`:
+rename a SQLite row, stop and launch (new PID, rename kept), clear and launch (original name again).
+This local check needs Maestro 2.2.0. The proxy handles the services this client uses, not arbitrary adb clients.

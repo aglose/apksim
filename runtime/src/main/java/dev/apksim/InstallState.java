@@ -233,7 +233,20 @@ final class InstallState {
    * framework's permissions, so their levels come from the framework's own manifest (frameworkProtection).
    */
   private static void grantInstallPermissions(Application app) {
-    org.robolectric.Shadows.shadowOf(app).grantPermissions(granted(app, "grant".equals(System.getProperty("apksim.permissions"))).toArray(new String[0]));
+    var permissions = granted(app, "grant".equals(System.getProperty("apksim.permissions")));
+    // The Maestro device survives its worker. Apply pm grant/revoke to requested runtime
+    // permissions before Application.onCreate, keeping normal and signature permissions intact.
+    String changes = System.getProperty("apksim.maestroPermissions", "");
+    if (!changes.isEmpty()) {
+      var runtime = granted(app, true);
+      runtime.removeAll(granted(app, false));
+      for (String change : changes.split(",")) {
+        if (change.length() < 2 || !runtime.contains(change.substring(1))) continue;
+        if (change.startsWith("+")) permissions.add(change.substring(1));
+        else if (change.startsWith("-")) permissions.remove(change.substring(1));
+      }
+    }
+    org.robolectric.Shadows.shadowOf(app).grantPermissions(permissions.toArray(new String[0]));
   }
 
   /** The permissions the app asks for that an install grants: the normal ones, and with [runtime] (`adb install -g`) the runtime ones. */

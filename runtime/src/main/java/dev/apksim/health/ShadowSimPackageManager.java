@@ -32,6 +32,14 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
 
   @Implementation
   @Override
+  protected android.content.pm.InstrumentationInfo getInstrumentationInfo(android.content.ComponentName name, int flags)
+      throws PackageManager.NameNotFoundException {
+    var info = dev.apksim.Packages.instrumentationInfo(name);
+    return info != null ? info : super.getInstrumentationInfo(name, flags);
+  }
+
+  @Implementation
+  @Override
   protected PackageInfo getPackageInfo(String packageName, int flags) throws PackageManager.NameNotFoundException {
     syncPackageInfo(packageName);
     PackageInfo pi = super.getPackageInfo(packageName, flags);

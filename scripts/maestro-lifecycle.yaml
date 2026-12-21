@@ -1,0 +1,16 @@
+appId: dev.apksim.composeapp
+---
+- launchApp:
+    clearState: true
+- tapOn: "Trips"
+- tapOn: "Italian vacation"
+- assertVisible: "Roman vacation"
+- stopApp
+- launchApp
+- tapOn: "Trips"
+- assertVisible: "Roman vacation"
+- clearState
+- launchApp
+- tapOn: "Trips"
+- assertVisible: "Italian vacation"
+- assertNotVisible: "Roman vacation"

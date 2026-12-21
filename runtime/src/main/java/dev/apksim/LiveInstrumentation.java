@@ -19,7 +19,7 @@ import org.robolectric.RuntimeEnvironment;
 
 /**
  * `am instrument` over adb for an instrumentation installed beside the running app (see Packages) that targets its own
- * package: a tool's on-device server, such as the Android CLI's layout server, which reads the screen through
+ * package or Maestro's companion APK: a tool's on-device server, such as the Android CLI's layout server, which reads the screen through
  * UiAutomation and answers on a local socket. On a device it runs in a process of its own; here it runs in the app's
  * process, as a second package: its classes in a loader of their own (they bring their own Kotlin and AndroidX Test),
  * its own context (package name, assets), and an Instrumentation set up as ActivityThread would, then onCreate on the
@@ -72,7 +72,9 @@ final class LiveInstrumentation {
           : "Unable to find instrumentation info for: ComponentInfo{" + pkgName + "/" + cls + "}";
       return failed(out, why, pkgName + "/" + cls);
     }
-    if (!pkg.target().equals(pkg.pkg())) {
+    boolean maestro = pkg.pkg().equals(Packages.MAESTRO_TEST) && Packages.MAESTRO.equals(pkg.target());
+    Packages.Installed helper = maestro ? Packages.get(Packages.MAESTRO) : null;
+    if (!pkg.pkg().equals(pkg.target()) && helper == null) {
       return failed(out, "apksim runs over adb only an instrumentation that targets its own package; " + pkg.pkg()
           + " targets " + pkg.target() + ": run it with `apksim --instrument`", pkgName + "/" + cls);
     }
@@ -81,7 +83,11 @@ final class LiveInstrumentation {
       return failed(out, pkg.pkg() + " is already running its instrumentation in this instance", pkgName + "/" + cls);
     }
     try {
-      live.launch(args);
+      if (maestro && args.containsKey("port")) {
+        int port = Integer.parseInt(args.getString("port"));
+        MaestroDriver.prepare(port);
+      }
+      live.launch(args, helper);
     } catch (Throwable t) {
       BY_PACKAGE.remove(pkg.pkg(), live);
       BY_INSTANCE.values().remove(live);
@@ -120,9 +126,10 @@ final class LiveInstrumentation {
     return 1;
   }
 
-  private void launch(Bundle args) throws Exception {
+  private void launch(Bundle args, Packages.Installed helper) throws Exception {
     AppClasses classes = AppClasses.isolated(pkg.apk());
-    Loader loader = new Loader(classes);
+    Loader loader = helper == null ? new Loader(classes)
+        : new Loader(classes, AppClasses.isolated(helper.apk()));
     Context base = RuntimeEnvironment.getApplication();
     PackageContext context = new PackageContext(base, pkg.pkg(), loader, assets(pkg.apk()));
     this.context = context;
@@ -205,13 +212,13 @@ final class LiveInstrumentation {
 
   /** Loads the instrumentation APK's classes first, from its own DEX, and everything else (the framework) from apksim's. */
   static final class Loader extends ClassLoader {
-    private final AppClasses classes;
+    private final AppClasses[] classes;
 
     static {
       registerAsParallelCapable();
     }
 
-    Loader(AppClasses classes) {
+    Loader(AppClasses... classes) {
       super("apksim-instrumentation", ClassLoader.getSystemClassLoader());
       this.classes = classes;
     }
@@ -219,9 +226,21 @@ final class LiveInstrumentation {
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
       synchronized (getClassLoadingLock(name)) {
+        // AndroidJUnit4 probes for this host runner. The instrumentation brings its own Android JUnit.
+        if (name.equals("org.robolectric.RobolectricTestRunner")) throw new ClassNotFoundException(name);
         Class<?> c = findLoadedClass(name);
         if (c == null) {
-          byte[] bytes = name.startsWith("java.") ? null : classes.translate(name.replace('.', '/'));
+          byte[] bytes = null;
+          if (!name.startsWith("java.")) {
+            String internal = name.replace('.', '/');
+            for (AppClasses source : classes) {
+              bytes = source.translate(internal);
+              if (bytes != null) break;
+            }
+          }
+          if (bytes != null && classes.length == 2 && name.equals("dev.mobile.maestro.MaestroDriverService")) {
+            bytes = MaestroDriver.adapt(bytes);
+          }
           c = bytes != null ? defineClass(name, bytes, 0, bytes.length) : getParent().loadClass(name);
         }
         if (resolve) resolveClass(c);
