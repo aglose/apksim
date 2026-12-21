@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,6 +43,10 @@ import androidx.compose.ui.text.input.TextFieldValue
  * the same with a View: a frame callback invalidates it and posts a message. "Animate" and "Step" draw it in three frames
  * in a row, once in each: one invalidates itself in onDraw, the other from a message its onDraw posts. The order is
  * shown as text.
+ *
+ * ?move=1 has no touch, whose ripple would change the picture: 3 s after it opens, a message posted in a frame that
+ * draws the coloured view takes it out of its parent and puts it back, which discards its display list. A device shows
+ * the view in every frame; the order is shown 3 s later.
  */
 class FrameOrderActivity : ComponentActivity() {
   private val events = mutableListOf<String>()
@@ -67,6 +72,9 @@ class FrameOrderActivity : ComponentActivity() {
       addView(shown)
     }
     setContentView(column)
+    if (savedInstanceState == null && intent.data?.getQueryParameter("move") == "1") {
+      probe.postDelayed({ move(probe) }, 3000)
+    }
   }
 
   private fun event(what: String) {
@@ -74,9 +82,9 @@ class FrameOrderActivity : ComponentActivity() {
     Log.i("FrameOrder", what)
   }
 
-  private fun start() {
+  private fun start(showAfter: Long = 800) {
     events.clear()
-    shown.postDelayed({ shown.text = "order: $order" }, 800)
+    shown.postDelayed({ shown.text = "order: $order" }, showAfter)
   }
 
   /** Replaces the Compose field's whole text in one step, as accessibility services and UI automation do. */
@@ -98,6 +106,21 @@ class FrameOrderActivity : ComponentActivity() {
     Choreographer.getInstance().postFrameCallback {
       event("frame")
       Handler(Looper.getMainLooper()).post { event("message") }
+      probe.invalidate()
+    }
+  }
+
+  private fun move(probe: View) {
+    start(showAfter = 3000)
+    Choreographer.getInstance().postFrameCallback {
+      event("frame")
+      Handler(Looper.getMainLooper()).post {
+        event("message")
+        val parent = probe.parent as ViewGroup
+        val at = parent.indexOfChild(probe)
+        parent.removeView(probe)
+        parent.addView(probe, at)
+      }
       probe.invalidate()
     }
   }
@@ -124,6 +147,7 @@ class FrameOrderActivity : ComponentActivity() {
 
     override fun onDraw(canvas: Canvas) {
       event("draw")
+      canvas.drawColor(Color.MAGENTA)
       if (more == 0) return
       more--
       if (!byMessage) invalidate()

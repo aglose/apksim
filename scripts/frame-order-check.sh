@@ -2,11 +2,15 @@
 # A frame's drawing comes before the messages posted while the frame ran (issue 1079), in the running instance of the
 # test app at PORT: opens apksim://frame-order and reads the order its buttons print. scripts/ci-smoke.sh runs it in
 # the Linux image; FrameOrderTest checks the same in a test run.
-#   scripts/frame-order-check.sh PORT
+# A view that such a message moves is in every frame shown: at one frame a second, shots taken around the move are all
+# the picture from before it.
+#   scripts/frame-order-check.sh PORT [DIR]   DIR: where the instance writes its shots (the image: /work)
 set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)" PORT="$1"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)" PORT="$1" DIR="${2:-}"
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
-status=0
+status=0 TMP=""
+[[ -n "$DIR" ]] || { TMP="$(mktemp -d)"; DIR="$TMP"; }
+trap '[[ -z "$TMP" ]] || rm -rf "$TMP"' EXIT
 # after BUTTON WANTED: a tap on BUTTON prints "order: WANTED".
 after() {
   local got
@@ -21,4 +25,22 @@ after 'Draw' 'frame, draw, message'
 # A view that asks for its next draw while it is drawn, or from a message it posts then, is drawn once a frame.
 after 'Animate' 'frame, draw, frame, draw, frame, draw, frame'
 after 'Step' 'frame, draw, message, frame, draw, message, frame, draw, frame'
+# The frame that posted the message stays on screen for a second here.
+fps="$(drive maxfps | tail -1 | grep -oE '[0-9.]+$')"
+drive 'back' 'open apksim://frame-order?move=1' 'wait 1500' 'maxfps 1' 'wait 500' "shot $DIR/frame-order-0.png" >/dev/null
+shots=0 order='order: none'
+while (( shots < 100 )); do
+  out="$(drive "shot $DIR/frame-order-1.png" nodes "diff $DIR/frame-order-0.png $DIR/frame-order-1.png" 'wait 50')"
+  order="$(grep -oE 'order: [a-z, ]*[a-z]' <<<"$out")"
+  [[ "$order" == 'order: none' ]] || break  # the label has changed the picture by now
+  shots=$((shots + 1))
+  grep -qE 'pixels=0 ' <<<"$out" \
+    || { echo "frame-order-check: a frame without the moved view: $(grep 'pixels=' <<<"$out")" >&2; status=1; break; }
+done
+drive "maxfps ${fps:-120}" >/dev/null
+echo "Move: $order, $shots shots"
+if (( status == 0 )) && { [[ "$order" != 'order: frame, draw, message, '* ]] || (( shots < 5 )); }; then
+  echo "frame-order-check: the view was not moved after its frame, or too few shots saw it" >&2
+  status=1
+fi
 exit "$status"

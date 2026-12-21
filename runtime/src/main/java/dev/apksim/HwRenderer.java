@@ -139,31 +139,52 @@ final class HwRenderer {
     }
   }
 
-  /** The windows recorded in their own traversals since the last frame, with their display lists. */
+  /**
+   * The windows recorded in their own traversals since the last frame, with their display lists; null for one that has
+   * a hole in it by now ({@link #lost}).
+   */
   private final java.util.Map<View, RenderNode> recorded = new java.util.WeakHashMap<>();
 
   /** Records a window's display list in its traversal ({@link Host#recordIfRunning}), for the next frame to show. */
   void record(View root) {
-    DrawingTime.stamp(root);
-    recorded.put(root, displayList(root));
+    recorded.put(root, recordNow(root));
   }
 
   /** Whether the window was recorded in its traversal and no frame has shown that yet. */
-  boolean recorded(View root) {
+  boolean awaitsFrame(View root) {
     return recorded.containsKey(root);
+  }
+
+  /** Whether a frame shows the window as its traversal recorded it. */
+  boolean recorded(View root) {
+    return recorded.get(root) != null;
+  }
+
+  /**
+   * A view of the window lost its display list (it was removed, moved to another parent or hidden), which the window's
+   * recording refers to: shown as it is, the frame would have a hole there and the rest of the window as before the
+   * change. The frame records the window again.
+   */
+  void lost(View root) {
+    if (recorded.containsKey(root)) recorded.put(root, null);
+  }
+
+  private RenderNode recordNow(View root) {
+    dev.apksim.gpu.TrackedRuntimeShader.recording();
+    DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
+    return displayList(root);
   }
 
   /**
    * What a frame draws of the window: the recording its traversal made, else one made now. A window recorded in its
    * traversal is not recorded again when it is dirty by now (a view that invalidates itself in its onDraw, or a message
    * that ran since): its views would draw twice a frame, and an animation that steps in onDraw run at twice its speed.
-   * That change has the next traversal, as on a device.
+   * That change has the next traversal, as on a device. Except one that took a view's display list ({@link #lost}).
    */
   private RenderNode recording(View root) {
     RenderNode node = recorded.get(root);
     if (node != null && node.hasDisplayList() && node.getWidth() == root.getWidth() && node.getHeight() == root.getHeight()) return node;
-    DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
-    return displayList(root);
+    return recordNow(root);
   }
 
   /**

@@ -18,8 +18,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   good: the owner's app grew ~16 MB per visit to a shader screen). One shader drawn at several places in a frame (a
   shared RuntimeShader whose uniforms change between cards) gets a slot per draw site, keyed by the RenderNode and
   its draw's order in the frame, each with two bitmaps (HWUI may still be drawing the last frame's); past 32 draw sites
-  of one shader in a frame, and in test runs past 32 draws (no frame boundary moves slots on), HWUI's CPU shader
-  draws the rest. A software Canvas (`Canvas(bitmap)`) draws at once and shares one bitmap per shader; a Picture's canvas,
+  of one shader in a window, and in test runs past 32 draws (nothing moves slots on), HWUI's CPU shader
+  draws the rest. The slots are free again at each recording of a window (`TrackedRuntimeShader.recording`), not at each
+  frame: a window is recorded in its traversal, and `fast-drag` runs ~40 of those before a frame, `lazyRaster` any
+  number; each took a new slot, waiting for the GPU, and then the CPU drew (`gpu-check.py --metal`). A software Canvas (`Canvas(bitmap)`) draws at once and shares one bitmap per shader; a Picture's canvas,
   which records for later, goes to the CPU. A node that does not clip to its bounds is not clipped to them (a glow past
   a card's edge), but a clip the app set inside it still bounds the shaded area (a clip that contains the node's
   bounds, mapped back through the canvas matrix, counts as none); strokes are padded by half their width times the miter limit or sqrt(2) for square caps.

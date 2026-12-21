@@ -87,8 +87,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   otherwise draw twice a frame. That change has the next vsync's traversal. A window dirtied outside a traversal is
   recorded by `render` as before. Checked by `scripts/frame-order-check.sh` on `apksim://frame-order` (`ci-smoke.sh`) and, in
   a test run, which always drew in the traversal, by `FrameOrderTest`. Not compared with a device here: the issue's log
-  from an emulator gives the order for the text. A message that removes a view right after the frame still shows in
-  that frame (its display list goes with it), one frame early, as before.
+  from an emulator gives the order for the text. A message that removes, moves or hides a view before the loop renders
+  discards that view's display list, which the recording refers to: the frame had a hole where the view was, and the
+  rest of the window as before the message. `View.cleanupDraw` tells `ViewRootImpl.cancelInvalidate`, and through it
+  `HwRenderer.lost`, so `render` records that window again: the change shows one frame early, and the views it dirtied
+  draw a second time in that frame, as before 1079. A device shows the frame as it was before the message.
 - `Host.dispatchOnDraw`: each window about to be drawn (in its traversal, or by `render`) gets `ViewTreeObserver.dispatchOnDraw`, as from
   ViewRootImpl.draw, which never reaches its own call here (its surface is not valid). Without it `OnDrawListener`s
   never ran, and androidx's ComponentActivity, whose `FullyDrawnReporter` (`ReportDrawnWhen`) waits for one, never

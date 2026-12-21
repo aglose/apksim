@@ -46,6 +46,17 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
   }
 
   /**
+   * Called by View.cleanupDraw alone, once it has discarded the display list of a view that is detached or hidden: a
+   * recording of the window that no frame has shown yet refers to it ({@link Host#displayListLost}).
+   */
+  @Implementation
+  protected void cancelInvalidate(View view) {
+    org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "cancelInvalidate",
+        ClassParameter.from(View.class, view));
+    if (!TestActivities.testRun()) Host.displayListLost(realObject.getView());
+  }
+
+  /**
    * In a running instance, the frame a relayout (or a resize) gives the window is moved to where Host shows it, so
    * that AttachInfo's window position, which ViewRootImpl copies from it, and with it getLocationOnScreen and
    * accessibility's boundsInScreen, are the screen's from the traversal on: Robolectric's window session places a window

@@ -2571,7 +2571,7 @@ public class Host {
     int n = 0;
     for (View r : roots) {
       if (!HwRenderer.drawn(r)) continue;
-      if (r.isDirty() || hw.recorded(r) || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
+      if (r.isDirty() || hw.awaitsFrame(r) || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
       n++;
     }
     return n != lastDrawn.size();
@@ -2599,6 +2599,13 @@ public class Host {
     root.getViewTreeObserver().dispatchOnDraw();
     h.hw.record(root);
     h.hw.recordNanos += System.nanoTime() - start;
+  }
+
+  /** A view of this window lost its display list ({@link HwRenderer#lost}), perhaps since its traversal recorded it. */
+  static void displayListLost(View root) {
+    Host h = current;
+    if (h == null || h.hw == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
+    h.hw.lost(root);
   }
 
   /** Where a window sits on screen, from its layout params (the window manager's job on a device). */

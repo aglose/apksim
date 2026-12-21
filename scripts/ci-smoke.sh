@@ -502,7 +502,7 @@ drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | ta
 # (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
 # layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
 # and a view that asks for its next draw from onDraw is drawn once a frame.
-"$ROOT/scripts/frame-order-check.sh" "$PORT" || exit 1
+"$ROOT/scripts/frame-order-check.sh" "$PORT" /work || exit 1
 drive 'back' >/dev/null
 # A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479). Headless
 # carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
