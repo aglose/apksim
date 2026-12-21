@@ -10,6 +10,7 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.Signature
 import java.security.cert.CertificateFactory
+import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -155,16 +156,48 @@ class KeyStoreTest {
       assertArrayEquals(cert.publicKey.encoded, certEntry.trustedCertificate.publicKey.encoded)
 
       // Replaces the entry above; the certificate itself comes back, not only its public key.
-      val x509 = CertificateFactory.getInstance("X.509")
-        .generateCertificate(ByteArrayInputStream(Base64.getDecoder().decode(TRUSTED_CERT)))
-      ks.setEntry(certAlias, KeyStore.TrustedCertificateEntry(x509), null)
-      assertEquals(x509, (ks.getEntry(certAlias, null) as KeyStore.TrustedCertificateEntry).trustedCertificate)
+      val trusted = x509(Base64.getDecoder().decode(TRUSTED_CERT))
+      ks.setEntry(certAlias, KeyStore.TrustedCertificateEntry(trusted), null)
+      assertEquals(trusted, (ks.getEntry(certAlias, null) as KeyStore.TrustedCertificateEntry).trustedCertificate)
     } finally {
       ks.deleteEntry(secretAlias)
       ks.deleteEntry(pairAlias)
       ks.deleteEntry(certAlias)
     }
   }
+
+  @Test
+  fun androidKeyStorePrivateKeyKeepsItsCertificateChainAndIsFoundByIt() {
+    val alias = "apksim_chain"
+    val renewedAlias = "apksim_chain_renewed"
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    try {
+      val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+      val issuer = x509(Base64.getDecoder().decode(TRUSTED_CERT))
+      // Two certificates for the pair's key, as before and after a renewal: the test certificate with that key in place
+      // of its own, and another name. The signatures no longer fit, which the keystore does not check.
+      val first = x509(replaced(issuer.encoded, issuer.publicKey.encoded, pair.public.encoded))
+      val renewed = x509(replaced(first.encoded, "standalone".toByteArray(), "renewed123".toByteArray()))
+
+      ks.setEntry(alias, KeyStore.PrivateKeyEntry(pair.private, arrayOf(first, issuer)), null)
+      ks.setKeyEntry(renewedAlias, pair.private, null, arrayOf(renewed))
+
+      assertArrayEquals(arrayOf(first, issuer), (ks.getEntry(alias, null) as KeyStore.PrivateKeyEntry).certificateChain)
+      assertArrayEquals(arrayOf(first, issuer), ks.getCertificateChain(alias))
+      assertEquals(alias, ks.getCertificateAlias(first))
+      assertEquals(renewedAlias, ks.getCertificateAlias(renewed))
+      assertNull(ks.getCertificateAlias(issuer))
+    } finally {
+      ks.deleteEntry(alias)
+      ks.deleteEntry(renewedAlias)
+    }
+  }
+
+  private fun x509(der: ByteArray) = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der))
+
+  private fun replaced(bytes: ByteArray, old: ByteArray, new: ByteArray) =
+    String(bytes, Charsets.ISO_8859_1).replace(String(old, Charsets.ISO_8859_1), String(new, Charsets.ISO_8859_1))
+      .toByteArray(Charsets.ISO_8859_1)
 
   private companion object {
     /** A self-signed EC certificate made for this test, CN=standalone.example. */
