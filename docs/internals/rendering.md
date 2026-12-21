@@ -187,8 +187,10 @@ keeping the existing HWUI pipeline and loading graphics libraries only when need
    stale posts after detach. Stress resize, context loss and teardown alongside video playback.
 3. **Expose EGL and GLES to APK libraries.** Route ELF imports, dynamic lookup and
    `eglGetProcAddress` through the same backend as Java. Adapt window configs and swaps, share
-   thread-local current context state across JNI (issue 897) and preserve the Mac serialization
-   and wait rules above. Test a Java-bound context from C and a native-created one. Run the
+   thread-local current context state across JNI and preserve the Mac serialization and wait
+   rules above. Check that native `glGetIntegerv(GL_NUM_EXTENSIONS)` and `glGetStringi` see the
+   current context (issue 897). Test both Java-bound and native-created contexts. Trace
+   `eglCreateImageKHR` and `eglDestroyImageKHR` when an app uses EGL images. Run the
    existing offscreen, WebRTC and concurrent context checks on the applicable hosts.
 4. **Measure presentation separately.** The [HWUI experiment](hwui-gpu-spike.md) measured
    9–11 ms for ANGLE readback in a different workload. Measure the new path against the 8.33 ms
@@ -198,7 +200,9 @@ keeping the existing HWUI pipeline and loading graphics libraries only when need
    path. Check unrelated launches and UI suites against the same build without the change.
 5. **Validate Flutter release APKs.** The [Mac import baseline at 2e2d5714](https://github.com/aglose/apksim/blob/2e2d5714fc66f72a5308080ae029a87da79b9f44/scripts/corpus-baseline.json)
    lists the same 7 missing window, 19 EGL and 105 GL imports for `libflutter.so` in LocalSend,
-   Trudido, Sossoldi and TU Expense. Trace calls actually reached. Keep the [loader diagnostic](native.md)
+   Trudido, Sossoldi and TU Expense. Trace calls actually reached. Track missing
+   `inotify_*` calls in all four engines and `__poll_chk` in LocalSend and TU Expense
+   separately from graphics. Keep the [loader diagnostic](native.md)
    when native EGL is unavailable. Exercise assets, fonts, Dart startup, Host-driven vsync, text,
    scrolling and accessibility in a small fixture, then rerun all four pinned journeys.
 

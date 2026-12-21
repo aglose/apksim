@@ -98,6 +98,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - Native GLES and audio (OpenSL ES/AAudio) are not implemented. A library linked against them loads with stubs (but
   `libflutter.so` needing `libEGL.so` is refused), and `dlopen` of OpenSL ES or AAudio returns NULL, as on a device
   without them. `dlopen` of EGL and GLES still gives a handle, where only `glGetString` and `eglGetCurrentContext`
-  answer (native.md). Java AudioTrack plays (see "Video").
+  answer (native.md). See the [visible GLES and native EGL plan](rendering.md#visible-gles-and-native-egl-plan).
+  Java AudioTrack plays (see "Video").
 - Real mouse and keyboard in the window were first used by the owner on 2026-11-02. Scripted input goes through
   `--control` instead.
