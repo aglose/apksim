@@ -144,7 +144,7 @@ static NSRunningApplication *launchedOver;  // the app that was frontmost when t
 // with no vsync from a hidden window Host paces on its 120 Hz grid). A click on the Dock icon shows it, focused.
 enum { WIN_FRONT = 0, WIN_NOFOCUS, WIN_BACKGROUND, WIN_MINIMIZED, WIN_HIDDEN, WIN_CANVAS };
 static NSString *canvasOwner;
-static BOOL restoreCanvasWindow, canvasPreview;
+static BOOL restoreCanvasWindow, canvasPreview, shareCanvasPreview;
 static void presentCanvasSheets(void);
 static BOOL hideWhenDeminiaturized, minimizeWhenUnhidden;
 static void applyWindowMode(int mode) {
@@ -236,7 +236,7 @@ static void setZoom(int how);
 // activated, and becomes a regular one here; should it be active anyway, it hands activation back.
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   if (launchMode == WIN_CANVAS) {
-    canvasJoin(canvasOwner, simWindow, ^(BOOL show) {
+    canvasJoin(canvasOwner, simWindow, shareCanvasPreview, ^(BOOL show) {
       if (show || simWindow.visible || simWindow.miniaturized || NSApp.hidden) applyWindowMode(show ? WIN_FRONT : WIN_HIDDEN);
     }, canvasPreview ? ^IOSurfaceRef(long *serial) {
       *serial = commits;
@@ -794,12 +794,14 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   if (mode == WIN_FRONT) applyWindowMode(mode);
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown, jboolean preview) {
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCanvas(JNIEnv *env, jclass c, jstring owner, jboolean shown,
+                                                                     jboolean preview, jboolean share) {
   const jchar *u = (*env)->GetStringChars(env, owner, NULL);
   canvasOwner = [NSString stringWithCharacters:u length:(NSUInteger)(*env)->GetStringLength(env, owner)];
   (*env)->ReleaseStringChars(env, owner, u);
   restoreCanvasWindow = shown;
   canvasPreview = preview;
+  shareCanvasPreview = share;
 }
 
 // Before nativeOpen: the window opens floating (--float-on-top).

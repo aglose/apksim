@@ -34,7 +34,7 @@ Activities receive the exact configuration change they would on a device: they r
 
 ## Find a running instance {#canvas}
 
-Mac launches start in the **apksim canvas** by default. Click the stack icon in the menu bar to see live previews of your running apps. The number beside the icon counts the simulators. Scroll to see more runs.
+Mac launches start in the **apksim canvas** by default. Click the stack icon in the menu bar to see your running apps. By default, only the simulator hosting the menu shows a live preview. The others say **Preview off** and still support Show and Hide. The number beside the icon counts the simulators. Scroll to see more runs.
 
 - **Show** brings a simulator forward and tucks the others away. Click anywhere in its row, including the preview.
 - **Hide** returns that window to the canvas. You can also use the red close button or **Window → Return to Canvas** (⌘W).
@@ -54,11 +54,15 @@ APKSIM_OWNER="Checkout flow" apksim app-debug.apk
 
 The menu runs in one of the instances and uses local messaging within your Mac login session. Keep sensitive details out of the labels. Labels describe the launch. They grant no control rights and don't change when another tool connects. Older builds use a separate menu.
 
-**Preview privacy.** The canvas reads frames directly from the simulator, so macOS Screen Recording permission does not protect these images. The menu keeps previews in memory and discards them when you close it. Another process running under your Mac account could impersonate the menu and request previews even when the popover is closed. For a sensitive run, disable previews at launch. Show and Hide still work.
+**Preview privacy.** The first simulator usually hosts the menu. If it quits, another running simulator takes over. With the default `local` setting, each simulator can display its own frames while hosting and never sends them to another process.
+
+To let a specific run share its preview with another simulator hosting the menu, opt in when starting that run. Setting this on the host alone can’t enable previews for other runs.
 
 ```bash
-APKSIM_CANVAS_PREVIEW=0 apksim app-debug.apk
+APKSIM_CANVAS_PREVIEW=1 apksim app-debug.apk
 ```
+
+Only opt in if you trust other processes under your Mac account. Another process could impersonate the menu and request shared frames without macOS Screen Recording permission. The menu keeps images in memory and discards them when closed. Use `APKSIM_CANVAS_PREVIEW=0` to disable even the local preview for a run.
 
 Use `--headless` to skip the menu and window entirely, or `--window front` to open a standalone window immediately. A saved [window mode](devices-and-launch-options.md) still applies. Instrumented tests stay headless unless you explicitly pass `--window MODE`. Use `--window canvas` to put a test viewer in the menu.
 

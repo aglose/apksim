@@ -242,6 +242,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --avd-wipe ID                 its last Wipe Data: the app's data is erased once per ID
   --headless, --window canvas|front|nofocus|background|minimized|hidden
                                 canvas (Mac default) waits in the menu bar. APKSIM_OWNER labels the launch.
+                                APKSIM_CANVAS_PREVIEW=local (default), 1 to share this preview, 0 for none.
                                 With --instrument, type --window MODE to watch the tests.
   --float-on-top                keep the Mac window above other apps' windows (Window > Float on Top)
   --network record|replay FILE, --network-profile offline|3g|lossy
@@ -1067,7 +1068,7 @@ fi
 OWNER=${OWNER//[[:cntrl:]]/ }
 EXTRA+=("-Dapksim.owner=${OWNER:0:64}")
 # Always pass the preview policy, even on a warm hand-off from a caller with a different setting.
-EXTRA+=("-Dapksim.canvasPreview=${APKSIM_CANVAS_PREVIEW:-1}")
+EXTRA+=("-Dapksim.canvasPreview=${APKSIM_CANVAS_PREVIEW:-local}")
 # A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
 # window that only watches (TestRecorder's frames; issue 881, docs/instrumentation-tests.md).
 [[ -n "${TEST_RUN:-}" && -n "$TYPED_WINDOW" && -n "${WINDOW_MODE:-}" ]] && EXTRA+=("-Dapksim.testWindow=$WINDOW_MODE")

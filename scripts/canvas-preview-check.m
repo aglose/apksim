@@ -30,11 +30,13 @@ int main(int argc, char **argv) {
       (id)kIOSurfaceBytesPerElement:@4});
     assert(surface);
     __block long serial = 1;
-    canvasJoin(child ? @"Peer" : @"Host", window, ^(BOOL show) {
+    BOOL share = argc > 2;
+    canvasJoin(child ? @"Peer" : @"Host", window, share, ^(BOOL show) {
       window.shown = show;
       serial++;
       canvasChanged();
     }, ^IOSurfaceRef(long *value) {
+      assert(!child || share);  // A local-only peer must never read the surface for the host.
       *value = serial;
       return surface;
     });
@@ -53,8 +55,28 @@ int main(int argc, char **argv) {
     assert(name && [name isEqual:serviceNameAt(path)]);
     assert(chmod(path.fileSystemRepresentation, 0644) == 0 && !serviceNameAt(path));
     unlink(path.fileSystemRepresentation);
-    NSTask *peer = [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@(argv[0])]
-                       arguments:@[service] error:nil terminationHandler:nil];
+    NSURL *executable = [NSURL fileURLWithPath:@(argv[0])];
+    NSTask *privatePeer = [NSTask launchedTaskWithExecutableURL:executable arguments:@[service]
+                                    error:nil terminationHandler:nil];
+    assert(privatePeer);
+    until(^BOOL{ return instances.count == 2; });
+    [menu prepareRows];
+    CanvasRow *privateRow = [menu valueForKey:@"rows"][peers.allKeys.firstObject];
+    assert(privateRow && ![privateRow.info[@"preview"] boolValue]);
+    // Bypass the menu's own check. Show travels on the same port and confirms the request was processed.
+    long previous = -1;
+    assert(sendMessage((__bridge CFMessagePortRef)peers.allValues.firstObject, Sample,
+                       [NSData dataWithBytes:&previous length:sizeof(previous)]));
+    [privateRow performClick:nil];
+    until(^BOOL{ return [privateRow.info[@"shown"] boolValue]; });
+    assert(!privateRow.picture);
+    [menu clearPreviews];
+    [privatePeer terminate];
+    [privatePeer waitUntilExit];
+    until(^BOOL{ return instances.count == 1; });
+
+    NSTask *peer = [NSTask launchedTaskWithExecutableURL:executable arguments:@[service, @"share"]
+                             error:nil terminationHandler:nil];
     assert(peer);
     until(^BOOL{ return instances.count == 2; });
     [menu prepareRows];
@@ -78,7 +100,7 @@ int main(int argc, char **argv) {
     [menu displayPicture:data];
     header.width = 42;
     [menu displayPicture:[NSData dataWithBytes:&header length:sizeof(header)]];
-    assert(local.serial == 1 && local.picture);
+    assert(local.serial == serial && local.picture);
     [remoteRow performClick:nil];
     until(^BOOL{ return [remoteRow.info[@"shown"] boolValue]; });
     [menu sample];

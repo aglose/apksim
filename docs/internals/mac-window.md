@@ -15,9 +15,11 @@ gets a menu of its own. An instance that finds the host busy retries without cre
 
 The v2 service has its own random name in a user-only file in the Darwin user temporary directory. The beam profile
 denies reading it. This keeps frames off the old public label service. It does not authenticate the host against
-other processes running as the same user. A process under the same account could pose as the host and request
-frames without Screen Recording permission. `APKSIM_CANVAS_PREVIEW=0` leaves the frame callback nil, so even
-a direct request gets no picture. Older builds form a separate menu. A launch sends its owner, title,
+other processes running as the same user. A process under the same account could pose as the host. By default (`local`)
+only the host samples its own display. A peer gaining the menu can then preview itself. Only
+`APKSIM_CANVAS_PREVIEW=1` on the sending instance allows it to advertise a remote preview and answer Sample.
+Neither a direct request nor opting in on the host can change another instance's policy. Shared frames do not
+require Screen Recording permission. Setting 0 leaves the frame callback nil, disabling even local previews. Older builds form a separate menu. A launch sends its owner, title,
 PID, visibility and pending bit. Only while open, a common-mode timer samples visible rows every 200 ms, asking
 for changes since the last commit seen. Each instance scales the current BGRA IOSurface directly with vImage
 to at most 248 × 304 pixels. No work on the frame path, control port, disk images, window capture, system overlays

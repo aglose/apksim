@@ -12,7 +12,7 @@ static NSWindow *simulator;
 static void (^present)(BOOL);
 static IOSurfaceRef (^screen)(long *);
 static NSStatusItem *status;
-static BOOL waiting, pending;
+static BOOL waiting, pending, sharePreview;
 static NSDictionary *lastAnnouncement;
 static NSMutableDictionary<NSString *, NSDictionary *> *instances;
 static NSMutableDictionary<NSString *, id> *peers;  // retained CFMessagePortRefs
@@ -83,7 +83,8 @@ static BOOL sendMessage(CFMessagePortRef port, SInt32 op, NSData *data) {
 
 static NSDictionary *details(void) {
   return @{@"id":identity, @"owner":launcher, @"title":simulator.title, @"pid":@(getpid()),
-           @"preview":@(screen != nil), @"waiting":@(waiting), @"shown":@(simulator.visible && !simulator.miniaturized && !NSApp.hidden)};
+           @"preview":@(screen && (status || sharePreview)),
+           @"waiting":@(waiting), @"shown":@(simulator.visible && !simulator.miniaturized && !NSApp.hidden)};
 }
 
 static void choose(NSString *chosen) {
@@ -422,7 +423,8 @@ static CFDataRef receive(CFMessagePortRef port, SInt32 op, CFDataRef data, void 
   NSData *body = (__bridge NSData *)data;
   if (port == inbox) {
     if (op == Show || op == Hide) present(op == Show);
-    if (op == Sample && host && body.length == sizeof(long)) {
+    // Only this launch can authorize sending pixels. A host's request cannot enable sharing.
+    if (op == Sample && sharePreview && host && body.length == sizeof(long)) {
       long previous;
       [body getBytes:&previous length:sizeof(previous)];
       NSData *picture = thumbnail(previous);
@@ -512,12 +514,13 @@ static void connectMenu(void) {
   }];
 }
 
-void canvasJoin(NSString *owner, NSWindow *window, void (^show)(BOOL), IOSurfaceRef (^frame)(long *)) {
+void canvasJoin(NSString *owner, NSWindow *window, BOOL share, void (^show)(BOOL), IOSurfaceRef (^frame)(long *)) {
   identity = NSUUID.UUID.UUIDString;
   launcher = owner;
   simulator = window;
   present = [show copy];
   screen = [frame copy];
+  sharePreview = share;
   connectMenu();
 }
 
@@ -526,5 +529,6 @@ NSString *canvasState(void) {
   NSString *role = status ? [NSString stringWithFormat:@", canvas menu (%lu)%@", (unsigned long)instances.count,
                                          pending ? @", needs input" : @""]
                           : host ? @", canvas member" : @", canvas connecting";
-  return screen ? role : [role stringByAppendingString:@", preview off"];
+  if (!screen) return [role stringByAppendingString:@", preview off"];
+  return sharePreview ? [role stringByAppendingString:@", preview shared"] : [role stringByAppendingString:@", preview local"];
 }

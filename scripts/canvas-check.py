@@ -76,12 +76,14 @@ with tempfile.TemporaryDirectory(dir=ROOT / "work") as tmp:
         args = ["--camera", "fake", "--permissions", "ask"]
         runs = [launch("first", *args, CODEX_THREAD_ID="sample-12345678", T3CODE_THREAD_ID="thread-87654321"),
                 launch("second", *args, APKSIM_OWNER="Second run", APKSIM_CANVAS_PREVIEW="0"),
-                launch("third", *args, CLAUDECODE="1", CODEX_THREAD_ID="", CODEX_SESSION_ID="",
+                launch("third", *args, APKSIM_CANVAS_PREVIEW="1", CLAUDECODE="1", CODEX_THREAD_ID="", CODEX_SESSION_ID="",
                        CLAUDE_CODE_SESSION_ID="session-01234567")]
         a, b, c = [ready(*run) for run in runs]
         live = dict(zip((a, b, c), runs))
         host = menu(live)
-        assert "preview off" in command(b, "window") and "preview off" not in command(a, "window")
+        assert "preview local" in command(a, "window")
+        assert "preview off" in command(b, "window")
+        assert "preview shared" in command(c, "window")
         listing = subprocess.check_output([sys.executable, ROOT / "scripts/ctl.py", "list"], env=env, text=True)
         for port, owner in [(a, "T3 Code / Codex #87654321"), (b, "Second run"), (c, "Claude Code #01234567")]:
             assert any(f"port {port} " in row and f"[{owner}]" in row for row in listing.splitlines()), owner

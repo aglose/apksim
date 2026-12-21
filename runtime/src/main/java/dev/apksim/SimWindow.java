@@ -325,11 +325,12 @@ final class SimWindow {
 
   private static native void nativeOpen(int w, int h, float scale, String title, int xOffset, int mode);
 
-  private static native void nativeCanvas(String owner, boolean shown, boolean preview);
+  private static native void nativeCanvas(String owner, boolean shown, boolean preview, boolean sharePreview);
 
   private static void openWindow(int w, int h, float scale, String title, int mode) {
     if (mode == CANVAS) {
-      nativeCanvas(owner(), Restarts.canvasShown(), "1".equals(System.getProperty("apksim.canvasPreview", "1")));
+      String preview = System.getProperty("apksim.canvasPreview", "local");
+      nativeCanvas(owner(), Restarts.canvasShown(), !"0".equals(preview), "1".equals(preview));
       if (!Boolean.getBoolean("apksim.quiet")) {
         System.err.println("[apksim] Choose this instance from the stack icon in the Mac menu bar (" + owner() + ")");
       }
