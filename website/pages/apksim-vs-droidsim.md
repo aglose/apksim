@@ -21,7 +21,7 @@ The commands differ, so both can be installed on one Mac.
 | | This project | Google's simulator |
 |---|---|---|
 | **Command** | `apksim` | `android`, with `apksim` as a subcommand |
-| **Installed with** | `brew install apksim` from the `aglose/apksim` tap, or this project's install script ([Installation](installation.md)) | Google's Android CLI: `brew install android-cli` from the `android/tap` tap, or Google's install script |
+| **Installed with** | `brew install aglose/apksim/apksim`, or this project's install script ([Installation](installation.md)) | Google's Android CLI: `brew install android-cli` from the `android/tap` tap, or Google's install script |
 | **Is it installed?** | `command -v apksim` | `command -v android` |
 | **What it says it is** | `apksim --version` prints `apksim` and the release, for example `apksim 0.92.1` (a source checkout prints its folder instead) | `ANDROID_CLI_APKSIM=1 android apksim -- version` prints a line that starts with droidsim and its version |
 

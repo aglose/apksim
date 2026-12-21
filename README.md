@@ -19,9 +19,7 @@ apksim is an open-source Android simulator (Apache 2.0). It runs unmodified APKs
 Install with Homebrew, then point apksim at your APK.
 
 ```bash
-brew tap aglose/apksim
-brew trust aglose/apksim
-brew install apksim
+brew install aglose/apksim/apksim
 apksim app-debug.apk
 ```
 

@@ -12,9 +12,7 @@ Go from zero to running an Android APK on your Apple Silicon Mac, driving it fro
 === "Homebrew"
 
     ```bash
-    brew tap aglose/apksim
-    brew trust aglose/apksim      # once: Homebrew 7 loads casks only from trusted taps
-    brew install apksim
+    brew install aglose/apksim/apksim      # Homebrew asks once to trust this cask
     ```
 
 === "Install script"

@@ -38,7 +38,7 @@ bp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bp)
 OK = True
 # What the card must say: the README's install line, then the launchd agent (website/pages/beam.md).
-COMMANDS = "brew tap aglose/apksim && brew trust aglose/apksim && brew install apksim\napksim beam install"
+COMMANDS = "brew install aglose/apksim/apksim && apksim beam install"
 # Drawn, not just without its hidden attribute: the card is a flex .card, shown whatever the attribute says unless the
 # page's [hidden] rule hides it.
 SHOWN = 'document.getElementById("getMac").checkVisibility()'

@@ -891,8 +891,9 @@ store), which the agent uses only for addresses its owner allowed (`apksim beam 
 
 `--offer-install` (needs `--allow-beam`; off by default) also shows how to get apksim to a visitor who has none: a
 public server where people try an app before installing anything is where they would want to go on on their own Mac
-(120 fps, adb, offline). The page shows a "Run it on your Mac" card, with the README's install commands (`brew tap
-aglose/apksim && brew trust aglose/apksim && brew install apksim`, then `apksim beam install`) and a Copy button, when
+(120 fps, adb, offline). The page shows a "Run it on your Mac" card, with the README's install commands (`brew install
+aglose/apksim/apksim && apksim beam install`, one line: Homebrew's trust prompt reads single keys, so a second pasted
+line could answer it) and a Copy button, when
 all of these hold: the browser says it runs on a Mac (not one that says it is Intel), it is one where beam is offered
 (it knows the `loopback-network` permission, and the visitor has not refused it), no agent of a protocol in common has
 answered, and a session on the server has shown frames for 20 s (or at once, when the visitor picks "On this Mac" and no

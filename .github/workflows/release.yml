@@ -20,7 +20,7 @@
 #   and make the draft only once both images passed every leg and the Mac package passed notarization and verification.
 # - Publishing the draft (by hand, after reading its notes) moves :latest to it (`image-latest`) and runs `tap`, which
 #   writes packaging/homebrew/apksim.rb with the release's version and checksum into the aglose/homebrew-apksim tap, so
-#   `brew tap aglose/apksim`, `brew trust aglose/apksim` and `brew install apksim` get it. It pushes with the
+#   `brew install aglose/apksim/apksim` gets it. It pushes with the
 #   TAP_DEPLOY_KEY secret, the private half of a deploy key with write access to that repository only, and is skipped
 #   without one. The image package must be public once (its settings on GitHub) for other repositories' CI to pull it
 #   without a token.
