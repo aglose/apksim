@@ -49,8 +49,8 @@ import javax.crypto.spec.SecretKeySpec;
  */
 final class SimKeyStore {
   private static final Map<String, Key> KEYS = new TreeMap<>();
-  /** A trusted certificate as the app gave it, or a {@link KeyCertificate} for a private key's public half. */
-  private static final Map<String, Certificate> CERTS = new TreeMap<>();
+  /** A trusted certificate, or a private key's chain with its own first: a lone {@link KeyCertificate} for a generated pair. */
+  private static final Map<String, Certificate[]> CERTS = new TreeMap<>();
   private static Path file;
 
   private SimKeyStore() {}
@@ -92,22 +92,28 @@ final class SimKeyStore {
       System.err.println("[apksim] keystore file unreadable, starting empty: " + e);
       return;
     }
+    Base64.Decoder b64 = Base64.getDecoder();
     for (String alias : p.stringPropertyNames()) {
       try {
-        String[] v = p.getProperty(alias).split(":", 3);  // kind:algorithm or certificate type:base64 (private keys also carry public)
-        byte[] bytes = Base64.getDecoder().decode(v[2].split(",")[0]);
+        // kind:algorithm or certificate type:base64; a private key's public key follows it, then its certificates if it has any
+        String[] v = p.getProperty(alias).split(":", 3);
+        String[] parts = v[2].split(",");
+        byte[] bytes = b64.decode(parts[0]);
         switch (v[0]) {
           case "secret" -> KEYS.put(alias, new SecretKeySpec(bytes, v[1]));
           case "private" -> {
             KeyFactory f = KeyFactory.getInstance(v[1]);
-            PublicKey pub = f.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(v[2].split(",")[1])));
-            KEYS.put(alias, f.generatePrivate(new PKCS8EncodedKeySpec(bytes)));
-            CERTS.put(alias, new KeyCertificate(pub));
+            PrivateKey key = f.generatePrivate(new PKCS8EncodedKeySpec(bytes));
+            Certificate[] chain = parts.length > 2 ? new Certificate[parts.length - 2]
+                : new Certificate[] {new KeyCertificate(f.generatePublic(new X509EncodedKeySpec(b64.decode(parts[1]))))};
+            for (int i = 2; i < parts.length; i++) chain[i - 2] = x509(b64.decode(parts[i]));
+            KEYS.put(alias, key);
+            CERTS.put(alias, chain);
           }
           case "public" ->
-            CERTS.put(alias, new KeyCertificate(KeyFactory.getInstance(v[1]).generatePublic(new X509EncodedKeySpec(bytes))));
-          case "cert" ->
-            CERTS.put(alias, CertificateFactory.getInstance(v[1]).generateCertificate(new ByteArrayInputStream(bytes)));
+            CERTS.put(alias, new Certificate[] {
+                new KeyCertificate(KeyFactory.getInstance(v[1]).generatePublic(new X509EncodedKeySpec(bytes)))});
+          case "cert" -> CERTS.put(alias, new Certificate[] {x509(bytes)});
           default -> {
             // Unknown entry from a newer format: skipped.
           }
@@ -119,42 +125,58 @@ final class SimKeyStore {
   }
 
   private static synchronized void save() {
+    Base64.Encoder b64 = Base64.getEncoder();
     Properties p = new Properties();
     KEYS.forEach((alias, k) -> {
-      String b64 = Base64.getEncoder().encodeToString(k.getEncoded());
-      if (k instanceof SecretKey) {
-        p.setProperty(alias, "secret:" + k.getAlgorithm() + ":" + b64);
-      } else {
-        Certificate cert = CERTS.get(alias);
-        if (cert != null) {
-          String pub = Base64.getEncoder().encodeToString(cert.getPublicKey().getEncoded());
-          p.setProperty(alias, "private:" + k.getAlgorithm() + ":" + b64 + "," + pub);
+      if (k instanceof SecretKey) p.setProperty(alias, "secret:" + k.getAlgorithm() + ":" + b64.encodeToString(k.getEncoded()));
+    });
+    try {
+      for (Map.Entry<String, Certificate[]> e : CERTS.entrySet()) {
+        Key key = KEYS.get(e.getKey());
+        Certificate cert = e.getValue()[0];
+        boolean bare = cert instanceof KeyCertificate;  // only a public key, which no CertificateFactory reads back
+        StringBuilder v = new StringBuilder();
+        if (key == null) {
+          v.append(bare ? "public:" + cert.getPublicKey().getAlgorithm() : "cert:" + cert.getType());
+          v.append(':').append(b64.encodeToString(cert.getEncoded()));
+        } else {
+          v.append("private:").append(key.getAlgorithm()).append(':').append(b64.encodeToString(key.getEncoded()));
+          v.append(',').append(b64.encodeToString(cert.getPublicKey().getEncoded()));
+          if (!bare) for (Certificate c : e.getValue()) v.append(',').append(b64.encodeToString(c.getEncoded()));
         }
+        p.setProperty(e.getKey(), v.toString());
       }
-    });
-    CERTS.forEach((alias, cert) -> {
-      if (KEYS.containsKey(alias)) return;
-      // A KeyCertificate is only a public key, which no CertificateFactory reads back.
-      String kind = cert instanceof KeyCertificate ? "public:" + cert.getPublicKey().getAlgorithm() : "cert:" + cert.getType();
-      try {
-        p.setProperty(alias, kind + ":" + Base64.getEncoder().encodeToString(cert.getEncoded()));
-      } catch (CertificateException e) {
-        System.err.println("[apksim] cannot save the certificate " + alias + ": " + e);
+      try (OutputStream out = Files.newOutputStream(file)) {
+        p.store(out, "apksim test keystore: keys in the clear");
       }
-    });
-    try (OutputStream out = Files.newOutputStream(file)) {
-      p.store(out, "apksim test keystore: keys in the clear");
-    } catch (IOException e) {
+    } catch (IOException | CertificateException e) {
       System.err.println("[apksim] cannot save the keystore: " + e);
     }
   }
 
-  private static synchronized void put(String alias, Key key, PublicKey pub) {
+  /** {@code chain} is null for a secret key. */
+  private static synchronized void put(String alias, Key key, Certificate[] chain) {
     ensureLoaded();
     KEYS.put(alias, key);
-    if (pub != null) CERTS.put(alias, new KeyCertificate(pub));
+    if (chain != null) CERTS.put(alias, chain);
     else CERTS.remove(alias);
     save();
+  }
+
+  private static Certificate x509(byte[] der) throws CertificateException {
+    return CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(der));
+  }
+
+  /** Our own copy of {@code certs}, as a reload reads them: one that would not come back is refused before the alias changes. */
+  private static Certificate[] readBack(Certificate... certs) throws KeyStoreException {
+    if (certs.length == 1 && certs[0] instanceof KeyCertificate) return new Certificate[] {certs[0]};
+    try {
+      Certificate[] own = new Certificate[certs.length];
+      for (int i = 0; i < own.length; i++) own[i] = x509(certs[i].getEncoded());
+      return own;
+    } catch (CertificateException e) {
+      throw new KeyStoreException(e);
+    }
   }
 
   // ---------------------------------------------------------------- JCA
@@ -216,8 +238,7 @@ final class SimKeyStore {
       if (entry instanceof KeyStore.SecretKeyEntry se) {
         put(alias, se.getSecretKey(), null);
       } else if (entry instanceof KeyStore.PrivateKeyEntry pe) {
-        Certificate[] chain = pe.getCertificateChain();
-        put(alias, pe.getPrivateKey(), chain != null && chain.length > 0 ? chain[0].getPublicKey() : null);
+        engineSetKeyEntry(alias, pe.getPrivateKey(), null, pe.getCertificateChain());
       } else if (entry instanceof KeyStore.TrustedCertificateEntry te) {
         engineSetCertificateEntry(alias, te.getTrustedCertificate());
       } else {
@@ -239,16 +260,17 @@ final class SimKeyStore {
 
     @Override
     public Certificate[] engineGetCertificateChain(String alias) {
-      Certificate c = engineGetCertificate(alias);
-      return c == null ? null : new Certificate[] {c};
+      synchronized (SimKeyStore.class) {
+        ensureLoaded();
+        Certificate[] chain = CERTS.get(alias);
+        return chain == null ? null : chain.clone();
+      }
     }
 
     @Override
     public Certificate engineGetCertificate(String alias) {
-      synchronized (SimKeyStore.class) {
-        ensureLoaded();
-        return CERTS.get(alias);
-      }
+      Certificate[] chain = engineGetCertificateChain(alias);
+      return chain == null ? null : chain[0];
     }
 
     @Override
@@ -257,8 +279,8 @@ final class SimKeyStore {
     }
 
     @Override
-    public void engineSetKeyEntry(String alias, Key key, char[] password, Certificate[] chain) {
-      put(alias, key, chain != null && chain.length > 0 ? chain[0].getPublicKey() : null);
+    public void engineSetKeyEntry(String alias, Key key, char[] password, Certificate[] chain) throws KeyStoreException {
+      put(alias, key, key instanceof PrivateKey ? readBack(chain) : null);
     }
 
     @Override
@@ -269,17 +291,11 @@ final class SimKeyStore {
     @Override
     public void engineSetCertificateEntry(String alias, Certificate cert) throws KeyStoreException {
       if (cert == null) throw new KeyStoreException("certificate is null");
-      if (!(cert instanceof KeyCertificate)) {
-        try {  // Our own copy, as a reload reads it: one that would not come back is refused before the alias changes.
-          cert = CertificateFactory.getInstance(cert.getType()).generateCertificate(new ByteArrayInputStream(cert.getEncoded()));
-        } catch (CertificateException e) {
-          throw new KeyStoreException(e);
-        }
-      }
+      Certificate[] own = readBack(cert);
       synchronized (SimKeyStore.class) {
         ensureLoaded();
         KEYS.remove(alias);
-        CERTS.put(alias, cert);
+        CERTS.put(alias, own);
         save();
       }
     }
@@ -334,8 +350,8 @@ final class SimKeyStore {
     public String engineGetCertificateAlias(Certificate cert) {
       synchronized (SimKeyStore.class) {
         ensureLoaded();
-        for (Map.Entry<String, Certificate> e : CERTS.entrySet()) {
-          if (e.getValue().getPublicKey().equals(cert.getPublicKey())) return e.getKey();
+        for (Map.Entry<String, Certificate[]> e : CERTS.entrySet()) {
+          if (e.getValue()[0].getPublicKey().equals(cert.getPublicKey())) return e.getKey();
         }
         return null;
       }
@@ -436,7 +452,7 @@ final class SimKeyStore {
           g.initialize(new RSAKeyGenParameterSpec(spec.getKeySize() > 0 ? spec.getKeySize() : 2048, BigInteger.valueOf(65537)));
         }
         KeyPair pair = g.generateKeyPair();
-        put(spec.getKeystoreAlias(), pair.getPrivate(), pair.getPublic());
+        put(spec.getKeystoreAlias(), pair.getPrivate(), new Certificate[] {new KeyCertificate(pair.getPublic())});
         return pair;
       } catch (java.security.GeneralSecurityException e) {
         throw new IllegalStateException(e);
