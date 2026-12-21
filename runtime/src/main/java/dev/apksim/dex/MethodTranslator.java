@@ -2381,7 +2381,21 @@ final class MethodTranslator implements Opcodes {
       case 0x1c: {
         String dt = dex.type(rb);
         if (refSink != null && dt.charAt(0) == 'L') refSink.accept(dt.substring(1, dt.length() - 1));
-        mv.visitLdcInsn(Type.getType(dt));
+        // A JVM class constant names a reference type. Primitive literals use the wrapper's TYPE field.
+        String wrapper = switch (dt) {
+          case "Z" -> "Boolean";
+          case "B" -> "Byte";
+          case "C" -> "Character";
+          case "S" -> "Short";
+          case "I" -> "Integer";
+          case "J" -> "Long";
+          case "F" -> "Float";
+          case "D" -> "Double";
+          case "V" -> "Void";
+          default -> null;
+        };
+        if (wrapper == null) mv.visitLdcInsn(Type.getType(dt));
+        else mv.visitFieldInsn(GETSTATIC, "java/lang/" + wrapper, "TYPE", "Ljava/lang/Class;");
         store(s, i, ra, K_OBJ, false);
         return;
       }
@@ -3140,6 +3154,14 @@ final class MethodTranslator implements Opcodes {
         && ("(J)V".equals(m.descriptor()) || "(JI)V".equals(m.descriptor()))) {
       // A test sleeping on the main thread lets the main queue run meanwhile, as a device's own main thread would.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/TestActivities", "sleep", m.descriptor(), false);
+      return;
+    }
+    if ((opcode == INVOKEVIRTUAL || opcode == INVOKESPECIAL) && "java/lang/Thread".equals(ownerName)
+        && "getStackTrace".equals(m.name()) && "()[Ljava/lang/StackTraceElement;".equals(m.descriptor())) {
+      mv.visitInsn(DUP);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), false);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/StackTraces", "withAndroidThreadFrame",
+          "(Ljava/lang/Thread;[Ljava/lang/StackTraceElement;)[Ljava/lang/StackTraceElement;", false);
       return;
     }
     if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && "exit".equals(m.name()) && "(I)V".equals(m.descriptor())) {

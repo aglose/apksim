@@ -3,7 +3,6 @@
 // pthread object sizes, and variadic calling convention (Android passes varargs in registers; Apple
 // on the stack).
 #include <arpa/inet.h>
-#include <ctype.h>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -1697,31 +1696,6 @@ static ACmsg *s_cmsg_nxthdr(AMsg *m, ACmsg *c) {
   if (next + sizeof(ACmsg) > (char *)m->c + m->cl) return NULL;
   return (ACmsg *)next;
 }
-// Bionic's ctype table: index with c + 1 (bits as in upstream ctype.h).
-#define C_U 1
-#define C_L 2
-#define C_D 4
-#define C_S 8
-#define C_P 0x10
-#define C_C 0x20
-#define C_X 0x40
-#define C_B 0x80
-static char a_ctype[257];
-static void init_ctype(void) {
-  for (int c = 0; c < 128; c++) {
-    char v = 0;
-    if (isupper(c)) v |= C_U;
-    if (islower(c)) v |= C_L;
-    if (isdigit(c)) v |= C_D;
-    if (isspace(c)) v |= C_S;
-    if (ispunct(c)) v |= C_P;
-    if (iscntrl(c)) v |= C_C;
-    if (isxdigit(c)) v |= C_X;
-    if (c == ' ') v |= C_B;
-    a_ctype[c + 1] = v;
-  }
-}
-
 // locale
 // Bionic's setlocale: Android has only "C" and "C.UTF-8", and setting one changes nothing else. Passing it on would
 // change this process's locale under the JVM's threads (macOS's setlocale is not safe against a thread formatting a
@@ -1783,7 +1757,7 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
-    E("sincos", s_sincos), E("sincosf", s_sincosf), E("eglGetCurrentContext", s_egl_current), E("_ctype_", a_ctype),
+    E("sincos", s_sincos), E("sincosf", s_sincosf), E("eglGetCurrentContext", s_egl_current),
     E("__cmsg_nxthdr", s_cmsg_nxthdr), 
     E("timerfd_create", s_timerfd_create), E("timerfd_settime", s_timerfd_settime), E("memfd_create", s_enosys),
     E("__errno", s_errno), E("__stack_chk_fail", s_stack_chk_fail),
@@ -1864,7 +1838,6 @@ void *bionic_lookup(const char *name) {
   a_stdin = stdin;
   a_stdout = stdout;
   a_stderr = stderr;
-  if (!a_ctype['a' + 1]) init_ctype();
   pthread_once(&abort_once, install_abort_handler);
   void *net = net_lookup(name);
   if (net) return net;

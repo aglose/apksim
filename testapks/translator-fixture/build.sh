@@ -32,6 +32,12 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$A
 cp "$OUT/d8/classes.dex" "$HERE/fixture-d8-debug.dex"
 echo "wrote fixture.dex (R8) and fixture-d8-debug.dex (D8 debug), build-tools $(basename "$BT")"
 
+mkdir -p "$OUT/stack-trace/classes" "$OUT/stack-trace/dex"
+javac --release 11 -d "$OUT/stack-trace/classes" "$HERE/stack-trace/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/stack-trace/dex" "$OUT/stack-trace/classes"/fixture/*.class
+cp "$OUT/stack-trace/dex/classes.dex" "$HERE/stack-trace.dex"
+
 # One straight-line block, with invoke/move-result pairs across the chunk boundaries. Generate the
 # repetition here so the source stays small. Each increment must see the previous write.
 mkdir -p "$OUT/long"

@@ -4,6 +4,14 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- DEX `const-class` for a primitive emits the wrapper's `TYPE` field. An `ldc` of the descriptor would make
+  HotSpot look for a class named e.g. `I`. `primitive-class.dex` exercises a primitive literal passed to
+  `Array.newInstance` to make a multidimensional array.
+- Translated calls to `Thread.getStackTrace()` include ART's native `VMStack.getThreadStackTrace` frame when
+  the thread captures its own stack. Some logging libraries index directly into the Android stack to find their
+  caller. The translator applies the adjustment after the call so it preserves virtual dispatch and adds no
+  apksim frame to the capture. `stack-trace.dex` checks the caller positions and that a terminated thread
+  still returns an empty stack.
 - `AppClasses`: adds an `apksim:` URL to the JVM app class path. Class bytes are translated from DEX on demand.
   DEX files are mapped from the APK (`DexFile` reads a `ByteBuffer`), not copied onto the heap; compressed ones
   (APKs for older Android versions) are inflated once into the APK's cache entry's `dex/` (`ApkCache`) and mapped from there

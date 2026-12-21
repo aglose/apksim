@@ -6,7 +6,6 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -209,22 +208,6 @@ static int s_getnameinfo(const struct sockaddr *sa, socklen_t len, char *host, s
   return eai_to_android(getnameinfo(sa, len, host, hl, serv, sl, f));
 }
 
-// Bionic's ctype table: index with c + 1 (bits as in upstream ctype.h).
-static char a_ctype[257];
-static void init_ctype(void) {
-  for (int c = 0; c < 128; c++) {
-    char v = 0;
-    if (isupper(c)) v |= 1;
-    if (islower(c)) v |= 2;
-    if (isdigit(c)) v |= 4;
-    if (isspace(c)) v |= 8;
-    if (ispunct(c)) v |= 0x10;
-    if (iscntrl(c)) v |= 0x20;
-    if (isxdigit(c)) v |= 0x40;
-    if (c == ' ') v |= (char)0x80;
-    a_ctype[c + 1] = v;
-  }
-}
 // Bionic's setlocale: Android has only "C" and "C.UTF-8", and setting one changes nothing else. Passing it on would
 // change this process's locale under the JVM's threads (macOS's setlocale is not safe against a thread formatting a
 // string: see the launcher's LC_NUMERIC), and would give native code the host's decimal point.
@@ -632,7 +615,7 @@ static const Entry table[] = {
     E("pthread_mutex_lock", s_mutex_lock), E("pthread_mutex_trylock", s_mutex_trylock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
 #endif
-    E("__errno", s_errno), E("_ctype_", a_ctype), E("dup2", s_dup2), E("dup3", s_dup3),
+    E("__errno", s_errno), E("dup2", s_dup2), E("dup3", s_dup3),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
@@ -689,7 +672,6 @@ static const Entry table[] = {
 };
 
 void *bionic_lookup(const char *name) {
-  if (!a_ctype['a' + 1]) init_ctype();
   void *common = common_lookup(name);
   if (common) return common;
   void *wide = wchar_lookup(name);  // glibc's convert by the process's locale, "C" in the image
