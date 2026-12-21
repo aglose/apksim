@@ -119,6 +119,8 @@ public final class WearablePilot {
   private volatile ServerSocketChannel brokerServer;
   private volatile Path ownedUnixSocket;
   private volatile boolean running;
+  private final java.util.concurrent.atomic.AtomicBoolean shutdownDone =
+      new java.util.concurrent.atomic.AtomicBoolean();
   private volatile WearableBinder binder;
 
   private WearablePilot(String nodeId, String nodeDisplayName) {
@@ -132,6 +134,10 @@ public final class WearablePilot {
     boolean isConnect = peerSpec.startsWith("connect:");
     String defaultId = isListen ? "phone-1" : (isConnect ? "watch-1" : "local-1");
     String id = System.getProperty("apksim.experimental.wearableNodeId", defaultId);
+    if (id == null || id.isBlank() || id.chars().anyMatch(Character::isWhitespace)) {
+      throw new IllegalArgumentException(
+          "apksim.experimental.wearableNodeId must be non-empty and contain no whitespace: " + id);
+    }
     WearablePilot pilot = new WearablePilot(id, id);
 
     PackageInfo gmsPkg = syntheticPackage(GMS_PACKAGE, GMS_VERSION_CODE, "24.36.35", GMS_CERTIFICATE);
@@ -159,6 +165,7 @@ public final class WearablePilot {
     } else if (isConnect) {
       pilot.connectUnixBroker(Path.of(peerSpec.substring("connect:".length())));
     }
+    Standby.onHalt(pilot::shutdown);
     Runtime.getRuntime().addShutdownHook(new Thread(pilot::shutdown, "apksim-wearable-pilot-shutdown"));
   }
 
@@ -246,11 +253,10 @@ public final class WearablePilot {
           pw.println(helloLine(nodeId, nodeDisplayName));
           readLoop(ch, pw, false);
           peerOut = null;
-          String removed = clientNodeIds.remove(pw);
-          if (removed != null) {
-            nodeWriters.remove(removed, pw);
-            connectedPeers.remove(removed);
-          }
+          clientNodeIds.remove(pw);
+          // Broker disconnected: drop the broker and any peers relayed through it.
+          connectedPeers.clear();
+          nodeWriters.clear();
         } catch (IOException ignored) {
           attempts++;
         }
@@ -267,6 +273,7 @@ public final class WearablePilot {
   }
 
   private void shutdown() {
+    if (!shutdownDone.compareAndSet(false, true)) return;
     running = false;
     closeQuietly(brokerServer);
     if (ownedUnixSocket != null) {
@@ -286,12 +293,12 @@ public final class WearablePilot {
         new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8))) {
       String line;
       while (running && (line = br.readLine()) != null) {
-        if (relay && (line.startsWith("HELLO ") || line.startsWith("BYE "))) {
+        boolean accepted = handleWireLine(line, sender, relay);
+        if (accepted && relay && (line.startsWith("HELLO ") || line.startsWith("BYE "))) {
           for (PrintWriter client : brokerClients) {
             if (client != sender) client.println(line);
           }
         }
-        handleWireLine(line, sender, relay);
       }
     } catch (IOException ignored) {
     } finally {
@@ -308,30 +315,49 @@ public final class WearablePilot {
     }
   }
 
-  private void handleWireLine(String line, PrintWriter sender, boolean relay) {
+  private boolean handleWireLine(String line, PrintWriter sender, boolean relay) {
     String[] parts = line.split(" ", 5);
-    if (parts.length < 2) return;
+    if (parts.length < 2) return false;
     switch (parts[0]) {
       case "HELLO" -> {
-        if (parts.length < 3) return;
+        if (parts.length < 3) return false;
         String id = parts[1];
-        String name = new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
-        if (!id.equals(nodeId)) {
-          connectedPeers.put(id, new PeerNode(id, name));
-          if (sender != null) {
-            clientNodeIds.put(sender, id);
-            nodeWriters.put(id, sender);
+        if (id.isEmpty()) return false;
+        if (id.equals(nodeId)) {
+          if (relay) {
+            System.err.println("[wearable-pilot] ignoring duplicate node id matching broker: " + id);
+          }
+          return false;
+        }
+        if (relay && sender != null) {
+          PrintWriter existing = nodeWriters.get(id);
+          if (existing != null && existing != sender) {
+            System.err.println("[wearable-pilot] ignoring duplicate node id: " + id);
+            return false;
           }
         }
+        String name;
+        try {
+          name = new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ignored) {
+          return false;
+        }
+        connectedPeers.put(id, new PeerNode(id, name));
+        if (sender != null) {
+          clientNodeIds.put(sender, id);
+          nodeWriters.put(id, sender);
+        }
+        return true;
       }
       case "BYE" -> {
         String id = parts[1];
         connectedPeers.remove(id);
         nodeWriters.remove(id);
+        return true;
       }
       case "MSG" -> {
         // MSG <targetNode> <sourceNode> <base64Path> <base64Payload>
-        if (parts.length < 5) return;
+        if (parts.length < 5) return false;
         String targetNode = parts[1];
         String sourceNode = parts[2];
         String path;
@@ -340,7 +366,7 @@ public final class WearablePilot {
           path = new String(Base64.getDecoder().decode(parts[3]), StandardCharsets.UTF_8);
           payload = Base64.getDecoder().decode(parts[4]);
         } catch (IllegalArgumentException ignored) {
-          return;
+          return false;
         }
         if (targetNode.equals(nodeId)) {
           deliverMessageToListeners(nextRequestId.getAndIncrement(), path, payload, sourceNode);
@@ -350,8 +376,11 @@ public final class WearablePilot {
             dst.println(line);
           }
         }
+        return true;
       }
-      default -> {}
+      default -> {
+        return false;
+      }
     }
   }
 

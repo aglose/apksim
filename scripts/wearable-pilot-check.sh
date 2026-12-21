@@ -37,10 +37,10 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/apksim-wearpilot-check.XXXXXX")"
 PORTS=()
 PIDS=()
 cleanup() {
-  for p in "${PORTS[@]}"; do
+  for p in ${PORTS[@]+"${PORTS[@]}"}; do
     python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true
   done
-  for pid in "${PIDS[@]}"; do
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
     wait "$pid" 2>/dev/null || true
   done
   rm -rf "$TMP"
@@ -58,10 +58,10 @@ wait_port() {
 }
 
 stop_all() {
-  for p in "${PORTS[@]}"; do
+  for p in ${PORTS[@]+"${PORTS[@]}"}; do
     python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true
   done
-  for pid in "${PIDS[@]}"; do
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
     wait "$pid" 2>/dev/null || true
   done
   PORTS=()
@@ -166,7 +166,32 @@ grep -q 'INBOX /ping=hello-wear from=watch-1' <<<"$OUT_RECV_P"
 OUT_RECV_W2_AGAIN="$(python3 "$ROOT/scripts/drive.py" 17694 'wait 300' 'nodes')"
 grep -q 'INBOX empty' <<<"$OUT_RECV_W2_AGAIN"
 echo "OK: second peer (watch-2) never received messages intended for watch-1 or phone-1"
+
+# Broker quit: socket file must be unlinked via Standby.onHalt, watch-1 must clear stale peers,
+# and a new listener must be able to rebind the same socket path cleanly.
+python3 "$ROOT/scripts/drive.py" 17692 quit >/dev/null 2>&1 || true
+wait "$P1" 2>/dev/null || true
+[[ ! -e "$SOCK" ]] || { echo "FAIL: Unix socket $SOCK still exists after broker quit" >&2; exit 1; }
+OUT_WATCH1_AFTER="$(python3 "$ROOT/scripts/drive.py" 17693 'wait 400' 'tap-text NODES' 'wait 400' 'nodes')"
+echo "WATCH1 AFTER BROKER QUIT: $OUT_WATCH1_AFTER"
+grep -q 'OK count=0 \[\] avail=0' <<<"$OUT_WATCH1_AFTER"
+echo "OK: broker quit unlinked socket and watch-1 cleared stale peers"
 stop_all
+
+# Rebind the exact same socket path after normal quit
+"$ROOT/apksim" --headless --control 17692 --experimental-gms-wearable \
+  --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK" \
+  --jvm "-Dapksim.experimental.wearableNodeId=phone-rebind" "$APK" >"$TMP/rebind.log" 2>&1 &
+PORTS=(17692); PIDS=($!)
+wait_port 17692
+if grep -q 'socket already exists:' "$TMP/rebind.log"; then
+  echo "FAIL: second listener could not rebind $SOCK after clean quit" >&2
+  exit 1
+fi
+[[ -S "$SOCK" ]] || { echo "FAIL: rebound socket $SOCK missing" >&2; exit 1; }
+stop_all
+[[ ! -e "$SOCK" ]] || { echo "FAIL: rebound socket $SOCK not unlinked on quit" >&2; exit 1; }
+echo "OK: second listener cleanly rebound and unlinked $SOCK"
 
 echo "=== 4. Parallel CI: two simultaneous pairs + existing-socket protection ==="
 SOCK_A="$TMP/pair-a.sock"

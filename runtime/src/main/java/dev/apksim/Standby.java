@@ -237,7 +237,37 @@ final class Standby {
    * As {@link #halt}, for a crash: every step best-effort (an OutOfMemoryError may be why it ends), and whatever fails,
    * the client still gets the exit code and the process halts with it.
    */
+  private static volatile java.util.concurrent.CopyOnWriteArrayList<Runnable> haltHooks;
+
+  /** Registers a cleanup hook run on normal exit ({@link #halt}) and relaunch ({@link #relaunch}), since both bypass JVM shutdown hooks. */
+  public static void onHalt(Runnable hook) {
+    if (hook == null) return;
+    java.util.concurrent.CopyOnWriteArrayList<Runnable> list = haltHooks;
+    if (list == null) {
+      synchronized (Standby.class) {
+        list = haltHooks;
+        if (list == null) {
+          list = new java.util.concurrent.CopyOnWriteArrayList<>();
+          haltHooks = list;
+        }
+      }
+    }
+    list.add(hook);
+  }
+
+  private static void runHaltHooks() {
+    java.util.concurrent.CopyOnWriteArrayList<Runnable> list = haltHooks;
+    if (list == null) return;
+    for (Runnable r : list) {
+      try {
+        r.run();
+      } catch (Throwable ignored) {
+      }
+    }
+  }
+
   static void haltNow(int status) {
+    runHaltHooks();
     int code = ProfileRecorder.exiting(status);
     try {
       dev.apksim.trace.PerfettoTracer.stopOnExit();
@@ -276,6 +306,7 @@ final class Standby {
    * {@code -Dapksim.restart}). Returns only when that failed, with why.
    */
   static String relaunch(String state) {
+    runHaltHooks();
     ProfileRecorder.flush();
     try {
       dev.apksim.trace.PerfettoTracer.stopOnExit();
@@ -322,6 +353,7 @@ final class Standby {
   /** Ends the process, passing the exit code to the launcher's client when this instance came from a standby. */
   static void halt(int status) {
     long t0 = System.nanoTime();
+    runHaltHooks();
     dev.apksim.trace.PerfettoTracer.stopOnExit();
     dev.apksim.net.Net.flush();  // a recording in progress
     int code = ProfileRecorder.exiting(status);

@@ -593,6 +593,7 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
   fi
 fi
 ENGINE=""  # not one from the environment: only --engine chooses another
+EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   case "$1" in
     # The activity to start instead of the first MAIN/LAUNCHER one: PKG/.Act, .Act, a full or simple class name;
@@ -718,7 +719,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --experimental-gms-wearable)
       EXP_JAR="$ROOT/work/experimental/gms-wearable.jar"
       [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-wearable: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
-      EXTRA+=("-Dapksim.experimental.gmsWearable=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; WARM_OK=""; COLD_OPT="--experimental-gms-wearable"; shift ;;
+      EXTRA+=("-Dapksim.experimental.gmsWearable=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; shift ;;
     # Device identity (DeviceIdentity.java): Build.getSerial(), a system feature (repeatable; NAME=false removes one),
     # any Build or Build.VERSION field (repeatable: MODEL=..., VERSION.RELEASE=...).
     --serial) EXTRA+=("-Dapksim.serial=$2"); shift 2 ;;
@@ -1340,7 +1341,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (allow file-write* (literal \"$NET_FETCH_FILE\") (literal \"$NET_FETCH_FILE.apksim-tmp\") (literal \"$NET_FETCH_FILE.secrets\") (literal \"$NET_FETCH_FILE.secrets.apksim-tmp\"))}${TEST_OUTPUTS:+
 (allow file-write* (subpath \"$TEST_OUTPUTS\"))}
 (deny file-write* (regex #\"^$RTQ/apksim-(rt-)?$X12\$\") (regex #\"^$RSQ/(app\\.aot|testapp[-.]|train[-.]|cache/cds(/|\$))\")
-  (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp)\")
+  (regex #\"^$RRQ/work/(apksim\\.jar|lib|runtime|jre|jdk|site-venv|release|testapp|experimental)\")
   (subpath \"$RR/apksim\") (subpath \"$RR/scripts\"))
 (deny file-read* (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\") (subpath \"$HOME/.gnupg\") (subpath \"$HOME/.config\")
   (subpath \"$HOME/Library/Keychains\") (subpath \"$HOME/Library/Cookies\") (subpath \"$HOME/Documents\") (subpath \"$HOME/Desktop\")

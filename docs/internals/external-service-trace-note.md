@@ -53,24 +53,24 @@ Neither client required per-frame callbacks, framework shadow overrides, or expo
 
 ## Proposed tests & limits
 
-- **Packaging outside the default runtime JAR:** Both pilots live under `experimental/` and build
-  into `work/experimental/gms-wearable.jar` and `work/experimental/gms-location.jar` — never inside
-  `work/apksim.jar` — and are appended to `-cp` only when `--experimental-gms-wearable` or
-  `--experimental-gms-location` is passed.
+- **Packaging outside the default runtime JAR:** `WearablePilot` lives under
+  `experimental/gms-wearable/` and builds into `work/experimental/gms-wearable.jar` (never inside
+  `work/apksim.jar`, and not staged in Docker/release packages), appended to `-cp` only when
+  `--experimental-gms-wearable` is passed. (Sibling PR #1065 uses the same layout for
+  `--experimental-gms-location` on the `fused-location-pilot` branch.)
 - **Client A test (`scripts/wearable-pilot-check.sh`):** out-of-JAR verification; disabled baseline
   + 0-classload check; unpaired empty nodes + `ApiException(4000)`; 3-node targeted routing
-  (`phone-1` with `watch-1` and `watch-2`, proving messages addressed to `watch-1` do not leak to
-  `watch-2`); two simultaneous paired instances on distinct sockets plus existing-socket refusal
-  (no unlinking of live sockets in parallel CI); fresh-launch isolation.
-- **Client B test (`scripts/fused-location-pilot-check.sh`):** out-of-JAR verification; disabled
-  baseline + 0-classload check; enabled `null` fix → fine fix (`37.7749, -122.4194`, `acc=5.0`) →
-  coarse-only (revoking `ACCESS_FINE_LOCATION` returns coarsened coordinates with `acc=2000.0`) →
-  all permissions revoked (`SecurityException`) → `location none` → fresh-launch isolation →
-  `--instrument` journey (`FusedLocationInstrumentTest`).
+  (`phone-1` with `watch-1` and `watch-2`, space-containing `/sync today` round-trip + follow-up
+  `/ping` over the same connection, broker disconnect clearing stale peers, and socket cleanup +
+  rebind on normal `quit`); two simultaneous paired instances on distinct sockets plus
+  existing-socket refusal; fresh-launch isolation.
+- **Client B test (sibling PR #1065, `scripts/fused-location-pilot-check.sh`):** out-of-JAR
+  verification; disabled baseline + 0-classload check; fine, coarse-only, date-line, revoked,
+  cleared, and fresh-launch cases; plus an `--instrument` journey.
 - **Limits:** `WearablePilot` intentionally scopes to `NodeClient` + `MessageClient` + live
   `OnMessageReceivedListener` (no `DataClient` / `CapabilityClient` / `WearableListenerService`
-  cold wake) and currently installs only in `Host.run()` (skipped by `--instrument`, so CI
-  instrumentation support is not claimed for it yet). `FusedLocationPilot` scopes to
-  `getLastLocation()` (no `requestLocationUpdates` / geofences) and proves one `--instrument`
-  journey (`FusedLocationInstrumentTest`). Both are cold-only (`WARM_OK=""`) so standbys stay
-  untouched.
+  cold wake) and currently installs in `Host.run()` — which runs **after** `Application.onCreate`
+  and is skipped by `--instrument`, so startup-time GMS probes and CI instrumentation support are
+  not covered yet. Normal exits (`quit`, window close, relaunch) unlink the owned Unix socket via
+  `Standby.onHalt`, but `SIGKILL` can still leave a stale socket file on disk. Both pilots are
+  cold-only so standbys stay untouched.
