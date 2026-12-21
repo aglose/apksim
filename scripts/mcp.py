@@ -1048,6 +1048,22 @@ class Server:
             return "saved %s (%d KB)" % (dst, self.outdir.size(name) // 1024)
         raise Fail("action: start, stop, save, status")
 
+    def t_plugin(self, a):
+        i = self.get(a.get("instance"))
+        info = i.cmd("plugins")
+        cmd = (a.get("command") or "").strip()
+        if not cmd or cmd == "list":
+            return info
+        # Only allow commands actually registered by loaded plugins on this instance.
+        m = re.search(r"commands=([^\s]*)", info)
+        allowed = set(m.group(1).split(",")) if m and m.group(1) else set()
+        if cmd not in allowed:
+            raise Fail("unknown plugin command %r (available: %s)" % (cmd, ", ".join(sorted(allowed)) or "none"))
+        args = (a.get("args") or "").strip()
+        if "\n" in args or "\r" in args:
+            raise Fail("args must be single-line")
+        return i.cmd(cmd + (" " + args if args else ""))
+
     def shutdown(self):
         for v in self.inst.values():
             v.close()
@@ -1107,6 +1123,9 @@ TOOLS = [
     ("activity", "The top activity.", S()),
     ("record", "Flight recorder: start, stop, status, or save a .apkrec bundle to the output folder (for replay).", S(
         {"action": {"type": "string", "enum": ["start", "stop", "save", "status"]}, "name": STR}, ["action"])),
+    ("plugin", "List loaded opt-in plugins and their commands, or invoke a registered plugin command.", S(
+        {"command": {"type": "string", "description": "plugin command name (omit or 'list' to inspect loaded plugins)"},
+         "args": {"type": "string", "description": "single-line arguments passed to the plugin command"}})),
 ]
 ACTIONS = ("tap", "type", "key", "swipe", "back")
 step_schemas = []
