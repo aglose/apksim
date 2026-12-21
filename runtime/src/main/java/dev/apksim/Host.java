@@ -2469,17 +2469,59 @@ public class Host {
     return null;
   }
 
+  private char pendingHighSurrogate;
+
   /** PASTED: text put in whole, as an IME commits it; its key events keep touch mode (FLAG_KEEP_TOUCH_MODE), as an IME's do. */
   private void sendChar(char ch, long now, boolean pasted) {
     List<View> roots = rootViews();
     View root = keyTarget(roots);
-    if (root == null) return;
+    if (root == null) {
+      pendingHighSurrogate = 0;
+      return;
+    }
+    if (Character.isHighSurrogate(ch)) {
+      pendingHighSurrogate = ch;
+      return;
+    }
+    if (pendingHighSurrogate != 0) {
+      char hi = pendingHighSurrogate;
+      pendingHighSurrogate = 0;
+      if (Character.isLowSurrogate(ch)) {
+        commitText(root, new String(new char[] {hi, ch}), now, pasted);
+        return;
+      }
+      commitText(root, String.valueOf(hi), now, pasted);
+    }
     KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[] {ch});
-    if (events != null) {
+    if (hasMappedKey(events)) {
       for (KeyEvent k : events) {
         sendKeyEvent(root, pasted ? KeyEvent.changeFlags(k, k.getFlags() | KeyEvent.FLAG_KEEP_TOUCH_MODE) : k);
       }
+    } else {
+      commitText(root, String.valueOf(ch), now, pasted);
     }
+  }
+
+  private static boolean hasMappedKey(KeyEvent[] events) {
+    if (events == null || events.length == 0) return false;
+    for (KeyEvent k : events) {
+      if (k.getKeyCode() != KeyEvent.KEYCODE_UNKNOWN) return true;
+    }
+    return false;
+  }
+
+  private void commitText(View root, String text, long now, boolean pasted) {
+    View focused = root.findFocus();
+    View target = focused != null ? focused : root;
+    android.view.inputmethod.InputConnection ic = target.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+    if (ic != null) {
+      ic.commitText(text, 1);
+      return;
+    }
+    int flags = pasted ? KeyEvent.FLAG_KEEP_TOUCH_MODE : 0;
+    @SuppressWarnings("deprecation")
+    KeyEvent multi = new KeyEvent(now, text, KeyCharacterMap.VIRTUAL_KEYBOARD, flags);
+    sendKeyEvent(root, multi);
   }
 
   // ---------------------------------------------------------------- rendering
