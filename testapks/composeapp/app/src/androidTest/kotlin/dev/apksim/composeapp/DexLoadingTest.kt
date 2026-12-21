@@ -325,6 +325,31 @@ class DexLoadingTest {
     }
   }
 
+  // ART takes a class name with slashes wherever a loader is asked for one; the JDK's own loaders refuse it (issue 1067).
+  @Test
+  fun loadersTakeNamesWithSlashes() {
+    val apk = pluginApk().path
+    val greeter = GREETER.replace('.', '/')
+    val activity = MainActivity::class.java
+    val alone = ClassLoader.getSystemClassLoader()
+    val own = object : DexClassLoader(apk, null, null, host) {
+      override fun loadClass(name: String, resolve: Boolean): Class<*> = super.loadClass(name, resolve)
+    }
+    for (loader in listOf(DexClassLoader(apk, null, null, host), PathClassLoader(apk, host), DelegateLastClassLoader(apk, host), own)) {
+      val found = loader.loadClass(greeter)
+      assertSame("$loader", loader, found.classLoader)
+      assertSame("$loader, again", found, loader.loadClass(greeter))
+      assertSame("$loader, with dots", found, loader.loadClass(GREETER))
+      assertSame("$loader, its parent's", activity, loader.loadClass(activity.name.replace('.', '/')))
+      assertThrows(ClassNotFoundException::class.java) { loader.loadClass("missing/NoSuchClass") }
+    }
+    for (loader in listOf(DexClassLoader(apk, null, null, alone), DexClassLoader(apk, null, null, null), DelegateLastClassLoader(apk, alone))) {
+      assertSame("$loader", loader, loader.loadClass(greeter).classLoader)
+      assertSame("$loader", android.app.Activity::class.java, loader.loadClass("android/app/Activity"))
+      assertThrows(ClassNotFoundException::class.java) { loader.loadClass(activity.name.replace('.', '/')) }
+    }
+  }
+
   @Test
   fun theAppsLoaderIsAPathClassLoader() {
     val loader = appLoader

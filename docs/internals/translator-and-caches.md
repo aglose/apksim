@@ -481,6 +481,20 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
 - `ShadowSimDelegateLastClassLoader`: libcore's `loadClass`, `getResource` and `getResources` start at
   `Object.class.getClassLoader()`, null on a JVM (a NullPointerException). The same order here: the platform, the
   loader's own files, then the parent, under the loader's lock as `ClassLoader.loadClass` takes it.
+- **Class names with slashes** (`JniNames`, issue 1067): ART makes a descriptor of the name `loadClass` gets, so
+  "a/b/C" and "a.b.C" are one class to it. The JDK's loaders answer "a/b/C" with NoClassDefFoundError ("IllegalName")
+  when the class path has the file, and native code or a loader that expects ClassNotFoundException does not catch it.
+  The embedded Cronet's native code asks a ClassLoader of its own (`JNIUtils.JniClassLoader`, whose parent is the app's
+  loader) for "internal/J/N": the process ended while the engine was built. The refusal is at the end of the
+  parent chain, in a call the app's Java code makes, so accepting slashes in `ElfLoader.loadFromNative` for the app's
+  own loader was not enough. `JniNames` walks the chain as libcore's `ClassLoader.loadClass` does: an override of the
+  app's is called and it and `findClass` get the name as it was asked for, the runtime's and the JDK's loaders get it
+  with dots, a missing class is a ClassNotFoundException. Native code comes by `loadFromNative`; for Java code
+  `MethodTranslator.byJniName` puts a test of the name before each `loadClass` call on a class loader (super calls too)
+  and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged.
+  `NativeLoaderTest.ownLoadersFindClassesByJniName` and `DexLoadingTest.loadersTakeNamesWithSlashes` pin it. Not covered:
+  `loadClass` called by reflection, `CallNonvirtualObjectMethod`. More lenient than a device: ART's boot loader refuses
+  a slashed name of a platform class nothing has loaded yet when it is asked directly.
 - `ShadowSimClassPathUrls` (`libcore.io.ClassPathURLStreamHandler`): Java resources of an archive on a loader's path.
   libcore opens it with a `JarFile` constructor only Android has (NoSuchMethodError); the shadow reads it with the
   JDK's and answers the JDK's own `jar:file:/…/plugin.apk!/a/b.txt` URLs, the form a device's have.

@@ -3088,7 +3088,52 @@ final class MethodTranslator implements Opcodes {
     return SUBSTITUTES.getOrDefault(type, type);
   }
 
+  /** The classes of the platform whose {@code loadClass} is ClassLoader's own (DelegateLastClassLoader has another). */
+  private static final Set<String> CLASS_LOADERS = Set.of("java/lang/ClassLoader", "java/security/SecureClassLoader",
+      "java/net/URLClassLoader", "dalvik/system/BaseDexClassLoader", "dalvik/system/PathClassLoader",
+      "dalvik/system/DexClassLoader", "dalvik/system/InMemoryDexClassLoader");
+  private static final String DELEGATE_LAST = "dalvik/system/DelegateLastClassLoader";
+  private static final String LOAD_CLASS = "(Ljava/lang/String;)Ljava/lang/Class;";
+  private static final String LOAD_CLASS_RESOLVE = "(Ljava/lang/String;Z)Ljava/lang/Class;";
+
+  /**
+   * The method of {@code dev.apksim.JniNames} that makes this call when the class's name is spelled as in JNI, or null
+   * for a call of anything but a class loader's {@code loadClass}. A super call that runs a method of the app's is that
+   * method's, which has the platform's call in it if there is one.
+   */
+  private String byJniName(int opcode, String ownerName, DexFile.MethodRef m) {
+    if (!"loadClass".equals(m.name()) || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL) return null;
+    boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
+    if (!resolve && !LOAD_CLASS.equals(m.descriptor())) return null;
+    boolean virtual = opcode == INVOKEVIRTUAL;
+    String c = ownerName;
+    for (int depth = 0; depth < 32; depth++) {
+      Hierarchy.Shape s = shape(c, m);
+      if (s == null) break;
+      if (!virtual && s.declares() || s.superclass() == null) return null;
+      c = s.superclass();
+    }
+    if (!CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
+    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+  }
+
   private void call(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    String byJniName = byJniName(opcode, ownerName, m);
+    if (byJniName != null) {
+      // The loader and the arguments are on the stack: for a name with slashes, which the JDK's loaders refuse, the call
+      // is apksim's; for any other it stays the app's own, in the stack trace too.
+      boolean resolve = LOAD_CLASS_RESOLVE.equals(m.descriptor());
+      Label own = new Label(), done = new Label();
+      mv.visitInsn(resolve ? DUP2 : DUP);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", "is", resolve ? "(Ljava/lang/String;Z)Z" : "(Ljava/lang/String;)Z", false);
+      mv.visitJumpInsn(IFEQ, own);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", byJniName, "(Ljava/lang/ClassLoader;" + m.descriptor().substring(1), false);
+      mv.visitJumpInsn(GOTO, done);
+      mv.visitLabel(own);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+      mv.visitLabel(done);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "android/graphics/Canvas".equals(ownerName) && GPU_DRAWS.contains(m.name() + m.descriptor())) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/gpu/GpuCanvas", m.name(), "(Landroid/graphics/Canvas;" + m.descriptor().substring(1), false);
       return;

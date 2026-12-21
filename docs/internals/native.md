@@ -83,10 +83,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   return address, `jt_return`. Checking only for an address in the ELF arena missed these calls: clang had already
   restored HotSpot's return address, and HotSpot read the stack as a jobject instead of the argument register
   (issue 814, SIGBUS in VtableBlob). The 16,384 entry stubs are shared by target and stack layout across repeated
-  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. For the JVM app loader and the current Context’s PathClassLoader,
-  all three JNI forms of `CallObjectMethod` for `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative` to accept
-  slash-separated names and array descriptors without initializing the class. Custom loaders keep their own lookup.
-  `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
+  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. All three JNI forms of `CallObjectMethod` for
+  `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative`, which is `JniNames.load`: slash-separated names and
+  array descriptors for any loader, without initializing the class (translator-and-caches.md "Class names with
+  slashes"). `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
   any Java `VideoEncoder`, and aborts without it); the A form takes its name from the first jvalue.
   An ARM64 split APK failed before its first frame when this path sent a slashed class name to HotSpot.
   `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64

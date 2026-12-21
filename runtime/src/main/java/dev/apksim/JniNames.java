@@ -1,0 +1,104 @@
+package dev.apksim;
+
+import java.lang.reflect.Method;
+
+/**
+ * {@code ClassLoader.loadClass} for a name as JNI spells it ("a/b/C", "[I"). ART turns the name it is given into a
+ * descriptor, slashes or dots alike, so every loader takes both spellings, from native code and from Java. The JDK's
+ * loaders refuse slashes: for a class on the class path with NoClassDefFoundError ("IllegalName: a/b/C"), which code
+ * that expects ClassNotFoundException does not catch. That refusal is in the JDK's own loader, which a loader the app
+ * wrote reaches through {@code ClassLoader.loadClass}, so libcore's version of that method is here: Chromium's native
+ * code (the embedded Cronet) asks a loader of its own for "internal/J/N" (issue 1067).
+ *
+ * <p>Native code comes by {@link ElfLoader}'s loadFromNative, Java code by the translator ({@code
+ * MethodTranslator.byJniName}), which asks {@link #is} before each call of {@code loadClass} and leaves the call as it
+ * was for any other name.
+ */
+public final class JniNames {
+  private JniNames() {}
+
+  private static final Class<?>[] PUBLIC = {String.class}, PROTECTED = {String.class, boolean.class};
+
+  public static boolean is(String name) {
+    return name != null && (name.startsWith("[") || name.indexOf('/') >= 0);
+  }
+
+  /** As {@link #is(String)}: the arguments of {@code loadClass(String, boolean)}, copied from the top of the stack. */
+  public static boolean is(String name, boolean resolve) {
+    return is(name);
+  }
+
+  /** {@code loader.loadClass(name)}, for any name. */
+  public static Class<?> load(ClassLoader loader, String name) throws ClassNotFoundException {
+    if (!is(name) || !takesDots(loader) && overrides(loader, PUBLIC)) return loader.loadClass(name);
+    return loadProtected(loader, name);
+  }
+
+  /** {@code loader.loadClass(name, false)} for a JNI name, which {@code ClassLoader.loadClass(name)} comes to. */
+  public static Class<?> loadProtected(ClassLoader loader, String name) throws ClassNotFoundException {
+    if (takesDots(loader)) {
+      return Class.forName(name.replace('/', '.'), false, AppLoader.isCurrent(loader) ? ClassLoader.getSystemClassLoader() : loader);
+    }
+    if (overrides(loader, PROTECTED)) return DexLoading.<Class<?>, ClassNotFoundException>call(Loads.LOAD_CLASS, loader, name, false);
+    return loadInherited(loader, name);
+  }
+
+  /** As above: the translator's calls with the second argument, which libcore's method does not read. */
+  public static Class<?> loadProtected(ClassLoader loader, String name, boolean resolve) throws ClassNotFoundException {
+    return loadProtected(loader, name);
+  }
+
+  /**
+   * libcore's {@code ClassLoader.loadClass(name, resolve)} for a JNI name, what {@code super.loadClass} is to a loader:
+   * the class if it is loaded, else the parent's, else its own {@code findClass}, which gets the name as it came.
+   */
+  public static Class<?> loadInherited(ClassLoader loader, String name) throws ClassNotFoundException {
+    String dots = name.replace('/', '.');
+    Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(DexLoading.FIND_LOADED, loader, dots);
+    if (loaded != null) return loaded;
+    ClassLoader parent = loader.getParent();
+    try {
+      return parent != null ? loadProtected(parent, name) : Class.forName(dots, false, null);
+    } catch (ClassNotFoundException e) {
+      return DexLoading.<Class<?>, ClassNotFoundException>call(DexLoading.FIND_CLASS, loader, name);
+    }
+  }
+
+  public static Class<?> loadInherited(ClassLoader loader, String name, boolean resolve) throws ClassNotFoundException {
+    return loadInherited(loader, name);
+  }
+
+  /** The JDK's loaders and the runtime's: no code of the app's in them sees the name, which they know with dots. */
+  private static boolean takesDots(ClassLoader loader) {
+    return loader.getClass().getClassLoader() == null || AppLoader.isCurrent(loader)
+        || loader instanceof LiveInstrumentation.Loader || loader instanceof org.robolectric.internal.bytecode.SandboxClassLoader;
+  }
+
+  /** Whether the loader's class, or one above it, has a {@code loadClass} of its own. */
+  private static boolean overrides(ClassLoader loader, Class<?>[] parameters) {
+    for (Class<?> c = loader.getClass(); c != ClassLoader.class; c = c.getSuperclass()) {
+      try {
+        c.getDeclaredMethod("loadClass", parameters);
+        return true;
+      } catch (NoSuchMethodException e) {
+        // the next one up
+      } catch (LinkageError e) {
+        return true;  // a method of it names a class the app lacks: it cannot be told, so the loader is asked
+      }
+    }
+    return false;
+  }
+
+  private static final class Loads {
+    static final Method LOAD_CLASS;
+
+    static {
+      try {
+        LOAD_CLASS = ClassLoader.class.getDeclaredMethod("loadClass", PROTECTED);
+        LOAD_CLASS.setAccessible(true);
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+  }
+}

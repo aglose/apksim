@@ -18,14 +18,9 @@ final class ElfLoader {
 
   private ElfLoader() {}
 
-  // Called by the JNI bridges. ART looks up loaded types by descriptor, so native callers also
-  // pass slashed names and array descriptors. Leave a custom loader's dispatch and arguments alone.
+  // Called by the JNI bridges for ClassLoader.loadClass(String): native callers pass JNI names, which ART's loaders take.
   private static Class<?> loadFromNative(ClassLoader loader, String name) throws ClassNotFoundException {
-    if (name != null && (name.startsWith("[") || name.indexOf('/') >= 0)
-        && (loader == ElfLoader.class.getClassLoader() || AppLoader.isCurrent(loader))) {
-      return Class.forName(name.replace('/', '.'), false, ElfLoader.class.getClassLoader());
-    }
-    return loader.loadClass(name);
+    return JniNames.load(loader, name);
   }
 
   // FindClass in the JNI_OnLoad of a library loaded for a class loader the app made: by JNI name, in that loader.

@@ -97,6 +97,61 @@ class NativeLoaderTest {
     assertEquals(Array<String>::class.java, LoaderFixture.load(loader, "[Ljava/lang/String;"))
   }
 
+  // Chromium's JNI (the embedded Cronet too) looks its classes up by JNI name in a ClassLoader of its own whose parent is
+  // the app's, and the JDK's refuses such a name with NoClassDefFoundError, which ended the process (issue 1067). ART
+  // takes it at every step: an own loader's overrides and its findClass see the name as it was asked for.
+  @Test fun ownLoadersFindClassesByJniName() {
+    val app = LoaderFixture::class.java
+    val parent = app.classLoader!!
+    val context = InstrumentationRegistry.getInstrumentation().targetContext.classLoader
+    val missing = "missing/NoSuchClass"
+    val loads = listOf<Pair<String, (ClassLoader, String) -> Class<*>>>(
+      "CallObjectMethod" to LoaderFixture::load, "CallObjectMethodA" to LoaderFixture::loadA, "Java" to { l, n -> l.loadClass(n) })
+    for ((how, load) in loads) {
+      for (root in listOf(parent, context)) {
+        val asked = mutableListOf<String>()
+        val loaders = listOf(
+          Finds(root, asked),
+          object : Finds(root, asked) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> = super.loadClass(name, resolve)
+          },
+          object : Finds(root, asked) {
+            override fun loadClass(name: String): Class<*> = super.loadClass(name)
+          },
+          Finds(Finds(root, mutableListOf()), asked),
+        )
+        for ((i, loader) in loaders.withIndex()) {
+          val at = "$how, loader $i of $root"
+          assertEquals(at, app, load(loader, app.name.replace('.', '/')))
+          assertEquals(at, String::class.java, load(loader, "java/lang/String"))
+          assertEquals(at, android.app.Activity::class.java, load(loader, "android/app/Activity"))
+          assertEquals(at, IntArray::class.java, load(loader, "[I"))
+          assertEquals(at, Array<String>::class.java, load(loader, "[Ljava/lang/String;"))
+          assertEquals("$at: found by its parent", emptyList<String>(), asked)
+          assertThrows(at, ClassNotFoundException::class.java) { load(loader, missing) }
+          assertEquals(at, listOf(missing), asked)
+          asked.clear()
+          assertEquals(at, app, load(loader, app.name))
+        }
+      }
+      // What only its findClass finds (JNIUtils.JniClassLoader's delegate).
+      val delegating = object : ClassLoader(ClassLoader.getSystemClassLoader()) {
+        override fun findClass(name: String): Class<*> = context.loadClass(name)
+      }
+      assertEquals(how, app, load(delegating, app.name.replace('.', '/')))
+      assertEquals(how, app, load(context, app.name.replace('.', '/')))
+      assertThrows(how, ClassNotFoundException::class.java) { load(context, missing) }
+    }
+  }
+
+  /** Finds nothing its parent does not, and says what it was asked for. */
+  private open class Finds(parent: ClassLoader, private val asked: MutableList<String>) : ClassLoader(parent) {
+    override fun findClass(name: String): Class<*> {
+      asked += name
+      throw ClassNotFoundException(name)
+    }
+  }
+
   @Test fun relocatedStringsOnNativeThread() = assertEquals("ok", LoaderFixture.check("table"))
 
   @Test fun stackGuardIsStableOnEveryThread() = assertEquals("ok", LoaderFixture.check("stackGuard"))

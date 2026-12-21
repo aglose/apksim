@@ -335,6 +335,7 @@ final class DexLoading {
    * device has those, and a plugin that brings its own copy must get its own.
    */
   static Class<?> platformClass(String name) {
+    name = name.replace('/', '.');
     try {
       return ClassLoader.getPlatformClassLoader().loadClass(name);
     } catch (ClassNotFoundException e) {
@@ -363,7 +364,8 @@ final class DexLoading {
     return source == null || source.getLocation() == null ? null : source.getLocation().toString();
   }
 
-  private static final Method DEFINE, FIND_LOADED, FIND_CLASS, FIND_RESOURCE, FIND_RESOURCES;
+  private static final Method DEFINE, FIND_RESOURCE, FIND_RESOURCES;
+  static final Method FIND_LOADED, FIND_CLASS;
 
   static {
     try {
@@ -380,7 +382,7 @@ final class DexLoading {
 
   /** Calls one of ClassLoader's protected methods on the app's loader, with what it throws. */
   @SuppressWarnings("unchecked")
-  private static <T, X extends Throwable> T call(Method m, ClassLoader loader, Object... args) throws X {
+  static <T, X extends Throwable> T call(Method m, ClassLoader loader, Object... args) throws X {
     try {
       return (T) m.invoke(loader, args);
     } catch (InvocationTargetException e) {
@@ -580,7 +582,7 @@ final class DexLoading {
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
       // The loader's own lock, as ClassLoader.loadClass takes it for a loader that is not parallel capable.
       synchronized (self) {
-        Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(FIND_LOADED, self, name);
+        Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(FIND_LOADED, self, name.replace('/', '.'));
         if (loaded != null) return loaded;
         Class<?> platform = platformClass(name);
         if (platform != null) return platform;
@@ -593,7 +595,7 @@ final class DexLoading {
         ClassLoader parent = self.getParent();
         if (parent == null) throw fromOwnFiles;
         try {
-          return parent.loadClass(name);
+          return JniNames.load(parent, name);
         } catch (ClassNotFoundException e) {
           throw fromOwnFiles;
         }
