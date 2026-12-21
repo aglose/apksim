@@ -12,7 +12,10 @@ import java.security.Key;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGeneratorSpi;
+import java.security.KeyStore;
+import java.security.KeyStoreException;
 import java.security.KeyStoreSpi;
+import java.security.PrivateKey;
 import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
@@ -66,6 +69,14 @@ final class SimKeyStore {
     load();
   }
 
+  /** Replaces the backing file and clears cached state; for unit checks on a plain JVM. */
+  static synchronized void resetForTest(Path backingFile) {
+    KEYS.clear();
+    PUBLIC.clear();
+    file = backingFile;
+    if (backingFile != null) load();
+  }
+
   // ---------------------------------------------------------------- storage
 
   private static void load() {
@@ -100,7 +111,10 @@ final class SimKeyStore {
       if (k instanceof SecretKey) {
         p.setProperty(alias, "secret:" + k.getAlgorithm() + ":" + b64);
       } else {
-        p.setProperty(alias, "private:" + k.getAlgorithm() + ":" + b64 + "," + Base64.getEncoder().encodeToString(PUBLIC.get(alias).getEncoded()));
+        PublicKey pub = PUBLIC.get(alias);
+        if (pub != null) {
+          p.setProperty(alias, "private:" + k.getAlgorithm() + ":" + b64 + "," + Base64.getEncoder().encodeToString(pub.getEncoded()));
+        }
       }
     });
     try (OutputStream out = Files.newOutputStream(file)) {
@@ -114,6 +128,7 @@ final class SimKeyStore {
     ensureLoaded();
     KEYS.put(alias, key);
     if (pub != null) PUBLIC.put(alias, pub);
+    else PUBLIC.remove(alias);
     save();
   }
 
@@ -155,6 +170,49 @@ final class SimKeyStore {
     }
 
     @Override
+    public KeyStore.Entry engineGetEntry(String alias, KeyStore.ProtectionParameter protParam) {
+      synchronized (SimKeyStore.class) {
+        ensureLoaded();
+        Key key = KEYS.get(alias);
+        if (key instanceof SecretKey sk) return new KeyStore.SecretKeyEntry(sk);
+        if (key instanceof PrivateKey pk) {
+          Certificate[] chain = engineGetCertificateChain(alias);
+          if (chain != null && chain.length > 0) return new KeyStore.PrivateKeyEntry(pk, chain);
+        }
+        Certificate cert = engineGetCertificate(alias);
+        if (key == null && cert != null) return new KeyStore.TrustedCertificateEntry(cert);
+        return null;
+      }
+    }
+
+    @Override
+    public void engineSetEntry(String alias, KeyStore.Entry entry, KeyStore.ProtectionParameter protParam)
+        throws KeyStoreException {
+      if (entry instanceof KeyStore.SecretKeyEntry se) {
+        put(alias, se.getSecretKey(), null);
+      } else if (entry instanceof KeyStore.PrivateKeyEntry pe) {
+        Certificate[] chain = pe.getCertificateChain();
+        put(alias, pe.getPrivateKey(), chain != null && chain.length > 0 ? chain[0].getPublicKey() : null);
+      } else if (entry instanceof KeyStore.TrustedCertificateEntry te) {
+        engineSetCertificateEntry(alias, te.getTrustedCertificate());
+      } else {
+        throw new KeyStoreException("unsupported entry: " + entry);
+      }
+    }
+
+    @Override
+    public boolean engineEntryInstanceOf(String alias, Class<? extends KeyStore.Entry> entryClass) {
+      synchronized (SimKeyStore.class) {
+        ensureLoaded();
+        Key key = KEYS.get(alias);
+        if (entryClass == KeyStore.SecretKeyEntry.class) return key instanceof SecretKey;
+        if (entryClass == KeyStore.PrivateKeyEntry.class) return key instanceof PrivateKey && PUBLIC.containsKey(alias);
+        if (entryClass == KeyStore.TrustedCertificateEntry.class) return key == null && PUBLIC.containsKey(alias);
+        return false;
+      }
+    }
+
+    @Override
     public Certificate[] engineGetCertificateChain(String alias) {
       Certificate c = engineGetCertificate(alias);
       return c == null ? null : new Certificate[] {c};
@@ -185,10 +243,13 @@ final class SimKeyStore {
     }
 
     @Override
-    public void engineSetCertificateEntry(String alias, Certificate cert) {
+    public void engineSetCertificateEntry(String alias, Certificate cert) throws KeyStoreException {
+      if (cert == null) throw new KeyStoreException("certificate is null");
       synchronized (SimKeyStore.class) {
         ensureLoaded();
+        boolean removedKey = KEYS.remove(alias) != null;
         PUBLIC.put(alias, cert.getPublicKey());
+        if (removedKey) save();
       }
     }
 
@@ -255,6 +316,11 @@ final class SimKeyStore {
     @Override
     public void engineLoad(InputStream stream, char[] password) {
       // Always loaded: the device's keystore is not a file the app opens.
+    }
+
+    @Override
+    public void engineLoad(KeyStore.LoadStoreParameter param) {
+      // Always loaded: AndroidKeyStore accepts null or AndroidKeyStoreLoadStoreParameter (no password).
     }
   }
 

@@ -50,6 +50,7 @@ CHECKS = [
     ("Browser frame playout under simulated jitter", ["node", "scripts/playout-check.cjs"]),
     ("serve adaptive bitrate check", ["scripts/check-bitrate.sh"]),
     ("control channel gate check", ["scripts/check-control-auth.sh"]),
+    ("AndroidKeyStore entry API check", ["scripts/check-simkeystore.sh"]),
     ("virtual audio output check", ["scripts/check-virtual-out.sh"]),
     ("Opus packet check", ["scripts/check-opus-tap.sh"]),
     ("crash report check", ["scripts/check-crash.sh"]),
