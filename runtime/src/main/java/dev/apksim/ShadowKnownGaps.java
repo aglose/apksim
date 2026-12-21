@@ -78,6 +78,16 @@ final class ShadowKnownGaps {
 
   @Implements(SmsManager.class)
   public static class ShadowAnnouncedSmsManager extends ShadowSmsManager {
+    @org.robolectric.annotation.RealObject private android.telephony.SmsManager realSmsManager;
+
+    @Implementation
+    protected int getSubscriptionId() {
+      int subId = org.robolectric.util.ReflectionHelpers.getField(realSmsManager, "mSubId");
+      return subId == android.telephony.SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+          ? android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
+          : subId;
+    }
+
     @Implementation
     @Override
     protected void sendTextMessage(String to, String center, String text, PendingIntent sent, PendingIntent delivered) {
