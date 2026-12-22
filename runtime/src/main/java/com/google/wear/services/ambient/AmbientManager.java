@@ -43,7 +43,7 @@ public final class AmbientManager {
         @Override public void onEnterAmbient(Bundle extras) {
           if (listener != null) listener.onEnterAmbient(new Details(
               extras.getBoolean(WearableActivityController.EXTRA_BURN_IN_PROTECTION),
-              extras.getBoolean(WearableActivityController.EXTRA_LOWBIT_AMBIENT)), false);
+              extras.getBoolean(WearableActivityController.EXTRA_LOWBIT_AMBIENT)), true);
         }
 
         @Override public void onExitAmbient() {

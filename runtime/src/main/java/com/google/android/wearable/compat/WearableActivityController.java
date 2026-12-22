@@ -88,9 +88,28 @@ public class WearableActivityController {
   }
 
   public void onDestroy() {
+    enabled = false;
+    resumed = false;
+    ambient = false;
     handler.removeCallbacks(update);
     synchronized (LIVE) {
       LIVE.remove(this);
+    }
+  }
+
+  /** Clears live controllers and ambient state between instrumentation tests. */
+  public static void reset() {
+    List<WearableActivityController> all;
+    synchronized (LIVE) {
+      ambientNow = false;
+      all = new ArrayList<>(LIVE);
+      LIVE.clear();
+    }
+    for (WearableActivityController c : all) {
+      c.enabled = false;
+      c.resumed = false;
+      c.ambient = false;
+      c.handler.removeCallbacks(c.update);
     }
   }
 
@@ -106,7 +125,9 @@ public class WearableActivityController {
       // Callbacks come between onResume and onPause; a paused activity is told when it resumes.
       if (!c.enabled || !c.resumed || c.ambient == on) continue;
       told = true;
-      Runnable r = () -> c.change(on);
+      Runnable r = () -> {
+        if (c.enabled && c.resumed && c.ambient != on) c.change(on);
+      };
       if (Looper.myLooper() == Looper.getMainLooper()) r.run();
       else new Handler(Looper.getMainLooper()).post(r);
     }
@@ -124,9 +145,9 @@ public class WearableActivityController {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable update = new Runnable() {
     @Override public void run() {
-      if (!ambient || !resumed) return;
+      if (!ambient || !resumed || !enabled) return;
       if (callback != null) callback.onUpdateAmbient();
-      handler.postDelayed(this, UPDATE_MS);
+      if (ambient && resumed && enabled) handler.postDelayed(this, UPDATE_MS);
     }
   };
 
@@ -136,18 +157,20 @@ public class WearableActivityController {
   }
 
   private void change(boolean on) {
+    if (!enabled || !resumed) return;
     ambient = on;
     handler.removeCallbacks(update);
-    if (on) handler.postDelayed(update, UPDATE_MS);
-    if (callback == null) return;
-    if (on) {
-      Bundle b = new Bundle();
-      b.putBoolean(EXTRA_BURN_IN_PROTECTION, false);
-      b.putBoolean(EXTRA_LOWBIT_AMBIENT, false);
-      callback.onEnterAmbient(b);
-    } else {
-      callback.onExitAmbient();
+    if (callback != null) {
+      if (on) {
+        Bundle b = new Bundle();
+        b.putBoolean(EXTRA_BURN_IN_PROTECTION, false);
+        b.putBoolean(EXTRA_LOWBIT_AMBIENT, false);
+        callback.onEnterAmbient(b);
+      } else {
+        callback.onExitAmbient();
+      }
     }
+    if (on && ambient && resumed && enabled) handler.postDelayed(update, UPDATE_MS);
   }
 
   /** The callbacks the controller sends an activity. */

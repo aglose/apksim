@@ -13,6 +13,15 @@ public final class Sdk {
     private VERSION() {}
     // Do not advertise unrelated version-gated platform services.
     public static final int WEAR_SDK_INT = 0;
+    public static final int RELEASE = 0;
+
+    public static boolean isIncrementalRelease() {
+      return false;
+    }
+  }
+
+  public static boolean hasApiFeature(String apiFeature) {
+    return false;
   }
 
   public static <T> T getWearManager(Context context, Class<T> type) {
