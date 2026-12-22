@@ -20,6 +20,9 @@ public final class PluginNative {
   /** Bound by its exported name; 40 of it comes from the library that library needs. */
   public static native int answer();
 
+  /** Exported by the plugin library's DT_NEEDED dependency, never passed to System.loadLibrary itself. */
+  public static native int depAnswer();
+
   /** How many times JNI_OnLoad ran in this copy of the library. */
   public static native int loads();
 

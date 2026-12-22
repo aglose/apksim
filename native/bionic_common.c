@@ -396,7 +396,7 @@ static void *symbol(void *handle, const char *name, const void *caller) {
     p = bionic_lookup(name);
     if (!p) p = elf_find_visible(elf_module_for(caller), name);
   } else {
-    if (handle && handle != &all_libraries) p = elf_find(handle, name);
+    if (handle && handle != &all_libraries) p = elf_find_in_group(handle, name);
     if (!p) p = elf_find_visible(elf_module_for(caller), name);
   }
   if (!p) p = bionic_lookup(name);

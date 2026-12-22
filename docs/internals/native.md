@@ -72,7 +72,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `__fwrite_chk` (FORTIFY's fwrite, React Native's glog): `fwrite`, aborting as bionic does when the write would read
   past the caller's buffer. Was a stub returning 0.
 - Exported `Java_*` functions are registered by `ElfLoader.bindJavaSymbols` (JNI's by-name lookup cannot see ELF
-  symbols). An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
+  symbols), walking the loaded library's transitive `DT_NEEDED` local group (`elf_local_group` / `nativeLocalGroup`)
+  in reverse breadth-first order before `JNI_OnLoad` (`nativeOnLoad`) runs, so the loaded library's exports win over
+  its dependencies' and explicit `RegisterNatives` in `JNI_OnLoad` still wins over `Java_*`, matching ART's
+  `FindNativeMethod` (which calls bionic `dlsym(handle)` on each library loaded in the class loader; React Native's
+  `libappmodules.so` links codegen `.so` libraries via `DT_NEEDED` whose `Java_*` methods are called without an
+  explicit `System.loadLibrary`). `dlsym(handle, name)` in `bionic_common.c` likewise searches `handle`'s local group
+  (`elf_find_in_group`) before falling back to `elf_find_visible`. `depjavafixture.c` /
+  `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound` and `pluginfixture.c` / `DexLoadingTest` check direct
+  and transitive `DT_NEEDED` `Java_*` exports, precedence, `dlsym(handle)`, plugin class loaders and that a
+  dependency's `JNI_OnLoad` still does not run prematurely. An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
   descriptor as JNI does: `/` `_`, `_` `_1`, `;` `_2`, `[` `_3`, and every other character but ASCII letters and
   digits `_0xxxx` (lowercase hex). Before, only the first four were escaped, so an overload whose signature named a
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound

@@ -201,8 +201,9 @@ static Module *needed_by(const Module *m, const char *name) {
   return d ? d : loaded_in(0, name);
 }
 
-static int local_group(Module *root, Module **group) {
+static int local_group(Module *root, Module **group, int max) {
   int n = 0;
+  if (!root || max <= 0) return 0;
   group[n++] = root;
   for (int i = 0; i < n; i++) {
     Module *g = group[i];
@@ -213,10 +214,28 @@ static int local_group(Module *root, Module **group) {
       if (!dep) continue;
       int seen = 0;
       for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
-      if (!seen && n < GROUP_MAX) group[n++] = dep;
+      if (!seen && n < max) group[n++] = dep;
     }
   }
   return n;
+}
+
+int elf_local_group(Module *root, Module **group, int max) {
+  pthread_mutex_lock(&load_lock);
+  int n = local_group(root, group, max > GROUP_MAX ? GROUP_MAX : max);
+  pthread_mutex_unlock(&load_lock);
+  return n;
+}
+
+void *elf_find_in_group(Module *root, const char *name) {
+  if (!root) return NULL;
+  pthread_mutex_lock(&load_lock);
+  Module *group[GROUP_MAX];
+  int n = local_group(root, group, GROUP_MAX);
+  void *p = NULL;
+  for (int i = 0; i < n && !p; i++) p = lookup_in(group[i], name);
+  pthread_mutex_unlock(&load_lock);
+  return p;
 }
 
 // dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
@@ -239,12 +258,12 @@ void *elf_find_next(const void *caller, const char *name) {
       if (m->space != self->space) continue;
       void *q = lookup_in(m, name);
       if (!q) continue;
-      int n = local_group(m, group), needs_caller = 0;
+      int n = local_group(m, group, GROUP_MAX), needs_caller = 0;
       for (int j = 1; j < n && !needs_caller; j++) needs_caller = group[j] == self;
       if (!needs_caller) p = q;
     }
     if (!p) {
-      int n = local_group(self, group);
+      int n = local_group(self, group, GROUP_MAX);
       for (int i = 1; i < n && !p; i++) p = lookup_in(group[i], name);
     }
   }
@@ -262,12 +281,8 @@ Module *elf_module_for(const void *addr) {
 
 void *elf_find_visible(Module *from, const char *name) {
   if (from && from->space) {
-    Module *group[GROUP_MAX];
-    int n = local_group(from, group);
-    for (int i = 0; i < n; i++) {
-      void *p = lookup_in(group[i], name);
-      if (p) return p;
-    }
+    void *p = elf_find_in_group(from, name);
+    if (p) return p;
   }
   return elf_find_global(name);
 }

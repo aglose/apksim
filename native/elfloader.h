@@ -85,6 +85,8 @@ Module *elf_modules(void);
 Module *elf_loaded(const char *basename);  // of the app's own libraries
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
+int elf_local_group(Module *root, Module **group, int max);  // root and its transitive DT_NEEDEDs, breadth first
+void *elf_find_in_group(Module *root, const char *name);  // dlsym(handle, name): root and its DT_NEEDEDs
 void *elf_find_global(const char *name);  // in the app's own libraries
 void *elf_find_visible(Module *from, const char *name);  // what from's code sees: its loader's libraries, the app's
 void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) from code at caller

@@ -50,6 +50,14 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 \
     -Wl,--build-id=none -o "$OUT/$abi/libonloadparent.so" "$HERE/onloadfixture.c" -L"$OUT/$abi" -lonloadchild
   for name in grand later1 later2 child parent; do "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libonload$name.so"; done
+  # Exported Java_* symbols in direct and transitive DT_NEEDED dependencies (depjavafixture.c).
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DGRAND -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libdepjavagrand.so -o "$OUT/$abi/libdepjavagrand.so" "$HERE/depjavafixture.c"
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -DCHILD -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -Wl,-soname,libdepjavachild.so -o "$OUT/$abi/libdepjavachild.so" "$HERE/depjavafixture.c" -L"$OUT/$abi" -ldepjavagrand
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 \
+    -Wl,--build-id=none -o "$OUT/$abi/libdepjavaparent.so" "$HERE/depjavafixture.c" -L"$OUT/$abi" -ldepjavachild
+  for name in grand child parent; do "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libdepjava$name.so"; done
   # 4 KB pages on purpose (pagefixture.c): code sharing a 16 KB page with RELRO, and with writable data (-z norelro),
   # which the loader moves on macOS.
   for v in 4k:check4k: norelro:checkNoRelro:-Wl,-z,norelro; do
