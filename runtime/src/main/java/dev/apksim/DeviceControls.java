@@ -53,7 +53,6 @@ final class DeviceControls {
   // Created on first use, or a second after launch: making the system services they need costs startup time.
   private Notifications notifications;
   private LocationSim location;
-  private BackgroundWork background;
   private final long createdNanos = System.nanoTime();
   private String recording;
   private ClipboardManager clipboard;
@@ -187,8 +186,7 @@ final class DeviceControls {
   }
 
   private BackgroundWork background() {
-    if (background == null) background = new BackgroundWork(app);
-    return background;
+    return BackgroundWork.of(app);
   }
 
   /** Back closes the software keyboard first, as on a device; true if it did. */
@@ -402,10 +400,7 @@ final class DeviceControls {
     slowTickNanos = now;
     if (location != null) location.tick();
     if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
-    if (background != null || LazySystemServices.isLoaded("jobscheduler")
-        || org.robolectric.Shadows.shadowOf(app).peekNextStartedService() != null) {
-      background().tick();
-    }
+    if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;
     if (clipboard == null) {
       clipboard = (ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE);

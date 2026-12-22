@@ -626,6 +626,18 @@ echo "Install state: $installed"
   || { echo "the app did not start with what installing gives it, or a bind to nothing called back" >&2; exit 1; }
 drive back 'wait 1000' >/dev/null
 
+# A service that is bound and started is one instance: it outlives its bindings, and once stopped its last binding ends it.
+drive 'open apksim://started-service' 'wait until textContains=started service: present 10000' nodes \
+  | grep -Fq 'started service: create, bind, start, unbind, stop, still bound, destroy"' \
+  || { echo "a bound and started service was not one instance" >&2; drive nodes >&2; exit 1; }
+drive 'wait until textContains=at once: present 10000' nodes \
+  | grep -Fq 'at once: create, start, bind, start, unbind, was started true, false, destroy"' \
+  || { echo "service starts, binds and stops did not run in the order they were called" >&2; drive nodes >&2; exit 1; }
+drive 'wait until textContains=again: present 10000' nodes \
+  | grep -Fq 'again: create, start, stop, destroy, create, start, was started true, false, destroy"' \
+  || { echo "a service that started itself again from onDestroy did not run again" >&2; drive nodes >&2; exit 1; }
+drive back 'wait 1000' >/dev/null
+
 # An unguarded Settings start shows a dismissible notice. Wi-Fi remains catchable (issue 504).
 drive 'open apksim://settings-intent' 'wait 1500' nodes | grep -q 'Android Settings is unavailable' \
   || { echo "general Settings did not show the simulator notice" >&2; exit 1; }

@@ -959,6 +959,22 @@ public final class TestActivities {
    */
   @Implements(className = "android.app.ContextImpl", isInAndroidSdk = false)
   public static class ShadowSimContextImpl extends org.robolectric.shadows.ShadowContextImpl {
+    /** Recorded as Robolectric does; a running instance then runs it (BackgroundWork), a test run does not. */
+    @Implementation
+    @Override
+    protected android.content.ComponentName startService(Intent service) {
+      android.content.ComponentName c = super.startService(service);
+      if (!testRun()) BackgroundWork.startService(service);
+      return c;
+    }
+
+    @Implementation
+    @Override
+    protected boolean stopService(Intent service) {
+      boolean recorded = super.stopService(service);
+      return testRun() ? recorded : BackgroundWork.stopService(service);
+    }
+
     @org.robolectric.annotation.RealObject private Context self;
 
     /** The package's loader, as on a device: for the app's own, a PathClassLoader (AppLoader). */

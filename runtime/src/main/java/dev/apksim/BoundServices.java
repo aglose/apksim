@@ -1,5 +1,7 @@
 package dev.apksim;
 
+import static org.robolectric.Shadows.shadowOf;
+
 import android.app.Application;
 import android.app.Service;
 import android.content.ComponentName;
@@ -11,6 +13,7 @@ import android.content.pm.ResolveInfo;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -19,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.Executor;
 import org.robolectric.Robolectric;
 import org.robolectric.android.controller.ServiceController;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
  * bindService of the app's own services, as a device runs it (TestActivities.ShadowSimInstrumentation hands binds and
@@ -38,8 +42,11 @@ import org.robolectric.android.controller.ServiceController;
  *
  * <p>Left to Robolectric: services outside the app's package or not in its manifest (Play Services, other apps), and
  * intents a test registered a binder for or declared unbindable through ShadowApplication (BackgroundWork.bindable
- * registers the FCM service that way). A bound service is not the instance startService runs (BackgroundWork), and
- * a service with android:process runs in this process with its own binder, not a proxy.
+ * registers the FCM service that way). A service with android:process runs in this process with its own binder, not a
+ * proxy.
+ *
+ * <p>startService runs the same instance (BackgroundWork, through {@link #start}): a started service outlives its
+ * bindings, and one that was stopped lives on while a BIND_AUTO_CREATE connection is left.
  */
 final class BoundServices {
   private static BoundServices current;
@@ -56,6 +63,8 @@ final class BoundServices {
   private final Map<ServiceConnection, Dispatcher> connections = new HashMap<>();
   /** Everything below is used on the main thread only. */
   private final Map<ComponentName, Record> records = new HashMap<>();
+  private final ArrayDeque<Runnable> calls = new ArrayDeque<>();
+  private boolean calling;
 
   private BoundServices(Application app) {
     this.app = app;
@@ -67,8 +76,8 @@ final class BoundServices {
     final Class<? extends Service> cls;
     final Map<Intent.FilterComparison, Binding> bindings = new LinkedHashMap<>();
     ServiceController<? extends Service> controller;
-    /** While its onCreate runs: Robolectric's create() runs the main looper, which may hold another binding's attach. */
-    boolean creating;
+    /** startService ran it, and it has not been stopped since. */
+    boolean started;
 
     Record(ComponentName name, Class<? extends Service> cls) {
       this.name = name;
@@ -81,7 +90,8 @@ final class BoundServices {
     final Intent intent;
     final List<Conn> conns = new ArrayList<>();
     boolean received;  // onBind ran and its binder is kept
-    boolean bound;     // bound now (onUnbind not yet called)
+    boolean bound;     // has connections, told of its binder
+    boolean unbind;    // onBind or onRebind ran since the last onUnbind (ActiveServices' hasBound)
     boolean rebind;    // onUnbind returned true: onRebind on the next bind
     IBinder binder;
 
@@ -136,8 +146,58 @@ final class BoundServices {
       c = new Conn(connection, d, new Intent(intent), flags, executor);
       d.conns.add(c);
     }
-    main.post(() -> attach(c, name, cls));
+    inOrder(() -> attach(c, name, cls));
     return true;
+  }
+
+  /**
+   * Runs a bind, unbind, start or stop from the main looper, after those before it: Robolectric's create() runs the looper
+   * while the service's onCreate is still going on, and a call queued behind it would find no service yet and make another.
+   */
+  void inOrder(Runnable call) {
+    main.post(() -> {
+      calls.add(call);
+      if (!calling) runCalls();
+    });
+  }
+
+  private void runCalls() {
+    calling = true;
+    try {
+      for (Runnable call; (call = calls.poll()) != null; ) call.run();
+    } finally {
+      calling = false;
+      if (!calls.isEmpty()) main.post(() -> {  // the app's code threw
+        if (!calling) runCalls();
+      });
+    }
+  }
+
+  /** The service startService asks for, the bound one if there is one, else created now. Main thread. */
+  ServiceController<? extends Service> start(ComponentName name, Class<? extends Service> cls, Intent intent) {
+    Record r = records.computeIfAbsent(name, n -> new Record(n, cls));
+    if (r.controller == null) create(r, intent);
+    else ReflectionHelpers.setField(shadowOf(r.controller.get()), "selfStopped", false);  // of an earlier start
+    r.started = true;
+    return r.controller;
+  }
+
+  /** After {@link #start}: the bindings that waited for the service. */
+  void connect(ComponentName name) {
+    Record r = records.get(name);
+    if (r != null) settle(r);
+  }
+
+  /** The started service stopped itself or was stopped: destroyed, unless a binding keeps it. Main thread. */
+  void stopped(ComponentName name) {
+    Record r = records.get(name);
+    if (r == null || !r.started) return;
+    r.started = false;
+    settle(r);
+  }
+
+  private static void create(Record r, Intent intent) {
+    r.controller = Robolectric.buildService(r.cls, intent).create();
   }
 
   /** Unbinds a connection bound here (all its bindings, as a device does) and returns true; false if it is not one. */
@@ -149,7 +209,7 @@ final class BoundServices {
       d.forgotten = true;
       cs = d.conns;
     }
-    main.post(() -> {
+    inOrder(() -> {
       for (Conn c : cs) {
         if (c.binding == null) continue;  // never attached, or its service was brought down
         c.binding.conns.remove(c);
@@ -188,28 +248,23 @@ final class BoundServices {
 
   /** Brings a service in line with its connections: created, bound, unbound or destroyed. */
   private void settle(Record r) {
-    if (r.creating) return;  // the settle creating it goes on with every connection attached meanwhile
     boolean autoCreate = false;
     for (Binding b : r.bindings.values()) for (Conn c : b.conns) autoCreate |= c.autoCreate;
     if (r.controller == null) {
       // Without BIND_AUTO_CREATE a binding waits for the service to be created (by another binding here). Its
       // Binding stays when it is unbound, as the device's IntentBindRecord does: onBind gets its intent later.
       if (!autoCreate) return;
-      r.creating = true;
-      try {
-        r.controller = Robolectric.buildService(r.cls, r.bindings.values().iterator().next().intent).create();
-      } finally {
-        r.creating = false;
-      }
+      create(r, r.bindings.values().iterator().next().intent);
     }
     Service s = r.controller.get();
     for (Binding b : r.bindings.values()) {
       if (!b.conns.isEmpty() && !b.bound) {
         if (!b.received) {
           b.binder = s.onBind(b.intent);
-          b.received = true;
+          b.received = b.unbind = true;
         } else if (b.rebind) {
           s.onRebind(b.intent);
+          b.unbind = true;
         }
         b.bound = true;
       }
@@ -224,16 +279,17 @@ final class BoundServices {
     for (Binding b : r.bindings.values()) {
       if (b.bound && b.conns.isEmpty()) {
         b.bound = false;
-        b.rebind = s.onUnbind(b.intent);
+        if (b.unbind) b.rebind = s.onUnbind(b.intent);
+        b.unbind = false;
       }
     }
-    if (autoCreate) return;
-    // No BIND_AUTO_CREATE connection left (and nothing here starts services): the service goes, and with it its
+    if (autoCreate || r.started) return;
+    // No BIND_AUTO_CREATE connection left, and not started: the service goes, and with it its
     // record. As ActiveServices.bringDownServiceLocked, every connection still bound (those without the flag) is told
     // the service is dead, connected(name, null, dead): onServiceDisconnected if it had a binder, then onBindingDied.
     // It is not connected again if a new binding makes the service again (API 36 emulator).
     for (Binding b : r.bindings.values()) {
-      if (b.bound) s.onUnbind(b.intent);
+      if (b.unbind) s.onUnbind(b.intent);
     }
     r.controller.destroy();
     SystemLimits.destroyed(r.controller.get());

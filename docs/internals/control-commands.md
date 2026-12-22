@@ -128,8 +128,12 @@ a Kotlin connection's non-null parameters threw on (a running instance died on i
 `BindServiceTest`). Broadcasts (`ShadowSimBroadcastReceiver`, issue 452): each ordered delivery to a registered receiver has its own
 PendingResult. Robolectric sets it on the receiver object when the delivery is queued, so two ordered broadcasts
 (`sendOrderedBroadcast`, `am broadcast`) queued to one receiver before either ran both finished the second's and the
-second `finish()` threw "Broadcast already finished", ending the app (`BroadcastQueueTest`). A bound service is not the
-instance startService runs, and an `android:process` service gets its local binder, not a proxy.
+second `finish()` threw "Broadcast already finished", ending the app (`BroadcastQueueTest`). In a running
+instance startService runs the instance that is bound (`BoundServices.start`): it outlives its bindings, and after
+stopSelf or stopService it lives until the last BIND_AUTO_CREATE one goes (`apksim://started-service`). Starts and stops
+are posted to the main looper as binds are, so all four take effect in the order the app called them. Not done: `stopSelf(id)`
+stops whatever the id, and the messaging service `push` binds is an instance of its own. An
+`android:process` service gets its local binder, not a proxy.
 `push key=value...` or `push {"data":{..},"notification":{..}}` delivers an FCM message as Play Services would: the
 c2dm RECEIVE broadcast to the app's FCM receiver, with the messaging service pre-bound (Robolectric connects a binding
 only to a registered binder). Checked with the owner's app: its messaging service posts the alert.
