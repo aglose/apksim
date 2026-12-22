@@ -100,7 +100,7 @@ const char *check_processors(void) {
 // issues 1045 and 1057. Left out on purpose: /proc/self/maps and the like (storage-and-device.md says which and why).
 const char *check_kernel_files(void) {
   static const char *const files[] = {
-      "/proc/cpuinfo", "/proc/meminfo", "/proc/self/cmdline", "/proc/self/comm", "/proc/self/stat", "/proc/self/statm", "/proc/self/status",
+      "/proc/cpuinfo", "/proc/meminfo", "/proc/self/cmdline", "/proc/self/comm", "/proc/self/io", "/proc/self/limits", "/proc/self/stat", "/proc/self/statm", "/proc/self/status",
       CPU "kernel_max", CPU "offline", CPU "online", CPU "possible", CPU "present", CPU "cpu0/topology/core_id",
       CPU "cpu0/topology/core_siblings_list", CPU "cpu0/topology/physical_package_id", CPU "cpu0/topology/thread_siblings_list"};
   static char text[1 << 18];

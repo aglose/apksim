@@ -2399,7 +2399,7 @@ pthread_equal	c	host-same	host-same	mac: int (long, long) against int (_opaque_p
 pthread_exit	c	host-same	host-same
 pthread_getattr_np	c	shim	shim/host-same	x86_64: pthread_attr_t.flags (4 bytes at 0 against __size, 56 at 0)	glibc's object is as large as bionic's, and only glibc's functions read it
 pthread_getcpuclockid	c	missing	host-same
-pthread_getname_np	c	host-same	host-same	mac: int (long, char*, unsigned long) against int (_opaque_pthread_t*, char*, unsigned long)	Mac: pthread_t is a pointer here, and opaque
+pthread_getname_np	c	shim	host-same
 pthread_getschedparam	c	shim	host-same
 pthread_getspecific	c	shim	host-same
 pthread_gettid_np	c	missing	missing

@@ -433,6 +433,17 @@ class NativeLoaderTest {
   // /proc/self/stat and status, read as crash reporters do (a Mac has no /proc): Java's opens are ProcFilesTest's.
   @Test fun aLibraryReadsItsOwnProcessInProc() = assertEquals("ok", libc("proc"))
 
+  // /proc/self/limits, fd and task (issue 1095): the limits getrlimit gives, a descriptor's number as a path that can be
+  // listed, read and opened again, and the threads by the numbers gettid gives.
+  @Test fun aLibraryReadsItsLimitsOpenFilesAndThreadsInProc() = assertEquals("ok", libc("procLists"))
+
+  // A thread that native code named from another, which macOS cannot do itself, and that Java's setName then names.
+  @Test fun aThreadHasTheNameItWasGivenLast() {
+    var said = ""
+    kotlin.concurrent.thread { said = libc("javaNames") }.join()
+    assertEquals("ok", said)
+  }
+
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
 
   // What cpuinfo (ONNX Runtime, XNNPACK, PyTorch) reads as its library loads, and gives up without: the processors'

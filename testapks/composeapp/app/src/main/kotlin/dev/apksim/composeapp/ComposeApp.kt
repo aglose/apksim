@@ -176,6 +176,16 @@ open class ComposeApp : Application() {
     /** /proc/self/stat and cmdline in this class's static initializer, before there is an Application (ProcFilesTest). */
     val statAtClassInit: String? = readProc("stat")
     val cmdlineAtClassInit: String? = readProc("cmdline")
+    /** Whether a temporary file opened there has its name in /proc/self/fd (`apksim://slot`), or why not. */
+    val openFileAtClassInit: String = try {
+      val file = java.io.File(System.getProperty("java.io.tmpdir"), "open-at-class-init")
+      val mode = android.os.ParcelFileDescriptor.MODE_READ_WRITE or android.os.ParcelFileDescriptor.MODE_CREATE
+      android.os.ParcelFileDescriptor.open(file, mode).use {
+        val said = android.system.Os.readlink("/proc/self/fd/${it.fd}")
+        file.delete()
+        if (said.endsWith("/open-at-class-init")) "named" else said
+      }
+    } catch (e: Exception) { "$e" }
     /** /proc/self/stat in attachBaseContext, as a startup metrics library opens it (ProcFilesTest); null if it could not. */
     @Volatile var statAtAttach: String? = null
     /** [describeUi] in onCreate. */

@@ -28,6 +28,10 @@ public final class DevicePaths {
 
   private static native void nativeProcess(String folder, String name, int uid, boolean starts, long startMs, long memTotal, long memAvailable, long memFree, int cpus);
 
+  private static native int nativeThreadId();
+
+  private static native void nativeFolders(String data, String made, String tmp, String[] apks);
+
   /** The process as the library knows it, or null. */
   private static volatile String process;
   private static int processUid;
@@ -42,14 +46,49 @@ public final class DevicePaths {
     process(name, true);
   }
 
-  /** The Application is about to be attached: puts right what its manifest did not say at the start. */
-  static void processIs(String name) {
+  /**
+   * Before the first code of the app's runs (Robolectric attaches the system's Application, just after it made this
+   * test's or instance's folder): what the app opens from its static initializer on is in there or in java.io.tmpdir.
+   */
+  static void foldersAreMade() {
+    if (servesProc()) folders(null, java.util.List.of());
+  }
+
+  /** The Application is about to be attached: puts right what its manifest did not say at the start, and names its folders. */
+  static void processIs(String name, android.content.pm.ApplicationInfo app) {
     if (!name.equals(process) || android.os.Process.myUid() != processUid) process(name, false);
+    if (!servesProc()) return;
+    java.util.ArrayList<String> apks = new java.util.ArrayList<>();
+    if (app.sourceDir != null) apks.add(app.sourceDir);
+    if (app.splitSourceDirs != null) apks.addAll(java.util.Arrays.asList(app.splitSourceDirs));
+    folders(app.dataDir, apks);
+  }
+
+  private static void folders(String data, java.util.List<String> apks) {
+    try {
+      nativeFolders(data, org.robolectric.RuntimeEnvironment.getTempDirectory().getBasePath().toString(),
+          System.getProperty("java.io.tmpdir"), apks.toArray(new String[0]));
+    } catch (UnsatisfiedLinkError e) {
+      // a library from before this: /proc has no fd
+    }
+  }
+
+  private static volatile boolean threadIds;
+
+  /**
+   * The calling thread's id as native code's gettid and /proc/self/task have it: the host's own, and on a Mac the
+   * process's for the Android main thread, as on a device. In the Linux image that thread is not the process's first,
+   * and has the kernel's id. 0 before the library is loaded, or without one.
+   */
+  static int threadId() {
+    if (!threadIds) return 0;
+    return nativeThreadId();
   }
 
   private static void process(String name, boolean starts) {
     try {
       System.load(HostOs.runtimeLib("libdevicepaths").toString());
+      threadIds = nativeThreadId() != 0;
       if (!nativePreloaded()) return;
       long[] memory = ShadowSimActivityManager.memory();
       int uid = android.os.Process.myUid();

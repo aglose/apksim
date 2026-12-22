@@ -272,9 +272,8 @@ final class RemoteFds {
     reflect();
     int n = fdNumber.getInt(fd);
     if (n < 0) throw new IOException("a closed descriptor");
-    Path proc = Path.of("/proc/self/fd/" + n);
-    if (Files.exists(Path.of("/proc/self/fd"))) {
-      String p = Files.readSymbolicLink(proc).toString();
+    if (!HostOs.MAC) {  // a Mac's /proc is the app's view (devicepaths.c), with device paths
+      String p = Files.readSymbolicLink(Path.of("/proc/self/fd/" + n)).toString();
       if (p.endsWith(" (deleted)") || !p.startsWith("/")) throw new IOException("not a file another app can open: " + p);
       return p;
     }

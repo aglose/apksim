@@ -1054,9 +1054,18 @@ static int s_pthread_create(pthread_t *t, const AAttr *a, void *(*fn)(void *), v
 static int s_pthread_join(pthread_t t, void **result) {
   return d2a_errno(pthread_equal(t, pthread_self()) ? EDEADLK : pthread_join(t, result));
 }
+// Threads' names, as /proc has them (devicepaths.c, which is in the process from its start): a thread may name another.
+static int (*name_thread)(pthread_t, const char *);
+static int (*thread_name)(pthread_t, char *);
 static int s_pthread_setname(pthread_t t, const char *name) {
+  if (strlen(name) >= 16) return d2a_errno(ERANGE);
+  if (name_thread) return d2a_errno(name_thread(t, name));
   if (pthread_equal(t, pthread_self())) pthread_setname_np(name);
   return 0;
+}
+static int s_pthread_getname(pthread_t t, char *out, size_t size) {
+  if (size < 16) return d2a_errno(ERANGE);
+  return d2a_errno(thread_name ? thread_name(t, out) : pthread_getname_np(t, out, size));
 }
 static int s_setschedparam(pthread_t t, int p, void *x) { return 0; }
 // An app may set the priority of its own threads on Android; macOS refuses a Linux tid (ESRCH). Nothing changes: the
@@ -1092,7 +1101,15 @@ static int s_getschedparam(pthread_t t, int *policy, int *param) {
   return 0;
 }
 static int s_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d) { return 0; }
+// As Process.myTid and /proc/self/task have it (devicepaths.c): the main thread's is the process's id.
+static long (*thread_number)(void);
+__attribute__((constructor)) static void find_thread_number(void) {
+  thread_number = (long (*)(void))dlsym(RTLD_DEFAULT, "apksim_thread_id");  // that library is in the process from its start
+  name_thread = (int (*)(pthread_t, const char *))dlsym(RTLD_DEFAULT, "apksim_name_thread");
+  thread_name = (int (*)(pthread_t, char *))dlsym(RTLD_DEFAULT, "apksim_thread_name");
+}
 static long s_gettid(void) {
+  if (thread_number) return thread_number();
   uint64_t id;
   pthread_threadid_np(NULL, &id);
   return (long)id;
@@ -1413,7 +1430,18 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   set_errno(a2d_errno((int)-r));
   return -1;
 }
-static int s_prctl(int o, long a, long b, long c, long d) { return o == 15 ? 0 : (errno = EINVAL, -1); }
+static int s_prctl(int o, long a, long b, long c, long d) {
+  char name[16] = "";
+  if (o == 16 /* PR_GET_NAME */ && a) {
+    s_pthread_getname(pthread_self(), name, sizeof name);
+    memcpy((void *)a, name, sizeof name);
+    return 0;
+  }
+  if (o != 15 /* PR_SET_NAME */) return errno = EINVAL, -1;
+  strlcpy(name, a ? (const char *)a : "", sizeof name);  // the kernel's 15 characters
+  s_pthread_setname(pthread_self(), name);
+  return 0;
+}
 static int s_system_property_get(const char *n, char *v) {
   if (n && v && !strcmp(n, "ro.build.version.sdk") && aaudio_enabled()) {
     strcpy(v, "37");
@@ -1828,7 +1856,7 @@ static const Entry table[] = {
     E("sem_trywait", s_sem_trywait), E("sem_timedwait", s_sem_timedwait), E("sem_timedwait_monotonic_np", s_sem_timedwait_monotonic),
     E("sem_clockwait", s_sem_clockwait), E("sem_getvalue", s_sem_getvalue), E("sem_open", s_sem_open), E("sem_close", s_sem_close),
     E("sem_unlink", s_sem_unlink),
-    E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
+    E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_getname_np", s_pthread_getname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount), E("sched_getcpu", s_sched_getcpu),
     E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid),
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),

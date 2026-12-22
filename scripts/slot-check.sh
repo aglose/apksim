@@ -98,6 +98,8 @@ expect "file calls in external storage" "$(text 'fileops:')" '^fileops: ok$'
 expect "/proc/self/stat at app start" "$(text 'proc:')" '^proc: own pid, started with the process$'
 # Native libraries give up without these two (issue 1045); restart-check.py reads them again after a restart in place.
 expect "the processors' files" "$(text 'processors:')" '^processors: 0(-[0-9]+)?, [1-9][0-9]* in cpuinfo$'
+# /proc/self/fd (issue 1095): on a Mac the app's files at the paths it knows; in the image the kernel's, whose /sdcard is the slot's folder.
+expect "open files" "$(text 'open files:')" "^open files: own named, sdcard $([[ -z "$IMAGE" ]] && echo named || echo other)\$"
 expect "MediaStore before" "$(text 'media:')" '^media: none$'
 # A seed of a key a device control owns does what the control does (fontscale; the last one given wins, also after
 # Host.run's setQualifiers), and is not kept for the next launch.

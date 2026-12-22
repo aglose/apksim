@@ -59,6 +59,7 @@ class SlotStateActivity : ComponentActivity() {
       Text("sysfs: $sysfs")
       Text("proc: ${proc()}")
       Text("processors: ${processors()}")
+      Text("open files: own ${ComposeApp.openFileAtClassInit.takeIf { it != "named" } ?: openFile(filesDir)}, sdcard ${openFile(getExternalFilesDir(null)!!)}")
       Button(onClick = { sysfs = sysfs() }, Modifier.testTag("reread")) { Text("Reread") }
       Text("font scale: ${resources.configuration.fontScale}")
       Button(onClick = {
@@ -146,6 +147,21 @@ class SlotStateActivity : ComponentActivity() {
     "${File("/sys/devices/system/cpu/possible").readText().trim()}, ${File("/proc/cpuinfo").readLines().count { it.startsWith("processor\t") }} in cpuinfo"
   } catch (e: java.io.IOException) {
     "missing (${e.message})"
+  }
+
+  /** Whether a file open in [dir] is in /proc/self/fd under its name there: "named", "other" (at another path), or what is wrong. */
+  private fun openFile(dir: File): String = try {
+    val file = File(dir, "apksim-open-file")
+    val said = java.io.RandomAccessFile(file, "rw").use {
+      val links = File("/proc/self/fd").listFiles().orEmpty().mapNotNull {
+        try { android.system.Os.readlink(it.path) } catch (e: android.system.ErrnoException) { null }  // closed since, or not to be told
+      }
+      if (file.path in links || file.canonicalPath in links) "named" else if (links.any { it.endsWith("/apksim-open-file") }) "other" else "missing"
+    }
+    file.delete()
+    said
+  } catch (e: java.io.IOException) {
+    "failed: ${e.message}"
   }
 
   /** Whose [stat] is, and whether its start is this process's. */

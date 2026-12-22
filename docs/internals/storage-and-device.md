@@ -69,7 +69,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Linux the launcher puts the library in `LD_PRELOAD` once, whatever an inherited value holds. apksim's own code
   (adb's `/sdcard`, a tab's pushes, seeds) reaches it either way. Not mapped: a relative path that climbs out after a
   `chdir` into external storage, a symlink's target read back (an absolute device target is written as the host
-  path, which a moved slot leaves dangling), a descriptor's path (`fcntl F_GETPATH`, `/proc/self/fd`), the entries
+  path, which a moved slot leaves dangling), a descriptor's path (`fcntl F_GETPATH`; `/proc/self/fd` on Linux), the entries
   `fts_read` walks, child processes (`ProcessBuilder.directory` in external storage fails), and test runs (they keep
   Robolectric's temp folders). `getExternalFilesDir(null)` is Robolectric's `.../Android/data/PKG` (a device adds
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
@@ -79,9 +79,33 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/proc/self/...` and `/proc/PID/...`, for the JDK's file calls (RandomAccessFile, FileReader, `File.exists`, `Files`) and native code's.
   A Mac has no /proc, so a startup-metrics library that reads its start from `/proc/self/stat` in Application.onCreate got
   FileNotFoundException, and an app that does not catch it died there; in the Linux image the file was the JVM's (named `java`, the host's uid, a start counted from the host's boot).
-  - On a Mac: `stat`, `status`, `comm`, `statm` and `cmdline`, `/proc/meminfo` (what `getMemoryInfo` says, as at the process's start) and `/proc/cpuinfo`.
+  - On a Mac: `stat`, `status`, `comm`, `statm`, `cmdline`, `limits` and `io`, the folders `task` and `fd` (below), `/proc/meminfo` (what `getMemoryInfo` says, as at the process's start) and `/proc/cpuinfo`.
     Each open for reading gets a fresh text (CPU times, threads and memory are the process's now) in an unlinked file of the scratch folder; `stat`, `access`
     and `opendir` see a folder of empty files (`STATE/tmp/PID/device-proc`), as a device's /proc says 0 bytes.
+  - `limits` (issue 1095) is Linux's table with the numbers native code's `getrlimit` gives (`bionic_sys.c`), so the six macOS has no such limit for are "unlimited".
+    `io` has the bytes macOS counted to and from the disk (`proc_pid_rusage`); it does not count calls or the bytes they moved, so `rchar`, `wchar`, `syscr` and `syscw` are 0.
+  - `task` (issue 1095; "Threads" in `devicepaths.c`) has a folder for each thread of the process, the JVM's and apksim's own among them, with `stat`,
+    `status` and `comm`. Its name is the id `Process.myTid`, `Os.gettid` and native code's `gettid` give (`apksim_thread_id`): macOS's own, but the process's for the
+    Android main thread, as on a device (`myTid() == myPid()`). Before, `myTid` was the number Java gave the thread, `Os.gettid` 0, and native code had a third. In the Linux image they are the kernel's ids now,
+    the main thread's too, which there is not the process's first. Robolectric keeps thread priorities by id, so `ShadowSimProcess` hands it these; logcat's lines have them too. A thread's name is the one
+    Java or native code (`pthread_setname_np`, `prctl(PR_SET_NAME)`, which did nothing) gave it, cut to 15 characters as ART does it, or the process's; its faults, and its start but for the main thread's, are 0.
+    macOS lets a thread name only itself, so a name native code gives another thread is kept in the library (`apksim_name_thread`), where `pthread_getname_np` and `prctl(PR_GET_NAME)` find it too,
+    until the thread names itself, in native code or with Java's `Thread.setName` (seen by the name macOS has for it having changed since, so not when Java gives it that same name again). A name Java gives a thread other than its own, or the main thread, is Java's only: HotSpot names just the calling thread, and the main thread's name here is the process's.
+    `/proc/TID` is found as Linux finds it, though not listed: the process's folder, with the thread's id, name and state in its `stat`, `status` and `comm` (and, unlike `task/TID/stat`, the process's CPU times).
+    `/proc/thread-self` is not there.
+  - `fd` (issue 1095; "Open files"): `/proc/self/fd/N`, which an app hands a library that takes a file name, leads to what descriptor N has open: `readlink`, `stat`, `lstat`,
+    `realpath` and opening it (again, from its start; a deleted file and a pipe are the same open file as before, a socket ENXIO), read or write as the file or the
+    descriptor allows. The path is the one the app knows: its data folder's (not the slot's behind it), `/storage/emulated/0/...`, its APK's; `pipe:[N]`, `socket:[N]`, ` (deleted)` as Linux says them. A file that is none of the
+    app's (the JVM's jars, a log, the slot's `.lock`, any other file of the Mac's) can be opened by its number, as the app could through the descriptor, but `readlink` is EACCES: its path is the host's.
+    The folder's listing has only files in the app's data, `/sdcard`, Robolectric's temp folder and, but for `apksim-...`, those right in `java.io.tmpdir`: leak monitors count and close what
+    they find there, and this process holds apksim's files and sockets too. Pipes, sockets and devices cannot be told from apksim's, so they are left out, and so is the listing's own descriptor. Looking leaves nothing open. apksim's own use of
+    the kernel's folder asks `HostOs`, not whether it exists (`RemoteFds.pathOf`).
+  - Both folders are links and folders in `device-proc`, brought up to date when they are listed (`proc_look`: `opendir`, `scandir`, an open of the folder, `glob` and the walks); only what changed is written. On a busy Mac, one run:
+    0.4 ms for the first listing of 5 files, then 0.1; 0.8 ms for the first of 24 threads, then 0.1. A path relative to the folder's descriptor (`readlinkat(dirfd, "7")`) sees them as they were at the last listing.
+  - The library knows the app's folders from just before its first code (`DevicePaths.foldersAreMade`): Robolectric's temp folder, which holds the data folder, and `java.io.tmpdir`. Its APKs
+    are named only once the Application is attached; until then reading the link of one by its number is EACCES.
+  - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`). `Os.stat` and `Os.lstat` in `/proc` say what native code's do; elsewhere they are
+    Robolectric's, from `java.io.File`: a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size. That is not `/proc`'s fault but the same calls' for any file, and native code's `stat` and `fstat` are right there; not changed with issue 1095.
   - On Linux the kernel's `stat`, `status` and `comm`, with the app's name, uid and start put in, and only for the JDK's opens: native code and the
     JVM (`ProcessHandle` uses `fopen`) go on reading the kernel's.
   - Field 22 of `stat`, the start, is in ticks of 1/100 s (`Os.sysconf(_SC_CLK_TCK)`, which answered -1, as the page size and the processor
@@ -95,7 +119,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `Os.sysconf` also answers `_SC_PHYS_PAGES` and `_SC_AVPHYS_PAGES`, from the memory `getMemoryInfo` tells of. Native code's `sysconf` still tells of the host's memory (bionic.c).
   - The name in brackets is the last 15 characters of the process name, as the runtime sets it.
   - Not there on a Mac (ENOENT, as before): `/proc/stat`, `uptime`, `loadavg` and `version`, which SELinux refuses an app on a device (there: EACCES;
-    in the Linux image the host's can be read), and, though a device has them, `maps` (native hooking libraries would patch code by it), `smaps`, `limits`, `io`, `fd`, `task` and other processes. The same goes for every other name (but native code's `/proc/self/auxv`, which bionic.c answers), `cgroup`, `oom_score_adj` and `/proc/sys/kernel/random/boot_id` among them (whether an app may read those on a device was not checked). Fields nothing here knows are 0. With `APKSIM_DEVICE_PATHS=0` only `cmdline` is served (`SysFiles`).
+    in the Linux image the host's can be read), the folders of other processes, which a device hides from an app too (its /proc is mounted with `hidepid=2`; it would show the app's own second process), and, though a device has them, `maps` and `smaps`. Native
+    hooking libraries take a library's load address and file offsets from `maps` and patch its code by them, and no true listing says here what they rely on: a loaded library is a copy in the
+    loader's own memory, whose code was rewritten as it loaded and whose data may have moved (native.md; `dl_iterate_phdr` tells of that), and macOS refuses to make its code writable. `dl_iterate_phdr` answers for the loaded libraries. The same goes for every other name (but native code's `/proc/self/auxv`, which bionic.c answers), `cgroup`, `oom_score_adj` and `/proc/sys/kernel/random/boot_id` among them (whether an app may read those on a device was not checked). Fields nothing here knows are 0. With `APKSIM_DEVICE_PATHS=0` only `cmdline` is served (`SysFiles`).
   - The processors' files (Mac only; Linux has its own): `/sys/devices/system/cpu` goes the same way as `/proc` (`kernels` in `devicepaths.c`; issue 1045; why,
     native.md), from the same moment and with the same refusals. `possible`, `present`, `online`, `offline`, `kernel_max` and `cpuN/topology/` (one package,
     no hyperthreads) hold their text, as it never changes: they are written in `device-proc/sys` at the first look at one of them, so a launch that reads
@@ -105,8 +131,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     one of these paths wins in Java code. The features in `/proc/cpuinfo` are those of `/proc/self/auxv` (`bionic.c` `open_auxv`): keep them the same.
     Not there: `cpufreq` (Apple Silicon gives no such numbers), caches, `cpuidle`, the folders above `cpu`, and all of it with `APKSIM_DEVICE_PATHS=0`.
     A path relative to a folder's descriptor (`unlinkat` after `opendir`) is not refused, here and in `/proc`: it changes the instance's own copy.
-  - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc` (`hostfixture.c` `proc`) and the "proc:" line of `apksim://slot`
-    (`slot-check.sh`: a running instance's static initializer and `attachBaseContext`); on a Mac in CI by `native-loader-check.sh` (`mac-native`). Not compared with a device.
+  - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc` and `#aLibraryReadsItsLimitsOpenFilesAndThreadsInProc` (`hostfixture.c` `proc`, `procLists`) and the "proc:" and "open files:" lines of `apksim://slot`
+    (`slot-check.sh`: a running instance's static initializer and `attachBaseContext`; `restart-check.py`: after a restart in place); on a Mac in CI by `native-loader-check.sh` (`mac-native`). Not compared with a device.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,
   Robolectric's temp folder for it). Robolectric puts its `FakeMediaProvider` there (`robolectric.installFakeMediaProvider`,
   which `SimRunner` now turns off): random file names, a video refused in Downloads, no IS_PENDING, sizes or owners, so

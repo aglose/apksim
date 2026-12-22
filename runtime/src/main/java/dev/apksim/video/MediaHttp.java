@@ -59,7 +59,7 @@ public class MediaHttp extends org.robolectric.shadows.ShadowBinder {
         owner.type = c.getContentType();
       }
       try (InputStream stream = c.getInputStream()) {
-        File temp = File.createTempFile("media-", ".tmp");
+        File temp = File.createTempFile("apksim-media-", ".tmp");
         try {
           RandomAccessFile file = new RandomAccessFile(temp, "rw");
           try {

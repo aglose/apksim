@@ -1,8 +1,12 @@
 package dev.apksim.composeapp
 
 import android.app.ActivityManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -16,11 +20,16 @@ import java.io.RandomAccessFile
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -33,6 +42,8 @@ import org.junit.runner.RunWith
 class ProcFilesTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val pid = Process.myPid()
+  private val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
+  private val mac = apksim && System.getProperty("os.name").orEmpty().startsWith("Mac")
 
   /** The fields from the third on (the state), after the name, which may hold spaces and brackets: field N is [N - 3]. */
   private fun fields(stat: String) = stat.substringAfterLast(") ").trim().split(" ")
@@ -184,5 +195,237 @@ class ProcFilesTest {
     for (path in listOf("/proc/self/no-such-file", "/proc/$pid/no/such")) {
       assertThrows(path, FileNotFoundException::class.java) { FileReader(path).close() }
     }
+  }
+
+  /** As Linux prints them, column by column: readers cut the lines there. */
+  @Test
+  fun theLimitsAreATable() {
+    val lines = File("/proc/self/limits").readLines()
+    assertEquals("Limit                     Soft Limit           Hard Limit           Units     ", lines[0])
+    val units = listOf("Max cpu time" to "seconds", "Max file size" to "bytes", "Max data size" to "bytes", "Max stack size" to "bytes",
+        "Max core file size" to "bytes", "Max resident set" to "bytes", "Max processes" to "processes", "Max open files" to "files",
+        "Max locked memory" to "bytes", "Max address space" to "bytes", "Max file locks" to "locks", "Max pending signals" to "signals",
+        "Max msgqueue size" to "bytes", "Max nice priority" to "", "Max realtime priority" to "", "Max realtime timeout" to "us")
+    assertEquals(units, lines.drop(1).map { it.take(26).trim() to it.drop(68).trim() })
+    for (line in lines.drop(1)) for (at in listOf(26, 47)) {
+      val value = line.substring(at, at + 20).trim()
+      assertTrue(line, value == "unlimited" || value.toLong() >= 0)
+    }
+    assertEquals(File("/proc/$pid/limits").readText(), File("/proc/self/limits").readText())
+  }
+
+  @Test
+  fun theBytesReadAndWrittenAreCounted() {
+    val io = File("/proc/self/io").readLines().associate { it.substringBefore(": ") to it.substringAfter(": ").toLong() }
+    assertEquals(listOf("rchar", "wchar", "syscr", "syscw", "read_bytes", "write_bytes", "cancelled_write_bytes"), io.keys.toList())
+    assertTrue("$io", io.values.all { it >= 0 })
+  }
+
+  private fun openFiles() = File("/proc/self/fd").list()!!.map { it.toInt() }
+
+  /** The descriptor's number as a path, in the app's own data and in external storage: listed, read back, opened again. */
+  @Test
+  fun anOpenFileIsListedWithItsPath() {
+    for (dir in listOf(context.cacheDir, context.getExternalFilesDir(null)!!)) {
+      val file = File(dir, "proc-open").also { it.writeText("0123456789") }
+      val link: File
+      ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).use { pfd ->
+        link = File("/proc/self/fd/${pfd.fd}")
+        assertTrue("${pfd.fd} is not in ${openFiles()}", pfd.fd in openFiles())
+        assertTrue(File("/proc/$pid/fd").list()!!.toList().contains("${pfd.fd}"))
+        val target = Files.readSymbolicLink(link.toPath()).toString()
+        assertEquals(target, Os.readlink(link.path))
+        assertEquals("$target is not $file", file.canonicalPath, File(target).canonicalPath)
+        if (mac) assertEquals(file.path, target)
+        assertEquals(file.canonicalPath, link.canonicalPath)
+        assertTrue(Files.isSymbolicLink(link.toPath()) && link.exists() && link.isFile && link.length() == 10L)
+        // Opened again, from the start: what a library is given when all there is is a descriptor.
+        FileInputStream(pfd.fileDescriptor).read(ByteArray(4))
+        assertEquals("0123456789", link.readText())
+        RandomAccessFile(link, "rw").use { it.write('A'.code) }
+        assertEquals("A123456789", file.readText())
+        assertFalse(link.delete() || link.renameTo(File(dir, "proc-moved")))
+        assertTrue(file.exists())
+      }
+      assertFalse("$link is still there", link.exists() && Files.readSymbolicLink(link.toPath()).toString().endsWith("/proc-open"))
+      file.delete()
+    }
+  }
+
+  /**
+   * Leak monitors look again and again, and close what they find: looking opens nothing that stays, and on a Mac, where
+   * the process has files of apksim's own, none of those is told of, nor the folder of the machine it is in.
+   */
+  @Test
+  fun lookingAtTheOpenFilesChangesNothing() {
+    val file = File(context.cacheDir, "proc-look").also { it.writeText("x") }
+    fun next() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { it.fd }
+    val before = next()
+    repeat(100) { openFiles() }
+    assertTrue("$before, then ${next()}", next() < before + 20)
+    if (mac) {
+      val own = listOf(context.dataDir.parentFile!!.path, System.getProperty("java.io.tmpdir")!!, "/storage/emulated/0/")
+      for (n in openFiles()) {
+        val target = try { Os.readlink("/proc/self/fd/$n") } catch (e: ErrnoException) { continue }  // closed since
+        assertTrue("$n is $target", own.any { target.startsWith(it) } && !target.endsWith("/.lock"))
+      }
+      for (n in 0..2048) {  // nor by asking for each number
+        val target = try { Os.readlink("/proc/self/fd/$n") } catch (e: ErrnoException) { continue }
+        assertTrue("$n is $target", own.any { target.startsWith(it) } || target == context.packageCodePath || target.startsWith("/dev/") ||
+            Regex("(pipe|socket|anon_inode):\\[\\w+]").matches(target))
+      }
+    }
+    file.delete()
+  }
+
+  /** A file of the Mac's that a descriptor was handed to the app for: read again by its number, neither named nor opened to be written. */
+  @Test
+  fun aFileThatIsNotTheAppsIsNotNamed() {
+    assumeTrue(mac)
+    ParcelFileDescriptor.open(File("/etc/hosts"), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+      val link = "/proc/self/fd/${pfd.fd}"
+      assertEquals(File("/etc/hosts").readText(), File(link).readText())
+      assertEquals(OsConstants.EACCES, assertThrows(ErrnoException::class.java) { Os.readlink(link) }.errno)
+      assertEquals("/proc/$pid/fd/${pfd.fd}", File(link).canonicalPath)
+      assertFalse(File(link).canWrite() || pfd.fd in openFiles())
+      assertThrows(FileNotFoundException::class.java) { RandomAccessFile(link, "rw").close() }
+    }
+  }
+
+  /** Thread monitors list the threads and read each one's name and CPU time, by the number Process.myTid gives. */
+  @Test
+  fun theThreadsAreListedByTheirIds() {
+    val tid = LinkedBlockingQueue<Int>()
+    val done = CountDownLatch(1)
+    var x = 0L
+    val worker = thread(name = "dev.apksim.proc-worker") {
+      tid.put(Process.myTid())
+      while (done.count > 0) for (i in 0 until 100_000) x += i xor x.toInt()
+    }
+    val id = tid.take()
+    val dir = File("/proc/self/task/$id")
+    try {
+      val listed = File("/proc/self/task").list()!!.map { it.toInt() }
+      assertTrue("$id and ${Process.myTid()} are not in $listed", id in listed && Process.myTid() in listed)
+      assertTrue(File("/proc/$pid/task").list()!!.toList().contains("$id"))
+      assertTrue(dir.isDirectory && dir.list()!!.toList().containsAll(listOf("comm", "stat", "status")))
+      val name = File(dir, "comm").readText().trim()
+      // ART keeps the end of a long name with a dot in it; in the Linux image the JVM shortens it its own way.
+      if (mac || !apksim) assertEquals("sim.proc-worker", name) else assertTrue(name, name.startsWith("dev.") && name.length <= 15)
+      fun stat() = File(dir, "stat").readText().also { assertTrue(it, it.startsWith("$id ($name) ") && fields(it).size == 50) }
+      fun ticks() = fields(stat()).let { it[14 - 3].toLong() + it[15 - 3].toLong() }
+      val before = ticks()
+      val deadline = System.nanoTime() + 10_000_000_000
+      while (ticks() < before + 5 && System.nanoTime() < deadline) Thread.sleep(10)
+      assertTrue("$before to ${ticks()} ($x)", ticks() >= before + 5)
+      val status = File(dir, "status").readLines().associate { it.substringBefore(':') to it.substringAfter(':').trim() }
+      assertEquals(listOf("$id", "$pid", name), listOf(status["Pid"], status["Tgid"], status["Name"]))
+    } finally {
+      done.countDown()
+    }
+    worker.join()
+    val deadline = System.nanoTime() + 5_000_000_000
+    while (dir.exists() && System.nanoTime() < deadline) Thread.sleep(10)
+    assertFalse("$dir is still there", dir.exists() || File("/proc/self/task").list()!!.contains("$id"))
+    assertThrows(FileNotFoundException::class.java) { FileReader("/proc/self/task/$id/stat").close() }
+  }
+
+  /** The number Java code has for a thread is the kernel's, and the process's own for the main thread. */
+  @Test
+  fun theMainThreadHasTheProcesssId() {
+    var main = 0
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { main = Process.myTid() }
+    assertEquals(Process.myTid(), Os.gettid())
+    if (apksim && !mac) return  // in the Linux image the process's first thread is the JVM's launcher
+    assertEquals(pid, main)
+    assertTrue(File("/proc/self/task/$pid/stat").readText().startsWith("$pid ($comm) "))
+  }
+
+  /** No thread has the number 0: reading it as "the whole process" gave the process's own files under that name. */
+  @Test
+  fun thereIsNoThreadZero() {
+    for (name in listOf("stat", "status", "comm")) {
+      assertThrows(name, FileNotFoundException::class.java) { FileReader("/proc/self/task/0/$name").close() }
+    }
+  }
+
+  /** Started, and past setting its own priority: a HandlerThread gives out its looper before it does that. */
+  private fun HandlerThread.startAndLoop() {
+    start()
+    val looping = CountDownLatch(1)
+    Handler(looper).post { looping.countDown() }
+    assertTrue("$name does not run its messages", looping.await(10, TimeUnit.SECONDS))
+  }
+
+  /** A thread's priority is found by its number, from another thread too. */
+  @Test
+  fun aThreadsPriorityIsFoundByItsId() {
+    val worker = HandlerThread("proc-priority", Process.THREAD_PRIORITY_BACKGROUND).also { it.startAndLoop() }
+    assertEquals(Process.THREAD_PRIORITY_BACKGROUND, Process.getThreadPriority(worker.threadId))
+    Process.setThreadPriority(worker.threadId, Process.THREAD_PRIORITY_DEFAULT)
+    assertEquals(Process.THREAD_PRIORITY_DEFAULT, Process.getThreadPriority(worker.threadId))
+    worker.quit()
+  }
+
+  /** The kernel takes the nearest priority there is: the lowest made less favorable is 20, and asking for it ended the thread. */
+  @Test
+  fun aPriorityOutOfRangeIsTheNearest() {
+    val lowest = Process.THREAD_PRIORITY_LOWEST
+    val worker = HandlerThread("proc-lowest", lowest + Process.THREAD_PRIORITY_LESS_FAVORABLE).also { it.startAndLoop() }
+    assertEquals(lowest, Process.getThreadPriority(worker.threadId))
+    Process.setThreadPriority(worker.threadId, 40)
+    assertEquals(lowest, Process.getThreadPriority(worker.threadId))
+    worker.quit()
+  }
+
+  /** Linux finds a thread's own folder in /proc by its number too, though it lists only processes there. */
+  @Test
+  fun aThreadsFolderIsInProcToo() {
+    val worker = HandlerThread("proc-own-folder").also { it.start() }
+    worker.looper
+    val id = worker.threadId
+    val dir = File("/proc/$id")
+    assertTrue(dir.isDirectory && dir.name !in File("/proc").list()!!)
+    val name = File("/proc/self/task/$id/comm").readText()
+    assertEquals(name, File(dir, "comm").readText())
+    if (mac) assertEquals("proc-own-folder\n", name)
+    val stat = File(dir, "stat").readText()
+    assertTrue(stat, stat.startsWith("$id (${name.trim()}) ") && fields(stat).size == 50)
+    val status = File(dir, "status").readLines().associate { it.substringBefore(':') to it.substringAfter(':').trim() }
+    assertEquals(listOf("$id", "$pid"), listOf(status["Pid"], status["Tgid"]))
+    assertEquals(File("/proc/self/limits").readText(), File(dir, "limits").readText())
+    assertTrue(File(dir, "task").list()!!.toList().contains("$id"))
+    assertEquals("/proc/$id/stat", File(dir, "stat").canonicalPath)
+    worker.quit()
+    worker.join()
+    val deadline = System.nanoTime() + 5_000_000_000
+    while (dir.exists() && System.nanoTime() < deadline) Thread.sleep(10)
+    assertFalse("$dir is still there", dir.exists())
+  }
+
+  /** As native lstat and stat, and Files.isSymbolicLink: what code asks before it reads the link. */
+  @Test
+  fun osStatTellsALinkFromWhatItLeadsTo() {
+    val file = File(context.cacheDir, "proc-stat").also { it.writeText("0123456789") }
+    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+      val link = "/proc/self/fd/${pfd.fd}"
+      assertTrue(OsConstants.S_ISLNK(Os.lstat(link).st_mode))
+      val s = Os.stat(link)
+      assertTrue(OsConstants.S_ISREG(s.st_mode) && s.st_size == 10L)
+      assertEquals(Process.myUid(), Os.lstat(link).st_uid)
+    }
+    val pipe = ParcelFileDescriptor.createPipe()
+    if (pipe[0].fd > 2) assertTrue(OsConstants.S_ISLNK(Os.lstat("/proc/self/fd/${pipe[0].fd}").st_mode))
+    pipe.forEach { it.close() }
+    assertTrue(OsConstants.S_ISDIR(Os.stat("/proc/self/task").st_mode) && OsConstants.S_ISREG(Os.stat("/proc/self/stat").st_mode))
+    assertEquals(OsConstants.ENOENT, assertThrows(ErrnoException::class.java) { Os.stat("/proc/self/no-such-file") }.errno)
+    file.delete()
+  }
+
+  /** What an app's hooking libraries would patch code by, and a Mac has no true one of, is not made up. */
+  @Test
+  fun thereAreNoMadeUpMaps() {
+    assumeTrue(mac)
+    for (name in listOf("maps", "smaps")) assertFalse(name, File("/proc/self/$name").exists())
   }
 }

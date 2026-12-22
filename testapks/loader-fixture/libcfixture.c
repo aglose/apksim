@@ -453,6 +453,8 @@ const char *check_locale(void);
 const char *check_glob(const char *dir);
 const char *check_traceme(void);
 const char *check_proc(void);
+const char *check_proc_lists(const char *folder);
+const char *check_java_names_last(JNIEnv *env);
 const char *check_text(const char *dir);
 const char *check_transfers(const char *dir);
 // processorfixture.c
@@ -481,6 +483,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "glob")         ? check_glob(dir)
                   : !strcmp(name, "traceme")      ? check_traceme()
                   : !strcmp(name, "proc")         ? check_proc()
+                  : !strcmp(name, "procLists")    ? check_proc_lists(dir)
+                  : !strcmp(name, "javaNames")    ? check_java_names_last(env)
                   : !strcmp(name, "text")         ? check_text(dir)
                   : !strcmp(name, "transfers")    ? check_transfers(dir)
                   : !strcmp(name, "processors")   ? check_processors()

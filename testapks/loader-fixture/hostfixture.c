@@ -5,6 +5,7 @@
 #include <android/log.h>
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -14,6 +15,7 @@
 #include <glob.h>
 #include <grp.h>
 #include <ifaddrs.h>
+#include <jni.h>
 #include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
@@ -33,10 +35,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -392,4 +397,183 @@ const char *check_proc(void) {
   if ((fd = open("/proc/self/apksim-probe", O_RDWR | O_CREAT, 0600)) >= 0) FAIL("a file was made in /proc/self");
   if (!unlink("/proc/self/stat") || !rename("/proc/self/stat", "/proc/self/apksim-probe") || access("/proc/self/stat", R_OK)) FAIL("/proc/self/stat could be deleted or renamed");
   return "ok";
+}
+
+// The process's limits, open files and threads there, as crash reporters, leak monitors and native code that is handed a
+// descriptor read them (issue 1095). [folder]: one the app may write to.
+/** Whether the folder [dir] lists [name]; -1 when it cannot be opened. */
+static int lists(const char *dir, long name) {
+  char want[24];
+  snprintf(want, sizeof want, "%ld", name);
+  DIR *d = opendir(dir);
+  if (!d) return -1;
+  int found = 0;
+  for (struct dirent *e; (e = readdir(d));) found |= !strcmp(e->d_name, want);
+  closedir(d);
+  return found;
+}
+static int limit_is(rlim_t v, const char *said) { return v == RLIM_INFINITY ? !strcmp(said, "unlimited") : strtoull(said, NULL, 10) == v; }
+static const char *check_limits(void) {
+  static const struct { const char *name; int resource; } rows[] = {
+      {"Max open files", RLIMIT_NOFILE}, {"Max stack size", RLIMIT_STACK}, {"Max core file size", RLIMIT_CORE},
+      {"Max address space", RLIMIT_AS}, {"Max pending signals", RLIMIT_SIGPENDING}, {"Max realtime timeout", RLIMIT_RTTIME}};
+  char line[256];
+  FILE *f = fopen("/proc/self/limits", "re");
+  if (!f) FAIL("fopen /proc/self/limits: errno %d", errno);
+  int seen = 0;
+  while (fgets(line, sizeof line, f)) {
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+      if (strncmp(line, rows[i].name, strlen(rows[i].name))) continue;
+      char soft[32] = "", hard[32] = "";
+      struct rlimit r;
+      if (getrlimit(rows[i].resource, &r)) break;
+      if (sscanf(line + 25, "%31s %31s", soft, hard) != 2 || !limit_is(r.rlim_cur, soft) || !limit_is(r.rlim_max, hard)) {
+        fclose(f);
+        FAIL("getrlimit says %llu %llu, the file %s", (unsigned long long)r.rlim_cur, (unsigned long long)r.rlim_max, line);
+      }
+      seen++;
+    }
+  }
+  fclose(f);
+  if (seen != (int)(sizeof rows / sizeof rows[0])) FAIL("%d of the limits in the file", seen);
+  return NULL;
+}
+static const char *check_descriptors(const char *folder) {
+  char path[512], link[64], target[512], text[8] = "";
+  snprintf(path, sizeof path, "%s/proc-fd", folder);
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0 || write(fd, "abcd", 4) != 4) FAIL("%s: errno %d", path, errno);
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+  if (lists("/proc/self/fd", fd) != 1) FAIL("/proc/self/fd does not list %d: errno %d", fd, errno);
+  struct stat s, l;
+  if (stat(link, &s) || !S_ISREG(s.st_mode) || s.st_size != 4) FAIL("stat %s: errno %d", link, errno);
+  if (lstat(link, &l) || !S_ISLNK(l.st_mode)) FAIL("lstat %s: errno %d", link, errno);
+  ssize_t n = readlink(link, target, sizeof target - 1);
+  if (n <= 0) FAIL("readlink %s: errno %d", link, errno);
+  target[n] = 0;
+  struct stat t;
+  if (stat(target, &t) || t.st_ino != s.st_ino || !strstr(target, "/proc-fd")) FAIL("%s leads to %s", link, target);
+  // Opening the link opens the file again, from its start: what a library given such a path does.
+  int again = open(link, O_RDONLY | O_CLOEXEC);
+  if (again < 0 || read(again, text, sizeof text) != 4 || memcmp(text, "abcd", 4)) FAIL("open %s: errno %d, \"%.4s\"", link, errno, text);
+  close(again);
+  unlink(path);
+  n = readlink(link, target, sizeof target - 1);
+  target[n < 0 ? 0 : n] = 0;
+  if (!strstr(target, "/proc-fd (deleted)")) FAIL("a deleted file's is \"%s\"", target);
+  close(fd);
+  if (lists("/proc/self/fd", fd) == 1 && readlink(link, target, sizeof target - 1) > 0 && strstr(target, "/proc-fd")) FAIL("%d is still listed", fd);
+
+  int p[2];
+  if (pipe2(p, O_CLOEXEC)) FAIL("pipe2: errno %d", errno);
+  char ends[2][64] = {"", ""};
+  for (int i = 0; i < 2; i++) {
+    snprintf(link, sizeof link, "/proc/self/fd/%d", p[i]);
+    n = readlink(link, ends[i], sizeof ends[i] - 1);
+    if (n <= 0 || strncmp(ends[i], "pipe:[", 6)) FAIL("a pipe's is \"%s\", errno %d", ends[i], errno);
+  }
+  if (strcmp(ends[0], ends[1])) FAIL("a pipe's two ends are %s and %s", ends[0], ends[1]);
+  snprintf(link, sizeof link, "/proc/self/fd/%d", p[0]);
+  if ((again = open(link, O_RDONLY | O_CLOEXEC)) < 0 || write(p[1], "xy", 2) != 2 || read(again, text, 2) != 2) FAIL("a pipe by its number: errno %d", errno);
+  close(again), close(p[0]), close(p[1]);
+  int k = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  snprintf(link, sizeof link, "/proc/self/fd/%d", k);
+  n = readlink(link, target, sizeof target - 1);
+  target[n < 0 ? 0 : n] = 0;
+  close(k);
+  if (strncmp(target, "socket:[", 8)) FAIL("a socket's is \"%s\"", target);
+  if (access("/proc/self/fd/99999", F_OK) != -1 || errno != ENOENT) FAIL("a number that is not open: errno %d", errno);
+
+  // Looking costs nothing: the next descriptor is the same after a hundred looks.
+  int before = dup(0);
+  close(before);
+  for (int i = 0; i < 100; i++) lists("/proc/self/fd", 0);
+  int after = dup(0);
+  close(after);
+  if (after > before + 20) FAIL("the next descriptor was %d, and is %d after 100 listings", before, after);
+  return NULL;
+}
+struct worker { pthread_mutex_t lock; long tid; char own[16]; };
+static void *named_worker(void *arg) {
+  struct worker *w = arg;
+  pthread_setname_np(pthread_self(), "proc-other");
+  prctl(PR_SET_NAME, "proc-worker", 0L, 0L, 0L);  // the other way native code names a thread
+  prctl(PR_GET_NAME, w->own, 0L, 0L, 0L);
+  __atomic_store_n(&w->tid, (long)gettid(), __ATOMIC_SEQ_CST);
+  pthread_mutex_lock(&w->lock);  // until the test has looked
+  pthread_mutex_unlock(&w->lock);
+  return NULL;
+}
+static const char *thread_is(long tid, const char *name) {
+  char path[96], text[512] = "", want[64];
+  snprintf(path, sizeof path, "/proc/self/task/%ld/stat", tid);
+  FILE *f = fopen(path, "re");
+  if (!f) FAIL("fopen %s: errno %d", path, errno);
+  size_t n = fread(text, 1, sizeof text - 1, f);
+  fclose(f);
+  text[n] = 0;
+  snprintf(want, sizeof want, "%ld (%s) ", tid, name);
+  if (strncmp(text, want, strlen(want))) FAIL("%s is %s", path, text);
+  snprintf(path, sizeof path, "/proc/%d/task/%ld/comm", getpid(), tid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  n = fd < 0 ? 0 : (size_t)read(fd, text, sizeof text - 1);
+  close(fd);
+  snprintf(want, sizeof want, "%s\n", name);
+  if (n != strlen(want) || memcmp(text, want, n)) FAIL("%s is %.*s", path, (int)n, text);
+  return NULL;
+}
+static const char *check_threads(void) {
+  if (syscall(__NR_gettid) != gettid()) FAIL("gettid is %d, the system call %ld", gettid(), syscall(__NR_gettid));
+  if (lists("/proc/self/task", gettid()) != 1) FAIL("/proc/self/task does not list this thread, %d: errno %d", gettid(), errno);
+  struct worker w = {PTHREAD_MUTEX_INITIALIZER, 0, ""};
+  pthread_mutex_lock(&w.lock);
+  pthread_t t;
+  if (pthread_create(&t, NULL, named_worker, &w)) FAIL("pthread_create");
+  long tid;
+  while (!(tid = __atomic_load_n(&w.tid, __ATOMIC_SEQ_CST))) usleep(1000);
+  int listed = lists("/proc/self/task", tid);
+  const char *bad = thread_is(tid, "proc-worker");
+  // A thread may name another of its process, as the one that made it does.
+  char name[16] = "";
+  int named = pthread_setname_np(t, "proc-by-other"), read = pthread_getname_np(t, name, sizeof name), too_long = pthread_setname_np(t, "sixteen letters.");
+  const char *renamed = thread_is(tid, "proc-by-other");
+  pthread_mutex_unlock(&w.lock);
+  pthread_join(t, NULL);
+  if (bad) return bad;
+  if (strcmp(w.own, "proc-worker")) FAIL("prctl(PR_GET_NAME) says \"%s\"", w.own);
+  if (renamed) return renamed;
+  if (named || read || strcmp(name, "proc-by-other")) FAIL("another thread's name: %d, %d, \"%s\"", named, read, name);
+  if (too_long != ERANGE) FAIL("a name of 16 characters: %d", too_long);
+  if (listed != 1) FAIL("/proc/self/task does not list a new thread, %ld", tid);
+  for (int i = 0; i < 200 && lists("/proc/self/task", tid) == 1; i++) usleep(5000);  // the kernel lets go of it a moment later
+  if (lists("/proc/self/task", tid) == 1) FAIL("an ended thread, %ld, is still listed", tid);
+  return NULL;
+}
+static void *names_the_other(void *other) {
+  return (void *)(long)pthread_setname_np(*(pthread_t *)other, "proc-by-other");
+}
+// Of the names a thread is given, by another and then by Java code of its own, the last is the one it has. On a Java thread, not the main one.
+const char *check_java_names_last(JNIEnv *env) {
+  pthread_t me = pthread_self(), t;
+  void *named = NULL;
+  char name[16] = "", own[16] = "";
+  jclass c = (*env)->FindClass(env, "java/lang/Thread");
+  jobject thread = (*env)->CallStaticObjectMethod(env, c, (*env)->GetStaticMethodID(env, c, "currentThread", "()Ljava/lang/Thread;"));
+  jmethodID set = (*env)->GetMethodID(env, c, "setName", "(Ljava/lang/String;)V");
+  if (pthread_create(&t, NULL, names_the_other, &me) || pthread_join(t, &named) || named) FAIL("naming a Java thread: %ld", (long)named);
+  const char *other = thread_is(gettid(), "proc-by-other");
+  if (other) return other;
+  (*env)->CallVoidMethod(env, thread, set, (*env)->NewStringUTF(env, "proc-by-java"));
+  const char *java = thread_is(gettid(), "proc-by-java");
+  pthread_getname_np(me, name, sizeof name);
+  prctl(PR_GET_NAME, own, 0L, 0L, 0L);
+  if (java) return java;
+  if (strcmp(name, "proc-by-java") || strcmp(own, name)) FAIL("named by Java last, a thread is \"%s\" and \"%s\"", name, own);
+  return "ok";
+}
+const char *check_proc_lists(const char *folder) {
+  const char *bad = check_limits();
+  if (!bad) bad = check_descriptors(folder);
+  if (!bad) bad = check_threads();
+  return bad ? bad : "ok";
 }

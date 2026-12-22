@@ -142,7 +142,7 @@ static const char census_names[] =
     "\6pthread_barrierattr_setpshared\0" "\6pthread_condattr_destroy\0" "\6pthread_condattr_getclock\0"
     "\6pthread_condattr_getpshared\0" "\6pthread_condattr_init\0" "\6pthread_condattr_setclock\0"
     "\6pthread_condattr_setpshared\0" "\4pthread_create\0" "\6pthread_detach\0" "\7pthread_equal\0" "\7pthread_exit\0"
-    "\4pthread_getattr_np\0" "\6pthread_getcpuclockid\0" "\7pthread_getname_np\0" "\6pthread_getschedparam\0"
+    "\4pthread_getattr_np\0" "\6pthread_getcpuclockid\0" "\6pthread_getname_np\0" "\6pthread_getschedparam\0"
     "\6pthread_getspecific\0" "\6pthread_join\0" "\6pthread_key_create\0" "\6pthread_key_delete\0"
     "\4pthread_mutex_destroy\0" "\4pthread_mutex_init\0" "\4pthread_mutex_unlock\0" "\6pthread_mutexattr_destroy\0"
     "\6pthread_mutexattr_getprotocol\0" "\6pthread_mutexattr_getpshared\0" "\6pthread_mutexattr_gettype\0"

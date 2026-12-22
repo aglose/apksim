@@ -6063,7 +6063,7 @@ libcore.io.Linux	preadBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	uns
 libcore.io.Linux	pwriteBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	unshadowed	internal
 libcore.io.Linux	readBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;II)I	unshadowed	internal
 libcore.io.Linux	readNoThrow	(Ljava/io/FileDescriptor;[BII)I	unshadowed	public
-libcore.io.Linux	readlink	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
+libcore.io.Linux	readlink	(Ljava/lang/String;)Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	readv	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	unshadowed	public
 libcore.io.Linux	realpath	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	recvfromBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetSocketAddress;)I	unshadowed	internal

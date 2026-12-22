@@ -192,7 +192,7 @@ final class AdbLog {
         time.setTimeZone(java.util.TimeZone.getDefault());  // the device's zone, as a device's logcat (--timezone)
         stamp = time.format(new Date(wall));
       }
-      long tid = Thread.currentThread().getId();
+      long tid = android.os.Process.myTid();  // as the app and /proc/self/task have it
       Line l = new Line(level, tag, String.format(java.util.Locale.ROOT, "%s %5d %5d %c %-8s: %s", stamp, PID, tid, level, tag, msg), wall, msg, tid,
           now.getEpochSecond() * 1_000_000_000L + now.getNano());
       last.set(l);

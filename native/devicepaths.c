@@ -13,7 +13,7 @@
 // Nothing is rewritten until Java names the folders (DevicePaths.map, once the data slot is taken): until then, and for
 // every path outside /storage, /sdcard and /mnt/sdcard, each call is passed on unchanged. Not mapped: a relative path
 // that climbs out of external storage after a chdir into it (".." from its top reaches the slot's host folder), symlink targets (readlink of a link made with a device
-// target answers the host path it was written as), a descriptor's path (fcntl F_GETPATH, /proc/self/fd), the entries
+// target answers the host path it was written as), a descriptor's path (fcntl F_GETPATH; /proc/self/fd on Linux), the entries
 // fts_read walks (its root is mapped, its entries keep host paths), and child processes (exec'd programs start without
 // the mapping).
 //
@@ -41,12 +41,14 @@
 #include <copyfile.h>
 #include <sys/xattr.h>
 #include <libproc.h>
+#include <mach/mach.h>
 #include <sys/resource.h>
 #include <time.h>
 #else
 #include <sys/mman.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/xattr.h>
 #include <utime.h>
 #include <stdint.h>
@@ -282,10 +284,12 @@ static char *const *fts_paths(char *const *argv, char **store, char (*bufs)[PATH
 // initializer included.
 //
 // The files, written afresh at each open: stat, status and comm of this process on both, and on a Mac statm, cmdline,
-// and /proc/meminfo (its figures are those at the process's start) and cpuinfo. Asking about one (stat, access, opendir)
-// reaches an empty file, as long as a device says they are. Nothing there can be written, made, renamed or deleted
+// limits, io, and /proc/meminfo (its figures are those at the process's start) and cpuinfo, and the folders task and fd
+// ("Threads" and "Open files" below). Asking about a file (stat, access, opendir)
+// reaches an empty one, as long as a device says they are. Nothing there can be written, made, renamed or deleted
 // (proc_refuses). Everything else under /proc is not found on a Mac, among it what a device refuses an app (/proc/stat,
-// uptime, loadavg: SELinux), and /proc/self/maps, which native hooking libraries would patch code by.
+// uptime, loadavg: SELinux), and /proc/self/maps and smaps, which native hooking libraries would patch code by
+// (storage-and-device.md says why there is no true one).
 //
 // Two clocks: Java's SystemClock is Robolectric's, the app's native code reads the host's. The start is on the clock of
 // whoever opens the file, the JDK's file calls or anybody else (from_java). So on Linux only the JDK's opens are served:
@@ -300,6 +304,7 @@ static int app_uid;
 static long long proc_start_native;  // the same moment on the clock the app's native code reads (bionic.c clock_a2d)
 static long long mem_total_kb, mem_available_kb, mem_free_kb;
 static int proc_cpus;                // Runtime.availableProcessors()
+static volatile uint64_t main_thread;  // macOS's id of the Android main thread, whose Linux id is the process's
 #endif
 #define PROC_MAX 32768
 static char proc_buf[PROC_MAX];  // under proc_lock: on the stack it would be in the frame of every open
@@ -310,24 +315,159 @@ static int from_java(const void *caller) {
   return dladdr(caller, &d) && d.dli_fname && (strstr(d.dli_fname, "/libjava.") || strstr(d.dli_fname, "/libnio."));
 }
 
-enum { P_NONE, P_STAT, P_STATUS, P_COMM, P_STATM, P_CMDLINE, P_MEMINFO, P_CPUINFO };
+/** [name] as a thread or process has it in the kernel ([out]: 16 bytes): of a long one with a dot in it the end, which tells more than the start, as the runtime does. */
+static void comm_of(const char *name, char *out) {
+  size_t n = strlen(name);
+  snprintf(out, 16, "%s", n > 15 && strchr(name, '.') && !strchr(name, '@') ? name + n - 15 : name);
+}
 
-/** Which served file [p] is. */
-static int proc_file(const char *p) {
+#ifdef __APPLE__
+// macOS lets a thread name only itself, where Android lets any thread of the process name another (a creator its worker):
+// the names given that way are kept here, by macOS's id, until the thread names itself or has ended. Java's
+// Thread.setName does not pass here: a name counts while the thread's own ([host]) is the one it had when this one was given.
+static struct named { uint64_t id; struct named *next; char name[16], host[MAXTHREADNAMESIZE]; } *named;  // under proc_lock
+
+/** Keeps [name] for thread [id], NULL for none, and forgets those of threads that have ended. */
+static void keep_name(uint64_t id, const char *name) {
+  for (struct named **at = &named, *n; (n = *at);) {
+    struct proc_threadinfo t;
+    if (n->id != id && proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, n->id, &t, sizeof t) == (int)sizeof t) at = &n->next;
+    else *at = n->next, free(n);
+  }
+  struct proc_threadinfo now;
+  if (!name || proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, id, &now, sizeof now) != (int)sizeof now) return;
+  struct named *n = malloc(sizeof *n);
+  if (!n) return;
+  memcpy(n->host, now.pth_name, sizeof n->host);
+  n->id = id, n->next = named;
+  snprintf(n->name, sizeof n->name, "%s", name);
+  named = n;
+}
+/** Native code names thread [t] of the process ([name]: at most 15 characters). The main thread's name is the process's, as in the kernel. An errno. */
+__attribute__((visibility("default"))) int apksim_name_thread(pthread_t t, const char *name) {
+  uint64_t id = 0;
+  int bad = pthread_threadid_np(t, &id), self = !bad && pthread_equal(t, pthread_self());
+  if (bad) return bad;
+  if (self) pthread_setname_np(name);
+  pthread_mutex_lock(&proc_lock);
+  if (id == main_thread) snprintf(app_comm, sizeof app_comm, "%s", name);
+  else keep_name(id, self ? NULL : name);
+  pthread_mutex_unlock(&proc_lock);
+  return 0;
+}
+#endif
+
+/** The number the calling thread has for the app, in gettid, Process.myTid and /proc/self/task: on Linux the kernel's. */
+__attribute__((visibility("default"))) long apksim_thread_id(void) {
+#ifdef __APPLE__
+  uint64_t id = 0;
+  pthread_threadid_np(NULL, &id);
+  return id == main_thread ? (long)getpid() : (long)id;
+#else
+  return syscall(SYS_gettid);
+#endif
+}
+
+// P_OWN_STAT: /proc/TID/stat, which has the thread's id, name and state with the process's times, as /proc/self/task/TID/stat has not.
+enum { P_NONE, P_STAT, P_OWN_STAT, P_STATUS, P_COMM, P_STATM, P_CMDLINE, P_MEMINFO, P_CPUINFO, P_LIMITS, P_IO };
+
+#ifdef __APPLE__
+/** [s] as a number written the way the kernel names a folder by it, up to its end or a '/' ([rest]); -1 when it is none. */
+static long long folder_number(const char *s, const char **rest) {
+  if (*s < '0' || *s > '9' || (*s == '0' && s[1] >= '0' && s[1] <= '9')) return -1;
+  long long n = 0;
+  for (; *s >= '0' && *s <= '9'; s++) if ((n = n * 10 + (*s - '0')) > UINT32_MAX) return -1;
+  *rest = s;
+  return *s && *s != '/' ? -1 : n;
+}
+/** What follows /proc/self/ or /proc/PID/ in [f] (folded), or NULL. */
+static const char *proc_own(const char *f) {
+  if (!strncmp(f, "/proc/self/", 11)) return f + 11;
+  char me[32];
+  size_t n = (size_t)snprintf(me, sizeof me, "/proc/%d/", (int)getpid());
+  return strncmp(f, me, n) ? NULL : f + n;
+}
+
+// Threads. /proc/self/task has a folder for each of the process's threads, the JVM's and apksim's own among them, as a
+// device's has ART's: their CPU time is the process's. A folder's name is the thread's id as gettid and Process.myTid
+// say it (apksim_thread_id): macOS's, but for the main thread, whose is the process's.
+
+/** What macOS says of the thread with the id [tid]; 0 when there is none. */
+static int thread_info_of(long long tid, struct proc_threadinfo *t) {
+  uint64_t id = tid == getpid() ? main_thread : (uint64_t)tid;
+  if (!id || (id == main_thread && tid != getpid())) return 0;
+  return proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, id, t, sizeof *t) == (int)sizeof *t;
+}
+/** The name of thread [tid] ([out]: 16 bytes). One without a name has the process's, as a new thread does on Linux. */
+static void thread_comm(long long tid, const struct proc_threadinfo *t, char *out) {
+  char name[MAXTHREADNAMESIZE + 1];
+  snprintf(name, sizeof name, "%.*s", MAXTHREADNAMESIZE, t->pth_name);
+  const char *n = strncmp(name, "Java: ", 6) ? name : name + 6;  // HotSpot's, for a debugger
+  for (const struct named *k = named; k; k = k->next) if (k->id == (uint64_t)tid && !strncmp(k->host, t->pth_name, sizeof k->host)) n = k->name;
+  if (tid == getpid() || !*n) snprintf(out, 16, "%s", app_comm);
+  else comm_of(n, out);
+}
+/** The name of thread [t] of the process, as its comm has it, in [out] (16 bytes). An errno. */
+__attribute__((visibility("default"))) int apksim_thread_name(pthread_t t, char *out) {
+  uint64_t id = 0;
+  int bad = pthread_threadid_np(t, &id);
+  if (bad) return bad;
+  struct proc_threadinfo i = {0};
+  pthread_mutex_lock(&proc_lock);
+  long long tid = id == main_thread ? getpid() : (long long)id;
+  if (thread_info_of(tid, &i)) thread_comm(tid, &i, out);
+  else bad = ESRCH;
+  pthread_mutex_unlock(&proc_lock);
+  return bad;
+}
+
+/**
+ * [p] folded into [f]. Linux finds a thread's folder in /proc too, though it does not list it: /proc/TID holds what the
+ * process's own does, but for its stat, status and comm. It is written as the process's here, and [tid] says whose it was (else 0).
+ */
+static int fold_proc(const char *p, char *f, long long *tid) {
+  *tid = 0;
+  if (!fold(p, f)) return 0;
+  const char *rest;
+  struct proc_threadinfo t;
+  long long n = strncmp(f, "/proc/", 6) ? -1 : folder_number(f + 6, &rest);
+  if (n <= 0 || n == getpid() || !thread_info_of(n, &t)) return 1;
+  char me[32];
+  snprintf(me, sizeof me, "/proc/%d", (int)getpid());
+  swap_prefix(f, f, (size_t)(rest - f), me);
+  *tid = n;
+  return 1;
+}
+#endif
+
+/** Which served file [p] is. [tid] is the thread it is about, 0 for the whole process. */
+static int proc_file(const char *p, long long *tid) {
+  *tid = 0;
   if (!proc_on || !p || strncmp(p, "/proc", 5) != 0) return P_NONE;
-  char f[PATH_MAX], me[32];
+  char f[PATH_MAX];
+#ifdef __APPLE__
+  if (!fold_proc(p, f, tid)) return P_NONE;
+  const char *r = proc_own(f);
+#else
   if (!fold(p, f)) return P_NONE;
   const char *r = NULL;
+  char me[32];
   size_t n = (size_t)snprintf(me, sizeof me, "/proc/%d/", (int)getpid());
   if (!strncmp(f, "/proc/self/", 11)) r = f + 11;
   else if (!strncmp(f, me, n)) r = f + n;
+#endif
   if (r) {
-    if (!strcmp(r, "stat")) return P_STAT;
+    if (!strcmp(r, "stat")) return *tid ? P_OWN_STAT : P_STAT;
     if (!strcmp(r, "status")) return P_STATUS;
     if (!strcmp(r, "comm")) return P_COMM;
 #ifdef __APPLE__
     if (!strcmp(r, "statm")) return P_STATM;
     if (!strcmp(r, "cmdline")) return P_CMDLINE;
+    if (!strcmp(r, "limits")) return P_LIMITS;
+    if (!strcmp(r, "io")) return P_IO;
+    if (!strncmp(r, "task/", 5) && (*tid = folder_number(r + 5, &r)) > 0) {
+      return !strcmp(r, "/stat") ? P_STAT : !strcmp(r, "/status") ? P_STATUS : !strcmp(r, "/comm") ? P_COMM : P_NONE;
+    }
   } else if (!strcmp(f, "/proc/meminfo")) {
     return P_MEMINFO;
   } else if (!strcmp(f, "/proc/cpuinfo")) {
@@ -338,41 +478,84 @@ static int proc_file(const char *p) {
 }
 
 #ifdef __APPLE__
-/** The served file's text into [o] (PROC_MAX); its length. [java]: for the JDK, not native code. */
-static size_t proc_text(int file, int java, char *o) {
+/** The limits as Linux prints them, and bionic_sys.c's getrlimit answers them: those macOS lacks have none. */
+static int limits_text(char *o) {
+  static const struct { const char *name, *unit; int resource; } rows[] = {
+      {"Max cpu time", "seconds", RLIMIT_CPU}, {"Max file size", "bytes", RLIMIT_FSIZE}, {"Max data size", "bytes", RLIMIT_DATA},
+      {"Max stack size", "bytes", RLIMIT_STACK}, {"Max core file size", "bytes", RLIMIT_CORE}, {"Max resident set", "bytes", RLIMIT_RSS},
+      {"Max processes", "processes", RLIMIT_NPROC}, {"Max open files", "files", RLIMIT_NOFILE}, {"Max locked memory", "bytes", RLIMIT_MEMLOCK},
+      {"Max address space", "bytes", RLIMIT_AS}, {"Max file locks", "locks", -1}, {"Max pending signals", "signals", -1},
+      {"Max msgqueue size", "bytes", -1}, {"Max nice priority", NULL, -1}, {"Max realtime priority", NULL, -1}, {"Max realtime timeout", "us", -1}};
+  int n = snprintf(o, PROC_MAX, "%-25s %-20s %-20s %-10s\n", "Limit", "Soft Limit", "Hard Limit", "Units");
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    struct rlimit r = {RLIM_INFINITY, RLIM_INFINITY};
+    if (rows[i].resource >= 0) getrlimit(rows[i].resource, &r);
+    n += snprintf(o + n, (size_t)(PROC_MAX - n), "%-25s ", rows[i].name);
+    for (int k = 0; k < 2; k++) {
+      rlim_t v = k ? r.rlim_max : r.rlim_cur;
+      n += v == RLIM_INFINITY ? snprintf(o + n, (size_t)(PROC_MAX - n), "%-20s ", "unlimited")
+                              : snprintf(o + n, (size_t)(PROC_MAX - n), "%-20llu ", (unsigned long long)v);
+    }
+    n += rows[i].unit ? snprintf(o + n, (size_t)(PROC_MAX - n), "%-10s\n", rows[i].unit) : snprintf(o + n, (size_t)(PROC_MAX - n), "\n");
+  }
+  return n;
+}
+
+/** The served file's text into [o] (PROC_MAX); its length, 0 for a thread that has ended. [java]: for the JDK, not native code. */
+static size_t proc_text(int file, long long tid, int java, char *o) {
   struct proc_taskinfo t = {0};
   struct rusage u = {0};
+  struct proc_threadinfo th = {0};
+  if (tid && !thread_info_of(tid, &th)) return 0;
   int threads = 1;
-  if (file == P_STAT || file == P_STATUS || file == P_STATM) {
+  if (file == P_STAT || file == P_OWN_STAT || file == P_STATUS || file == P_STATM) {
     if (proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &t, sizeof t) == sizeof t && t.pti_threadnum > 0) threads = t.pti_threadnum;
     getrusage(RUSAGE_SELF, &u);
   }
   long page = sysconf(_SC_PAGESIZE);
   unsigned long long vsize = t.pti_virtual_size, rss = t.pti_resident_size;
   int pid = (int)getpid(), ppid = (int)getppid(), n = 0;
+  char comm[16];
+  if (tid) thread_comm(tid, &th, comm);
+  else snprintf(comm, sizeof comm, "%s", app_comm);
+  int run = tid ? th.pth_run_state : TH_STATE_RUNNING;
+  const char *state = run == TH_STATE_RUNNING ? "R (running)" : run == TH_STATE_STOPPED ? "T (stopped)" : run == TH_STATE_UNINTERRUPTIBLE ? "D (disk sleep)" : "S (sleeping)";
   switch (file) {
-    case P_STAT: {
+    case P_STAT: case P_OWN_STAT: {
       errno = 0;
       int nice = getpriority(PRIO_PROCESS, 0);
+      long long user = u.ru_utime.tv_sec * 100LL + u.ru_utime.tv_usec / 10000, sys = u.ru_stime.tv_sec * 100LL + u.ru_stime.tv_usec / 10000;
+      long long start = java ? proc_start : proc_start_native;
+      if (tid && tid != pid) start = 0;  // not known, as its faults are not
+      if (tid && file == P_STAT) {
+        user = (long long)(th.pth_user_time / 10000000), sys = (long long)(th.pth_system_time / 10000000);
+        u.ru_minflt = u.ru_majflt = 0;
+      }
       n = snprintf(o, PROC_MAX,
-          "%d (%s) R %d %d 0 0 -1 1077936448 %ld 0 %ld 0 %lld %lld 0 0 %d %d %d 0 %lld %llu %llu 18446744073709551615 "
+          "%lld (%s) %c %d %d 0 0 -1 1077936448 %ld 0 %ld 0 %lld %lld 0 0 %d %d %d 0 %lld %llu %llu 18446744073709551615 "
           "1 1 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
-          pid, app_comm, ppid, ppid, u.ru_minflt, u.ru_majflt,
-          u.ru_utime.tv_sec * 100LL + u.ru_utime.tv_usec / 10000, u.ru_stime.tv_sec * 100LL + u.ru_stime.tv_usec / 10000,
-          20 + nice, nice, threads, java ? proc_start : proc_start_native, vsize, rss / (unsigned long long)page);
+          tid ? tid : pid, comm, state[0], ppid, ppid, u.ru_minflt, u.ru_majflt, user, sys, 20 + nice, nice, threads, start, vsize, rss / (unsigned long long)page);
       break;
     }
     case P_STATUS: {
       unsigned long long peak = (unsigned long long)u.ru_maxrss > rss ? (unsigned long long)u.ru_maxrss : rss;
       n = snprintf(o, PROC_MAX,
-          "Name:\t%s\nUmask:\t0077\nState:\tR (running)\nTgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t0\n"
+          "Name:\t%s\nUmask:\t0077\nState:\t%s\nTgid:\t%d\nNgid:\t0\nPid:\t%lld\nPPid:\t%d\nTracerPid:\t0\n"
           "Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nVmPeak:\t%8llu kB\nVmSize:\t%8llu kB\nVmLck:\t%8d kB\n"
           "VmPin:\t%8d kB\nVmHWM:\t%8llu kB\nVmRSS:\t%8llu kB\nVmSwap:\t%8d kB\nThreads:\t%d\n",
-          app_comm, pid, pid, ppid, app_uid, app_uid, app_uid, app_uid, app_uid, app_uid, app_uid, app_uid,
+          comm, state, pid, tid ? tid : pid, ppid, app_uid, app_uid, app_uid, app_uid, app_uid, app_uid, app_uid, app_uid,
           vsize >> 10, vsize >> 10, 0, 0, peak >> 10, rss >> 10, 0, threads);
       break;
     }
-    case P_COMM: n = snprintf(o, PROC_MAX, "%s\n", app_comm); break;
+    case P_COMM: n = snprintf(o, PROC_MAX, "%s\n", comm); break;
+    case P_LIMITS: n = limits_text(o); break;
+    case P_IO: {  // macOS counts what reached the disk, not the calls and their bytes
+      struct rusage_info_v2 d = {0};
+      proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&d);
+      n = snprintf(o, PROC_MAX, "rchar: 0\nwchar: 0\nsyscr: 0\nsyscw: 0\nread_bytes: %llu\nwrite_bytes: %llu\ncancelled_write_bytes: 0\n",
+          (unsigned long long)d.ri_diskio_bytesread, (unsigned long long)d.ri_diskio_byteswritten);
+      break;
+    }
     case P_STATM: n = snprintf(o, PROC_MAX, "%llu %llu 0 0 0 0 0\n", vsize / (unsigned long long)page, rss / (unsigned long long)page); break;
     case P_CMDLINE:
       n = (int)strlen(app_name) + 1;
@@ -409,12 +592,26 @@ static int text_fd(const char *text, size_t n, int flags) {
   return fd;
 }
 
+/** Empties the folder [d], of files, links and folders of files: a process that started its JVM again in place finds the last one's. */
+static void empty_folder(const char *d, int deep) {
+  DIR *o = opendir(d);
+  if (!o) return;
+  char b[PATH_MAX * 2];
+  for (struct dirent *e; (e = readdir(o));) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    snprintf(b, sizeof b, "%s/%s", d, e->d_name);
+    if (e->d_type != DT_DIR) unlink(b);
+    else if (deep) empty_folder(b, 0), rmdir(b);
+  }
+  closedir(o);
+}
+
 /** The folder behind /proc, made at the first look: proc/PID with the served names, proc/self a link to it. */
 static int proc_folder(void) {
   static int made;
   pthread_mutex_lock(&proc_lock);
   if (!made) {
-    static const char *const OWN[] = {"stat", "status", "comm", "statm", "cmdline"};
+    static const char *const OWN[] = {"task", "fd", "stat", "status", "comm", "statm", "cmdline", "limits", "io"};
     char d[PATH_MAX + 64], f[PATH_MAX + 96], me[16];
     snprintf(me, sizeof me, "%d", (int)getpid());
     mkdir(proc_root, 0700);
@@ -430,7 +627,8 @@ static int proc_folder(void) {
     mkdir(d, 0755);
     for (size_t i = 0; i < sizeof OWN / sizeof OWN[0]; i++) {
       snprintf(f, sizeof f, "%s/%s", d, OWN[i]);
-      close(open(f, O_CREAT | O_WRONLY, 0444));
+      if (i > 1) close(open(f, O_CREAT | O_WRONLY, 0444));
+      else if (mkdir(f, 0755) && errno == EEXIST) empty_folder(f, 1);
     }
     if (realpath(proc_root, proc_root_real)) proc_root_real_len = strlen(proc_root_real);
     made = access(f, F_OK) == 0;
@@ -505,10 +703,298 @@ static int cpu_folder(void) {
   return ok;
 }
 
+// The folder of a thread is made in the one behind /proc when it is listed or looked into, and goes when the thread has.
+static pthread_mutex_t list_lock = PTHREAD_MUTEX_INITIALIZER;
+static const char *const THREAD_FILES[] = {"stat", "status", "comm"};
+
+static void thread_path(char *b, size_t size, long long tid, const char *file) {
+  snprintf(b, size, "%s/proc/%d/task/%lld%s%s", proc_root, (int)getpid(), tid, file ? "/" : "", file ? file : "");
+}
+static void drop_thread(long long tid) {
+  char b[PATH_MAX + 64];
+  for (size_t i = 0; i < sizeof THREAD_FILES / sizeof THREAD_FILES[0]; i++) thread_path(b, sizeof b, tid, THREAD_FILES[i]), unlink(b);
+  thread_path(b, sizeof b, tid, NULL);
+  rmdir(b);
+}
+/** The folder of thread [tid] with its files, or no such folder once the thread has ended. */
+static void show_thread(long long tid) {
+  struct proc_threadinfo t;
+  char b[PATH_MAX + 64];
+  pthread_mutex_lock(&list_lock);
+  if (!thread_info_of(tid, &t)) drop_thread(tid);
+  else {
+    thread_path(b, sizeof b, tid, THREAD_FILES[2]);
+    if (access(b, F_OK)) {
+      thread_path(b, sizeof b, tid, NULL);
+      mkdir(b, 0755);
+      for (size_t i = 0; i < sizeof THREAD_FILES / sizeof THREAD_FILES[0]; i++) {
+        thread_path(b, sizeof b, tid, THREAD_FILES[i]);
+        close(open(b, O_CREAT | O_WRONLY | O_CLOEXEC, 0444));
+      }
+    }
+  }
+  pthread_mutex_unlock(&list_lock);
+}
+/** A folder for each thread there is now, none for the others; [deep]: with its files, for what walks into them. */
+static void list_threads(int deep) {
+  thread_act_array_t threads;
+  mach_msg_type_number_t n = 0;
+  if (task_threads(mach_task_self(), &threads, &n) != KERN_SUCCESS) return;
+  char b[PATH_MAX + 64];
+  long long *ids = malloc((n + 1) * sizeof *ids);
+  size_t live = 0;
+  for (mach_msg_type_number_t i = 0; i < n; i++) {
+    thread_identifier_info_data_t id;
+    mach_msg_type_number_t count = THREAD_IDENTIFIER_INFO_COUNT;
+    if (ids && thread_info(threads[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&id, &count) == KERN_SUCCESS && id.thread_id) {
+      ids[live++] = id.thread_id == main_thread ? getpid() : (long long)id.thread_id;
+    }
+    mach_port_deallocate(mach_task_self(), threads[i]);
+  }
+  vm_deallocate(mach_task_self(), (vm_address_t)threads, n * sizeof *threads);
+  if (!ids) return;
+  pthread_mutex_lock(&list_lock);
+  snprintf(b, sizeof b, "%s/proc/%d/task", proc_root, (int)getpid());
+  DIR *d = opendir(b);
+  for (struct dirent *e; d && (e = readdir(d));) {
+    const char *rest;
+    long long tid = folder_number(e->d_name, &rest);
+    size_t i = 0;
+    while (i < live && ids[i] != tid) i++;
+    if (i < live) ids[i] = -ids[i];  // it has its folder
+    else if (tid >= 0) drop_thread(tid);
+  }
+  if (d) closedir(d);
+  for (size_t i = 0; i < live; i++) if (ids[i] > 0) thread_path(b, sizeof b, ids[i], NULL), mkdir(b, 0755);
+  pthread_mutex_unlock(&list_lock);
+  for (size_t i = 0; deep && i < live; i++) show_thread(llabs(ids[i]));
+  free(ids);
+}
+
+// Open files. A descriptor's number as a path, /proc/self/fd/N, is what an app hands a library that takes a file name,
+// and leads to what it has open: read back, looked at and opened again (a new open file, from its start), whoever opened
+// it. The folder's listing, by which leak monitors count and close files, names only the app's: this is one process with
+// the JVM's jars, apksim's logs, sockets and the lock on the data slot in it. Those are the files in the folders the app
+// was told of (its data, the files Robolectric makes for it, java.io.tmpdir) and in external storage. Pipes, sockets and
+// the like cannot be told from apksim's, so the listing leaves them out; by their number they are there. A file that is
+// none of the app's is not named (EACCES), as its path is the host's.
+
+enum { OWN_TREES = 2, OWN_FILES = 14, OWN_MAX = OWN_TREES + 1 + OWN_FILES };
+static char *own[OWN_MAX];  // under proc_lock: the app's data folder, the folder of the test or instance, java.io.tmpdir, then its APKs
+typedef struct { char shown[OWN_MAX][PATH_MAX], real[OWN_MAX][PATH_MAX]; } Folders;
+
+/** The app's folders as it knows them and as they are now: its data folder is a link, which a launch points at its slot. */
+static Folders *own_folders(void) {
+  Folders *w = malloc(sizeof *w);
+  if (!w) return NULL;
+  pthread_mutex_lock(&proc_lock);
+  for (int i = 0; i < OWN_MAX; i++) snprintf(w->shown[i], PATH_MAX, "%s", own[i] ? own[i] : "");
+  pthread_mutex_unlock(&proc_lock);
+  for (int i = 0; i < OWN_MAX; i++) if (!w->shown[i][0] || !realpath(w->shown[i], w->real[i])) w->real[i][0] = 0;
+  return w;
+}
+
+enum { NOT_OPEN, A_FILE, DELETED, A_PIPE, A_SOCKET, A_QUEUE, OTHER };
+/** What descriptor [fd] is, with the host path of a file in [path] (PATH_MAX). */
+static int fd_kind(long long fd, char *path) {
+  struct stat s;
+  path[0] = 0;
+  if (fd < 0 || fd > INT_MAX || fstat((int)fd, &s)) return NOT_OPEN;
+  if (S_ISSOCK(s.st_mode)) return A_SOCKET;
+  if (fcntl((int)fd, F_GETPATH, path) == 0) return s.st_nlink ? A_FILE : DELETED;
+  path[0] = 0;
+  if (!S_ISFIFO(s.st_mode)) return S_ISREG(s.st_mode) ? DELETED : OTHER;
+  struct kqueue_fdinfo q;
+  return proc_pidfdinfo(getpid(), (int)fd, PROC_PIDFDKQUEUEINFO, &q, sizeof q) > 0 ? A_QUEUE : A_PIPE;
+}
+/** The host path [path] as the app knows it, in [out] (PATH_MAX): 1 for one of its files, 2 for one it can know but not call its own, 0 for neither. */
+static int fd_shown(const Folders *w, const char *path, char *out) {
+  snprintf(out, PATH_MAX, "%s", path);
+  if (active && swap_prefix(out, host_real, host_real_len, DEVICE_ROOT)) return 1;
+  for (int i = 0; i < OWN_MAX; i++) {
+    size_t n = strlen(w->real[i]);
+    if (!n || !under(path, w->real[i])) continue;
+    const char *rest = path + n;
+    if (i > OWN_TREES) return swap_prefix(out, w->real[i], n, w->shown[i]) ? 2 : 0;
+    if (i == 0 && !strcmp(rest, "/.lock")) return 0;  // the slot's (Storage.dataDir): closing it would let another instance in
+    // The scratch folder has apksim's own folders and files beside the temporary files an app makes there.
+    if (i == OWN_TREES && (!*rest || strchr(rest + 1, '/') || !strncmp(rest, "/apksim-", 8))) continue;
+    return swap_prefix(out, w->real[i], n, w->shown[i]);
+  }
+  return under(path, "/dev") ? 2 : 0;
+}
+
+/** The descriptor whose path in /proc is [p], -1 when it is none. [rest] (PATH_MAX): what follows its number. */
+static long long proc_fd(const char *p, char *rest) {
+  if (!proc_on || !p || strncmp(p, "/proc", 5)) return -1;
+  char f[PATH_MAX];
+  long long tid;
+  if (!fold_proc(p, f, &tid)) return -1;
+  const char *r = proc_own(f);
+  if (!r || strncmp(r, "fd/", 3)) return -1;
+  long long n = folder_number(r + 3, &r);
+  if (n >= 0) snprintf(rest, PATH_MAX, "%s", r);
+  return n;
+}
+/** What reading the link of descriptor [fd] says, in [out] (PATH_MAX); 0, or -1 with errno. */
+static int fd_link(long long fd, char *out) {
+  char path[PATH_MAX];
+  int kind = fd_kind(fd, path);
+  switch (kind) {
+    case NOT_OPEN: return errno = ENOENT, -1;
+    case A_FILE: case DELETED: {
+      Folders *w = own_folders();
+      int known = w && fd_shown(w, path, out);
+      free(w);
+      if (!known) return errno = EACCES, -1;
+      if (kind == DELETED) snprintf(out + strlen(out), PATH_MAX - strlen(out), " (deleted)");
+      return 0;
+    }
+    case A_PIPE: {  // both ends have the pipe's number
+      struct pipe_fdinfo i;
+      uint64_t id = proc_pidfdinfo(getpid(), (int)fd, PROC_PIDFDPIPEINFO, &i, sizeof i) > 0 ? i.pipeinfo.pipe_handle ^ i.pipeinfo.pipe_peerhandle : 0;
+      return snprintf(out, PATH_MAX, "pipe:[%u]", (uint32_t)(id ^ id >> 32)), 0;
+    }
+    case A_SOCKET: {
+      struct socket_fdinfo i;
+      uint64_t id = proc_pidfdinfo(getpid(), (int)fd, PROC_PIDFDSOCKETINFO, &i, sizeof i) > 0 ? i.psi.soi_so : 0;
+      return snprintf(out, PATH_MAX, "socket:[%u]", (uint32_t)(id ^ id >> 32)), 0;
+    }
+    default: return snprintf(out, PATH_MAX, "anon_inode:[%s]", kind == A_QUEUE ? "eventpoll" : "apksim"), 0;
+  }
+}
+/** Whether descriptor [fd] may be written to by its path: one of the app's files, or one that was opened for it. */
+static int fd_writable(long long fd) {
+  int flags = fcntl((int)fd, F_GETFL);
+  if (flags >= 0 && (flags & O_ACCMODE) != O_RDONLY) return 1;
+  char path[PATH_MAX], shown[PATH_MAX];
+  if (fd_kind(fd, path) != A_FILE) return 0;
+  Folders *w = own_folders();
+  int mine = w && fd_shown(w, path, shown) == 1;
+  free(w);
+  return mine;
+}
+/**
+ * Whether [p] is a descriptor's path, which opening it opens again; the answer in [out], -1 with errno. A file that has
+ * been deleted, and a pipe, are the same open file as before (macOS has no way to another), with its offset.
+ */
+static int fd_open(const char *p, int flags, int *out) {
+  char path[PATH_MAX], rest[PATH_MAX];
+  long long fd = proc_fd(p, rest);
+  if (fd < 0 || rest[0]) return 0;
+  int kind = fd_kind(fd, path);
+  *out = -1;
+  if (kind == NOT_OPEN) errno = ENOENT;
+  else if ((flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) errno = EEXIST;
+  else if (flags & O_NOFOLLOW) errno = ELOOP;
+  else if (kind == A_SOCKET || kind == A_QUEUE) errno = ENXIO;
+  else if (((flags & O_ACCMODE) != O_RDONLY || (flags & O_TRUNC)) && !fd_writable(fd)) errno = EACCES;
+  else {
+    if (kind != A_FILE) snprintf(path, sizeof path, "/dev/fd/%lld", fd);
+    *out = open(path, flags & ~O_CREAT);
+  }
+  return 1;
+}
+/** Whether [p] is a descriptor's path, and what stat ([link]: lstat) says of it, in [s]; the answer in [out]. */
+static int fd_stat(const char *p, int link, struct stat *s, int *out) {
+  char rest[PATH_MAX];
+  long long fd = proc_fd(p, rest);
+  if (fd < 0 || (rest[0] && (link || strcmp(rest, "/")))) return 0;
+  if ((*out = fd > INT_MAX ? -1 : fstat((int)fd, s))) errno = ENOENT;
+  else if (link) {
+    int flags = fcntl((int)fd, F_GETFL) & O_ACCMODE;
+    s->st_mode = S_IFLNK | S_IXUSR | (flags == O_WRONLY ? 0 : S_IRUSR) | (flags == O_RDONLY ? 0 : S_IWUSR);
+    s->st_size = 64, s->st_nlink = 1, s->st_blocks = 0, s->st_rdev = 0;
+  }
+  return 1;
+}
+/** Whether [p] is a descriptor's path, and what readlink says of it, in [o] ([n] bytes); the answer in [out]. */
+static int fd_readlink(const char *p, char *o, size_t n, ssize_t *out) {
+  char rest[PATH_MAX], t[PATH_MAX];
+  long long fd = proc_fd(p, rest);
+  if (fd < 0 || rest[0]) return 0;
+  if ((*out = fd_link(fd, t)) == 0) {
+    size_t k = strlen(t);
+    *out = (ssize_t)(k < n ? k : n);
+    memcpy(o, t, (size_t)*out);
+  }
+  return 1;
+}
+/** Where a call on the path of descriptor [fd], followed by [rest], goes, in [buf]: its file if it is one of the app's, else the descriptor. */
+static const char *map_fd(long long fd, const char *rest, const char *p, char *buf) {
+  char path[PATH_MAX], shown[PATH_MAX];
+  int kind = fd_kind(fd, path);
+  if (kind == A_FILE) {
+    Folders *w = own_folders();
+    int mine = w && fd_shown(w, path, shown);
+    free(w);
+    if (mine) return join(buf, path, strlen(path), rest) ? buf : p;
+  }
+  if (kind == NOT_OPEN || rest[0]) snprintf(buf, PATH_MAX, "%s/none", proc_root);  // nothing is there
+  else snprintf(buf, PATH_MAX, "/dev/fd/%lld", fd);
+  return buf;
+}
+
+static char **fd_links;  // under list_lock: the links in the folder behind /proc/self/fd by number, NULL for none
+static int fd_links_n;
+/** A link for each file of the app's that is open now. Only what changed since the last look is written. */
+static void list_fds(void) {
+  int size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+  if (size <= 0) return;
+  size += 64 * (int)sizeof(struct proc_fdinfo);  // those opened meanwhile
+  struct proc_fdinfo *fds = malloc((size_t)size);
+  Folders *w = own_folders();
+  pthread_mutex_lock(&list_lock);
+  int n = fds && w ? proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds, size) / (int)sizeof *fds : 0, most = fd_links_n;
+  for (int i = 0; i < n; i++) if (fds[i].proc_fd >= most) most = fds[i].proc_fd + 1;
+  char **now = n > 0 ? calloc((size_t)most, sizeof *now) : NULL;
+  if (now) {
+    char path[PATH_MAX], shown[PATH_MAX], b[PATH_MAX + 64];
+    for (int i = 0; i < n; i++) {
+      int kind = fds[i].proc_fdtype == PROX_FDTYPE_VNODE ? fd_kind(fds[i].proc_fd, path) : OTHER;
+      if ((kind != A_FILE && kind != DELETED) || fd_shown(w, path, shown) != 1) continue;
+      if (kind == DELETED) snprintf(shown + strlen(shown), sizeof shown - strlen(shown), " (deleted)");
+      now[fds[i].proc_fd] = strdup(shown);
+    }
+    for (int i = 0; i < most; i++) {
+      char *was = i < fd_links_n ? fd_links[i] : NULL;
+      if (was == now[i] || (was && now[i] && !strcmp(was, now[i]))) continue;
+      snprintf(b, sizeof b, "%s/proc/%d/fd/%d", proc_root, (int)getpid(), i);
+      if (was) unlink(b);
+      if (now[i]) symlink(now[i], b);
+    }
+    for (int i = 0; i < fd_links_n; i++) free(fd_links[i]);
+    free(fd_links);
+    fd_links = now, fd_links_n = most;
+  }
+  pthread_mutex_unlock(&list_lock);
+  free(w);
+  free(fds);
+}
+
+/** Before a call that lists the folder [p] ([walk]: that goes into folders, or takes a pattern): what changes there as it is now. */
+static void proc_look(const char *p, int walk) {
+  char f[PATH_MAX];
+  long long tid;
+  if (!proc_on || !p || strncmp(p, "/proc", 5) || !fold_proc(p, f, &tid) || !under(f, "/proc") || !proc_folder()) return;
+  const char *r = proc_own(f);
+  if (walk || (r && (!strcmp(r, "fd") || !strcmp(r, "fd/")))) list_fds();
+  if (walk || (r && (!strcmp(r, "task") || !strcmp(r, "task/")))) list_threads(walk);
+}
+
 /** [p], a proc_path, in the folder that stands for it. */
 static const char *map_proc(const char *p, char *buf) {
   char f[PATH_MAX];
-  if (!fold(p, f)) return p;
+  long long folder;
+  if (!fold_proc(p, f, &folder)) return p;
+  const char *own_file = proc_own(f), *rest;
+  if (own_file && !strncmp(own_file, "fd/", 3)) {
+    long long fd = folder_number(own_file + 3, &rest);
+    if (fd >= 0) return map_fd(fd, rest, p, buf);
+  } else if (own_file && !strncmp(own_file, "task/", 5) && proc_folder()) {
+    long long tid = folder_number(own_file + 5, &rest);
+    if (tid > 0) show_thread(tid);
+  }
   if (!kernels(f)) {  // climbed out
     memcpy(buf, f, strlen(f) + 1);
     return buf;
@@ -528,23 +1014,35 @@ static int proc_refuses_open(const char *p, int flags) {
   return ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) && proc_refuses(p);
 }
 static int proc_refuses_mode(const char *p, const char *mode) { return mode && strpbrk(mode, "wa+") && proc_refuses(p); }
+/** Whether access(W_OK) is refused: everything there but the path of a descriptor that may be written to. */
+static int proc_unwritable(const char *p) {
+  char rest[PATH_MAX];
+  long long fd = proc_fd(p, rest);
+  return fd >= 0 && !rest[0] && fd_writable(fd) ? 0 : proc_refuses(p);
+}
 
 /** A descriptor on the text of [p] if it is a served file opened to be read; -1 for the call to go on. */
 static int proc_open(const char *p, int flags, const void *caller) {
-  int file = proc_file(p);
+  long long tid;
+  int file = proc_file(p, &tid);
   if (!file || (flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY) || !proc_folder()) return -1;
   int java = from_java(caller);
   pthread_mutex_lock(&proc_lock);
-  int fd = text_fd(proc_buf, proc_text(file, java, proc_buf), flags);
+  size_t n = proc_text(file, tid, java, proc_buf);
+  int fd = n || !tid ? text_fd(proc_buf, n, flags) : -1;  // a thread that has ended: the call finds no file
   pthread_mutex_unlock(&proc_lock);
   return fd;
 }
-static FILE *proc_fopen(const char *p, const char *mode) {
-  if (!mode || mode[0] != 'r' || strchr(mode, '+')) return NULL;
-  int fd = proc_open(p, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0), NULL);
-  FILE *f = fd < 0 ? NULL : fdopen(fd, "r");
-  if (fd >= 0 && !f) close(fd);
-  return f;
+/** Whether fopen of [p] is answered here, a served file opened to be read or a descriptor's path; the answer in [out]. */
+static int proc_fopen(const char *p, const char *mode, FILE **out) {
+  if (!proc_on || !mode || !p || strncmp(p, "/proc", 5)) return 0;
+  int plus = strchr(mode, '+') != NULL, more = (strchr(mode, 'e') ? O_CLOEXEC : 0) | (strchr(mode, 'x') ? O_EXCL : 0);
+  int flags = (plus ? O_RDWR : mode[0] == 'r' ? O_RDONLY : O_WRONLY) | (mode[0] == 'w' ? O_TRUNC | O_CREAT : mode[0] == 'a' ? O_APPEND | O_CREAT : 0) | more;
+  int fd, descriptor = fd_open(p, flags, &fd);
+  if (!descriptor && (fd = mode[0] == 'r' && !plus ? proc_open(p, flags, NULL) : -1) < 0) return 0;
+  *out = fd < 0 ? NULL : fdopen(fd, mode);
+  if (fd >= 0 && !*out) close(fd);
+  return 1;
 }
 #else
 static const char *map_proc(const char *p, char *buf) { (void)buf; return p; }
@@ -580,7 +1078,8 @@ static size_t proc_text(int file, const char *k, size_t n, char *o) {
 /** [fd], the kernel's own answer to opening [p], or in its place, for Java, a descriptor on what the app is told. */
 static int proc_served(int fd, const char *p, int flags, const void *caller) {
   if (!proc_on || fd < 0 || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_PATH)) != 0) return fd;
-  int file = proc_file(p);
+  long long tid;
+  int file = proc_file(p, &tid);
   if (!file || !from_java(caller)) return fd;
   static char k[PROC_MAX];
   size_t n = 0;
@@ -646,9 +1145,14 @@ static int dp_open(const char *p, int flags, ...) {
     va_end(ap);
   }
   char b[PATH_MAX];
-  int served = proc_open(p, flags, __builtin_return_address(0));
-  if (served < 0 && proc_refuses_open(p, flags)) return -1;
-  return served >= 0 ? served : open(map(p, b), flags, mode);
+  int served;
+  if (proc_path(p)) {
+    if (fd_open(p, flags, &served)) return served;
+    if ((served = proc_open(p, flags, __builtin_return_address(0))) >= 0) return served;
+    if (proc_refuses_open(p, flags)) return -1;
+    proc_look(p, 0);
+  }
+  return open(map(p, b), flags, mode);
 }
 INTERPOSE(dp_open, open)
 static int dp_openat(int fd, const char *p, int flags, ...) {
@@ -660,14 +1164,28 @@ static int dp_openat(int fd, const char *p, int flags, ...) {
     va_end(ap);
   }
   char b[PATH_MAX];
-  int served = proc_open(p, flags, __builtin_return_address(0));
-  if (served < 0 && proc_refuses_open(p, flags)) return -1;
-  return served >= 0 ? served : openat(fd, map(p, b), flags, mode);
+  int served;
+  if (proc_path(p)) {
+    if (fd_open(p, flags, &served)) return served;
+    if ((served = proc_open(p, flags, __builtin_return_address(0))) >= 0) return served;
+    if (proc_refuses_open(p, flags)) return -1;
+    proc_look(p, 0);
+  }
+  return openat(fd, map(p, b), flags, mode);
 }
 INTERPOSE(dp_openat, openat)
 // realpath of a device path answers a device path; on failure the buffer (the component that failed) too.
 static char *realpath_device(char *(*real)(const char *, char *), const char *p, char *out) {
-  char b[PATH_MAX];
+  char b[PATH_MAX], t[PATH_MAX];
+  long long fd = proc_fd(p, t);
+  if (fd >= 0 && !t[0]) {
+    int hidden = fd_link(fd, t);  // closed, or a file whose path is not the app's to know: errno says which
+    if (hidden || fd_kind(fd, b) != A_FILE) {
+      if (!hidden) errno = ENOENT;
+      if (out) snprintf(out, PATH_MAX, "%s", p);
+      return NULL;
+    }
+  }
   int device = answers_device(p);
   char *r = real(map(p, b), out);
   if (r && device && !out) {
@@ -676,6 +1194,13 @@ static char *realpath_device(char *(*real)(const char *, char *), const char *p,
     r = big;
   }
   if (device) unmap(r ? r : out);
+  long long tid = 0;
+  if (r && device && proc_path(p) && fold_proc(p, b, &tid) && tid) {  // a thread's own folder is its real path
+    char me[32], its[32];
+    size_t n = (size_t)snprintf(me, sizeof me, "/proc/%d", (int)getpid());
+    snprintf(its, sizeof its, "/proc/%lld", tid);
+    swap_prefix(r, me, n, its);
+  }
   return r;
 }
 static char *dp_realpath(const char *p, char *out) { return realpath_device(realpath, p, out); }
@@ -687,9 +1212,9 @@ INTERPOSE(dp_realpath_plain, realpath_plain)
 extern FILE *fopen_unix03(const char *, const char *) __asm("_fopen$DARWIN_EXTSN");
 static FILE *dp_fopen_unix03(const char *p, const char *m) {
   char b[PATH_MAX];
-  FILE *served = proc_fopen(p, m);
-  if (!served && proc_refuses_mode(p, m)) return NULL;
-  return served ? served : fopen_unix03(map(p, b), m);
+  FILE *served;
+  if (proc_fopen(p, m, &served)) return served;
+  return proc_refuses_mode(p, m) ? NULL : fopen_unix03(map(p, b), m);
 }
 INTERPOSE(dp_fopen_unix03, fopen_unix03)
 static char *dp_getcwd(char *buf, size_t size) {
@@ -704,18 +1229,21 @@ static char *dp_getcwd(char *buf, size_t size) {
   return buf;
 }
 INTERPOSE(dp_getcwd, getcwd)
-WRAP1(int, stat, (const char *p, struct stat *s), (p, s))
-WRAP1(int, lstat, (const char *p, struct stat *s), (p, s))
+static int dp_stat(const char *p, struct stat *s) { char b[PATH_MAX]; int r; return proc_path(p) && fd_stat(p, 0, s, &r) ? r : stat(map(p, b), s); }
+INTERPOSE(dp_stat, stat)
+static int dp_lstat(const char *p, struct stat *s) { char b[PATH_MAX]; int r; return proc_path(p) && fd_stat(p, 1, s, &r) ? r : lstat(map(p, b), s); }
+INTERPOSE(dp_lstat, lstat)
 static int dp_access(const char *p, int m) {
   char b[PATH_MAX];
   int r = access(map(p, b), m);
-  return !r && (m & W_OK) && proc_refuses(p) ? -1 : r;
+  return !r && (m & W_OK) && proc_unwritable(p) ? -1 : r;
 }
 INTERPOSE(dp_access, access)
 WRAPW1(int, mkdir, (const char *p, mode_t m), (p, m))
 WRAPW1(int, rmdir, (const char *p), (p))
 WRAPW1(int, unlink, (const char *p), (p))
-WRAP1(DIR *, opendir, (const char *p), (p))
+static DIR *dp_opendir(const char *p) { char b[PATH_MAX]; proc_look(p, 0); return opendir(map(p, b)); }
+INTERPOSE(dp_opendir, opendir)
 WRAPW1(int, chmod, (const char *p, mode_t m), (p, m))
 WRAPW1(int, chown, (const char *p, uid_t u, gid_t g), (p, u, g))
 WRAPW1(int, lchown, (const char *p, uid_t u, gid_t g), (p, u, g))
@@ -723,16 +1251,17 @@ WRAPW1(int, utimes, (const char *p, const struct timeval t[2]), (p, t))
 WRAPW1(int, lutimes, (const char *p, const struct timeval t[2]), (p, t))
 WRAP1(int, statfs, (const char *p, struct statfs *s), (p, s))
 WRAPW1(int, truncate, (const char *p, off_t n), (p, n))
-WRAP1(ssize_t, readlink, (const char *p, char *o, size_t n), (p, o, n))
+static ssize_t dp_readlink(const char *p, char *o, size_t n) { char b[PATH_MAX]; ssize_t r; return proc_path(p) && fd_readlink(p, o, n, &r) ? r : readlink(map(p, b), o, n); }
+INTERPOSE(dp_readlink, readlink)
 WRAP1(long, pathconf, (const char *p, int n), (p, n))
 WRAP1(int, chdir, (const char *p), (p))
 WRAPW1(int, mknod, (const char *p, mode_t m, dev_t d), (p, m, d))
 WRAPW1(int, mkfifo, (const char *p, mode_t m), (p, m))
 static FILE *dp_fopen(const char *p, const char *m) {
   char b[PATH_MAX];
-  FILE *served = proc_fopen(p, m);
-  if (!served && proc_refuses_mode(p, m)) return NULL;
-  return served ? served : fopen(map(p, b), m);
+  FILE *served;
+  if (proc_fopen(p, m, &served)) return served;
+  return proc_refuses_mode(p, m) ? NULL : fopen(map(p, b), m);
 }
 INTERPOSE(dp_fopen, fopen)
 static FILE *dp_freopen(const char *p, const char *m, FILE *f) {
@@ -746,9 +1275,13 @@ WRAP1(ssize_t, getxattr, (const char *p, const char *k, void *v, size_t n, u_int
 WRAPW1(int, setxattr, (const char *p, const char *k, const void *v, size_t n, u_int32_t pos, int o), (p, k, v, n, pos, o))
 WRAPW1(int, removexattr, (const char *p, const char *k, int o), (p, k, o))
 WRAP1(ssize_t, listxattr, (const char *p, char *k, size_t n, int o), (p, k, n, o))
-static int dp_fstatat(int fd, const char *p, struct stat *s, int f) { char b[PATH_MAX]; return fstatat(fd, map(p, b), s, f); }
+static int dp_fstatat(int fd, const char *p, struct stat *s, int f) {
+  char b[PATH_MAX];
+  int r;
+  return proc_path(p) && fd_stat(p, f & AT_SYMLINK_NOFOLLOW, s, &r) ? r : fstatat(fd, map(p, b), s, f);
+}
 INTERPOSE(dp_fstatat, fstatat)
-static int dp_faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; int r = faccessat(fd, map(p, b), m, f); return !r && (m & W_OK) && proc_refuses(p) ? -1 : r; }
+static int dp_faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; int r = faccessat(fd, map(p, b), m, f); return !r && (m & W_OK) && proc_unwritable(p) ? -1 : r; }
 INTERPOSE(dp_faccessat, faccessat)
 static int dp_mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return mkdirat(fd, map(p, b), m); }
 INTERPOSE(dp_mkdirat, mkdirat)
@@ -760,7 +1293,7 @@ static int dp_fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[
 INTERPOSE(dp_fchownat, fchownat)
 static int dp_utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return utimensat(fd, map(p, b), t, f); }
 INTERPOSE(dp_utimensat, utimensat)
-static ssize_t dp_readlinkat(int fd, const char *p, char *o, size_t n) { char b[PATH_MAX]; return readlinkat(fd, map(p, b), o, n); }
+static ssize_t dp_readlinkat(int fd, const char *p, char *o, size_t n) { char b[PATH_MAX]; ssize_t r; return proc_path(p) && fd_readlink(p, o, n, &r) ? r : readlinkat(fd, map(p, b), o, n); }
 INTERPOSE(dp_readlinkat, readlinkat)
 static int dp_rename(const char *p, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
@@ -841,11 +1374,13 @@ WRAPW1(int, creat, (const char *p, mode_t m), (p, m))
 static int dp_scandir(const char *p, struct dirent ***l, int (*sel)(const struct dirent *),
                       int (*cmp)(const struct dirent **, const struct dirent **)) {
   char b[PATH_MAX];
+  proc_look(p, 0);
   return scandir(map(p, b), l, sel, cmp);
 }
 INTERPOSE(dp_scandir, scandir)
 static int dp_glob(const char *p, int f, int (*err)(const char *, int), glob_t *g) {
   char b[PATH_MAX];
+  proc_look(p, 1);
   const char *m = map(p, b);
   int r = glob(m, f, err, g);
   if (m != p) unmap_glob(g);
@@ -854,6 +1389,7 @@ static int dp_glob(const char *p, int f, int (*err)(const char *, int), glob_t *
 INTERPOSE(dp_glob, glob)
 static int dp_nftw(const char *p, int (*fn)(const char *, const struct stat *, int, struct FTW *), int fds, int f) {
   char b[PATH_MAX];
+  proc_look(p, 1);
   const char *m = map(p, b);
   if (m == p) return nftw(p, fn, fds, f);
   int (*was)(const char *, const struct stat *, int, struct FTW *) = nftw_fn;
@@ -865,6 +1401,7 @@ static int dp_nftw(const char *p, int (*fn)(const char *, const struct stat *, i
 INTERPOSE(dp_nftw, nftw)
 static int dp_ftw(const char *p, int (*fn)(const char *, const struct stat *, int), int fds) {
   char b[PATH_MAX];
+  proc_look(p, 1);
   const char *m = map(p, b);
   if (m == p) return ftw(p, fn, fds);
   int (*was)(const char *, const struct stat *, int) = ftw_fn;
@@ -876,6 +1413,7 @@ static int dp_ftw(const char *p, int (*fn)(const char *, const struct stat *, in
 INTERPOSE(dp_ftw, ftw)
 static FTS *dp_fts_open(char *const *argv, int o, int (*cmp)(const FTSENT **, const FTSENT **)) {
   char *store[FTS_MAX], bufs[FTS_MAX][PATH_MAX];
+  for (size_t i = 0; argv && argv[i]; i++) proc_look(argv[i], 1);
   return fts_open(fts_paths(argv, store, bufs, FTS_MAX), o, cmp);
 }
 INTERPOSE(dp_fts_open, fts_open)
@@ -1307,9 +1845,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jc
   if (s) {
     pthread_mutex_lock(&proc_lock);
     snprintf(app_name, sizeof app_name, "%s", s);
-    // As the runtime names a process: the end of a name with a dot in it, which tells more than the start.
-    size_t n = strlen(s);
-    snprintf(app_comm, sizeof app_comm, "%s", n > 15 && strchr(s, '.') ? s + n - 15 : s);
+    comm_of(s, app_comm);
     app_uid = uid;
     proc_start = startMs / 10;
 #ifdef __APPLE__
@@ -1317,6 +1853,9 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jc
       struct timespec now = {0};
       clock_gettime(CLOCK_MONOTONIC, &now);
       proc_start_native = now.tv_sec * 100LL + now.tv_nsec / 10000000;
+      uint64_t me = 0;  // the calling thread is the Android main thread
+      pthread_threadid_np(NULL, &me);
+      main_thread = me;
     }
     mem_total_kb = total >> 10, mem_available_kb = available >> 10, mem_free_kb = mfree >> 10;
     proc_cpus = cpus;
@@ -1335,4 +1874,36 @@ JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeProcess(JNIEnv *env, jc
     (*env)->ReleaseStringUTFChars(env, name, s);
   }
   if (f) (*env)->ReleaseStringUTFChars(env, folder, f);
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_DevicePaths_nativeThreadId(JNIEnv *env, jclass c) {
+  (void)env, (void)c;
+  return (jint)apksim_thread_id();
+}
+
+/**
+ * The folders whose files are the app's, for /proc/self/fd on a Mac, as the app knows them: [data], its data folder; [made],
+ * where the files Robolectric makes for it are; [tmp], java.io.tmpdir; and its [apks], which it can know but not call its own.
+ */
+JNIEXPORT void JNICALL Java_dev_apksim_DevicePaths_nativeFolders(JNIEnv *env, jclass c, jstring data, jstring made, jstring tmp, jobjectArray apks) {
+  (void)c;
+#ifdef __APPLE__
+  jsize n = apks ? (*env)->GetArrayLength(env, apks) : 0;
+  char *now[OWN_MAX] = {0};
+  for (int i = 0; i < OWN_MAX && i < OWN_TREES + 1 + n; i++) {
+    jstring s = i == 0 ? data : i == 1 ? made : i == 2 ? tmp : (jstring)(*env)->GetObjectArrayElement(env, apks, i - OWN_TREES - 1);
+    const char *t = s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL;
+    if (!t) continue;
+    now[i] = strdup(t);
+    (*env)->ReleaseStringUTFChars(env, s, t);
+  }
+  pthread_mutex_lock(&proc_lock);
+  for (int i = 0; i < OWN_MAX; i++) {
+    free(own[i]);
+    own[i] = now[i];
+  }
+  pthread_mutex_unlock(&proc_lock);
+#else
+  (void)env, (void)data, (void)made, (void)tmp, (void)apks;
+#endif
 }

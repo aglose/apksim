@@ -33,6 +33,33 @@ public class ShadowSimProcess extends ShadowProcess {
   }
 
   /**
+   * The calling thread's id: the kernel's, as Os.gettid and native code's gettid give it and /proc/self/task lists it
+   * ({@link DevicePaths#threadId}). Robolectric's is the number Java gave the thread, which nothing else knows.
+   */
+  @Implementation
+  protected static int myTid() {
+    int tid = DevicePaths.threadId();
+    return tid != 0 ? tid : (int) Thread.currentThread().threadId();
+  }
+
+  /** Robolectric keeps priorities by thread id, and asks its own myTid for the calling thread's. */
+  @Implementation
+  protected static void setThreadPriority(int priority) {
+    setThreadPriority(myTid(), priority);
+  }
+
+  /** One outside -20 to 19 is the nearest there is, as the kernel takes it (THREAD_PRIORITY_LOWEST + LESS_FAVORABLE is 20): Robolectric's throws. */
+  @Implementation
+  protected static void setThreadPriority(int tid, int priority) {
+    ShadowProcess.setThreadPriority(tid == 0 ? myTid() : tid, Math.max(-20, Math.min(19, priority)));
+  }
+
+  @Implementation
+  protected static int getThreadPriority(int tid) {
+    return ShadowProcess.getThreadPriority(tid == 0 ? myTid() : tid);
+  }
+
+  /**
    * The process's CPU time. It includes the JVM's start, and a warm launch's its standby's: what an app measures with it
    * is the difference between two readings.
    */
