@@ -86,6 +86,21 @@ final class ActivityResults {
     deliver(r, s.getResultCode(), s.getResultIntent());
   }
 
+  /** The types [intent] picks from: its own, or what the photo picker or the MediaStore collection it names has. */
+  private static String picks(Intent intent) {
+    if (intent.getType() != null) return intent.getType().replaceFirst("^vnd\\.android\\.cursor\\.dir/(image|video)$", "$1/*");
+    if ("android.provider.action.PICK_IMAGES".equals(intent.getAction())) return "image/*,video/*";
+    android.net.Uri from = intent.getData();
+    List<String> path = from == null || !"media".equals(from.getAuthority()) ? List.of() : from.getPathSegments();
+    if (path.size() < 2) return "*/*";
+    return switch (path.get(1)) {  // content://media/VOLUME/images/media
+      case "images" -> "image/*";
+      case "video" -> "video/*";
+      case "audio" -> "audio/*";
+      default -> "*/*";
+    };
+  }
+
   /** A for-result intent no activity here handles: a picker, or cancelled. */
   void outside(Activity requester, Intent intent) {
     Request r = new Request(requester, intent);
@@ -93,10 +108,10 @@ final class ActivityResults {
     if (action.equals("android.content.pm.action.REQUEST_PERMISSIONS")) return;  // Permissions answers these
     boolean picker = action.equals(Intent.ACTION_OPEN_DOCUMENT) || action.equals(Intent.ACTION_GET_CONTENT)
         || action.equals(Intent.ACTION_PICK) || action.equals("android.provider.action.PICK_IMAGES");
+    String mime = picker ? picks(intent) : null;
     if (picker && !SimWindow.isHeadless() && picking == null) {
       picking = r;
       pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) || intent.hasExtra("android.provider.extra.PICK_IMAGES_MAX");
-      String mime = intent.getType() == null ? "*/*" : intent.getType();
       String[] extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
       pickTicket = SimWindow.pickFiles(mime + (extra == null ? "" : "," + String.join(",", extra)), pickingMultiple);
       System.err.println("[apksim] file picker for " + action + " (" + mime + "); or answer with `pick FILE...` / `pick cancel`");
@@ -105,7 +120,7 @@ final class ActivityResults {
     if (picker && SimWindow.isHeadless() && picking == null) {
       picking = r;
       pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
-      System.err.println("[apksim] file picker waiting: answer with `pick FILE...` or `pick cancel`");
+      System.err.println("[apksim] file picker waiting (" + mime + "): answer with `pick FILE...` or `pick cancel`");
       return;
     }
     System.err.println("[apksim] no activity for " + intent + ": answered RESULT_CANCELED");

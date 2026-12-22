@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.dp
  * - "Ping the peer": an explicit broadcast dev.apksim.peer.PING with this app's SharedProvider URI granted for reading
  *   (the provider is not exported); the peer's manifest receiver reads it and answers dev.apksim.peer.PONG, which this
  *   screen's receiver (RECEIVER_EXPORTED) shows on the "broadcast" line.
+ *
+ * "Pick a sample" starts ACTION_PICK for [SamplePickerActivity]'s type: this app's own picker answers, not the system's
+ * documents app, and "sample" shows what it gave. The peer's main screen has the same button, for the same activity.
  */
 class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var answer by mutableStateOf("none yet")
@@ -87,6 +90,7 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
   private var providerFile by mutableStateOf("none yet")
   private var privateProvider by mutableStateOf("not tried")
   private var broadcast by mutableStateOf("none yet")
+  private var sample by mutableStateOf("none yet")
   private val pongReceiver = object : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       broadcast = "pong ${intent.getIntExtra("n", 0)} from ${intent.getStringExtra("from")} (sent by ${intent.getStringExtra("sender")}), " +
@@ -206,6 +210,10 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
     }
   }
 
+  private val pickSample = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+    sample = if (r.resultCode == Activity.RESULT_OK) "${r.data?.data}" else "cancelled"
+  }
+
   private fun askPeer(unique: Boolean) {
     callbacks = 0
     answer = "asking"
@@ -317,6 +325,10 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
               OutlinedButton({ ping() }, Modifier.weight(1f)) {
                 Text("Ping the peer")
               }
+            }
+            Text("sample: $sample", Modifier.padding(top = 24.dp))
+            OutlinedButton({ sample = "asking"; pickSample.launch(Intent(Intent.ACTION_PICK).setType(SamplePickerActivity.TYPE)) }, Modifier.fillMaxWidth().padding(top = 8.dp)) {
+              Text("Pick a sample")
             }
           }
         }
