@@ -1117,6 +1117,10 @@ copied. It runs on the Mac before, during and after; only where it is shown chan
 - **What stays**: the app, its data, its screen (the link in a page's address, `open=`, waits beside Open), the device (a
   browser set to "Fill the page" shows it in the size it has until Fill is chosen again, or the page reloaded), and that it is kept when it ends ("Keep on this Mac" stays on; `keep off` works again). What
   starts afresh for the new tab: the stream (its own codec, a keyframe first), the network inspector's list, sound.
+- **A page at localhost** (serve on this Mac, or reached through a tunnel or a sign-in proxy): Chrome never asks such a page for
+  `loopback-network` and reports `prompt` for good, so the page looks for the agent on load where this browser ran on
+  this Mac before (its remembered "On this Mac"). It looked only when the permission was `granted` until 2026-12-22, and such a
+  page, opened again, started a second copy on the server; found on a hosted serve behind `gcloud run services proxy`.
 - **Checked**: `scripts/beam-check.py APK --only attach` (the protocol: the list, both sites, the dialog, the grant
   used once, a tab that leaves before it showed a frame, a second tab, the same process and screen, H.264 and JPEG, an app that
   restarted itself in the window, one that crashes once it is back, the window's visibility at each step; the dialog is answered by a stand-in, so its own

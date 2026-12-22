@@ -1844,6 +1844,7 @@ async function attachHere(d, app) {
     if (fill.on) { fill.on = false; document.body.classList.remove("fill"); $("fitRow").hidden = true; }
     mode = "jpeg"; closeDecoder();
     $("empty").hidden = true; $("bezel").hidden = false;
+    fit();
     return ++startGen;
   };
   let gen = running ? startGen : letGo();
@@ -2062,7 +2063,8 @@ $("copy").onclick = async () => {
 // With `serve --allow-beam`, a visitor whose Mac runs `apksim beam` may run the app there instead: the page asks the
 // agent on 127.0.0.1 to start it (sending the APK when the agent does not have that build), then draws the agent's
 // stream here exactly as the server's. Offered only where the browser knows the loopback-network permission (Chrome's:
-// what docs/beam.md checked), and never probed before that permission is granted or the visitor picks "On this Mac":
+// what docs/beam.md checked), and never probed before that permission is granted or the visitor picks "On this Mac"
+// (now, or before on a page at localhost, for which the browser never asks):
 // a visitor without apksim sees no prompt.
 // The protocols this page speaks (docs/beam.md, "Versions"): the server says them (it is this page's build); the
 // agent says its own; the page uses the newest both speak (beam.protocol) and names it in /beam/start and /ws.
@@ -2094,7 +2096,10 @@ async function beamSetup() {
   getMac.on = offer;
   $("runOn").hidden = false;
   // Already allowed: find the agent now, and run there when the visitor chose it (or this site is allowed there).
-  if (perm === "granted") {
+  // A page served from this Mac itself (localhost, a tunnel) is never asked for it: the browser reports "prompt" for good.
+  // There the visitor's own earlier "On this Mac" is the answer.
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  if (perm === "granted" || local && pref() === "mac") {
     const h = await beamHello(false);
     if (h && (pref() === "mac" || pref() === null && h.trusted)) $("runOn").value = "mac";
   }
