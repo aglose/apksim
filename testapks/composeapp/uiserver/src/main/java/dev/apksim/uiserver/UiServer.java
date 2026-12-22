@@ -42,6 +42,8 @@ import java.util.Locale;
  * connections from the shell user (adb). One request per line:
  * <ul>
  *   <li>{@code texts}: every text and content description in the windows, one per line, then an empty line;</li>
+ *   <li>{@code nodes STRATEGY}: how many nodes the windows have, walked with that prefetching strategy (API 33), or
+ *       {@code IllegalArgumentException};</li>
  *   <li>{@code tap X Y}: a tap at screen pixels X,Y through UiAutomation, then {@code ok};</li>
  *   <li>{@code key CODE META [3]}: a key press through UiAutomation, with 3 through its hidden overload of three
  *       arguments (Maestro 2.13), then {@code true} or {@code false}, what the injection answered;</li>
@@ -122,6 +124,16 @@ public class UiServer extends MonitoringInstrumentation {
           case "texts" -> {
             for (String s : texts()) out.println(s);
             out.println();
+          }
+          case "nodes" -> {
+            int strategy = Integer.parseInt(a[1]);
+            try {
+              int n = 0;
+              for (AccessibilityWindowInfo w : getUiAutomation().getWindows()) n += count(w.getRoot(strategy), strategy);
+              out.println(n);
+            } catch (IllegalArgumentException e) {
+              out.println("IllegalArgumentException");
+            }
           }
           case "tap" -> {
             tap(Float.parseFloat(a[1]), Float.parseFloat(a[2]));
@@ -377,6 +389,13 @@ public class UiServer extends MonitoringInstrumentation {
     if (n.getText() != null) out.add(n.getText().toString());
     if (n.getContentDescription() != null) out.add(n.getContentDescription().toString());
     for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), out);
+  }
+
+  private static int count(AccessibilityNodeInfo n, int strategy) {
+    if (n == null) return 0;
+    int c = 1;
+    for (int i = 0; i < n.getChildCount(); i++) c += count(n.getChild(i, strategy), strategy);
+    return c;
   }
 
   private void tap(float x, float y) {

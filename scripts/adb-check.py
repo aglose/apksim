@@ -1123,6 +1123,13 @@ def main():
     try:
         over_descriptor(port)
         socket_pair(port)
+        # 0: no prefetch; 40: depth first and uninterruptible, as a tool that reads the whole tree at once asks for it.
+        nodes = [int(request(port, f"nodes {strategy}")) for strategy in (0, 40)]
+        if nodes[0] < 10 or nodes[1] != nodes[0]:
+            fail(f"the window has {nodes[0]} nodes, and {nodes[1]} read with an uninterruptible prefetch")
+        both = request(port, "nodes 12")  # two descendant strategies at once, hybrid and depth first
+        if both != "IllegalArgumentException":
+            fail(f"two descendant prefetching strategies at once: {both}")
         adb(serial, "shell", "input", "tap", "130", "1690")  # the Home tab
         time.sleep(1)
         texts = request(port, "texts")

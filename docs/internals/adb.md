@@ -97,7 +97,10 @@ injects through the Host's input queue (`touch down|move|up X Y`, `key NAME`) wi
 its bits, and Num Lock and Caps Lock. An event that cannot be delivered (a second finger, hover, scroll, a mouse button, a code without a name) answers
 false and is logged once a reason. A second finger is not sent as `touch second-down` (#1108): that contact stays where it
 went down while an injected pinch moves both, so the app would get another gesture and the tool a true. A key that types is
-logged by its length (control-commands.md). Not done: `recvfrom` and
+logged by its length (control-commands.md). Nodes are read one at a time whatever prefetching the tool asks for: a window's
+direct connection (`DirectAccessibilityConnection`) never passes the prefetching flags on. With FLAG_PREFETCH_UNINTERRUPTIBLE the
+client then looked for the node in a list that nothing had filled, and every child was null: `ShadowSimInteractionClient` leaves
+that flag out. Not done: `recvfrom` and
 `sendto` on any descriptor but a LocalSocket's (ENOTSOCK), a LocalSocket's `SO_PEERCRED` through `Os`, and `Os.poll` once
 the peer has shut down only its output: a Mac says `POLLHUP` and drops `POLLOUT`, a device's Unix socket says `POLLIN` with
 `POLLOUT` still set. `scripts/adb-check.py`

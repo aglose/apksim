@@ -756,6 +756,36 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   }
 
   /**
+   * A window's direct connection prefetches nothing, whatever a read asks for: DirectAccessibilityConnection passes
+   * flags of its own on (384), so the window answers with the one node. With FLAG_PREFETCH_UNINTERRUPTIBLE the client
+   * takes the node out of the list of prefetched ones instead, which nothing fills here: getChild and getParent answered
+   * null, and a tool that asks for it (depth first, uninterruptible) saw the root node alone. So a read over such a
+   * connection, which is one without a cache, goes without that flag. The others stay: the client throws for two
+   * descendant strategies at once.
+   */
+  @Implements(value = android.view.accessibility.AccessibilityInteractionClient.class, isInAndroidSdk = false)
+  public static class ShadowSimInteractionClient extends org.robolectric.shadows.ShadowBinder {
+    @org.robolectric.annotation.RealObject private android.view.accessibility.AccessibilityInteractionClient real;
+
+    @Implementation(minSdk = 33)
+    protected AccessibilityNodeInfo findAccessibilityNodeInfoByAccessibilityId(int connectionId, int windowId, long nodeId,
+        boolean bypassCache, int prefetchFlags, android.os.Bundle arguments) {
+      if (android.view.accessibility.AccessibilityInteractionClient.getCache(connectionId) == null) {
+        prefetchFlags &= ~AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
+      }
+      return org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+          .findAccessibilityNodeInfoByAccessibilityId(connectionId, windowId, nodeId, bypassCache, prefetchFlags, arguments);
+    }
+  }
+
+  @org.robolectric.util.reflector.ForType(android.view.accessibility.AccessibilityInteractionClient.class)
+  interface ClientReflector {
+    @org.robolectric.util.reflector.Direct
+    AccessibilityNodeInfo findAccessibilityNodeInfoByAccessibilityId(int connectionId, int windowId, long nodeId,
+        boolean bypassCache, int prefetchFlags, android.os.Bundle arguments);
+  }
+
+  /**
    * The transform from a window to the screen, as the accessibility service hands it to a window's direct connection:
    * AccessibilityInteractionController takes the window's position (AttachInfo's mWindowLeft/mWindowTop) off each node's
    * boundsInScreen and applies this matrix, which on a device moves it back by the window's frame. Robolectric's is the
