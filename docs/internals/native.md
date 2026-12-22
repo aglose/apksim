@@ -486,7 +486,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   which macOS refuses RX) an anonymous RW region with an RX alias made by `mach_vm_remap`, handed out as the RW half
   when that mapping is asked for (at most 64 RX halves waiting for theirs). `elfloader.c` redirects NDK compiler-rt's
   `__aarch64_sync_cache_range` and `__clear_cache` to `sys_icache_invalidate`: they read `CTR_EL0`, which macOS traps
-  at EL0 (SIGILL after libffi writes a trampoline).
+  at EL0 (SIGILL after libffi writes a trampoline). Those are found by name, and a stripped library's copy has none (nor has code of
+  its own that flushes, as V8's, Dart's or libffi's): so on the Mac every `mrs xN, ctr_el0` in a library's code is replaced as it loads
+  (`raw_patch_cache_type`, one instruction for one, found by the scan that looks for `svc`) by a move of 0x0004000400040004 to xN:
+  lines of 64 bytes, which every arm64 processor's are at least (a smaller step than Apple's 128 only flushes a line
+  twice), and neither IDC nor DIC, so both caches are always flushed. `codefixture.c` / `NativeLoaderTest.theCacheLineSizesCanBeRead` and
+  `codeWrittenAgainRunsAsLastWritten` (a function written over 2,000 times and run each time); both end the
+  process without it. Not done: the instruction in code a library writes at run time.
 - `crashnotes.c` (Mac and Linux): what a native crash's summary says besides the signal: a library's unimplemented
   imports, the last of them called, and on macOS the line for a library's own system call (host.md "Fatal signals").
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").

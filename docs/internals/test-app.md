@@ -152,7 +152,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   caches stay in `work/flutter-sdk` (`FLUTTER_SDK_ROOT` to share one between worktrees). `make-assets.py` made its
   pictures and its font of blocks. Its expected values come from Flutter's documentation and source: not compared with
   an emulator yet. `scripts/flutter-check.py`.
-- `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
+- `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests"). `codefixture.c`
+  beside it is a library of its own, `libcodefixture.so` (`CodeFixture`): reading `CTR_EL0`, running code it has written, and writing to Android's log.
 
 ## Comparing with the emulator
 `ApksimCmp36` is an API 36 AVD (Pixel 2 profile, so no cutout) set with `adb shell wm size 822x1782` and

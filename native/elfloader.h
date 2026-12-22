@@ -103,7 +103,8 @@ void *tls_descriptor(Module *m, uint64_t offset);
 uint64_t elf_stack_guard(void);
 uintptr_t raw_thread_pointer(void);
 int raw_ready(void);
-void raw_count(const uint8_t *code, size_t size, int *calls, int *reads);
+void raw_count(const uint8_t *code, size_t size, int *calls, int *reads, int *cache_types);
+void raw_patch_cache_type(uint8_t *code, size_t size);  // macOS
 size_t raw_thunks_size(int calls, int reads);
 int raw_patch(uint8_t *code, size_t size, uint32_t **thunks);
 #endif

@@ -1152,12 +1152,12 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
 #ifdef __aarch64__
   // A library that makes system calls itself (Go's runtime): room for rawsyscalls.c's thunks after everything else.
   size_t thunks_at = total;
-  int calls = 0, reads = 0;
+  int calls = 0, reads = 0, cache_types = 0;
   {
     uint64_t from, to;
     for (int i = 0; next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
       const uint8_t *code = in_file(file, st.st_size, ph, phnum, from, to);
-      if (code) raw_count(code, to - from, &calls, &reads);
+      if (code) raw_count(code, to - from, &calls, &reads, &cache_types);
     }
   }
   if (calls) {
@@ -1410,6 +1410,14 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     move_dynamic_addresses(m, (uint64_t *)d);
     if (m->symtab) move_symbol_values(m);
   }
+#ifdef __aarch64__
+  if (cache_types) {
+    uint64_t from, to;
+    for (int i = 0; next_code(file, st.st_size, ph, phnum, &i, &from, &to);) {
+      if (in_file(file, st.st_size, ph, phnum, from, to)) raw_patch_cache_type((uint8_t *)(base + from), to - from);
+    }
+  }
+#endif
   patch_clear_cache(m);
 #endif
 
