@@ -498,6 +498,12 @@ echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread 
 # A screen that registers listeners but does not redraw settles (the sensors' ticks are not work that changes the screen).
 drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
   || { echo "a screen with sensor listeners never settled" >&2; exit 1; }
+# A frame's drawing comes before the messages posted while the frame ran, as on a device, whose frame is one message
+# (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
+# layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
+# and a view that asks for its next draw from onDraw is drawn once a frame.
+"$ROOT/scripts/frame-order-check.sh" "$PORT" /work || exit 1
+drive 'back' >/dev/null
 # A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479). Headless
 # carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
 drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
@@ -666,6 +672,7 @@ known = (  # open gaps: a default an app could notice (no apostrophes here: macO
     "MediaCodec.native_stop(",  # a codec stopped and configured again keeps what was queued
     "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
     "SharedMemory.nSetProt(",  # a read-only memory can still be mapped writable; here apksim saving its font map
+    "libcore.io.AsynchronousCloseMonitor.signalBlockedThreads(",  # a thread blocked on a descriptor another closes stays so; here a file (the diff command)
     "libcore.io.Linux.chown(",  # succeeds for any owner; ContextImpl asks for the app itself
     "libcore.io.Linux.setxattr(",  # kept nowhere (getxattr has nothing); ContextImpl notes an inode for installd
 )

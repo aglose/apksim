@@ -131,13 +131,77 @@ final class HwRenderer {
     if (tracing) dev.apksim.trace.PerfettoTracer.beginSection("gfx", "HwRenderer.recordOnly");
     try {
       for (View root : roots) {
-        if (!drawn(root)) continue;
-        DrawingTime.stamp(root);
-        displayList(root);
+        if (drawn(root)) recording(root);
       }
+      recorded.clear();
     } finally {
       if (tracing) dev.apksim.trace.PerfettoTracer.endSection("gfx");
     }
+  }
+
+  /**
+   * The windows recorded in their own traversals since the last frame, with their display lists; null for one that has
+   * a hole in it by now ({@link #lost}).
+   */
+  private final java.util.Map<View, RenderNode> recorded = new java.util.WeakHashMap<>();
+
+  /** Records a window's display list in its traversal ({@link Host#recordIfRunning}), for the next frame to show. */
+  void record(View root) {
+    recorded.put(root, recordNow(root));
+  }
+
+  /** Whether the window was recorded in its traversal and no frame has shown that yet. */
+  boolean awaitsFrame(View root) {
+    return recorded.containsKey(root);
+  }
+
+  /** Whether a frame shows the window as its traversal recorded it. */
+  boolean recorded(View root) {
+    return recorded.get(root) != null;
+  }
+
+  /**
+   * A view of the window lost its display list (it was removed, moved to another parent or hidden), which the window's
+   * recording refers to: shown as it is, the frame would have a hole there and the rest of the window as before the
+   * change. The frame records the window again.
+   */
+  void lost(View root) {
+    if (recorded.containsKey(root)) recorded.put(root, null);
+  }
+
+  /**
+   * The app discarded the display list of a RenderNode of its own (Compose releasing a graphics layer), which any
+   * window's recording may refer to: each is recorded again if it is dirty, as after {@link #lost(View)}. Not one
+   * discarded while a window is recorded, which draws what it needs.
+   */
+  void lost() {
+    if (recording == 0 && !recorded.isEmpty()) recorded.replaceAll((root, node) -> null);
+  }
+
+  /** Recordings of a window under way. */
+  private int recording;
+
+  private RenderNode recordNow(View root) {
+    dev.apksim.gpu.TrackedRuntimeShader.recording();
+    DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
+    recording++;
+    try {
+      return displayList(root);
+    } finally {
+      recording--;
+    }
+  }
+
+  /**
+   * What a frame draws of the window: the recording its traversal made, else one made now. A window recorded in its
+   * traversal is not recorded again when it is dirty by now (a view that invalidates itself in its onDraw, or a message
+   * that ran since): its views would draw twice a frame, and an animation that steps in onDraw run at twice its speed.
+   * That change has the next traversal, as on a device. Except one that took a view's display list ({@link #lost}).
+   */
+  private RenderNode recording(View root) {
+    RenderNode node = recorded.get(root);
+    if (node != null && node.hasDisplayList() && node.getWidth() == root.getWidth() && node.getHeight() == root.getHeight()) return node;
+    return recordNow(root);
   }
 
   /**
@@ -199,11 +263,11 @@ final class HwRenderer {
       }
       int[] at = placer.position(root);
       c.translate(at[0], at[1]);
-      DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
-      c.drawRenderNode(displayList(root));
+      c.drawRenderNode(recording(root));
       c.restoreToCount(save);
     }
     rootNode.endRecording();
+    recorded.clear();
     // Layers with a runtime-shader RenderEffect over their content: rasterize that content and run the shader
     // on Metal now, so HWUI only draws the result (see GpuRenderNode).
     dev.apksim.gpu.GpuRenderNode.beforeSync();

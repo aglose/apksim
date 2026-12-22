@@ -139,7 +139,9 @@ public class GpuRenderNode extends RenderNode {
   @Override
   public void discardDisplayList() {
     if (gpu != null) discards++;
+    boolean drawn = hasDisplayList();
     super.discardDisplayList();
+    if (drawn) dev.apksim.Host.displayListLost();
     if (content != null) content.discardDisplayList();
     closeRaster();
   }

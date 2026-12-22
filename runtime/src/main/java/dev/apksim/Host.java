@@ -459,7 +459,7 @@ public class Host {
             if (firstFrame && stepMs == 0) stepMs = lineAtOrBefore(nowMs, 120) + 1000 / 120 + 1 - nowMs;
           }
         }
-        long looperStart = System.nanoTime();
+        long looperStart = System.nanoTime(), recordedBefore = hw.recordNanos;
         long vsyncDue = ShadowChoreographer.getNextVsyncTimeNanos();
         if (!firstFrame && gridHz() < 120) {
           if (postInputFrames > 0 || fastTransitionMs > 0) ShadowChoreographer.setFrameDelay(Duration.ofMillis(1));
@@ -476,7 +476,7 @@ public class Host {
         } else {
           looper.idle();
         }
-        looperNanos += System.nanoTime() - looperStart;
+        looperNanos += System.nanoTime() - looperStart - (hw.recordNanos - recordedBefore);  // recordIfRunning's part
         updateActivityStack();
         if (stack.isEmpty()) {
           if (events != null) events.sample(null, List.of());
@@ -2565,12 +2565,13 @@ public class Host {
    * the last frame (one was added, removed, shown or hidden). Hidden windows do not count: HwRenderer skips them, so
    * nothing clears their dirty flags, and a window below the top activity that was invalidated after it was hidden (a
    * video screen's: its status bar background) made every loop turn draw a frame, 150-400 a second, no vsync waited for.
+   * A window its traversal recorded ({@link #recordIfRunning}) still needs the frame that shows it, dirty or not.
    */
   private boolean needsFrame(List<View> roots) {
     int n = 0;
     for (View r : roots) {
       if (!HwRenderer.drawn(r)) continue;
-      if (r.isDirty() || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
+      if (r.isDirty() || hw.awaitsFrame(r) || n >= lastDrawn.size() || lastDrawn.get(n) != r) return true;
       n++;
     }
     return n != lastDrawn.size();
@@ -2578,6 +2579,40 @@ public class Host {
 
   /** The windows the last frame drew, bottom to top. */
   private List<View> lastDrawn = List.of();
+
+  /**
+   * ViewRootImpl's draw of a window, at the end of its traversal: the window's display list is recorded here, so that
+   * its views' draw code runs inside the Choreographer's frame, as on a device, whose whole frame (callbacks, measure,
+   * layout, draw) is one message. The loop draws only once the looper has nothing due, after every message the
+   * frame posted, and with the recording left to it too, those messages saw a window not drawn yet: Compose measures a
+   * node whose size cannot change the window's in the draw (AndroidComposeView.dispatchDraw), so an effect started by
+   * the recomposition ran with the layout of the text before (issue 1079). The loop's frame shows what was recorded
+   * here ({@link HwRenderer#record}); what the draw itself or those messages invalidated waits for the next vsync.
+   * Nothing to do without a Host (a test run), for a window of another thread, or behind the home screen, where nothing
+   * is drawn.
+   */
+  static void recordIfRunning(View root) {
+    Host h = current;
+    if (h == null || h.controls == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
+    if (h.controls.hidden() || !root.isDirty() || !HwRenderer.drawn(root)) return;
+    long start = System.nanoTime();
+    root.getViewTreeObserver().dispatchOnDraw();
+    h.hw.record(root);
+    h.hw.recordNanos += System.nanoTime() - start;
+  }
+
+  /** A view of this window lost its display list ({@link HwRenderer#lost}), perhaps since its traversal recorded it. */
+  static void displayListLost(View root) {
+    Host h = current;
+    if (h == null || h.hw == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
+    h.hw.lost(root);
+  }
+
+  /** The app discarded the display list of a RenderNode of its own ({@link HwRenderer#lost()}); called from any thread. */
+  public static void displayListLost() {
+    Host h = current;
+    if (h != null && h.hw != null && Looper.getMainLooper().isCurrentThread()) h.hw.lost();
+  }
 
   /** Where a window sits on screen, from its layout params (the window manager's job on a device). */
   private int[] position(View root) {
@@ -2735,12 +2770,15 @@ public class Host {
 
   /**
    * Tells each window about to be drawn so (ViewTreeObserver.OnDrawListener), as ViewRootImpl.draw does before the
-   * renderer records it. ViewRootImpl's own call never comes here, since its surface is not valid. androidx's
-   * ComponentActivity waits for it to call reportFullyDrawn, performance libraries to time the first draw.
+   * renderer records it (one its traversal recorded was told then). ViewRootImpl's own call never comes here, since its
+   * surface is not valid. androidx's ComponentActivity waits for it to call reportFullyDrawn, performance libraries to
+   * time the first draw.
    */
   private void dispatchOnDraw(List<View> roots) {
     for (View r : roots) {
-      if (HwRenderer.drawn(r) && (r.isDirty() || !lastDrawn.contains(r))) r.getViewTreeObserver().dispatchOnDraw();
+      if (HwRenderer.drawn(r) && !hw.recorded(r) && (r.isDirty() || !lastDrawn.contains(r))) {
+        r.getViewTreeObserver().dispatchOnDraw();
+      }
     }
   }
 
