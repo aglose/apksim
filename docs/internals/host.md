@@ -28,7 +28,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   none is pending (a TextureView's new picture): input dispatched at a turn's start dirtied the window, which was
   drawn then and again at the vsync (`frames` counts the frames `held for their vsync`). A vsync asked for since the
   last frame waits for the display's next one, and while a timed drag (`swipe ... MS`) runs the loop turns at each
-  vsync and sends the move there, as a device consumes batched touch input in the vsync's frame; other input goes
+  vsync and sends the move there, as a device consumes batched touch input in the vsync's frame (after a long turn with
+  the moves missed meanwhile as its history: Compose's velocity tracker takes 40 ms without a sample for a finger that
+  stopped, and one slow turn at the end of a swipe left the list where it was let go. With the image held to 0.6 of a
+  core, 500 px in 300 ms scrolled 484, 5336 and 8394 px before, and 740 to 804 in 12 swipes since); other input goes
   out 7 ms apart, and scripted input that queued up meanwhile is batched as a device's input dispatcher does
   (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest, consecutive `wheel`s at one point
   as their sum, nothing else is merged or reordered (`stats` inputMerged counts them; `scripts/input-merge-check.py`).

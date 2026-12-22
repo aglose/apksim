@@ -54,8 +54,8 @@ def main():
     drag = 500 - 16  # the drag less the 8 dp touch slop
     failed = []
     for name, args, ms, ok in (
-            # Margins are wide: in a slow image a loop turn can run long, and the last move then reads as a slower swipe.
-            # Nothing faster than 300 ms: a 100 ms swipe there is the finger down, one move and up (400 px, no fling).
+            # The margins, and nothing faster than 300 ms, are from when a long loop turn in a slow image read as a slower
+            # swipe, or as a finger that had stopped (no fling: 484 px, #948). Host's Drag.swipe gives each move its time now.
             ("500 px in 300 ms", "swipe 411 1300 411 800 300", 300, lambda d: d > drag + 40),
             ("500 px, no duration", "swipe 411 1300 411 800", 300, lambda d: d > drag + 40),
             ("500 px in 1000 ms", "swipe 411 1300 411 800 1000", 1000, lambda d: drag - 16 <= d < drag + 150),
