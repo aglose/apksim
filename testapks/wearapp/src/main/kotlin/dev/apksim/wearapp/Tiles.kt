@@ -127,6 +127,19 @@ class ClockTile : TileService() {
   override fun onTileResourcesRequest(request: RequestBuilders.ResourcesRequest) = noResources(request)
 }
 
+/** Asks for an update of itself in every request, before it answers. */
+class EagerTile : TileService() {
+  private var asked = 0
+
+  override fun onTileRequest(request: RequestBuilders.TileRequest): ListenableFuture<Tile> {
+    getUpdater(this).requestUpdate(EagerTile::class.java)
+    return Futures.immediateFuture(
+      Tile.Builder().setResourcesVersion("1").setTileTimeline(Timeline.fromLayoutElement(text("Eager ${++asked}"))).build())
+  }
+
+  override fun onTileResourcesRequest(request: RequestBuilders.ResourcesRequest) = noResources(request)
+}
+
 /** A layout nested deeper than a renderer draws. */
 class DeepTile : TileService() {
   override fun onTileRequest(request: RequestBuilders.TileRequest): ListenableFuture<Tile> {

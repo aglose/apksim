@@ -15,7 +15,12 @@ import android.content.res.AssetManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
+import android.os.Binder;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcel;
+import android.os.RemoteException;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.TextView;
@@ -42,6 +47,7 @@ import org.robolectric.Shadows;
  */
 final class WearTiles {
   private static final String ACTION = "androidx.wear.tiles.action.BIND_TILE_PROVIDER";
+  private static final String UPDATE_ACTION = "androidx.wear.tiles.action.BIND_UPDATE_REQUESTER";
   private static final String TILE = "dev.apksim.tile";
   /** The tile host's APK: read by DexLoading too, as one of the system's files. */
   private static final String HOST_APK = "apksim.tileHost";
@@ -51,6 +57,7 @@ final class WearTiles {
   /** The ids of the tiles the user "has": the first `tile show` of one adds it, `tile remove` takes it away. */
   private static final Map<ComponentName, Integer> ADDED = new HashMap<>();
   private static int nextId = 1;
+  private static Binder updates;
   /** The tile shown, or null. */
   private static TileActivity current;
 
@@ -81,6 +88,7 @@ final class WearTiles {
         if (!Files.isRegularFile(host)) {
           return "error: no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it";
         }
+        answerUpdateRequests();
         start.accept(intent(app, tile));
         return "ok " + tile.flattenToShortString();
       }
@@ -145,6 +153,42 @@ final class WearTiles {
     info.flags = ActivityInfo.FLAG_HARDWARE_ACCELERATED;
     Shadows.shadowOf(app.getPackageManager()).addOrUpdateActivity(info);
     return new Intent().setClassName(info.packageName, info.name).putExtra(TILE, tile).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  }
+
+  /**
+   * The system UI's side of {@code TileService.getUpdater(context).requestUpdate(...)}: the app binds this service of the
+   * watch's system UI and names the tile whose content changed. The one shown is asked for again; for any other there is
+   * nothing to do, as showing a tile asks for it. Registered with the first tile shown, so other apps never see it.
+   */
+  private static void answerUpdateRequests() {
+    if (updates != null) return;
+    updates = new UpdateRequester();
+    // The package the library falls back to where Settings names no other.
+    ComponentName service = new ComponentName("com.google.android.wearable.app", "dev.apksim.TileUpdates");
+    ExternalBinders.register(service,
+        i -> UPDATE_ACTION.equals(i.getAction()) || service.equals(i.getComponent()), i -> updates);
+  }
+
+  /** androidx.wear.tiles.TileUpdateRequesterService, by its wire format: getApiVersion() and requestUpdate(tile, data). */
+  private static final class UpdateRequester extends Binder {
+    private static final String DESCRIPTOR = "androidx.wear.tiles.TileUpdateRequesterService";
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      if (code != 1 && code != 2) return super.onTransact(code, data, reply, flags);
+      data.enforceInterface(DESCRIPTOR);
+      if (code == 1) {
+        reply.writeNoException();
+        reply.writeInt(1);
+        return true;
+      }
+      // The data after the tile's name holds the id of one of several of that tile, and only one is shown here.
+      ComponentName tile = data.readTypedObject(ComponentName.CREATOR);
+      new Handler(Looper.getMainLooper()).post(() -> {
+        if (current != null && current.tile.equals(tile)) current.host("update");
+      });
+      return true;
+    }
   }
 
   private static Path hostApk() {

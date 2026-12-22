@@ -18,6 +18,7 @@ import androidx.wear.compose.foundation.AmbientMode
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.rememberAmbientModeManager
+import androidx.wear.tiles.TileService
 import com.google.android.wearable.compat.WearableActivityController
 
 class MainActivity : ComponentActivity() {
@@ -50,6 +51,8 @@ class MainActivity : ComponentActivity() {
 class ModernActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // As an app does when what a tile shows has changed: the watch asks for the tile again.
+    TileService.getUpdater(this).requestUpdate(CounterTile::class.java)
     setContent {
       val mode = rememberAmbientModeManager().currentAmbientMode as? AmbientMode.Ambient
       CrownList(mode?.run { displayFlags(isBurnInProtectionRequired, isLowBitAmbientSupported) })

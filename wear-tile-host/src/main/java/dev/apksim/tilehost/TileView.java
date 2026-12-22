@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.widget.FrameLayout;
@@ -64,6 +65,7 @@ import java.util.function.Consumer;
 public final class TileView extends FrameLayout {
   /** How long an app has to answer a request. A failed future is no answer: the library only logs it. */
   private static final long ANSWER_MS = 10_000;
+  private static final long UPDATE_GAP_MS = 1000;
   private static final int PROTOBUF = 1;  // ProtoParcelable's version
 
   private final Context activity;
@@ -117,6 +119,8 @@ public final class TileView extends FrameLayout {
   private String resourcesVersion;
   /** The state the last click sent, or the tile's own. */
   private State state;
+  private final Runnable updateLater = () -> guard(this::update);
+  private long lastUpdate = -UPDATE_GAP_MS;
   private int requests;
   private int renders;
   /** The request being answered: an answer to an earlier one is dropped. */
@@ -224,6 +228,21 @@ public final class TileView extends FrameLayout {
         });
       }
     }));
+  }
+
+  /**
+   * The app says the tile has changed. A request already out is answered first, and updates come {@link #UPDATE_GAP_MS}
+   * apart: an app may ask for one while it answers a request, and would else never be drawn, or without a pause.
+   */
+  public void update() {
+    main.removeCallbacks(updateLater);
+    long early = lastUpdate + UPDATE_GAP_MS - SystemClock.uptimeMillis();
+    if (timeout != null || early > 0) {
+      main.postDelayed(updateLater, timeout != null ? UPDATE_GAP_MS : early);
+      return;
+    }
+    lastUpdate = SystemClock.uptimeMillis();
+    refresh();
   }
 
   /** What it shows, for the control command: "loading", "shown requests=N renders=N" or "error: WHY". */

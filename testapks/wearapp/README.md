@@ -24,7 +24,7 @@ step. Pass a Linux image as the third argument to test it instead of the local r
 
 `MeasureActivity` uses Health Services' client; `scripts/health-services-check.sh "$apk" work/health` drives it.
 
-The app also has four tiles, drawn by apksim's tile host:
+The app also has five tiles, drawn by apksim's tile host:
 
 ```sh
 scripts/build-tile-host.sh

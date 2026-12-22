@@ -78,6 +78,8 @@ shown 'Click none'
 expect 'Open' '-> tapped' 'tap-text Open'
 shown 'Round row 0'
 expect 'the activity it opened' 'dev.apksim.wearapp.ModernActivity' activity
+# That activity asks the watch to update the tile below it.
+expect 'an update the app asked for' 'shown requests=5 renders=5' 'settle 10000 300' tile
 drive back >/dev/null
 shown 'Count 2 on round'
 expect 'after Back' '-> ok' 'tile refresh' 'settle 10000 300'
@@ -103,6 +105,15 @@ expect 'one request' 'shown requests=1 renders=1' tile
 expect 'a tile too deep' '-> ok' 'tile show .DeepTile'
 shown 'Tile error: '
 expect 'its status' '.DeepTile error: ' tile
+# A tile that asks for an update in each request is drawn, and again, a second apart. No settle: it never is.
+expect 'an eager tile' '-> ok' 'tile show .EagerTile'
+drawn=0
+for _ in $(seq 1 60); do
+  drawn="$(drive tile | tee -a "$out/control.log" | sed -n 's/.*EagerTile shown .* renders=\([0-9]*\).*/\1/p')"
+  if (( ${drawn:-0} >= 3 )); then break; fi
+  sleep 0.25
+done
+(( ${drawn:-0} >= 3 )) || { echo "wear-tile-check: a tile that asks for updates was drawn ${drawn:-0} times, not 3" >&2; exit 1; }
 # The first tile was left, not removed: the user still has it.
 expect 'back to the first' '-> ok' 'tile show .CounterTile'
 shown 'Events aelelelele'

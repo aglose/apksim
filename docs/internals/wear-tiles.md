@@ -36,6 +36,12 @@ for one of the system's files, so an app that targets API 34 does not stop it fo
   Without one it has no pipeline for them and draws each one's static value, with no word of it.
 - The timeline's entry for the current time, drawn again when the next one is due, and a new request after the tile's
   freshness interval.
+- `TileService.getUpdater(context).requestUpdate(...)`: the library binds `androidx.wear.tiles.action.BIND_UPDATE_REQUESTER` of
+  the system UI's package, which `WearTiles` answers through `ExternalBinders` from the first `tile show` on, by the wire
+  format (the interface has two calls and the tile host has no part in it). The tile shown is asked for again, also when an
+  activity is above it. A request already out is answered first and updates come a second apart (`TileView.update`), as an
+  app may ask for one while it answers. How far apart a watch keeps them was not measured. For any other tile there is
+  nothing to do, as `tile show` asks for it.
 - Showing another tile, or Back, sends leave and unbinds, no more: the user still has the tile, and an app may delete its
   settings when one is removed. It keeps its id, and the add event is sent the first time only. `tile remove` is the user
   taking it away.
@@ -53,7 +59,7 @@ for one of the system's files, so an app that targets API 34 does not stop it fo
 every rounded button was square.
 
 ## Checked
-- `scripts/wear-tile-check.sh` on the fixture's `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` (`testapks/wearapp`,
+- `scripts/wear-tile-check.sh` on the fixture's `CounterTile`, `ClockTile`, `BrokenTile`, `DeepTile` and `EagerTile` (`testapks/wearapp`,
   built with an older tiles library than the host on purpose): events, both actions, the state, a text bound to it and one to the time, an image of the app's, round corners, a timeline's second entry, the failures.
   In `ci-smoke.sh`'s part `wear` (the `linux-minified` job and the arm64 `app` leg).
 - By hand, unmodified: Home Assistant's release APK for Wear OS (2026.12.3, R8), all five tiles, signed out: each draws, its
@@ -62,7 +68,6 @@ every rounded button was square.
 
 ## Not done
 - The Mac app, the Linux image and the releases do not ship the tile host: it needs a source checkout and an Android SDK.
-- An app's own request to update its tile (`TileService.getUpdater`): nobody answers it, `tile refresh` does it by hand.
 - Health data for a tile's dynamic values (heart rate, steps), `onRecentInteractionEvents` in batches (the library makes
   them of enter and leave), the ambient state, a carousel of tiles, tile previews, Wear widgets, complications.
 - There is one stack, and the tile's screen is on it, where a watch has it in another app's task. So an activity the tile
