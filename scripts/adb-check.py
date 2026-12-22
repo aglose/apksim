@@ -471,7 +471,7 @@ def activity_flags(serial):
 
 def deep_links(serial):
     """VIEW links by what their filter takes (issues 1046 and 1058): `open`, `restart`, `am start -d`, and that with
-    `-p PACKAGE` agree on a filter with DEFAULT alone and one with BROWSABLE too, and all refuse an unmatched host. A
+    `-p PACKAGE` or the package as its last argument agree on a filter with DEFAULT alone and one with BROWSABLE too, and all refuse an unmatched host. A
     browser's intent (`-c BROWSABLE`) still needs the BROWSABLE filter. Ends with MainActivity alone, as it began."""
     view = "am start -W -a android.intent.action.VIEW"
     alias, second = f"{APP}.QaLinks", f"{APP}.SecondActivity"
@@ -487,15 +487,16 @@ def deep_links(serial):
         "restart": (lambda u: f"apksim restart {u}", f"ok, {second}"),
         "am start": (lambda u: f"{view} -d {u}", f"Activity: {alias}\n"),
         "am start -p": (lambda u: f"{view} -d {u} -p {APP}", f"Activity: {APP}/{alias}\n"),
+        "am start PKG": (lambda u: f"{view} -d {u} {APP}", f"Activity: {APP}/{alias}\n"),
         "am start -c BROWSABLE": (lambda u: f"{view} -c android.intent.category.BROWSABLE -d {u} -p {APP}", f"Activity: {APP}/{alias}\n"),
         "am start -p another package": (lambda u: f"{view} -d {u} -p com.example.other", None),
     }
-    plain = {"open", "restart", "am start", "am start -p"}
+    plain = {"open", "restart", "am start", "am start -p", "am start PKG"}
     # The host, and the ways that reach it.
     for link, reached in (("home", plain), ("item/123", plain), ("late", plain), ("web", plain | {"am start -c BROWSABLE"}),
                           ("nope", set()), ("nodefault", set())):
         for way, (command, opened) in ways.items():
-            if link == "nodefault" and way == "am start -p":
+            if link == "nodefault" and way in ("am start -p", "am start PKG"):
                 continue  # (its resolution does not ask for DEFAULT, as a device's does: not what this checks)
             alone()
             out = adb(serial, "shell", command(f"apksim-qa://{link}"), check=False)
@@ -543,6 +544,13 @@ def dumpsys(serial):
     # The Settings tab's Background button schedules job 7 (1 s latency) and an alarm (1.5 s): dump both in the same
     # shell command as the tap, before either fires.
     adb(serial, "shell", "am", "start", "-W", "-n", pkg + "/.MainActivity")
+    # A component or a package as am's last argument (`flutter run` ends with the component).
+    top = f"{pkg}/{pkg}.MainActivity"
+    for last in (f"-a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x20000000 --ez enable-dart-profiling true {top}",
+                 top, f"{pkg}/.MainActivity", pkg):
+        out = adb(serial, "shell", f"am start -W {last}", check=False)
+        if "Status: ok" not in out or not re.search(r"^Activity: " + re.escape(pkg) + r"/(\S*\.)?MainActivity$", out, re.M):
+            fail(f"am start -W {last}: {out[:400]!r}")
     # `am start -W` returns once the activity is resumed and has drawn (a tap right after it was once lost to a slow first
     # composition in CI, leaving the Home tab): the stack's top says so, and the tap is retried until the Settings tab
     # ("Preferences") shows.

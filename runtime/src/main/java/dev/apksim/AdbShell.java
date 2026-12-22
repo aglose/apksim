@@ -1083,12 +1083,13 @@ final class AdbShell {
     }
   }
 
-  /** am's intent arguments: -a -d -t -c -n -p -f, --es/--ez/--ei/--el/--ef/--eu/--esn extras, a few flags, a trailing URI or package. */
+  /** am's intent arguments: -a -d -t -c -n -p -f, --es/--ez/--ei/--el/--ef/--eu/--esn extras, a few flags, a trailing URI, component or package. */
   private Parsed intent(List<String> a) throws IOException {
     Parsed p = new Parsed();
     Intent in = p.intent;
     String data = null;
     String type = null;
+    boolean launcher = false;
     for (int i = 0; i < a.size(); i++) {
       String o = a.get(i);
       String v = i + 1 < a.size() ? a.get(i + 1) : null;
@@ -1185,8 +1186,17 @@ final class AdbShell {
             } else if (o.contains(":")) {
               data = o;
             } else {
-              in.setPackage(o);
-              p.other = true;
+              // A component (flutter run's `am start ... PKG/PKG.MainActivity`) or a package, to launch as its icon does,
+              // but for what the options name (Intent.parseCommandArgs).
+              if (o.contains("/")) {
+                ComponentName c = ComponentName.unflattenFromString(o);
+                if (c == null) throw new IllegalArgumentException("Bad component name: " + o);
+                in.setComponent(c);
+              } else {
+                in.setPackage(o);
+                p.other = true;
+              }
+              launcher = true;
             }
           }
         }
@@ -1194,6 +1204,10 @@ final class AdbShell {
         print("Error: bad argument for " + o + ": " + e.getMessage() + "\n");
         return null;
       }
+    }
+    if (launcher && in.getAction() == null) {
+      in.setAction(Intent.ACTION_MAIN);
+      if (in.getCategories() == null) in.addCategory(Intent.CATEGORY_LAUNCHER);
     }
     if (data != null && type != null) in.setDataAndType(Uri.parse(data), type);
     else if (data != null) in.setData(Uri.parse(data));
