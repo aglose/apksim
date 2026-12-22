@@ -23,10 +23,13 @@ try (ApksimInstance app = ApksimLaunch.of(Path.of("/opt/apksim/apksim"), Path.of
 - **Options** are the launcher's own (`apksim --help`), passed as they are. The client adds `--control auto` and
   `--control-token-file`: each instance takes a free port, so any number run at once, and only the client can drive it.
 - **Commands** are the control channel's ([Automation](https://apksim.dev/latest/automation/)). `command` takes one line and returns the one-line answer
-  as it is, `error: ...` included.
+  as it is, `error: ...` included. Commands from several threads take turns. The ones that turn the connection into a feed
+  (`stream`, `netwatch`, `hostwatch` and the like) are refused.
 - **The end.** `onExit()` completes with the launcher's status and its reason, such as `exit 10` for a crash or
-  `exit 124` for `--timeout` ([exit statuses](exit-statuses.md)). A command sent later fails and says the same. A launch
+  `exit 124` for `--timeout` ([exit statuses](exit-statuses.md)). A command in flight at that moment, or sent later, fails and says the same. A launch
   that ends before it is ready fails with the reason and the last lines it printed.
+- **A hung app.** `close()` from another thread ends the app within a few seconds while a command is waiting: a watchdog can
+  use it. A program that ends without `close()` takes its app with it, unless the program itself is killed.
 - **Sandboxes.** `processBuilder` gets the command line and the one folder the client shares with the instance (its token
   and screenshots), and returns the process to start: wrap the command in `bwrap`, or set a working folder or environment.
 - **Warm launches** work as from a shell: on Linux set `APKSIM_STANDBY=1` in that process's environment.

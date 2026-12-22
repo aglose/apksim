@@ -73,9 +73,10 @@ public final class ApksimLaunch {
     return this;
   }
 
-  /** How long a command may take to answer (default 70 s: {@code wait until} can take 60). */
+  /** How long a command may take to answer, at least 1 ms (default 70 s: {@code wait until} can take 60). */
   public ApksimLaunch commandTimeout(Duration timeout) {
-    commandTimeout = Objects.requireNonNull(timeout);
+    if (timeout.toMillis() < 1) throw new IllegalArgumentException("a command needs at least 1 ms: " + timeout); // 0 waits for ever
+    commandTimeout = timeout;
     return this;
   }
 

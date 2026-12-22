@@ -8,6 +8,7 @@ import java.io.OutputStreamWriter;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -21,6 +22,8 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,10 +42,10 @@ public final class ApksimInstance implements AutoCloseable {
   private final ArrayDeque<String> tail = new ArrayDeque<>();
   private final Thread atShutdown;
   private volatile String exitReason = "";
-  private int shots;
-  private Socket socket;
-  private BufferedReader in;
-  private Writer out;
+  private final AtomicInteger shots = new AtomicInteger();
+  /** Held while a command is in flight: the channel answers in order, so there is one at a time. */
+  private final ReentrantLock commands = new ReentrantLock();
+  private Channel channel; // guarded by commands
 
   private ApksimInstance(Process process, Path folder, String token, ApksimLaunch launch) {
     this.process = process;
@@ -50,7 +53,7 @@ public final class ApksimInstance implements AutoCloseable {
     this.token = token;
     this.commandTimeout = launch.commandTimeout;
     // An app must not outlive the program that started it.
-    atShutdown = new Thread(process::destroy, "apksim-client-shutdown");
+    atShutdown = new Thread(this::endAtShutdown, "apksim-client-shutdown");
     Thread reader = new Thread(() -> read(launch), "apksim-client-output");
     reader.setDaemon(true);
     reader.start();
@@ -111,80 +114,109 @@ public final class ApksimInstance implements AutoCloseable {
         if (answer.equals("pong")) return;
         throw new IOException("ping: " + answer);
       }
-    } catch (TimeoutException | java.net.SocketTimeoutException e) {
+    } catch (TimeoutException | SocketTimeoutException e) {
       throw new IOException("not ready after " + timeout.toMillis() + " ms" + lastLines(), e);
     } catch (java.util.concurrent.ExecutionException e) {
       throw new IOException(e.getCause());
     } catch (IOException e) {
-      // The connection closed under the ping: the app ended, which says more once its last lines are in.
-      try {
-        exit.get(5, TimeUnit.SECONDS);
-      } catch (TimeoutException | java.util.concurrent.ExecutionException still) {
-        throw e;
-      }
+      if (!exit.isDone()) throw e; // else its last lines say more
     }
     throw new IOException("ended before it was ready: " + exit.join() + lastLines());
   }
 
   /**
    * Sends one control command and returns its one-line answer as it is, an {@code error: ...} too
-   * (docs/internals/control-commands.md; {@code apksim --help} names the main ones).
+   * (docs/internals/control-commands.md; {@code apksim --help} names the main ones). Commands from several threads
+   * run one after another.
    *
-   * @throws IOException if the instance has ended or did not answer in time
+   * @throws IOException if the app has ended, with how, or did not answer in time
+   * @throws IllegalArgumentException for a command that answers with a feed ({@code stream}, {@code netwatch} and the
+   *     other {@code ...watch} ones), which one line cannot return
    */
   public String command(String line) throws IOException {
+    if (line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new IllegalArgumentException("a command is one line");
+    String name = line.trim().split("\\s+")[0];
+    if (name.equals("stream") || name.endsWith("watch")) throw new IllegalArgumentException(name + " answers with a feed, not a line");
     return ask(line, (int) Math.min(Integer.MAX_VALUE, commandTimeout.toMillis()));
   }
 
-  private synchronized String ask(String line, int timeoutMs) throws IOException {
-    if (line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) throw new IllegalArgumentException("a command is one line");
+  private String ask(String line, int timeoutMs) throws IOException {
+    commands.lock();
     try {
-      if (socket == null) connect(timeoutMs);
-      return exchange(line, timeoutMs);
-    } catch (IOException e) {
-      disconnect(); // an answer that comes later must not be taken for the next command's
-      if (exit.isDone()) throw new IOException("the app has ended (" + exit.join() + ")", e);
-      throw e;
+      // Not dialed once it has ended: another instance may have its port by now.
+      if (!process.isAlive()) throw ended(new IOException("the app has ended"));
+      try {
+        if (channel == null) channel = new Channel(timeoutMs);
+        return channel.exchange(line, timeoutMs);
+      } catch (IOException e) {
+        if (channel != null) channel.close(); // an answer that comes later must not be taken for the next command's
+        channel = null;
+        throw e instanceof SocketTimeoutException && !exit.isDone() ? e : ended(e);
+      }
+    } finally {
+      commands.unlock();
     }
   }
 
-  private void connect(int timeoutMs) throws IOException {
-    Integer number = port.getNow(null);
-    if (number == null) throw new IOException("no control port yet");
-    socket = new Socket();
-    socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), number), timeoutMs);
-    socket.setTcpNoDelay(true);
-    in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-    out = new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8);
-    String answer = exchange("auth " + token, timeoutMs);
-    if (!answer.equals("ok")) throw new IOException("the instance refused the client's token: " + answer);
-  }
-
-  private String exchange(String line, int timeoutMs) throws IOException {
-    socket.setSoTimeout(timeoutMs);
-    out.write(line + "\n");
-    out.flush();
-    String answer = in.readLine();
-    if (answer == null) throw new IOException("the control channel closed");
-    return answer;
-  }
-
-  private void disconnect() {
-    if (socket == null) return;
+  /**
+   * What to throw for a connection that closed or could not be made: how the app ended, which is known a moment after
+   * its connection closes (a crash is still being printed then), or {@code e} if it has not ended.
+   */
+  private IOException ended(IOException e) {
     try {
-      socket.close();
-    } catch (IOException e) {
-      // Nothing is left to say on it.
+      return new IOException("the app has ended (" + exit.get(5, TimeUnit.SECONDS) + ")", e);
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      return e;
+    } catch (TimeoutException | java.util.concurrent.ExecutionException still) {
+      return e;
     }
-    socket = null;
+  }
+
+  /** One authenticated connection to the instance. */
+  private final class Channel implements AutoCloseable {
+    private final Socket socket = new Socket();
+    private final BufferedReader in;
+    private final Writer out;
+
+    Channel(int timeoutMs) throws IOException {
+      try {
+        Integer number = port.getNow(null);
+        if (number == null) throw new IOException("no control port yet");
+        socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), number), timeoutMs);
+        socket.setTcpNoDelay(true);
+        in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        out = new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8);
+        String answer = exchange("auth " + token, timeoutMs);
+        if (!answer.equals("ok")) throw new IOException("the instance refused the client's token: " + answer);
+      } catch (IOException e) {
+        close();
+        throw e;
+      }
+    }
+
+    String exchange(String line, int timeoutMs) throws IOException {
+      socket.setSoTimeout(timeoutMs);
+      out.write(line + "\n");
+      out.flush();
+      String answer = in.readLine();
+      if (answer == null) throw new IOException("the control channel closed");
+      return answer;
+    }
+
+    @Override
+    public void close() {
+      try {
+        socket.close();
+      } catch (IOException e) {
+        // Nothing is left to say on it.
+      }
+    }
   }
 
   /** The screen as a PNG. {@code settle} first for one that has come to rest. */
   public byte[] screenshot() throws IOException {
-    Path file;
-    synchronized (this) {
-      file = folder.resolve("shot-" + ++shots + ".png");
-    }
+    Path file = folder.resolve("shot-" + shots.incrementAndGet() + ".png");
     String answer = command("shot " + file);
     if (!answer.startsWith("ok")) throw new IOException("shot: " + answer);
     try {
@@ -204,30 +236,58 @@ public final class ApksimInstance implements AutoCloseable {
     return process.pid();
   }
 
-  /** Ends the app with {@code quit}, or kills it when it does not end within 10 s, and removes the client's files. */
+  /**
+   * Ends the app with {@code quit}, or kills it when it does not end within 10 s, and removes the client's files. A
+   * command in flight on another thread does not hold it up: the app then has a few seconds, and the command fails.
+   */
   @Override
   public void close() {
-    if (process.isAlive()) {
-      try {
-        if (port.isDone()) ask("quit", 5000);
-      } catch (IOException e) {
-        // It ended first, or hangs: waited for and killed below.
-      }
-      try {
-        if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
-      } catch (InterruptedException e) {
-        process.destroyForcibly();
-        Thread.currentThread().interrupt();
-      }
+    boolean idle = commands.tryLock();
+    if (idle) {
+      if (channel != null) channel.close();
+      channel = null;
+      commands.unlock();
     }
-    synchronized (this) {
-      disconnect();
+    if (process.isAlive()) {
+      if (port.isDone()) {
+        // A connection of its own: the open one may wait for an answer that never comes.
+        try (Channel own = new Channel(idle ? 5000 : 2000)) {
+          own.exchange("quit", idle ? 5000 : 2000);
+        } catch (IOException e) {
+          // It ended first, or hangs: waited for and killed below.
+        }
+      }
+      end(idle ? 10 : 2);
     }
     try {
       Runtime.getRuntime().removeShutdownHook(atShutdown);
     } catch (IllegalStateException e) {
       // Shutting down already.
     }
+    delete(folder);
+  }
+
+  /** Waits for the process to end, and kills it and what it started if it does not. */
+  private void end(int seconds) {
+    try {
+      if (process.waitFor(seconds, TimeUnit.SECONDS)) return;
+      kill();
+      process.waitFor(5, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      kill();
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private void kill() {
+    List<ProcessHandle> started = process.descendants().toList(); // asked first: they have another parent afterwards
+    process.destroyForcibly();
+    started.forEach(ProcessHandle::destroyForcibly);
+  }
+
+  private void endAtShutdown() {
+    process.destroy();
+    end(2);
     delete(folder);
   }
 
@@ -243,8 +303,8 @@ public final class ApksimInstance implements AutoCloseable {
         }
         try {
           launch.output.accept(line);
-        } catch (RuntimeException e) {
-          // The listener's own fault must not stop the pipe being read: the app would block on it.
+        } catch (Throwable e) {
+          // The listener's own fault (a test's AssertionError too) must not stop the pipe being read: the app would block on it.
         }
       }
     } catch (IOException e) {
