@@ -30,7 +30,7 @@ Every answer is one line. An answer that starts with `error:` is a message, anyt
 | `ui rev` | `{"rev":N}`: the revision of what is on screen. Cheap, answered without the app's main thread |
 | `ui tree [all] [since=REV] [FILE]` | The tree. `since=REV`: `{"rev":REV,"unchanged":true}` when nothing changed since that revision. `all`: the views of windows that are not shown too. `FILE`: the tree goes into FILE (written beside it and renamed, so a reader never sees half of one; a name without spaces) and the answer is `{"rev","nodes","bytes","file"}` |
 | `ui at X Y` | The node at a screen point, its path from the window, and the other nodes under the point |
-| `ui node ID` | Everything about one node: a view (`v12`) or a Compose layout node (`c345`) |
+| `ui node ID` | Everything about one node: a view (`v12`), a Compose layout node (`c345`), or what the tree has of a node a view publishes (`v12:7`) |
 | `ui find SELECTOR [limit=N]` | The accessibility nodes that meet every `KEY=VALUE` (`text`, `textContains`, `desc`, `resId`/`testTag`, `role`, `clickable`, `enabled`, `field`, `visible`): `{"count","nodes"}`, each with the id `nodes tree ids` gives it, bounds, role and actions (docs/internals/control-commands.md) |
 | `wait until SELECTOR [present\|absent] [timeout=MS]` | Waits in the instance until a node that meets the selector is there (or gone, with `absent`), checked after each frame, up to 60000 ms (default 5000): `ok MS` and the nodes, or `error: timed out after MS:` and the closest node, or what is still there (docs/internals/control-commands.md) |
 | `ui names on\|off` | Composables' names and call sites. Reaches what is composed after the switch: `recreate` for the current screen |
@@ -179,8 +179,8 @@ Every node:
 
 | Key | Meaning |
 |---|---|
-| `id` | `w12` a window, `v12` a view, `c345` a Compose layout node. Stable for as long as the node lives; see [Ids](#ids) |
-| `type` | `window`, `view` or `compose` |
+| `id` | `w12` a window, `v12` a view, `c345` a Compose layout node, `v12:7` a node view `v12` publishes. Stable for as long as the node lives; see [Ids](#ids) |
+| `type` | `window`, `view`, `compose` or `virtual` |
 | `bounds` | `[left, top, right, bottom]` on the screen, in pixels, after every transform above the node |
 | `children` | The nodes inside, in drawing order (the last is on top unless `z` says otherwise) |
 
@@ -232,6 +232,9 @@ minimum touch target for small clickable nodes.
 Virtual nodes Compose inserts for its own bookkeeping are skipped (their children take their place), as Layout
 Inspector does. An `AndroidView` appears as a `view` child of the layout node that holds it, and that view's
 subtree goes on as views (which may hold further Compose hosts).
+
+A node a view publishes to accessibility itself (`type` `virtual`), without being Compose's: a chart's bars.
+It has `bounds`, `semantics` (as above) and `a11y`, its own id; the view's nodes follow its child views.
 
 ### The `compose` object of a host view
 
@@ -285,7 +288,7 @@ that Layout Inspector draws is `calls` followed along `parent`; the layout node 
 |---|---|
 | `v12` | The accessibility node of view `v12` (its `a11y` in `ui tree` is `v12` too) |
 | `c345` | A node Compose publishes: layout node `c345` |
-| `v12:7` | Virtual node 7 of another view's own accessibility provider (not in `ui tree`; `v12` is) |
+| `v12:7` | Virtual node 7 of another view's own accessibility provider (`type` `virtual` in `ui tree`) |
 
 A Compose host's root layout node has `"a11y":"v21"`, the host view's node, because Compose publishes its root as
 the view itself. A layout node without `a11y` is not in the accessibility tree (no semantics, or merged into an

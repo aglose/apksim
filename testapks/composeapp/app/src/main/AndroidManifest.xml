@@ -262,6 +262,15 @@
                 <data android:scheme="apksim" android:host="cyclic-nodes" />
             </intent-filter>
         </activity>
+        <!-- apksim://own-nodes: a view with accessibility nodes of its own, a chart's bars (scripts/ui-inspect-check.py). -->
+        <activity android:name=".OwnNodesActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="own-nodes" />
+            </intent-filter>
+        </activity>
         <!-- apksim://login: a username and password form in front of the rest, for the crawler's autofill walks (docs/crawl.md). -->
         <activity android:name=".LoginActivity" android:exported="true">
             <intent-filter>

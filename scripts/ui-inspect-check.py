@@ -6,7 +6,7 @@ Usage: ui-inspect-check.py PORT [--file REMOTE LOCAL] [--minified]
 On a running test app (scripts/ci-smoke.sh starts one): the tree's shape (windows, views, Compose layout nodes, an
 AndroidView's views back under their layout node), XML provenance through <include> and <merge>, ids that stay the same
 across snapshots, `since` (unchanged, and no calls table twice), a tree fifty levels deep, the hit test over views and
-Compose, `ui node` for both, `ui find` by test tag and by resource id, the join to `nodes tree ids`, composables' names and call sites after `ui names on` and `recreate`, recomposition
+Compose, `ui node` for both, the nodes a view publishes itself, `ui find` by test tag and by resource id, the join to `nodes tree ids`, composables' names and call sites after `ui names on` and `recreate`, recomposition
 counts after taps, their reset, views' XML attributes, and the launcher screen's lazy list after a fling.
 --file REMOTE LOCAL: the FILE form too, where REMOTE is the path as the instance sees it (in a container, /work/...)
 and LOCAL the same file from here.
@@ -142,6 +142,33 @@ def lazy_list():
     t, nodes = tree()
     bad += [n["compose"].get("note") for n in nodes if "compose" in n and n["compose"]["source"] != "layout"]
     check(seen > 0 and not bad, f"a flung lazy list is still read as layout nodes ({str(bad)[:200]})")
+
+
+def own_nodes():
+    """The nodes a view publishes itself, not Compose's: in the tree under `nodes tree ids`' ids, found by `ui at`."""
+    say("open apksim://cyclic-nodes")
+    settle()
+    _, nodes = tree()
+    own = [n for n in nodes if n["type"] == "virtual"]
+    host = own[0]["id"].split(":")[0] if own else "none"
+    check(sorted(n["semantics"].get("text") for n in own) == ["cyclic: node 1", "cyclic: node 2", "cyclic: node 3"]
+          and sorted(n["id"] for n in own) == [f"{host}:{i}" for i in (1, 2, 3)] and any(n["id"] == host for n in nodes),
+          f"a view's own nodes are in the tree, once each though listed often ({[n['id'] for n in own]})")
+    check(own and all(n["id"] in say("nodes tree ids") for n in own), "under the ids `nodes tree ids` gives them")
+    check(own and ask("ui node " + own[0]["id"]).get("semantics") == own[0]["semantics"], "`ui node` has what the tree has of one")
+    # Ids from `nodes tree ids`, with no `ui tree` of this screen yet; one of the two numbers is negative.
+    say("open apksim://own-nodes")
+    settle()
+    bars = {r[5]: r[8] for r in (r.split("\t") for r in say("nodes tree ids").split("\x1e")) if len(r) > 8 and r[5].startswith("bar ")}
+    check(len(bars) == 2 and bars["bar 2"].endswith(":-2"), f"a chart's bars are in `nodes tree ids` ({bars})")
+    said = {text: say("ui node " + key) for text, key in bars.items()}
+    check(len(said) == 2 and all(s.startswith("{") and json.loads(s)["semantics"]["text"] == text for text, s in said.items()),
+          f"`ui node` finds them with no `ui tree` before it ({said})")
+    tree()
+    say("back")
+    settle()
+    gone = say(f"ui node {bars.get('bar 1')}")
+    check(gone.startswith("error: no node"), f"and says they are gone with their screen ({gone[:120]})")
 
 
 def main():
@@ -291,6 +318,7 @@ def main():
           f"a view has the attributes its XML set ({str(attrs)[:140]})")
     check(ask("ui attributes off").get("attributes") == "off" and ask("ui names off").get("names") == "off", "attributes and names off again")
     lazy_list()
+    own_nodes()
 
 
 try:
