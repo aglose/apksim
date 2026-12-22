@@ -209,7 +209,7 @@ RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 python3-grpcio libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \
@@ -221,7 +221,7 @@ COPY --from=build /opt/apksim /opt/apksim
 COPY apksim /opt/apksim/apksim
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim/
 COPY compat.py compat-stubs.tsv compat-loader.json so-imports.py /opt/apksim/scripts/
-COPY train.sh instrument.py throughput.py affected.py accounting.py suitetimes.py suites.py launch-options.tsv capacity.py workers.py coverage.py baseline-profile.py snapshot.py crawl.py crawl-select.py pr-evidence.py subsystem-audit.py drive.py journey.py flake-hunt.py device-profile-args.py droidsim-engine.py /opt/apksim/scripts/
+COPY train.sh instrument.py throughput.py affected.py accounting.py suitetimes.py suites.py launch-options.tsv capacity.py workers.py coverage.py baseline-profile.py snapshot.py crawl.py crawl-select.py pr-evidence.py subsystem-audit.py drive.py journey.py flake-hunt.py device-profile-args.py droidsim-engine.py maestro.py /opt/apksim/scripts/
 COPY apksim.jar /opt/apksim/work/apksim.jar
 # The JVM's ahead-of-time cache holds the framework for any APK; it must be built by this JVM, in this folder.
 # Of the cache training leaves, only the framework's inflated resource table stays (cache/framework, 17 MB, named by

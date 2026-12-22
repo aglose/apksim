@@ -321,3 +321,11 @@ scripts/docker-build.sh apksim:ci-arm64 --platform linux/arm64   # the arm64 ima
 Keep the output folder under your home folder: Colima shares only that with its VM. The jobs above cover the Linux
 path only. The same workflow's `startup-gate` job times launches on a Mac ([startup gate](startup-gate.md)); the Mac
 window, Metal and VideoToolbox are not checked in CI.
+
+## Maestro in Docker
+
+The image ships `scripts/maestro.py` and `python3-grpcio`, while leaving out `adb` and the Maestro CLI to keep the base image compact. To run `apksim maestro APP.apk FLOW.yaml` inside a container, build a thin derived image that installs `android-tools-adb` (or platform-tools) and the Maestro CLI on `PATH`, then run:
+
+```bash
+docker run --rm --network none -v "$PWD:/work" your-apksim-maestro-image maestro app.apk flow.yaml
+```
