@@ -2,7 +2,8 @@
 # Translates the .dex files in testapks/translator-fixture (R8- and D8-built code in shapes the DEX translator once
 # miscompiled) and runs them on a plain JVM: exits 1 if any check fails. Needs work/apksim.jar (scripts/build.sh).
 #   scripts/check-translator.sh [FILE.dex|FOLDER...]   (a folder of classes.dex, classes2.dex... is one app)
-# Without arguments it also runs the split methods with locks again with line numbers translated, as --debug does.
+# Without arguments it also runs the split methods with locks again with line numbers translated, as --debug does, and
+# D8's debug build with line counters, as --coverage does, with a GC inside a counted method.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
@@ -17,4 +18,6 @@ status=0
 "${JAVA[@]}" dev.apksim.dex.TranslatorCheck "$FIXTURES"/*.dex "$FIXTURES"/multidex || status=1
 echo "with line numbers (-Dapksim.debugInfo=true):" # Fixed when the JVM starts, so a second one.
 "${JAVA[@]}" -Dapksim.debugInfo=true dev.apksim.dex.TranslatorCheck "$FIXTURES"/monitors-*.dex || status=1
+echo "with line counters (-Dapksim.coverage=true):"
+"${JAVA[@]}" -Dapksim.coverage=true -Dapksim.deps.packages=fixture dev.apksim.dex.TranslatorCheck "$FIXTURES"/fixture-d8-debug.dex || status=1
 exit $status
