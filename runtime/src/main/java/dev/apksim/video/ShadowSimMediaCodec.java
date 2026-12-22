@@ -1092,11 +1092,17 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
       curRate = outRate;
       curChannels = outChannels;
       if (outRate != rate || outChannels != channels) outputFormat(format, outRate, outChannels);
-      // A plain AAC-LC config at up to 24 kHz (its own rate, whatever the app's format says) may be HE-AAC signalled in
-      // the stream alone (ADTS, MPEG-TS): its first frames say.
+      sniffLeft = sniffFrames(outRate);
+    }
+
+    /**
+     * How many frames to look into for SBR: a plain AAC-LC config at up to 24 kHz (its own rate, whatever the app's format
+     * says) may be HE-AAC signalled in the stream alone (ADTS, MPEG-TS), which its first frames say.
+     */
+    private int sniffFrames(int outRate) {
       boolean candidate = kind == SimAudio.AAC && handle != 0 && config != null && config.length == 2 && outRate == rate
           && (config[0] >> 3 & 0x1f) == 2 && explicitHe(config, false) != null;
-      sniffLeft = candidate ? SNIFF_FRAMES : 0;
+      return candidate ? SNIFF_FRAMES : 0;
     }
 
     /**
@@ -1163,6 +1169,12 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
         if (h == 0) return;
         close();
         handle = h;
+        int outRate = SimAudio.nativeDecoderRate(h), outChannels = SimAudio.nativeDecoderChannels(h);
+        sniffLeft = sniffFrames(outRate);
+        if (outRate == curRate && outChannels == curChannels) return;
+        curRate = outRate;
+        curChannels = outChannels;
+        codec.outputFormatChanged(outRate, outChannels);
       }
     }
 

@@ -106,6 +106,9 @@ static ISVCEncoder *oh264OpenRaw(int w, int h, int kbps, int peakBps, const H264
   p.iSpatialLayerNum = 1;
   p.iTemporalLayerNum = 1;
   p.uiIntraPeriod = 0;  // keyframes only when asked for
+  // Every keyframe with the same SPS and PPS: by default each has new ids, so MediaCodec's csd-0 and csd-1 would fit only
+  // the first.
+  p.eSpsPpsIdStrategy = CONSTANT_ID;
   p.bEnableFrameSkip = false;  // every frame comes out: the stream skips unchanged ones itself
   p.iMultipleThreadIdc = 1;
   SSpatialLayerConfig *l = &p.sSpatialLayers[0];

@@ -125,8 +125,8 @@ class MediaCodecsTest {
     setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
   }
 
-  private fun encoder(format: MediaFormat): MediaCodec {
-    val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)
+  private fun encoder(format: MediaFormat, called: String? = null): MediaCodec {
+    val name = called ?: MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(format)
     assertNotNull("no encoder is listed for $format", name)
     return MediaCodec.createByCodecName(name!!).apply { configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE) }
   }
@@ -199,6 +199,36 @@ class MediaCodecsTest {
       assertTrue("$rate Hz: the configuration comes first", config.config)
       assertArrayEquals("$rate Hz", o.format.getByteBuffer("csd-0")!!.let { b -> ByteArray(b.remaining()).also { b.duplicate().get(it) } }, config.bytes)
       assertSound("$rate Hz, ${hz.size} channels", format, o, rate, *hz)
+    }
+  }
+
+  /** HE-AAC's configuration in an input buffer, not the format: the decoder gives twice the core's rate, and stereo of a mono core, and says so. */
+  @Test
+  fun anAacDecoderSaysWhatAQueuedConfigurationGives() {
+    for ((name, core) in listOf("aac-he.m4a" to 2, "aac-he-v2.m4a" to 1)) {
+      val (track, packets) = extract(asset(name).path)
+      val config = Packet(bytes(track.getByteBuffer("csd-0")!!), 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
+      val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+      try {
+        codec.configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, 22_050, core), null, null, 0)
+        codec.start()
+        val first = codec.dequeueInputBuffer(1_000_000)
+        codec.getInputBuffer(first)!!.put(config.bytes)
+        codec.queueInputBuffer(first, 0, config.bytes.size, 0, config.flags)
+        val o = run(codec) { c, i, n ->
+          packets.getOrNull(n)?.let { p ->
+            c.getInputBuffer(i)!!.put(p.bytes)
+            p.bytes.size to p.timeUs
+          }
+        }
+        assertEquals("$name: the rate", 44_100, o.format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+        assertEquals("$name: the channels", 2, o.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+        val x = channel(o.joined(), 2, 0).copyOfRange(8_192, 40_000)
+        val (amplitude, share) = tone(x, 44_100, 1000.0)
+        assertTrue("$name: 1000 Hz at $amplitude is ${share * 100}% of the sound", amplitude > 1000 && share > 0.9)
+      } finally {
+        codec.release()
+      }
     }
   }
 
@@ -444,8 +474,8 @@ class MediaCodecsTest {
 
   private fun time(n: Int) = n * 1_000_000L / 30
 
-  private fun encodePictures(format: MediaFormat, frames: Int, before: (MediaCodec, Int) -> Unit = { _, _ -> }): Output {
-    val codec = encoder(format)
+  private fun encodePictures(format: MediaFormat, frames: Int, name: String? = null, before: (MediaCodec, Int) -> Unit = { _, _ -> }): Output {
+    val codec = encoder(format, name)
     try {
       codec.start()
       return run(codec, time(frames)) { c, i, n ->
@@ -522,6 +552,7 @@ class MediaCodecsTest {
     for (i in o.packets.indices) {
       val types = nalTypes(o.packets[i].bytes)
       assertEquals("picture $i says what it is: $types", o.packets[i].key, 5 in types)
+      assertTrue("picture $i has parameter sets in it, which are csd-0 and csd-1: $types", 7 !in types && 8 !in types)
     }
     assertPictures("with a key frame asked for", o, 40)
   }
@@ -635,6 +666,14 @@ class MediaCodecsTest {
       assertEquals("profile $p in the SPS", want, o.format.getByteBuffer("csd-0")!!.let { it.get(it.position() + 5).toInt() and 255 })
       assertPictures("profile $p", o, 12)
     }
+    // One it lacks is not an error on a device: Android's own encoder makes constrained baseline of it, and says so.
+    val listed = caps.profileLevels.map { it.profile }
+    val lacked = listOf(CodecProfileLevel.AVCProfileHigh, CodecProfileLevel.AVCProfileExtended, CodecProfileLevel.AVCProfileHigh422).first { it !in listed }
+    val other = encodePictures(avc().apply { setInteger(MediaFormat.KEY_PROFILE, lacked) }, 12, info.name)
+    val got = other.format.getInteger(MediaFormat.KEY_PROFILE)
+    assertTrue("$got instead of $lacked is one of $listed", got in listed)
+    assertEquals("the profile the format says is the SPS's", idc[got], other.format.getByteBuffer("csd-0")!!.let { it.get(it.position() + 5).toInt() and 255 })
+    assertPictures("profile $lacked", other, 12)
     val surface = avc(colour = CodecCapabilities.COLOR_FormatSurface)
     val codec = MediaCodec.createByCodecName(info.name)
     try {

@@ -217,10 +217,10 @@ has the same limit); no local sound (no audio output; an AudioTrack's PCM still 
 MediaCodec lists `audio/mp4a-latm` (`apksim.aac.decoder`) and `audio/mpeg` (`apksim.mp3.decoder`) on Linux as on the Mac
 (issue 548), so a player's audio renderer gets a decoder and writes the PCM to its AudioTrack, whose `VirtualOut` clock and
 `AudioTap` already carry it to a serve tab. The decoders are FFmpeg's `aac` and `mp3float`, built in the image's build stage
-from the same tarball as the video ones (`--build-arg AUDIO_DECODERS=aac,mp3float`, the default; empty builds none, and
-MediaCodec then lists no audio decoder, as before) and linked statically into `libsimaudio.so` (`native/linux/avaudio_linux.c`:
-the Linux half of `dev.apksim.video.SimAudio`, its decoder natives only; the Mac's library also has the output) with its
-symbols private. Output is 16-bit interleaved PCM (libavcodec's float or planar frames converted in the library). The
+from the same tarball as the video ones (`--build-arg AUDIO_DECODERS=aac,mp3float`, the default; empty leaves
+the whole library out, and MediaCodec then lists no audio codec at all, neither the Opus decoder nor the AAC encoder below)
+and linked statically into `libsimaudio.so` (`native/linux/avaudio_linux.c`: the Linux half of `dev.apksim.video.SimAudio`,
+the decoders and the AAC encoder; the Mac's library also has the output) with its symbols private. Output is 16-bit interleaved PCM (libavcodec's float or planar frames converted in the library). The
 decoder takes the stream's AudioSpecificConfig (csd-0), so an HE-AAC config's doubled rate and parametric stereo's two
 channels are in the output format the app is told; HE-AAC signalled only in the frames (ADTS, MPEG-TS) is decoded with SBR by libavcodec, and the app is told the new rate and channels
 when the first PCM with them arrives (`ShadowSimMediaCodec`, from the decoder's own report; `SimAudio.nativeSniffSbr` answers 0 here). HE-AAC is not
@@ -230,7 +230,7 @@ that an absent decoder does not open); the clips are `testapks/media-fixture/cli
 
 `audio/opus` (`apksim.opus.decoder`) decodes with the distribution's `libopus0`, opened at run time (one or two channels).
 The AAC encoder (`apksim.aac.encoder`, AAC-LC) is libavcodec's own, built with `--build-arg AUDIO_ENCODERS=aac` (the default;
-empty leaves it out and MediaCodec lists none); the build stage encodes a tone and decodes it back
+empty leaves it out and MediaCodec lists none); the build stage encodes a tone and, when the AAC decoder is built too, decodes it back
 (`avaudio_check --encode`, `--opus`). The H.264 encoder (`apksim.avc.encoder`) is the one serve's stream uses: OpenH264, so
 baseline profile only, or x264's High in an image built with it. All three do what the Mac's do otherwise (docs/internals/media.md "Encoders").
 

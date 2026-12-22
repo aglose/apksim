@@ -550,12 +550,16 @@ abstract class SimEncoder {
       };
     }
 
-    /** The bit for a profile the app asked for; without one the simplest there is, which every decoder takes, as Android's own encoder does. */
+    /**
+     * The bit for a profile the app asked for. Without one, or with one there is not here, the simplest there is, which
+     * every decoder takes, as Android's own encoder does (C2SoftAvcEnc's ProfileLevelSetter); the output format says which.
+     */
     private int profile(int asked) {
-      int have = H264Encoder.yuvProfiles();
-      if (asked == 0) return Integer.lowestOneBit(have);
+      int have = H264Encoder.yuvProfiles(), simplest = Integer.lowestOneBit(have);
+      if (asked == 0) return simplest;
       for (int bit = 1; bit <= H264Encoder.HIGH; bit <<= 1) if ((have & bit) != 0 && android(bit) == asked) return bit;
-      throw new IllegalArgumentException(name + " has no profile " + asked);
+      System.err.println("[apksim] MediaCodec " + name + " has no profile " + asked + " here: " + android(simplest) + " instead");
+      return simplest;
     }
 
     /** What the stream says its colours are: what the app says of its frames, in ISO/IEC 23091-2's numbers, else nothing. */

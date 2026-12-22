@@ -26,7 +26,8 @@ RUN for i in 1 2 3 4 5 6; do \
 ARG VIDEO_DECODERS=h264
 # AAC and MP3 decoding for MediaCodec (native/linux/avaudio_linux.c, libsimaudio.so below), from the same FFmpeg build:
 # `--build-arg AUDIO_DECODERS=aac,mp3float` (the default; mp3float is FFmpeg's name for its MP3 decoder). Empty leaves the
-# image with no audio decoders, as before. The parsers (aac, aac_latm, mpegaudio) are small and always built.
+# library out, and with it the Opus decoder and the AAC encoder below. The parsers (aac, aac_latm,
+# mpegaudio) are small and always built.
 ARG AUDIO_DECODERS=aac,mp3float
 # MediaCodec's AAC encoder (the same library): `--build-arg AUDIO_ENCODERS=` leaves it out, and MediaCodecList then has none.
 ARG AUDIO_ENCODERS=aac
@@ -139,8 +140,8 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libvtdecoder.so && \
     ls -l $L && rm -rf /tmp/avdecoder_check
 # MediaCodec's audio codecs: libsimaudio.so, the Linux half of dev.apksim.video.SimAudio (the Mac's is native/audio.m).
 # Same static, private-symbol link as above, checked on a tone per codec (frames, rate, channels, pitch, a reset); a decoder
-# left out of AUDIO_DECODERS must not open, and with none the library is not built (SimAudio then lists no audio codecs).
-# The AAC encoder's tones are decoded back; Opus is libopus0's, opened at run time (libopus-dev is here for the check alone).
+# left out of AUDIO_DECODERS must not open, and with none the library is not built (SimAudio then lists no audio codecs,
+# encoder and Opus included). The AAC encoder's tones are decoded back where the AAC decoder is built too; Opus is libopus0's, opened at run time (libopus-dev is here for the check alone).
 RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libsimaudio.so && \
     if [ -n "$AUDIO_DECODERS" ]; then \
       gcc -O2 -shared -fPIC -fvisibility=hidden -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include \

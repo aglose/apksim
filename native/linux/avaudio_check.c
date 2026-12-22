@@ -4,7 +4,8 @@
 //                                              the PCM's length, rate, channels and pitch
 //   avaudio_check --absent aac|mp3             exit 0 when the build has no such decoder, 1 when it has one
 //   avaudio_check --encode RATE CHANNELS BPS   encodes a 440 Hz tone to AAC as MediaCodec feeds it, decodes it back and checks it,
-//                                              its bit rate and the config it names; twice, with a reset between
+//                                              its bit rate and the config it names; twice, with a reset between. In a build
+//                                              without the AAC decoder only the packets and their config are checked
 //   avaudio_check --opus                       decodes a 440 Hz tone libopus encoded, in packets of 2.5 to 120 ms (built with
 //                                              -DAUDEC_CHECK_OPUS -lopus)
 #define AUDEC_NO_JNI
@@ -64,9 +65,11 @@ static int check_encode(int rate, int channels, int bitrate) {
   while (index < 12 && rates[index] != rate) index++;
   uint8_t asc[2] = {(uint8_t)(2 << 3 | index >> 1), (uint8_t)(index << 7 | channels << 3)};  // what SimEncoder gives as csd-0
   if (e->ctx->extradata_size < 2 || memcmp(e->ctx->extradata, asc, 2)) return fail("the encoder describes another stream than csd-0 will");
+  int decodes = avcodec_find_decoder(AV_CODEC_ID_AAC) != NULL;  // an image may be built with the encoder alone
+  if (!decodes) fprintf(stderr, "avaudio_check: no AAC decoder in this build, so the tone is not listened to\n");
   for (int pass = 0; pass < 2; pass++) {
-    AuDec *d = aud_create(0, rate, channels, asc, 2);
-    if (!d) return fail("no AAC decoder");
+    AuDec *d = decodes ? aud_create(0, rate, channels, asc, 2) : NULL;
+    if (decodes && !d) return fail("the AAC decoder did not open");
     long frames = rate, total = 0, bytes = 0;
     int packets = 0;
     int16_t *all = calloc((size_t)frames + 16384, (size_t)channels * 2);
@@ -81,6 +84,7 @@ static int check_encode(int rate, int channels, int bitrate) {
       if (len == 0) continue;
       packets++;
       bytes += len;
+      if (!d) continue;
       int b = aud_decode(d, packet, len, (uint8_t *)(all + total * channels), (int)(frames + 16384 - total) * channels * 2);
       if (b < 0) return fail("a packet did not decode");
       total += b / (2 * channels);
@@ -88,8 +92,8 @@ static int check_encode(int rate, int channels, int bitrate) {
     fprintf(stderr, "avaudio_check: %d packets, %ld bit/s for %d asked\n", packets, bytes * 8, bitrate);
     if (packets < (frames + 1023) / 1024 || bytes * 8 > bitrate * 1.3) return fail("packets or bit rate");
     // Past the encoder's lead-in and before its tail, where noise around zero would count as pitch.
-    if (total < frames) return fail("sound is missing");
-    if (check_pcm(all + 4096 * channels, frames - 5120, channels, rate, (frames - 5120.0) / rate)) return 1;
+    if (d && total < frames) return fail("sound is missing");
+    if (d && check_pcm(all + 4096 * channels, frames - 5120, channels, rate, (frames - 5120.0) / rate)) return 1;
     aud_release(d);
     free(all);
     if (aue_reset(e)) return fail("no encoder after a reset");

@@ -67,7 +67,7 @@ without it the type is not listed), one or two channels, always 48 kHz out. The 
 form of it) gives the channels and the lead-in to throw away, csd-1 and csd-2 (nanoseconds) that and what to throw away
 after a flush (80 ms without one). AudioToolbox itself drops a new converter's first 120 samples, which `native/audio.m`
 puts back as silence so the lead-in is counted once. A `BUFFER_FLAG_CODEC_CONFIG` input of an audio decoder is taken as
-configuration and gives no output buffer.
+configuration and gives no output buffer; when the rate or channels it gives are others (HE-AAC), the app is told.
 Encoders (issue 958, `SimEncoder`): `apksim.aac.encoder` (AAC-LC, 8-48 kHz, one or two channels, 16-bit or float PCM;
 AudioToolbox, libavcodec's `aac` on Linux) and `apksim.avc.encoder` (H.264 from input buffers; `H264Encoder.openYuv`: an
 ordinary VideoToolbox session, OpenH264 on Linux). Robolectric's bookkeeping gives each input one output of the same
@@ -77,17 +77,20 @@ wait. The app gets, as on a device, the format with `csd-*`, the same as a CODEC
 end-of-stream buffer; both modes. The list says what works and configure refuses the rest (IllegalArgumentException): the
 AAC rates and channels above, YUV420 flexible (NV12, `getInputImage`), semi-planar and planar, even sizes from 16 to 4096,
 and the profiles the library makes (constrained baseline, baseline, main and high on the Mac; the baselines on Linux, or
-high with x264). Bit rates outside what the converter takes for a rate are moved to the nearest it takes. Key frames come by
+high with x264). A profile the library lacks is not refused: the simplest it makes is used instead, with a line on stderr, and
+the output format says which, as AOSP's encoder does (C2SoftAvcEnc's ProfileLevelSetter). Bit rates outside what the
+converter takes for a rate are moved to the nearest it takes. Key frames come by
 KEY_I_FRAME_INTERVAL and `request-sync`, `video-bitrate` changes the rate while it runs, and the parameter sets leave the
-key frames for `csd-0` and `csd-1` unless KEY_PREPEND_HEADER_TO_SYNC_FRAMES asks. The stream names its colours only when
-the format does. `getCodecInfo` gives a codec's own entry
+key frames for `csd-0` and `csd-1` unless KEY_PREPEND_HEADER_TO_SYNC_FRAMES asks, or an encoder made again for a bit rate
+has others (OpenH264 is opened with CONSTANT_ID: by default every key frame's sets have new ids).
+The stream names its colours only when the format does. `getCodecInfo` gives a codec's own entry
 (it was the list's first, the H.264 decoder's, for every codec). Both are listed as software: libwebrtc and the like ask Surface input of a hardware encoder. The buffers
 are the garbage collector's after release, as an app may still hold views of them.
 Not done: `createInputSurface`. What an app draws into a codec's Surface with EGL goes to an unseen pbuffer here
 (rendering.md "GLES"), so there is no picture to encode; COLOR_FormatSurface is not listed, configure refuses it with a line on
 stderr, and `createInputSurface` throws. So Media3's Transformer and CameraX's VideoCapture, which encode from a Surface,
 still find no encoder that suits them. Nor HE-AAC, multichannel AAC or Opus, encoders of other types, and Opus in WebM through
-MediaExtractor (Media3 reads WebM itself). `MediaCodecsTest` (13 tests, all failing before): tones by pitch, level and
+MediaExtractor (Media3 reads WebM itself). `MediaCodecsTest` (14 tests): tones by pitch, level and
 channel, pictures by colour after a muxer and a retriever, bit rates on noise, key frames, every listed setting opened. On
 the image it checks libavcodec's, OpenH264's and libopus's halves, in `mac-native` the Mac's. Not compared with a device.
 In async mode (Media3's default) Robolectric's start hands the app one input buffer and gives each back only when the
