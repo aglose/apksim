@@ -45,7 +45,7 @@ public class ShadowSimTextureView extends ShadowTextureView {
   @Implementation
   @Override
   protected void draw(Canvas canvas) {
-    VideoSurfaces.withPicture(ensureSurface(), picture -> {
+    VideoSurfaces.withPicture(ensureSurface(), canvas, picture -> {
       // The view's transform (setTransform) maps the content in its bounds, as HWUI applies it to the texture layer: a
       // camera preview (CameraX's PreviewView) turns and scales its picture with it.
       android.graphics.Matrix m = real.getTransform(null);
@@ -58,7 +58,7 @@ public class ShadowSimTextureView extends ShadowTextureView {
 
   @Implementation
   protected Bitmap getBitmap(Bitmap bitmap) {
-    if (bitmap != null) VideoSurfaces.withPicture(surface(), picture -> {
+    if (bitmap != null) VideoSurfaces.withPicture(surface(), null, picture -> {
       bitmap.eraseColor(0);
       new Canvas(bitmap).drawBitmap(picture, null, new Rect(0, 0, bitmap.getWidth(), bitmap.getHeight()), FILTER);
     });

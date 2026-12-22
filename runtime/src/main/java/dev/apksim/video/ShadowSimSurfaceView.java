@@ -182,7 +182,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     // Laid out since the traversal's OnPreDrawListeners ran (Compose lays an AndroidView out in the window's draw): the
     // next traversal brings the surface up. On a device the view asks for one as it is attached (requestTransparentRegion).
     if (stale()) real.postInvalidateOnAnimation();
-    VideoSurfaces.withPicture(texture, picture ->
+    VideoSurfaces.withPicture(texture, canvas, picture ->
         canvas.drawBitmap(picture, null, new Rect(0, 0, real.getWidth(), real.getHeight()), FILTER));
   }
 

@@ -13,6 +13,24 @@ compile-only org.webrtc signatures: never give a stub field an initializer, java
 for every app (startup, shadows) must not touch a class that references org.webrtc: APKs without libwebrtc then fail
 to start (NoClassDefFoundError). `VideoToolbox` holds the natives for both paths and references no APK library.
 `scripts/train.sh` trains on the test app, so a regression like that shows up there as a failed stage.
+
+A software producer can lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
+size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
+This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
+View draws and bitmap copies pin the selected picture for the duration of the call. Hardware display lists and
+`Picture` recordings can still read the bitmap after draw returns. Keep the two latest distinct recorded frames
+pinned across producer updates, since HWUI can rasterize the preceding frame while the next is being recorded.
+Detaching drops the current and recorded references. When the producer replaces a busy or resized pool slot or
+releases the Surface, its retired bitmap is recycled after its last pin drops. A locked frame stays writable until
+unlock. A matching unlock after release intentionally discards the unfinished frame, for Java and JNI producers
+alike. The last posted picture remains visible until replaced or detached.
+
+A direct JNI worker can enter lock before layout or during teardown, even before its first frame. Rive queries
+the canvas width even if lock threw. Return a private 1x1 discard canvas in that case and recycle it on unlock.
+Java callers still get the normal exception when locking a released surface. `SurfaceCanvasTest` covers Java
+release, slow reads, resizing and deferred rasterization. It does not exercise the direct JNI late lock.
+Hardware canvas locks remain unsupported.
+
 Recorded video: `ShadowSimMediaCodec` lists `apksim.avc.decoder` (H.264) and `apksim.hevc.decoder` (HEVC Main/Main10),
 both on VideoToolbox, and `apksim.aac.decoder` / `apksim.mp3.decoder` on AudioToolbox (`native/audio.m`) in
 MediaCodecList, and registers each with Robolectric's MediaCodec under both its type and its name (players create
@@ -264,15 +282,6 @@ ImageReader's buffer is the scene turned so that the rotation apps compute ((sen
 display) back) makes it upright; a TextureView shows the buffer as the camera's transform turns it (mirrored for the
 front camera) and CameraX's PreviewView corrects for the display with the view's transform, which `ShadowSimTextureView`
 now applies; a SurfaceView's buffer is composited with the display's rotation, so it shows the scene upright.
-A software producer can also lock the Surface of a registered texture. `ShadowSimSurface` uses the buffer
-size or the view size, widens the dirty region to the full frame and publishes on unlock through `VideoSurfaces`.
-This lets Rive Android 11.10.0 draw through its Canvas fallback after its native EGL probe fails.
-A native worker may enter the next lock as the UI releases the texture. Rive immediately queries the
-canvas width even if the lock threw. For a previously active texture with a direct JNI caller, the
-shadow lets that late draw finish on a private 1x1 bitmap and drops the post. Java callers still get
-the released-surface exception. Frames locked before release also skip publishing after release.
-View draws and bitmap copies pin the picture until the read returns. If a slow reader still holds a pool
-slot, the Canvas producer replaces that slot. `SurfaceCanvasTest` holds a draw across reuse, resize and release. Hardware canvas locks remain unsupported.
 
 Two framework gaps this needed: a Surface made from a SurfaceTexture had no native object, so `isValid()` was false and
 CameraX's SurfaceRequest refused the preview ("invalid surface"): `video.ShadowSimSurface` gives it a negative handle that

@@ -4,17 +4,22 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Picture
 import android.graphics.Rect
+import android.graphics.RenderNode
 import android.os.Build
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -135,5 +140,98 @@ class SurfaceCanvasTest {
     view.draw(Canvas(output))
     assertEquals(Color.GREEN, output.getPixel(24, 16))
     assertThrows(IllegalStateException::class.java) { surface.lockCanvas(null) }
+  }
+
+  private fun Surface.postColor(color: Int) {
+    val frame = lockCanvas(null)
+    frame.drawColor(color)
+    unlockCanvasAndPost(frame)
+  }
+
+  // Observe the actual pool slot passed to a software draw, without keeping a framework read open.
+  private fun TextureView.posted(): Bitmap {
+    lateinit var frame: Bitmap
+    draw(object : Canvas() {
+      override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+        frame = bitmap
+      }
+    })
+    return frame
+  }
+
+  @Test fun recordedPixelsSurvivePoolLapsUntilRasterization() = withSurface { surface, view ->
+    surface.postColor(Color.RED)
+    val recorded = view.posted()
+    val picture = Picture()
+    view.draw(picture.beginRecording(48, 32))
+    picture.endRecording()
+    val producer = FutureTask {
+      repeat(24) { surface.postColor(Color.BLUE) }
+    }
+    Thread(producer).start()
+    producer.get(10, TimeUnit.SECONDS)
+    val output = Bitmap.createBitmap(48, 32, Bitmap.Config.ARGB_8888)
+    view.draw(Canvas(output))
+    assertEquals(Color.BLUE, output.getPixel(24, 16))
+    assertFalse(recorded.isRecycled)
+    assertEquals(Color.RED, recorded.getPixel(24, 16))
+    picture.draw(Canvas(output))
+    assertEquals(Color.RED, output.getPixel(24, 16))
+
+    // Release the producer without losing the last frame, then retire both pictures on detach.
+    val current = view.posted()
+    surface.release()
+    assertFalse(current.isRecycled)
+    assertFalse(recorded.isRecycled)
+    (view.parent as ViewGroup).removeView(view)
+    assertTrue(current.isRecycled)
+    assertTrue(recorded.isRecycled)
+  }
+
+  @Test fun hardwareRecordingsRetireAfterTheOverlappingFrame() = withSurface { surface, view ->
+    assumeTrue(Build.VERSION.SDK_INT >= 29)
+    val node = RenderNode("surface")
+    fun record(color: Int): Bitmap {
+      surface.postColor(color)
+      val bitmap = view.posted()
+      view.draw(node.beginRecording(48, 32))
+      node.endRecording()
+      return bitmap
+    }
+
+    val red = record(Color.RED)
+    repeat(12) { surface.postColor(Color.BLUE) }
+    val green = record(Color.GREEN)
+    repeat(12) { surface.postColor(Color.BLUE) }
+    assertFalse(red.isRecycled)
+    assertEquals(Color.RED, red.getPixel(4, 4))
+    val current = record(Color.YELLOW)
+    assertTrue(red.isRecycled)
+    assertFalse(green.isRecycled)
+    surface.release()
+    assertFalse(current.isRecycled)
+    (view.parent as ViewGroup).removeView(view)
+    assertTrue(green.isRecycled)
+    assertTrue(current.isRecycled)
+  }
+
+  @Test fun animatedResizeRetiresOldSlotsAndReleaseKeepsOnlyCurrent() = withSurface { surface, view ->
+    val texture = checkNotNull(view.surfaceTexture)
+    val slots = mutableListOf<Bitmap>()
+    repeat(80) { i ->
+      texture.setDefaultBufferSize(64 + i, 80 + i)
+      surface.postColor(Color.GREEN)
+      slots.add(view.posted())
+      if (i >= 3) assertTrue(slots[i - 3].isRecycled)
+    }
+    val last = surface.lockCanvas(null)
+    surface.release()
+    last.drawColor(Color.BLUE)
+    surface.unlockCanvasAndPost(last)
+    assertTrue(slots.dropLast(1).all { it.isRecycled })
+    assertFalse(slots.last().isRecycled)
+    assertEquals(Color.GREEN, view.posted().getPixel(4, 4))
+    (view.parent as ViewGroup).removeView(view)
+    assertTrue(slots.last().isRecycled)
   }
 }

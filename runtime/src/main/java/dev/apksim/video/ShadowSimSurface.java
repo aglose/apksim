@@ -10,6 +10,7 @@ import android.hardware.HardwareBuffer;
 import android.os.Parcel;
 import android.view.Surface;
 import java.util.concurrent.atomic.AtomicLong;
+import org.robolectric.annotation.Filter;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
@@ -34,6 +35,7 @@ public class ShadowSimSurface extends ShadowNativeSurface {
   @RealObject private Surface real;
   private SurfaceTexture lockedTexture;
   private Canvas lockedCanvas;
+  private Bitmap lockedFrame;
   private Bitmap[] frames;
   private int next;
 
@@ -49,9 +51,10 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     // A native render thread can already be entering JNI when the UI thread releases the
     // surface. Rive's Canvas fallback dereferences the result even when lockCanvas throws.
     // Let that last frame finish offscreen. Never expose a stale buffer or revive the surface.
-    if (size == null && frames != null && (!valid || VideoSurfaces.viewOf(texture) == null) && nativeProducer()) {
+    if (size == null && nativeProducer() && (texture != null || frames != null || fromTexture())) {
       if (dirty != null) dirty.set(0, 0, 1, 1);
-      lockedCanvas = new Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
+      lockedFrame = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+      lockedCanvas = new Canvas(lockedFrame);
       return lockedCanvas;
     }
     if (texture == null) return reflector(SurfaceReflector.class, real).lockCanvas(dirty);
@@ -62,13 +65,16 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     if (frames == null) frames = new Bitmap[3];
     Bitmap frame = frames[next];
     if (frame == null || frame.getWidth() != size[0] || frame.getHeight() != size[1]
-        || VideoSurfaces.inUse(texture, frame)) {
+        || VideoSurfaces.inUse(frame)) {
+      Bitmap old = frame;
       frames[next] = frame = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+      if (old != null) VideoSurfaces.retire(old);
     } else {
       frame.eraseColor(0);
     }
     Canvas canvas = new Canvas(frame);
     if (dirty != null) dirty.set(0, 0, size[0], size[1]);
+    lockedFrame = frame;
     lockedTexture = texture;
     lockedCanvas = canvas;
     return canvas;
@@ -83,13 +89,39 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     }
     if (canvas != lockedCanvas) throw new IllegalArgumentException("Canvas was not locked by this surface");
     canvas.setBitmap(null);
-    if (lockedTexture != null && real.isValid()) VideoSurfaces.publish(lockedTexture, frames[next]);
-    next = (next + 1) % frames.length;
+    Bitmap frame = lockedFrame;
+    SurfaceTexture texture = lockedTexture;
     lockedTexture = null;
     lockedCanvas = null;
+    lockedFrame = null;
+    if (texture == null || frames == null) {
+      // JNI discard canvas or an outstanding lock whose pool was released.
+      frame.recycle();
+      return;
+    }
+    next = (next + 1) % frames.length;
+    if (real.isValid()) VideoSurfaces.publish(texture, frame);
   }
 
-  // Only on teardown. A direct call from a JNI-attached worker ends at Surface.lockCanvas.
+  @Override
+  @Filter(order = Filter.Order.AFTER)
+  protected synchronized void release() {
+    super.release();
+    if (frames == null) return;
+    for (Bitmap frame : frames) {
+      if (frame != null && frame != lockedFrame) VideoSurfaces.retire(frame);
+    }
+    frames = null;
+    next = 0;
+  }
+
+  // After detach, the registry no longer has the texture. Surface retains its original name.
+  private boolean fromTexture() {
+    String name = org.robolectric.util.ReflectionHelpers.getField(real, "mName");
+    return name != null && name.startsWith("android.graphics.SurfaceTexture@");
+  }
+
+  // A direct call from a JNI-attached worker ends at Surface.lockCanvas.
   // Java callers must still see the normal released-surface exception.
   private static boolean nativeProducer() {
     return StackWalker.getInstance().walk(stack -> stack.reduce((first, last) -> last)

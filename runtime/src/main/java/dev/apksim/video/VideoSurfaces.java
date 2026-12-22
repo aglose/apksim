@@ -1,6 +1,7 @@
 package dev.apksim.video;
 
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.SurfaceTexture;
 import android.view.TextureView;
 import android.view.View;
@@ -20,6 +21,9 @@ public final class VideoSurfaces {
   private static final class Entry {
     final View view;
     volatile Bitmap picture;
+    // HWUI can rasterize the preceding display list while the main thread records its successor.
+    Bitmap recorded;
+    Bitmap previous;
     /** Pictures published to this surface so far (the totals below are process-wide, this one is the view's own). */
     final java.util.concurrent.atomic.AtomicLong pictures = new java.util.concurrent.atomic.AtomicLong();
     /** A codec was configured with this surface, or something published to it (camera, WebRTC). */
@@ -125,41 +129,87 @@ public final class VideoSurfaces {
 
   static void attach(SurfaceTexture surface, View view) {
     Entry e = new Entry(view);
-    ENTRIES.put(surface, e);
+    synchronized (readers) {
+      forget(ENTRIES.put(surface, e));
+    }
     watchFor(surface, e);
   }
 
   static void detach(SurfaceTexture surface) {
-    ENTRIES.remove(surface);
+    synchronized (readers) {
+      forget(ENTRIES.remove(surface));
+    }
   }
 
-  // Pin the selected bitmap before the producer can reclaim it. Never hold the lock while
-  // drawing: a client Canvas can wait for the next frame. A pin survives resize and detach.
-  private static final Map<Bitmap, Integer> readers = new IdentityHashMap<>();
+  private static void forget(Entry e) {
+    if (e == null) return;
+    unpin(e.picture);
+    unpin(e.recorded);
+    unpin(e.previous);
+  }
 
-  static void withPicture(SurfaceTexture surface, java.util.function.Consumer<Bitmap> draw) {
+  // One pin for the current picture, one per display list and one for each draw in progress.
+  // Only ShadowSimSurface owns its pool: never recycle pictures supplied by codecs or cameras.
+  private static final class Pins {
+    int count;
+    boolean retired;
+  }
+
+  private static final Map<Bitmap, Pins> readers = new IdentityHashMap<>();
+
+  private static void pin(Bitmap frame) {
+    if (frame != null) readers.computeIfAbsent(frame, ignored -> new Pins()).count++;
+  }
+
+  private static void unpin(Bitmap frame) {
+    if (frame == null) return;
+    Pins pins = readers.get(frame);
+    if (--pins.count == 0) {
+      readers.remove(frame);
+      if (pins.retired) frame.recycle();
+    }
+  }
+
+  static void retire(Bitmap frame) {
+    synchronized (readers) {
+      Pins pins = readers.get(frame);
+      if (pins == null) frame.recycle();
+      else pins.retired = true;
+    }
+  }
+
+  static boolean inUse(Bitmap frame) {
+    synchronized (readers) {
+      return readers.containsKey(frame);
+    }
+  }
+
+  static void withPicture(SurfaceTexture surface, Canvas canvas, java.util.function.Consumer<Bitmap> draw) {
+    if (surface == null) return;
+    // PictureCanvas is a software recording canvas. Ordinary software copies finish synchronously.
+    boolean recording = canvas != null && (canvas.isHardwareAccelerated()
+        || canvas.getClass().getName().equals("android.graphics.Picture$PictureCanvas"));
     Bitmap frame;
     synchronized (readers) {
-      frame = picture(surface);
+      Entry e = ENTRIES.get(surface);
+      if (e == null) return;
+      frame = e.picture;
+      if (recording && frame != e.recorded) {
+        unpin(e.previous);
+        e.previous = e.recorded;
+        e.recorded = frame;
+        pin(frame);
+      }
       if (frame == null) return;
-      readers.merge(frame, 1, Integer::sum);
+      pin(frame);
     }
+    // A client Canvas can wait for the next frame. Never hold the lock through the draw.
     try {
       draw.accept(frame);
     } finally {
       synchronized (readers) {
-        int left = readers.get(frame) - 1;
-        if (left == 0) readers.remove(frame);
-        else readers.put(frame, left);
+        unpin(frame);
       }
-    }
-  }
-
-  // Called by the sole writer of this buffer pool. After a new volatile picture is
-  // published no new reader can select the old one, but an earlier draw may still hold it.
-  static boolean inUse(SurfaceTexture surface, Bitmap frame) {
-    synchronized (readers) {
-      return frame == picture(surface) || readers.containsKey(frame);
     }
   }
 
@@ -217,7 +267,13 @@ public final class VideoSurfaces {
       e.pictures.incrementAndGet();
       e.producer = true;
     }
-    e.picture = picture;
+    synchronized (readers) {
+      if (ENTRIES.get(surface) != e) return;
+      pin(picture);
+      Bitmap old = e.picture;
+      e.picture = picture;
+      unpin(old);
+    }
     e.view.post(() -> {
       if (ENTRIES.get(surface) != e) return;
       if (e.view instanceof TextureView) {
