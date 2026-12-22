@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
+import android.view.Surface;
 import android.view.TextureView;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -35,8 +36,8 @@ public class ShadowSimTextureView extends ShadowTextureView {
     SurfaceTexture s = surface();
     if (s != null || real.getWidth() <= 0 || real.getHeight() <= 0) return s;
     s = new SurfaceTexture(false);
+    VideoSurfaces.attach(s, real);  // before a thread that draws can see it
     ReflectionHelpers.setField(real, "mSurface", s);
-    VideoSurfaces.attach(s, real);
     TextureView.SurfaceTextureListener l = ReflectionHelpers.getField(real, "mListener");
     if (l != null) l.onSurfaceTextureAvailable(s, real.getWidth(), real.getHeight());
     return s;
@@ -65,12 +66,48 @@ public class ShadowSimTextureView extends ShadowTextureView {
     return bitmap;
   }
 
+  /** The Surface lockCanvas draws into: the framework's own way is a native window, which there is none of. */
+  private final Object canvasLock = new Object();  // of these three, as the framework's own way has one
+  private Surface canvasSurface;
+  private SurfaceTexture canvasTexture;
+  private Canvas locked;
+
+  @Implementation
+  protected Canvas lockCanvas(Rect dirty) {
+    synchronized (canvasLock) {
+      SurfaceTexture s = surface();
+      if (s == null || locked != null) return null;
+      if (canvasTexture != s) {
+        if (canvasSurface != null) canvasSurface.release();
+        canvasSurface = new Surface(s);
+        canvasTexture = s;
+      }
+      return locked = canvasSurface.lockCanvas(dirty);
+    }
+  }
+
+  @Implementation
+  protected void unlockCanvasAndPost(Canvas canvas) {
+    synchronized (canvasLock) {
+      if (canvas == null || canvas != locked) return;
+      locked = null;
+      canvasSurface.unlockCanvasAndPost(canvas);
+    }
+  }
+
   /** Runs as the view leaves its window: the listener hears the surface is gone, and so does the registry. */
   @Implementation
   protected void releaseSurfaceTexture() {
     SurfaceTexture s = surface();
     reflector(TextureViewReflector.class, real).releaseSurfaceTexture();
-    if (s != null) VideoSurfaces.detach(s);
+    synchronized (canvasLock) {  // not around the listener, which may wait for the thread that draws
+      if (s != null) VideoSurfaces.detach(s);
+      if (canvasSurface != null && locked == null) {
+        canvasSurface.release();
+        canvasSurface = null;
+        canvasTexture = null;
+      }
+    }
   }
 
   @ForType(TextureView.class)

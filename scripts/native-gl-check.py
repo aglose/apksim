@@ -3,7 +3,9 @@
 screen, where a native thread renders into a SurfaceView through ANativeWindow_fromSurface, eglCreateWindowSurface and
 eglSwapBuffers, and a TextureView is drawn once with ANativeWindow_lock (testapks/loader-fixture/eglfixture.c). Checks
 that frames keep coming at the display's pace, that `shot` shows both pictures the right way up and in the right
-colours (the SurfaceView's though its alpha is 0), that the window has the format of the view's holder, that the EGL surface follows its window when the screen is rotated (the activity handles the change itself, as
+colours (the SurfaceView's though its alpha is 0; and the same two pictures drawn with lockCanvas and lockHardwareCanvas,
+`apksim://nativegl?draw=canvas` and `?draw=hardware`: these need no GLES library), that the window has the format of the
+view's holder, that the EGL surface follows its window when the screen is rotated (the activity handles the change itself, as
 a Flutter activity does), that the screen opens again after `back` (the surface destroyed, a new one made), and that the
 instance quits with no crash.
 
@@ -92,8 +94,8 @@ def near(p, want):
 
 
 def frames():
-    m = re.search(r'text="native: frames (\d+) format', command("nodes"))
-    return int(m[1]) if m else -1
+    m = re.search(r'text="(?:native: frames (\d+) format|canvas: frames (\d+)")', command("nodes"))
+    return int(m[1] or m[2]) if m else -1
 
 
 def formats():
@@ -128,7 +130,7 @@ def pictures(scratch, name):
     x, y, vw, vh = found["TextureView"]
     got = [at(x + vw // 4, y + vh // 4), at(x + vw * 3 // 4, y + vh // 4), at(x + vw // 4, y + vh * 3 // 4), at(x + vw * 3 // 4, y + vh * 3 // 4)]
     check(near(got[0], RED) and all(near(g, GREEN) for g in got[1:]),
-          f"{name}: the TextureView shows the 32x24 software buffer, green with its top left quarter red ({got})")
+          f"{name}: the TextureView shows the picture drawn once, green with its top left quarter red ({got})")
 
 
 def main():
@@ -147,11 +149,18 @@ def main():
                 return ""
         if wait_for(up, lambda s: s == "pong", timeout=120) != "pong":
             raise SystemExit("the instance did not answer on its control port")
+        for draw in ("canvas", "hardware"):
+            command(f"open apksim://nativegl?draw={draw}")
+            wait_for(frames, lambda n: n >= 30, timeout=15)
+            check(frames() >= 30, f"{draw}: a thread draws with the SurfaceHolder's Canvas ({command('nodes')[:200]})")
+            pictures(scratch, draw)
+            command("back")
+            wait_for(lambda: command("activity"), lambda s: "NativeSurfaceActivity" not in s)
         command("open apksim://nativegl")
         label = wait_for(lambda: command("nodes"), lambda s: "native: frames" in s or "native: failed" in s)
         if "native: frames" not in label and "[apksim] native EGL: " not in log.read_text():
             print(f"skipped: native code has no EGL on this machine (no GLES library found, or not an Apple Silicon Mac): {label}")
-            return 1 if a.require else 0
+            return 1 if a.require or fails else 0
         check("native: frames" in label, f"the render thread started ({label})")
         wait_for(frames, lambda n: n >= 30)
         first, t0 = frames(), time.monotonic()

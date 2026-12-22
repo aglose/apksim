@@ -69,6 +69,8 @@ public class ShadowSimHardwareRenderer extends ShadowNativeHardwareRenderer {
   protected int syncAndDrawFrame(FrameInfo frameInfo) {
     SurfaceTarget t = target;
     if (t == null) return super.syncAndDrawFrame(frameInfo);
+    InputSurface input = InputSurface.of(t.texture());
+    if (input != null) input.awaitRoom();
     ImageReader old = raster;
     raster(t.size());
     if (old != raster) old.close();

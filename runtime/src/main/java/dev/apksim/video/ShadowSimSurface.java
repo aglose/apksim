@@ -61,19 +61,20 @@ public class ShadowSimSurface extends ShadowNativeSurface {
   // is unavailable. Keep the posted image unchanged while the producer draws the next frame.
   @Implementation
   protected Canvas lockCanvas(Rect dirty) throws Surface.OutOfResourcesException {
-    InputSurface input = InputSurface.of(real);
-    if (input != null) input.awaitRoom();  // without this object's lock, which release() takes
+    awaitRoom();
     return lock(dirty);
   }
 
-  /**
-   * On a view's or an encoder's Surface: a software canvas, as there is no buffer for HWUI to draw into. The picture is the same;
-   * the canvas says it is not hardware accelerated.
-   */
   @Implementation
   protected Canvas lockHardwareCanvas() {
-    if (VideoSurfaces.textureOf(real) != null) return lockCanvas(null);
+    awaitRoom();
     return reflector(SurfaceReflector.class, real).lockHardwareCanvas();
+  }
+
+  /** An encoder's: without this object's lock or Surface's own, which release() takes. */
+  private void awaitRoom() {
+    InputSurface input = InputSurface.of(real);
+    if (input != null) input.awaitRoom();
   }
 
   private synchronized Canvas lock(Rect dirty) throws Surface.OutOfResourcesException {

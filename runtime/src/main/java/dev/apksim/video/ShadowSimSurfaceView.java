@@ -256,6 +256,8 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
 
   private final class Holder implements SurfaceHolder {
     final Set<Callback> callbacks = new CopyOnWriteArraySet<>();
+    private final java.util.concurrent.locks.ReentrantLock locked = new java.util.concurrent.locks.ReentrantLock();
+    private Surface drawnInto;
 
     @Override public void addCallback(Callback callback) {
       if (!callbacks.add(callback)) return;
@@ -298,9 +300,37 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       });
     }
     @Override public void setKeepScreenOn(boolean screenOn) {}
-    @Override public Canvas lockCanvas() { return null; }
-    @Override public Canvas lockCanvas(Rect dirty) { return null; }
-    @Override public void unlockCanvasAndPost(Canvas canvas) {}
+    @Override public Canvas lockCanvas() { return lock(null, false); }
+    @Override public Canvas lockCanvas(Rect dirty) { return lock(dirty, false); }
+    @Override public Canvas lockHardwareCanvas() { return lock(null, true); }
+
+    /** One thread at a time from lock to unlock, and null without a surface, as SurfaceView's own holder. */
+    private Canvas lock(Rect dirty, boolean hardware) {
+      locked.lock();
+      Canvas c = null;
+      Surface s = surface;
+      if (s != null && s.isValid()) {
+        try {
+          c = hardware ? s.lockHardwareCanvas() : s.lockCanvas(dirty);
+        } catch (Exception e) {
+          android.util.Log.e("SurfaceHolder", "Exception locking surface", e);
+        }
+      }
+      if (c == null) locked.unlock();
+      else drawnInto = s;
+      return c;
+    }
+
+    @Override public void unlockCanvasAndPost(Canvas canvas) {
+      Surface s = drawnInto;
+      drawnInto = null;
+      try {
+        // Released meanwhile (the view left its window): the frame is nobody's.
+        if (s != null && s.isValid()) s.unlockCanvasAndPost(canvas);
+      } finally {
+        locked.unlock();
+      }
+    }
     @Override public Rect getSurfaceFrame() { return new Rect(0, 0, width, height); }
     @Override public Surface getSurface() { return surface; }
   }

@@ -1,7 +1,9 @@
 package dev.apksim.composeapp
 
 import android.app.Activity
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.os.Bundle
@@ -24,6 +26,9 @@ import android.widget.TextView
  * `apksim://nativegl?translucent` gives the SurfaceView's holder a format with alpha once there is a window on it.
  * scripts/native-gl-check.py reads the screen; NativeEglTest uses the TextureView with `auto` false, which starts
  * neither.
+ *
+ * `apksim://nativegl?draw=canvas` and `?draw=hardware` show the same two pictures drawn from Kotlin instead, with
+ * lockCanvas or lockHardwareCanvas on the SurfaceView's holder (a thread of its own) and on the TextureView.
  */
 class NativeSurfaceActivity : Activity() {
   lateinit var texture: TextureView
@@ -49,6 +54,10 @@ class NativeSurfaceActivity : Activity() {
     root.addView(texture, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
     setContentView(root)
     if (!auto) return
+    when (val draw = intent.data?.getQueryParameter("draw")) {
+      null -> {}
+      else -> return drawOnCanvases(surface.holder, label, draw == "hardware")
+    }
     val poll = object : Runnable {
       override fun run() {
         if (renderer == 0L) return
@@ -78,6 +87,58 @@ class NativeSurfaceActivity : Activity() {
         val drawn = EglFixture.software(s)
         s.release()
         if (drawn != "ok") label.text = "native: failed $drawn"
+      }
+
+      override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}
+
+      override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+
+      override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+    }
+  }
+
+  @Volatile private var painter: Thread? = null
+
+  /** [back] with the top left quarter red. */
+  private fun quarters(c: Canvas, back: Int) {
+    c.drawColor(back)
+    c.drawRect(0f, 0f, c.width / 2f, c.height / 2f, Paint().apply { color = Color.RED })
+  }
+
+  private fun drawOnCanvases(holder: SurfaceHolder, label: TextView, hardware: Boolean) {
+    fun paint() {
+      var frames = 0
+      while (painter === Thread.currentThread()) {
+        val c = (if (hardware) holder.lockHardwareCanvas() else holder.lockCanvas()) ?: break
+        quarters(c, Color.BLUE)
+        val x = (frames * 4 % (c.width - 8)).toFloat()
+        c.drawRect(x, c.height * 7 / 8f, x + 8, c.height.toFloat(), Paint().apply { color = Color.WHITE })
+        holder.unlockCanvasAndPost(c)
+        frames++
+        if (frames % 10 == 0) handler.post { label.text = "canvas: frames $frames" }
+        Thread.sleep(8)
+      }
+    }
+    holder.addCallback(object : SurfaceHolder.Callback {
+      override fun surfaceCreated(holder: SurfaceHolder) {
+        painter = Thread(::paint, "painter").apply { start() }
+      }
+
+      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+
+      override fun surfaceDestroyed(holder: SurfaceHolder) {
+        painter.also { painter = null }?.join()
+      }
+    })
+    texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+      override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        val c = texture.lockCanvas()
+        if (c == null) {
+          label.text = "canvas: failed, the TextureView gave none"
+          return
+        }
+        quarters(c, Color.GREEN)
+        texture.unlockCanvasAndPost(c)
       }
 
       override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {}

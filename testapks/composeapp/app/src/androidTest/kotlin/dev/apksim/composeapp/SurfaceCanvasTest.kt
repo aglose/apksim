@@ -23,6 +23,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -136,6 +138,44 @@ class SurfaceCanvasTest {
     canvas.drawColor(Color.RED)
     assertTrue("${canvas.width}x${canvas.height}", canvas.width > 0 && canvas.height > 0)
     surface.unlockCanvasAndPost(canvas)
+  }
+
+  // An app's drawing thread that is not told to stop: it gets no Canvas while there is no texture, and nothing worse.
+  @Test fun aTextureViewLeavesItsWindowWhileAThreadDrawsIntoIt() {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      lateinit var view: TextureView
+      scenario.onActivity { view = TextureView(it) }
+      val stop = AtomicBoolean()
+      val frames = AtomicInteger()
+      val drawing = FutureTask {
+        while (!stop.get()) {
+          val canvas = view.lockCanvas()
+          if (canvas == null) {
+            Thread.yield()
+            continue
+          }
+          canvas.drawColor(Color.RED)
+          view.unlockCanvasAndPost(canvas)
+          frames.incrementAndGet()
+        }
+      }
+      Thread(drawing).start()
+      repeat(100) {
+        val before = frames.get()
+        scenario.onActivity { activity ->
+          activity.setContentView(view)
+          view.layout(0, 0, 480, 320)
+          view.draw(Canvas())
+        }
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (frames.get() < before + 3 && !drawing.isDone && System.nanoTime() < deadline) Thread.yield()
+        scenario.onActivity { (view.parent as ViewGroup).removeView(view) }
+      }
+      stop.set(true)
+      drawing.get(10, TimeUnit.SECONDS)
+      assertTrue("${frames.get()} frames", frames.get() >= 300)
+    }
   }
 
   @Test fun aHardwareCanvasReachesTheTextureView() = withSurface { surface, view ->
