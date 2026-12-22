@@ -68,7 +68,8 @@ fi
 
 if [[ -n "$TRAIN" ]]; then
   step "Startup cache (scripts/train.sh)"
-  scripts/train.sh "$TESTAPK"
+  # 3: only the test app's own cache is missing, which train.sh says. Nothing to stop the setup for.
+  scripts/train.sh "$TESTAPK" || { rc=$?; [[ $rc -eq 3 ]] || exit $rc; }
 fi
 
 if git rev-parse --git-dir >/dev/null 2>&1; then

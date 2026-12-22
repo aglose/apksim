@@ -74,6 +74,7 @@ CHECKS = [
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),
     ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
+    ("Exit statuses of training", ["scripts/check-train-status.sh"]),
     ("Saved launch options", ["scripts/check-launch-config.sh"]),
     ("visual-diff.py check", [sys.executable, "scripts/visual-diff-check.py"]),
     ("ci-fetch-artifact.py check", [sys.executable, "scripts/ci-fetch-artifact.py", "--self-test"]),
