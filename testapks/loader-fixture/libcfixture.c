@@ -534,7 +534,7 @@ static const char *probe_unimplemented(void) {
 // What every app process of a device has in its environment and file system: ANDROID_ROOT, the /proc/self/exe link
 // (the Dart VM lstats and reads it as it starts, and copied -1 bytes when it was not there) and the system's fonts
 // (Skia's Android font manager: /system/etc/fonts.xml, then each file under $ANDROID_ROOT/fonts).
-static const char *check_device_files(void) {
+static const char *check_device_files(const char *dir) {
   const char *root = getenv("ANDROID_ROOT");
   if (!root || strcmp(root, "/system")) FAIL("ANDROID_ROOT is %s", root ? root : "NULL");
   struct stat s;
@@ -545,6 +545,101 @@ static const char *check_device_files(void) {
   if (n <= 0) FAIL("readlink(/proc/self/exe): %zd, errno %d", n, errno);
   exe[n] = 0;
   if (strncmp(exe, "/system/bin/app_process", 23)) FAIL("/proc/self/exe is %s", exe);
+  // As much is written as is said: many read it into zeroed memory and take that for a string.
+  char zeroed[256] = "", in_own[256] = "";
+  int own = open("/proc/self", O_RDONLY | O_DIRECTORY);
+  if (own < 0) FAIL("open(/proc/self): errno %d", errno);
+  if (readlink("/proc/self/exe", zeroed, sizeof zeroed - 1) != n || strcmp(zeroed, exe)) FAIL("/proc/self/exe in zeroed memory is %s", zeroed);
+  if (readlinkat(own, "exe", in_own, sizeof in_own - 1) != n || strcmp(in_own, exe)) FAIL("exe in /proc/self in zeroed memory is %s", in_own);
+  char part[8] = "";
+  if (readlink("/proc/self/exe", part, 7) != 7 || strcmp(part, "/system")) FAIL("the first 7 bytes of /proc/self/exe are %s", part);
+  if (readlinkat(own, "exe", part, 7) != 7 || strcmp(part, "/system")) FAIL("the first 7 bytes of exe in /proc/self are %s", part);
+  close(own);
+  // Where it leads: a program, which an app may read and run but not change, in a folder (Swift's Foundation makes its
+  // main bundle of that folder, and traps without one).
+  char real[PATH_MAX] = "";
+  if (!realpath("/proc/self/exe", real) || strncmp(real, "/system/bin/app_process", 23)) FAIL("realpath(/proc/self/exe): %s, errno %d", real, errno);
+  const char *ways[] = {"/proc/self/exe", exe};
+  for (int i = 0; i < 2; i++) {
+    char magic[4] = "";
+    if (stat(ways[i], &s) || !S_ISREG(s.st_mode)) FAIL("stat(%s): errno %d, mode %o", ways[i], errno, (unsigned)s.st_mode);
+    if (access(ways[i], R_OK | X_OK) || !access(ways[i], W_OK)) FAIL("access(%s): errno %d", ways[i], errno);
+    int p = open(ways[i], O_RDONLY | O_CLOEXEC);
+    if (p < 0 || read(p, magic, 4) != 4 || memcmp(magic, "\177ELF", 4)) FAIL("open(%s): %d, errno %d; it starts with %.4s", ways[i], p, errno, magic);
+    char own_name[32], says[256] = "";
+    snprintf(own_name, sizeof own_name, "/proc/self/fd/%d", p);
+    if (readlink(own_name, says, sizeof says - 1) < 0 || strcmp(says, exe)) FAIL("the descriptor of %s is of %s, errno %d", ways[i], says, errno);
+    close(p);
+    if (open(ways[i], O_RDWR) >= 0) FAIL("%s can be written to", ways[i]);
+  }
+  if (stat("/system/bin", &s) || !S_ISDIR(s.st_mode)) FAIL("stat(/system/bin): errno %d, mode %o", errno, (unsigned)s.st_mode);
+  if (open("/system/bin/apksim-none", O_CREAT | O_WRONLY, 0600) >= 0) FAIL("a new file in /system/bin");
+  // The same by a name from the folder's descriptor, and from the working folder (issue 1135).
+  char link[512];
+  static const char *const folders[] = {"/system/bin", "/system/fonts", "/proc/self", "/apex/com.android.conscrypt/cacerts"};
+  int was = open(".", O_RDONLY | O_DIRECTORY);
+  for (int i = 0; i < 4; i++) {
+    int in = open(folders[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (in < 0) FAIL("open(%s): errno %d", folders[i], errno);
+    const char *did = NULL;
+    if (openat(in, "apksim-none", O_CREAT | O_WRONLY, 0600) >= 0) did = "openat", unlinkat(in, "apksim-none", 0);
+    else if (!mkdirat(in, "./apksim-none", 0700)) did = "mkdirat", unlinkat(in, "apksim-none", AT_REMOVEDIR);
+    else if (!symlinkat("x", in, "apksim-none")) did = "symlinkat", unlinkat(in, "apksim-none", 0);
+    else if (i == 0 && openat(in, strrchr(exe, '/') + 1, O_RDWR) >= 0) did = "openat of the program";
+    else if (i == 0 && !faccessat(in, strrchr(exe, '/') + 1, W_OK, 0)) did = "faccessat of the program";
+    else if (i == 0) {
+      int program = openat(in, strrchr(exe, '/') + 1, O_RDONLY);
+      if (program < 0) did = "no openat to read the program";
+      else close(program);
+    }
+    if (!did && was >= 0 && !fchdir(in)) {
+      if (open("apksim-none", O_CREAT | O_WRONLY, 0600) >= 0) did = "open", unlink("apksim-none");
+      else if (!mkdir("apksim-none", 0700)) did = "mkdir", rmdir("apksim-none");
+      if (fchdir(was)) FAIL("back to the working folder: errno %d", errno);
+    }
+    close(in);
+    if (did) FAIL("%s in %s changed it", did, folders[i]);
+  }
+  // But a descriptor's name leads to its file, which may be written to if the descriptor may.
+  char name[16];
+  snprintf(link, sizeof link, "%s/libcfixture.written", dir);
+  int file = open(link, O_RDWR | O_CREAT | O_TRUNC, 0600), fds = open("/proc/self/fd", O_RDONLY | O_DIRECTORY);
+  snprintf(name, sizeof name, "%d", file);
+  DIR *listed = opendir("/proc/self/fd");  // a Mac's folder has what there was at the last listing
+  if (listed) closedir(listed);
+  int again = openat(fds, name, O_RDWR);
+  if (file < 0 || fds < 0 || again < 0 || write(again, "x", 1) != 1) FAIL("%s in /proc/self/fd to write to: %d, errno %d", name, again, errno);
+  if (faccessat(fds, name, W_OK, 0)) FAIL("faccessat of %s in /proc/self/fd: errno %d", name, errno);
+  close(again);
+  if (was >= 0 && !fchdir(fds)) {
+    FILE *w = fopen(name, "r+");
+    int no = access(name, W_OK), e = errno;
+    if (fchdir(was)) FAIL("back to the working folder: errno %d", errno);
+    if (!w || no) FAIL("%s from the working folder /proc/self/fd: fopen %d, access %d, errno %d", name, w != NULL, no, e);
+    fclose(w);
+  }
+  close(file), unlink(link);
+  int ends[2];  // the same of a pipe, which is no file to make or find there
+  char through = 0;
+  if (pipe(ends)) FAIL("pipe: errno %d", errno);
+  snprintf(name, sizeof name, "%d", ends[1]);
+  again = openat(fds, name, O_WRONLY);
+  if (again < 0 || write(again, "x", 1) != 1 || fcntl(ends[0], F_SETFL, O_NONBLOCK) || read(ends[0], &through, 1) != 1 || through != 'x') FAIL("a pipe's %s in /proc/self/fd: %d, errno %d", name, again, errno);
+  close(again), close(ends[0]), close(ends[1]), close(fds);
+  if (was >= 0) close(was);
+  // A link an app makes to a program says what it was given, whether or not the program is there.
+  static const char *programs[] = {"/system/bin/sh", "/system/bin/app_process64", "/system/bin"};
+  char to[PATH_MAX];
+  snprintf(link, sizeof link, "%s/libcfixture.program", dir);
+  for (int i = 0; i < 6; i++) {
+    const char *program = programs[i / 2];
+    unlink(link);
+    if (i % 2 ? symlinkat(program, AT_FDCWD, link) : symlink(program, link)) FAIL("a link to %s: errno %d", program, errno);
+    if ((n = readlink(link, to, sizeof to - 1)) < 0) FAIL("readlink of a link to %s: errno %d", program, errno);
+    to[n] = 0;
+    if (strcmp(to, program)) FAIL("a link to %s says %s", program, to);
+  }
+  unlink(link);
   FILE *f = fopen("/system/etc/fonts.xml", "r");
   if (!f) FAIL("fopen(/system/etc/fonts.xml): errno %d", errno);
   static char xml[8192];
@@ -739,7 +834,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "unblockAll")   ? check_block_all(0)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)
                   : !strcmp(name, "unimplemented") ? probe_unimplemented()
-                  : !strcmp(name, "deviceFiles")  ? check_device_files()
+                  : !strcmp(name, "deviceFiles")  ? check_device_files(dir)
                   : !strcmp(name, "asyncRuntime") ? check_async_runtime()
                   : !strcmp(name, "futex")        ? check_futex()
                   : !strcmp(name, "piFutex")      ? check_pi_futex()
