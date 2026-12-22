@@ -495,7 +495,7 @@ __fwritable	c	missing	host-same
 __fwrite_chk	c	shim	shim
 __fwriting	c	missing	host-same
 __get_h_errno	c	shim	shim
-__getcwd_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__getcwd_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __gnu_basename	c	missing	missing
 __gnu_strerror_r	c	shim	shim
 __hostalias	c	missing	missing
@@ -525,8 +525,8 @@ __memalign_hook	c	missing	missing
 __memchr_chk	c	shim	shim
 __memcpy_chk	c	shim	shim
 __memmove_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
-__mempcpy_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
-__memrchr_chk	c	missing	missing
+__mempcpy_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__memrchr_chk	c	shim	shim
 __memset_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __open_2	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __openat_2	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
@@ -544,22 +544,22 @@ __p_time	c	missing	missing
 __p_type	c	missing	missing
 __p_type_syms	c	missing	missing
 __poll_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
-__ppoll64_chk	c	missing	missing
-__ppoll_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
-__pread64_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__ppoll64_chk	c	shim	shim
+__ppoll_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__pread64_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __pread_chk	c	shim	shim
 __progname	c	host-same	host-same	mac: declared nowhere; arm64: declared nowhere; x86_64: declared nowhere	Mac: not declared, the same; Linux: undeclared on one side; the same arguments, structs and numbers
 __pthread_cleanup_pop	c	missing	missing
 __pthread_cleanup_push	c	missing	missing
 __putlong	c	missing	missing
 __putshort	c	missing	missing
-__pwrite64_chk	c	missing	missing
+__pwrite64_chk	c	shim	shim
 __pwrite_chk	c	shim	shim
 __read_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __readlink_chk	c	shim	shim
-__readlinkat_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__readlinkat_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __realloc_hook	c	missing	missing
-__recvfrom_chk	c	missing	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
+__recvfrom_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __register_atfork	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	undeclared on one side; the same arguments, structs and numbers
 __register_frame	c	host-differs	missing	mac: declared nowhere	macOS's unwinder finds no frame of a library apksim loaded
 __res_close	c	missing	missing
@@ -587,7 +587,7 @@ __sF	c	shim	shim
 __sched_cpualloc	c	missing	host-same
 __sched_cpucount	c	shim	host-same
 __sched_cpufree	c	missing	host-same
-__sendto_chk	c	missing	missing
+__sendto_chk	c	shim	shim
 __signbit	m	missing	host-same	arm64: not in the NDK's headers; x86_64: not in the NDK's headers	true or false; -1 for minus infinity in glibc, true as well
 __signbitf	m	host-same	host-same	mac: declared nowhere; arm64: not in the NDK's headers; x86_64: not in the NDK's headers	Mac: true or false on a float, as bionic's; Linux: true or false; -1 for minus infinity in glibc, true as well
 __signbitl	m	host-differs	host-same/host-differs	mac: declared nowhere; arm64: not in the NDK's headers; x86_64: not in the NDK's headers	Mac: Android's long double is IEEE quad; macOS's is a double; arm64 Linux: long double is IEEE quad on both; -1 for minus infinity in glibc, true as well; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
@@ -623,7 +623,7 @@ __system_property_set	c	host-differs	host-differs	mac: not in the host's headers
 __system_property_wait	c	missing	missing
 __system_property_wait_any	c	missing	missing
 __tls_get_addr	c	missing	host-differs/shim	arm64: declared nowhere	glibc's, which knows nothing of a library apksim loaded
-__umask_chk	c	missing	missing
+__umask_chk	c	shim	shim
 __vsnprintf_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __vsprintf_chk	c	shim	host-same	arm64: declared nowhere; x86_64: declared nowhere	FORTIFY's: glibc has the same arguments
 __write_chk	c	shim	shim
@@ -2342,8 +2342,8 @@ posix_spawnp	c	host-same	host-differs	mac: EAGAIN 11/35, EDEADLK 35/11, ENOSYS 3
 pow	m	host-same	host-same
 powf	m	host-same	host-same
 powl	m	host-differs	host-same/host-differs	mac: long double is 16 bytes, IEEE quad, against 8; x86_64: __float128 (__float128, __float128) against long double (long double, long double) noexcept	Mac: Android's long double is IEEE quad; macOS's is a double; x86_64 Linux: Android's long double is IEEE quad; glibc's is the x87's
-ppoll	c	missing	host-same	arm64: int (pollfd*, unsigned int, timespec const*, sigset_t const*) against int (pollfd*, unsigned long, timespec const*, __sigset_t const*); x86_64: int (pollfd*, unsigned int, timespec const*, unsigned long const*) against int (pollfd*, unsigned long, timespec const*, __sigset_t const*)	glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
-ppoll64	c	missing	missing
+ppoll	c	shim	host-same	arm64: int (pollfd*, unsigned int, timespec const*, sigset_t const*) against int (pollfd*, unsigned long, timespec const*, __sigset_t const*); x86_64: int (pollfd*, unsigned int, timespec const*, unsigned long const*) against int (pollfd*, unsigned long, timespec const*, __sigset_t const*)	glibc hands the kernel 8 bytes of its sigset_t, the size of bionic's
+ppoll64	c	shim	shim
 prctl	c	shim	host-same
 pread	c	host-same	host-same
 pread64	c	shim	host-same

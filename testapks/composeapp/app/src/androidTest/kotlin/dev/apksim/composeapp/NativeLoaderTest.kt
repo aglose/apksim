@@ -525,6 +525,10 @@ class NativeLoaderTest {
     assertEquals("ok", libc("deviceFiles"))
   }
 
+  // __pread64_chk (a debug Flutter engine's), __sendto_chk and the like, and ppoll.
+  @Test fun fortifiedCallsAreThere() =
+    assertEquals("ok", FortifyFixture.check(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path))
+
   // What a Rust async runtime (tokio) sets up as it is built: epoll, its eventfd waker, the signal socket pair.
   @Test fun anAsyncRuntimesPollerAndWakersAreBuilt() = assertEquals("ok", libc("asyncRuntime"))
 

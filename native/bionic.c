@@ -1704,17 +1704,46 @@ static size_t s_fread_chk(void *b, size_t size, size_t count, FILE *f, size_t c)
   if (__builtin_mul_overflow(size, count, &total) || total > c) fortify_fatal("fread", total, c);
   return fread(b, size, count, bionic_file(f));
 }
+// A failure reaches the app's errno at once: an app that set its own to 0 before the call reads that otherwise.
+static ssize_t told(ssize_t r) {
+  if (r < 0) set_errno(errno);
+  return r;
+}
 static ssize_t s_pread_chk(int fd, void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pread", n, c);
-  return pread(fd, b, n, off);
+  return told(pread(fd, b, n, off));
 }
 static ssize_t s_pwrite_chk(int fd, const void *b, size_t n, off_t off, size_t c) {
   if (n > c) fortify_fatal("pwrite", n, c);
-  return pwrite(fd, b, n, off);
+  return told(pwrite(fd, b, n, off));
 }
 static ssize_t s_readlink_chk(const char *p, char *b, size_t n, size_t c) {
   if (n > c) fortify_fatal("readlink", n, c);
-  return readlink(p, b, n);
+  return told(readlink(p, b, n));
+}
+static ssize_t s_readlinkat_chk(int fd, const char *p, char *b, size_t n, size_t c) {
+  if (n > c) fortify_fatal("readlinkat", n, c);
+  ssize_t (*real)(int, const char *, char *, size_t) = bionic_lookup("readlinkat");
+  return told(real(fd, p, b, n));
+}
+static void *s_mempcpy_chk(void *d, const void *s, size_t n, size_t c) {
+  if (n > c) fortify_fatal("mempcpy", n, c);
+  return (char *)memcpy(d, s, n) + n;
+}
+static void *s_memrchr_chk(const void *s, int ch, size_t n, size_t c) {
+  if (n > c) fortify_fatal("memrchr", n, c);
+  for (const unsigned char *p = (const unsigned char *)s + n; p-- > (const unsigned char *)s;) if (*p == (unsigned char)ch) return (void *)p;
+  return NULL;
+}
+static char *s_getcwd_chk(char *b, size_t n, size_t c) {
+  if (b && n > c) fortify_fatal("getcwd", n, c);
+  char *r = getcwd(b, n);
+  if (!r) set_errno(errno);
+  return r;
+}
+static mode_t s_umask_chk(mode_t m) {
+  if (m & ~0777) fortify_fatal("umask", m, 0777);
+  return umask(m);
 }
 static void s_fd_set_chk(int fd, fd_set *s, size_t c) { FD_SET(fd, s); }
 static void s_fd_clr_chk(int fd, fd_set *s, size_t c) { FD_CLR(fd, s); }
@@ -1872,6 +1901,8 @@ static const Entry table[] = {
     E("__memchr_chk", s_memchr_chk),
     E("__strncpy_chk2", s_strncpy_chk2), E("__fgets_chk", s_fgets_chk), E("__fread_chk", s_fread_chk), E("__pread_chk", s_pread_chk),
     E("__pwrite_chk", s_pwrite_chk), E("__readlink_chk", s_readlink_chk),
+    E("__pread64_chk", s_pread_chk), E("__pwrite64_chk", s_pwrite_chk), E("__readlinkat_chk", s_readlinkat_chk), E("__mempcpy_chk", s_mempcpy_chk),
+    E("__memrchr_chk", s_memrchr_chk), E("__getcwd_chk", s_getcwd_chk), E("__umask_chk", s_umask_chk),
     E("__gnu_strerror_r", s_gnu_strerror_r), E("__assert2", s_assert2), E("__get_h_errno", s_get_h_errno),
     E("__cxa_finalize", s_cxa_finalize), E("__cxa_atexit", s_cxa_atexit), E("__cxa_thread_atexit_impl", s_cxa_thread_atexit),
     E("dladdr", s_dladdr), E("dl_iterate_phdr", s_dl_iterate_phdr),

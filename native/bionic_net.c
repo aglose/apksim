@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <limits.h>
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -569,6 +570,33 @@ static int net_poll_chk(struct pollfd *fds, nfds_t n, int timeout, size_t size) 
   return net_poll(fds, n, timeout);
 }
 
+// macOS has no ppoll. The signal mask is the JVM's (see sigaction), as epoll_pwait's is; the time is rounded up to a
+// whole millisecond, so a short wait is not a busy one.
+static int net_ppoll(struct pollfd *fds, nfds_t n, const struct timespec *t, const void *mask) {
+  (void)mask;
+  if (t && (t->tv_sec < 0 || t->tv_nsec < 0 || t->tv_nsec > 999999999)) return errno = EINVAL, -1;
+  int64_t ms = !t ? -1 : t->tv_sec > INT_MAX / 1000 - 1 ? INT_MAX : t->tv_sec * 1000 + (t->tv_nsec + 999999) / 1000000;
+  return net_poll(fds, n, (int)ms);
+}
+// _FORTIFY_SOURCE's others, each with the size of the buffer the compiler saw last.
+static void fits(const char *fn, size_t n, size_t size) {
+  if (n <= size) return;
+  fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, size);
+  abort();
+}
+static int net_ppoll_chk(struct pollfd *fds, nfds_t n, const struct timespec *t, const void *mask, size_t size) {
+  fits("ppoll", n * sizeof *fds, size);
+  return net_ppoll(fds, n, t, mask);
+}
+static ssize_t net_recvfrom_chk(int fd, void *b, size_t n, size_t size, int flags, void *a, socklen_t *alen) {
+  fits("recvfrom", n, size);
+  return net_recvfrom(fd, b, n, flags, a, alen);
+}
+static ssize_t net_sendto_chk(int fd, const void *b, size_t n, size_t size, int flags, const void *a, socklen_t alen) {
+  fits("sendto", n, size);
+  return net_sendto(fd, b, n, flags, a, alen);
+}
+
 static int net_inet_pton(int af, const char *src, void *dst) { return inet_pton(af_a2m(af), src, dst); }
 static const char *net_inet_ntop(int af, const void *src, char *dst, socklen_t size) {
   return inet_ntop(af_a2m(af), src, dst, size);
@@ -743,6 +771,10 @@ REPORTED(net_setsockopt, int, (int fd, int l, int o, const void *v, socklen_t n)
 REPORTED(net_getsockopt, int, (int fd, int l, int o, void *v, socklen_t *n), (fd, l, o, v, n))
 REPORTED(net_poll, int, (struct pollfd *fds, nfds_t n, int t), (fds, n, t))
 REPORTED(net_poll_chk, int, (struct pollfd *fds, nfds_t n, int t, size_t size), (fds, n, t, size))
+REPORTED(net_ppoll, int, (struct pollfd *fds, nfds_t n, const struct timespec *t, const void *m), (fds, n, t, m))
+REPORTED(net_ppoll_chk, int, (struct pollfd *fds, nfds_t n, const struct timespec *t, const void *m, size_t size), (fds, n, t, m, size))
+REPORTED(net_recvfrom_chk, ssize_t, (int fd, void *b, size_t n, size_t size, int f, void *a, socklen_t *l), (fd, b, n, size, f, a, l))
+REPORTED(net_sendto_chk, ssize_t, (int fd, const void *b, size_t n, size_t size, int f, const void *a, socklen_t l), (fd, b, n, size, f, a, l))
 
 typedef struct { const char *name; void *fn; } NetEntry;
 static const NetEntry net_table[] = {
@@ -752,7 +784,8 @@ static const NetEntry net_table[] = {
     {"recv", net_recv_r}, {"recvfrom", net_recvfrom_r}, {"recvmsg", net_recvmsg_r}, {"recvmmsg", net_recvmmsg},
     {"sendmmsg", net_sendmmsg}, {"setsockopt", net_setsockopt_r},
     {"getsockopt", net_getsockopt_r}, {"poll", net_poll_r}, {"__poll_chk", net_poll_chk_r},
-    {"inet_pton", net_inet_pton},
+    {"ppoll", net_ppoll_r}, {"ppoll64", net_ppoll_r}, {"__ppoll_chk", net_ppoll_chk_r}, {"__ppoll64_chk", net_ppoll_chk_r},
+    {"__recvfrom_chk", net_recvfrom_chk_r}, {"__sendto_chk", net_sendto_chk_r}, {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},
     {"getnameinfo", net_getnameinfo}, {"getifaddrs", net_getifaddrs}, {"freeifaddrs", net_freeifaddrs},
 };
