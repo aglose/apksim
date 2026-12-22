@@ -77,6 +77,9 @@ python3 "$ROOT/scripts/visual-conformance-check.py"
 app_first_checks() {
   docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" compat --json app.apk > "$OUT/compat.json"
   python3 "$ROOT/scripts/compat-check.py" "$APK" "$OUT/compat.json"
+  # scripts/maestro.py and python3-grpcio stay wired in the image (fails on missing adb, not missing script or grpc).
+  (docker run --rm --platform "$PLATFORM" "$IMAGE" maestro x y 2>&1 || true) | grep -q "cannot find adb on PATH" \
+    || { echo "apksim maestro did not reach maestro.py adb check" >&2; exit 1; }
   docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --exit-after-first-frame --shot first.png --jvm -Xlog:cds app.apk \
     > "$OUT/first.log" 2>&1 || { cat "$OUT/first.log"; exit 1; }
   grep first-frame "$OUT/first.log"

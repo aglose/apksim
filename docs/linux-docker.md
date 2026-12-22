@@ -324,7 +324,20 @@ window, Metal and VideoToolbox are not checked in CI.
 
 ## Maestro in Docker
 
-The image ships `scripts/maestro.py` and `python3-grpcio`, while leaving out `adb` and the Maestro CLI to keep the base image compact. To run `apksim maestro APP.apk FLOW.yaml` inside a container, build a thin derived image that installs `android-tools-adb` (or platform-tools) and the Maestro CLI on `PATH`, then run:
+The image ships `scripts/maestro.py` and `python3-grpcio`, while leaving out `adb` and the Maestro CLI to keep the base image compact. `scripts/maestro.py` expects Maestro `2.2.0` and looks for `maestro-client.jar` under `~/.maestro/lib/` by default (`/root/.maestro/lib/maestro-client.jar` when running as root). To run `apksim maestro APP.apk FLOW.yaml` inside a container, build a thin derived image that installs `adb` and unpacks Maestro `2.2.0` under `/root/.maestro`:
+
+```dockerfile
+FROM ghcr.io/aglose/apksim:latest
+RUN apt-get update && apt-get install -y --no-install-recommends adb curl unzip \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.2.0/maestro.zip -o /tmp/maestro.zip \
+ && unzip -q /tmp/maestro.zip -d /tmp \
+ && mv /tmp/maestro /root/.maestro \
+ && rm /tmp/maestro.zip
+ENV PATH="/root/.maestro/bin:${PATH}"
+```
+
+If you unpack Maestro into a different path (for example `/opt/maestro`), pass `--client /opt/maestro/lib/maestro-client.jar` before the APK. Then run:
 
 ```bash
 docker run --rm --network none -v "$PWD:/work" your-apksim-maestro-image maestro app.apk flow.yaml

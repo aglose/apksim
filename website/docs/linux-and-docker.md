@@ -140,4 +140,6 @@ for:
 ## Build and configure the image
 
 [The Linux image reference](linux-docker.md) covers building the image yourself, running it on a Mac, the control
-channel, the cache volume's rules, video and audio decoders, warm launches, memory and measurements.
+channel, the cache volume's rules, video and audio decoders, warm launches, memory, measurements, and
+[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image ships `scripts/maestro.py` and
+`python3-grpcio`; a derived image only needs `adb` and Maestro `2.2.0` under `/root/.maestro` or via `--client`).
