@@ -943,8 +943,8 @@ jobs:
           [ "$rc" = 0 ]
           # Snapshot untouched copies of the newly trained homes before Startup gate populates class caches and slots,
           # so Footprint gate measures fresh homes when both gates share the same anchor release.
-          cp -Rc "$RUNNER_TEMP/state-anchor" "$RUNNER_TEMP/state-mem-anchor"
-          cp -Rc "$RUNNER_TEMP/state-head" "$RUNNER_TEMP/state-mem-head"
+          /bin/cp -Rc "$RUNNER_TEMP/state-anchor" "$RUNNER_TEMP/state-mem-anchor"
+          /bin/cp -Rc "$RUNNER_TEMP/state-head" "$RUNNER_TEMP/state-mem-head"
       - name: Startup gate
         run: |
           python3 scripts/startup-gate.py --self-test

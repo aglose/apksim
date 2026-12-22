@@ -1352,7 +1352,7 @@ public final class ZipRangeFetch {
   private static boolean tryCowClone(Path src, Path dst) {
     try {
       List<String> cmd = HostOs.MAC
-          ? List.of("cp", "-c", src.toString(), dst.toString())
+          ? List.of("/bin/cp", "-c", src.toString(), dst.toString())
           : List.of("cp", "--reflink=always", src.toString(), dst.toString());
       Process p = new ProcessBuilder(cmd)
           .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();

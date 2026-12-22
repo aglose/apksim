@@ -64,6 +64,7 @@ CHECKS = [
     ("recording passwords check", ["scripts/check-secrets.sh"]),
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),
+    ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
     ("Saved launch options", ["scripts/check-launch-config.sh"]),
     ("visual-diff.py check", [sys.executable, "scripts/visual-diff-check.py"]),
     ("replay-adb.py check", [sys.executable, "scripts/replay-adb-check.py"]),

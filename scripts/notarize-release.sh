@@ -77,7 +77,7 @@ password=$(openssl rand -hex 32)
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 7200 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
-printf %s "$MAC_CERTIFICATE" | base64 -D > "$tmp/identity.p12"
+printf %s "$MAC_CERTIFICATE" | /usr/bin/base64 -D > "$tmp/identity.p12"
 security import "$tmp/identity.p12" -k "$keychain" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
 rm "$tmp/identity.p12"
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null

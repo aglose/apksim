@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks `apksim avd` (issue 878, docs/internals/adb.md "Android Studio's Device Manager"): an AVD that Android
 Studio's Device Manager lists, whose Start runs apksim and whose Stop ends it. Everything runs in a scratch folder:
-a scratch HOME, ANDROID_USER_HOME and ANDROID_AVD_HOME, an SDK made of clones (cp -c) of the real one's emulator/ and
+a scratch HOME, ANDROID_USER_HOME and ANDROID_AVD_HOME, an SDK made of clones (/bin/cp -c) of the real one's emulator/ and
 platform-tools/, and a private adb server on port 15037. The real SDK, ~/.android and Android Studio are only read,
 and the check fails if anything in the SDK or ~/.android/avd changed.
 
@@ -105,7 +105,7 @@ SDK = os.path.join(T, "sdk")
 os.makedirs(AVD_HOME)
 os.makedirs(SDK)
 for sub in ("emulator", "platform-tools"):
-    subprocess.run(["cp", "-Rc", os.path.join(REAL_SDK, sub), os.path.join(SDK, sub)], check=True)
+    subprocess.run(["/bin/cp", "-Rc", os.path.join(REAL_SDK, sub), os.path.join(SDK, sub)], check=True)
 ADB = os.path.join(SDK, "platform-tools/adb")
 # The token Studio's claim authenticates with (the emulator writes one at its first start).
 with open(os.path.join(HOME, ".emulator_console_auth_token"), "w") as f:

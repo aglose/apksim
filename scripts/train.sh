@@ -142,7 +142,7 @@ if [[ "$TS" != "$STATE" ]]; then
   mkdir -p "$TS/cache"
   for sub in classes framework; do
     if [[ -d "$STATE/cache/$sub" && ! -L "$STATE/cache/$sub" ]]; then
-      cp -Rc "$STATE/cache/$sub" "$TS/cache/$sub" 2>/dev/null || cp -R "$STATE/cache/$sub" "$TS/cache/$sub" 2>/dev/null || true
+      /bin/cp -Rc "$STATE/cache/$sub" "$TS/cache/$sub" 2>/dev/null || cp -R "$STATE/cache/$sub" "$TS/cache/$sub" 2>/dev/null || true
     fi
   done
 fi

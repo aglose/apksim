@@ -1669,7 +1669,7 @@ NET = None  # --freeze-network: the walk's NetFreeze (main)
 def copy_tree(src, dst):
     """A copy of a folder, cloned (APFS clonefile, a reflink) where the file system can, else copied."""
     if sys.platform == "darwin":
-        r = subprocess.run(["cp", "-cR", src, dst], capture_output=True)
+        r = subprocess.run(["/bin/cp", "-cR", src, dst], capture_output=True)
         if r.returncode == 0:
             return
         shutil.rmtree(dst, ignore_errors=True)

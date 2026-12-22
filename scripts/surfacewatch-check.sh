@@ -13,7 +13,7 @@ PORT="${2:-7493}"
 BIN="$ROOT/work/surfacewatch-check"
 clang -O2 -fobjc-arc -Wall -framework Foundation -framework IOSurface -lbsm -o "$BIN" \
   "$ROOT/scripts/surfacewatch-check.m" "$ROOT/native/surfaceclient.m"
-LOG="$(mktemp -t surfacewatch-check)"
+LOG="$(mktemp "${TMPDIR:-/tmp}/surfacewatch-check.XXXXXX")"
 "$ROOT/apksim" --headless --control "$PORT" "$APK" > "$LOG" 2>&1 &
 # The instance's log is kept when the check fails, and named.
 trap 'rc=$?; python3 "$ROOT/scripts/drive.py" "$PORT" quit >/dev/null 2>&1 || true; if [[ $rc == 0 ]]; then rm -f "$LOG"; else echo "instance log: $LOG" >&2; fi' EXIT

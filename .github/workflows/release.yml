@@ -313,7 +313,11 @@ jobs:
           fi
           grep -q 'checksum mismatch' bad.log
           [[ ! -e "$APKSIM_HOME/app.aot" && ! -e "$APKSIM_HOME/testapp-$VERSION.apk" ]]
-          APKSIM_DOWNLOAD_URL="file://$PWD/dist" "$RUNNER_TEMP/bin/apksim" --train --headless
+          # GNU-style tools ahead of macOS's (issue 1113): the per-APK startup cache is still built, under a numeric name.
+          scripts/check-gnu-tools.sh --shims "$RUNNER_TEMP/gnubin"
+          PATH="$RUNNER_TEMP/gnubin:$PATH" APKSIM_DOWNLOAD_URL="file://$PWD/dist" "$RUNNER_TEMP/bin/apksim" --train --headless
+          ls "$APKSIM_HOME/cache/cds"
+          for x in jar aot stamp; do ls "$APKSIM_HOME/cache/cds" | grep -qxE "[0-9]+_[0-9]+_[0-9]+\.$x"; done
           "$RUNNER_TEMP/bin/apksim" --headless --no-network --exit-after-first-frame "$APKSIM_HOME/testapp-$VERSION.apk" 2>&1 | tee launch.log
           grep -q first-frame launch.log
           # The shipped scripts run from the installed tree, not the repository: run crawl.py and pr-evidence.py

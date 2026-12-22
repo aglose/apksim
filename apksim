@@ -110,21 +110,22 @@ read_aot_root() {
 }
 # Per-APK AOT cache key and runtime stamp: one stat call covers the APK, runtime jar, flattened framework jar, and
 # framework AOT cache so any APK rebuild or runtime/training change cleanly invalidates the per-APK cache. With a test
-# APK the key is the pair's.
+# APK the key is the pair's. BSD's stat by its path: GNU coreutils' may be first in PATH, and answers -f with text about
+# the file system (issue 1113). The key names files, so each field must be numbers.
 apk_cds_info() {
   local apk="$1" s1 s2 s3 s4 s5="" test="${2:-}"
   APK_CDS_KEY="" APK_CDS_RT_STAT=""
   if [[ "$OS" == Darwin ]]; then
     { read -r s1; read -r s2; read -r s3; read -r s4; read -r s5 || [[ -z "$test" ]]; } < <(
-      stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
+      /usr/bin/stat -L -f '%i_%z_%m' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
     ) || return 1
   else
     { read -r s1; read -r s2; read -r s3; read -r s4; read -r s5 || [[ -z "$test" ]]; } < <(
       stat -L -c '%i_%s_%Y' "$apk" "$ROOT/work/apksim.jar" "$ROOT/work/runtime/android-all-flat.jar" "$STATE/app.aot" ${test:+"$test"} 2>/dev/null
     ) || return 1
   fi
-  [[ -n "$s1" && -n "$s2" && -n "$s3" && -n "$s4" ]] || return 1
-  [[ -z "$test" || -n "$s5" ]] || return 1
+  local f n='^[0-9]+_[0-9]+_[0-9]+$'
+  for f in "$s1" "$s2" "$s3" "$s4" ${test:+"$s5"}; do [[ "$f" =~ $n ]] || return 1; done
   APK_CDS_KEY="$s1${s5:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }

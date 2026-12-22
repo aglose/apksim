@@ -16,7 +16,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APK="${1:-$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk}"
-OUT="${2:-}"; [[ -n "$OUT" ]] || OUT="$(mktemp -d -t multiapp-check)"
+OUT="${2:-}"; [[ -n "$OUT" ]] || OUT="$(mktemp -d "${TMPDIR:-/tmp}/multiapp-check.XXXXXX")"
 OUT="$(mkdir -p "$OUT" && cd "$OUT" && pwd)"
 [[ "$(uname)" == Darwin ]] || { echo "multiapp-check: Mac only" >&2; exit 2; }
 [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "multiapp-check: run scripts/build-native.sh" >&2; exit 2; }

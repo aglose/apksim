@@ -96,7 +96,7 @@ for f in "$FONTS"/*.ttf "$FONTS"/*.ttc "$FONTS"/*.otf; do
   # A <font> element's text is the file name, then its end tag, an <axis> child or a line break.
   awk -v n="$n" '{ i = index($0, ">" n); if (i) { c = substr($0, i + 1 + length(n), 1); if (c == "<" || c == "" || c ~ /[ \t\r]/) f = 1 } } END { exit !f }' \
     "$FONTS/fonts.xml" && continue
-  DROPPED_BYTES=$((DROPPED_BYTES + $(stat -f %z "$f"))); DROPPED=$((DROPPED + 1)); rm "$f"
+  DROPPED_BYTES=$((DROPPED_BYTES + $(/usr/bin/stat -f %z "$f"))); DROPPED=$((DROPPED + 1)); rm "$f"
 done
 for keep in Roboto-Regular.ttf NotoSansCJK-Regular.ttc NotoColorEmoji.ttf; do
   [[ -f "$FONTS/$keep" ]] || fail "fonts/$keep was pruned: fonts.xml no longer names it as expected"
