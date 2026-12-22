@@ -3390,6 +3390,7 @@ final class MethodTranslator implements Opcodes {
           && "com/facebook/react/modules/core/JavaTimerManager".equals(owner)
           && ("java/lang/System".equals(ownerName) || "com/facebook/react/common/SystemClock".equals(ownerName))) {
         mv.visitMethodInsn(INVOKESTATIC, "android/os/SystemClock", "uptimeNanos", d, false);
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/FrameTimerClock", "startNanos", "(J)J", false);
         return true;
       }
       if ("java/lang/System".equals(ownerName) && "currentTimeMillis".equals(name)) {

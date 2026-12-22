@@ -70,7 +70,7 @@ public class Host {
   private static long gridHz() {
     return Features.maxFps();
   }
-  private static final long MAX_CATCH_UP_MS = 50;
+  static final long MAX_CATCH_UP_MS = 50;
   private static final long VSYNC_SLACK_NANOS = 300_000L;
   /**
    * Each animation frame starts just after the display's own vsync (CADisplayLink), as Choreographer does on a device,
@@ -473,6 +473,9 @@ public class Host {
           last += (availableMs - MAX_CATCH_UP_MS) * 1_000_000;
           stepMs = Math.min(stepMs, MAX_CATCH_UP_MS);
         }
+        // A worker can start a timer midway through idleFor or a draw. Its deadline must include
+        // time since the last clock advance. Rebase after dropped time and fast transitions.
+        FrameTimerClock.anchor(nowMs + (boosting ? stepMs : 0), last);
         if (stepMs > 0) {
           if (!boosting) last += stepMs * 1_000_000;
           looper.idleFor(Duration.ofMillis(stepMs));
