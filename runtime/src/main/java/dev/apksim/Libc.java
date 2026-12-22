@@ -127,6 +127,14 @@ final class Libc {
     return translate(OPEN, android, 0, HOST);
   }
 
+  /** mmap's flags. A Mac has no MAP_POPULATE and the like, which are only wishes. */
+  static int mapFlags(int android) {
+    if (!HostOs.MAC) return android;
+    int kind = (android & 3) == 3 ? 1 : android & 3;  // MAP_SHARED_VALIDATE
+    return kind | android & 0x10 /* MAP_FIXED */ | ((android & 0x20) != 0 ? 0x1000 : 0) /* MAP_ANONYMOUS */
+        | ((android & 0x4000) != 0 ? 0x40 : 0) /* MAP_NORESERVE */;
+  }
+
   private static int translate(int[][] table, int flags, int from, int to) {
     int out = 0;
     for (int[] row : table) out |= row[0] == 3 ? flags & 3 : (flags & row[from]) != 0 ? row[to] : 0;

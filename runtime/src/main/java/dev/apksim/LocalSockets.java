@@ -415,6 +415,37 @@ public final class LocalSockets {
       OsFiles.posix_fallocate(fd, offset, length);
     }
 
+    // Memory: OsMemory.
+    @Implementation
+    protected long mmap(long address, long count, int prot, int flags, FileDescriptor fd, long offset) throws android.system.ErrnoException {
+      return OsMemory.mmap(address, count, prot, flags, fd, offset);
+    }
+
+    @Implementation
+    protected void munmap(long address, long count) throws android.system.ErrnoException {
+      OsMemory.munmap(address, count);
+    }
+
+    @Implementation
+    protected void msync(long address, long count, int flags) throws android.system.ErrnoException {
+      OsMemory.msync(address, count, flags);
+    }
+
+    @Implementation
+    protected void mincore(long address, long count, byte[] there) throws android.system.ErrnoException {
+      OsMemory.mincore(address, count, there);
+    }
+
+    @Implementation
+    protected void mlock(long address, long count) throws android.system.ErrnoException {
+      OsMemory.lock("mlock", address, count);
+    }
+
+    @Implementation
+    protected void munlock(long address, long count) throws android.system.ErrnoException {
+      OsMemory.lock("munlock", address, count);
+    }
+
     @Implementation
     protected String strerror(int errno) {
       return Errnos.text(errno);
@@ -777,7 +808,7 @@ public final class LocalSockets {
     }
 
     /** The size the JVM maps memory in, the host's: 16 KB on Apple Silicon. */
-    private static long hostPage() {
+    static long hostPage() {
       try {
         Class<?> unsafe = Class.forName("sun.misc.Unsafe");
         java.lang.reflect.Field f = unsafe.getDeclaredField("theUnsafe");

@@ -6039,14 +6039,14 @@ libcore.io.Linux	lseek	(Ljava/io/FileDescriptor;JI)J	shadowed-by dev.apksim.Loca
 libcore.io.Linux	lstat	(Ljava/lang/String;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	madvise	(JJI)V	unshadowed	public
 libcore.io.Linux	memfd_create	(Ljava/lang/String;I)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	mincore	(JJ[B)V	unshadowed	public
+libcore.io.Linux	mincore	(JJ[B)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	mkdir	(Ljava/lang/String;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	mkfifo	(Ljava/lang/String;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	mlock	(JJ)V	unshadowed	public
-libcore.io.Linux	mmap	(JJIILjava/io/FileDescriptor;J)J	unshadowed	public
-libcore.io.Linux	msync	(JJI)V	unshadowed	public
-libcore.io.Linux	munlock	(JJ)V	unshadowed	public
-libcore.io.Linux	munmap	(JJ)V	unshadowed	public
+libcore.io.Linux	mlock	(JJ)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	mmap	(JJIILjava/io/FileDescriptor;J)J	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	msync	(JJI)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	munlock	(JJ)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	munmap	(JJ)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	nativeGetegid	()I	unshadowed	internal
 libcore.io.Linux	nativeGeteuid	()I	unshadowed	internal
 libcore.io.Linux	nativeGetgid	()I	unshadowed	internal

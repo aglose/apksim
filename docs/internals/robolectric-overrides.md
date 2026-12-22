@@ -104,6 +104,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     thread is interrupted; `Descriptors.uninterruptible` turns that off (a cancelled job's `FileUtils.copy` closed the app's descriptor). A beamed app's `statvfs` is `StatFs`' made-up disk
     (storage-and-device.md). `OsFilesTest`. Not done: `st_blocks` is the size's (a sparse file looks full), `posix_fallocate` sets the length but no blocks aside, `sendfile` to
     an `O_APPEND` file works (EINVAL on a device), group and other bits stay the host's (as for `chmod`), and `Os.link` is allowed (SELinux refuses an app hard links).
+  - `libcore.io.Linux.mmap`, `munmap`, `msync`, `mincore`, `mlock` and `munlock` (`OsMemory`; issue 1172): the host's calls through `Libc`, so the address is
+    good for native code. They answered 0 and did nothing, and native code given that address crashed. A Mac's flags are translated; `mincore`, which has no error there for
+    memory that is not mapped, asks `msync` first. `MAP_FIXED` is EINVAL outside what the app mapped with `Os.mmap` and has not unmapped: anywhere else
+    it would be over the JVM's memory. `munmap` is passed on whatever the address, as native code's is (the memory may be native code's); a wrong one takes the JVM's away as a
+    device's takes ART's. A `mincore` array too short is EFAULT (AOSP writes past its end). Pages are the host's. `OsMemoryTest`. Not done: `madvise` (hidden;
+    nothing happens), executable mappings, and `SharedMemory` and `FileChannel.map`, which have their own.
   - `libcore.io.Linux.setxattr`, with `getxattr`, `listxattr` and `removexattr`: `user.` attributes, kept on the host's file through the JDK
     (macOS's and Linux's own, named alike), with the kernel's answers for flags, names and other namespaces (native.md, the same rules for native code). Before, nothing was kept, and
     `getxattr` and `listxattr` were null. Names under `user.apksim.` are apksim's (`markPushed`): not listed, ENODATA, and EPERM to set. EOPNOTSUPP where the host's file system has no attributes. Not done: external storage takes
@@ -434,9 +440,9 @@ Public API that still fails so, seen in a probe of 2026-12-21, no issue yet:
 - `android.util.TimeUtils.getTimeZone` and `getTimeZoneIdsForCountryCode`: `com.android.i18n.util.Log`, reporting that the
   time zone module's files are missing. The log alone would not help: without the files `android.text.format.Time` fails
   too, in its constructor (NullPointerException in `com.android.i18n.timezone.ZoneInfoDb`). Nor would the files alone:
-  `ZoneInfoDb` maps `tzdata` with `Os.mmap`, which is unshadowed and answers 0, and reads the mapping through the `peek`
+  `ZoneInfoDb` maps `tzdata` with `Os.mmap`, which works (`OsMemory`), but reads the mapping through the `peek`
   natives of `com.android.i18n.timezone.internal.Memory`, whose 22 have no answer (read in the bytecode, not run). It
-  needs all three: the files, a mapping, and those natives (or a `MemoryMappedFile` and iterator on a ByteBuffer).
+  needs both: the files, and those natives (or a `MemoryMappedFile` and iterator on a ByteBuffer).
 
 `com.android.org.conscrypt.NativeCrypto` has the most such methods, and the probe found no public API that gets to one:
 `X509TrustManagerExtensions` and `SSLSockets` are shadowed; `SSLEngines` takes Conscrypt's engines only, and those here are
