@@ -12,11 +12,13 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static __thread char err[256];
 #define FAIL(...) do { snprintf(err, sizeof err, __VA_ARGS__); return err; } while (0)
@@ -401,6 +403,210 @@ static const char *software(JNIEnv *env, jobject surface, int rgbx) {
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_software(JNIEnv *env, jobject self, jobject surface, jboolean rgbx) {
   (void)self;
   return (*env)->NewStringUTF(env, software(env, surface, rgbx));
+}
+
+// One Surface is one window however often it is asked for: the same pointer, and a size or format set through one
+// reference is the other's. Destroying the EGL surface on it gives it its own back (AOSP's Surface::disconnect), but not
+// the last use of a reference.
+static const char *same_window(JNIEnv *env, jobject surface) {
+  ANativeWindow *a = ANativeWindow_fromSurface(env, surface), *b = ANativeWindow_fromSurface(env, surface);
+  if (!a || !b) FAIL("ANativeWindow_fromSurface returned NULL");
+  if (a != b) FAIL("two ANativeWindow_fromSurface calls for one Surface gave two windows");
+  int width = ANativeWindow_getWidth(a), height = ANativeWindow_getHeight(a), own = ANativeWindow_getFormat(a);
+  if (ANativeWindow_setBuffersGeometry(a, 40, 30, WINDOW_FORMAT_RGB_565)) FAIL("ANativeWindow_setBuffersGeometry failed");
+  ANativeWindow_release(a);
+  if (ANativeWindow_getWidth(b) != 40 || ANativeWindow_getHeight(b) != 30) FAIL("the window is %dx%d, not 40x30, once one reference is released", ANativeWindow_getWidth(b), ANativeWindow_getHeight(b));
+  if (ANativeWindow_getFormat(b) != WINDOW_FORMAT_RGB_565) FAIL("the window's format is %d, not 565, once one reference is released", ANativeWindow_getFormat(b));
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  const char *bad = egl_open(&e);
+  if (bad) return bad;
+  EGLint w = 0, h = 0;
+  EGLSurface egl = eglCreateWindowSurface(e.display, e.config, b, NULL);
+  if (egl == EGL_NO_SURFACE || !eglQuerySurface(e.display, egl, EGL_WIDTH, &w) || !eglQuerySurface(e.display, egl, EGL_HEIGHT, &h)) FAIL("no window surface: 0x%x", eglGetError());
+  if (w != 40 || h != 30) FAIL("the surface is %dx%d, not 40x30", w, h);
+  egl_close(&e, egl);
+  w = ANativeWindow_getWidth(b), h = ANativeWindow_getHeight(b);
+  if (w != width || h != height) FAIL("the window is %dx%d after eglDestroySurface, its own size is %dx%d", w, h, width, height);
+  if (ANativeWindow_getFormat(b) != own) FAIL("the window's format is %d after eglDestroySurface, its own is %d", ANativeWindow_getFormat(b), own);
+  ANativeWindow_release(b);
+  return "ok";
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_sameWindow(JNIEnv *env, jobject self, jobject surface) {
+  (void)self;
+  return (*env)->NewStringUTF(env, same_window(env, surface));
+}
+
+// Two EGL surfaces on one window, as when the next one is made while the last one's frame is still being shown: the first
+// one's end takes nothing from the second. A device refuses the second (EGL_BAD_ALLOC), which is as good.
+static const char *two_surfaces(JNIEnv *env, jobject surface) {
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
+  int own_width = ANativeWindow_getWidth(native), own_format = ANativeWindow_getFormat(native);
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  const char *bad = egl_open(&e);
+  if (bad) return bad;
+  const char *r = "ok";
+  EGLSurface first = eglCreateWindowSurface(e.display, e.config, native, NULL), second = eglCreateWindowSurface(e.display, e.config, native, NULL);
+  EGLint error = eglGetError();
+  if (first == EGL_NO_SURFACE || (second == EGL_NO_SURFACE && error != EGL_BAD_ALLOC)) {
+    snprintf(err, sizeof err, "no window surface: 0x%x", error);
+    r = err;
+  }
+  if (second != EGL_NO_SURFACE) {
+    ANativeWindow_setBuffersGeometry(native, 40, 30, WINDOW_FORMAT_RGB_565);
+    eglDestroySurface(e.display, first);
+    int width = ANativeWindow_getWidth(native), format = ANativeWindow_getFormat(native);
+    if (width != 40 || format != WINDOW_FORMAT_RGB_565) {
+      snprintf(err, sizeof err, "the window is %d wide with format %d once the first surface is gone", width, format);
+      r = err;
+    }
+  }
+  egl_close(&e, second == EGL_NO_SURFACE ? first : second);
+  int width = ANativeWindow_getWidth(native), format = ANativeWindow_getFormat(native);
+  if (!strcmp(r, "ok") && (width != own_width || format != own_format)) {
+    snprintf(err, sizeof err, "the window is %d wide with format %d once both are gone, not %d and %d", width, format, own_width, own_format);
+    r = err;
+  }
+  ANativeWindow_release(native);
+  return r;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_twoSurfaces(JNIEnv *env, jobject self, jobject surface) {
+  (void)self;
+  return (*env)->NewStringUTF(env, two_surfaces(env, surface));
+}
+
+// Threads that each ask for one Surface's window, draw into it and let it go. One of them has its buffer at a time (the
+// others' ANativeWindow_lock fails, as on a device), and nobody's window or pictures go while another holds it.
+typedef struct {
+  JavaVM *vm;
+  jobject surface;
+  ANativeWindow *native;
+  atomic_int inside, posted;
+  _Atomic(const char *) bad;
+} Shared;
+
+static void *share(void *arg) {
+  Shared *s = arg;
+  JNIEnv *env;
+  if ((*s->vm)->AttachCurrentThread(s->vm, &env, NULL)) return NULL;
+  for (int i = 0; i < 400 && !atomic_load(&s->bad); i++) {
+    ANativeWindow *native = ANativeWindow_fromSurface(env, s->surface);
+    ANativeWindow_Buffer buffer;
+    if (!native || (s->native && native != s->native)) {
+      atomic_store(&s->bad, "ANativeWindow_fromSurface gave another window");
+    } else if (!ANativeWindow_lock(native, &buffer, NULL)) {
+      if (atomic_fetch_add(&s->inside, 1)) atomic_store(&s->bad, "two threads had the window's buffer");
+      for (int y = 0; y < buffer.height; y++) memset((uint8_t *)buffer.bits + (size_t)y * buffer.stride * 4, 255, (size_t)buffer.width * 4);
+      atomic_fetch_sub(&s->inside, 1);
+      if (ANativeWindow_unlockAndPost(native)) atomic_store(&s->bad, "ANativeWindow_unlockAndPost failed");
+      atomic_fetch_add(&s->posted, 1);
+    }
+    if (native) ANativeWindow_release(native);
+  }
+  (*s->vm)->DetachCurrentThread(s->vm);
+  return NULL;
+}
+
+// Once with a reference held all the time, and once with none, when a thread's may be the last while another asks.
+static const char *shared(JNIEnv *env, jobject surface) {
+  Shared s = {.surface = (*env)->NewGlobalRef(env, surface)};
+  (*env)->GetJavaVM(env, &s.vm);
+  ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
+  if (!native || ANativeWindow_setBuffersGeometry(native, 32, 24, WINDOW_FORMAT_RGBA_8888)) FAIL("no window");
+  for (int held = 1; held >= 0; held--) {
+    s.native = held ? native : NULL;
+    if (!held) ANativeWindow_release(native);
+    pthread_t threads[4];
+    for (int i = 0; i < 4; i++) if (pthread_create(&threads[i], NULL, share, &s)) FAIL("no thread");
+    for (int i = 0; i < 4; i++) pthread_join(threads[i], NULL);
+  }
+  (*env)->DeleteGlobalRef(env, s.surface);
+  if (atomic_load(&s.bad)) return atomic_load(&s.bad);
+  if (atomic_load(&s.posted) < 10) FAIL("only %d of 3200 frames were posted", atomic_load(&s.posted));
+  return "ok";
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_shared(JNIEnv *env, jobject self, jobject surface) {
+  (void)self;
+  return (*env)->NewStringUTF(env, shared(env, surface));
+}
+
+// A surface that another thread destroys while its last frame is being shown, just after the window changed size: the
+// swap that was under way succeeds and leaves no error behind. [frames] times, "ok N": N swaps were under way.
+typedef struct {
+  ANativeWindow *native;
+  EGLDisplay display;
+  _Atomic(EGLSurface) surface;
+  atomic_int swapping, swapped;
+  int frames, met;
+  char error[256];
+} Destroyed;
+
+static void *swap_destroyed(void *arg) {
+  Destroyed *d = arg;
+  Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
+  const char *bad = egl_open(&e);
+  d->display = e.display;
+  for (int i = 0; i < d->frames && !bad; i++) {
+    ANativeWindow_setBuffersGeometry(d->native, 1024, 1024, 0);
+    EGLSurface egl = eglCreateWindowSurface(e.display, e.config, d->native, NULL);
+    if (egl == EGL_NO_SURFACE || !eglMakeCurrent(e.display, egl, egl, e.context)) {
+      bad = "no window surface";
+      break;
+    }
+    draw_quarters(1024, 1024, 1);
+    glFinish();
+    eglGetError();
+    atomic_store(&d->surface, egl);
+    atomic_store(&d->swapping, i + 1);
+    EGLBoolean ok = eglSwapBuffers(e.display, egl);
+    EGLint error = eglGetError();
+    atomic_store(&d->swapped, i + 1);
+    // One that began after eglDestroySurface has no surface to show, which is the caller's error.
+    if (ok ? error != EGL_SUCCESS : error != EGL_BAD_SURFACE) {
+      snprintf(d->error, sizeof d->error, "frame %d: eglSwapBuffers returned %d and left error 0x%x", i, ok, error);
+      break;
+    }
+    draw_quarters(1024, 1024, 1);  // still current here: legal, and shown nowhere
+    glFinish();
+    while (atomic_load(&d->surface)) sched_yield();
+    eglMakeCurrent(e.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  }
+  if (bad) snprintf(d->error, sizeof d->error, "%s (error 0x%x)", bad, eglGetError());
+  atomic_store(&d->swapping, -1);
+  egl_close(&e, EGL_NO_SURFACE);
+  return NULL;
+}
+
+static const char *destroyed_while_swapping(JNIEnv *env, jobject surface, int frames) {
+  static char result[64];
+  Destroyed d = {.frames = frames};
+  d.native = ANativeWindow_fromSurface(env, surface);
+  if (!d.native) FAIL("ANativeWindow_fromSurface returned NULL");
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, swap_destroyed, &d)) FAIL("no thread");
+  for (int i = 1; i <= frames; i++) {
+    int at;
+    while ((at = atomic_load(&d.swapping)) >= 0 && at < i) sched_yield();
+    if (at < 0) break;
+    nanosleep(&(struct timespec){0, (i % 8) * 100000}, NULL);  // somewhere in the swap
+    ANativeWindow_setBuffersGeometry(d.native, 1100, 1100, 0);
+    eglDestroySurface(d.display, atomic_load(&d.surface));
+    if (atomic_load(&d.swapped) < i) d.met++;
+    atomic_store(&d.surface, EGL_NO_SURFACE);
+  }
+  pthread_join(thread, NULL);
+  ANativeWindow_release(d.native);
+  if (d.error[0]) FAIL("%s", d.error);
+  snprintf(result, sizeof result, "ok %d", d.met);
+  return result;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_destroyedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint frames) {
+  (void)self;
+  return (*env)->NewStringUTF(env, destroyed_while_swapping(env, surface, frames));
 }
 
 // A render thread, as an engine's: frames of draw_quarters with a white bar that moves a pixel a frame, one

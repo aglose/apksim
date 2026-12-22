@@ -58,7 +58,7 @@ typedef struct {
 // ---------------------------------------------------------------- Java (dev.apksim.NativeWindows)
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface, m_java_windows, m_display_ended;
+static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface, m_java_windows, m_display_ended, m_id;
 
 void nativegl_init(void *jenv) {
   JNIEnv *env = jenv;
@@ -81,6 +81,7 @@ void nativegl_init(void *jenv) {
   m_surface = !m_bgra ? NULL : (*env)->GetStaticMethodID(env, c, "surface", "(Ljava/lang/Object;)Landroid/view/Surface;");
   m_java_windows = !m_surface ? NULL : (*env)->GetStaticMethodID(env, c, "javaWindows", "(J)Ljava/lang/Object;");
   m_display_ended = !m_java_windows ? NULL : (*env)->GetStaticMethodID(env, c, "displayEnded", "(Ljava/lang/Object;)V");
+  m_id = !m_display_ended ? NULL : (*env)->GetStaticMethodID(env, c, "id", "(Ljava/lang/Object;)J");
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionDescribe(env);
     return;
@@ -272,13 +273,17 @@ int nativegl_binds(const char *name) {
 // ---------------------------------------------------------------- windows
 typedef struct Window {
   struct Window *next;
-  _Atomic int refs;
+  int refs;      // under `lock`: a window whose last one is gone is no longer in the list
   jobject java;  // global reference to the NativeWindows.Window
-  int format;  // WINDOW_FORMAT_* as setBuffersGeometry set it, 0: as the Surface's view has it now
+  jlong id;      // its number (NativeWindows.id): two references to one Window have the same
+  // Under `lock` too, as several threads may each have a reference:
+  int format;  // WINDOW_FORMAT_* as setBuffersGeometry or an EGL surface set it, 0: as the Surface's view has it now
   int fixed_w, fixed_h;  // setBuffersGeometry's size, 0: the window's own
+  int surfaces;          // the EGL surfaces on it that have not ended
   // ANativeWindow_lock's buffer, in the app's byte order, and what is posted of it (the Bitmap's order).
   uint8_t *bits, *posted;
-  int bits_w, bits_h, bits_format, locked;
+  int bits_w, bits_h, bits_format;
+  enum { W_FREE, W_LOCKED, W_BUSY } state;  // under `lock`: of the buffer; W_BUSY while ANativeWindow_lock or unlockAndPost runs
   jobject posted_buffer;  // global reference to a direct ByteBuffer over `posted`
 } Window;  // ANativeWindow
 
@@ -287,7 +292,7 @@ typedef struct WinSurface {
   int refs;  // under `lock`: one while it is in the list, one for each call that uses it
   EGLDisplay display;
   EGLConfig config;
-  EGLSurface pbuffer;
+  EGLSurface pbuffer;  // NULL once the display has ended, and the pbuffer with it
   Window *window;  // a reference of ours
   int w, h;
   uint8_t *pixels;  // the frame read back, top row first
@@ -355,16 +360,21 @@ static void window_size(Window *w, int *width, int *height) {
     }
     let_go(env, app);
   }
+  pthread_mutex_lock(&lock);
   if (w->fixed_w > 0 && w->fixed_h > 0) {
     *width = w->fixed_w;
     *height = w->fixed_h;
   }
+  pthread_mutex_unlock(&lock);
 }
 
 // The format of the window's next buffer.
 static int window_format(Window *w) {
-  JNIEnv *env = w->format ? NULL : env_for_call();
-  if (!env) return w->format ? w->format : WINDOW_FORMAT_RGBA_8888;
+  pthread_mutex_lock(&lock);
+  int set = w->format;
+  pthread_mutex_unlock(&lock);
+  JNIEnv *env = set ? NULL : env_for_call();
+  if (!env) return set ? set : WINDOW_FORMAT_RGBA_8888;
   jthrowable app = hold(env);
   jvalue a[1] = {{.l = w->java}};
   int format = (*env)->CallStaticIntMethodA(env, helper, m_format, a);
@@ -388,41 +398,66 @@ static uint64_t post(JNIEnv *env, Window *w, jobject buffer, int width, int heig
   return threw(env, "ANativeWindow") || pace < 0 ? 0 : (uint64_t)pace;
 }
 
+// One Surface is one window for as long as a reference to it is held, as on a device, where the pointer is the Surface's
+// own: engines compare it, and a size or format set through one reference is the other's. NativeWindows.open gives the
+// same Window for it, which has a number to compare: IsSameObject under `lock` would wait for a collection.
 static Window *w_from_surface(JNIEnv *env, jobject surface) {
   if (!env || !surface || !helper) return NULL;
   jthrowable app = hold(env);
   jvalue a[1] = {{.l = surface}};
   jobject java = (*env)->CallStaticObjectMethodA(env, helper, m_open, a);
-  Window *w = threw(env, "ANativeWindow_fromSurface") || !java ? NULL : calloc(1, sizeof *w);
-  if (w) w->java = (*env)->NewGlobalRef(env, java);
+  if (threw(env, "ANativeWindow_fromSurface")) java = NULL;
+  Window *w = java ? calloc(1, sizeof *w) : NULL, *same = NULL;
+  a[0].l = java;
+  if (w) {
+    w->java = (*env)->NewGlobalRef(env, java);
+    w->id = (*env)->CallStaticLongMethodA(env, helper, m_id, a);
+    w->refs = 1;
+    threw(env, "ANativeWindow_fromSurface");
+    pthread_mutex_lock(&lock);
+    for (same = windows; same && same->id != w->id;) same = same->next;
+    if (same) {
+      same->refs++;
+    } else {
+      w->next = windows;
+      windows = w;
+    }
+    pthread_mutex_unlock(&lock);
+  }
+  if (java && (same || !w)) {  // `open` counted this call: `same` has its own
+    (*env)->CallStaticVoidMethodA(env, helper, m_close, a);
+    threw(env, "ANativeWindow_fromSurface");
+  }
+  if (same) {
+    (*env)->DeleteGlobalRef(env, w->java);
+    free(w);
+    w = same;
+  }
   if (java) (*env)->DeleteLocalRef(env, java);
   let_go(env, app);
-  if (!w || !w->java) {
-    free(w);
-    return NULL;
-  }
-  atomic_store(&w->refs, 1);
+  return w;
+}
+
+// Another reference to the window [p] is, or NULL when it is none.
+static Window *window_use(void *p) {
   pthread_mutex_lock(&lock);
-  w->next = windows;
-  windows = w;
+  Window *w = windows;
+  while (w && w != p) w = w->next;
+  if (w) w->refs++;
   pthread_mutex_unlock(&lock);
   return w;
 }
 
-static void w_acquire(Window *w) {
-  if (window_find(w)) atomic_fetch_add(&w->refs, 1);
-}
+static void w_acquire(Window *w) { window_use(w); }
 
 static void w_release(Window *w) {
-  if (!window_find(w) || atomic_fetch_sub(&w->refs, 1) != 1) return;
   pthread_mutex_lock(&lock);
-  for (Window **l = &windows; *l; l = &(*l)->next) {
-    if (*l == w) {
-      *l = w->next;
-      break;
-    }
-  }
+  Window **l = &windows;
+  while (*l && *l != w) l = &(*l)->next;
+  int last = *l && !--w->refs;
+  if (last) *l = w->next;
   pthread_mutex_unlock(&lock);
+  if (!last) return;
   JNIEnv *env = env_for_call();
   if (env) {
     jthrowable app = hold(env);
@@ -456,16 +491,26 @@ static int32_t w_format(Window *w) { return window_find(w) ? window_format(w) : 
 
 static int32_t w_set_geometry(Window *w, int32_t width, int32_t height, int32_t format) {
   if (!window_find(w) || width < 0 || height < 0) return -EINVAL;
+  pthread_mutex_lock(&lock);
   // Both or neither, as libnativewindow: a size of 0 is the window's own again.
   w->fixed_w = width && height ? width : 0;
   w->fixed_h = width && height ? height : 0;
   // 0 is the Surface's own again.
   if (!format || format == WINDOW_FORMAT_RGBA_8888 || format == WINDOW_FORMAT_RGBX_8888 || format == WINDOW_FORMAT_RGB_565) w->format = format;
+  pthread_mutex_unlock(&lock);
   return 0;
 }
 
-static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
-  if (!window_find(w) || !out || w->locked) return -EINVAL;
+// The window's buffer goes from one state to another, if it is in the first: one thread at a time has it.
+static int w_turn(Window *w, int from, int to) {
+  pthread_mutex_lock(&lock);
+  int was = w->state;
+  if (was == from) w->state = to;
+  pthread_mutex_unlock(&lock);
+  return was == from;
+}
+
+static int32_t w_take(Window *w, WindowBuffer *out, void *dirty) {
   int width, height;
   window_size(w, &width, &height);
   if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return -EINVAL;
@@ -490,7 +535,6 @@ static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
     w->bits_h = height;
     w->bits_format = format;
   }
-  w->locked = 1;
   out->width = width;
   out->height = height;
   out->stride = width;
@@ -503,6 +547,13 @@ static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
     r[3] = height;
   }
   return 0;
+}
+
+static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
+  if (!window_find(w) || !out || !w_turn(w, W_FREE, W_BUSY)) return -EINVAL;
+  int32_t r = w_take(w, out, dirty);
+  w_turn(w, W_BUSY, r ? W_FREE : W_LOCKED);
+  return r;
 }
 
 static int32_t w_post(JNIEnv *env, Window *w) {
@@ -542,13 +593,12 @@ static int32_t w_post(JNIEnv *env, Window *w) {
 }
 
 static int32_t w_unlock_and_post(Window *w) {
-  if (!window_find(w) || !w->locked) return -EINVAL;
-  w->locked = 0;
+  if (!window_find(w) || !w_turn(w, W_LOCKED, W_BUSY)) return -EINVAL;
   JNIEnv *env = env_for_call();
-  if (!env) return -EINVAL;
   jthrowable app = hold(env);
-  int32_t r = w_post(env, w);
+  int32_t r = env ? w_post(env, w) : -EINVAL;
   let_go(env, app);
+  w_turn(w, W_BUSY, W_FREE);
   return r;
 }
 
@@ -696,19 +746,23 @@ static EGLSurface pbuffer(EGLDisplay display, EGLConfig config, int w, int h) {
 static EGLSurface e_create_window_surface(EGLDisplay display, EGLConfig config, void *native, const EGLint *attributes) {
   (void)attributes;  // EGL_RENDER_BUFFER, a colour space: the pbuffer has a back buffer in sRGB
   if (!ready()) return NULL;
-  Window *w = window_find(native);
+  Window *w = window_use(native);  // the surface's reference
   if (!w) return fail(EGL_BAD_NATIVE_WINDOW), NULL;
   int width, height;
   window_size(w, &width, &height);
-  if (width <= 0 || height <= 0) return fail(EGL_BAD_NATIVE_WINDOW), NULL;
-  WinSurface *ws = calloc(1, sizeof *ws);
-  if (!ws) return fail(EGL_BAD_ALLOC), NULL;
+  WinSurface *ws = width > 0 && height > 0 ? calloc(1, sizeof *ws) : NULL;
+  if (!ws) {
+    w_release(w);
+    return fail(width > 0 && height > 0 ? EGL_BAD_ALLOC : EGL_BAD_NATIVE_WINDOW), NULL;
+  }
   ws->pbuffer = LOCKED(pbuffer(display, config, width, height));
   if (!ws->pbuffer) {  // the library's error stands
+    w_release(w);
     free(ws);
     return NULL;
   }
-  config_format(display, config, &w->format);  // the window's while the surface is there, as Android's libEGL has it
+  int format = 0;
+  config_format(display, config, &format);
   ws->display = display;
   ws->config = config;
   ws->window = w;
@@ -716,8 +770,9 @@ static EGLSurface e_create_window_surface(EGLDisplay display, EGLConfig config, 
   ws->h = height;
   ws->interval = 1;
   ws->refs = 1;
-  atomic_fetch_add(&w->refs, 1);
   pthread_mutex_lock(&lock);
+  if (format) w->format = format;  // the window's while the surface is there, as Android's libEGL has it
+  w->surfaces++;
   ws->next = surfaces;
   surfaces = ws;
   pthread_mutex_unlock(&lock);
@@ -737,21 +792,29 @@ static void surface_buffers_free(JNIEnv *env, WinSurface *ws) {
   ws->buffer_w = ws->buffer_h = 0;
 }
 
-static void surface_done(WinSurface *ws) {
+// The end of one use of [ws]. The last one frees it, whichever thread's it is, and its pbuffer with it: a swap may have
+// put a new one there since eglDestroySurface (follow_window). The library keeps a surface that is current somewhere until
+// it is not. A window with no other EGL surface then has its own size and format again, as AOSP's Surface::disconnect
+// leaves it: the next surface on it may be there already, while the last one's frame is still being shown.
+static EGLBoolean surface_done(WinSurface *ws) {
+  Window *w = ws->window;
   pthread_mutex_lock(&lock);
   int left = --ws->refs;
+  if (!left && !--w->surfaces) w->fixed_w = w->fixed_h = w->format = 0;
   pthread_mutex_unlock(&lock);
-  if (left) return;
+  if (left) return EGL_TRUE;
+  EGLBoolean r = ws->pbuffer ? LOCKED(real.DestroySurface(ws->display, ws->pbuffer)) : EGL_TRUE;
   surface_buffers_free(env_for_call(), ws);
-  ws->window->format = 0;
-  w_release(ws->window);
+  w_release(w);
   free(ws);
+  return r;
 }
 
-// The library destroys the pbuffers with the display. What is ours goes when no call uses it.
+// The library destroys the pbuffers with the display, under gles_lock. What is ours goes when no call uses it.
 void *nativegl_surfaces_end(void) {
   pthread_mutex_lock(&lock);
   WinSurface *all = surfaces;
+  for (WinSurface *ws = all; ws; ws = ws->next) ws->pbuffer = NULL;
   surfaces = NULL;
   pthread_mutex_unlock(&lock);
   return all;
@@ -768,13 +831,10 @@ static EGLBoolean e_destroy_surface(EGLDisplay display, EGLSurface surface) {
   pthread_mutex_lock(&lock);
   WinSurface **l = &surfaces;
   while (*l && *l != surface) l = &(*l)->next;
-  WinSurface *ws = surface ? *l : NULL;
+  WinSurface *ws = surface && *l && (*l)->display == display ? *l : NULL;  // another display's answer is the library's
   if (ws) *l = ws->next;
   pthread_mutex_unlock(&lock);
-  // The library keeps a surface that is current somewhere until it is not. What is ours goes when no call uses it.
-  EGLBoolean r = LOCKED(real.DestroySurface(display, ws ? ws->pbuffer : surface));
-  if (ws) surface_done(ws);
-  return r;
+  return ws ? surface_done(ws) : LOCKED(real.DestroySurface(display, surface));
 }
 
 static EGLBoolean e_query_surface(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint *value) {
@@ -928,6 +988,10 @@ static void follow_window(WinSurface *ws) {
   window_size(ws->window, &width, &height);
   if (width <= 0 || height <= 0 || (width == ws->w && height == ws->h)) return;
   gles_lock();
+  if (!ws->pbuffer) {  // the display has ended since the frame was read
+    gles_unlock();
+    return;
+  }
   EGLSurface fresh = pbuffer(ws->display, ws->config, width, height);
   if (fresh) {
     EGLSurface old = ws->pbuffer, read = real.GetCurrentSurface(EGL_READ);
@@ -949,7 +1013,7 @@ static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
   WinSurface *ws = surface_use(surface);
   if (!ws) return LOCKED(real.SwapBuffers(display, surface));
   EGLBoolean r = EGL_TRUE;
-  if (!gles_current() || real.GetCurrentSurface(EGL_DRAW) != ws->pbuffer) {
+  if (!gles_current() || !ws->pbuffer || real.GetCurrentSurface(EGL_DRAW) != ws->pbuffer) {
     r = fail(EGL_BAD_SURFACE);
   } else {
     JNIEnv *env = env_for_call();

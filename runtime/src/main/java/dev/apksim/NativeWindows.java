@@ -47,6 +47,10 @@ final class NativeWindows {
     // One being filled, the one the view shows, and the last two it recorded (VideoSurfaces).
     private final Bitmap[] pool = new Bitmap[4];
     private int next;
+    /** For nativegl.c to tell one from another without a call of Java. */
+    final long id = ++ids;  // under OPEN
+    private static long ids;
+    private int opened;  // under OPEN: calls of open less those of close
 
     Window(Surface surface, SurfaceTexture texture) {
       this.surface = surface;
@@ -54,12 +58,29 @@ final class NativeWindows {
     }
   }
 
-  /** A window for [surface], or null for one that is released or null (ANativeWindow_fromSurface's NULL). */
+  /** The windows native code holds references to; nativegl.c's `windows`. */
+  private static final java.util.ArrayList<Window> OPEN = new java.util.ArrayList<>();
+
+  /**
+   * The window of [surface], or null for one that is released or null (ANativeWindow_fromSurface's NULL): the one native
+   * code already has, when it holds a reference, unless the Surface has been made another's since. Each call is ended by
+   * one of close.
+   */
   static Object open(Surface surface) {
     if (surface == null || !surface.isValid()) return null;
     SurfaceTexture texture = ShadowSimSurface.textureOf(surface);
     if (texture == null) texture = VideoSurfaces.textureOf(surface);
-    return new Window(surface, texture);
+    synchronized (OPEN) {
+      Window w = null;
+      for (Window o : OPEN) if (o.surface == surface && o.texture == texture) w = o;
+      if (w == null) OPEN.add(w = new Window(surface, texture));
+      w.opened++;
+      return w;
+    }
+  }
+
+  static long id(Object window) {
+    return ((Window) window).id;
   }
 
   static Surface surface(Object window) {
@@ -146,11 +167,16 @@ final class NativeWindows {
   }
 
   /**
-   * The window's last reference is gone: its pictures' pixels are freed now (HotSpot does not count them towards a
-   * collection), but for those its view still reads. The last one stays on screen, as on a device.
+   * The end of one open. With the last, no native code has the window: its pictures' pixels are freed now (HotSpot does
+   * not count them towards a collection), but for those its view still reads. The last one stays on screen, as on a
+   * device.
    */
   static void close(Object window) {
     Window w = (Window) window;
+    synchronized (OPEN) {
+      if (--w.opened > 0) return;
+      OPEN.remove(w);
+    }
     synchronized (w) {
       for (int i = 0; i < w.pool.length; i++) {
         if (w.pool[i] != null) VideoSurfaces.retire(w.pool[i]);

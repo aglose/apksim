@@ -31,6 +31,21 @@ object EglFixture {
   /** One 32x24 frame drawn in software (ANativeWindow_lock, unlockAndPost): green with the top left quarter red. [rgbx]: into RGBX_8888. */
   external fun software(surface: Surface, rgbx: Boolean = false): String
 
+  /** One Surface asked for twice is one window, until its last reference; its size and format are its own again after its EGL surface. */
+  external fun sameWindow(surface: Surface): String
+
+  /** Two EGL surfaces on one window: it keeps the size and format it was given until both are gone. */
+  external fun twoSurfaces(surface: Surface): String
+
+  /** Four threads ask for [surface]'s window, draw into it in software and release it, many times. */
+  external fun shared(surface: Surface): String
+
+  /**
+   * [frames] surfaces, each destroyed by another thread during its eglSwapBuffers, just after the window changed size:
+   * "ok N", N of them met the swap under way.
+   */
+  external fun destroyedWhileSwapping(surface: Surface, frames: Int): String
+
   /**
    * Two users of the EGL display: one's eglTerminate leaves the other's context and window surface working, "ok". With
    * [last] the other then leaves them behind, and they must be gone: only where nobody else in the process has the

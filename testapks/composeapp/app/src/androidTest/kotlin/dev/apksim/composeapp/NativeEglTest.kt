@@ -190,6 +190,23 @@ class NativeEglTest {
     assertTrue("$thrown", thrown is IllegalStateException && thrown.message == "the app's own")
   }
 
+  // ANativeWindow_fromSurface twice on one Surface: one window, whose size and format both references see.
+  @Test fun aSurfaceAskedForTwiceIsOneWindow() = onTexture { _, surface -> assertEquals("ok", EglFixture.sameWindow(surface)) }
+
+  // The next EGL surface of a window may be made before the last one is gone (a device refuses it, or has the same).
+  @Test fun aWindowKeepsItsSizeForTheSurfaceThatIsLeft() = onTexture { _, surface -> assertEquals("ok", EglFixture.twoSurfaces(surface)) }
+
+  // Threads that each ask for the window, draw into it and let it go: one window, and one of them has its buffer at a time.
+  @Test fun aWindowIsSharedByThreads() = onTexture { _, surface -> assertEquals("ok", EglFixture.shared(surface)) }
+
+  // eglDestroySurface on another thread while a frame is shown and the window has changed size. Which moment of the swap
+  // it meets is chance, so it is tried many times, and most of them must have met one.
+  @Test fun aSurfaceDestroyedDuringASwapLeavesNoError() = onTexture { _, surface ->
+    val result = EglFixture.destroyedWhileSwapping(surface, 200)
+    assertTrue(result, result.startsWith("ok "))
+    assertTrue("$result of 200 met a swap", result.removePrefix("ok ").toInt() > 20)
+  }
+
   // A render thread, as an engine's: frames until it is stopped, and the surface freed for the next producer.
   @Test fun aRenderThreadDrawsUntilItIsStopped() = onTexture { view, surface ->
     val renderer = EglFixture.start(surface)
