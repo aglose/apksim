@@ -39,9 +39,13 @@ final class Events implements DataClient.OnDataChangedListener, CapabilityClient
     }
 
     void await(String... expected) throws Exception {
+        await(lines, expected);
+    }
+
+    static void await(List<String> lines, String... expected) throws Exception {
         long deadline = System.nanoTime() + 5_000_000_000L;
-        while (lines.size() < expected.length && System.nanoTime() < deadline) Thread.sleep(20);
-        Thread.sleep(100);  // one too many would show
+        while (lines.size() < expected.length && System.nanoTime() < deadline) Waits.pause();
+        for (int i = 0; i < 5; i++) Waits.pause();  // one too many would show
         assertEquals(Arrays.asList(expected), lines);
         lines.clear();
     }

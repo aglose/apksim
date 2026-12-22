@@ -16,9 +16,8 @@ import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.MessageClient;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -32,10 +31,10 @@ import org.junit.runner.RunWith;
 public final class PairedTest {
     private final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     private final String peer = InstrumentationRegistry.getArguments().getString("peer");
-    private final DataClient data = Wearable.getDataClient(context, Waits.OPTIONS);
-    private final MessageClient messages = Wearable.getMessageClient(context, Waits.OPTIONS);
+    private final DataClient data = Wearable.getDataClient(context);
+    private final MessageClient messages = Wearable.getMessageClient(context);
     private final Events events = new Events();
-    private final BlockingQueue<String> answers = new LinkedBlockingQueue<>();
+    private final Queue<String> answers = new ConcurrentLinkedQueue<>();
     private final MessageClient.OnMessageReceivedListener answerListener = event -> {
         if (event.getPath().equals("/done")) answers.add(Commands.text(event.getData()));
     };
@@ -56,8 +55,8 @@ public final class PairedTest {
 
     private String onPeer(String command, String... args) throws Exception {
         await(messages.sendMessage(peer, "/do/" + command, Commands.bytes(String.join("\n", args))));
-        String answer = answers.poll(10, TimeUnit.SECONDS);
-        return answer == null ? "no answer" : answer;
+        until("an answer to " + command, () -> !answers.isEmpty());
+        return answers.remove();
     }
 
     @Test
@@ -83,7 +82,7 @@ public final class PairedTest {
 
     @Test
     public void capabilitiesOfThePeer() throws Exception {
-        CapabilityClient capabilities = Wearable.getCapabilityClient(context, Waits.OPTIONS);
+        CapabilityClient capabilities = Wearable.getCapabilityClient(context);
         assertEquals("[phone-1, watch-1]", Events.ids(
                 await(capabilities.getCapability("fixture_app", CapabilityClient.FILTER_REACHABLE)).getNodes()));
         await(capabilities.addListener(events, "play_music"));
@@ -96,6 +95,20 @@ public final class PairedTest {
         await(capabilities.removeListener(events, "play_music"));
         await(capabilities.addLocalCapability("watch_only"));
         assertEquals("[watch-1]", onPeer("get-capability", "watch_only"));
+    }
+
+    /** The events wake the services of both apps, and either can ask the other for an answer. */
+    @Test
+    public void servicesAreWoken() throws Exception {
+        Events.await(SyncService.events, "Nodes created", "Nodes connected phone-1");
+        await(messages.sendMessage(peer, "/service/hi", Commands.bytes("there")));
+        await(data.putDataItem(PutDataRequest.create("/service/item")));
+        await(Wearable.getCapabilityClient(context).addLocalCapability("service_capability"));
+        assertEquals("Nodes created|Nodes connected watch-1|SyncService created|SyncService message /service/hi=there from watch-1"
+                + "|SyncService changed wear://watch-1/service/item|SyncService capability service_capability 1",
+                onPeer("events", "6"));
+        assertEquals("watch-1 asked phone", Commands.text(await(messages.sendRequest(peer, "/rpc/echo", Commands.bytes("phone")))));
+        assertEquals("phone-1 asked watch", onPeer("request", "/rpc/echo", "watch"));
     }
 
     /** A node that connects gets its peer's items, and the peer drops those the node no longer has. */

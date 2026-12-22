@@ -11,9 +11,7 @@ import android.app.Application;
 import android.content.res.Resources;
 import android.os.IBinder;
 import android.os.Parcel;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -112,7 +110,7 @@ final class WearableCapabilities {
   void peerConnected(String peer) {
     synchronized (local) {
       List<String> names = new ArrayList<>();
-      for (String name : local) names.add(Base64.getEncoder().encodeToString(name.getBytes(StandardCharsets.UTF_8)));
+      for (String name : local) names.add(WearablePilot.text(name));
       pilot.sendToNode(peer, "CAP " + peer + " " + pilot.nodeId() + " " + (names.isEmpty() ? "-" : String.join(",", names)));
     }
   }
@@ -125,7 +123,7 @@ final class WearableCapabilities {
   void received(String[] words) {
     Set<String> names = new LinkedHashSet<>();
     if (!words[3].equals("-")) {
-      for (String name : words[3].split(",")) names.add(new String(Base64.getDecoder().decode(name), StandardCharsets.UTF_8));
+      for (String name : words[3].split(",")) names.add(WearablePilot.untext(name));
     }
     peerHas(words[2], names);
   }

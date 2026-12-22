@@ -38,7 +38,7 @@ final class Commands {
         worker.execute(() -> {
             String answer;
             try {
-                answer = call(context, command, args);
+                answer = call(context, event.getSourceNodeId(), command, args);
             } catch (Exception e) {
                 answer = String.valueOf(e);
             }
@@ -46,7 +46,7 @@ final class Commands {
         });
     }
 
-    private static String call(Context context, String command, String[] args) throws Exception {
+    private static String call(Context context, String caller, String command, String[] args) throws Exception {
         DataClient data = Wearable.getDataClient(context);
         CapabilityClient capabilities = Wearable.getCapabilityClient(context);
         switch (command) {
@@ -69,6 +69,14 @@ final class Commands {
             case "get-capability":
                 return Tasks.await(capabilities.getCapability(args[0], CapabilityClient.FILTER_ALL)).getNodes()
                         .stream().map(Node::getId).sorted().collect(Collectors.toList()).toString();
+            case "events": {
+                for (int i = 0; i < 100 && SyncService.events.size() < Integer.parseInt(args[0]); i++) Thread.sleep(50);
+                String events = String.join("|", SyncService.events);
+                SyncService.events.clear();
+                return events;
+            }
+            case "request":
+                return text(Tasks.await(Wearable.getMessageClient(context).sendRequest(caller, args[0], bytes(args[1]))));
             default:
                 throw new IllegalArgumentException(command);
         }

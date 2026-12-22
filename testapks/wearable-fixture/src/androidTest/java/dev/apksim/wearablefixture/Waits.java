@@ -2,23 +2,15 @@ package dev.apksim.wearablefixture;
 
 import static org.junit.Assert.assertTrue;
 
-import android.os.HandlerThread;
+import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.tasks.Task;
-import com.google.android.gms.wearable.Wearable;
 
-/** Waiting for the clients from a test's body, which apksim runs on the main thread: Tasks.await throws there. */
+/**
+ * Waiting for the clients from a test's body. apksim runs that on the main thread, where Tasks.await throws and which the
+ * clients' listeners and the app's services need meanwhile: waitForIdleSync runs what they have posted.
+ */
 final class Waits {
-    private static final HandlerThread callbacks = new HandlerThread("callbacks");
-
-    static {
-        callbacks.start();
-    }
-
-    /** Clients whose listeners are called on a thread of their own, as the main one waits. */
-    static final Wearable.WearableOptions OPTIONS =
-            new Wearable.WearableOptions.Builder().setLooper(callbacks.getLooper()).build();
-
     private Waits() {}
 
     interface Condition {
@@ -29,8 +21,13 @@ final class Waits {
         long deadline = System.nanoTime() + 10_000_000_000L;
         while (!condition.holds()) {
             assertTrue("not within 10 s: " + what, System.nanoTime() < deadline);
-            Thread.sleep(20);
+            pause();
         }
+    }
+
+    static void pause() throws InterruptedException {
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        Thread.sleep(20);
     }
 
     static <T> T await(Task<T> task) throws Exception {

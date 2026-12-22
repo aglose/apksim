@@ -24,6 +24,7 @@ import android.net.Uri;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
+import android.os.UserHandle;
 import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.IOException;
@@ -44,11 +45,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import org.robolectric.shadows.ShadowBinder;
 
 /**
  * Opt-in GMS Wearable pilot for issue #1026 / #1054, built into
@@ -99,6 +102,8 @@ public final class WearablePilot {
   private static final int TX_GET_ALL_CAPABILITIES = 43;
   private static final int TX_ADD_LOCAL_CAPABILITY = 46;
   private static final int TX_REMOVE_LOCAL_CAPABILITY = 47;
+  private static final int TX_SEND_REQUEST = 58;
+  private static final int TX_SEND_REQUEST_WITH_OPTIONS = 59;
   private static final int TX_GET_COMPANION_PACKAGE = 63;
   private static final int TX_GET_NODE_ID = 67;
 
@@ -112,11 +117,14 @@ public final class WearablePilot {
 
   // GMS IWearableListener transaction codes
   private static final int LISTENER_ON_MESSAGE_RECEIVED = 2;
+  private static final int LISTENER_ON_PEER_CONNECTED = 3;
+  private static final int LISTENER_ON_PEER_DISCONNECTED = 4;
 
   private static final List<String> FEATURES = List.of("wear3_oem_companion", "wear_get_node_id", "wearable_services");
 
-  private static final String ACTION_MESSAGE_RECEIVED = "com.google.android.gms.wearable.MESSAGE_RECEIVED";
+  static final String ACTION_MESSAGE_RECEIVED = "com.google.android.gms.wearable.MESSAGE_RECEIVED";
 
+  private static final int STATUS_INTERNAL_ERROR = 8;
   private static final int STATUS_DEVELOPER_ERROR = 10;
   private static final int STATUS_ERROR = 13;
   // WearableStatusCodes.TARGET_NODE_NOT_CONNECTED
@@ -143,6 +151,14 @@ public final class WearablePilot {
           + "5iZBqpknHf1SKMXFh4dd239FJ1jWYfbMDMy3NS5CTMQ2XFI1MvcyUTdZPErjQfTbQe3aDQsQcafEQPD+"
           + "nqActifKZ0Np0IS9L9kR/wbNvyz6ENwPiTrjV2KRkEjH78ZMcUQXg0L3BYHJ3lc69Vs5Ddf9uUGGMYld"
           + "X3WfMBEmh/9iFBDAaTCK";
+
+  /** The largest message: a longer one does not fit the binder call that carries it on a device. */
+  private static final int MAX_MESSAGE_BYTES = 1_040_160;
+
+  /** Whom the app's listeners see calling: a service checks that it is Play services. */
+  private static final int GMS_UID = 10_900;
+  private static final ShadowBinder.CallingIdentity GMS_IDENTITY = ShadowBinder.CallingIdentity.newBuilder()
+      .setUid(GMS_UID).setPid(GMS_UID).setUserHandle(UserHandle.getUserHandleForUid(GMS_UID)).build();
 
   private record PeerNode(String id, String displayName) {}
 
@@ -220,18 +236,21 @@ public final class WearablePilot {
   private static volatile WearablePilot current;
 
   /** Events reach the app's listeners one at a time, in the order they happened. */
-  private final ExecutorService delivery = Executors.newSingleThreadExecutor(r -> {
+  private final ScheduledThreadPoolExecutor delivery = new ScheduledThreadPoolExecutor(1, r -> {
     Thread t = new Thread(r, "apksim-wearable-pilot-delivery");
     t.setDaemon(true);
     return t;
   });
   private final WearableData data;
   private final WearableCapabilities capabilities;
+  private final WearableServices services = new WearableServices(this);
+  private final WearableRequests requests = new WearableRequests(this);
   private final boolean watch;
 
   private WearablePilot(Application app, String nodeId, String nodeDisplayName) {
     this.nodeId = nodeId;
     this.nodeDisplayName = nodeDisplayName;
+    services.of(app);
     this.data = new WearableData(this, app.getClassLoader());
     this.capabilities = new WearableCapabilities(this, app);
     this.watch = app.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH);
@@ -247,6 +266,7 @@ public final class WearablePilot {
     boolean first = pilot == null;
     if (first) current = pilot = create(app);
     WearablePilot installed = pilot;
+    if (!first) pilot.onDeliveryThread(() -> installed.services.of(app));
 
     PackageInfo gmsPkg = syntheticPackage(GMS_PACKAGE, GMS_VERSION_CODE, "24.36.35", GMS_CERTIFICATE);
     PackageInfo vendingPkg = syntheticPackage(VENDING_PACKAGE, 84000000L, "40.0.0", GMS_CERTIFICATE);
@@ -302,6 +322,7 @@ public final class WearablePilot {
     pi.signatures = new Signature[] {new Signature(Base64.getDecoder().decode(certB64))};
     ApplicationInfo ai = new ApplicationInfo();
     ai.packageName = pkg;
+    ai.uid = GMS_UID;
     ai.enabled = true;
     ai.flags = ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_SYSTEM;
     pi.applicationInfo = ai;
@@ -399,7 +420,7 @@ public final class WearablePilot {
     WireOut out = peerOut;
     if (out != null) out.awaitEnd(200);
     for (SocketChannel ch : openChannels) closeQuietly(ch);
-    delivery.shutdown();
+    delivery.shutdownNow();
     if (ownedUnixSocket != null) {
       try {
         Files.deleteIfExists(ownedUnixSocket);
@@ -476,6 +497,7 @@ public final class WearablePilot {
           nodeWriters.put(id, sender);
         }
         if (added) {
+          nodeChanged(id, LISTENER_ON_PEER_CONNECTED);
           capabilities.peerConnected(id);
           data.peerConnected(id);
         }
@@ -488,7 +510,7 @@ public final class WearablePilot {
         nodeWriters.remove(id);
         return true;
       }
-      case "MSG", "PUT", "DEL", "OWN", "CAP" -> {
+      case "MSG", "REQ", "RSP", "PUT", "DEL", "OWN", "CAP" -> {
         // KIND <targetNode> <sourceNode> <fields>...
         if (parts.length < 4) return false;
         // A connection speaks for its own node only: one turned away for its id would else change that node's items.
@@ -498,6 +520,7 @@ public final class WearablePilot {
           try {
             switch (parts[0]) {
               case "MSG" -> receiveMessage(parts);
+              case "REQ", "RSP" -> requests.received(line.split(" "));
               case "CAP" -> capabilities.received(parts);
               default -> data.received(line.split(" "));
             }
@@ -520,7 +543,20 @@ public final class WearablePilot {
   }
 
   private void disconnected(String id) {
-    if (connectedPeers.remove(id) != null) capabilities.peerDisconnected(id);
+    if (connectedPeers.remove(id) == null) return;
+    capabilities.peerDisconnected(id);
+    nodeChanged(id, LISTENER_ON_PEER_DISCONNECTED);
+  }
+
+  private void nodeChanged(String id, int code) {
+    onDeliveryThread(() -> {
+      for (ComponentName service : services.ofNodes()) {
+        services.call(service, binder -> callListener(binder, "node " + id, code, p -> {
+          p.writeInt(1);
+          writeNode(p, id);
+        }));
+      }
+    });
   }
 
   /** MSG <targetNode> <sourceNode> <base64Path> <base64Payload> */
@@ -559,35 +595,83 @@ public final class WearablePilot {
   }
 
   private void deliverMessage(int requestId, String path, byte[] payload, String sourceNode) {
-    deliver(ACTION_MESSAGE_RECEIVED, uri(sourceNode, path), LISTENER_ON_MESSAGE_RECEIVED, p -> {
-      p.writeInt(1); // MessageEventParcelable non-null
-      int hdr = beginSafeParcel(p);
-      writeIntField(p, 2, requestId);
-      writeStringField(p, 3, path);
-      writeByteArrayField(p, 4, payload);
-      writeStringField(p, 5, sourceNode);
-      finishSafeParcel(p, hdr);
+    deliver(ACTION_MESSAGE_RECEIVED, uri(sourceNode, path), LISTENER_ON_MESSAGE_RECEIVED,
+        p -> writeMessage(p, requestId, path, payload, sourceNode));
+  }
+
+  /** A MessageEventParcelable argument. */
+  static void writeMessage(Parcel p, int requestId, String path, byte[] payload, String sourceNode) {
+    p.writeInt(1);
+    int hdr = beginSafeParcel(p);
+    writeIntField(p, 2, requestId);
+    writeStringField(p, 3, path);
+    writeByteArrayField(p, 4, payload);
+    writeStringField(p, 5, sourceNode);
+    finishSafeParcel(p, hdr);
+  }
+
+  /** Calls {@code code} on every listener and service that asked for {@code action} at {@code uri}, on the delivery thread. */
+  void deliver(String action, Uri uri, int code, Consumer<Parcel> arguments) {
+    onDeliveryThread(() -> {
+      String event = action + " " + uri;
+      for (IBinder listener : listeners(action, uri)) callListener(listener, event, code, arguments);
+      for (ComponentName service : services.matching(action, uri)) {
+        services.call(service, binder -> callListener(binder, event, code, arguments));
+      }
     });
   }
 
-  /** Calls {@code code} on every listener that asked for {@code action} at {@code uri}, on the delivery thread. */
-  void deliver(String action, Uri uri, int code, Consumer<Parcel> arguments) {
+  List<IBinder> listeners(String action, Uri uri) {
+    List<IBinder> found = new ArrayList<>();
+    for (Listener listener : liveListeners) if (listener.accepts(action, uri)) found.add(listener.binder());
+    return found;
+  }
+
+  /** One call of IWearableListener, made as Play services. */
+  void callListener(IBinder listener, String event, int code, Consumer<Parcel> arguments) {
+    Parcel p = Parcel.obtain();
+    ShadowBinder.CallingIdentity before = ShadowBinder.setCallingIdentityForCurrentThread(GMS_IDENTITY);
+    try {
+      p.writeInterfaceToken(WEARABLE_LISTENER_DESCRIPTOR);
+      arguments.accept(p);
+      listener.transact(code, p, null, IBinder.FLAG_ONEWAY);
+    } catch (Throwable e) {
+      System.err.println("[wearable-pilot] " + event + " not delivered: " + e);
+    } finally {
+      ShadowBinder.setCallingIdentityForCurrentThread(before);
+      p.recycle();
+    }
+  }
+
+  void onDeliveryThread(Runnable work) {
+    later(0, work);
+  }
+
+  void later(long millis, Runnable work) {
     if (!running()) return;
-    delivery.execute(() -> {
-      for (Listener listener : liveListeners) {
-        if (!listener.accepts(action, uri)) continue;
-        Parcel p = Parcel.obtain();
+    try {
+      delivery.schedule(() -> {
         try {
-          p.writeInterfaceToken(WEARABLE_LISTENER_DESCRIPTOR);
-          arguments.accept(p);
-          listener.binder().transact(code, p, null, IBinder.FLAG_ONEWAY);
+          work.run();
         } catch (Throwable e) {
-          System.err.println("[wearable-pilot] " + action + " " + uri + " not delivered: " + e);
-        } finally {
-          p.recycle();
+          System.err.println("[wearable-pilot] event lost: " + e);
         }
-      }
-    });
+      }, millis, TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException shutDown) {
+      // the process is ending
+    }
+  }
+
+  WearableServices services() {
+    return services;
+  }
+
+  WearableRequests requests() {
+    return requests;
+  }
+
+  int nextRequestId() {
+    return nextRequestId.getAndIncrement();
   }
 
   private boolean running() {
@@ -693,18 +777,8 @@ public final class WearablePilot {
           String targetNode = data.readString();
           String path = data.readString();
           byte[] payload = data.createByteArray();
-          int reqId = nextRequestId.getAndIncrement();
-          boolean hasTarget = targetNode != null && connectedPeers.containsKey(targetNode);
-          int status;
-          if (!hasTarget || path == null) {
-            status = STATUS_TARGET_NODE_NOT_CONNECTED;
-          } else {
-            String wire = "MSG " + targetNode + " " + nodeId + " "
-                + encode(path.getBytes(StandardCharsets.UTF_8)) + " "
-                + encode(payload == null ? new byte[0] : payload);
-            boolean delivered = sendToNode(targetNode, wire);
-            status = delivered ? 0 : STATUS_TARGET_NODE_NOT_CONNECTED;
-          }
+          int reqId = nextRequestId();
+          int status = sendMessage(targetNode, path, payload == null ? new byte[0] : payload, reqId);
           if (cb != null) sendMessageCallback(cb, status, status == 0 ? reqId : -1);
           if (reply != null) reply.writeNoException();
           return true;
@@ -733,7 +807,8 @@ public final class WearablePilot {
         }
         case TX_PUT_DATA, TX_GET_DATA_ITEM, TX_GET_ALL_DATA_ITEMS, TX_GET_DATA_ITEMS, TX_DELETE_DATA_ITEMS,
             TX_GET_FD_FOR_ASSET, TX_GET_CAPABILITY, TX_GET_ALL_CAPABILITIES, TX_ADD_LOCAL_CAPABILITY,
-            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID -> {
+            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID, TX_SEND_REQUEST,
+            TX_SEND_REQUEST_WITH_OPTIONS -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
           try {
@@ -754,6 +829,18 @@ public final class WearablePilot {
     }
   }
 
+  private int sendMessage(String target, String path, byte[] payload, int requestId) {
+    if (path == null || target == null) return STATUS_TARGET_NODE_NOT_CONNECTED;
+    if (payload.length > MAX_MESSAGE_BYTES) return STATUS_INTERNAL_ERROR;
+    if (target.equals(nodeId)) {
+      deliverMessage(requestId, path, payload, nodeId);
+      return 0;
+    }
+    boolean sent = connectedPeers.containsKey(target)
+        && sendToNode(target, "MSG " + target + " " + nodeId + " " + text(path) + " " + encode(payload));
+    return sent ? 0 : STATUS_TARGET_NODE_NOT_CONNECTED;
+  }
+
   private void call(int code, IBinder cb, Parcel args) throws IOException {
     switch (code) {
       case TX_PUT_DATA -> data.put(cb, SafeParcels.readArgument(args));
@@ -764,6 +851,12 @@ public final class WearablePilot {
       case TX_GET_FD_FOR_ASSET -> {
         SafeParcels.Fields asset = SafeParcels.readArgument(args);
         data.assetFd(cb, asset == null ? null : asset.string(3));
+      }
+      case TX_SEND_REQUEST, TX_SEND_REQUEST_WITH_OPTIONS -> {
+        String target = args.readString();
+        String path = args.readString();
+        byte[] payload = args.createByteArray();
+        requests.send(cb, target, path, payload == null ? new byte[0] : payload);
       }
       case TX_GET_CAPABILITY -> capabilities.get(cb, args.readString());
       case TX_GET_ALL_CAPABILITIES -> capabilities.getAll(cb);
@@ -826,6 +919,14 @@ public final class WearablePilot {
     writeIntField(p, 4, here ? 0 : 1);
     writeBoolField(p, 5, true);
     finishSafeParcel(p, hdr);
+  }
+
+  static String text(String s) {
+    return encode(s.getBytes(StandardCharsets.UTF_8));
+  }
+
+  static String untext(String s) {
+    return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8);
   }
 
   private static String encode(byte[] bytes) {

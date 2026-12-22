@@ -47,9 +47,23 @@ The broker's answer lists the features the client may ask for (`writeConnectionI
 feature is missing, and its task then never ends: with 20.0.1 that is every message. A new call may need its feature added.
 A call the pilot does not know gets no answer either, and is logged with its code ("no answer to call").
 
+## Messages and requests
+A message to this node's own id is delivered to it. One of more than 1,040,160 bytes is 8, one to an unknown node 4000.
+`WearableRequests` is `sendRequest` (`REQ` and `RSP` lines): the other app's `RpcService`s are asked first, then its services with a
+`REQUEST_RECEIVED` filter for the path, then those with a `MESSAGE_RECEIVED` one, until one answers. No answer, a failed one or
+a null task is 15 after a minute, and a request to an unknown node never ends (the log says so), both as on a device.
+
+## Listener services
+`WearableServices` finds the app's `WearableListenerService`s for an event through its manifest's filters, binds them (the runtime's
+`BoundServices` creates them as a device does) and calls the same `IWearableListener` the live listeners have. The library
+refuses a caller that is not Play services, so calls are made with the pilot package's uid. A service is unbound, and so
+destroyed, 10 s after its last event (the time is a guess) or once its request is answered. One with the old `BIND_LISTENER`
+filter is told of peers that connect and disconnect, and of nothing else.
+**Not done:** an app that is not running is not started: each instance runs its app from the launch on.
+
 ## Checks
 `scripts/wearable-pilot-check.sh` (by hand, about a minute). `WearableInstrumentTest` is the client in one app with no peer.
 `PairedTest` is a watch run against a phone instance with `MainActivity` open: the test tells the phone what to call by messages to
 `/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. Test bodies run on the main thread here, so
-they wait with `Waits` and get listener calls on another looper. The script runs the unpaired calls and
+they wait with `Waits`, which lets the main looper run. The script runs the unpaired calls and
 `PairedTest` with the fixture built for the 20.0.1 client too (`-PwearableClient=20.0.1`), which found the feature list missing.

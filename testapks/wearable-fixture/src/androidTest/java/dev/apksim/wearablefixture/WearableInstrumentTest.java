@@ -2,6 +2,7 @@ package dev.apksim.wearablefixture;
 
 import static dev.apksim.wearablefixture.Waits.await;
 import static dev.apksim.wearablefixture.Waits.failure;
+import static dev.apksim.wearablefixture.Waits.until;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -13,6 +14,7 @@ import android.util.Base64;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.wearable.Asset;
 import com.google.android.gms.wearable.CapabilityClient;
 import com.google.android.gms.wearable.CapabilityInfo;
@@ -21,6 +23,7 @@ import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataItemBuffer;
 import com.google.android.gms.wearable.DataMap;
 import com.google.android.gms.wearable.DataMapItem;
+import com.google.android.gms.wearable.MessageClient;
 import com.google.android.gms.wearable.NodeClient;
 import com.google.android.gms.wearable.PutDataMapRequest;
 import com.google.android.gms.wearable.PutDataRequest;
@@ -28,7 +31,9 @@ import com.google.android.gms.wearable.Wearable;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -63,9 +68,11 @@ public final class WearableInstrumentTest {
     @Before
     public void deleteItems() throws Exception {
         await(data.deleteDataItems(uri("wear://*/"), DataClient.FILTER_PREFIX));
+        Waits.pause();
+        SyncService.events.clear();
     }
 
-    private final DataClient data = Wearable.getDataClient(context, Waits.OPTIONS);
+    private final DataClient data = Wearable.getDataClient(context);
     private final Events events = new Events();
     private final DataClient.OnDataChangedListener listener = events;
 
@@ -203,5 +210,52 @@ public final class WearableInstrumentTest {
         NodeClient nodes = Wearable.getNodeClient(context);
         assertEquals(10, failure(nodes.getCompanionPackageForNode("unknown")));
         assertEquals(13, failure(nodes.getNodeId("unknown")));
+    }
+
+    @Test
+    public void listenerServiceIsWoken() throws Exception {
+        await(data.putDataItem(PutDataRequest.create("/elsewhere")));
+        await(data.putDataItem(PutDataRequest.create("/service/1")));
+        await(data.deleteDataItems(uri("wear://local-1/service/1")));
+        Events.await(SyncService.events, "SyncService created", "SyncService changed wear://local-1/service/1",
+                "SyncService deleted wear://local-1/service/1");
+        MessageClient messages = Wearable.getMessageClient(context);
+        await(messages.sendMessage("local-1", "/service/m", new byte[0]));
+        Events.await(SyncService.events, "SyncService message /service/m= from local-1");
+    }
+
+    @Test
+    public void messagesToThisNode() throws Exception {
+        MessageClient messages = Wearable.getMessageClient(context);
+        List<Integer> ids = new CopyOnWriteArrayList<>();
+        MessageClient.OnMessageReceivedListener listener = event -> ids.add(event.getRequestId());
+        await(messages.addListener(listener, uri("wear://*/self"), MessageClient.FILTER_LITERAL));
+        int id = await(messages.sendMessage("local-1", "/self", new byte[100_000]));
+        until("the message", () -> ids.equals(Arrays.asList(id)));
+        assertEquals(8, failure(messages.sendMessage("local-1", "/self", new byte[1_040_161])));
+        assertEquals(4000, failure(messages.sendMessage("unknown", "/self", new byte[0])));
+        await(messages.removeListener(listener));
+    }
+
+    @Test
+    public void requestsAreAnswered() throws Exception {
+        MessageClient messages = Wearable.getMessageClient(context);
+        assertEquals("local-1 asked x", ask(messages, "/rpc/echo"));
+        assertEquals("", ask(messages, "/rpc/empty"));
+        // A service with a filter for messages alone is asked too.
+        assertEquals("local-1 asked x", ask(messages, "/service/echo"));
+
+        // One added at run time comes first; the service is asked when it has no answer.
+        MessageClient.RpcService rpc = (node, path, request) ->
+                path.equals("/rpc/echo") ? null : Tasks.forResult(Commands.bytes("live"));
+        await(messages.addRpcService(rpc, "/rpc"));
+        assertEquals("live", ask(messages, "/rpc/empty"));
+        assertEquals("local-1 asked x", ask(messages, "/rpc/echo"));
+        await(messages.removeRpcService(rpc));
+        assertEquals("", ask(messages, "/rpc/empty"));
+    }
+
+    private static String ask(MessageClient messages, String path) throws Exception {
+        return Commands.text(await(messages.sendRequest("local-1", path, Commands.bytes("x"))));
     }
 }
