@@ -7,11 +7,11 @@ function element(id) {
     style: {setProperty(name, value){ this[name] = value; }},
     classList: {add(){}, remove(){}, replace(){}, toggle(){}},
     querySelectorAll: () => [], querySelector: element, contains: () => true,
-    focus(){}, setAttribute(){}, getContext: () => ({clearRect(){}, drawImage(){}}),
+    focus(){ document.activeElement = this; }, setAttribute(){}, getContext: () => ({clearRect(){}, drawImage(){}}),
   });
   return elements.get(id);
 }
-global.document = {getElementById:element, querySelector:element};
+global.document = {getElementById:element, querySelector:element, body:{}, hasFocus:() => true};
 global.window = {addEventListener(){}};
 global.cancelAnimationFrame = () => {};
 const timers = new Map(); // delay -> the last callback set with it
@@ -45,7 +45,9 @@ require("../website/assets/playground/live.js");
   }
   phase(1, "Connecting to Cloud Run");
   assert.match(element("detail").textContent, /Docker/);
+  assert(timers.has(12000));
   first.onopen();
+  assert(!timers.has(12000), "the wait for the socket must not end a session that opened");
   phase(2, "Launching ComposeApp");
   first.onmessage({data:"c vp9"});
   phase(3, "Opening the live stream");
@@ -95,7 +97,7 @@ require("../website/assets/playground/live.js");
     socket.onclose({code:1006});
   }
   refuse(sockets[2]);
-  phase(1, "Trying another container");
+  phase(1, "Trying once more");
   await settle();
   assert.equal(sockets.length, 3, "pause before the retry");
   fire(2000);
@@ -111,12 +113,12 @@ require("../website/assets/playground/live.js");
   assert(element("unavailable").hidden);
   sockets[4].readyState = 0;
   fire(12000);
-  phase(1, "Trying another container");
+  phase(1, "Trying once more");
   fire(2000);
   await settle();
   assert.equal(sockets.length, 6);
   sockets[4].onopen(); // The abandoned socket cannot advance the retry.
-  phase(1, "Trying another container");
+  phase(1, "Trying once more");
   assert(timers.has(35000) && !timers.has(20000));
   sockets[5].onopen();
   phase(2, "Launching ComposeApp");
@@ -155,9 +157,40 @@ require("../website/assets/playground/live.js");
   sockets[10].onclose({code:1006});
   previewActive();
 
+  // Open but no first frame: the app is stopped, and the retry waits for its socket to close.
+  const studio = element(".studio"), field = {};
+  await element("live").onclick();
+  sockets[11].onopen();
+  studio.contains = el => el !== field;
+  document.activeElement = field; // The visitor went on to the form below: a retry leaves the focus there.
+  fire(20000);
+  assert.deepEqual(sockets[11].sent, ["stop"]);
+  phase(1, "Closing the last session");
+  await settle();
+  assert.equal(sockets.length, 12);
+  sockets[11].close();
+  await settle();
+  fire(2000);
+  await settle();
+  assert.equal(sockets.length, 13);
+  assert.equal(document.activeElement, field);
+  refuse(sockets[12]);
+  previewActive();
+  assert.equal(document.activeElement, field);
+
+  // Offline: nothing to retry.
+  await element("live").onclick();
+  Object.defineProperty(globalThis, "navigator", {value:{onLine:false}, configurable:true});
+  refuse(sockets[13]);
+  previewActive();
+  await element("live").onclick();
+  previewActive();
+  assert.equal(sockets.length, 14);
+  Object.defineProperty(globalThis, "navigator", {value:{onLine:true}, configurable:true});
+
   delete global.WebSocket;
   await element("live").onclick();
   previewActive();
   await settle();
-  assert.equal(sockets.length, 11);
+  assert.equal(sockets.length, 14);
 })().catch(e => { console.error(e); process.exitCode = 1; });

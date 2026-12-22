@@ -278,16 +278,17 @@ cgroup in MiB every session. `working` is current usage less inactive file cache
 rotation over JPEG peaked at 351 MiB and VP9 rotation at 416 MiB. Restarting immediately and running the
 shader until idle expiry peaked at 480 MiB working (349 MiB anonymous). Total including file cache reached
 511 MiB. First frames took 4–8 s over the network. Test with the release sample again when changing the image.
-Over 1,538 public sessions the median peak was 511 MiB total (340 MiB anonymous, 473 MiB at most): no container was
-killed, but there was no room left, so the service has 1 GiB.
+Over 1,538 public sessions the median peak was 511 MiB total and 340 MiB anonymous (the highest anonymous peak: 473
+MiB): no container was killed, but there was no room left, so the service has 1 GiB.
 
-**Failed starts.** In the first 154 starts the gateway was ready in 2.9 s (median), 5.0 s (95th percentile) and
-17.3 s at most. One container never listened and logged nothing, so its cause is unknown: Cloud Run held the
-visitor's request for 29 s and answered 503. The gateway now logs `boot` as soon as Python runs, `ready` with the
-seconds it took, and `start_failed` with serve's last lines when serve has not come up after 20 s, then exits. A
-failed start with no `boot` line is Cloud Run's, not ours. `demo` has `first`, the seconds from the session's start
-to its first frame. The page's side is one retry (scripts-docs-ci.md "Live sample"), because a new request gets
-another container. With all three instances in use a visitor's socket can still open and close with nothing sent
-(18 of about 2,000 requests, all on the two busiest days); the retry helps only if a session ends meanwhile.
+**Failed starts.** In the first 154 starts the gateway was ready in 2.9 s (median), 5.0 s (95th percentile) and 17.3
+s at most. One container never listened and logged nothing, so its cause is unknown: Cloud Run held the visitor's
+request for 29 s and answered 503. The gateway now logs `boot` as soon as Python runs, `ready` with the seconds it
+took, and `start_failed` with serve's last lines when serve has not come up after 23 s, then exits. A failed start
+with no `boot` line never got as far as running `gateway.py`. `demo` has `first`, the seconds from the session's
+start to its first frame. The page's side is one retry (scripts-docs-ci.md "Live sample"), because a new request can
+get another container (it did within 0.4 s in the case above). With all three instances in use a visitor's socket
+can still open and close with nothing sent (18 of about 2,000 requests, all on the two busiest days); the retry
+helps only if a session ends meanwhile.
 To deploy without risk to visitors, add `--no-traffic --tag=candidate`, run `check.py` on the tag's URL, then
-`gcloud run services update-traffic apksim-demo --to-latest`.
+`gcloud run services update-traffic apksim-demo --project="$PROJECT" --region=us-central1 --to-latest`.
