@@ -325,13 +325,13 @@ window, Metal and VideoToolbox are not checked in CI.
 ## Maestro in Docker
 
 `apksim maestro APP.apk FLOW.yaml` works in the image from the first release after 0.102.0; 0.102.0 and older images
-do not have its script. The image has `python3-grpcio`, but not `adb` or the Maestro CLI, which would add about
-280 MB; the command names whatever is missing. Build an image of your own that adds them, with the version of apksim you pin for
-`VERSION`. The image already has the Java that Maestro runs on.
+do not have its script. The image leaves out what only this command needs, to stay small: grpcio, `adb` and the Maestro
+CLI, about 270 MB unpacked. The command names whatever is missing. Build an image of your own that adds them, with the
+version of apksim you pin for `VERSION`. The image already has the Java that Maestro runs on.
 
 ```dockerfile
 FROM ghcr.io/aglose/apksim:VERSION
-RUN apt-get update && apt-get install -y --no-install-recommends adb curl unzip \
+RUN apt-get update && apt-get install -y --no-install-recommends adb python3-grpcio curl unzip \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.2.0/maestro.zip -o /tmp/maestro.zip \
  && unzip -q /tmp/maestro.zip -d /opt \

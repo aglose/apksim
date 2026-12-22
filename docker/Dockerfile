@@ -199,8 +199,8 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # GLES for test runs that render offscreen (dev.apksim.gl): Mesa's software EGL and GLES, on EGL's surfaceless platform
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream,
-# libvpx for its VP9 stream, libopus for its sound as Opus. grpcio for `apksim maestro`, whose adb and
-# Maestro CLI (~280 MB) are left to an image built on this one (docs/linux-docker.md "Maestro in Docker").
+# libvpx for its VP9 stream, libopus for its sound as Opus. What `apksim maestro` needs (grpcio, adb, the
+# Maestro CLI) is left to an image built on this one (docs/linux-docker.md "Maestro in Docker").
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
 # APT_CACHE_WEEK (ISO week, passed by docker-build.sh) busts this layer weekly so cached builds do not ship stale packages.
@@ -210,7 +210,7 @@ RUN : "apt-cache-week=$APT_CACHE_WEEK" && \
       rm -rf /var/lib/apt/lists/* && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true update && \
       apt-get -o Acquire::Retries=5 -o Acquire::http::No-Cache=true install -y --no-install-recommends \
-        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 python3-grpcio libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
+        libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri python3 libopenh264-7 libvpx9 libopus0 tini $([ "$ENABLE_X264" = 1 ] && echo libx264-164) && break; \
       [ "$i" -lt 6 ] || exit 1; \
       sleep 5; \
     done && \

@@ -142,5 +142,5 @@ for:
 
 [The Linux image reference](linux-docker.md) covers building the image yourself, running it on a Mac, the control
 channel, the cache volume's rules, video and audio decoders, warm launches, memory, measurements, and
-[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image has the runner and grpcio; an image of your
-own adds `adb` and the Maestro CLI).
+[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image has the runner; an image of your own adds
+grpcio, `adb` and the Maestro CLI).
