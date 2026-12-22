@@ -206,6 +206,17 @@ class VerifiedSigningInfoTest {
     assertRefused("in manifest does not exist", apk.changed(apk.indexOf("assets/stored.txt")))
   }
 
+  /** The strict reader inflates every entry that is not stored, whatever number it gives its method, and v1 does not sign that. */
+  @Test
+  fun aV1EntryWithAnUnknownMethodIsRead() {
+    val apk = fixture("v1-rsa")
+    val name = "assets/deflated.txt"
+    val central = String(apk, Charsets.ISO_8859_1).lastIndexOf(name) - 46  // the record's method is its bytes 10 and 11
+    assertEquals(ZipEntry.DEFLATED, apk[central + 10].toInt())
+    apk[central + 10] = 99
+    assertSigners(verified(apk), SigningInfo.VERSION_JAR, RSA)
+  }
+
   /** The v1 signature that is left says a v2 one was made too. */
   @Test
   fun aFileWhoseV2SignatureWasCutOutIsRefused() {

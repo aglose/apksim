@@ -358,6 +358,22 @@ same classes as `checkDescriptorCalls` in the stub census, which verifies that e
 
 Not done: reflection into the JDK's internals is not seen; nothing was compared with a device.
 
+Native methods of classes Robolectric does not instrument (issue 1096 fixed the zone names') are an UnsatisfiedLinkError
+when called, not a default. Public API that still fails so, seen in a probe of 2026-12-21, no issue yet:
+
+- `android.util.Xml.parse` with a SAX handler: `org.apache.harmony.xml.ExpatParser`. It needs a parser of its own.
+  `javax.xml.parsers` is the JDK's and works.
+- `android.util.TimeUtils.getTimeZone` and `getTimeZoneIdsForCountryCode`: `com.android.i18n.util.Log`, reporting that the
+  time zone module's files are missing. Those files are the fault behind it, so the log alone would not help: without them
+  `android.text.format.Time` fails too, in its constructor (NullPointerException in `com.android.i18n.timezone.ZoneInfoDb`).
+
+`com.android.org.conscrypt.NativeCrypto` has the most such methods, and the probe found no public API that gets to one:
+`X509TrustManagerExtensions` and `SSLSockets` are shadowed; `SSLEngines` takes Conscrypt's engines only, and those here are
+the JDK's; `DevicePolicyManager`'s certificate store hashes names in Java; `KeyChain`'s keys and chains are refused before
+that ("User must be unlocked"). `SSLCertificateSocketFactory.createSocket` fails, but for another reason: it casts the JDK's socket
+to Conscrypt's (ClassCastException). No check fails for a new path onto such a native: `docs/stub-census.tsv` lists them
+as `unshadowed`, and `scripts/stub-census.java` would be the place, beside `checkDescriptorCalls`.
+
 ## Services Robolectric lacks
 
 The device-difference probe (docs/conformance.md) found 16 system services `getSystemService` gave null for, and getters

@@ -110,13 +110,23 @@ public final class ApkSignatures {
   @Implements(SigningInfo.class)
   public static class ShadowSimSigningInfo {}
 
-  /** An entry that knows where its data starts: ZipEntry.getDataOffset, which libcore added. */
+  /**
+   * An entry that knows where its data starts: ZipEntry.getDataOffset, which libcore added. Its method is the archive's
+   * number, any number: the framework inflates all but the stored ones, and the JDK's setMethod refuses the rest.
+   */
   static final class Entry extends ZipEntry {
     final long dataOffset;
+    private final int method;
 
-    Entry(String name, long dataOffset) {
+    Entry(String name, int method, long dataOffset) {
       super(name);
+      this.method = method;
       this.dataOffset = dataOffset;
+    }
+
+    @Override
+    public int getMethod() {
+      return method;
     }
   }
 
@@ -182,8 +192,7 @@ public final class ApkSignatures {
         int method = u16(central, 10);
         long data = header + LOCAL_SIZE + nameLength + u16(local, 28);
         if (data + (method == ZipEntry.STORED ? Math.max(compressed, size) : compressed) > directoryOffset) return null;
-        Entry e = new Entry(name, data);
-        e.setMethod(method);
+        Entry e = new Entry(name, method, data);
         e.setCrc(crc);
         e.setCompressedSize(compressed);
         e.setSize(size);
