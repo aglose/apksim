@@ -351,6 +351,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - Not done: `getauxval(AT_HWCAP)` is still 0, so a library that asks it (cpuinfo on arm64) sees no optional CPU
     features. A host function bound as it is (`strtol`) does not reach a copy of errno's address the caller took before the
     call (clang keeps `__errno()`'s answer): `errno = 0; strtol(...); errno == ERANGE` in one function reads 0 on the Mac.
+    The socket calls, `read` and `write` do reach it (`REPORTED` in `bionic_net.c`, `socketErrno` in `libcfixture.c`):
+    BoringSSL clears errno before every operation, so Cronet took EINPROGRESS for connected and EAGAIN for end of stream.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's

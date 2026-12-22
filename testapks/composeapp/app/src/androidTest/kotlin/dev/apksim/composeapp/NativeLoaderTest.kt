@@ -226,6 +226,8 @@ class NativeLoaderTest {
 
   @Test fun timevalsAndRusageAreLinuxs() = assertEquals("ok", libc("times"))
 
+  @Test fun aSocketCallsFailureReachesErrnoReadThroughAnEarlierPointer() = assertEquals("ok", libc("socketErrno"))
+
   @Test fun tcgetattrStaysInsideTermios() = assertEquals("ok", libc("termios"))
 
   @Test fun sigaltstackReportsWhatWasSet() = assertEquals("ok", libc("sigaltstack"))

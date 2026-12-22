@@ -165,11 +165,14 @@ ssize_t events_read(int fd, void *buf, size_t n) {
     if (timerfd_settled(fd)) return read(fd, buf, n);
     errno = EAGAIN;
   }
+  if (r < 0) bionic_set_errno(errno);  // Android code may have cleared its errno before the call (bionic_net.c)
   return r;
 }
 ssize_t events_write(int fd, const void *buf, size_t n) {
   EventFd *e = efd_get(fd);
-  return e ? efd_write(e, buf, n) : write(fd, buf, n);
+  ssize_t r = e ? efd_write(e, buf, n) : write(fd, buf, n);
+  if (r < 0) bionic_set_errno(errno);
+  return r;
 }
 
 static void eventfd_closing(int fd) {

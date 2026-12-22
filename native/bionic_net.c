@@ -229,6 +229,7 @@ static ssize_t nl_recv(int slot, void *buf, size_t n) {
 
 // ---------------------------------------------------------------- calls
 
+void bionic_set_errno(int host);
 static int net_socket(int domain, int type, int proto) {
   int fd;
   if (domain == A_AF_NETLINK) {
@@ -641,13 +642,37 @@ int net_ioctl(int fd, unsigned long req, void *arg) {
   }
 }
 
+// A failure goes to Android code's own errno at once (bionic.c set_errno). Code that sets errno to 0 through a pointer it
+// already has (BoringSSL, before every operation) otherwise reads its own zero back, and Chromium takes EINPROGRESS for
+// connected and EAGAIN for end of stream.
+#define REPORTED(name, ret, params, args) \
+  static ret name##_r params { ret r = name args; if (r < 0) bionic_set_errno(errno); return r; }
+REPORTED(net_socket, int, (int d, int t, int p), (d, t, p))
+REPORTED(net_socketpair, int, (int d, int t, int p, int sv[2]), (d, t, p, sv))
+REPORTED(net_close, int, (int fd), (fd))
+REPORTED(net_bind, int, (int fd, const void *a, socklen_t n), (fd, a, n))
+REPORTED(net_connect, int, (int fd, const void *a, socklen_t n), (fd, a, n))
+REPORTED(net_accept, int, (int fd, void *a, socklen_t *n), (fd, a, n))
+REPORTED(net_accept4, int, (int fd, void *a, socklen_t *n, int f), (fd, a, n, f))
+REPORTED(net_getsockname, int, (int fd, void *a, socklen_t *n), (fd, a, n))
+REPORTED(net_getpeername, int, (int fd, void *a, socklen_t *n), (fd, a, n))
+REPORTED(net_send, ssize_t, (int fd, const void *b, size_t n, int f), (fd, b, n, f))
+REPORTED(net_sendto, ssize_t, (int fd, const void *b, size_t n, int f, const void *a, socklen_t l), (fd, b, n, f, a, l))
+REPORTED(net_sendmsg, ssize_t, (int fd, const AMsgHdr *m, int f), (fd, m, f))
+REPORTED(net_recv, ssize_t, (int fd, void *b, size_t n, int f), (fd, b, n, f))
+REPORTED(net_recvfrom, ssize_t, (int fd, void *b, size_t n, int f, void *a, socklen_t *l), (fd, b, n, f, a, l))
+REPORTED(net_recvmsg, ssize_t, (int fd, AMsgHdr *m, int f), (fd, m, f))
+REPORTED(net_setsockopt, int, (int fd, int l, int o, const void *v, socklen_t n), (fd, l, o, v, n))
+REPORTED(net_getsockopt, int, (int fd, int l, int o, void *v, socklen_t *n), (fd, l, o, v, n))
+REPORTED(net_poll, int, (struct pollfd *fds, nfds_t n, int t), (fds, n, t))
+
 typedef struct { const char *name; void *fn; } NetEntry;
 static const NetEntry net_table[] = {
-    {"socket", net_socket}, {"socketpair", net_socketpair}, {"close", net_close}, {"bind", net_bind},
-    {"connect", net_connect}, {"accept", net_accept}, {"accept4", net_accept4}, {"getsockname", net_getsockname},
-    {"getpeername", net_getpeername}, {"send", net_send}, {"sendto", net_sendto}, {"sendmsg", net_sendmsg},
-    {"recv", net_recv}, {"recvfrom", net_recvfrom}, {"recvmsg", net_recvmsg}, {"setsockopt", net_setsockopt},
-    {"getsockopt", net_getsockopt}, {"poll", net_poll}, {"inet_pton", net_inet_pton},
+    {"socket", net_socket_r}, {"socketpair", net_socketpair_r}, {"close", net_close_r}, {"bind", net_bind_r},
+    {"connect", net_connect_r}, {"accept", net_accept_r}, {"accept4", net_accept4_r}, {"getsockname", net_getsockname_r},
+    {"getpeername", net_getpeername_r}, {"send", net_send_r}, {"sendto", net_sendto_r}, {"sendmsg", net_sendmsg_r},
+    {"recv", net_recv_r}, {"recvfrom", net_recvfrom_r}, {"recvmsg", net_recvmsg_r}, {"setsockopt", net_setsockopt_r},
+    {"getsockopt", net_getsockopt_r}, {"poll", net_poll_r}, {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},
     {"getnameinfo", net_getnameinfo}, {"getifaddrs", net_getifaddrs}, {"freeifaddrs", net_freeifaddrs},
 };

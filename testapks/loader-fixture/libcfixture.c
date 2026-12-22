@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -17,10 +18,12 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
+#include <sys/uio.h>
 #include <sys/utsname.h>
 #include <termios.h>
 #include <uchar.h>
@@ -95,6 +98,33 @@ static const char *check_times(void) {
   if (r.v.ru_utime.tv_usec < 0 || r.v.ru_utime.tv_usec >= 1000000) FAIL("getrusage: ru_utime %ld us", (long)r.v.ru_utime.tv_usec);
   // Kilobytes on Linux, bytes on macOS.
   if (r.v.ru_maxrss < 1024 || r.v.ru_maxrss > 64L << 20) FAIL("getrusage: ru_maxrss %ld kB", r.v.ru_maxrss);
+  return "ok";
+}
+
+// errno set to 0 and read through one pointer around a call, as the compiler does with __errno()'s answer (the function
+// is const): a failure has to reach that copy.
+static const char *check_socket_errno(void) {
+  int *volatile where = &errno;
+  int sv[2];
+  char b[8];
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv)) FAIL("socketpair: errno %d", errno);
+#define FAILS(call, want) *where = 0; if ((call) != -1 || *where != (want)) FAIL(#call ": errno %d, not %d", *where, want)
+  FAILS(recv(sv[0], b, sizeof b, 0), EAGAIN);
+  FAILS(recvfrom(sv[0], b, sizeof b, 0, NULL, NULL), EAGAIN);
+  struct iovec part = {b, sizeof b};
+  FAILS(recvmsg(sv[0], &(struct msghdr){.msg_iov = &part, .msg_iovlen = 1}, 0), EAGAIN);
+  FAILS(read(sv[0], b, sizeof b), EAGAIN);
+  FAILS(connect(-1, (struct sockaddr *)&(struct sockaddr_in){.sin_family = AF_INET}, sizeof(struct sockaddr_in)), EBADF);
+  FAILS(accept(-1, NULL, NULL), EBADF);
+  FAILS(send(-1, b, 1, 0), EBADF);
+  FAILS(sendmsg(-1, &(struct msghdr){.msg_iov = &part, .msg_iovlen = 1}, 0), EBADF);
+  FAILS(write(-1, b, 1), EBADF);
+  FAILS(getsockopt(-1, SOL_SOCKET, SO_ERROR, b, &(socklen_t){4}), EBADF);
+  FAILS(getpeername(-1, (struct sockaddr *)&(struct sockaddr_storage){0}, &(socklen_t){sizeof(struct sockaddr_storage)}), EBADF);
+  FAILS(close(-1), EBADF);
+#undef FAILS
+  close(sv[0]);
+  close(sv[1]);
   return "ok";
 }
 
@@ -425,6 +455,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
   const char *r = !strcmp(name, "uname")          ? check_uname()
                   : !strcmp(name, "statfs")       ? check_statfs(dir)
                   : !strcmp(name, "times")        ? check_times()
+                  : !strcmp(name, "socketErrno")  ? check_socket_errno()
                   : !strcmp(name, "termios")      ? check_termios()
                   : !strcmp(name, "sigaltstack")  ? check_sigaltstack()
                   : !strcmp(name, "rlimits")      ? check_rlimits()
