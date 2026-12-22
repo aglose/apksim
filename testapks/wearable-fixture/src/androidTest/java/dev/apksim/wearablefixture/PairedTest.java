@@ -3,6 +3,7 @@ package dev.apksim.wearablefixture;
 import static dev.apksim.wearablefixture.Waits.await;
 import static dev.apksim.wearablefixture.Waits.until;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeNotNull;
 
 import android.content.Context;
@@ -10,6 +11,7 @@ import android.net.Uri;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.wearable.Asset;
+import com.google.android.gms.wearable.CapabilityClient;
 import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.MessageClient;
 import com.google.android.gms.wearable.PutDataRequest;
@@ -77,6 +79,23 @@ public final class PairedTest {
         events.await("changed " + mine + " 5 [picture]", "deleted " + theirs + " null []");
 
         onPeer("put", "/kept", "for the next run");
+    }
+
+    @Test
+    public void capabilitiesOfThePeer() throws Exception {
+        CapabilityClient capabilities = Wearable.getCapabilityClient(context, Waits.OPTIONS);
+        assertEquals("[phone-1, watch-1]", Events.ids(
+                await(capabilities.getCapability("fixture_app", CapabilityClient.FILTER_REACHABLE)).getNodes()));
+        await(capabilities.addListener(events, "play_music"));
+        onPeer("add-capability", "play_music");
+        events.await("capability play_music [phone-1]");
+        assertTrue(await(capabilities.getAllCapabilities(CapabilityClient.FILTER_ALL)).containsKey("play_music"));
+        onPeer("add-capability", "not_listened_for");
+        onPeer("remove-capability", "play_music");
+        events.await("capability play_music []");
+        await(capabilities.removeListener(events, "play_music"));
+        await(capabilities.addLocalCapability("watch_only"));
+        assertEquals("[watch-1]", onPeer("get-capability", "watch_only"));
     }
 
     /** A node that connects gets its peer's items, and the peer drops those the node no longer has. */

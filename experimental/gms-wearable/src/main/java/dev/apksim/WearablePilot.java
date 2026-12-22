@@ -1,12 +1,12 @@
 package dev.apksim;
 
-import static dev.apksim.SafeParcels.beginField;
 import static dev.apksim.SafeParcels.beginSafeParcel;
-import static dev.apksim.SafeParcels.finishField;
 import static dev.apksim.SafeParcels.finishSafeParcel;
 import static dev.apksim.SafeParcels.writeBoolField;
 import static dev.apksim.SafeParcels.writeByteArrayField;
 import static dev.apksim.SafeParcels.writeIntField;
+import static dev.apksim.SafeParcels.writeListField;
+import static dev.apksim.SafeParcels.writeLongField;
 import static dev.apksim.SafeParcels.writeParcelableField;
 import static dev.apksim.SafeParcels.writeStringField;
 
@@ -15,6 +15,7 @@ import android.content.ComponentName;
 import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
@@ -56,7 +57,8 @@ import java.util.function.Consumer;
  *
  * <p>Backed by {@link ExternalBinders}. Serves unmodified
  * {@code com.google.android.gms:play-services-wearable} clients for {@code NodeClient},
- * {@code MessageClient} and, through {@link WearableData}, {@code DataClient}.
+ * {@code MessageClient} and, through {@link WearableData} and {@link WearableCapabilities},
+ * {@code DataClient} and {@code CapabilityClient}.
  * Messages are routed strictly to the requested {@code targetNode} (never broadcast to other
  * peers), and Unix domain socket listeners refuse to overwrite an existing socket path so parallel
  * CI runs stay isolated.
@@ -65,6 +67,7 @@ public final class WearablePilot {
   private static final String GMS_PACKAGE = "com.google.android.gms";
   private static final String VENDING_PACKAGE = "com.android.vending";
   private static final long GMS_VERSION_CODE = 243635000L;
+  private static final String COMPANION_PACKAGE = "com.google.android.apps.wear.companion";
   private static final String ACTION_BIND = "com.google.android.gms.wearable.BIND";
   private static final ComponentName COMPONENT =
       new ComponentName(GMS_PACKAGE, "com.google.android.gms.wearable.service.WearableService");
@@ -79,6 +82,8 @@ public final class WearablePilot {
 
   // GMS IGmsServiceBroker / IWearableService transaction codes
   private static final int TX_GMS_GET_SERVICE = 46;
+  /** IGmsCallbacks.onPostInitCompleteWithConnectionInfo */
+  private static final int TX_GMS_CONNECTED = 3;
   private static final int TX_PUT_DATA = 6;
   private static final int TX_GET_DATA_ITEM = 7;
   private static final int TX_GET_ALL_DATA_ITEMS = 8;
@@ -90,18 +95,30 @@ public final class WearablePilot {
   private static final int TX_REMOVE_LISTENER = 17;
   private static final int TX_GET_DATA_ITEMS = 40;
   private static final int TX_DELETE_DATA_ITEMS = 41;
+  private static final int TX_GET_CAPABILITY = 42;
+  private static final int TX_GET_ALL_CAPABILITIES = 43;
+  private static final int TX_ADD_LOCAL_CAPABILITY = 46;
+  private static final int TX_REMOVE_LOCAL_CAPABILITY = 47;
+  private static final int TX_GET_COMPANION_PACKAGE = 63;
+  private static final int TX_GET_NODE_ID = 67;
 
   // GMS IWearableCallbacks transaction codes
   private static final int CB_ON_SEND_MESSAGE = 7;
   private static final int CB_ON_GET_LOCAL_NODE = 9;
   private static final int CB_ON_GET_CONNECTED_NODES = 10;
   private static final int CB_ON_STATUS = 11;
+  private static final int CB_ON_GET_COMPANION_PACKAGE = 37;
+  private static final int CB_ON_GET_NODE_ID = 39;
 
   // GMS IWearableListener transaction codes
   private static final int LISTENER_ON_MESSAGE_RECEIVED = 2;
 
+  private static final List<String> FEATURES = List.of("wear3_oem_companion", "wear_get_node_id", "wearable_services");
+
   private static final String ACTION_MESSAGE_RECEIVED = "com.google.android.gms.wearable.MESSAGE_RECEIVED";
 
+  private static final int STATUS_DEVELOPER_ERROR = 10;
+  private static final int STATUS_ERROR = 13;
   // WearableStatusCodes.TARGET_NODE_NOT_CONNECTED
   private static final int STATUS_TARGET_NODE_NOT_CONNECTED = 4000;
 
@@ -197,7 +214,8 @@ public final class WearablePilot {
   private volatile boolean running;
   private final java.util.concurrent.atomic.AtomicBoolean shutdownDone =
       new java.util.concurrent.atomic.AtomicBoolean();
-  private volatile WearableBinder binder;
+  private final IBinder broker = new BrokerBinder();
+  private final IBinder service = new WearableBinder();
   /** The process has one. */
   private static volatile WearablePilot current;
 
@@ -208,11 +226,15 @@ public final class WearablePilot {
     return t;
   });
   private final WearableData data;
+  private final WearableCapabilities capabilities;
+  private final boolean watch;
 
   private WearablePilot(Application app, String nodeId, String nodeDisplayName) {
     this.nodeId = nodeId;
     this.nodeDisplayName = nodeDisplayName;
     this.data = new WearableData(this, app.getClassLoader());
+    this.capabilities = new WearableCapabilities(this, app);
+    this.watch = app.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH);
   }
 
   /**
@@ -244,7 +266,7 @@ public final class WearablePilot {
     ExternalBinders.registerLasting(
         COMPONENT,
         intent -> ACTION_BIND.equals(intent.getAction()) || COMPONENT.equals(intent.getComponent()),
-        intent -> installed.getOrCreateBinder());
+        intent -> installed.broker);
 
     if (first) {
       Standby.onHalt(pilot::shutdown);
@@ -284,13 +306,6 @@ public final class WearablePilot {
     ai.flags = ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_SYSTEM;
     pi.applicationInfo = ai;
     return pi;
-  }
-
-  private synchronized IBinder getOrCreateBinder() {
-    if (binder == null) {
-      binder = new WearableBinder();
-    }
-    return binder;
   }
 
   private void startUnixBroker(Path sockPath) {
@@ -358,7 +373,7 @@ public final class WearablePilot {
           peerOut = null;
           clientNodeIds.remove(pw);
           // Broker disconnected: drop the broker and any peers relayed through it.
-          connectedPeers.clear();
+          for (String id : peerIds()) disconnected(id);
           nodeWriters.clear();
         } catch (IOException ignored) {
           attempts++;
@@ -418,7 +433,7 @@ public final class WearablePilot {
       String removedId = clientNodeIds.remove(sender);
       if (removedId != null) {
         nodeWriters.remove(removedId, sender);
-        connectedPeers.remove(removedId);
+        disconnected(removedId);
         if (relay) {
           for (WireOut client : brokerClients) client.println("BYE " + removedId);
         }
@@ -460,17 +475,20 @@ public final class WearablePilot {
           clientNodeIds.put(sender, id);
           nodeWriters.put(id, sender);
         }
-        if (added) data.peerConnected(id);
+        if (added) {
+          capabilities.peerConnected(id);
+          data.peerConnected(id);
+        }
         return true;
       }
       case "BYE" -> {
         if (relay) return false;  // the listening instance's to say
         String id = parts[1];
-        connectedPeers.remove(id);
+        disconnected(id);
         nodeWriters.remove(id);
         return true;
       }
-      case "MSG", "PUT", "DEL", "OWN" -> {
+      case "MSG", "PUT", "DEL", "OWN", "CAP" -> {
         // KIND <targetNode> <sourceNode> <fields>...
         if (parts.length < 4) return false;
         // A connection speaks for its own node only: one turned away for its id would else change that node's items.
@@ -478,8 +496,11 @@ public final class WearablePilot {
         String targetNode = parts[1];
         if (targetNode.equals(nodeId)) {
           try {
-            if (parts[0].equals("MSG")) receiveMessage(parts);
-            else data.received(line.split(" "));
+            switch (parts[0]) {
+              case "MSG" -> receiveMessage(parts);
+              case "CAP" -> capabilities.received(parts);
+              default -> data.received(line.split(" "));
+            }
           } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
             System.err.println("[wearable-pilot] unreadable " + parts[0] + " from " + parts[2] + ": " + e);
             return false;
@@ -496,6 +517,10 @@ public final class WearablePilot {
         return false;
       }
     }
+  }
+
+  private void disconnected(String id) {
+    if (connectedPeers.remove(id) != null) capabilities.peerDisconnected(id);
   }
 
   /** MSG <targetNode> <sourceNode> <base64Path> <base64Payload> */
@@ -592,6 +617,50 @@ public final class WearablePilot {
     }
   }
 
+  /** What binding answers: every Play services API's broker, which hands over the service itself. */
+  private final class BrokerBinder extends Binder {
+    BrokerBinder() {
+      attachInterface(null, GMS_BROKER_DESCRIPTOR);
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      if (code != TX_GMS_GET_SERVICE) return super.onTransact(code, data, reply, flags);
+      data.enforceInterface(GMS_BROKER_DESCRIPTOR);
+      IBinder callbacks = data.readStrongBinder();
+      if (callbacks != null) {
+        Parcel cbData = Parcel.obtain();
+        Parcel cbReply = Parcel.obtain();
+        try {
+          cbData.writeInterfaceToken(GMS_CALLBACKS_DESCRIPTOR);
+          cbData.writeInt(0); // ConnectionResult.SUCCESS
+          cbData.writeStrongBinder(service);
+          cbData.writeInt(1);
+          writeConnectionInfo(cbData);
+          callbacks.transact(TX_GMS_CONNECTED, cbData, cbReply, 0);
+        } finally {
+          cbData.recycle();
+          cbReply.recycle();
+        }
+      }
+      if (reply != null) reply.writeNoException();
+      return true;
+    }
+  }
+
+  /** ConnectionInfo, for its list of features: a call that needs one not listed is not made (in 20.x every message). */
+  private static void writeConnectionInfo(Parcel p) {
+    int hdr = beginSafeParcel(p);
+    writeListField(p, 2, FEATURES, (out, name) -> {
+      int feature = beginSafeParcel(out);
+      writeStringField(out, 1, name);
+      writeIntField(out, 2, 1);  // the version, as an int and a long
+      writeLongField(out, 3, 1);
+      finishSafeParcel(out, feature);
+    });
+    finishSafeParcel(p, hdr);
+  }
+
   private final class WearableBinder extends Binder {
     WearableBinder() {
       attachInterface(null, DESCRIPTOR);
@@ -601,26 +670,6 @@ public final class WearablePilot {
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
       if (code == INTERFACE_TRANSACTION) {
         reply.writeString(DESCRIPTOR);
-        return true;
-      }
-      if (code == TX_GMS_GET_SERVICE) {
-        data.enforceInterface(GMS_BROKER_DESCRIPTOR);
-        IBinder callbacks = data.readStrongBinder();
-        if (callbacks != null) {
-          Parcel cbData = Parcel.obtain();
-          Parcel cbReply = Parcel.obtain();
-          try {
-            cbData.writeInterfaceToken(GMS_CALLBACKS_DESCRIPTOR);
-            cbData.writeInt(0); // ConnectionResult.SUCCESS
-            cbData.writeStrongBinder(this);
-            cbData.writeInt(0); // null Bundle
-            callbacks.transact(IBinder.FIRST_CALL_TRANSACTION, cbData, cbReply, 0);
-          } finally {
-            cbData.recycle();
-            cbReply.recycle();
-          }
-        }
-        if (reply != null) reply.writeNoException();
         return true;
       }
       switch (code) {
@@ -683,13 +732,14 @@ public final class WearablePilot {
           return true;
         }
         case TX_PUT_DATA, TX_GET_DATA_ITEM, TX_GET_ALL_DATA_ITEMS, TX_GET_DATA_ITEMS, TX_DELETE_DATA_ITEMS,
-            TX_GET_FD_FOR_ASSET -> {
+            TX_GET_FD_FOR_ASSET, TX_GET_CAPABILITY, TX_GET_ALL_CAPABILITIES, TX_ADD_LOCAL_CAPABILITY,
+            TX_REMOVE_LOCAL_CAPABILITY, TX_GET_COMPANION_PACKAGE, TX_GET_NODE_ID -> {
           data.enforceInterface(DESCRIPTOR);
           IBinder cb = data.readStrongBinder();
           try {
-            dataCall(code, cb, data);
+            call(code, cb, data);
           } catch (IOException e) {
-            throw new IllegalStateException("wearable data call " + code, e);
+            throw new IllegalStateException("wearable call " + code, e);
           }
           if (reply != null) reply.writeNoException();
           return true;
@@ -701,7 +751,7 @@ public final class WearablePilot {
     }
   }
 
-  private void dataCall(int code, IBinder cb, Parcel args) throws IOException {
+  private void call(int code, IBinder cb, Parcel args) throws IOException {
     switch (code) {
       case TX_PUT_DATA -> data.put(cb, SafeParcels.readArgument(args));
       case TX_GET_DATA_ITEM -> data.get(cb, readUri(args));
@@ -712,6 +762,20 @@ public final class WearablePilot {
         SafeParcels.Fields asset = SafeParcels.readArgument(args);
         data.assetFd(cb, asset == null ? null : asset.string(3));
       }
+      case TX_GET_CAPABILITY -> capabilities.get(cb, args.readString());
+      case TX_GET_ALL_CAPABILITIES -> capabilities.getAll(cb);
+      case TX_ADD_LOCAL_CAPABILITY -> capabilities.add(cb, args.readString());
+      case TX_REMOVE_LOCAL_CAPABILITY -> capabilities.remove(cb, args.readString());
+      case TX_GET_COMPANION_PACKAGE -> {
+        // A watch's Play services refuses; a phone names the app that manages the watch.
+        boolean known = !watch && connectedPeers.containsKey(args.readString());
+        callback(cb, CB_ON_GET_COMPANION_PACKAGE, p -> {
+          writeIntField(p, 2, known ? 0 : STATUS_DEVELOPER_ERROR);
+          if (known) writeStringField(p, 3, COMPANION_PACKAGE);
+        });
+      }
+      // By Bluetooth address, which no node here has.
+      case TX_GET_NODE_ID -> callback(cb, CB_ON_GET_NODE_ID, p -> writeIntField(p, 2, STATUS_ERROR));
       default -> throw new IllegalArgumentException("" + code);
     }
   }
@@ -721,99 +785,43 @@ public final class WearablePilot {
   }
 
   private void sendLocalNodeCallback(IBinder cb) {
-    Parcel p = Parcel.obtain();
-    Parcel r = Parcel.obtain();
-    try {
-      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
-      p.writeInt(1);
-      int hdr = beginSafeParcel(p);
+    callback(cb, CB_ON_GET_LOCAL_NODE, p -> {
       writeIntField(p, 2, 0);
-      writeParcelableField(p, 3, out -> writeNodeParcelable(out, nodeId, nodeDisplayName, 0, true));
-      finishSafeParcel(p, hdr);
-      cb.transact(CB_ON_GET_LOCAL_NODE, p, r, 0);
-    } catch (RemoteException ignored) {
-    } finally {
-      p.recycle();
-      r.recycle();
-    }
+      writeParcelableField(p, 3, out -> writeNode(out, nodeId));
+    });
   }
 
   private void sendConnectedNodesCallback(IBinder cb) {
-    Parcel p = Parcel.obtain();
-    Parcel r = Parcel.obtain();
-    try {
-      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
-      p.writeInt(1);
-      int hdr = beginSafeParcel(p);
+    List<String> peers = peerIds();
+    callback(cb, CB_ON_GET_CONNECTED_NODES, p -> {
       writeIntField(p, 2, 0);
-      int listPos = beginField(p, 3);
-      List<PeerNode> peers;
-      synchronized (connectedPeers) {
-        peers = new ArrayList<>(connectedPeers.values());
-      }
-      p.writeInt(peers.size());
-      for (PeerNode peer : peers) {
-        int itemPos = p.dataPosition();
-        p.writeInt(0);
-        int start = p.dataPosition();
-        writeNodeParcelable(p, peer.id(), peer.displayName(), 1, true);
-        int end = p.dataPosition();
-        p.setDataPosition(itemPos);
-        p.writeInt(end - start);
-        p.setDataPosition(end);
-      }
-      finishField(p, listPos);
-      finishSafeParcel(p, hdr);
-      cb.transact(CB_ON_GET_CONNECTED_NODES, p, r, 0);
-    } catch (RemoteException ignored) {
-    } finally {
-      p.recycle();
-      r.recycle();
-    }
+      writeListField(p, 3, peers, this::writeNode);
+    });
   }
 
   private void sendMessageCallback(IBinder cb, int statusCode, int requestId) {
-    Parcel p = Parcel.obtain();
-    Parcel r = Parcel.obtain();
-    try {
-      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
-      p.writeInt(1);
-      int hdr = beginSafeParcel(p);
+    callback(cb, CB_ON_SEND_MESSAGE, p -> {
       writeIntField(p, 2, statusCode);
       writeIntField(p, 3, requestId);
-      finishSafeParcel(p, hdr);
-      cb.transact(CB_ON_SEND_MESSAGE, p, r, 0);
-    } catch (RemoteException ignored) {
-    } finally {
-      p.recycle();
-      r.recycle();
-    }
+    });
   }
 
   private void sendStatusCallback(IBinder cb, int statusCode) {
-    Parcel p = Parcel.obtain();
-    Parcel r = Parcel.obtain();
-    try {
-      p.writeInterfaceToken(WEARABLE_CALLBACKS_DESCRIPTOR);
-      p.writeInt(1);
-      int hdr = beginSafeParcel(p);
+    callback(cb, CB_ON_STATUS, p -> {
       writeIntField(p, 1, statusCode);
       writeIntField(p, 1000, 1);
-      finishSafeParcel(p, hdr);
-      cb.transact(CB_ON_STATUS, p, r, 0);
-    } catch (RemoteException ignored) {
-    } finally {
-      p.recycle();
-      r.recycle();
-    }
+    });
   }
 
-  private static void writeNodeParcelable(Parcel p, String id, String name, int hop, boolean nearby) {
+  /** NodeParcelable: this node, or a peer (one that has just left by its id alone). */
+  void writeNode(Parcel p, String id) {
+    boolean here = id.equals(nodeId);
+    PeerNode peer = connectedPeers.get(id);
     int hdr = beginSafeParcel(p);
     writeStringField(p, 2, id);
-    writeStringField(p, 3, name);
-    writeIntField(p, 4, hop);
-    writeBoolField(p, 5, nearby);
+    writeStringField(p, 3, here ? nodeDisplayName : peer == null ? id : peer.displayName());
+    writeIntField(p, 4, here ? 0 : 1);
+    writeBoolField(p, 5, true);
     finishSafeParcel(p, hdr);
   }
 

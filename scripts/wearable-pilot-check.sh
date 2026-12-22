@@ -287,7 +287,7 @@ SOCK_P="$TMP/paired.sock"
   --jvm "-Dapksim.experimental.wearablePeer=listen:$SOCK_P" "$APK" >"$TMP/paired-phone.log" 2>&1 &
 PORTS=(17692); PIDS=($!)
 wait_port 17692
-for t in dataItemsGoBothWays again; do
+for t in dataItemsGoBothWays capabilitiesOfThePeer again; do
   "$ROOT/apksim" --instrument "$TEST_APK" -e class "dev.apksim.wearablefixture.PairedTest#$t" -e peer phone-1 \
     --experimental-gms-wearable --jvm "-Dapksim.experimental.wearablePeer=connect:$SOCK_P" "$APK" >"$TMP/paired-$t.log" 2>&1 || true
   grep -qE '^OK \(1 test\)' "$TMP/paired-$t.log" || { cat "$TMP/paired-$t.log" "$TMP/paired-phone.log"; exit 1; }

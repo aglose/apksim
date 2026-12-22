@@ -33,8 +33,22 @@ marked as a guess here.
   back when it returns. `setUrgent` changes nothing: everything is sent at once. A device connects only apps of the same package
   name and signing certificate; here the paired instances share data and messages whatever apps they run.
 
+## Capabilities and nodes
+`WearableCapabilities`: the app's `android_wear_capabilities` resource, what it adds and removes as it runs, and what each connected
+peer has told (`CAP`, on connecting and after a change). A capability's nodes include this one when it has it, as on a device.
+- `addLocalCapability` of one already there, or of `""`, is 4006; `removeLocalCapability` of one not there is 4007.
+- A listener is told when a peer gains or loses a capability, comes or goes; not when this node's own change (a guess: not measured).
+- `FILTER_ALL` and `FILTER_REACHABLE` are the same: a node is known while it is connected.
+- `getCompanionPackageForNode` is 10 on a watch and for an unknown node, and names the Pixel Watch app on a phone; that app is not
+  installed here. `getNodeId`, which takes a Bluetooth address, is always 13.
+- **Not done:** a capability added at run time is forgotten when the process ends.
+
+The broker's answer lists the features the client may ask for (`writeConnectionInfo`). The client does not make a call whose
+feature is missing, and its task then never ends: with 20.0.1 that is every message. A new call may need its feature added.
+
 ## Checks
 `scripts/wearable-pilot-check.sh` (by hand, about a minute). `WearableInstrumentTest` is the client in one app with no peer.
 `PairedTest` is a watch run against a phone instance with `MainActivity` open: the test tells the phone what to call by messages to
 `/do/COMMAND` (`Commands`), and `again` is a second run against the same phone. Test bodies run on the main thread here, so
-they wait with `Waits` and get listener calls on another looper.
+they wait with `Waits` and get listener calls on another looper. Both also passed by hand with the fixture built for the 20.0.1
+client (`-PwearableClient=20.0.1`).

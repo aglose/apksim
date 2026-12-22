@@ -5,9 +5,11 @@ import android.net.Uri;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.wearable.Asset;
+import com.google.android.gms.wearable.CapabilityClient;
 import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.MessageEvent;
+import com.google.android.gms.wearable.Node;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
 import java.io.ByteArrayOutputStream;
@@ -15,6 +17,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 
 /**
  * Lets a test on one node have this app call its own clients on the other: a message to {@code /do/COMMAND}, with the
@@ -45,6 +48,7 @@ final class Commands {
 
     private static String call(Context context, String command, String[] args) throws Exception {
         DataClient data = Wearable.getDataClient(context);
+        CapabilityClient capabilities = Wearable.getCapabilityClient(context);
         switch (command) {
             case "put":
                 return Tasks.await(data.putDataItem(PutDataRequest.create(args[0]).setData(bytes(args[1]))))
@@ -58,6 +62,13 @@ final class Commands {
                 Asset asset = Asset.createFromRef(item.getAssets().get(args[1]).getId());
                 return String.valueOf(read(Tasks.await(data.getFdForAsset(asset)).getInputStream()).length);
             }
+            case "add-capability":
+                return "added " + Tasks.await(capabilities.addLocalCapability(args[0]));
+            case "remove-capability":
+                return "removed " + Tasks.await(capabilities.removeLocalCapability(args[0]));
+            case "get-capability":
+                return Tasks.await(capabilities.getCapability(args[0], CapabilityClient.FILTER_ALL)).getNodes()
+                        .stream().map(Node::getId).sorted().collect(Collectors.toList()).toString();
             default:
                 throw new IllegalArgumentException(command);
         }

@@ -51,6 +51,11 @@ final class SafeParcels {
     p.writeInt(val);
   }
 
+  static void writeLongField(Parcel p, int fieldId, long val) {
+    p.writeInt((8 << 16) | (fieldId & 0xFFFF));
+    p.writeLong(val);
+  }
+
   static void writeBoolField(Parcel p, int fieldId, boolean val) {
     p.writeInt((4 << 16) | (fieldId & 0xFFFF));
     p.writeInt(val ? 1 : 0);

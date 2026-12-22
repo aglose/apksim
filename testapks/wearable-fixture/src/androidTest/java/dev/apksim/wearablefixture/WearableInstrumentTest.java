@@ -14,11 +14,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wearable.Asset;
+import com.google.android.gms.wearable.CapabilityClient;
+import com.google.android.gms.wearable.CapabilityInfo;
 import com.google.android.gms.wearable.DataClient;
 import com.google.android.gms.wearable.DataItem;
 import com.google.android.gms.wearable.DataItemBuffer;
 import com.google.android.gms.wearable.DataMap;
 import com.google.android.gms.wearable.DataMapItem;
+import com.google.android.gms.wearable.NodeClient;
 import com.google.android.gms.wearable.PutDataMapRequest;
 import com.google.android.gms.wearable.PutDataRequest;
 import com.google.android.gms.wearable.Wearable;
@@ -173,5 +176,32 @@ public final class WearableInstrumentTest {
         }
         buffer.release();
         assertEquals(4003, failure(data.putDataItem(PutDataRequest.create("/larger").setData(new byte[102_385]))));
+    }
+
+    @Test
+    public void localCapabilities() throws Exception {
+        CapabilityClient capabilities = Wearable.getCapabilityClient(context);
+        assertEquals("[local-1]", nodes(await(capabilities.getCapability("fixture_app", CapabilityClient.FILTER_ALL))));
+        assertEquals("[]", nodes(await(capabilities.getCapability("unknown", CapabilityClient.FILTER_REACHABLE))));
+
+        await(capabilities.addLocalCapability("play_music"));
+        assertEquals(4006, failure(capabilities.addLocalCapability("play_music")));
+        assertEquals(4006, failure(capabilities.addLocalCapability("")));
+        assertEquals(new HashSet<>(Arrays.asList("fixture_app", "play_music")),
+                await(capabilities.getAllCapabilities(CapabilityClient.FILTER_REACHABLE)).keySet());
+        await(capabilities.removeLocalCapability("play_music"));
+        assertEquals(4007, failure(capabilities.removeLocalCapability("play_music")));
+        assertEquals("[]", nodes(await(capabilities.getCapability("play_music", CapabilityClient.FILTER_ALL))));
+    }
+
+    private static String nodes(CapabilityInfo capability) {
+        return Events.ids(capability.getNodes());
+    }
+
+    @Test
+    public void otherNodeCallsAnswer() throws Exception {
+        NodeClient nodes = Wearable.getNodeClient(context);
+        assertEquals(10, failure(nodes.getCompanionPackageForNode("unknown")));
+        assertEquals(13, failure(nodes.getNodeId("unknown")));
     }
 }
