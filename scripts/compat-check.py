@@ -242,7 +242,8 @@ def check_native_activity():
         report = compat["scan"](apk)
         found = [f for f in report["findings"] if f["check"] == "native-activity"]
         assert len(found) == 1 and found[0]["status"] == "partial", found
-        assert "launcher activity" in found[0]["message"] and "non-graphics" in found[0]["message"], found
+        assert ("launcher activity" in found[0]["message"] and "non-graphics" in found[0]["message"]
+                and "no ANativeWindow or AInputQueue" in found[0]["message"]), found
         # The first class definition in Android's numeric DEX order wins, not the first in ZIP order.
         native_main = synthetic_dex([("Lcom/example/Main;", "Landroid/app/NativeActivity;")])
         object_main = synthetic_dex([("Lcom/example/Main;", "Ljava/lang/Object;")])

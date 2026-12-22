@@ -589,9 +589,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   pointers; `onSaveInstanceState` copies the returned buffer into a `byte[]` and frees it; content rect passes an
   `ARect`; `unloadNativeCode` calls `onDestroy`, deletes the refs and frees the state (libraries are never dlclosed);
   `getDlError` returns and clears the thread-local error, and Java-side loader errors are kept in the shadow field.
-  Surface and input-queue natives are no-ops: there is no `ANativeWindow` or `AInputQueue` (issues 899, 1132), and
-  `AConfiguration_*`, native EGL/GLES and Vulkan remain missing, so a winit/Vulkan NativeActivity still draws
-  nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
+  Surface and input-queue natives are no-ops: the activity is never handed an `ANativeWindow` or `AInputQueue`
+  (native EGL/GLES and `ANativeWindow_*` exist for an APK's own code on Apple Silicon, nativegl.c), and
+  `AConfiguration_*`, the `ANativeActivity_*` helpers and Vulkan remain missing, so a winit/Vulkan NativeActivity
+  still draws nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
   `getDlError` message (issue 1144). `apksim compat` reports enabled NativeActivity activities and aliases
   targeting one as a partial `native-activity` finding (a launcher one is worded as such), with the limits above.
