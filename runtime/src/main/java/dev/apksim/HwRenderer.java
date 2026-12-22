@@ -169,10 +169,27 @@ final class HwRenderer {
     if (recorded.containsKey(root)) recorded.put(root, null);
   }
 
+  /**
+   * The app discarded the display list of a RenderNode of its own (Compose releasing a graphics layer), which any
+   * window's recording may refer to: each is recorded again if it is dirty, as after {@link #lost(View)}. Not one
+   * discarded while a window is recorded, which draws what it needs.
+   */
+  void lost() {
+    if (recording == 0 && !recorded.isEmpty()) recorded.replaceAll((root, node) -> null);
+  }
+
+  /** Recordings of a window under way. */
+  private int recording;
+
   private RenderNode recordNow(View root) {
     dev.apksim.gpu.TrackedRuntimeShader.recording();
     DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
-    return displayList(root);
+    recording++;
+    try {
+      return displayList(root);
+    } finally {
+      recording--;
+    }
   }
 
   /**

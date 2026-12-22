@@ -2608,6 +2608,12 @@ public class Host {
     h.hw.lost(root);
   }
 
+  /** The app discarded the display list of a RenderNode of its own ({@link HwRenderer#lost()}); called from any thread. */
+  public static void displayListLost() {
+    Host h = current;
+    if (h != null && h.hw != null && Looper.getMainLooper().isCurrentThread()) h.hw.lost();
+  }
+
   /** Where a window sits on screen, from its layout params (the window manager's job on a device). */
   private int[] position(View root) {
     return position(root, root.getWidth(), root.getHeight());

@@ -181,7 +181,7 @@ only the 6-arg `WorkSource` overload), enforcing the AOSP null checks and forwar
 that reaches the wrong window fails it (`keyTarget` in `Host`: keys go to the topmost shown, sized, focusable window).
 `apksim://frame-order` (`FrameOrderActivity`) shows whether a frame's drawing comes before the messages posted while the
 frame ran (issue 1079), for a Compose text set in one step and for a View, and that a view which asks for its next
-draw from `onDraw` is drawn once a frame; `?move=1` moves a view in a message posted by its frame, for the frame then shown (`scripts/frame-order-check.sh PORT`, in `ci-smoke.sh`; host.md `Host.recordIfRunning`).
+draw from `onDraw` is drawn once a frame; `?move=1` moves a view in a message posted by its frame, for the frame then shown, and `?move=layer` makes a Compose layer again there (`scripts/frame-order-check.sh PORT`, in `ci-smoke.sh`; host.md `Host.recordIfRunning`).
 `apksim://popup-trace` opens `PopupTraceActivity`: "Trace twice" begins one Trace async section twice, and dragging
 its slider leaves a non-focusable value Popup up, which a tap on "Tap me" outside it must not reach (`ci-smoke.sh`
 drives it; `PopupTouchTest` in a test run). The tap also gives the popup ACTION_OUTSIDE, so its `onDismissRequest` runs once ("outside: 1"). "Open menu" shows a framework PopupMenu, whose rows

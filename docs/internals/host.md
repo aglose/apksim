@@ -91,7 +91,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   discards that view's display list, which the recording refers to: the frame had a hole where the view was, and the
   rest of the window as before the message. `View.cleanupDraw` tells `ViewRootImpl.cancelInvalidate`, and through it
   `HwRenderer.lost`, so `render` records that window again: the change shows one frame early, and the views it dirtied
-  draw a second time in that frame, as before 1079. A device shows the frame as it was before the message.
+  draw a second time in that frame, as before 1079. A device shows the frame as it was before the message. A Compose layer
+  released in such a message (a composition disposed) is the same: `GpuRenderNode.discardDisplayList`, which app code's
+  `new RenderNode` gets, marks every window recorded and not yet shown, since a node does not know its window (`?move=layer`).
+  In a session over the test app's tabs, scrolls, a popup and a bottom sheet (~1,470 frames) no such message came, so no window was
+  recorded twice. Anything that hears of a frame from its view's `draw()` is now told before the messages posted earlier
+  in that frame: `ShadowSimSurfaceView` notified its callbacks there and does so before the draw instead (media.md).
 - `Host.dispatchOnDraw`: each window about to be drawn (in its traversal, or by `render`) gets `ViewTreeObserver.dispatchOnDraw`, as from
   ViewRootImpl.draw, which never reaches its own call here (its surface is not valid). Without it `OnDrawListener`s
   never ran, and androidx's ComponentActivity, whose `FullyDrawnReporter` (`ReportDrawnWhen`) waits for one, never

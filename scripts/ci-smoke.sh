@@ -672,6 +672,7 @@ known = (  # open gaps: a default an app could notice (no apostrophes here: macO
     "MediaCodec.native_stop(",  # a codec stopped and configured again keeps what was queued
     "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
     "SharedMemory.nSetProt(",  # a read-only memory can still be mapped writable; here apksim saving its font map
+    "libcore.io.AsynchronousCloseMonitor.signalBlockedThreads(",  # a thread blocked on a descriptor another closes stays so; here a file (the diff command)
     "libcore.io.Linux.chown(",  # succeeds for any owner; ContextImpl asks for the app itself
     "libcore.io.Linux.setxattr(",  # kept nowhere (getxattr has nothing); ContextImpl notes an inode for installd
 )

@@ -14,6 +14,9 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
@@ -23,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
@@ -46,7 +50,8 @@ import androidx.compose.ui.text.input.TextFieldValue
  *
  * ?move=1 has no touch, whose ripple would change the picture: 3 s after it opens, a message posted in a frame that
  * draws the coloured view takes it out of its parent and puts it back, which discards its display list. A device shows
- * the view in every frame; the order is shown 3 s later.
+ * the view in every frame; the order is shown 3 s later. ?move=layer does the same to a Compose layer: the message
+ * disposes of a ComposeView's composition, which releases the layer its box is drawn in, and composes it again.
  */
 class FrameOrderActivity : ComponentActivity() {
   private val events = mutableListOf<String>()
@@ -59,6 +64,8 @@ class FrameOrderActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     val field = ComposeView(this).apply { setContent { Field(::event) } }
     val probe = Probe(this, ::event)
+    val move = intent.data?.getQueryParameter("move")
+    val layer = if (move == "layer") ComposeView(this).apply { setContent { Layer() } } else null
     shown = TextView(this).apply { text = "order: none" }
     val column = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
@@ -69,11 +76,12 @@ class FrameOrderActivity : ComponentActivity() {
       addView(Button(context).apply { text = "Step"; setOnClickListener { animate(probe, byMessage = true) } })
       addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200))
       addView(probe, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100))
+      if (layer != null) addView(layer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100))
       addView(shown)
     }
     setContentView(column)
-    if (savedInstanceState == null && intent.data?.getQueryParameter("move") == "1") {
-      probe.postDelayed({ move(probe) }, 3000)
+    if (savedInstanceState == null && move != null) {
+      probe.postDelayed({ if (layer == null) move(probe) else move(probe, layer) }, 3000)
     }
   }
 
@@ -110,16 +118,26 @@ class FrameOrderActivity : ComponentActivity() {
     }
   }
 
-  private fun move(probe: View) {
+  private fun move(probe: View) = afterFrame(probe) {
+    val parent = probe.parent as ViewGroup
+    val at = parent.indexOfChild(probe)
+    parent.removeView(probe)
+    parent.addView(probe, at)
+  }
+
+  private fun move(probe: View, layer: ComposeView) = afterFrame(probe) {
+    layer.disposeComposition()
+    layer.setContent { Layer() }
+  }
+
+  /** Runs [change] in a message posted by a frame that draws [probe]. */
+  private fun afterFrame(probe: View, change: () -> Unit) {
     start(showAfter = 3000)
     Choreographer.getInstance().postFrameCallback {
       event("frame")
       Handler(Looper.getMainLooper()).post {
         event("message")
-        val parent = probe.parent as ViewGroup
-        val at = parent.indexOfChild(probe)
-        parent.removeView(probe)
-        parent.addView(probe, at)
+        change()
       }
       probe.invalidate()
     }
@@ -154,6 +172,11 @@ class FrameOrderActivity : ComponentActivity() {
       else Handler(Looper.getMainLooper()).post { event("message"); invalidate() }
     }
   }
+}
+
+@Composable
+private fun Layer() {
+  Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.99f }.background(androidx.compose.ui.graphics.Color.Blue))
 }
 
 @Composable
