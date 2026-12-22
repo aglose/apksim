@@ -1,4 +1,4 @@
-// Lifecycle, files through dart:io, isolates, the window's metrics.
+// Lifecycle, files and HTTPS through dart:io, isolates, the window's metrics.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -147,6 +147,66 @@ class _FilesPageState extends StepsState<FilesPage> {
       await File('${dir.path}/watched').writeAsString('x');
       final e = await first.timeout(const Duration(seconds: 3));
       return '${e.runtimeType} ${e.path.split('/').last}';
+    });
+    // Each change on its own, the next one after its event: created and written, written to again, moved, deleted.
+    await step('watch-each', () async {
+      final heard = StreamIterator(dir.watch());
+      final seen = <String>[];
+      Future<void> until(Type kind, String name, Future<Object?> change) async {
+        await change;
+        while (await heard.moveNext().timeout(const Duration(seconds: 3))) {
+          final e = heard.current;
+          if (e.runtimeType == kind && e.path.endsWith('/$name')) {
+            final to = e is FileSystemMoveEvent ? '>${e.destination?.split('/').last}' : '';
+            return seen.add('${e.runtimeType} $name$to'.replaceAll('FileSystem', '').replaceAll('Event', ''));
+          }
+        }
+      }
+
+      final f = File('${dir.path}/each');
+      final first = heard.moveNext(); // what starts the watch
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await f.writeAsString('x');
+      await first.timeout(const Duration(seconds: 3));
+      seen.add('${heard.current.runtimeType} ${heard.current.path.split('/').last}'.replaceAll('FileSystem', '').replaceAll('Event', ''));
+      await until(FileSystemModifyEvent, 'each', Future.value());
+      await until(FileSystemModifyEvent, 'each', f.writeAsString('y', mode: FileMode.append));
+      await until(FileSystemMoveEvent, 'each', f.rename('${dir.path}/moved'));
+      await until(FileSystemDeleteEvent, 'moved', File('${dir.path}/moved').delete());
+      await heard.cancel();
+      return seen.join(', ');
+    });
+  }
+}
+
+/// One request to [url] with dart:io's own TLS, whose trusted roots are the files of /system/etc/security/cacerts.
+class HttpsPage extends StatefulWidget {
+  const HttpsPage({super.key, required this.url});
+  final String url;
+  @override
+  State<HttpsPage> createState() => _HttpsPageState();
+}
+
+class _HttpsPageState extends StepsState<HttpsPage> {
+  @override
+  String get route => 'https';
+
+  @override
+  Future<void> run() async {
+    await step('roots', () async {
+      final names = await Directory('/system/etc/security/cacerts').list().map((e) => e.uri.pathSegments.last).toList();
+      final right = names.where(RegExp(r'^[0-9a-f]{8}\.[0-9]$').hasMatch).length;
+      return right == names.length && right >= 50 ? 'ok' : '$right of ${names.length} named HASH.N';
+    });
+    if (widget.url.isEmpty) return;
+    await step('get', () async {
+      final client = HttpClient();
+      try {
+        final answer = await (await client.getUrl(Uri.parse(widget.url))).close();
+        return '${answer.statusCode} ${await answer.transform(utf8.decoder).join()}';
+      } finally {
+        client.close(force: true);
+      }
     });
   }
 }

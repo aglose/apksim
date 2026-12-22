@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The https route's request. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Flutter fixture" android:name="${applicationName}">
         <!-- As `flutter create` writes it, plus the deep link scripts/flutter-check.py opens each route with. -->
         <activity

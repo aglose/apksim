@@ -13,7 +13,7 @@ together what three witnesses say: the app's own "fixture ROUTE KEY=VALUE" lines
 route's own colour across the top, so "ran" and "drew" fail apart. Taps go where the app says a widget is ("fixture
 spot NAME=X,Y"), so a missing accessibility tree fails only the cases about it. An app that dies fails the case it
 died in and is launched again for the next. Exit 0 when every case passes, 1 otherwise."""
-import argparse, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
+import argparse, os, re, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
 from array import array
 from collections import Counter
 from pathlib import Path
@@ -641,6 +641,78 @@ def file_watch():
 
 
 @case
+def file_watch_each():
+    """What each change is told as: made, written to (IN_CLOSE_WRITE), moved with both names, deleted."""
+    app.open("files", "file_watch_each")
+    return steps("files", {"watch-each": "Create each, Modify each, Modify each, Move each>moved, Delete moved"}, 25)
+
+
+class HttpsServer:
+    """An HTTPS server on this Mac's loopback, with a certificate for 127.0.0.1 from a CA nobody else trusts. The files
+    are made by the openssl command for this run alone."""
+
+    def __enter__(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="flutter-check-tls-"))
+        ca, key, csr, leaf = (self.dir / n for n in ("ca.pem", "key.pem", "leaf.csr", "leaf.pem"))
+        (self.dir / "ca.cnf").write_text("[req]\ndistinguished_name=n\nprompt=no\nx509_extensions=v\n[n]\nCN=flutter-check test CA\n"
+                                         "[v]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n")
+        (self.dir / "leaf.ext").write_text("basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n")
+        for line in (f"req -x509 -newkey rsa:2048 -nodes -days 2 -config {self.dir}/ca.cnf -keyout {self.dir}/cakey.pem -out {ca}",
+                     f"req -new -newkey rsa:2048 -nodes -subj /CN=127.0.0.1 -keyout {key} -out {csr}",
+                     f"x509 -req -in {csr} -CA {ca} -CAkey {self.dir}/cakey.pem -CAcreateserial -days 2 -extfile {self.dir}/leaf.ext -out {leaf}"):
+            subprocess.run(["openssl", *line.split()], check=True, capture_output=True)
+        self.ca = ca
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(leaf, key)
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"https://127.0.0.1:{self.listener.getsockname()[1]}/hello"
+
+        def serve():
+            while True:
+                try:
+                    c, _ = self.listener.accept()
+                except OSError:
+                    return
+                try:
+                    c.settimeout(10)
+                    with context.wrap_socket(c, server_side=True) as t:
+                        t.recv(4096)
+                        t.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
+                except OSError:
+                    pass  # a client that does not trust it hangs up
+        threading.Thread(target=serve, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.listener.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+@case
+def https_untrusted():
+    """dart:io's TLS finds the system's roots, and refuses a server none of them vouches for."""
+    with HttpsServer() as server:
+        app.open(f"https?url={server.url}", "https_untrusted")
+        steps("https", {"roots": "ok"}, 20)
+        got = re.findall(r"fixture https get=(.*)", app.text(app.opened))[-1]
+        if "CERTIFICATE_VERIFY_FAILED" not in got:
+            raise Failed(f"the request ended with {got!r}, not CERTIFICATE_VERIFY_FAILED")
+    return "the roots are there, a stranger's certificate is refused"
+
+
+@case
+def https():
+    """The same request with the server's CA given to --network-trust. A launch of its own."""
+    with HttpsServer() as server:
+        app.start("--network-trust", str(server.ca))
+        time.sleep(1)
+        app.open(f"https?url={server.url}", "https")
+        steps("https", {"roots": "ok", "get": "200 hello"}, 20)
+        app.quit()
+    return "200 from a server only --network-trust vouches for"
+
+
+@case
 def isolate():
     app.open("isolate")
     return steps("isolate", {"primes": "25997", "timers": "ok", "ports": "2,4,6 exited", "error": "on purpose"}, 30)
@@ -767,7 +839,7 @@ def main():
     names = [n for n in CASES if (not only or n in only) and n not in skip]
     for name in names:
         try:
-            if not app.alive() and name not in ("texture_mode", "engine_log"):
+            if not app.alive() and name not in ("texture_mode", "https", "engine_log"):
                 app.start()
                 time.sleep(1)
             print(f"ok    {name}: {CASES[name]()}", flush=True)

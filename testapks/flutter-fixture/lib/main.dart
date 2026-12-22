@@ -1,7 +1,8 @@
 // apksim's Flutter regression app: one route per feature, each opened by a deep link (flutterfixture://app/counter), by
 // FlutterActivity's own "route" extra (/counter) or from the list on the first screen. What a route sees it prints as
 // "fixture ROUTE KEY=VALUE" (I/flutter in the log), and every route starts with a band in a colour of its own, so
-// scripts/flutter-check.py can tell what ran from what was drawn. No network, no packages.
+// scripts/flutter-check.py can tell what ran from what was drawn. No packages, and no network but for the https
+// route, which asks the address it is given.
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -40,6 +41,7 @@ final List<Page> pages = [
   (name: 'isolate', band: const Color(0xFF9E9D24), build: (_) => const IsolatePage()),
   (name: 'metrics', band: const Color(0xFFE53935), build: (_) => const MetricsPage()),
   (name: 'clipboard', band: const Color(0xFF039BE5), build: (_) => const ClipboardPage()),
+  (name: 'https', band: const Color(0xFF00796B), build: (a) => HttpsPage(url: a['url'] ?? '')),
 ];
 
 const Color homeBand = Color(0xFF263238);

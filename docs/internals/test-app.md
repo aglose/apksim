@@ -133,11 +133,12 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/fd-fixture`: a small native library (`libfdfixture.so`) that opens, reads, writes and closes raw descriptors
   and tells which inode one has open, for `DescriptorOwnershipTest`. Built by its `build.sh` (needs the NDK) into the
   test app's `jniLibs`, committed there.
-- `testapks/flutter-fixture` (`dev.apksim.flutterfixture`): a Flutter app on the Flutter SDK alone (no pub packages, no
-  network), one route per feature, opened by `flutterfixture://app/ROUTE`, by FlutterActivity's `route` extra or from its
+- `testapks/flutter-fixture` (`dev.apksim.flutterfixture`): a Flutter app on the Flutter SDK alone (no pub packages; no
+  network but for the route `https`, which asks the address it is given: `flutter-check.py` makes a local server, with
+  the `openssl` command), one route per feature, opened by `flutterfixture://app/ROUTE`, by FlutterActivity's `route` extra or from its
   first screen: `counter`, `list`, `text`, `animation`, `dialog`, `channels`, `platformview` (AndroidView), `hybridview`
   (hybrid composition), `texture?kind=surfacetexture|producer`, `semantics`, `images`, `glyphs`, `shader`, `lifecycle`,
-  `files`, `isolate`, `metrics`, `clipboard`; `.TextureModeActivity` is the same app in a TextureView. A route prints
+  `files`, `https`, `isolate`, `metrics`, `clipboard`; `.TextureModeActivity` is the same app in a TextureView. A route prints
   what it sees as `fixture ROUTE KEY=VALUE` (I/flutter; Kotlin's half `fixture-kt ...`), starts with a band in a colour of
   its own, and says where its widgets are (`fixture spot NAME=X,Y`), so a check can tell "ran" from "drew" without the
   accessibility tree. `app settled=` is a page transition's real length, `app slowFrame=` a frame whose Dart or raster
