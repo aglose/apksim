@@ -346,8 +346,10 @@ beside a spinning ProgressBar, a node after 1.5 s and a label going away (`apksi
 erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotDevice`).
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
-`ctl.py` and `drive.py` redact sensitive payloads (`type`, `paste`, `autofill`, `clipboard`, `rec secrets`) in their
-output/error formatting; `Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
+`ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `autofill fill`,
+`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, `clipboard set` and `auth`: the list the instance's own
+log line uses (`Host`), plus the last two. `scripts/control-echo-check.py` (CI quick check, a fake control socket) keeps both clients to it;
+`Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
 buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
