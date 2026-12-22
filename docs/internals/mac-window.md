@@ -283,3 +283,10 @@ breaks in keys (a profile cannot add launcher options); `--location` builds `Loc
 constructor, before the first activity. A failure bundle's `repro.sh` and a warm launch's cold fallback replay the original
 command line without the default profile (`ORIG`), so replay with the same `device.json`. The serve page's device menu
 (`serve.html`, `compare.html`) and `scripts/mcp.py` do not list `wear` and `auto`; the `--device` option accepts them.
+
+### Startup display metrics
+
+For normal launches SimRunner supplies the device qualifiers before Application.attachBaseContext.
+Host reapplies the final configuration and resizes the window if fractional density rounding changed
+the frame size. Instrumentation keeps its own qualifiers. The TV leg of scripts/slot-check.sh reads
+the density cached during attach.

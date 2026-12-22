@@ -187,6 +187,7 @@ public class Host {
     AdbServer.frameworkReady();
     ThreadQos.ui();
     RuntimeEnvironment.setQualifiers(System.getProperty("apksim.qualifiers"));
+    Device.configured = true;
     DeviceControls.applyLaunchOptions();
     // By default Robolectric's vsync fires at once and advances the clock itself, which suits tests but
     // spins forever inside the looper on any endless animation. Paused mode fires only when the clock
@@ -204,6 +205,10 @@ public class Host {
     // MediaCodec decoders (VideoToolbox / AudioToolbox) install lazily on first MediaCodec / MediaCodecList use.
     w = app.getResources().getDisplayMetrics().widthPixels;
     h = app.getResources().getDisplayMetrics().heightPixels;
+    // The window opened before Android applied its display metrics. Fractional densities can
+    // round differently by a pixel. Match the frame buffer before the first raster is presented.
+    Device display = Device.current();
+    if (w != display.widthPx() || h != display.heightPx()) SimWindow.resize(w, h, false);
     hw = new HwRenderer(app, w, h);
     controls = new DeviceControls(app, stack, w, h, this::resizeDisplay);
     // A folding device starts in its natural orientation, as a `device` switch to it leaves the display: Robolectric

@@ -201,6 +201,7 @@ stop erased
 echo "== a dark TV from onCreate on"
 start tv.log --fresh --device tv --appearance dark
 drive 'open apksim://uimode' 'wait 1500' >/dev/null
+expect "attach density" "$(text 'density at attach:')" '^density at attach: 320$'
 expect "onCreate saw" "$(text 'ui at app start:')" '^ui at app start: type=4 night=2 touch=1 navigation=2$'
 drive 'appearance light' 'wait 500' >/dev/null
 expect_after 'Read again' "appearance light" 'ui now:' '^ui now: type=4 night=1 .*setting=1$'

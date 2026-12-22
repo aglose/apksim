@@ -33,6 +33,7 @@ open class ComposeApp : Application() {
    */
   override fun attachBaseContext(base: android.content.Context) {
     super.attachBaseContext(base)
+    densityAtAttach = base.resources.displayMetrics.densityDpi
     brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
     statAtAttach = readProc("stat")
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
@@ -178,6 +179,7 @@ open class ComposeApp : Application() {
     val cmdlineAtClassInit: String? = readProc("cmdline")
     /** /proc/self/stat in attachBaseContext, as a startup metrics library opens it (ProcFilesTest); null if it could not. */
     @Volatile var statAtAttach: String? = null
+    @Volatile var densityAtAttach: Int = 0
     /** [describeUi] in onCreate. */
     @Volatile var uiAtCreate: String? = null
 

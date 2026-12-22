@@ -278,8 +278,16 @@ public class SimRunner extends RobolectricTestRunner {
     private static ConfigurationStrategy.Configuration withRunnerApplication(ConfigurationStrategy.Configuration c) {
       Class<? extends android.app.Application> chosen = RunnerApplication.chosen;
       Config base = c.get(Config.class);
-      if (chosen == null || base == null || !Config.Builder.isDefaultApplication(base.application())) return c;
-      Config changed = new Config.Builder(base).setApplication(chosen).build();
+      // A running launch gets the device's qualifiers before Application.attachBaseContext/onCreate so code that
+      // caches DisplayMetrics.density or screen size at startup does not see Robolectric's 320x470 mdpi default.
+      String launchQualifiers = !TestActivities.testRun() ? System.getProperty("apksim.qualifiers") : null;
+      boolean setApp = chosen != null && base != null && Config.Builder.isDefaultApplication(base.application());
+      boolean setQualifiers = launchQualifiers != null && base != null && base.qualifiers().isEmpty();
+      if (!setApp && !setQualifiers) return c;
+      Config.Builder b = new Config.Builder(base);
+      if (setApp) b.setApplication(chosen);
+      if (setQualifiers) b.setQualifiers(launchQualifiers);
+      Config changed = b.build();
       java.util.Map<Class<?>, Object> map = new java.util.HashMap<>(c.map());
       map.put(Config.class, changed);
       return new ConfigurationStrategy.Configuration() {
