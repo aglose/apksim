@@ -372,8 +372,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     emoji. Typed into TU Expense's search field and LocalSend's Send > Text dialog too (screenshots looked at, 2026-12-21).
   - *Semantics*: the first `nodes`, `tap-text`, `ui` or `wait until` turns accessibility on in the app and waits for the tree (control-commands.md, `LateTrees`).
     LocalSend's journey (`scripts/journeys/localsend/send.json`) passes by its labels.
-  - *Not done*: a descriptor that is ready on the main ALooper (the engine's tasks are a timerfd there) is a message to the main Looper, which waits for
-    Host's next vsync line while something animates, and a frame takes several: animations miss frames. Vulkan: the engine asks `dlopen` for `libvulkan.so`, gets NULL and draws with GLES; TU Expense's llama.cpp
+  - *Pace*: a frame crosses the main ALooper three or four times (the engine's tasks are a timerfd there), begins at an AChoreographer callback and ends in
+    `eglSwapBuffers`; each of the three has to be quick and on Host's grid (`alooper.c` below, "Native EGL", host.md `NativeVsync`). Frames on pace (`frames`: at most 9.5 ms after the one before), before and after, three interleaved
+    runs each on an M-series Mac at load 4-18: LocalSend's list dragged 64-86% and 96-97%, Trudido 66-85% and 90-99%, the fixture's list 84-90% and 94-96%, its animation 67-72% and 99%
+    (120.0 fps, p95 9.0-9.2 ms).
+    What is left per frame is mostly the read back in `eglSwapBuffers`: 2.3 ms at the median on LocalSend.
+  - *Not done*: Vulkan: the engine asks `dlopen` for `libvulkan.so`, gets NULL and draws with GLES; TU Expense's llama.cpp
     plugin imports six `vk*` functions, which the app never calls (open-work.md).
   - *Debug builds* (Dart's JIT; `flutter run`, `flutter attach`, hot reload and hot restart: adb.md "Installing another build of the running app", checked by `scripts/flutter-run-check.py`). The engine starts Dart's VM with `--no_write_protect_code`,
     code pages writable and executable at once, and macOS refuses those: "mmap failed: 13 (Permission denied)", exit 134. The VM can also flip its
@@ -530,10 +534,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `AChoreographer` (getInstance; postFrameCallback, 64 and the delayed ones; postVsyncCallback with one frame timeline;
     refresh rate callbacks): one per thread with a looper. The main thread's callbacks run at Host's vsync, after its frame (`NativeVsync`); another
     thread's at the next line of the same grid, which its own `ALooper_pollOnce` or, for a Java looper, the watcher waits for; in a test run the main
-    thread's too, as no frame loop runs there. Frame times are CLOCK_MONOTONIC. A Flutter engine that does not find these uses Java's
-    Choreographer, whose frame times are on the app's clock: each vsync looked 38 hours late to it, now 0-2 ms.
+    thread's too, as no frame loop runs there. A thread Java has not seen is attached, until it ends, to ask for that line and for the rate. Frame times are CLOCK_MONOTONIC. A Flutter engine that does not find these uses Java's
+    Choreographer, whose frame times are on the app's clock: each vsync looked 38 hours late to it (`flutter-check.py`'s `vsync_clock`), now 0-2 ms.
     A refresh rate callback is called once, as the display has one mode. Checked by three `NativeLoaderTest`s (`choreographer` in `loaderfixture.c`: a native
-    thread, the main thread, a HandlerThread), `native-pace-check.py`; not compared with a device. Not done: `ASurfaceControl` and
+    thread, the main thread, a HandlerThread), `native-pace-check.py` and `flutter-check.py`; not compared with a device. Not done: `ASurfaceControl` and
     choosing among timelines. Java's own `Choreographer` on a HandlerThread in a test run is untouched, and runs unpaced there.
 - JNA and libffi (PR 830; an app using JNA with Rust UniFFI and SQLCipher reaches its welcome screen): JNA picks its
   library from `System.getProperty`, so the translator sends app code's calls of it from `com.sun.jna.*` classes to

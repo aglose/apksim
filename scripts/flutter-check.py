@@ -343,18 +343,23 @@ def list():  # noqa: A001 (the case's name)
 
 @case
 def pace():
-    """A frame per vsync at 120 Hz, by the engine's own frame times: an animation, then a drag of the list."""
+    """A frame per vsync at 120 Hz, by the engine's own frame times: an animation, then drags of the list. The best of
+    three of each, since another process can take the time of one."""
     app.open("animation", "pace")
     app.here()
-    said = [app.value("animation", "frames", 5) for _ in range(3)]
+    said = [app.value("animation", "frames", 5) for _ in range(4)][1:]
     app.open("list", "pace-list")
-    app.here()
-    app.cmd("swipe 400 1500 400 300 1000")
-    said.append(app.value("list", "frames", 10))
-    medians = [int(re.search(r"median (\d+)us", s).group(1)) for s in said]
-    line = f"animation: {said[1]}; scrolling: {said[3]}"
-    if min(medians[1:3]) > 9000 or medians[3] > 9000:
+    for way in ("400 1500 400 300", "400 300 400 1500", "400 1500 400 300"):
+        app.here()
+        app.cmd(f"swipe {way} 1000")
+        said.append(app.value("list", "frames", 10))
+    p90 = [int(re.search(r"p90 (\d+)us", s).group(1)) for s in said]
+    best = [min(range(i, i + 3), key=p90.__getitem__) for i in (0, 3)]
+    line = f"animation: {said[best[0]]}; scrolling: {said[best[1]]}"
+    if max(p90[i] for i in best) > 9000:
         raise Failed(line)
+    if not all(s.endswith("display 120Hz") for s in said):
+        raise Failed("the display's rate is not the one frames come at: " + line)
     return line
 
 
@@ -375,7 +380,7 @@ def vsync_clock():
     """The vsync's time is on the engine's clock: Android's frame times and System.nanoTime are both CLOCK_MONOTONIC."""
     app.open("animation", "vsync_clock")
     ages = [int(m) for m in re.findall(r"fixture app vsyncOverhead=(-?\d+)ms", app.text())]
-    if not ages or not -20 <= sorted(ages)[len(ages) // 2] <= 100:
+    if not ages or not -1 <= sorted(ages)[len(ages) // 2] <= 100:
         raise Failed(f"Dart began on a frame {sorted(ages)[len(ages) // 2] if ages else '?'} ms after its vsync, by the engine's clock")
     return f"Dart begins on a frame {sorted(ages)[len(ages) // 2]} ms after its vsync"
 
