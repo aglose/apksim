@@ -62,6 +62,34 @@ sleep limit to 250 ms, the test app could drop most of the clip even with zero d
 two consecutive 3 s samples after reopening the clip drew 19 and 11 pictures, against 173 and 182 with the
 old 40 ms limit. `ShadowSimMediaCodec` timestamps nonempty video input in `VideoSurfaces` so Host can cap
 idle sleep during playback (host.md). This leaves the same `video-check.py` deadline and frame count in CI.
+Opus (issue 958, `apksim.opus.decoder`): AudioToolbox on the Mac, `libopus0` on Linux (dlopened by `avaudio_linux.c`;
+without it the type is not listed), one or two channels, always 48 kHz out. The header in csd-0 (or Android's `AOPUSHDR`
+form of it) gives the channels and the lead-in to throw away, csd-1 and csd-2 (nanoseconds) that and what to throw away
+after a flush (80 ms without one). AudioToolbox itself drops a new converter's first 120 samples, which `native/audio.m`
+puts back as silence so the lead-in is counted once. A `BUFFER_FLAG_CODEC_CONFIG` input of an audio decoder is taken as
+configuration and gives no output buffer.
+Encoders (issue 958, `SimEncoder`): `apksim.aac.encoder` (AAC-LC, 8-48 kHz, one or two channels, 16-bit or float PCM;
+AudioToolbox, libavcodec's `aac` on Linux) and `apksim.avc.encoder` (H.264 from input buffers; `H264Encoder.openYuv`: an
+ordinary VideoToolbox session, OpenH264 on Linux). Robolectric's bookkeeping gives each input one output of the same
+number, which no encoder of sound can keep to, so `ShadowSimMediaCodec` sends every call on an encoder to `SimEncoder`,
+which has 4 input and 8 output buffers of its own, encodes inside `queueInputBuffer`, and offers no input while 16 packets
+wait. The app gets, as on a device, the format with `csd-*`, the same as a CODEC_CONFIG buffer, the packets, and an empty
+end-of-stream buffer; both modes. The list says what works and configure refuses the rest (IllegalArgumentException): the
+AAC rates and channels above, YUV420 flexible (NV12, `getInputImage`), semi-planar and planar, even sizes from 16 to 4096,
+and the profiles the library makes (constrained baseline, baseline, main and high on the Mac; the baselines on Linux, or
+high with x264). Bit rates outside what the converter takes for a rate are moved to the nearest it takes. Key frames come by
+KEY_I_FRAME_INTERVAL and `request-sync`, `video-bitrate` changes the rate while it runs, and the parameter sets leave the
+key frames for `csd-0` and `csd-1` unless KEY_PREPEND_HEADER_TO_SYNC_FRAMES asks. The stream names its colours only when
+the format does. `getCodecInfo` gives a codec's own entry
+(it was the list's first, the H.264 decoder's, for every codec). Both are listed as software: libwebrtc and the like ask Surface input of a hardware encoder. The buffers
+are the garbage collector's after release, as an app may still hold views of them.
+Not done: `createInputSurface`. What an app draws into a codec's Surface with EGL goes to an unseen pbuffer here
+(rendering.md "GLES"), so there is no picture to encode; COLOR_FormatSurface is not listed, configure refuses it with a line on
+stderr, and `createInputSurface` throws. So Media3's Transformer and CameraX's VideoCapture, which encode from a Surface,
+still find no encoder that suits them. Nor HE-AAC, multichannel AAC or Opus, encoders of other types, and Opus in WebM through
+MediaExtractor (Media3 reads WebM itself). `MediaCodecsTest` (13 tests, all failing before): tones by pitch, level and
+channel, pictures by colour after a muxer and a retriever, bit rates on noise, key frames, every listed setting opened. On
+the image it checks libavcodec's, OpenH264's and libopus's halves, in `mac-native` the Mac's. Not compared with a device.
 In async mode (Media3's default) Robolectric's start hands the app one input buffer and gives each back only when the
 output it became is released, so a player had one picture in flight and ExoPlayer decoded ~40 a second: a 1080p60
 clip showed ~9 pictures a second and dropped the rest as late. `handOutInputs` offers every buffer at start but the
@@ -130,7 +158,8 @@ device. Frames of `getFrameAtTime`/`getScaledFrameAtTime`/`getFrameAtIndex` are 
 the decoder MediaCodec uses (`Frames`), so one the platform has no decoder for is null. Any source is opened again by
 its descriptor's path (`MediaInput`, `Descriptors`): the app may close its own right after `setDataSource`, as on a
 device. What a test registers (`ShadowMediaExtractor.addTrack`, `ShadowMediaMetadataRetriever.addMetadata`/`addFrame`)
-answers for its source as before. Not done: other containers (an extractor finds no tracks in WebM, MP3, Ogg, MPEG-TS,
+answers for its source as before. An Ogg file's Opus is read too (`OggOpus`: a voice note; packets across pages, the times
+from the granule positions less the lead-in; `scripts/check-media-probe.sh` has the odd files). Not done: other containers (an extractor finds no tracks in WebM, MP3, Ogg Vorbis, MPEG-TS,
 a muxer keeps Robolectric's bare samples for WebM, Ogg and HEIF, and for AMR, H.263, AV1 and Opus tracks in an MP4;
 stderr says so once), encrypted samples,
 `getImageAtIndex`, embedded pictures. `MediaFilesTest` in the suite (tracks, samples, a round trip through the muxer, a
@@ -353,7 +382,7 @@ the app opens one, WebRTC only in APKs that have it, network hooks one static re
 
 ## Code notes
 - `AudioFx`: `android.media.audiofx.Visualizer` (issue 514): Robolectric leaves its natives unshadowed, so `getCaptureSizeRange()` answered null and `getMaxCaptureRate()` 0, and an app sizing its capture from them died on the first play. They answer as AOSP's (128..1024, 20000 mHz, 44.1 kHz); a visualizer's setters return SUCCESS and only the capture size reads back (enabled and the modes read as defaults); it gets no data, and a size change while enabled is not refused. `VisualizerTest`.
-- `video/VirtualOut`: see `AudioTap` below. In the Linux image MediaCodec's AAC and MP3 decoders are libavcodec's (`native/linux/avaudio_linux.c` → `libsimaudio.so`, the decoder half of `SimAudio`; `SimAudio.decodersAvailable()` vs `available()`, which is output and Mac only; `AUDIO_DECODERS` build arg; checked in the Dockerfile by `avaudio_check.c`: docs/linux-docker.md "Audio", issue 548).
+- `video/VirtualOut`: see `AudioTap` below. In the Linux image MediaCodec's AAC and MP3 decoders and AAC encoder are libavcodec's and its Opus decoder libopus's (`native/linux/avaudio_linux.c` → `libsimaudio.so`, the codec half of `SimAudio`; `SimAudio.decodersAvailable()` vs `available()`, which is output and Mac only; `AUDIO_DECODERS` and `AUDIO_ENCODERS` build args; checked in the Dockerfile by `avaudio_check.c`: docs/linux-docker.md "Audio", issue 548).
 - `video/AudioTap` (`audiowatch`, issue 532): the app's AudioTrack output as 16-bit PCM `u PRESENTED_US TRACK RATE
   CHANNELS BASE64` lines for a serve tab that asked (`/ws?audio=stream`, `Session.watchAudio`; docs/serve.md "Sound";
   `scripts/audio-tap-check.py`, `serve-audio-check.py`), or Opus packets, `o ...` lines, for a listener that sent

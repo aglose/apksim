@@ -600,9 +600,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
-  the Java of the loader, `/proc` or file descriptors (`loader_re` in ci.yml lists the classes), the fixture libraries or their tests
+  the Java of the loader, `/proc` or file descriptors (`loader_re` in ci.yml lists the classes), the fixture libraries or their tests, or MediaCodec's encoders
   change, always on `main`; not required): `setup.sh --no-train`
-  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh`. Its first runs here found
+  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` and `MediaCodecsTest` (media.md "Encoders"). Its first runs here found
   the timerfd race native.md describes.
 
   `.github/workflows/issue-claims.yml` runs [issue claims](../../CONTRIBUTING.md#claim-an-issue)

@@ -1850,14 +1850,14 @@ android.media.JetPlayer	native_setMuteFlag	(IZZ)Z	unshadowed	internal
 android.media.JetPlayer	native_setMuteFlags	(IZ)Z	unshadowed	internal
 android.media.JetPlayer	native_setup	(Ljava/lang/Object;II)Z	unshadowed	internal
 android.media.JetPlayer	native_triggerClip	(I)Z	unshadowed	internal
-android.media.MediaCodec	createInputSurface	()Landroid/view/Surface;	unshadowed	public
+android.media.MediaCodec	createInputSurface	()Landroid/view/Surface;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec	getBuffer	(ZI)Ljava/nio/ByteBuffer;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	getBuffers	(Z)[Ljava/nio/ByteBuffer;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	getCanonicalName	()Ljava/lang/String;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec	getFormatNative	(Z)Ljava/util/Map;	unshadowed	internal
-android.media.MediaCodec	getImage	(ZI)Landroid/media/Image;	unshadowed	internal
-android.media.MediaCodec	getOutputFormatNative	(I)Ljava/util/Map;	unshadowed	internal
-android.media.MediaCodec	getOwnCodecInfo	()Landroid/media/MediaCodecInfo;	unshadowed	internal
+android.media.MediaCodec	getImage	(ZI)Landroid/media/Image;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
+android.media.MediaCodec	getOutputFormatNative	(I)Ljava/util/Map;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
+android.media.MediaCodec	getOwnCodecInfo	()Landroid/media/MediaCodecInfo;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_closeMediaImage	(J)V	unshadowed	internal
 android.media.MediaCodec	native_configure	([Ljava/lang/String;[Ljava/lang/Object;Landroid/view/Surface;Landroid/media/MediaCrypto;Landroid/os/IHwBinder;I)V	unshadowed	internal
 android.media.MediaCodec	native_createPersistentInputSurface	()Landroid/media/MediaCodec$PersistentSurface;	unshadowed	internal
@@ -1884,20 +1884,20 @@ android.media.MediaCodec	native_queueSecureInputBuffer	(IILandroid/media/MediaCo
 android.media.MediaCodec	native_queueSecureInputBuffers	(I[Ljava/lang/Object;[Ljava/lang/Object;)V	unshadowed	internal
 android.media.MediaCodec	native_release	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_releasePersistentInputSurface	(Landroid/view/Surface;)V	unshadowed	internal
-android.media.MediaCodec	native_reset	()V	unshadowed	internal
+android.media.MediaCodec	native_reset	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_setAudioPresentation	(II)V	unshadowed	internal
 android.media.MediaCodec	native_setCallback	(Landroid/media/MediaCodec$Callback;)V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_setInputSurface	(Landroid/view/Surface;)V	unshadowed	internal
 android.media.MediaCodec	native_setSurface	(Landroid/view/Surface;)V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_setup	(Ljava/lang/String;ZZII)V	unshadowed	internal
 android.media.MediaCodec	native_start	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
-android.media.MediaCodec	native_stop	()V	unshadowed	internal
+android.media.MediaCodec	native_stop	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_subscribeToVendorParameters	(Ljava/util/List;)V	unshadowed	internal
 android.media.MediaCodec	native_unsubscribeFromVendorParameters	(Ljava/util/List;)V	unshadowed	internal
 android.media.MediaCodec	releaseOutputBuffer	(IZZJ)V	unshadowed	internal
-android.media.MediaCodec	setParameters	([Ljava/lang/String;[Ljava/lang/Object;)V	unshadowed	internal
+android.media.MediaCodec	setParameters	([Ljava/lang/String;[Ljava/lang/Object;)V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	setVideoScalingMode	(I)V	unshadowed	public
-android.media.MediaCodec	signalEndOfInputStream	()V	unshadowed	public
+android.media.MediaCodec	signalEndOfInputStream	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec$LinearBlock	native_checkCompatible	([Ljava/lang/String;)Z	unshadowed	internal
 android.media.MediaCodec$LinearBlock	native_map	()Ljava/nio/ByteBuffer;	unshadowed	internal
 android.media.MediaCodec$LinearBlock	native_obtain	(I[Ljava/lang/String;)V	unshadowed	internal

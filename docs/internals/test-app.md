@@ -93,7 +93,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   decoded wrong, out of order, mirrored or not shown is caught; audio is checked by pitch and output rate. The script
   compares every line with an expected table per platform (apksim on the Mac, the API 36 emulator) and, under apksim,
   checks the `--rec net` recording holds the gRPC trailers, WebSocket messages and HLS segments. Known apksim gaps it
-  records: no VP8, AV1, Opus or FLAC decoders, and no encoders.
+  records: no VP8, AV1 or FLAC decoders, and no HEVC, VP8 or VP9 encoders.
 - The owner's own app (R8 and debug builds, the latter 179 MB and exercising method splitting): see
   `~/.config/apksim/NOTES.md`.
 - An app whose native libraries are 4 KB-aligned (a debug build with Flipper): libflipper and libc++_shared load, but

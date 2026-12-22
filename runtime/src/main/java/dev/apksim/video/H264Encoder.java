@@ -5,6 +5,7 @@ package dev.apksim.video;
  * (native/h264enc.m), OpenH264 on Linux (native/linux/h264enc_linux.c, which opens libopenh264 at run time). Each call
  * gives one access unit in Annex B, the parameter sets in front of every keyframe; no frame reordering, so a frame
  * comes out as it goes in. Null from {@link #open} when there is no encoder here: the stream stays JPEG.
+ * MediaCodec's encoder ({@link SimEncoder}) is the same library's, given 4:2:0 frames ({@link #openYuv}).
  */
 public final class H264Encoder implements VideoEncoder {
   private static final boolean AVAILABLE = load();
@@ -94,6 +95,33 @@ public final class H264Encoder implements VideoEncoder {
     return nativeEncode(handle, pixels, stride, VideoToolbox.BITMAP_BGRA, micros, key);
   }
 
+  /** {@link #yuvProfiles}' bits. */
+  static final int CONSTRAINED_BASELINE = 1, BASELINE = 2, MAIN = 4, HIGH = 8;
+
+  /** The profiles {@link #openYuv} gives a stream here: a choice on the Mac, on Linux what its library makes. */
+  static int yuvProfiles() {
+    return AVAILABLE ? nativeYuvProfiles() : 0;
+  }
+
+  /**
+   * An encoder for 4:2:0 frames of an even size, or null. The colours are what the stream says of itself, as
+   * ISO/IEC 23091-2 numbers (0: nothing); the samples are encoded as they are.
+   */
+  static H264Encoder openYuv(int w, int h, int bps, int fps, int profile, boolean constant, boolean fullRange, int primaries,
+      int transfer, int matrix) {
+    if (!AVAILABLE) return null;
+    long handle = nativeOpenYuv(w, h, bps, fps, profile, constant, fullRange, primaries, transfer, matrix);
+    return handle == 0 ? null : new H264Encoder(handle, w, h);
+  }
+
+  /**
+   * Encodes a 4:2:0 frame inside a direct buffer: luma rows [stride] apart from [y], chroma from [u] and [v] with rows [chromaStride] and
+   * samples [step] apart. The caller has checked that the frame is inside the buffer. Returns as {@link #encode} does.
+   */
+  byte[] encodeYuv(java.nio.ByteBuffer frame, int y, int stride, int u, int v, int chromaStride, int step, long micros, boolean key) {
+    return nativeEncodeYuv(handle, frame, y, stride, u, v, chromaStride, step, micros, key);
+  }
+
   /** Updates the encoder's target bit rate in place (no keyframe), returning false if it must be reopened. */
   @Override
   public boolean setBitrate(int kbps) {
@@ -108,6 +136,14 @@ public final class H264Encoder implements VideoEncoder {
   private static native boolean nativeAvailable();
 
   private static native long nativeOpen(int w, int h, int kbps);
+
+  private static native int nativeYuvProfiles();
+
+  private static native long nativeOpenYuv(int w, int h, int bps, int fps, int profile, boolean constant, boolean fullRange,
+      int primaries, int transfer, int matrix);
+
+  private static native byte[] nativeEncodeYuv(long handle, java.nio.ByteBuffer frame, int y, int stride, int u, int v,
+      int chromaStride, int step, long micros, boolean key);
 
   private static native boolean nativeSetBitrate(long handle, int kbps);
 

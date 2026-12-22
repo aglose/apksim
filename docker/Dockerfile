@@ -28,6 +28,8 @@ ARG VIDEO_DECODERS=h264
 # `--build-arg AUDIO_DECODERS=aac,mp3float` (the default; mp3float is FFmpeg's name for its MP3 decoder). Empty leaves the
 # image with no audio decoders, as before. The parsers (aac, aac_latm, mpegaudio) are small and always built.
 ARG AUDIO_DECODERS=aac,mp3float
+# MediaCodec's AAC encoder (the same library): `--build-arg AUDIO_ENCODERS=` leaves it out, and MediaCodecList then has none.
+ARG AUDIO_ENCODERS=aac
 ARG FFMPEG_VERSION=7.1.5
 ARG FFMPEG_SHA256=de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f
 RUN mkdir /tmp/ffmpeg && cd /tmp/ffmpeg && \
@@ -37,7 +39,8 @@ RUN mkdir /tmp/ffmpeg && cd /tmp/ffmpeg && \
     ./configure --prefix=/opt/ffmpeg --disable-everything --disable-programs --disable-doc --disable-network \
       --disable-autodetect --disable-debug --disable-avdevice --disable-avformat --disable-avfilter --disable-swresample \
       --enable-pic --enable-static --disable-shared --enable-pthreads \
-      --enable-decoder="$VIDEO_DECODERS${AUDIO_DECODERS:+,$AUDIO_DECODERS}" --enable-parser="$VIDEO_DECODERS,aac,aac_latm,mpegaudio" --enable-bsf=vp9_superframe_split --enable-swscale && \
+      --enable-decoder="$VIDEO_DECODERS${AUDIO_DECODERS:+,$AUDIO_DECODERS}" ${AUDIO_ENCODERS:+--enable-encoder="$AUDIO_ENCODERS"} \
+      --enable-parser="$VIDEO_DECODERS,aac,aac_latm,mpegaudio" --enable-bsf=vp9_superframe_split --enable-swscale && \
     make -j"$(nproc)" && make install && \
     cd / && rm -rf /tmp/ffmpeg
 WORKDIR /src
@@ -134,21 +137,24 @@ RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libvtdecoder.so && \
     ! ldd $L | grep -E 'libav|libsw' && \
     ! nm -D --defined-only $L | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_VideoToolbox_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
     ls -l $L && rm -rf /tmp/avdecoder_check
-# MediaCodec's audio decoders: libsimaudio.so, the Linux half of dev.apksim.video.SimAudio (the Mac's is native/audio.m).
+# MediaCodec's audio codecs: libsimaudio.so, the Linux half of dev.apksim.video.SimAudio (the Mac's is native/audio.m).
 # Same static, private-symbol link as above, checked on a tone per codec (frames, rate, channels, pitch, a reset); a decoder
-# left out of AUDIO_DECODERS must not open, and with none the library is not built (SimAudio then lists no audio decoders).
+# left out of AUDIO_DECODERS must not open, and with none the library is not built (SimAudio then lists no audio codecs).
+# The AAC encoder's tones are decoded back; Opus is libopus0's, opened at run time (libopus-dev is here for the check alone).
 RUN FF=/opt/ffmpeg && L=/opt/apksim/work/runtime/libsimaudio.so && \
     if [ -n "$AUDIO_DECODERS" ]; then \
       gcc -O2 -shared -fPIC -fvisibility=hidden -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I$FF/include \
         -o $L native/linux/avaudio_linux.c \
         -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--gc-sections -Wl,-z,defs -Wl,-z,noexecstack \
-        $FF/lib/libavcodec.a $FF/lib/libavutil.a -lm -lpthread && \
+        $FF/lib/libavcodec.a $FF/lib/libavutil.a -lm -lpthread -ldl && \
       strip --strip-unneeded $L && \
-      gcc -O2 -Wall -I$FF/include -o /tmp/avaudio_check native/linux/avaudio_check.c $FF/lib/libavcodec.a $FF/lib/libavutil.a -lm -lpthread && \
+      gcc -O2 -Wall -DAUDEC_CHECK_OPUS -I$FF/include -o /tmp/avaudio_check native/linux/avaudio_check.c $FF/lib/libavcodec.a $FF/lib/libavutil.a -lopus -lm -lpthread -ldl && \
       case ",$AUDIO_DECODERS," in *,aac,*) /tmp/avaudio_check /tmp/media/clip.aac aac 44100 2 ;; *) /tmp/avaudio_check --absent aac ;; esac && \
       case ",$AUDIO_DECODERS," in *,mp3float,*|*,mp3,*) /tmp/avaudio_check /tmp/media/clip.mp3 mp3 44100 2 ;; *) /tmp/avaudio_check --absent mp3 ;; esac && \
       ! /tmp/avaudio_check /tmp/media/clip.aac aac 48000 2 2>/dev/null && \
-      ! ldd $L | grep -E 'libav|libsw' && \
+      case ",$AUDIO_ENCODERS," in *,aac,*) /tmp/avaudio_check --encode 44100 2 128000 && /tmp/avaudio_check --encode 16000 1 32000 && /tmp/avaudio_check --encode 48000 2 96000 ;; *) ! /tmp/avaudio_check --encode 44100 2 128000 ;; esac && \
+      /tmp/avaudio_check --opus && \
+      ! ldd $L | grep -E 'libav|libsw|libopus' && \
       ! nm -D --defined-only $L | awk '{print $3}' | grep -vE '^(Java_dev_apksim_video_SimAudio_|_init$|_fini$|_edata$|_end$|__bss_start$)' && \
       ls -l $L; \
     fi && \

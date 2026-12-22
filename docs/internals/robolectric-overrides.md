@@ -71,7 +71,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   position answered 0, and ViewGroup looks for the child under a *mouse* event there, so a wheel or hover went to the
   view in the parent's top left corner instead of the one under the pointer (`ShadowSimMotionEvent`: a mouse's pointer,
   NaN for every other source, as the framework sets it); `MediaCodec.getCanonicalName` was null, and with it `getName`
-  for a codec made by type (a type with no codec here gets a made-up name, `apksim.opus.decoder`; `FrameworkNativesTest`, which failed before). The eighth, `SharedMemory.nSetProt`,
+  for a codec made by type (a type with no codec here gets a made-up name, `apksim.flac.decoder`; `FrameworkNativesTest`, which failed before). The eighth, `SharedMemory.nSetProt`,
   showed in a local run of the arm64 image, not in those 36 (`FastNativeLoader.saveFontMapAsync` serializes the font map). `-Dapksim.gaps=false` (cold launches: a standby has read it) binds them all plainly;
   `CallSiteCheck` covers counting, the baseline and both bindings.
 - `org.robolectric.shadows.ShadowSimDisplayManagerGlobal` (host.md) is apksim's subclass, not a copy: it overrides

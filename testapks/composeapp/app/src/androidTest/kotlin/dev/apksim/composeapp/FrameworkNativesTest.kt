@@ -65,7 +65,7 @@ class FrameworkNativesTest {
     }
   }
 
-  /** So does one whose type has no codec in apksim (a phone has all three), and it is not a decoder's name for an encoder. */
+  /** So does one whose type has no codec in apksim (a phone has all three; MediaCodecsTest has the encoders that are listed), and it is not a decoder's name for an encoder. */
   @Test
   fun aCodecOfAnotherTypeHasANameToo() {
     val decoders = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.filter { !it.isEncoder }.map { it.name }
@@ -78,8 +78,8 @@ class FrameworkNativesTest {
         codec.release()
       }
     }
-    check("Opus decoder", MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_OPUS), false)
-    check("AVC encoder", MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC), true)
-    check("AAC encoder", MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC), true)
+    check("FLAC decoder", MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_FLAC), false)
+    check("VP8 encoder", MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_VP8), true)
+    check("FLAC encoder", MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_FLAC), true)
   }
 }

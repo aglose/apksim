@@ -42,7 +42,7 @@ jobs:
   # - arm64: on pull requests, what can differ on arm64 Linux (natives, the image, the Gradle build, the Linux build
   #   action, the smoke script, the native fixtures); on main, every code change runs arm64.
   # - loader: on pull requests, what the Mac's ELF loader and bionic shim are made of and tested with (native/, the
-  #   Java beside them, the fixture libraries and their tests); on main, every code change runs `mac-native`.
+  #   Java beside them, the fixture libraries and their tests), and MediaCodec's encoders; on main, every code change runs `mac-native`.
   # A job skipped this way counts as passed for the required checks (a path filter on the workflow would leave them
   # pending for ever). If the diff step itself fails, its outputs are empty and everything runs.
   # The privacy check runs here too, so it reports in seconds rather than after the build.
@@ -74,7 +74,7 @@ jobs:
           docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
           linux_only='^(testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus|retry-hosted-runner|throughput)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
           arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
-          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(AppLoader|Descriptors|DexLoading|ElfLoader|FastNativeLoader|JniNames|LocalSockets|Native[A-Za-z]*|ReplacedClasses|ShadowSimProcess|SystemLoader|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|testapks/(loader|bitmap|fd)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap|Fd)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading|DescriptorOwnership|ProcFiles)Test\.kt$|\.github/workflows/ci\.yml$)'
+          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(AppLoader|Descriptors|DexLoading|ElfLoader|FastNativeLoader|JniNames|LocalSockets|Native[A-Za-z]*|ReplacedClasses|ShadowSimProcess|SystemLoader|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|runtime/src/main/java/dev/apksim/video/(SimAudio|SimEncoder|H264Encoder|ShadowSimMediaCodec)\.java$|testapks/(loader|bitmap|fd)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap|Fd)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading|DescriptorOwnership|ProcFiles|MediaCodecs)Test\.kt$|\.github/workflows/ci\.yml$)'
           if [ -n "$files" ]; then
             printf '%s\n' "$files" | grep -qvE "$docs" || code=false
             mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
@@ -839,6 +839,15 @@ jobs:
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       - name: Native loader check
         run: scripts/native-loader-check.sh
+      # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's.
+      - name: MediaCodec's encoders and Opus on the Mac's libraries
+        if: ${{ !cancelled() }}
+        env:
+          APKSIM_STANDBY: '0'
+        run: |
+          O=testapks/composeapp/app/build/outputs/apk
+          python3 scripts/instrument.py $O/debug/app-debug.apk $O/androidTest/debug/app-debug-androidTest.apk \
+            --xml work/native-check/codecs.xml -e class dev.apksim.composeapp.MediaCodecsTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:

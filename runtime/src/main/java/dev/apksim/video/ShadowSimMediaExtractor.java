@@ -19,8 +19,8 @@ import org.robolectric.util.ReflectionHelpers;
 /**
  * MediaExtractor on real files: an MP4's (M4A, 3GP, MOV; fragmented too) tracks, formats and samples, from its boxes
  * ({@link Mp4}), where Robolectric's knows only what a test registered with addTrack() and answered no tracks for
- * everything else. Several tracks may be selected, and samples come in time order across them, as on a device. A
- * source somebody registered keeps Robolectric's behaviour. Another container (WebM, Ogg, MP3...) still has no
+ * everything else, and an Ogg file's Opus ({@link OggOpus}: voice notes). Several tracks may be selected, and samples come in time order across them, as on a device. A
+ * source somebody registered keeps Robolectric's behaviour. Another container (WebM, Ogg Vorbis, MP3...) still has no
  * tracks, with a line on stderr saying so, as before. HTTP sources are spooled before the first read.
  */
 @Implements(MediaExtractor.class)
@@ -42,13 +42,14 @@ public class ShadowSimMediaExtractor extends ShadowMediaExtractor {
     MediaInput in = open.open();
     if (in == null) return false;
     try {
-      if (!Mp4.looksLike(in)) {
+      Mp4 found = Mp4.looksLike(in) ? Mp4.read(in) : OggOpus.read(in);
+      if (found == null) {
         in.close();
         if (in.length() == 0) throw new IOException("Failed to instantiate extractor.");
-        System.err.println("[apksim] MediaExtractor: not an MP4 file, which is all it reads here: no tracks");
+        System.err.println("[apksim] MediaExtractor: not an MP4 or Ogg Opus file, which is all it reads here: no tracks");
         return false;
       }
-      mp4 = Mp4.read(in);
+      mp4 = found;
       input = in;
       selected = new boolean[mp4.tracks.size()];
       next = new int[selected.length];

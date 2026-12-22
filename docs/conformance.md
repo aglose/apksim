@@ -495,7 +495,7 @@ A running instance is hardly better than a test run; most of the test-only diffe
 | Lists | no input method, no input devices |
 | Activity | `isUiContext()` false |
 | Telephony | no SIM: the line's number, the operator's, voicemail's and service state's getters null with the permission granted |
-| Others | `TrafficStats` -1, no encoders, no Opus decoder |
+| Others | `TrafficStats` -1, no encoders but AAC and H.264 (from input buffers, not a Surface) |
 
 (b) Cosmetic or by design: 48 telephony, telecom and biometric getters, 9 Bluetooth ones and some 38 others that answer where a device throws SecurityException (apksim does not make
 that permission check: an app that forgets to ask works here and crashes there); the `Build` fields (`robolectric`, `unknown`; `--build`); features not simulated (camera without `--camera fake`, microphone, telephony,

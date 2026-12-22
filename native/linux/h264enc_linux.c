@@ -84,7 +84,7 @@ static void oh264SetRate(OpenH264Ctx *c, long long ms) {
   c->rate = want;
 }
 
-static ISVCEncoder *oh264OpenRaw(int w, int h, int kbps, int peakBps) {
+static ISVCEncoder *oh264OpenRaw(int w, int h, int kbps, int peakBps, const H264Colour *colour) {
   ISVCEncoder *enc = NULL;
   if (oh264Create(&enc) != 0 || !enc) return NULL;
   SEncParamExt p;
@@ -119,11 +119,11 @@ static ISVCEncoder *oh264OpenRaw(int w, int h, int kbps, int peakBps) {
   l->sSliceArgument.uiSliceMode = SM_SINGLE_SLICE;
   l->bVideoSignalTypePresent = true;
   l->uiVideoFormat = VF_UNDEF;
-  l->bFullRange = false;
+  l->bFullRange = colour->fullRange;
   l->bColorDescriptionPresent = true;
-  l->uiColorPrimaries = CP_BT709;
-  l->uiTransferCharacteristics = TRC_BT709;
-  l->uiColorMatrix = CM_BT709;
+  l->uiColorPrimaries = (unsigned char)colour->primaries;
+  l->uiTransferCharacteristics = (unsigned char)colour->transfer;
+  l->uiColorMatrix = (unsigned char)colour->matrix;
 #ifdef H264ENC_BENCH
   benchTune(&p);  // h264enc_bench.c: the settings it compares
 #endif
@@ -138,13 +138,13 @@ static int oh264InitialPeakBps(int kbps) {
   return peak > 200000000 ? 200000000 : (int)peak;
 }
 
-static void *oh264Open(int w, int h, int kbps) {
+static void *oh264Open(int w, int h, int kbps, const H264Colour *colour) {
   if (!oh264Load()) return NULL;
   int peak = oh264InitialPeakBps(kbps);
-  ISVCEncoder *enc = oh264OpenRaw(w, h, kbps, peak);
+  ISVCEncoder *enc = oh264OpenRaw(w, h, kbps, peak, colour);
   if (!enc) {
     peak = 0;
-    enc = oh264OpenRaw(w, h, kbps, 0);
+    enc = oh264OpenRaw(w, h, kbps, 0, colour);
   }
   if (!enc) return NULL;
   int format = videoFormatI420;
@@ -231,6 +231,7 @@ static void oh264Close(void *ctx) {
 
 static const H264Backend H264_BACKEND_OPENH264 = {
   .name = "openh264",
+  .profiles = 1 | 2,  // its baseline streams keep to the constrained one's tools
   .available = oh264Load,
   .open = oh264Open,
   .setBitrate = oh264SetBitrate,
@@ -273,10 +274,13 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeAvailable(JNI
   return pickBackend() ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
+// What toI420() makes: BT.709, limited range.
+static const H264Colour SCREEN = {1, 1, 1, 0};
+
+static jlong openEncoder(int w, int h, int kbps, const H264Colour *colour) {
   const H264Backend *b = pickBackend();
   if (!b) return 0;
-  void *ctx = b->open(w, h, kbps);
+  void *ctx = b->open(w, h, kbps, colour);
   if (!ctx) return 0;
   Encoder *e = calloc(1, sizeof(Encoder));
   uint8_t *yuv = malloc((size_t)w * h * 3 / 2);
@@ -295,6 +299,23 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env
   e->yuv = yuv;
   e->sums = sums;
   return (jlong)e;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpen(JNIEnv *env, jclass c, jint w, jint h, jint kbps) {
+  return openEncoder(w, h, kbps, &SCREEN);
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_video_H264Encoder_nativeYuvProfiles(JNIEnv *env, jclass c) {
+  const H264Backend *b = pickBackend();
+  return b ? b->profiles : 0;
+}
+
+/** MediaCodec's encoder (SimEncoder): 4:2:0 frames an app wrote. The backend has one profile and rate control: the rest is ignored. */
+JNIEXPORT jlong JNICALL Java_dev_apksim_video_H264Encoder_nativeOpenYuv(JNIEnv *env, jclass c, jint w, jint h, jint bps, jint fps,
+                                                                        jint profile, jboolean constant, jboolean fullRange,
+                                                                        jint primaries, jint transfer, jint matrix) {
+  H264Colour colour = {primaries ? primaries : 2, transfer ? transfer : 2, matrix ? matrix : 2, fullRange};
+  return openEncoder(w, h, bps / 1000 > 1 ? bps / 1000 : 1, &colour);
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_apksim_video_H264Encoder_nativeSetBitrate(JNIEnv *env, jclass c, jlong h, jint kbps) {
@@ -350,6 +371,31 @@ static void toI420(Encoder *e, const uint8_t *src, int stride, int bgra) {
 // Encodes the frame in e->yuv into e->out: [keyframe flag] + Annex B. Returns its length, 0 on failure.
 static size_t encodeFrame(Encoder *e, long long micros, int key) {
   return e->backend->encode(e->ctx, e->yuv, e->w, e->h, micros, key, &e->out, &e->outCap);
+}
+
+/** One 4:2:0 frame of a direct buffer; the arguments are the Mac's (native/h264enc.m). */
+JNIEXPORT jbyteArray JNICALL Java_dev_apksim_video_H264Encoder_nativeEncodeYuv(JNIEnv *env, jclass c, jlong h, jobject frame, jint y, jint stride,
+                                                                               jint u, jint v, jint chromaStride, jint step, jlong micros,
+                                                                               jboolean key) {
+  Encoder *e = (Encoder *)h;
+  const uint8_t *src = (*env)->GetDirectBufferAddress(env, frame);
+  if (!e || !e->backend || !e->ctx || !src) return NULL;
+  int cw = e->w / 2, ch = e->h / 2;
+  uint8_t *Y = e->yuv, *U = Y + (size_t)e->w * e->h, *V = U + (size_t)cw * ch;
+  for (int row = 0; row < e->h; row++) memcpy(Y + (size_t)row * e->w, src + y + (size_t)row * stride, (size_t)e->w);
+  for (int row = 0; row < ch; row++) {
+    const uint8_t *a = src + u + (size_t)row * chromaStride, *b = src + v + (size_t)row * chromaStride;
+    uint8_t *du = U + (size_t)row * cw, *dv = V + (size_t)row * cw;
+    for (int x = 0; x < cw; x++) {
+      du[x] = a[x * step];
+      dv[x] = b[x * step];
+    }
+  }
+  size_t at = encodeFrame(e, micros, key);
+  if (!at) return NULL;
+  jbyteArray out = (*env)->NewByteArray(env, (jsize)at);
+  if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)at, (const jbyte *)e->out);
+  return out;
 }
 
 /**
