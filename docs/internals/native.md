@@ -77,11 +77,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   its dependencies' and explicit `RegisterNatives` in `JNI_OnLoad` still wins over `Java_*`, matching ART's
   `FindNativeMethod` (which calls bionic `dlsym(handle)` on each library loaded in the class loader; React Native's
   `libappmodules.so` links codegen `.so` libraries via `DT_NEEDED` whose `Java_*` methods are called without an
-  explicit `System.loadLibrary`). `dlsym(handle, name)` in `bionic_common.c` likewise searches `handle`'s local group
-  (`elf_find_in_group`) before falling back to `elf_find_visible`. `depjavafixture.c` /
-  `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound` and `pluginfixture.c` / `DexLoadingTest` check direct
-  and transitive `DT_NEEDED` `Java_*` exports, precedence, `dlsym(handle)`, plugin class loaders and that a
-  dependency's `JNI_OnLoad` still does not run prematurely. An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
+  explicit `System.loadLibrary`). Bound module handles are tracked per `ClassLoader` (`ElfLoader.BOUND`) so a later
+  load of a dependent library skips already-bound dependencies, avoiding repeated reflection and keeping
+  `RegisterNatives` bindings from an earlier `JNI_OnLoad` intact. `dlsym(handle, name)` in `bionic_common.c` likewise
+  searches `handle`'s local group (`elf_find_in_group`) before falling back to `elf_find_visible`. `depjavafixture.c` /
+  `NativeLoaderTest.javaSymbolsInDtNeededDependenciesAreBound`, `rebindingDependencyDoesNotOverwriteRegisterNatives`,
+  and `pluginfixture.c` / `DexLoadingTest` check direct and transitive `DT_NEEDED` `Java_*` exports, precedence,
+  `RegisterNatives` preservation, `dlsym(handle)` against a newer conflicting global library, plugin class loaders, and
+  that a dependency's `JNI_OnLoad` still does not run prematurely. An overload's long name (`Java_cls_method__SIG`) is matched by mangling each native method's argument
   descriptor as JNI does: `/` `_`, `_` `_1`, `;` `_2`, `[` `_3`, and every other character but ASCII letters and
   digits `_0xxxx` (lowercase hex). Before, only the first four were escaped, so an overload whose signature named a
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound

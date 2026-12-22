@@ -13,6 +13,19 @@ object DepJavaFixture {
     System.loadLibrary("depjavaparent")
   }
 
+  /** Unrelated library exporting a conflicting depjava_grand_helper (999). */
+  fun loadOther() {
+    System.loadLibrary("depjavaother")
+  }
+
+  fun loadReg() {
+    System.loadLibrary("depjavareg")
+  }
+
+  fun loadRegUser() {
+    System.loadLibrary("depjavareguser")
+  }
+
   /** Exported by libdepjavaparent.so: 10. */
   @JvmStatic external fun parentValue(): Int
 
@@ -25,6 +38,12 @@ object DepJavaFixture {
   /** Exported by both parent (1) and child (2): parent wins. */
   @JvmStatic external fun shadowedValue(): Int
 
-  /** dlsym(dlopen("libdepjavaparent.so", RTLD_NOLOAD), "depjava_grand_helper"): 30. */
+  /** dlsym(dlopen("libdepjavaparent.so", RTLD_NOLOAD), "depjava_grand_helper"): 30 even after depjavaother loads. */
   @JvmStatic external fun dlsymHandleDep(): Int
+
+  /** Exported as Java_* returning 100 in libdepjavareg.so, overridden by RegisterNatives to return 200. */
+  @JvmStatic external fun registeredOverride(): Int
+
+  /** Exported by libdepjavareguser.so (DT_NEEDED: libdepjavareg.so): 201. */
+  @JvmStatic external fun regUserValue(): Int
 }

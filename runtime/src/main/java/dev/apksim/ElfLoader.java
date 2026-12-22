@@ -156,6 +156,8 @@ final class ElfLoader {
   private static final java.util.Map<String, java.lang.ref.WeakReference<ClassLoader>> OPENED_BY = new java.util.HashMap<>();
   /** The number the native loader knows each loader's libraries by ({@code Module.space}); the app's own is 0. */
   private static final java.util.Map<ClassLoader, Long> SPACES = new java.util.WeakHashMap<>();
+  /** Modules whose exported Java_* symbols have already been bound in each class loader. */
+  private static final java.util.Map<ClassLoader, java.util.Set<Long>> BOUND = new java.util.WeakHashMap<>();
   private static long spaces;
 
   private static void open(String name, Path so, Path dir, ClassLoader loader) {
@@ -236,12 +238,18 @@ final class ElfLoader {
    * JNI's by-name lookup cannot see ELF symbols, so register exported Java_* functions explicitly. Walk the loaded
    * library's transitive DT_NEEDED local group in reverse breadth-first order so the library itself takes precedence
    * over its dependencies, matching ART's FindNativeMethod (which calls bionic dlsym(handle) on each loaded library).
+   * Skip modules already bound for this loader so a later dependent load neither repeats reflection nor overwrites
+   * bindings registered via RegisterNatives in an already-loaded dependency's JNI_OnLoad.
    */
   private static void bindJavaSymbols(long handle, ClassLoader loader) {
     long[] group = nativeLocalGroup(handle);
     if (group == null) return;
+    java.util.Set<Long> bound = BOUND.computeIfAbsent(loader, l -> new java.util.HashSet<>());
     for (int i = group.length - 1; i >= 0; i--) {
-      bindModuleSymbols(group[i], loader);
+      if (!bound.contains(group[i])) {
+        bindModuleSymbols(group[i], loader);
+        bound.add(group[i]);
+      }
     }
   }
 

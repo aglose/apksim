@@ -43,12 +43,25 @@ class NativeLoaderTest {
   // dependencies and without running a dependency's JNI_OnLoad prematurely.
   @Test fun javaSymbolsInDtNeededDependenciesAreBound() {
     DepJavaFixture.loadParentOnly()
+    // Load an unrelated library afterwards exporting depjava_grand_helper (999) so dlsym(parent_handle, ...) can only
+    // return 30 by searching parent's DT_NEEDED local group rather than falling back to newest-first global lookup.
+    DepJavaFixture.loadOther()
     assertEquals(10, DepJavaFixture.parentValue())
     assertEquals(20, DepJavaFixture.childValue())
     assertEquals(30, DepJavaFixture.grandValue())
     assertEquals(1, DepJavaFixture.shadowedValue())
     assertEquals(30, DepJavaFixture.dlsymHandleDep())
     assertEquals(false, DepJavaFixture.childOnLoadRan)
+  }
+
+  // Loading a dependent library afterwards must not re-bind an already-loaded dependency's Java_* export over a
+  // function registered via RegisterNatives in that dependency's JNI_OnLoad.
+  @Test fun rebindingDependencyDoesNotOverwriteRegisterNatives() {
+    DepJavaFixture.loadReg()
+    assertEquals(200, DepJavaFixture.registeredOverride())
+    DepJavaFixture.loadRegUser()
+    assertEquals(200, DepJavaFixture.registeredOverride())
+    assertEquals(201, DepJavaFixture.regUserValue())
   }
 
   // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):
