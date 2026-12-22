@@ -488,7 +488,8 @@ SIGSYS (host.md "Fatal signals"; `gaps-fixture`). A 4 KB-aligned library of this
 native code (issues 899 and 1010), which makes its context and draws into a view with no Java GL: a Flutter engine, a game, a video player.
 
 - *The library* is ANGLE (GLES on Metal), the one Java's GLES has (`Gl.libraryDir`): `-Dapksim.gles.dir` or `APKSIM_GLES_DIR`, `work/runtime/gles`,
-  the Android SDK emulator's. A release has none, so a Mac without that emulator has no native EGL. `--gles on` is not needed, `--gles off` turns it off.
+  the Android SDK emulator's (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, else the usual folder). The launcher passes these as `apksim.gles.dir` and
+  `apksim.gles.sdk` on every launch, as a standby has the environment of an earlier one. A release has none, so a Mac without that emulator has no native EGL. `--gles on` is not needed, `--gles off` turns it off.
 - *One path for every call*. An import of a GL or EGL name is bound to its `missing_stub` (`nativegl_binds`, in `resolve`), and `dlsym` and
   `eglGetProcAddress` give the same stub (`gles_symbol`). At a call the stub asks `gles_target` (jnigraphics.c), the one place that says what answers: for `gl*` the
   library, if a real context is current on the thread, whoever made it (ANGLE crashes on a thread that never used EGL); for `egl*` the library, loaded now
@@ -500,14 +501,17 @@ native code (issues 899 and 1010), which makes its context and draws into a view
 - *Windows*: an `ANativeWindow` is a counted handle on a Java `Surface`, with the size of its view, its fixed size or `setBuffersGeometry`'s.
   `ANativeWindow_lock` gives memory of ours (RGBA, RGBX, 565) and `unlockAndPost` a picture to the view (`VideoSurfaces`, as a decoded video frame), so `shot`, recordings
   and streams have it. No GLES library is needed for these.
+- *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
+  set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied
+  with the alpha they had. It is done in the loop that turns the frame over, which takes no longer for it (0.24 ms for 822x1782).
 - *A window surface is a pbuffer* of the window's size. `eglSwapBuffers` reads it back (`glReadPixels`, the context's state left as it was), turns it over, posts it,
   waits for the display's next frame (`--max-fps`; not in a test run or at swap interval 0) and takes the window's new size, if it has one. Surfaces and windows are counted, as a surface can be destroyed while another thread swaps it.
-- *What differs from ANGLE's own answer*: one display (ANGLE's Metal one), which `eglTerminate` leaves alone, as Java's contexts are on it;
+- *What differs from ANGLE's own answer*: one display (ANGLE's Metal one), which `eglTerminate`, native or Java's, leaves alone, as the other's contexts are on it;
   `EGL_RECORDABLE_ANDROID` and `EGL_FRAMEBUFFER_TARGET_ANDROID` hold for every config; `EGL_NATIVE_VISUAL_ID` is the window format; a
   context's priority is ignored.
 - *No Java call under the GL lock*: a collection may wait for a Java thread that holds it.
 - *Checks*: `NativeEglTest` (`eglfixture.c`; in `native-loader-check.sh`, skipped with a line where there is no library): a pbuffer, a program, ten and eleven arguments,
-  window frames in a TextureView, an odd fixed size, software buffers, a render thread. `scripts/native-gl-check.py` (by hand): the test app's
+  window frames in a TextureView, an odd fixed size, alpha 0 in an opaque view, software buffers (RGBA and RGBX), a render thread. `scripts/native-gl-check.py` (by hand): the test app's
   `apksim://nativegl` in a running instance, its pixels, 120 frames a second, a rotation, back and again. `native-stubs-check.py` has the stubs' side.
 - *Not done*: Linux (Mesa is there for Java only: the names stay missing imports). The frame is read back on the thread that swaps, and there is one lock for all contexts, so an engine's IO thread waits for its raster thread. Android's native fences, `AHardwareBuffer` and
   `eglCreateImageKHR` on one, `EGL_ANDROID_presentation_time` (accepted, not kept), window colour spaces. A pbuffer's EGL_WIDTH is 0 until something is drawn into it

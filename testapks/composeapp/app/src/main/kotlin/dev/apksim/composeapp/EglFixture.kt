@@ -24,12 +24,12 @@ object EglFixture {
   /**
    * Two frames into a window surface on [surface] (ANativeWindow_fromSurface, eglCreateWindowSurface, eglSwapBuffers):
    * blue with the top left quarter red. "ok WIDTHxHEIGHT" with the window's size, or [width] x [height] when given
-   * (ANativeWindow_setBuffersGeometry).
+   * (ANativeWindow_setBuffersGeometry). [alpha] is what its pixels have in the alpha channel.
    */
-  external fun window(surface: Surface, width: Int = 0, height: Int = 0): String
+  external fun window(surface: Surface, width: Int = 0, height: Int = 0, alpha: Float = 1f): String
 
-  /** One 32x24 frame drawn in software (ANativeWindow_lock, unlockAndPost): green with the top left quarter red. */
-  external fun software(surface: Surface): String
+  /** One 32x24 frame drawn in software (ANativeWindow_lock, unlockAndPost): green with the top left quarter red. [rgbx]: into RGBX_8888. */
+  external fun software(surface: Surface, rgbx: Boolean = false): String
 
   /** Starts a render thread drawing [window]'s picture, with a white bar that moves, into [surface]; 0 when it could not. */
   external fun start(surface: Surface): Long

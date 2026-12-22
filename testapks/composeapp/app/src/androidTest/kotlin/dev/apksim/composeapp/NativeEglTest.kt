@@ -58,6 +58,19 @@ class NativeEglTest {
     awaitQuarters(view, Color.GREEN)
   }
 
+  // RGBX_8888's fourth byte means nothing, and players leave it 0: the pixels cover what is behind them all the same.
+  @Test fun anRgbxBufferIsOpaque() = onTexture { view, surface ->
+    assertEquals("ok", EglFixture.software(surface, rgbx = true))
+    awaitQuarters(view, Color.GREEN)
+  }
+
+  // An opaque TextureView (the default) shows a frame cleared to alpha 0 as if it had none.
+  @Test fun anOpaqueTextureViewIgnoresAlpha() = onTexture { view, surface ->
+    val drawn = EglFixture.window(surface, alpha = 0f)
+    assertTrue(drawn, drawn.startsWith("ok "))
+    awaitQuarters(view, Color.BLUE)
+  }
+
   // A render thread, as an engine's: frames until it is stopped, and the surface freed for the next producer.
   @Test fun aRenderThreadDrawsUntilItIsStopped() = onTexture { view, surface ->
     val renderer = EglFixture.start(surface)

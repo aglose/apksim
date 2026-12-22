@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.view.Surface;
 import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import dev.apksim.video.ShadowSimSurface;
 import dev.apksim.video.ShadowSimSurfaceTexture;
@@ -91,6 +92,16 @@ final class NativeWindows {
   }
 
   /**
+   * Whether the view covers what is behind it whatever alpha the pixels have, as a TextureView does unless setOpaque(false).
+   * Native code then hands over opaque pixels: Bitmap.setHasAlpha alone leaves their alpha for whoever copies them.
+   */
+  static boolean covers(Object window) {
+    Window w = (Window) window;
+    View view = w.texture == null ? null : VideoSurfaces.viewOf(w.texture);
+    return view instanceof TextureView ? ((TextureView) view).isOpaque() : opaque(w);
+  }
+
+  /**
    * A frame of [width] x [height] pixels in a Bitmap's byte order, top row first: shown by the view of the window's
    * Surface. Returns the display's frame time in nanoseconds, which eglSwapBuffers waits out before the next frame, or
    * 0 when nothing shows the frames or in a test run (which draws as fast as it can).
@@ -108,7 +119,7 @@ final class NativeWindows {
         w.pool[w.next] = b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
       }
       w.next = (w.next + 1) % w.pool.length;
-      boolean alpha = !opaque(w);
+      boolean alpha = !covers(w);
       if (b.hasAlpha() != alpha) b.setHasAlpha(alpha);
       pixels.position(0);
       b.copyPixelsFromBuffer(pixels);

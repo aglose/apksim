@@ -305,6 +305,7 @@ static _Atomic(void *) gles_exports;  // the libGLESv2 that Java's glGetString i
 void gles_library(GlesProc proc) { get_proc = proc; }
 void gles_set_current(GlesString string) { get_string = string; }
 int gles_current(void) { return get_string != NULL; }
+int gles_stand_in(void) { return !get_string && stub_version; }
 
 JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_bind(JNIEnv *env, jclass c, jlong fn, jlong proc, jint version) {
 #ifndef __APPLE__

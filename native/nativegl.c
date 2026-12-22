@@ -58,7 +58,7 @@ typedef struct {
 // ---------------------------------------------------------------- Java (dev.apksim.NativeWindows)
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_dir, m_open, m_size, m_format, m_post, m_close, m_bgra, m_surface;
+static jmethodID m_dir, m_open, m_size, m_format, m_covers, m_post, m_close, m_bgra, m_surface;
 
 void nativegl_init(void *jenv) {
   JNIEnv *env = jenv;
@@ -74,7 +74,8 @@ void nativegl_init(void *jenv) {
   m_open = !m_dir ? NULL : (*env)->GetStaticMethodID(env, c, "open", "(Landroid/view/Surface;)Ljava/lang/Object;");
   m_size = !m_open ? NULL : (*env)->GetStaticMethodID(env, c, "size", "(Ljava/lang/Object;)J");
   m_format = !m_size ? NULL : (*env)->GetStaticMethodID(env, c, "format", "(Ljava/lang/Object;)I");
-  m_post = !m_format ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;II)J");
+  m_covers = !m_format ? NULL : (*env)->GetStaticMethodID(env, c, "covers", "(Ljava/lang/Object;)Z");
+  m_post = !m_covers ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;II)J");
   m_close = !m_post ? NULL : (*env)->GetStaticMethodID(env, c, "close", "(Ljava/lang/Object;)V");
   m_bgra = !m_close ? NULL : (*env)->GetStaticMethodID(env, c, "bgra", "()Z");
   m_surface = !m_bgra ? NULL : (*env)->GetStaticMethodID(env, c, "surface", "(Ljava/lang/Object;)Landroid/view/Surface;");
@@ -272,7 +273,6 @@ typedef struct WinSurface {
   Window *window;  // a reference of ours
   int w, h;
   uint8_t *pixels;  // the frame read back, top row first
-  uint8_t *row;     // one row, for turning it over
   jobject buffer;   // global reference to a direct ByteBuffer over `pixels`
   int buffer_w, buffer_h;
   EGLContext checked;  // the context `es3` and `bgra_read` were read for
@@ -339,6 +339,13 @@ static void window_size(Window *w, int *width, int *height) {
     *width = w->fixed_w;
     *height = w->fixed_h;
   }
+}
+
+// Whether the view that shows the window ignores its pixels' alpha.
+static int covers(JNIEnv *env, Window *w) {
+  jvalue a[1] = {{.l = w->java}};
+  int r = (*env)->CallStaticBooleanMethodA(env, helper, m_covers, a);
+  return !threw(env, "native window") && r;
 }
 
 // Hands [w] x [h] pixels in a Bitmap's byte order to the view; the display's frame time in ns, 0 when nothing waits
@@ -492,6 +499,9 @@ static int32_t w_unlock_and_post(Window *w) {
     for (size_t i = 0; i < n; i++) d[i] = (s[i] & 0xff00ff00u) | ((s[i] >> 16) & 0xff) | ((s[i] & 0xff) << 16);
   } else {
     memcpy(w->posted, w->bits, n * 4);
+  }
+  if (w->bits_format == WINDOW_FORMAT_RGBX_8888 || covers(env, w)) {  // X means nothing, and players leave it 0
+    for (size_t i = 0; i < n; i++) w->posted[i * 4 + 3] = 255;
   }
   if (!w->posted_buffer) {
     jobject local = (*env)->NewDirectByteBuffer(env, w->posted, (jlong)(n * 4));
@@ -655,8 +665,7 @@ static void surface_buffers_free(JNIEnv *env, WinSurface *ws) {
   if (env && ws->buffer) (*env)->DeleteGlobalRef(env, ws->buffer);
   ws->buffer = NULL;
   free(ws->pixels);
-  free(ws->row);
-  ws->pixels = ws->row = NULL;
+  ws->pixels = NULL;
   ws->buffer_w = ws->buffer_h = 0;
 }
 
@@ -768,8 +777,7 @@ static int read_frame(JNIEnv *env, WinSurface *ws) {
   if (!ws->pixels || ws->buffer_w != ws->w || ws->buffer_h != ws->h) {
     surface_buffers_free(env, ws);
     ws->pixels = malloc(stride * ws->h);
-    ws->row = malloc(stride);
-    if (!ws->pixels || !ws->row) return 0;
+    if (!ws->pixels) return 0;
     jobject local = (*env)->NewDirectByteBuffer(env, ws->pixels, (jlong)(stride * ws->h));
     if (local) ws->buffer = (*env)->NewGlobalRef(env, local);
     if (local) (*env)->DeleteLocalRef(env, local);
@@ -813,12 +821,15 @@ static int read_frame(JNIEnv *env, WinSurface *ws) {
   if (alignment > 4) real.glPixelStorei(GL_PACK_ALIGNMENT, alignment);
   if (framebuffer) real.glBindFramebuffer(ws->es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER, (unsigned)framebuffer);
   gles_unlock();
-  // OpenGL's first row is the bottom one.
-  for (int y = 0; y < ws->h / 2; y++) {
-    uint8_t *top = ws->pixels + stride * y, *bottom = ws->pixels + stride * (ws->h - 1 - y);
-    memcpy(ws->row, top, stride);
-    memcpy(top, bottom, stride);
-    memcpy(bottom, ws->row, stride);
+  // OpenGL's first row is the bottom one. An opaque view shows the pixels whatever alpha the app left in them.
+  uint32_t opaque = covers(env, ws->window) ? 0xff000000u : 0;
+  for (int y = 0; y < (ws->h + 1) / 2; y++) {
+    uint32_t *top = (uint32_t *)(ws->pixels + stride * y), *bottom = (uint32_t *)(ws->pixels + stride * (ws->h - 1 - y));
+    for (int x = 0; x < ws->w; x++) {
+      uint32_t from_top = top[x] | opaque;
+      top[x] = bottom[x] | opaque;
+      bottom[x] = from_top;
+    }
   }
   if (swap && !as_bgra) {
     uint32_t *p = (uint32_t *)ws->pixels;

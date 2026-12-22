@@ -63,12 +63,13 @@ public final class Gl {
     if ("false".equals(System.getProperty("apksim.gles"))) return null;
     boolean mac = System.getProperty("os.name", "").toLowerCase().contains("mac");
     List<Path> dirs = new ArrayList<>();
+    // The launcher passes both on every launch (empty when unset): a standby's own environment is an earlier launch's.
     String explicit = System.getProperty("apksim.gles.dir", System.getenv("APKSIM_GLES_DIR"));
-    if (explicit != null) dirs.add(Path.of(explicit));
+    if (explicit != null && !explicit.isEmpty()) dirs.add(Path.of(explicit));
     if (System.getProperty("apksim.runtime") != null) dirs.add(Path.of(System.getProperty("apksim.runtime"), "gles"));
-    for (String sdk : new String[] {System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT"),
+    for (String sdk : new String[] {System.getProperty("apksim.gles.sdk", System.getenv("ANDROID_HOME")),
         System.getProperty("user.home") + (mac ? "/Library/Android/sdk" : "/Android/Sdk")}) {
-      if (sdk != null) dirs.add(Path.of(sdk, "emulator", "lib64", "gles_angle"));
+      if (sdk != null && !sdk.isEmpty()) dirs.add(Path.of(sdk, "emulator", "lib64", "gles_angle"));
     }
     for (Path d : dirs) {
       if (Files.isRegularFile(d.resolve(mac ? "libEGL.dylib" : "libEGL.so"))

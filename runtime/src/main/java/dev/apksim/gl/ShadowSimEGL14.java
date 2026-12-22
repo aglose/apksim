@@ -112,7 +112,9 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   @Implementation
   protected static boolean eglTerminate(EGLDisplay dpy) {
     if (!on()) return true;
-    if (dpy != null) EglWindow.closeAll(dpy.getNativeHandle());
+    // On a Mac native code draws on the same display (nativegl.c, whose own eglTerminate does nothing either). A device
+    // counts who has it initialized, so one user's eglTerminate leaves the other's contexts and surfaces working.
+    if (dev.apksim.HostOs.MAC) return true;
     return ok(Gl.call("eglTerminate", "IP", ptr(dpy)));
   }
 

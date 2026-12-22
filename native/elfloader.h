@@ -167,6 +167,7 @@ typedef void *(*GlesProc)(const char *);
 void gles_library(GlesProc get_proc);     // the real library's eglGetProcAddress, once it is loaded
 void gles_set_current(GlesString get_string);  // this thread now has a context of it current (its glGetString), or none (NULL)
 int gles_current(void);                   // whether it has
+int gles_stand_in(void);                  // whether it has none, but a context of Java's EGL stand-in instead
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
 void assets_init(void *env);
 void *assets_lookup(const char *name);

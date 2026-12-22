@@ -81,15 +81,16 @@ static GLuint program(const char *vertex, const char *fragment) {
   return ok ? p : 0;
 }
 
-// Blue, with the top left quarter red: the first row a view shows is the last one OpenGL has.
-static void draw_quarters(int width, int height) {
+// Blue, with the top left quarter red: the first row a view shows is the last one OpenGL has. [alpha] is what the clears
+// leave in the alpha channel, which an opaque view ignores.
+static void draw_quarters(int width, int height, float alpha) {
   glViewport(0, 0, width, height);
   glDisable(GL_SCISSOR_TEST);
-  glClearColor(0, 0, 1, 1);
+  glClearColor(0, 0, 1, alpha);
   glClear(GL_COLOR_BUFFER_BIT);
   glEnable(GL_SCISSOR_TEST);
   glScissor(0, height - height / 2, width / 2, height / 2);
-  glClearColor(1, 0, 0, 1);
+  glClearColor(1, 0, 0, alpha);
   glClear(GL_COLOR_BUFFER_BIT);
   glDisable(GL_SCISSOR_TEST);
 }
@@ -109,7 +110,7 @@ static const char *offscreen_drawn(Egl *e, EGLSurface surface) {
   const char *version = (const char *)glGetString(GL_VERSION);
   if (!version || strncmp(version, "OpenGL ES ", 10)) FAIL("GL_VERSION is %s", version ? version : "NULL");
   uint8_t px[N * N * 4];
-  draw_quarters(N, N);
+  draw_quarters(N, N, 1);
   glReadPixels(0, 0, N, N, GL_RGBA, GL_UNSIGNED_BYTE, px);
   if (!is(px + ((N - 1) * N + 1) * 4, 255, 0, 0)) FAIL("the top left is not red: %d %d %d", px[((N - 1) * N + 1) * 4], px[((N - 1) * N + 1) * 4 + 1], px[((N - 1) * N + 1) * 4 + 2]);
   if (!is(px + 4, 0, 0, 255) || !is(px + ((N - 1) * N + N - 1) * 4, 0, 0, 255)) FAIL("the bottom left or top right is not blue");
@@ -218,7 +219,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_offscreen(JNIEnv
 
 // A window surface on [surface], with buffers of [fixed_w] x [fixed_h] (0: the window's own size): two frames of
 // draw_quarters, shown by the view once eglSwapBuffers returns, which leaves the context's state as it was.
-static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h) {
+static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h, float alpha) {
   ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
   if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
   ANativeWindow_acquire(native);
@@ -255,7 +256,7 @@ static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h
       GLint alignment = 0;
       glPixelStorei(GL_PACK_ALIGNMENT, 8);  // pads the rows of an odd width, for whoever reads them
       for (int frame = 0; frame < 2 && !r; frame++) {
-        draw_quarters(width, height);
+        draw_quarters(width, height, alpha);
         if (!eglSwapBuffers(e.display, egl)) {
           snprintf(err, sizeof err, "eglSwapBuffers failed: 0x%x", eglGetError());
           r = err;
@@ -277,20 +278,22 @@ static const char *window(JNIEnv *env, jobject surface, int fixed_w, int fixed_h
   return result;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_window(JNIEnv *env, jobject self, jobject surface, jint width, jint height) {
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_window(JNIEnv *env, jobject self, jobject surface, jint width, jint height, jfloat alpha) {
   (void)self;
-  return (*env)->NewStringUTF(env, window(env, surface, width, height));
+  return (*env)->NewStringUTF(env, window(env, surface, width, height, alpha));
 }
 
-// The same picture drawn in software into 32x24 buffers the view scales: green, with the top left quarter red.
-static const char *software(JNIEnv *env, jobject surface) {
+// The same picture drawn in software into 32x24 buffers the view scales: green, with the top left quarter red. With [rgbx]
+// the buffers are RGBX_8888, whose fourth byte means nothing: it is left 0.
+static const char *software(JNIEnv *env, jobject surface, int rgbx) {
+  int format = rgbx ? WINDOW_FORMAT_RGBX_8888 : WINDOW_FORMAT_RGBA_8888;
   enum { W = 32, H = 24 };
   ANativeWindow *native = ANativeWindow_fromSurface(env, surface);
   if (!native) FAIL("ANativeWindow_fromSurface returned NULL");
   const char *r = "ok";
   ANativeWindow_Buffer buffer;
   memset(&buffer, 0, sizeof buffer);
-  if (ANativeWindow_setBuffersGeometry(native, W, H, WINDOW_FORMAT_RGBA_8888)) {
+  if (ANativeWindow_setBuffersGeometry(native, W, H, format)) {
     r = "ANativeWindow_setBuffersGeometry failed";
   } else if (ANativeWindow_getWidth(native) != W || ANativeWindow_getHeight(native) != H) {
     snprintf(err, sizeof err, "the window is %dx%d after setBuffersGeometry(%d, %d)", ANativeWindow_getWidth(native), ANativeWindow_getHeight(native), W, H);
@@ -298,7 +301,7 @@ static const char *software(JNIEnv *env, jobject surface) {
   } else if (ANativeWindow_lock(native, &buffer, NULL)) {
     r = "ANativeWindow_lock failed";
   } else {
-    if (buffer.width != W || buffer.height != H || buffer.stride < W || buffer.format != WINDOW_FORMAT_RGBA_8888 || !buffer.bits) {
+    if (buffer.width != W || buffer.height != H || buffer.stride < W || buffer.format != format || !buffer.bits) {
       snprintf(err, sizeof err, "the buffer is %dx%d, stride %d, format %d, bits %p", buffer.width, buffer.height, buffer.stride, buffer.format, buffer.bits);
       r = err;
     } else {
@@ -309,7 +312,7 @@ static const char *software(JNIEnv *env, jobject surface) {
           row[x * 4] = red ? 255 : 0;
           row[x * 4 + 1] = red ? 0 : 255;
           row[x * 4 + 2] = 0;
-          row[x * 4 + 3] = 255;
+          row[x * 4 + 3] = rgbx ? 0 : 255;
         }
       }
     }
@@ -319,9 +322,9 @@ static const char *software(JNIEnv *env, jobject surface) {
   return r;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_software(JNIEnv *env, jobject self, jobject surface) {
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_software(JNIEnv *env, jobject self, jobject surface, jboolean rgbx) {
   (void)self;
-  return (*env)->NewStringUTF(env, software(env, surface));
+  return (*env)->NewStringUTF(env, software(env, surface, rgbx));
 }
 
 // A render thread, as an engine's: frames of draw_quarters with a white bar that moves a pixel a frame, one
@@ -345,7 +348,7 @@ static void *render(void *arg) {
     EGLint width = 0, height = 0;
     eglQuerySurface(e.display, egl, EGL_WIDTH, &width);
     eglQuerySurface(e.display, egl, EGL_HEIGHT, &height);
-    draw_quarters(width, height);
+    draw_quarters(width, height, 1);
     glEnable(GL_SCISSOR_TEST);
     glScissor(atomic_load(&r->frames) % (width > 8 ? width - 8 : 1), 0, 8, height / 8);
     glClearColor(1, 1, 1, 1);

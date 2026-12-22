@@ -110,7 +110,8 @@ Hit stub_hit(int i, Frame *f) {
   // A GL call that only lacks its context: a device logs it too.
   int no_context = s->gl && is_gl(s->name) && !gles_current() && nativegl_available();
   if (calls < 20) {
-    fprintf(stderr, no_context ? "[apksim] native code called %s with no GLES context current on its thread%s\n"
+    fprintf(stderr, no_context && gles_stand_in() ? "[apksim] native code called %s in a context of Java's EGL, which is a stand-in without --gles on%s\n"
+                    : no_context ? "[apksim] native code called %s with no GLES context current on its thread%s\n"
                                : "[apksim] native code called unsupported function: %s%s\n",
             s->name ? s->name : "one of those past the first 1024 with no implementation (named as their library loaded)",
             calls == 19 ? " (further calls are not logged)" : "");

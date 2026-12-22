@@ -47,8 +47,9 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   // The buffer size the app asked for (SurfaceHolder.setFixedSize), else 0: the view's size.
   private int fixedWidth;
   private int fixedHeight;
-  // SurfaceHolder.setFormat: a SurfaceView is opaque unless its app asked for a format with alpha.
-  private int format = PixelFormat.RGBX_8888;
+  // SurfaceHolder.setFormat: what was asked for, which is what surfaceChanged reports. A SurfaceView is opaque unless that
+  // has alpha.
+  private int format = PixelFormat.RGB_565;
 
   /** Whether [view]'s surface was given a format with alpha (SurfaceHolder.setFormat): its pictures are then blended. */
   public static boolean translucent(SurfaceView view) {
@@ -265,8 +266,8 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       if (surface != null) update();
     }
     @Override public void setFormat(int f) {
-      // surfaceChanged has the format chosen for what was asked: RGBX_8888 for OPAQUE, which is the default.
-      int chosen = f == PixelFormat.OPAQUE || f == 0 ? PixelFormat.RGBX_8888 : f == PixelFormat.TRANSLUCENT || f == PixelFormat.TRANSPARENT ? PixelFormat.RGBA_8888 : f;
+      // As the framework's SurfaceView: OPAQUE becomes RGB_565, "for backward compatibility"; the rest stays as asked.
+      int chosen = f == PixelFormat.OPAQUE ? PixelFormat.RGB_565 : f;
       if (chosen == format) return;
       format = chosen;
       real.post(() -> {
