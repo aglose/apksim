@@ -672,6 +672,10 @@ final class MethodTranslator implements Opcodes {
     return o == 0x2b || o == 0x2c;
   }
 
+  private static boolean isMonitor(int o) {
+    return o == 0x1d || o == 0x1e;
+  }
+
   private int[] switchTargets(int i) {
     int pc = addr[i];
     int p = b[i];
@@ -693,10 +697,8 @@ final class MethodTranslator implements Opcodes {
   private void buildBlocks() {
     BitSet leaders = new BitSet(count + 1);
     leaders.set(0);
-    boolean hasMonitor = false;
     for (int i = 0; i < count; i++) {
       int o = op[i];
-      if (o == 0x1d || o == 0x1e) hasMonitor = true;
       if (isGoto(o)) {
         leaders.set(insnAt(a[i]));
         leaders.set(i + 1);
@@ -708,6 +710,8 @@ final class MethodTranslator implements Opcodes {
         leaders.set(i + 1);
       } else if (isReturnOrThrow(o)) {
         leaders.set(i + 1);
+      } else if (splitInto != null && isMonitor(o)) {
+        leaders.set(i + 1); // The driver does it, then resumes here (emitDriver).
       }
     }
     for (Try t : tries) {
@@ -720,9 +724,8 @@ final class MethodTranslator implements Opcodes {
         if (op[at] == 0x0d) leaders.set(at + 1);
       }
     }
-    // A single straight-line block can exceed the JVM limit. Keep move-result with its producer
-    // and avoid adding boundaries inside explicit monitor regions (locks cannot span JVM calls).
-    if (splitInto != null && !hasMonitor) {
+    // A single straight-line block can exceed the JVM limit. Keep move-result with its producer.
+    if (splitInto != null) {
       int start = 0;
       for (int i = 1; i < count; i++) {
         if (leaders.get(i)) start = i;
@@ -1817,7 +1820,8 @@ final class MethodTranslator implements Opcodes {
 
   /**
    * For a method too big for the JVM: registers live in arrays, shared by "chunk" methods that each hold
-   * a run of basic blocks. A chunk returns the next block to run (or -1), and a small driver loops.
+   * a run of basic blocks. A chunk returns the next block to run (or -1), and a small driver loops. A JVM method must
+   * release the locks it took, so chunks take none: they return {@link #monitorRequest} and the driver does it.
    */
   private void emitSplit() {
     List<int[]> chunks = new ArrayList<>(); // {first block, end block}
@@ -1839,6 +1843,11 @@ final class MethodTranslator implements Opcodes {
 
   private String chunkName(int c) {
     return chunkBase + CHUNK_MARK + c;
+  }
+
+  /** What a chunk returns to have the driver do monitor-enter or -exit i, on the object left in the result's slot. */
+  private static int monitorRequest(int i) {
+    return -2 - i;
   }
 
   private void emitDriver(List<int[]> chunks) {
@@ -1919,6 +1928,22 @@ final class MethodTranslator implements Opcodes {
       main.visitLabel(next);
     }
     main.visitLabel(done);
+    int[] monitors = new int[count]; // Last instruction first: its request is the lowest.
+    int n = 0;
+    for (int i = count - 1; i >= 0; i--) if (isMonitor(op[i]) && blockState[blockOf[i]] != null) monitors[n++] = i;
+    monitors = Arrays.copyOf(monitors, n);
+    Label[] monitorAt = new Label[n];
+    if (n > 0) {
+      Label result = new Label();
+      int[] requests = new int[n];
+      for (int m = 0; m < n; m++) {
+        requests[m] = monitorRequest(monitors[m]);
+        monitorAt[m] = new Label();
+      }
+      main.visitVarInsn(ILOAD, block);
+      main.visitLookupSwitchInsn(result, requests, monitorAt);
+      main.visitLabel(result);
+    }
     if (ret.charAt(0) == 'V') {
       main.visitInsn(RETURN);
     } else {
@@ -1949,6 +1974,52 @@ final class MethodTranslator implements Opcodes {
           default -> DRETURN;
         });
       }
+    }
+    // Every lock is taken and released in this one frame. The loop makes that unstructured to HotSpot, which then never
+    // compiles the driver but only interprets it (JVMS 2.11.10 allows both). The chunks are not affected.
+    Map<Integer, Label> stubs = new HashMap<>();
+    for (int m = 0; m < n; m++) {
+      int i = monitors[m];
+      Label end = new Label();
+      for (Try t : tries) {
+        if (addr[i] < t.start || addr[i] >= t.end) continue;
+        for (Handler h : t.handlers) {
+          Label stub = stubs.computeIfAbsent(h.addr, x -> new Label());
+          main.visitTryCatchBlock(monitorAt[m], end, stub, h.type == null ? null : internal(h.type));
+        }
+      }
+      main.visitLabel(monitorAt[m]);
+      if (lines != null) {
+        int from = i;
+        while (from > 0 && lines[from] == 0) from--;
+        if (lines[from] > 0 && lines[from] <= 0xffff) main.visitLineNumber(lines[from], monitorAt[m]);
+      }
+      main.visitVarInsn(ALOAD, objects);
+      pushInt(regs);
+      main.visitInsn(AALOAD);
+      main.visitInsn(op[i] == 0x1d ? MONITORENTER : MONITOREXIT);
+      main.visitLabel(end);
+      pushInt(blockOf[i + 1]);
+      main.visitVarInsn(ISTORE, block);
+      main.visitJumpInsn(GOTO, loop);
+    }
+    // What the monitor instruction threw (a null lock) goes to the handler's block, as in a chunk.
+    for (var e : stubs.entrySet()) {
+      int target = insnAt(e.getKey());
+      boolean moves = op[target] == 0x0d;
+      main.visitLabel(e.getValue());
+      if (moves) {
+        main.visitVarInsn(ASTORE, block + 1);
+        main.visitVarInsn(ALOAD, objects);
+        pushInt(a[target]);
+        main.visitVarInsn(ALOAD, block + 1);
+        main.visitInsn(AASTORE);
+      } else {
+        main.visitInsn(POP);
+      }
+      pushInt(blockOf[moves ? target + 1 : target]);
+      main.visitVarInsn(ISTORE, block);
+      main.visitJumpInsn(GOTO, loop);
     }
     main.visitMaxs(8, objects + 3);
     main.visitEnd();
@@ -2417,12 +2488,15 @@ final class MethodTranslator implements Opcodes {
         store(s, i, ra, K_OBJ, false);
         return;
       case 0x1d:
-        load(s, ra, K_OBJ);
-        mv.visitInsn(MONITORENTER);
-        return;
       case 0x1e:
         load(s, ra, K_OBJ);
-        mv.visitInsn(MONITOREXIT);
+        if (inChunk) {
+          regStore(K_OBJ, regs);
+          pushInt(monitorRequest(i));
+          mv.visitInsn(IRETURN);
+          return;
+        }
+        mv.visitInsn(op[i] == 0x1d ? MONITORENTER : MONITOREXIT);
         return;
       case 0x1f: {
         String t = dex.internalType(rb);

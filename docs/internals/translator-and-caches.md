@@ -199,16 +199,24 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction that can throw (returns cannot), and only there: merging more (a handler's live registers at every
   block of its range, or at a return) typed ints and floats as references and dropped them
   (`-Dapksim.debugTypes=owner/Class.method` reports such a merge). Methods over 64 KB are split automatically
-  (`emitSplit`). In methods without explicit monitors, long straight-line blocks get extra boundaries
-  so they fit into chunks. An invoke or filled-new-array stays with its move-result. A chunk holds 2,500 DEX code
+  (`emitSplit`). Long straight-line blocks get extra boundaries so they fit into chunks. An invoke or filled-new-array stays with its move-result. A chunk holds 2,500 DEX code
   units, about 12 KB of JVM code in most initializers. When a chunk is still over the limit (a call with 40 arguments
   is 3 units and over 200 bytes), `ClassTranslator` translates the class again with half as many units for that
   method, until every chunk fits (issue 1047, `wide-calls.dex`). Overloads that are both split name their chunks apart
   (`fill$apksim$0`, `fill$1$apksim$0`): with one name the JVM ran one overload's code for both. A single oversized
-  instruction can still exceed the limit. Not done: splitting a method with monitor operations. A long block in one is
-  not cut, so it can still fail with MethodTooLargeException, and one whose chunks divide a `synchronized` block fails
-  with IllegalMonitorStateException when it runs, since a JVM method must release the locks it took (`emitSplit` groups
-  blocks without looking at locks). Both were reproduced with generated classes; no fixture covers them.
+  instruction can still exceed the limit.
+  **Locks in a split method** (issue 1094, `monitors-d8-debug.dex`, `monitors-r8.dex`): a JVM method must release the
+  locks it took, so no chunk takes one. A chunk that reaches a monitor-enter or -exit leaves the object in the result's
+  register slot and returns `-2 - instruction`; the driver, the split method itself, does it and calls the chunk with
+  the next block. So a `synchronized` block may be divided anywhere, be larger than a chunk, nest, and be left by an
+  exception or a return; what the monitor instruction itself throws (a null lock) goes to its DEX handlers from the
+  driver. A synchronized method is the same: D8 and R8 write its lock as explicit instructions. HotSpot does not compile
+  a method whose locks it cannot pair (`COMPILE SKIPPED: ... unbalanced monitors`), so a driver with locks is always
+  interpreted; the chunks are not affected. If the stack overflows between driver and chunk, the interpreter releases
+  the driver's locks. Before this, a divided block failed with IllegalMonitorStateException and a long one with
+  MethodTooLargeException. The driver has the size limit too: a `synchronized` block takes about 88 bytes of it, so a
+  split method with more than about 740 of them still fails with MethodTooLargeException (650 worked). Not compared
+  with a device; no app has been seen with the shape.
   It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,
