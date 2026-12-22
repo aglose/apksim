@@ -4,6 +4,10 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+- For React Native APKs using merged JNI libraries, `--jvm -Dapksim.preloadReactBridge=true` initializes
+  NativeMap and NativeArray on the host thread after Application setup and before starting the activity.
+  Use only when the app installs SoLoader during Application setup. Otherwise the first layout and the JS
+  worker can each hold one class initialization lock while JNI_OnLoad requests the other.
 - `Host`: the Android main thread. Activity stack, input dispatch, the frame loop (on the display's vsync, else a 120 Hz grid), and the `--control`
   commands (`runCommand`). A frame is drawn when a shown window is dirty or the shown windows changed (`needsFrame`);
   hidden windows (an activity below the top one) never count, as nothing draws them clean: one left dirty made every
