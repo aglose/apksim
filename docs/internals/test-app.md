@@ -44,7 +44,8 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   as an APK, as bare `.dex` files and as buffers (translator-and-caches.md "Code loaded at run time"). The test APK has
   a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. `FailInit` is only in the plugin: its
   static initializer always fails, and `FailInitAttempts` (plugin and test APK) counts those runs for
-  `DexLoadingTest`'s failed-initialization tests. Its `plugin-part` module (a Java library
+  `DexLoadingTest`'s failed-initialization tests. Those tests print each second attempt's cause chain as
+  `failinit.*.init2=`; the ART vs apksim comparison of that chain is still open (docs/conformance.md). Its `plugin-part` module (a Java library
   `:plugin` depends on) is there for the APK's DEX files: a debug build puts a module's classes and its dependencies'
   in different files, so `Ping` (`:plugin`) and `Pong` (`:plugin-part`, compiled against a stub `Ping` of a source set
   that is in no jar) are two files that call each other. `org.objectweb.asm.Type` in `:plugin` is a plugin's own copy

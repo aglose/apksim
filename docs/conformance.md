@@ -531,25 +531,33 @@ adb shell am instrument -w -r -e class dev.apksim.composeapp.DexLoadingTest \
 
 JLS §12.4.2: the first failed initialization is `ExceptionInInitializerError`; a later use of that class in the same
 loader is `NoClassDefFoundError`; `Class.forName(name, false, loader)` still returns the same `Class` object. A
-second loader defines its own class and runs the initializer again. ART stores the first failure and wraps it as the
-`NoClassDefFoundError`'s cause (`ExceptionInInitializerError`). HotSpot 21 and later do the same for the top-level
-cause; older HotSpot left that cause null. The tests accept a null cause or an `ExceptionInInitializerError`, and if
-that error still has a cause they require `IllegalStateException`.
+second loader defines its own class and runs the initializer again. The tests accept a missing cause on that
+`NoClassDefFoundError`, or an `ExceptionInInitializerError`, and if that error still has a cause they require
+`IllegalStateException`. A passing run therefore does not by itself record what ART returned on the second attempt.
+
+Each second initialization prints one `failinit.KIND.loaderN.init2=CLASS -> CAUSE...` line (class names only) and
+sends the same pair as instrumentation status, so `am instrument -r` and `apksim --instrument` both keep the chain.
 
 Observed on apksim (Linux image `ghcr.io/aglose/apksim:0.101.0`, `DexClassLoader`, `PathClassLoader` and
 `InMemoryDexClassLoader`; the three loaders agreed). The same chain was observed on a desktop HotSpot 24 JVM.
-No Android emulator or KVM was available on the Linux build VM, so ART was not run; ART's `ClassLinker` wraps the
-stored initializer error as the `NoClassDefFoundError`'s cause. Run the emulator commands above for that baseline.
 
-| Step | Attempts | Loader identity | Exception | Cause chain on apksim |
-|---|---|---|---|---|
-| `Class.forName(FailInit, false, loader1)` | 0 | `cls1.classLoader === loader1` | none | |
-| first `Class.forName(FailInit, true, loader1)` | 1 | | `ExceptionInInitializerError` | `IllegalStateException` |
-| second `Class.forName(FailInit, true, loader1)` | 1 | | `NoClassDefFoundError` | `ExceptionInInitializerError` (that error's cause null) |
-| `Class.forName(FailInit, false, loader1)` after the failure | 1 | same `cls1` | none | |
-| `Class.forName(FailInit, false, loader2)` | 1 | `cls2 !== cls1`, `cls2.classLoader === loader2` | none | |
-| first `Class.forName(FailInit, true, loader2)` | 2 | | `ExceptionInInitializerError` | `IllegalStateException` |
-| second `Class.forName(FailInit, true, loader2)` | 2 | | `NoClassDefFoundError` | `ExceptionInInitializerError` (that error's cause null) |
+**ART vs apksim comparison: open.** No Android emulator or KVM was available on the Linux build VM, so the sequence
+was not run on ART. Until a device or emulator run fills the ART column, treat ART's second-attempt
+`NoClassDefFoundError` cause as **expected (not yet observed on ART)**: ART's `ClassLinker` stores the first
+failure and wraps it as that error's cause (`ExceptionInInitializerError`). Whether that stored error still has
+`IllegalStateException` as its cause is also unobserved. Run the emulator commands above and copy the
+`failinit.*.init2=` lines into this table.
 
-loader2 did not inherit loader1's failed state: its first initialization ran `<clinit>` again and threw
-`ExceptionInInitializerError`, not `NoClassDefFoundError`. No runtime change.
+| Step | Attempts | Loader identity | Exception | Cause chain on apksim (observed) | Cause chain on ART |
+|---|---|---|---|---|---|
+| `Class.forName(FailInit, false, loader1)` | 0 | `cls1.classLoader === loader1` | none | | not yet observed |
+| first `Class.forName(FailInit, true, loader1)` | 1 | | `ExceptionInInitializerError` | `IllegalStateException` | expected: `IllegalStateException` (not yet observed) |
+| second `Class.forName(FailInit, true, loader1)` | 1 | | `NoClassDefFoundError` | `ExceptionInInitializerError` (that error's cause null) | **expected (not yet observed on ART):** `ExceptionInInitializerError`; nested cause unknown |
+| `Class.forName(FailInit, false, loader1)` after the failure | 1 | same `cls1` | none | | not yet observed |
+| `Class.forName(FailInit, false, loader2)` | 1 | `cls2 !== cls1`, `cls2.classLoader === loader2` | none | | not yet observed |
+| first `Class.forName(FailInit, true, loader2)` | 2 | | `ExceptionInInitializerError` | `IllegalStateException` | expected: `IllegalStateException` (not yet observed) |
+| second `Class.forName(FailInit, true, loader2)` | 2 | | `NoClassDefFoundError` | `ExceptionInInitializerError` (that error's cause null) | **expected (not yet observed on ART):** `ExceptionInInitializerError`; nested cause unknown |
+
+On apksim, loader2 did not inherit loader1's failed state: its first initialization ran `<clinit>` again and threw
+`ExceptionInInitializerError`, not `NoClassDefFoundError`. No runtime change. The ART half of that comparison is
+still open.

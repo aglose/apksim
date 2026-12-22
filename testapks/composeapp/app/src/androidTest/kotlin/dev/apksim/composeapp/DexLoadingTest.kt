@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.os.Build
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dalvik.system.DelegateLastClassLoader
@@ -217,12 +218,14 @@ class DexLoadingTest {
     assertEquals("$kind: forName(false) does not run <clinit>", 0, attempts())
 
     val first1 = thrown { Class.forName(FAIL_INIT, true, loader1) }
+    reportCause("$kind.loader1.init1", first1)
     assertEquals("$kind: first init in loader1", ExceptionInInitializerError::class.java, first1.javaClass)
     assertNotNull("$kind: first init cause", first1.cause)
     assertEquals("$kind: first init cause class", IllegalStateException::class.java, first1.cause!!.javaClass)
     assertEquals("$kind: <clinit> ran once", 1, attempts())
 
     val second1 = thrown { Class.forName(FAIL_INIT, true, loader1) }
+    reportCause("$kind.loader1.init2", second1)
     assertEquals("$kind: second init in loader1", NoClassDefFoundError::class.java, second1.javaClass)
     assertRepeatInitCause("$kind: second init in loader1", second1)
     assertEquals("$kind: <clinit> did not run again", 1, attempts())
@@ -239,12 +242,14 @@ class DexLoadingTest {
     assertEquals("$kind: forName(false) in loader2 does not run <clinit>", 1, attempts())
 
     val first2 = thrown { Class.forName(FAIL_INIT, true, loader2) }
+    reportCause("$kind.loader2.init1", first2)
     assertEquals("$kind: first init in loader2", ExceptionInInitializerError::class.java, first2.javaClass)
     assertNotNull("$kind: loader2 first init cause", first2.cause)
     assertEquals("$kind: loader2 first init cause class", IllegalStateException::class.java, first2.cause!!.javaClass)
     assertEquals("$kind: loader2 runs its own <clinit>", 2, attempts())
 
     val second2 = thrown { Class.forName(FAIL_INIT, true, loader2) }
+    reportCause("$kind.loader2.init2", second2)
     assertEquals("$kind: second init in loader2", NoClassDefFoundError::class.java, second2.javaClass)
     assertRepeatInitCause("$kind: second init in loader2", second2)
     assertEquals("$kind: loader2 <clinit> did not run again", 2, attempts())
@@ -266,9 +271,9 @@ class DexLoadingTest {
   }
 
   /**
-   * A later use of a class whose initializer failed is a NoClassDefFoundError (JLS §12.4.2). ART and HotSpot 21+
-   * both set its cause to an ExceptionInInitializerError; older HotSpot left the cause null. The nested cause of
-   * that ExceptionInInitializerError is recorded by class when it is there, never by message text.
+   * A later use of a class whose initializer failed is a NoClassDefFoundError (JLS §12.4.2). The cause may be
+   * missing or an ExceptionInInitializerError: a passing run does not record which ART returned. [reportCause]
+   * prints the chain so a device run can. Nested causes are compared by class, never by message text.
    */
   private fun assertRepeatInitCause(where: String, thrown: Throwable) {
     val cause = thrown.cause ?: return
@@ -277,6 +282,26 @@ class DexLoadingTest {
     if (nested != null) {
       assertEquals("$where nested cause", IllegalStateException::class.java, nested.javaClass)
     }
+  }
+
+  /** Class names of [thrown] and its cause chain, for a later ART vs apksim comparison. Message text is left out. */
+  private fun causeChain(thrown: Throwable): String {
+    val parts = mutableListOf(thrown.javaClass.name)
+    var cause = thrown.cause
+    val seen = mutableSetOf<Throwable>()
+    if (cause == null) parts.add("cause=null")
+    while (cause != null && seen.add(cause) && parts.size < 8) {
+      parts.add(cause.javaClass.name)
+      cause = cause.cause
+    }
+    return parts.joinToString(" -> ")
+  }
+
+  /** Instrumentation status (device `am instrument -r`) and stdout (apksim `--instrument`). */
+  private fun reportCause(key: String, thrown: Throwable) {
+    val value = causeChain(thrown)
+    println("failinit.$key=$value")
+    instrumentation.sendStatus(0, Bundle().apply { putString("failinit.$key", value) })
   }
 
   @Test
