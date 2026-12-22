@@ -1,0 +1,62 @@
+# Adds the Linux tarballs (docs/linux-docker.md "Without Docker") to a release once it is published: for each architecture
+# apksim-VERSION-linux-ARCH.tar.gz and its .sha256, copied out of the released image (scripts/package-linux.sh) and checked
+# on that architecture against it. After the release and apart from release.yml, so that nothing here can hold a release
+# up, and SHA256SUMS keeps listing what is signed and notarized. By hand for a release whose run failed.
+name: linux-tarballs
+run-name: linux-tarballs ${{ inputs.version || github.event.release.tag_name }}
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A published version, without the v
+        required: true
+
+permissions:
+  contents: write   # the release's files
+  packages: read
+
+concurrency:
+  group: linux-tarballs-${{ inputs.version || github.event.release.tag_name }}
+
+jobs:
+  tarball:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, name: x64, runner: ubuntu-latest}
+          - {arch: arm64, name: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the released image
+        run: |
+          V="${TAG#v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || { echo "::error::not a version: $V"; exit 1; }
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false ] || { echo "::error::$TAG is not published"; exit 1; }
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMAGE="ghcr.io/$GITHUB_REPOSITORY:$V-${{ matrix.arch }}"
+          docker pull -q "$IMAGE"
+          docker run --rm "$IMAGE" --version | grep -qx "apksim $V"
+          gh release download "$TAG" -p "apksim-testapp-$V.apk"
+          scripts/package-linux.sh "$IMAGE" "$V" dist --testapp "apksim-testapp-$V.apk"
+          scripts/package-linux-check.sh "dist/apksim-$V-linux-${{ matrix.name }}.tar.gz" "apksim-testapp-$V.apk" check "$IMAGE"
+      - name: Add it to the release
+        run: |
+          cd dist
+          T="apksim-${TAG#v}-linux-${{ matrix.name }}.tar.gz"
+          sha256sum "$T" > "$T.sha256"
+          gh release upload "$TAG" "$T" "$T.sha256" --clobber  # (over what a run that failed halfway left: a tarball made again has another hash)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check-${{ matrix.arch }}
+          path: check
+          if-no-files-found: ignore
