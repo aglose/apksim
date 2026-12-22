@@ -324,21 +324,35 @@ window, Metal and VideoToolbox are not checked in CI.
 
 ## Maestro in Docker
 
-The image ships `scripts/maestro.py` and `python3-grpcio`, while leaving out `adb` and the Maestro CLI to keep the base image compact. `scripts/maestro.py` expects Maestro `2.2.0` and looks for `maestro-client.jar` under `~/.maestro/lib/` by default (`/root/.maestro/lib/maestro-client.jar` when running as root). To run `apksim maestro APP.apk FLOW.yaml` inside a container, build a thin derived image that installs `adb` and unpacks Maestro `2.2.0` under `/root/.maestro`:
+`apksim maestro APP.apk FLOW.yaml` works in the image from the first release after 0.102.0; 0.102.0 and older images
+do not have its script. The image has `python3-grpcio`, but not `adb` or the Maestro CLI, which would add about
+280 MB; the command names whatever is missing. Build an image of your own that adds them, with the version of apksim you pin for
+`VERSION`. The image already has the Java that Maestro runs on.
 
 ```dockerfile
-FROM ghcr.io/aglose/apksim:latest
+FROM ghcr.io/aglose/apksim:VERSION
 RUN apt-get update && apt-get install -y --no-install-recommends adb curl unzip \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.2.0/maestro.zip -o /tmp/maestro.zip \
- && unzip -q /tmp/maestro.zip -d /tmp \
- && mv /tmp/maestro /root/.maestro \
+ && unzip -q /tmp/maestro.zip -d /opt \
  && rm /tmp/maestro.zip
-ENV PATH="/root/.maestro/bin:${PATH}"
+ENV PATH="/opt/maestro/bin:${PATH}" MAESTRO_CLI_NO_ANALYTICS=1
 ```
-
-If you unpack Maestro into a different path (for example `/opt/maestro`), pass `--client /opt/maestro/lib/maestro-client.jar` before the APK. Then run:
 
 ```bash
-docker run --rm --network none -v "$PWD:/work" your-apksim-maestro-image maestro app.apk flow.yaml
+docker build -t apksim-maestro .
+docker run --rm --network none -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
 ```
+
+As another user than root, `adb` and Maestro need a home folder they can write:
+
+```bash
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/work" apksim-maestro maestro app.apk flow.yaml
+```
+
+The rest of the command is on [the adb device page](https://apksim.dev/latest/adb-device/#maestro).
+
+## Commands that are Mac only
+
+`apksim use`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
+A beamed instance does not start there either, because its sandbox is macOS's.

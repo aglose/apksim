@@ -225,8 +225,8 @@ whose selector matches several nodes taps none: the error lists each match, so a
 
 `scripts/mcp-check.py` (Mac; `APKSIM_STANDBY=0` while others share the machine) speaks both protocol eras to the server
 and runs the journey: tap the FAB and read the count from the change, rename a trip, dark appearance, screenshot, save a
-recording and check it is a zip, plus the refusals. The server is not run in the Linux image from `ci-smoke.sh` (it
-launches the Mac launcher; a Linux run would need the image to carry the script).
+recording and check it is a zip, plus the refusals. The Linux image ships the server from the first release after
+0.102.0. The check passed inside the arm64 image, run by hand; `ci-smoke.sh` does not run it.
 
 Measured on the test app (2026-11-10, Mac, headless):
 

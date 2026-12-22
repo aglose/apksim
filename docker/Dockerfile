@@ -199,7 +199,8 @@ LABEL org.opencontainers.image.source=https://github.com/aglose/apksim \
 # GLES for test runs that render offscreen (dev.apksim.gl): Mesa's software EGL and GLES, on EGL's surfaceless platform
 # (no display server), where pbuffers work. Python for scripts/instrument.py (a whole suite in one container),
 # snapshot.py (screenshot tests, docs/snapshots.md), drive.py and journey.py (docs/replay.md). OpenH264 for `apksim serve`'s H.264 stream,
-# libvpx for its VP9 stream, libopus for its sound as Opus.
+# libvpx for its VP9 stream, libopus for its sound as Opus. grpcio for `apksim maestro`, whose adb and
+# Maestro CLI (~280 MB) are left to an image built on this one (docs/linux-docker.md "Maestro in Docker").
 # tini: `apksim serve` as PID 1 runs under it, which reaps the instances its warm standby becomes (issue 561).
 # Retry apt-get across transient Ubuntu mirror syncs (404 / Packages.gz size mismatch).
 # APT_CACHE_WEEK (ISO week, passed by docker-build.sh) busts this layer weekly so cached builds do not ship stale packages.
@@ -221,7 +222,7 @@ COPY --from=build /opt/apksim /opt/apksim
 COPY apksim /opt/apksim/apksim
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /opt/apksim/
 COPY compat.py compat-stubs.tsv compat-loader.json so-imports.py /opt/apksim/scripts/
-COPY train.sh instrument.py throughput.py affected.py accounting.py suitetimes.py suites.py launch-options.tsv capacity.py workers.py coverage.py baseline-profile.py snapshot.py crawl.py crawl-select.py pr-evidence.py subsystem-audit.py drive.py journey.py flake-hunt.py device-profile-args.py droidsim-engine.py maestro.py /opt/apksim/scripts/
+COPY train.sh instrument.py throughput.py affected.py accounting.py suitetimes.py suites.py launch-options.tsv capacity.py workers.py coverage.py baseline-profile.py snapshot.py crawl.py crawl-select.py pr-evidence.py subsystem-audit.py drive.py journey.py flake-hunt.py device-profile-args.py droidsim-engine.py launch-config.sh maestro.py mcp.py /opt/apksim/scripts/
 COPY apksim.jar /opt/apksim/work/apksim.jar
 # The JVM's ahead-of-time cache holds the framework for any APK; it must be built by this JVM, in this folder.
 # Of the cache training leaves, only the framework's inflated resource table stays (cache/framework, 17 MB, named by

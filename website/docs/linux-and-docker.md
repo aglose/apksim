@@ -93,7 +93,8 @@ The image is about 565 MB and holds:
 - Mesa, for offscreen GLES;
 - `instrument.py`, `coverage.py`, `flake-hunt.py`, `snapshot.py`, `crawl.py`, `journey.py` and `drive.py` on the `PATH`.
 
-Another repository's CI needs nothing of apksim but the image.
+Another repository's CI needs nothing of apksim but the image. `apksim use`, `finder`, `avd`, `emulator`, `os`,
+`beam install` and `beam uninstall` are Mac only and refuse in it.
 
 ## Cache, network and warm launches
 
@@ -141,5 +142,5 @@ for:
 
 [The Linux image reference](linux-docker.md) covers building the image yourself, running it on a Mac, the control
 channel, the cache volume's rules, video and audio decoders, warm launches, memory, measurements, and
-[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image ships `scripts/maestro.py` and
-`python3-grpcio`; a derived image only needs `adb` and Maestro `2.2.0` under `/root/.maestro` or via `--client`).
+[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image has the runner and grpcio; an image of your
+own adds `adb` and the Maestro CLI).

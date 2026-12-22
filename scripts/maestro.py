@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import tempfile
 import zipfile
 
@@ -15,7 +16,7 @@ os.environ.setdefault("GRPC_ENABLE_FORK_SUPPORT", "0")
 try:
     import grpc
 except ImportError:
-    raise SystemExit("apksim maestro requires grpcio. Install with python3 -m pip install grpcio in a virtual environment.")
+    grpc = None  # said with whatever else is missing, below
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = "127.0.0.1"
@@ -35,7 +36,7 @@ async def adb(*args):
     return output.decode().strip()
 
 
-class Device(grpc.GenericRpcHandler):
+class Device(grpc.GenericRpcHandler if grpc else object):
     """The CLI keeps one gRPC channel and one adb transport for the entire flow.
     Only their upstreams change when Android would replace the app process."""
 
@@ -59,7 +60,7 @@ class Device(grpc.GenericRpcHandler):
             raise
 
     async def _start(self):
-        env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0")
+        env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
         permissions = ",".join(op + name for name, op in self.permissions.items())
         self.proc = await asyncio.create_subprocess_exec(
             ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
@@ -305,6 +306,10 @@ async def run(args):
         with zipfile.ZipFile(args.client) as jar:
             for name in ("maestro-app.apk", "maestro-server.apk"):
                 jar.extract(name, home)
+        if args.startup_cache:  # the launcher's, which found that it fits; links, which the launcher reads through
+            for name in ("app.aot", "app.aot.root", "app.aot.release"):
+                if (args.startup_cache / name).exists():
+                    (home / name).symlink_to((args.startup_cache / name).resolve())
         device = Device(args.apk.resolve(), home)
         rpc = grpc.aio.server(options=[("grpc.max_receive_message_length", 64 << 20)])
         rpc.add_generic_rpc_handlers((device,))
@@ -330,19 +335,43 @@ async def run(args):
             await device.stop()
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(prog="apksim maestro", description=__doc__)
-    parser.add_argument("--client", type=Path, default=Path.home() / ".maestro/lib/maestro-client.jar")
-    parser.add_argument("apk", type=Path)
-    parser.add_argument("flow", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
-    for program in ("adb", "maestro"):
-        if not shutil.which(program):
-            parser.error(f"cannot find {program} on PATH")
+def check(parser, args):
+    """Everything missing at once: the Linux image has none of it (docs/linux-docker.md "Maestro in Docker")."""
+    cli = shutil.which("maestro")
+    if not args.client:
+        # The CLI on PATH has its own beside it; Maestro's installer puts both in ~/.maestro.
+        beside = Path(cli).resolve().parent.parent / "lib/maestro-client.jar" if cli else None
+        args.client = beside if beside and beside.is_file() else Path.home() / ".maestro/lib/maestro-client.jar"
+    missing = [what for there, what in (
+        (grpc, f"the grpcio package of {sys.executable} (python3 -m pip install grpcio in a virtual environment, "
+               "or apt-get install python3-grpcio on Debian and Ubuntu)"),
+        (shutil.which("adb"), "adb on PATH (Android's platform-tools, or apt-get install adb on Debian and Ubuntu)"),
+        (cli, "maestro on PATH (the Maestro CLI, 2.2.0)"),
+        (args.client.is_file(), f"{args.client} (part of the Maestro CLI; --client PATH before the APK names another)"),
+    ) if not there]
+    if missing:
+        parser.error("missing:" + "".join("\n  - " + m for m in missing)
+                     + "\nSee https://apksim.dev/latest/adb-device/#maestro")
     if os.getenv("ADB_SERVER_SOCKET") or os.getenv("ANDROID_ADB_SERVER_PORT", "5037") != "5037":
         parser.error("Maestro requires the default local adb server on port 5037")
+    if not args.apk.exists():  # a folder can be a set of split APKs
+        parser.error(f"cannot find the APK {args.apk}")
     if not args.flow:
         parser.error("supply a Maestro flow or directory")
-    if not args.client.is_file():
-        parser.error("cannot find maestro-client.jar. Pass --client PATH before the APK")
+    # The rest is `maestro test`'s own command line: the words before its first option are flows, and so is a later .yaml.
+    option = next((i for i, a in enumerate(args.flow) if a.startswith("-")), len(args.flow))
+    for i, a in enumerate(args.flow):
+        if (i < option or a.endswith((".yaml", ".yml")) and a[0] != "-" and "=" not in a) and not Path(a).exists():
+            parser.error(f"cannot find {a}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(prog="apksim maestro", description=__doc__)
+    parser.add_argument("--client", type=Path, help="maestro-client.jar (default: the one of the maestro on PATH, else "
+                                                    "~/.maestro/lib/maestro-client.jar)")
+    parser.add_argument("--startup-cache", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("flow", nargs=argparse.REMAINDER, help="flows or a folder of them, and options of maestro test")
+    args = parser.parse_args()
+    check(parser, args)
     raise SystemExit(asyncio.run(run(args)))
