@@ -287,7 +287,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   provider's constructor that fails the second time failing the run),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
   shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
-  `--max-fps 10`, what a SurfaceView's callbacks hear and when, and a test run; robolectric-overrides.md "Replaced shadows"),
+  `--max-fps 10`, what a SurfaceView's callbacks hear and when, what views show of EGL's frames where there is a real GLES, and a test
+  run; robolectric-overrides.md "Replaced shadows"),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
   `stub-census.sh` (`stub-census.java`; CI's quick checks: `docs/stub-census.tsv`, every native method of the

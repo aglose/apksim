@@ -116,7 +116,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
   `scripts/manifest-fixture-check.sh`.
 - `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
-  with its own EGL code on a SurfaceView, one that notes what a SurfaceView's callbacks hear, and a test APK that uses three of them in a test run; both APKs are committed.
+  with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-data`,

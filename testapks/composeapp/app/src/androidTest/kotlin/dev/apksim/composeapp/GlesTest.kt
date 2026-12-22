@@ -1,9 +1,19 @@
 package dev.apksim.composeapp
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
 import android.opengl.GLES30
+import android.os.Build
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.nio.ByteBuffer
 import javax.microedition.khronos.egl.EGL10
@@ -13,6 +23,7 @@ import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -97,19 +108,19 @@ class GlesTest {
     assertEquals(emptyList<String>(), failed.toList())
   }
 
-  /** Makes an ES 3 context and a pbuffer current on this thread for [body]. */
-  private fun <T> inEs3Context(body: () -> T): T {
+  /** Makes an ES 3 context and a pbuffer, or a surface on [window], current on this thread for [body]. */
+  private fun <T> inEs3Context(window: Any? = null, body: () -> T): T {
     val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     val version = IntArray(2)
     check(EGL14.eglInitialize(dpy, version, 0, version, 1)) { "eglInitialize" }
     val configs = arrayOfNulls<EGLConfig>(1)
-    val attribs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT_KHR */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+    val attribs = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* EGL_OPENGL_ES3_BIT_KHR */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT or EGL14.EGL_WINDOW_BIT,
       EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8, EGL14.EGL_NONE)
     check(EGL14.eglChooseConfig(dpy, attribs, 0, configs, 0, 1, IntArray(1), 0)) { "eglChooseConfig" }
     val ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT,
       intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
-    val surface = EGL14.eglCreatePbufferSurface(dpy, configs[0],
-      intArrayOf(EGL14.EGL_WIDTH, SIZE, EGL14.EGL_HEIGHT, SIZE, EGL14.EGL_NONE), 0)
+    val surface = if (window != null) EGL14.eglCreateWindowSurface(dpy, configs[0], window, intArrayOf(EGL14.EGL_NONE), 0)
+      else EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, SIZE, EGL14.EGL_HEIGHT, SIZE, EGL14.EGL_NONE), 0)
     check(EGL14.eglMakeCurrent(dpy, surface, surface, ctx)) { "eglMakeCurrent: ${EGL14.eglGetError()}" }
     try {
       return body()
@@ -157,6 +168,81 @@ class GlesTest {
     }
     assertEquals(List(30) { "ok" }, results.toList())
   }
+
+  /** What native code draws into a view's window is what the view shows, once Java swaps it (issues 897 and 900). */
+  @Test
+  fun aViewShowsWhatNativeCodeDraws() = withView { view ->
+    onAThread {
+      inEs3Context(view.surfaceTexture) {
+        assertEquals("ok", MissingFixture.glDraw())  // green, at the end
+        swap()
+        assertEquals("native code's context after a swap", "3.", MissingFixture.glQueries()[0]?.take(2))
+      }
+    }
+    assertEquals(Color.GREEN, checkNotNull(view.getBitmap(SIZE, SIZE)).getPixel(8, 8))
+  }
+
+  /**
+   * A picture of EGL's that is being read keeps its pixels while more are drawn, resized and the window destroyed, as a
+   * Canvas's does (SurfaceCanvasTest); it goes with its window, and the last one with the view.
+   */
+  @Test
+  fun aPictureBeingReadIsNotDrawnInto() = withView { view ->
+    val texture = checkNotNull(view.surfaceTexture)
+    val output = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    val read = mutableListOf<Bitmap>()
+    fun draw(meanwhile: () -> Unit) = view.draw(object : Canvas(output) {
+      override fun drawBitmap(bitmap: Bitmap, src: Rect?, dst: Rect, paint: Paint?) {
+        read += bitmap
+        meanwhile()
+        super.drawBitmap(bitmap, src, dst, paint)
+      }
+    })
+    fun frames(vararg colors: Int) = colors.forEach {
+      GLES20.glClearColor(Color.red(it) / 255f, Color.green(it) / 255f, Color.blue(it) / 255f, 1f)
+      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+      swap()
+    }
+    onAThread {
+      inEs3Context(texture) {
+        frames(Color.RED)
+        draw {
+          frames(*IntArray(12) { Color.BLUE })
+          texture.setDefaultBufferSize(SIZE / 2, SIZE / 2)
+          frames(*IntArray(6) { Color.GREEN })
+        }
+      }
+    }
+    assertEquals("the picture that was read", Color.RED, output.getPixel(8, 8))
+    assertTrue("it is freed with its window", read[0].isRecycled)
+    draw {}
+    assertEquals("the last one", Color.GREEN, output.getPixel(8, 8))
+    assertTrue("its window is gone, and the view still has it", !read[1].isRecycled)
+    (view.parent as ViewGroup).removeView(view)
+    assertTrue("until the view goes too", read[1].isRecycled)
+  }
+
+  /** A TextureView of [SIZE] pixels. A software draw makes its texture on apksim; a device needs a hardware one. */
+  private fun withView(body: (TextureView) -> Unit) {
+    assumeTrue(Build.FINGERPRINT == "robolectric")
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      scenario.onActivity { activity ->
+        val view = TextureView(activity)
+        activity.setContentView(view)
+        view.layout(0, 0, SIZE, SIZE)
+        view.draw(Canvas())
+        body(view)
+      }
+    }
+  }
+
+  private fun onAThread(body: () -> Unit) {
+    val task = java.util.concurrent.FutureTask(body, Unit)
+    Thread(task).start()
+    task.get(20, java.util.concurrent.TimeUnit.SECONDS)
+  }
+
+  private fun swap() = assertTrue(EGL14.eglSwapBuffers(EGL14.eglGetCurrentDisplay(), EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)))
 
   /**
    * WebRTC's EglBase asks for a config without a surface type, which EGL takes to mean window surfaces (on apksim a window

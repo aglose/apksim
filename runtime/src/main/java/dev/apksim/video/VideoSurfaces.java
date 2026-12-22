@@ -30,6 +30,8 @@ public final class VideoSurfaces {
     volatile boolean producer;
     /** The surface's buffer size (setDefaultBufferSize; a SurfaceView's fixed size or its own), packed, or 0. */
     volatile long bufferSize;
+    /** The view is to hear of a picture: one post at a time, however fast they come. */
+    final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
 
     Entry(View view) {
       this.view = view;
@@ -149,7 +151,7 @@ public final class VideoSurfaces {
   }
 
   // One pin for the current picture, one per display list and one for each draw in progress.
-  // Only ShadowSimSurface owns its pool: never recycle pictures supplied by codecs or cameras.
+  // Only ShadowSimSurface and EglWindow own their pools: never recycle pictures supplied by codecs or cameras.
   private static final class Pins {
     int count;
     boolean retired;
@@ -258,7 +260,10 @@ public final class VideoSurfaces {
     return e == null || e.view.getWidth() <= 0 ? null : new int[] {e.view.getWidth(), e.view.getHeight()};
   }
 
-  /** Shows [picture] (null clears) and, as SurfaceTexture would, tells the view's listener on the main thread. */
+  /**
+   * Shows [picture] (null clears) and, as SurfaceTexture would, tells the view's listener on the main thread: once for the
+   * pictures that came since it last heard, as the view shows only the latest.
+   */
   public static void publish(SurfaceTexture surface, Bitmap picture) {
     Entry e = ENTRIES.get(surface);
     if (e == null) return;
@@ -274,7 +279,9 @@ public final class VideoSurfaces {
       e.picture = picture;
       unpin(old);
     }
+    if (!e.posted.compareAndSet(false, true)) return;
     e.view.post(() -> {
+      e.posted.set(false);  // before the view is drawn: a picture that comes meanwhile posts again
       if (ENTRIES.get(surface) != e) return;
       if (e.view instanceof TextureView) {
         TextureView.SurfaceTextureListener l = ReflectionHelpers.getField(e.view, "mListener");

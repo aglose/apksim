@@ -379,7 +379,7 @@ has the measurements.
   instances before the first activity and in test runs at each test's setup, since Robolectric resets it
   (`AnimScaleOptionTest`, CI runs it with `-e animScale 0`). Changes what a test sees: one that waits on an
   animation's middle fails, as on a device with animations off.
-- `--gles on|off`: offscreen GLES (on in test runs by default; off falls back to Robolectric's stand-ins).
+- `--gles on|off`: a real GLES (on in test runs by default; off falls back to Robolectric's stand-ins).
 Not switchable, because unused features cost nothing: GLES loads at its first call, codecs and CoreAudio only when
 the app opens one, WebRTC only in APKs that have it, network hooks one static read.
 

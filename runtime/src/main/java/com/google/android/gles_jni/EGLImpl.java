@@ -182,7 +182,7 @@ public class EGLImpl implements EGL10 {
     return EGL10.EGL_NO_SURFACE;
   }
 
-  /** A SurfaceHolder, SurfaceView, Surface or SurfaceTexture as EGL14 takes a window: a pbuffer, 512 square unless a SurfaceView or SurfaceHolder gives its size (a SurfaceTexture's default buffer size is not read), unseen. */
+  /** A SurfaceHolder, SurfaceView, Surface or SurfaceTexture as EGL14 takes a window: a pbuffer, shown when it is a view's (512 square and unseen for a SurfaceTexture of the app's own). */
   @Override
   public EGLSurface eglCreateWindowSurface(EGLDisplay display, EGLConfig config, Object nativeWindow, int[] attribList) {
     long s = h(EGL14.eglCreateWindowSurface(d14(display), cfg14(config), nativeWindow, attribList, 0));
