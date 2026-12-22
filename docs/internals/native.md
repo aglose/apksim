@@ -298,11 +298,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   order: a loaded library of that base name; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
   name, or under /system or /apex), whose `dlsym` finds the shim's and host's functions ahead of an app library's of the
   same name. `RTLD_NOLOAD` (4) loads nothing. Libraries nothing here implements a function of
-  (`elf_system_lib`: Vulkan, AAudio, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync,
+  (`elf_system_lib`: Vulkan, AAudio by default, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync,
   nativewindow) are NULL to dlopen, with a line on stderr, since an app that probes for one has another path, and still
   load as a DT_NEEDED, with stubs (the APK's own copy first). Before, every name gave a handle. EGL and GLES keep
   theirs (`glGetString` and `eglGetCurrentContext` work). `libcfixture.c` `dlopen`,
   `unimplemented`.
+- On macOS, `APKSIM_AAUDIO=1` exposes `libaaudio.so` and reports SDK 37 to native property queries so Oboe can
+  open a shared output callback stream. `native/aaudio.c` adapts mono/stereo PCM16 or float blocks to the default
+  AudioUnit output, with the unit muted. The first non-silent block is logged before volume control. This path
+  needs an output device. Recording, blocking writes and OpenSL ES are unsupported.
 - Structs and numbers that differ on the Mac, reached by name before (`bionic_sys.c`, `bionic_wchar.c`; `libcfixture.c`
   has guard bytes after each struct): `uname` (1280 bytes there, 390 here: Luanti 5.18.1 of the corpus ended with "stack
   corruption detected"; it gets further now and stops at EGL) answers as `adb shell uname -a`; `statfs`/`statvfs` and
