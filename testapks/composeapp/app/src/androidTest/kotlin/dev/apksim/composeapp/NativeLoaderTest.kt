@@ -521,8 +521,8 @@ class NativeLoaderTest {
     assertEquals("setitimer was bound (errno 0)", MissingFixture.refused())
   }
 
-  // What every app process of a device has: ANDROID_ROOT, /proc/self/exe as a link to app_process (the Dart VM reads
-  // it as it starts), /system/etc/fonts.xml and the fonts under /system/fonts (Skia's Android font manager). Not in
+  // What every app process of a device has: ANDROID_ROOT, /proc/self/exe as a link to app_process, which is there (the
+  // Dart VM reads the link as it starts, Swift's Foundation takes the program's folder for its main bundle: issue 1135), /system/etc/fonts.xml and the fonts under /system/fonts (Skia's Android font manager). Not in
   // the Linux image, whose /proc/self/exe is the JVM's.
   @Test fun aDevicesEnvironmentAndSystemFilesAreThere() {
     assumeTrue(mac || System.getProperties().stringPropertyNames().none { it.startsWith("apksim.") })

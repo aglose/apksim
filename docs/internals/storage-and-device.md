@@ -77,7 +77,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (also with `APKSIM_DEVICE_PATHS=0`).
 - The system's fonts, the same library (`DevicePaths.fonts`): `/system/fonts` and `/system/etc/fonts.xml` are the runtime's `fonts` folder, for reading (EROFS to a change), from the
   first native library an app loads (`ElfLoader`), so an app without one is as before. Skia's font manager in a Flutter engine reads the list and
-  each file by path, and drew no text without them. Not done: other names under `/system`. `libcfixture.c` `deviceFiles`.
+  each file by path, and drew no text without them. Not done: other names under `/system`, but for `/system/bin/app_process64` ("/proc" below). `libcfixture.c` `deviceFiles`.
 - The system's certificate authorities, the same library (`DevicePaths.cacerts`, `ca_path`): `/apex/com.android.conscrypt/cacerts` and
   `/system/etc/security/cacerts` have a PEM file per root, named by its subject's old hash (`openssl x509 -subject_hash_old`), where TLS code of an
   app's own looks: dart:io's in every Flutter app ("Failed to find root cert cache" for each HTTPS request before), curl's, Go's. They are the roots the
@@ -91,8 +91,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   FileNotFoundException, and an app that does not catch it died there; in the Linux image the file was the JVM's (named `java`, the host's uid, a start counted from the host's boot).
   - On a Mac: `stat`, `status`, `comm`, `statm`, `cmdline`, `limits` and `io`, the folders `task` and `fd` (below), `/proc/meminfo` (what `getMemoryInfo` says, as at the process's start) and `/proc/cpuinfo`.
     Each open for reading gets a fresh text (CPU times, threads and memory are the process's now) in an unlinked file of the scratch folder; `stat`, `access`
-    and `opendir` see a folder of empty files (`STATE/tmp/PID/device-proc`), as a device's /proc says 0 bytes. `exe` is a link to `/system/bin/app_process64`, which is not
-    there: the Dart VM reads the link as it starts (without one it copied -1 bytes, and every Flutter app died).
+    and `opendir` see a folder of empty files (`STATE/tmp/PID/device-proc`), as a device's /proc says 0 bytes.
+  - `/proc/self/exe` (issue 1135) says `/system/bin/app_process64`, as every app process's does on a device, where an app may read and run that file (AOSP's
+    sepolicy, `app.te`: `allow appdomain zygote_exec:file rx_file_perms`) and a read-only `/system` refuses a change (EROFS). The Dart VM reads the link as it starts (without one it
+    copied -1 bytes, and every Flutter app died). Swift's Foundation makes `Bundle.main` of the folder the link names and traps when that is none (`_CFBundleCreate`), so on the Mac
+    `/system/bin` is there too, with one file in it: 64 bytes, the header of an arm64 program that has nothing in it. Opening, `stat` and `realpath` of the link reach it.
+    The link in the folder behind /proc is a relative one, and `readlink` is where it gets the device's name (`exe_readlink`): macOS's `realpath` calls the replaced `readlink` too, with the host's
+    path, and has to get the link itself. In the Linux image the link is the kernel's, to the JVM's `java`, which exists and can be read (what Foundation needs), and there is no `/system/bin`.
+    A change is refused by a relative name too, from a descriptor of the folder (`openat`) or from the working folder, there and in `/proc`, the processors' folder, the fonts' and the certificate authorities' (`proc_refuses_at`), but for a descriptor's name in `/proc/self/fd`, which is opened as its path from the root is (`descriptor_name`): before, only a path from the root was
+    looked at, and a file made that way landed in the folder behind it.
+    `libcfixture.c` `deviceFiles`, `ProcFilesTest.exeLeadsToAppProcess`, `aLinkToAProgramSaysWhatItWasGiven`. A link an app makes to a program keeps the target it was given (`map_target`), so on the Mac it leads nowhere, as it did before the folder was there. Not done: other programs of a device (`/system/bin/sh`), and starting this one; no app with Swift's Foundation was run.
   - `limits` (issue 1095) is Linux's table with the numbers native code's `getrlimit` gives (`bionic_sys.c`), so the six macOS has no such limit for are "unlimited".
     `io` has the bytes macOS counted to and from the disk (`proc_pid_rusage`); it does not count calls or the bytes they moved, so `rchar`, `wchar`, `syscr` and `syscw` are 0.
   - `task` (issue 1095; "Threads" in `devicepaths.c`) has a folder for each thread of the process, the JVM's and apksim's own among them, with `stat`,

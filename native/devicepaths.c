@@ -18,8 +18,9 @@
 // the mapping).
 //
 // The same calls serve the files of /proc an app reads about itself ("/proc" below): a Mac has none, and Linux's
-// describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below), and Android's fonts
-// (/system/fonts and /system/etc/fonts.xml, nativeFonts) and certificate authorities (ca_path), which native code reads by path.
+// describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below), the program every app
+// process runs (/system/bin/app_process64, where /proc/self/exe leads), and Android's fonts (/system/fonts and
+// /system/etc/fonts.xml, nativeFonts) and certificate authorities (ca_path), which native code reads by path.
 #include <jni.h>
 #include <errno.h>
 #include <limits.h>
@@ -71,7 +72,7 @@ static size_t skel_real_len;
 static volatile int active;
 
 // /proc on a Mac: a folder with proc/self and its files, empty, for what only looks (map_proc), and beside it
-// sys/devices/system/cpu; "" before the first look.
+// sys/devices/system/cpu and system/bin; "" before the first look.
 static volatile int proc_on;
 static char proc_root[PATH_MAX];
 static size_t proc_root_len;
@@ -101,9 +102,11 @@ static int device_path(const char *p) {
 }
 
 #define CPU_DIR "/sys/devices/system/cpu"
+#define BIN_DIR "/system/bin"  // a device's folder of programs; here with one, the app's own
+#define APP_PROCESS BIN_DIR "/app_process64"
 #ifdef __APPLE__
-/** Whether [p] is in one of the kernel's folders a Mac lacks and this library has: /proc and the processors'. */
-static int kernels(const char *p) { return under(p, "/proc") || under(p, CPU_DIR); }
+/** Whether [p] is in one of the folders a Mac lacks and this library has beside each other: the kernel's /proc and processors', and BIN_DIR. */
+static int kernels(const char *p) { return under(p, "/proc") || under(p, CPU_DIR) || under(p, BIN_DIR); }
 #endif
 
 /** Whether this call's path is one of the kernel's that is served here: none on Linux, which has its own. */
@@ -640,6 +643,36 @@ static void empty_folder(const char *d, int deep) {
   closedir(o);
 }
 
+// /proc/self/exe, which every app process has, on a device a link to APP_PROCESS: an app may read the link (the Dart VM
+// does as it starts, and where there was none copied -1 bytes) and the program (AOSP's sepolicy, app.te: appdomain
+// zygote_exec:file rx_file_perms). Swift's Foundation makes its main bundle of the folder the link names, and traps
+// where that is none (issue 1135). Here the link leads to the stand-in beside proc/, so that what follows links finds it.
+#define EXE_LINK "../.." APP_PROCESS
+/** readlink of [p] from the folder [fd], [mapped] on the host: for the exe link, what a device's says. realpath, which reads links by the host's path, gets the link itself. */
+static ssize_t exe_readlink(int fd, const char *p, const char *mapped, char *o, size_t n) {
+  size_t end = p ? strlen(p) : 0, k = strlen(EXE_LINK);
+  char t[sizeof EXE_LINK + 1];  // the link's text goes here first: of a longer one than the answer the rest would stay in the caller's memory
+  if (n && end >= 3 && (p[0] != '/' || proc_path(p)) && !strcmp(p + end - 3, "exe") && readlinkat(fd, mapped, t, sizeof t) == (ssize_t)k && !memcmp(t, EXE_LINK, k)) {
+    k = strlen(APP_PROCESS);
+    memcpy(o, APP_PROCESS, n < k ? n : k);
+    return (ssize_t)(n < k ? n : k);
+  }
+  return readlinkat(fd, mapped, o, n);
+}
+/** The stand-in: the header of an arm64 program with nothing in it. */
+static void app_process_file(void) {
+  static const unsigned char elf[64] = {0x7f, 'E', 'L', 'F', 2, 1, 1, [16] = 3 /* ET_DYN */, [18] = 183 /* EM_AARCH64 */, [20] = 1, [52] = 64, [54] = 56, [58] = 64};
+  char f[PATH_MAX + 64];
+  snprintf(f, sizeof f, "%s/system", proc_root);
+  mkdir(f, 0755);
+  snprintf(f, sizeof f, "%s" BIN_DIR, proc_root);
+  mkdir(f, 0755);
+  snprintf(f, sizeof f, "%s" APP_PROCESS, proc_root);
+  int fd = open(f, O_CREAT | O_WRONLY | O_CLOEXEC, 0755);
+  (void)!write(fd, elf, sizeof elf);
+  close(fd);
+}
+
 /** The folder behind /proc, made at the first look: proc/PID with the served names and exe, proc/self a link to it. */
 static int proc_folder(void) {
   static int made;
@@ -664,9 +697,9 @@ static int proc_folder(void) {
       if (i > 1) close(open(f, O_CREAT | O_WRONLY, 0444));
       else if (mkdir(f, 0755) && errno == EEXIST) empty_folder(f, 1);
     }
-    // The link every app process has. The Dart VM reads it as it starts, and where there was none copied -1 bytes.
     snprintf(f, sizeof f, "%s/exe", d);
-    symlink("/system/bin/app_process64", f);
+    symlink(EXE_LINK, f);
+    app_process_file();
     if (realpath(proc_root, proc_root_real)) proc_root_real_len = strlen(proc_root_real);
     snprintf(f, sizeof f, "%s/cmdline", d);
     made = access(f, F_OK) == 0;
@@ -849,6 +882,7 @@ static int fd_kind(long long fd, char *path) {
 static int fd_shown(const Folders *w, const char *path, char *out) {
   snprintf(out, PATH_MAX, "%s", path);
   if (active && swap_prefix(out, host_real, host_real_len, DEVICE_ROOT)) return 1;
+  if (proc_root_real_len && under(path, proc_root_real) && under(path + proc_root_real_len, BIN_DIR)) return swap_prefix(out, proc_root_real, proc_root_real_len, "") ? 2 : 0;
   for (int i = 0; i < OWN_MAX; i++) {
     size_t n = strlen(w->real[i]);
     if (!n || !under(path, w->real[i])) continue;
@@ -1040,24 +1074,51 @@ static const char *map_proc(const char *p, char *buf) {
   return proc_folder() && (!under(f, CPU_DIR) || cpu_folder()) && join(buf, proc_root, proc_root_len, f) ? buf : p;
 }
 
-/** Whether [p] is one of the kernel's files or folders (proc_path), a system font or a certificate authority, where a call that would change something is refused: 1 with errno set. */
-static int proc_refuses(const char *p) {
-  char f[PATH_MAX];
+/** The path of [p], a relative one, from the folder [fd] (AT_FDCWD: the working folder) in [out] when that is in one of the folders served here, as the app names it. */
+static int served_relative(int fd, const char *p, char *out) {
+  if (!p || !*p || p[0] == '/' || !(proc_root_real_len || fonts_real_len || ca_len)) return 0;
+  char d[PATH_MAX];
+  if (fd == AT_FDCWD ? !getcwd(d, sizeof d) : fcntl(fd, F_GETPATH, d) != 0) return 0;
+  if (!swap_prefix(d, proc_root_real, proc_root_real_len, "") && !(fonts_on && swap_prefix(d, fonts_real, fonts_real_len, FONTS)) &&
+      !(ca_len && swap_prefix(d, ca_real, ca_real_len, CACERTS))) return 0;
+  size_t n = strlen(d);
+  if (n + 2 > sizeof d) return 0;
+  d[n] = '/', d[n + 1] = 0;
+  return join(out, d, n + 1, p);
+}
+/**
+ * Whether [p], from the folder [fd] when it is relative, is one of the kernel's files or folders or in BIN_DIR (proc_path), a system font or a certificate authority,
+ * where a call that would change something is refused: 1 with errno set.
+ */
+static int proc_refuses_at(int fd, const char *p) {
+  char f[PATH_MAX], from[PATH_MAX];
+  if (served_relative(fd, p, f)) {
+    if (!fold(f, from)) return 0;
+    p = from;
+  }
   if (font_path(p) || ca_path(p)) return errno = EROFS, 1;
   if (!proc_path(p) || !fold(p, f) || !kernels(f)) return 0;
-  errno = EACCES;
+  errno = under(f, BIN_DIR) ? EROFS : EACCES;
   return 1;
 }
+static int proc_refuses(const char *p) { return proc_refuses_at(AT_FDCWD, p); }
+/** [p], or in [buf] its path from the root when it is a relative name, from the folder [fd], of a descriptor (N in /proc/self/fd): opened as that is. */
+static const char *descriptor_name(int fd, const char *p, char *buf) {
+  char f[PATH_MAX], rest[PATH_MAX];
+  size_t n = p ? strlen(p) : 0;
+  if (!n || p[n - 1] < '0' || p[n - 1] > '9' || !served_relative(fd, p, f) || !fold(f, buf)) return p;
+  return proc_fd(buf, rest) >= 0 && !rest[0] ? buf : p;
+}
 /** Whether opening [p] with [flags] would write to or make a file there. A served file opened to be read is no longer here. */
-static int proc_refuses_open(const char *p, int flags) {
-  return ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) && proc_refuses(p);
+static int proc_refuses_open(int fd, const char *p, int flags) {
+  return ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) && proc_refuses_at(fd, p);
 }
 static int proc_refuses_mode(const char *p, const char *mode) { return mode && strpbrk(mode, "wa+") && proc_refuses(p); }
 /** Whether access(W_OK) is refused: everything there but the path of a descriptor that may be written to. */
-static int proc_unwritable(const char *p) {
+static int proc_unwritable(int at, const char *p) {
   char rest[PATH_MAX];
   long long fd = proc_fd(p, rest);
-  return fd >= 0 && !rest[0] && fd_writable(fd) ? 0 : proc_refuses(p);
+  return fd >= 0 && !rest[0] && fd_writable(fd) ? 0 : proc_refuses_at(at, p);
 }
 
 /** A descriptor on the text of [p] if it is a served file opened to be read; -1 for the call to go on. */
@@ -1183,14 +1244,15 @@ static int dp_open(const char *p, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  char b[PATH_MAX];
+  char b[PATH_MAX], d[PATH_MAX];
   int served;
+  p = descriptor_name(AT_FDCWD, p, d);
   if (proc_path(p)) {
     if (fd_open(p, flags, &served)) return served;
     if ((served = proc_open(p, flags, __builtin_return_address(0))) >= 0) return served;
-    if (proc_refuses_open(p, flags)) return -1;
+    if (proc_refuses_open(AT_FDCWD, p, flags)) return -1;
     proc_look(p, 0);
-  } else if (proc_refuses_open(p, flags)) {
+  } else if (proc_refuses_open(AT_FDCWD, p, flags)) {
     return -1;
   }
   return open(map(p, b), flags, mode);
@@ -1204,14 +1266,15 @@ static int dp_openat(int fd, const char *p, int flags, ...) {
     mode = (mode_t)va_arg(ap, int);
     va_end(ap);
   }
-  char b[PATH_MAX];
+  char b[PATH_MAX], d[PATH_MAX];
   int served;
+  p = descriptor_name(fd, p, d);
   if (proc_path(p)) {
     if (fd_open(p, flags, &served)) return served;
     if ((served = proc_open(p, flags, __builtin_return_address(0))) >= 0) return served;
-    if (proc_refuses_open(p, flags)) return -1;
+    if (proc_refuses_open(fd, p, flags)) return -1;
     proc_look(p, 0);
-  } else if (proc_refuses_open(p, flags)) {
+  } else if (proc_refuses_open(fd, p, flags)) {
     return -1;
   }
   return openat(fd, map(p, b), flags, mode);
@@ -1254,8 +1317,9 @@ static char *dp_realpath_plain(const char *p, char *out) { return realpath_devic
 INTERPOSE(dp_realpath_plain, realpath_plain)
 extern FILE *fopen_unix03(const char *, const char *) __asm("_fopen$DARWIN_EXTSN");
 static FILE *dp_fopen_unix03(const char *p, const char *m) {
-  char b[PATH_MAX];
+  char b[PATH_MAX], d[PATH_MAX];
   FILE *served;
+  p = descriptor_name(AT_FDCWD, p, d);
   if (proc_fopen(p, m, &served)) return served;
   return proc_refuses_mode(p, m) ? NULL : fopen_unix03(map(p, b), m);
 }
@@ -1277,9 +1341,10 @@ INTERPOSE(dp_stat, stat)
 static int dp_lstat(const char *p, struct stat *s) { char b[PATH_MAX]; int r; return proc_path(p) && fd_stat(p, 1, s, &r) ? r : lstat(map(p, b), s); }
 INTERPOSE(dp_lstat, lstat)
 static int dp_access(const char *p, int m) {
-  char b[PATH_MAX];
+  char b[PATH_MAX], d[PATH_MAX];
+  p = descriptor_name(AT_FDCWD, p, d);
   int r = access(map(p, b), m);
-  return !r && (m & W_OK) && proc_unwritable(p) ? -1 : r;
+  return !r && (m & W_OK) && proc_unwritable(AT_FDCWD, p) ? -1 : r;
 }
 INTERPOSE(dp_access, access)
 WRAPW1(int, mkdir, (const char *p, mode_t m), (p, m))
@@ -1294,15 +1359,16 @@ WRAPW1(int, utimes, (const char *p, const struct timeval t[2]), (p, t))
 WRAPW1(int, lutimes, (const char *p, const struct timeval t[2]), (p, t))
 WRAP1(int, statfs, (const char *p, struct statfs *s), (p, s))
 WRAPW1(int, truncate, (const char *p, off_t n), (p, n))
-static ssize_t dp_readlink(const char *p, char *o, size_t n) { char b[PATH_MAX]; ssize_t r; return proc_path(p) && fd_readlink(p, o, n, &r) ? r : readlink(map(p, b), o, n); }
+static ssize_t dp_readlink(const char *p, char *o, size_t n) { char b[PATH_MAX]; ssize_t r; return proc_path(p) && fd_readlink(p, o, n, &r) ? r : exe_readlink(AT_FDCWD, p, map(p, b), o, n); }
 INTERPOSE(dp_readlink, readlink)
 WRAP1(long, pathconf, (const char *p, int n), (p, n))
 WRAP1(int, chdir, (const char *p), (p))
 WRAPW1(int, mknod, (const char *p, mode_t m, dev_t d), (p, m, d))
 WRAPW1(int, mkfifo, (const char *p, mode_t m), (p, m))
 static FILE *dp_fopen(const char *p, const char *m) {
-  char b[PATH_MAX];
+  char b[PATH_MAX], d[PATH_MAX];
   FILE *served;
+  p = descriptor_name(AT_FDCWD, p, d);
   if (proc_fopen(p, m, &served)) return served;
   return proc_refuses_mode(p, m) ? NULL : fopen(map(p, b), m);
 }
@@ -1324,19 +1390,19 @@ static int dp_fstatat(int fd, const char *p, struct stat *s, int f) {
   return proc_path(p) && fd_stat(p, f & AT_SYMLINK_NOFOLLOW, s, &r) ? r : fstatat(fd, map(p, b), s, f);
 }
 INTERPOSE(dp_fstatat, fstatat)
-static int dp_faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX]; int r = faccessat(fd, map(p, b), m, f); return !r && (m & W_OK) && proc_unwritable(p) ? -1 : r; }
+static int dp_faccessat(int fd, const char *p, int m, int f) { char b[PATH_MAX], d[PATH_MAX]; p = descriptor_name(fd, p, d); int r = faccessat(fd, map(p, b), m, f); return !r && (m & W_OK) && proc_unwritable(fd, p) ? -1 : r; }
 INTERPOSE(dp_faccessat, faccessat)
-static int dp_mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return mkdirat(fd, map(p, b), m); }
+static int dp_mkdirat(int fd, const char *p, mode_t m) { char b[PATH_MAX]; if (proc_refuses_at(fd, p)) return -1; return mkdirat(fd, map(p, b), m); }
 INTERPOSE(dp_mkdirat, mkdirat)
-static int dp_unlinkat(int fd, const char *p, int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return unlinkat(fd, map(p, b), f); }
+static int dp_unlinkat(int fd, const char *p, int f) { char b[PATH_MAX]; if (proc_refuses_at(fd, p)) return -1; return unlinkat(fd, map(p, b), f); }
 INTERPOSE(dp_unlinkat, unlinkat)
-static int dp_fchmodat(int fd, const char *p, mode_t m, int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return fchmodat(fd, map(p, b), m, f); }
+static int dp_fchmodat(int fd, const char *p, mode_t m, int f) { char b[PATH_MAX]; if (proc_refuses_at(fd, p)) return -1; return fchmodat(fd, map(p, b), m, f); }
 INTERPOSE(dp_fchmodat, fchmodat)
-static int dp_fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return fchownat(fd, map(p, b), u, g, f); }
+static int dp_fchownat(int fd, const char *p, uid_t u, gid_t g, int f) { char b[PATH_MAX]; if (proc_refuses_at(fd, p)) return -1; return fchownat(fd, map(p, b), u, g, f); }
 INTERPOSE(dp_fchownat, fchownat)
-static int dp_utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; if (proc_refuses(p)) return -1; return utimensat(fd, map(p, b), t, f); }
+static int dp_utimensat(int fd, const char *p, const struct timespec t[2], int f) { char b[PATH_MAX]; if (proc_refuses_at(fd, p)) return -1; return utimensat(fd, map(p, b), t, f); }
 INTERPOSE(dp_utimensat, utimensat)
-static ssize_t dp_readlinkat(int fd, const char *p, char *o, size_t n) { char b[PATH_MAX]; ssize_t r; return proc_path(p) && fd_readlink(p, o, n, &r) ? r : readlinkat(fd, map(p, b), o, n); }
+static ssize_t dp_readlinkat(int fd, const char *p, char *o, size_t n) { char b[PATH_MAX]; ssize_t r; return proc_path(p) && fd_readlink(p, o, n, &r) ? r : exe_readlink(fd, p, map(p, b), o, n); }
 INTERPOSE(dp_readlinkat, readlinkat)
 static int dp_rename(const char *p, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
@@ -1348,14 +1414,16 @@ static int dp_link(const char *p, const char *q) {
   return proc_refuses(p) || proc_refuses(q) ? -1 : link(map(p, b1), map(q, b2));
 }
 INTERPOSE(dp_link, link)
+/** [p], a new link's target, as it is written: on the host, so that the link leads there, but a program's as given (the folder that stands for BIN_DIR is this process's only, and readlink would show it). */
+static const char *map_target(const char *p, char *buf) { return p && under(p, BIN_DIR) ? p : map(p, buf); }
 static int dp_symlink(const char *p, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  return proc_refuses(q) ? -1 : symlink(map(p, b1), map(q, b2));
+  return proc_refuses(q) ? -1 : symlink(map_target(p, b1), map(q, b2));
 }
 INTERPOSE(dp_symlink, symlink)
 static int dp_renameat(int f1, const char *p, int f2, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  if (proc_refuses(p) || proc_refuses(q)) return -1;
+  if (proc_refuses_at(f1, p) || proc_refuses_at(f2, q)) return -1;
   return renameat(f1, map(p, b1), f2, map(q, b2));
 }
 INTERPOSE(dp_renameat, renameat)
@@ -1462,14 +1530,14 @@ static FTS *dp_fts_open(char *const *argv, int o, int (*cmp)(const FTSENT **, co
 INTERPOSE(dp_fts_open, fts_open)
 static int dp_linkat(int f1, const char *p, int f2, const char *q, int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  if (proc_refuses(p) || proc_refuses(q)) return -1;
+  if (proc_refuses_at(f1, p) || proc_refuses_at(f2, q)) return -1;
   return linkat(f1, map(p, b1), f2, map(q, b2), fl);
 }
 INTERPOSE(dp_linkat, linkat)
 static int dp_symlinkat(const char *p, int fd, const char *q) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  if (proc_refuses(q)) return -1;
-  return symlinkat(map(p, b1), fd, map(q, b2));
+  if (proc_refuses_at(fd, q)) return -1;
+  return symlinkat(map_target(p, b1), fd, map(q, b2));
 }
 INTERPOSE(dp_symlinkat, symlinkat)
 static int dp_renamex_np(const char *p, const char *q, unsigned int fl) {
@@ -1480,7 +1548,7 @@ static int dp_renamex_np(const char *p, const char *q, unsigned int fl) {
 INTERPOSE(dp_renamex_np, renamex_np)
 static int dp_renameatx_np(int f1, const char *p, int f2, const char *q, unsigned int fl) {
   char b1[PATH_MAX], b2[PATH_MAX];
-  if (proc_refuses(p) || proc_refuses(q)) return -1;
+  if (proc_refuses_at(f1, p) || proc_refuses_at(f2, q)) return -1;
   return renameatx_np(f1, map(p, b1), f2, map(q, b2), fl);
 }
 INTERPOSE(dp_renameatx_np, renameatx_np)
