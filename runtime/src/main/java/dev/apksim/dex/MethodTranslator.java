@@ -1763,13 +1763,14 @@ final class MethodTranslator implements Opcodes {
     mv.visitLabel(start);
     LocalRanges lr = locals.isEmpty() ? null : new LocalRanges(labels);
     tracking = lr;
+    Label[] counted = cov != null && !tries.isEmpty() ? new Label[count] : null; // Ends of counters no try may cover.
     for (Try t : tries) {
       int si = addrToInsn[t.start];
       int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
       if (si < 0 || ei < 0 || si >= ei) continue;
       for (Handler h : t.handlers) {
         Label stub = stubs.computeIfAbsent(h.addr, x -> new Label());
-        mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
+        if (counted == null) mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
       }
     }
     copyParams();
@@ -1788,6 +1789,7 @@ final class MethodTranslator implements Opcodes {
           if (cov != null && lines[i] != covLast) {
             covLast = lines[i];
             covHit(covLines.computeIfAbsent(lines[i], ln -> cov.line(covMethod, ln)));
+            if (counted != null && misleadsHandler(i, s)) mv.visitLabel(counted[i] = new Label());
           }
         }
         if (reachable) {
@@ -1799,6 +1801,7 @@ final class MethodTranslator implements Opcodes {
       if (storeElide != null) storeElide.flush();
     }
     mv.visitLabel(labels[count]);
+    if (counted != null) coveredTries(labels, counted, stubs);
     if (lr != null) lr.finish();
     tracking = null;
     for (var e : stubs.entrySet()) {
@@ -1822,6 +1825,51 @@ final class MethodTranslator implements Opcodes {
     }
     mv.visitMaxs(maxStack(), base + regs + 2);
     mv.visitEnd();
+  }
+
+  /**
+   * Whether a line's counter before instruction i must stay out of the try ranges. A counter never throws, but HotSpot
+   * takes its bytecodes for ones that can, and a GC that finds the method interpreted follows them to the handlers,
+   * with registers no DEX path brings there: where a handler reads an object and the register holds an int, the
+   * process ends ("Rewriting method not allowed at this stage"). Only such counters: one outside every try while a
+   * lock is held would keep the method from being compiled.
+   */
+  private boolean misleadsHandler(int i, int[] s) {
+    int[] hs = handlersOf(i);
+    if (hs == null) return false;
+    for (int h : hs) {
+      int[] in = blockState[h];
+      if (in == null) return true; // Nothing that throws leads there, so it has no code of its own.
+      for (int r = 0; r < regs; r++) {
+        if (in[r] >= 0 && resolved(in[r]) == K_OBJ && (s[r] < 0 || resolved(s[r]) != K_OBJ)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The try ranges of a covered method: each runs up to a counter that must stay out and goes on where that ends
+   * ({@code counted}). A run in which nothing can throw needs no handler, and could be empty, which the JVM refuses.
+   */
+  private void coveredTries(Label[] labels, Label[] counted, Map<Integer, Label> stubs) {
+    for (Try t : tries) {
+      int si = addrToInsn[t.start];
+      int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
+      if (si < 0 || ei < 0 || si >= ei) continue;
+      Label from = labels[si];
+      boolean throwing = false;
+      for (int i = si; i <= ei; i++) {
+        if (i == ei || counted[i] != null) {
+          if (throwing) {
+            for (Handler h : t.handlers) mv.visitTryCatchBlock(from, labels[i], stubs.get(h.addr), h.type == null ? null : internal(h.type));
+          }
+          if (i == ei) break;
+          from = counted[i];
+          throwing = false;
+        }
+        throwing |= canThrow(op[i]) && blockState[blockOf[i]] != null;
+      }
+    }
   }
 
   /**

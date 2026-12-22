@@ -231,6 +231,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction only with debug info), DEX references sit in arrays by index shared across threads' views. That
   halved translation time and allocation; a translator change must leave `translate-all.java`'s output identical
   unless it means to change the bytecode.
+- **A line counter (`--coverage`) stays out of a try range whose handler reads an object from a register that holds none
+  there** (`MethodTranslator.misleadsHandler`, `coveredTries`). A counter cannot throw, but HotSpot takes its bytecodes for
+  ones that can: a GC that finds the method interpreted follows them to the handler with the registers as they are, and
+  ends the process ("Rewriting method not allowed at this stage") when one is an int where the handler wants a lock. It ended a
+  CI run with `--coverage` in `SystemLimitsTest#networkCallbacksRunOutAt100`, and only when a GC came at that moment. The other counters stay inside: one outside
+  every try while a lock is held would keep the method from being compiled. `check-translator.sh`'s third pass covers D8's
+  debug fixture and collects inside such a method; the translator before the fix ends the JVM there every time.
 - **React Native timers** use a deadline from `nanoTime()` in `JavaTimerManager.createTimer`. The frame
   callback compares it with a Choreographer timestamp. The host JVM can have days of uptime while the simulated frame clock has seconds.
   `MethodTranslator` uses `android.os.SystemClock.uptimeNanos()` for that read, both through the React Native

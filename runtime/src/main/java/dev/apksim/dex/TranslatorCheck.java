@@ -53,8 +53,36 @@ public final class TranslatorCheck {
       System.err.print("translator check failed: " + path.getFileName() + "\n" + failures);
       return false;
     }
-    System.out.println("translator check passed: " + path.getFileName() + " (" + index.size() + " classes)");
+    if (Coverage.ON) collectInside(loader);
+    System.out.println("translator check passed: " + path.getFileName() + " (" + index.size() + " classes" + (Coverage.ON ? ", covered)" : ")"));
     return true;
+  }
+
+  /**
+   * A GC while a covered method is interpreted whose handler reads its lock, with a line in the try where the lock's
+   * register holds an int (Shapes.unregister, D8's debug build): the counter there once ended the JVM
+   * (MethodTranslator.misleadsHandler).
+   */
+  private static void collectInside(ClassLoader loader) throws Exception {
+    var method = loader.loadClass("fixture.Shapes").getDeclaredMethod("unregister", java.util.List.class, Object.class);
+    method.setAccessible(true);
+    // One of the two is called, whichever way the method goes.
+    var log = new java.util.ArrayList<Object>() {
+      @Override
+      public boolean add(Object line) {
+        System.gc();
+        return super.add(line);
+      }
+    };
+    Object callback = new Object() {
+      @Override
+      public int hashCode() {
+        System.gc();
+        return 1;
+      }
+    };
+    method.invoke(null, log, callback);
+    if (!Coverage.counters().containsKey("fixture.Shapes")) throw new IllegalStateException("fixture.Shapes was not covered");
   }
 
   /**
