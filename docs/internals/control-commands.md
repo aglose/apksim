@@ -359,7 +359,7 @@ sandbox profile lets that one file be read wherever it is, but a warm launch's s
 under ~/.config, ~/Documents or ~/Desktop needs a cold launch). The file's mode is the owner's to keep private, and
 there is no limit on wrong tokens: use a long random one. Any first line shaped `METHOD TARGET HTTP/N` counts as HTTP. Without the option `auth X`
 is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKSIM_CONTROL_TOKEN_FILE`; `ctl.py`,
-`mcp.py` and serve do not send a token yet (they start instances without one). `scripts/check-control-auth.sh` (CI,
+`mcp.py` and serve do not send a token yet (they start instances without one). The JVM client (`client/`, docs/jvm-client.md) always makes one, and reads two launcher lines, `[apksim] control port N` (`--control auto`) and `[apksim] exit N: REASON`: keep their form (`client-check.sh` fails otherwise). `scripts/check-control-auth.sh` (CI,
 `ControlCheck`). The adb port has no such option.
 
 ## Shared control and agent feedback

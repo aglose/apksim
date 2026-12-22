@@ -32,6 +32,7 @@ CHECKS = [
     ("Affected-test CI planner check", [sys.executable, "scripts/affected-ci-check.py"]),
     ("Class cache key check", [sys.executable, "scripts/class-cache-key-check.py"]),
     ("Library fixture check", ["scripts/library-fixture-check.sh"]),
+    ("JVM client check", ["scripts/client-check.sh"]),
     ("Call-site check", ["scripts/check-call-sites.sh"]),
     ("Compat-table check", ["scripts/check-compat-table.sh"]),
     ("Class-cache siblings check", ["scripts/check-class-cache-siblings.sh"]),

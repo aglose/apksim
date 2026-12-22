@@ -110,6 +110,7 @@ nav:
       - 'apksim vs. Google''s droidsim': apksim-vs-droidsim.md
   - 'Guides':
       - 'Automation': automation.md
+      - 'From JVM Code': jvm-client.md
       - 'adb Device': adb-device.md
       - 'Debugging': debugging.md
       - 'App Restarts': restart.md
