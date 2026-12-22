@@ -20,7 +20,11 @@ final class NativeLoopers {
 
   /** False when the looper has quit. */
   static boolean post(Object looper, long nativeLooper, int token) {
-    return Handler.createAsync((Looper) looper).post(() -> pump(nativeLooper, token));
+    boolean posted = Handler.createAsync((Looper) looper).post(() -> pump(nativeLooper, token));
+    // Host's loop would run the main thread's at its next frame line while anything animates; a device's looper runs a
+    // ready fd's callback at once. Flutter's engine runs its tasks through a timerfd here, three or four for a frame.
+    if (posted && looper == Looper.getMainLooper()) Host.wake();
+    return posted;
   }
 
   /** Runs the callbacks of the ready fds on this (the looper's) thread; registered by alooper_init. */

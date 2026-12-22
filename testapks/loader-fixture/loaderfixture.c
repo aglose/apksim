@@ -1048,6 +1048,57 @@ static const char *looper_java_hits(void) {
 }
 
 
+// How long after a write the main looper runs the callback of a ready fd: 100 writes 5.3 ms apart from another thread
+// (looperLatencyStart on the main thread, then looperLatency until it has them all).
+enum { PINGS = 100 };
+static int ping_pipe[2] = {-1, -1};
+static int64_t ping_late[PINGS];
+static atomic_int pinged;
+static int64_t mono_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+static int on_ping(int fd, int events, void *data) {
+  int64_t sent;
+  while (read(fd, &sent, sizeof sent) == sizeof sent) {
+    if (pinged < PINGS) ping_late[pinged++] = mono_ns() - sent;
+  }
+  return 1;
+}
+static void *pinger(void *arg) {
+  for (int i = 0; i < PINGS; i++) {
+    struct timespec d = {0, 5300000};
+    nanosleep(&d, NULL);
+    int64_t now = mono_ns();
+    if (write(ping_pipe[1], &now, sizeof now) != sizeof now) break;
+  }
+  return NULL;
+}
+static const char *looper_latency_start(void) {
+  pthread_t t;
+  ALooper *l = ALooper_forThread();
+  if (!l) FAIL("no ALooper");
+  if (pipe2(ping_pipe, O_NONBLOCK | O_CLOEXEC)) FAIL("pipe2");
+  pinged = 0;
+  if (ALooper_addFd(l, ping_pipe[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, on_ping, NULL) != 1) FAIL("addFd failed");
+  if (pthread_create(&t, NULL, pinger, NULL)) FAIL("pthread_create");
+  pthread_detach(t);
+  return "ok";
+}
+static int by_value(const void *a, const void *b) {
+  int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+  return x < y ? -1 : x > y;
+}
+static const char *looper_latency(void) {
+  if (pinged < PINGS) FAIL("waiting: %d of %d", (int)pinged, PINGS);
+  ALooper_removeFd(ALooper_forThread(), ping_pipe[0]);
+  close(ping_pipe[0]);
+  close(ping_pipe[1]);
+  qsort(ping_late, PINGS, sizeof *ping_late, by_value);
+  FAIL("median %lld us, p90 %lld us", (long long)ping_late[PINGS / 2] / 1000, (long long)ping_late[PINGS * 9 / 10] / 1000);
+}
+
 // timerfd as Linux has it (emulated on macOS): a late read gets every expiration in one count, a non-blocking read
 // with none is EAGAIN, disarming clears the count, bad times are EINVAL, and closing a timer frees it (many cycles).
 static const char *check_timerfd(void) {
@@ -1762,6 +1813,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "rtldNext") ? check_rtld_next()
                   : !strcmp(name, "assignable") ? check_assignable(env)
                   : !strcmp(name, "looperThread") ? check_looper_thread()
+                  : !strcmp(name, "looperLatencyStart") ? looper_latency_start()
+                  : !strcmp(name, "looperLatency") ? looper_latency()
                   : !strcmp(name, "looperJavaAdd") ? looper_java_add()
                   : !strcmp(name, "looperJavaWrite") ? looper_java_write()
                   : !strcmp(name, "looperJavaHits") ? looper_java_hits()

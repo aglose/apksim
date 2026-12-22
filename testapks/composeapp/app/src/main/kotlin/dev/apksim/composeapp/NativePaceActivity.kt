@@ -1,0 +1,53 @@
+package dev.apksim.composeapp
+
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.TextView
+
+/**
+ * `apksim://nativepace`: how native code on the main thread is paced while the screen animates, as a Flutter engine is.
+ * 100 writes to a pipe on the main thread's ALooper from another thread, and how long until each callback ran; then the
+ * animation stops. scripts/native-pace-check.py reads the label.
+ */
+class NativePaceActivity : Activity() {
+  private val handler = Handler(Looper.getMainLooper())
+  private lateinit var label: TextView
+  private var said = ""
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    label = TextView(this).apply { textSize = 16f; setPadding(40, 200, 40, 40) }
+    setContentView(label)
+    val animator = ValueAnimator.ofInt(0, 255).apply {
+      duration = 500
+      repeatCount = ValueAnimator.INFINITE
+      repeatMode = ValueAnimator.REVERSE
+      addUpdateListener { label.setBackgroundColor(Color.rgb(255, 255, it.animatedValue as Int)) }
+      start()
+    }
+    handler.postDelayed({  // when the launch is over
+      run("looperLatencyStart", "looperLatency", "fd callback") {
+        animator.cancel()
+        label.text = "$said\nchecked ok"
+      }
+    }, 1500)
+  }
+
+  /** Starts a check on this thread, asks for its result until it has one, and goes on to [next]. */
+  private fun run(start: String, result: String, name: String, next: () -> Unit) {
+    val started = LoaderFixture.check(start)
+    val poll = object : Runnable {
+      override fun run() {
+        val r = if (started == "ok") LoaderFixture.check(result) else started
+        if (r.startsWith("waiting")) return Unit.also { handler.postDelayed(this, 100) }
+        said += "\n$name $r"
+        next()
+      }
+    }
+    handler.post(poll)
+  }
+}

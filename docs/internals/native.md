@@ -523,9 +523,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   message to that Looper (`NativeLoopers`) that runs the ready callbacks there, then waits for it before polling
   again (a message a test reset dropped is posted again after a second; a looper that quit stops its watcher). An fd
   closed without `removeFd` is forgotten, as epoll forgets it. `ALooper_pollOnce` on a Java-backed looper's own
-  thread also works, beside the watcher (unusual on a device). Not done: `ALooper_addFd` of an epoll fd,
-  `AChoreographer`, `AInputQueue`. `NativeLoaderTest`'s looper tests check a native thread (timerfd, idents, wake),
-  the main thread and a HandlerThread.
+  thread also works, beside the watcher (unusual on a device). The main thread's message also wakes Host's loop
+  (host.md), so it runs at once while the screen animates. Not done: `ALooper_addFd` of an epoll fd, `AInputQueue`,
+  `AChoreographer`.
+  `NativeLoaderTest`'s looper tests check a native thread (timerfd, idents, wake), the main thread and a HandlerThread;
+  `scripts/native-pace-check.py` how soon a callback runs in a running instance (a test run has no frame loop).
 - JNA and libffi (PR 830; an app using JNA with Rust UniFFI and SQLCipher reaches its welcome screen): JNA picks its
   library from `System.getProperty`, so the translator sends app code's calls of it from `com.sun.jna.*` classes to
   `AppProperties` (`os.name` Linux, `os.arch` aarch64 or x86_64 for the APK's ABI, `java.vm.name` Dalvik, and others

@@ -307,14 +307,15 @@ public class Host {
         long start = System.nanoTime();
         // About one event per 8 ms: a gesture needs time and looper turns between its events, or the app's
         // gesture detectors see no movement. Real mouse input rarely hits this limit.
-        // A timed drag's move goes out on every turn 4 ms on: while one runs the loop turns at each vsync (pace), and the
+        // A timed drag's move goes out once a vsync (moveDue): while one runs the loop turns at each vsync (pace), and the
         // move just before the vsync's frame is the one the frame shows, as a device consumes batched touch input in it.
         // Any other event 7 ms on, not 8: turns at vsyncs come 8.3 ms apart give or take a wakeup's jitter, and at 8 one
         // that came at 7.9 ms skipped its event (a fling's touch phase then missed vsyncs); idle turns are 2 ms polls,
         // which reach 8 ms either way.
         // A replayed event goes out at its recorded time, ahead of the spacing below (the recording kept its own).
         SimWindow.Event replayed = replay != null ? replay.next(!firstFrame, replaySide) : null;
-        if (replayed != null || start - lastInput >= (OFF_VSYNC_FRAMES ? 8_000_000L : drag != null ? 4_000_000L : 7_000_000L)) {
+        if (replayed != null || (OFF_VSYNC_FRAMES ? start - lastInput >= 8_000_000L
+            : drag != null ? moveDue(start, lastInput, last) : start - lastInput >= 7_000_000L)) {
           boolean scripted = replayed != null || drag != null || !pendingScript.isEmpty();
           SimWindow.Event e = replayed != null ? replayed : nextInput(start, lastInput);
           if (replayed != null) committingRun = replayed.type() == SimWindow.CHAR ? replay.runHas(ch -> !hasMappedKey(keysOf(ch)), KEY_ANSWER_NANOS / 1_000_000) : null;
@@ -1070,6 +1071,41 @@ public class Host {
     return at + VSYNC_SLACK_NANOS;
   }
 
+  /**
+   * Whether a timed drag's next move goes out on this turn: at a vsync, and not on a turn between two, which a ready
+   * descriptor of native code's or a command brings (wake), as the next vsync would then have no move of its own.
+   * A view that asked for its touches unbuffered (a FlutterView does) gets them between vsyncs, as they come from a
+   * device's screen: its engine asks for a frame when a move arrives, and with moves only at the vsync that starts the
+   * frame it asked for every other one.
+   */
+  private boolean moveDue(long now, long lastInput, long clockSynced) {
+    if (unbuffered) {
+      long vsync = lastVsync(now, clockSynced), since = vsync - lastMoveVsync;
+      if (since < FRAME_NANOS / 2 || now - vsync < UNBUFFERED_NANOS && since < FRAME_NANOS * 3 / 2) return false;
+      lastMoveVsync = vsync;
+      return true;
+    }
+    if (now - lastInput < 4_000_000L) return false;
+    if (frameAtNanos != 0) return now >= frameAtNanos;
+    long uptimeMs = SystemClock.uptimeMillis();
+    return lineAtOrBefore(uptimeMs + (now - clockSynced) / 1_000_000L, 120) > uptimeMs;
+  }
+
+  /** The view under the touch asked for its events unbuffered (View.requestUnbufferedDispatch). */
+  private boolean unbuffered;
+  /** The vsync after which a timed drag's last move to such a view went out. */
+  private long lastMoveVsync;
+  /** How long after a vsync such a move goes out: near the middle of a frame's time. */
+  private static final long UNBUFFERED_NANOS = 3_500_000L;
+
+  /** When the last vsync at or before [now] was: the display's, else a line of the 120 Hz grid. */
+  private static long lastVsync(long now, long clockSynced) {
+    long until = followsDisplay() ? SimWindow.untilVsync() : -1;
+    if (until >= 0) return now + until - Math.max(1, SimWindow.vsyncPeriodNanos());
+    long zero = clockSynced - SystemClock.uptimeMillis() * 1_000_000L;
+    return zero + (now - zero) * 120 / 1_000_000_000L * 1_000_000_000L / 120;
+  }
+
   /** Whether frames follow the display's vsync (when it has one: SimWindow.untilVsync), not Host's own grid. */
   private static boolean followsDisplay() {
     return FOLLOW_DISPLAY && gridHz() >= 120;
@@ -1119,6 +1155,10 @@ public class Host {
         long subMsNanos = (k * 1_000_000_000L / 120) - nextLine * 1_000_000L;
         wait = (nextLine - nowMs) * 1_000_000L + subMsNanos + 50_000L - (System.nanoTime() - clockSynced);
       }
+    }
+    if (drag != null && unbuffered) {
+      long now = System.nanoTime(), vsync = lastVsync(now, clockSynced), until = vsync + UNBUFFERED_NANOS - now;
+      if (until > 0 && vsync - lastMoveVsync > FRAME_NANOS / 2) wait = Math.min(wait, until);
     }
     if (!wanted && quiet && idleWait(clockSynced)) return;
     if (wait > 50_000L && wakeCount.get() == turnWakes && (heldQuery != null || Control.QUEUE.isEmpty())) {
@@ -2561,6 +2601,7 @@ public class Host {
     m.offsetLocation(-touchDx, -touchDy);
     m.setSource(InputDevice.SOURCE_TOUCHSCREEN);
     touchTarget.dispatchTouchEvent(m);
+    if (e.type() == SimWindow.DOWN) unbuffered = touchTarget != null && unbufferedAsked(touchTarget);
     m.recycle();
     if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL) touchTarget = null;
   }
@@ -3386,6 +3427,14 @@ public class Host {
         throw new IllegalStateException(e);
       }
     }
+  }
+
+  /** Whether a view of [root]'s window asked for unbuffered touches since this was last asked. */
+  private static boolean unbufferedAsked(View root) {
+    Object attach = org.robolectric.util.ReflectionHelpers.getField(root, "mAttachInfo");
+    if (attach == null || !(boolean) org.robolectric.util.ReflectionHelpers.getField(attach, "mUnbufferedDispatchRequested")) return false;
+    org.robolectric.util.ReflectionHelpers.setField(attach, "mUnbufferedDispatchRequested", false);
+    return true;
   }
 
   /** ViewRootImpl's mAttachInfo and mWinFrame and AttachInfo's mWindowLeft/mWindowTop, looked up once. */

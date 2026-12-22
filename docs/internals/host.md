@@ -274,6 +274,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ci-smoke's `restart-once`. Not done: the started intent is only named (the launcher intent is what starts); control
   state set after the launch is not replayed; the flight recorder starts empty; crawl.py
   and fleet.py treat the relaunched app as the same instance without knowing it restarted.
+- A ready descriptor on the main thread's ALooper wakes the loop (`NativeLoopers.post`). Before, its message waited for the next frame line while anything animated:
+  2.3 ms at the median and 7.9 at p90 on the Flutter fixture's list, now 0.03 and 0.08, and a Flutter frame needs three or four of them one after another. So the loop
+  turns between two lines, and a timed drag's move goes out only on a turn that reaches one (`moveDue`).
+- *Unbuffered touches*: a view that called `requestUnbufferedDispatch` for the touch (a FlutterView does) gets a timed drag's moves 3.5 ms after each vsync, as a device
+  hands them over when its screen reports them. An engine that asks for a frame when a move arrives otherwise drew every second one: LocalSend's list was on pace for 47%
+  of its frames with moves only at the vsync, for 98-99% with this. Read once after the DOWN; views that did not ask get their moves at the vsync as before.
 
 ## Rules
 - Robolectric's looper clock has **1 ms resolution and drops fractions**. Always advance by whole ms (see
