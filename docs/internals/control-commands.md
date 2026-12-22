@@ -285,7 +285,7 @@ streamed frames. Not done: a round mask in the Mac window, tiles and complicatio
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and
 Settings.Secure navigation_mode 0, 2 with gestures; `SystemBarsTest.threeButtonNavigationIsA48dpBar`; Device > Status Bar / Navigation Bar,
-`--status-bar on|off`, `--nav-bar gesture|off`): which system bars the device has, overriding the `--device` preset
+`--status-bar on|off`, `--nav-bar gesture|buttons|off`): which system bars the device has, overriding the `--device` preset
 (phone, foldable, tablet: both; desktop, TV: neither) and kept across `device` switches. A bar that is off is not drawn
 and gets no inset (Robolectric's `SystemUi` behaviour NO_STATUS_BAR / NO_NAVIGATION_BAR), as on a device without it;
 `bars` alone says what the app sees ("status on (hidden by the app), nav gesture (shown)"). The app hiding the bars needs

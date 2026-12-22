@@ -53,7 +53,10 @@ and biometric prompts show as sheets on the window; notifications as a banner (c
 Saves go to `work/screenshots` (the sandbox keeps the app out of ~/Desktop). Option-drag pinches around the screen
 centre, Option-Shift-drag pans with two fingers, trackpad pinch/rotate map to two fingers. The status bar (clock,
 Wi-Fi, battery, dark icons when the app asks for light bars) and gesture handle are drawn over the app as layers,
-each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). The Mac and app clipboards stay in sync both ways. http(s)/mailto links the
+each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). For a top-left camera that overlaps the
+clock, `DeviceControls.clockLeftDp` starts the time 8 dp past the cutout bounds. The Mac layer and
+`StreamBars` use the same offset, including when the skin changes without changing the display size.
+The Mac and app clipboards stay in sync both ways. http(s)/mailto links the
 app opens outside itself go to the Mac's browser/mail app. A browser sign-in comes back (issue 336,
 `DeviceControls.openOnHost`): a web link with a `redirect_uri`/`redirect_url` that one of the app's own VIEW/BROWSABLE
 filters takes (a custom scheme; an https App Link never: `ASWebAuthenticationSession` needs an Associated Domains entitlement for its host, so it goes the way below, issue 436) runs in `ASWebAuthenticationSession`

@@ -92,18 +92,39 @@ final class SystemBars {
     return Math.round((navButtons(d) ? 48 : 24) * d.density());
   }
 
-  /** Each bar is 24 dp tall, as Robolectric's SystemUi makes it (and the emulator's API 36 phone). */
+  /** The status bar clears a top cutout. Gesture navigation keeps its own 24 dp inset. */
   static int barPx(Device d) {
-    return Math.round(24 * d.density());
+    int standard = Math.round(24 * d.density());
+    android.view.DisplayCutout cutout = SkinShape.cutout();
+    return cutout == null ? standard : Math.max(standard, cutout.getSafeInsetTop());
+  }
+
+  private static Object statusBehavior(Device d) {
+    if (!statusBar(d)) return behavior("NO_STATUS_BAR");
+    if (Skinning.current() == null) return behavior("STANDARD_STATUS_BAR");
+    Class<?> type = robolectric("SystemUi$StatusBarBehavior");
+    return java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, m, args) ->
+        switch (m.getName()) {
+          case "calculateSize" -> barPx(Device.current());
+          case "calculateSide" -> ReflectionHelpers.getStaticField(robolectric("SystemUi$SystemBar$Side"), "TOP");
+          case "toString" -> "status bar with cutout";
+          case "hashCode" -> System.identityHashCode(proxy);
+          case "equals" -> proxy == args[0];
+          default -> throw new UnsupportedOperationException(m.getName());
+        });
   }
 
   /** Gives Robolectric's SystemUi the bars this device has, so windows get their insets. */
-  static void apply(Device d) {
+  static void applyBehavior(Device d) {
     Object ui = systemUi();
     ReflectionHelpers.callInstanceMethod(ui, "setBehavior",
-        ClassParameter.from(robolectric("SystemUi$StatusBarBehavior"), behavior(statusBar(d) ? "STANDARD_STATUS_BAR" : "NO_STATUS_BAR")),
+        ClassParameter.from(robolectric("SystemUi$StatusBarBehavior"), statusBehavior(d)),
         ClassParameter.from(robolectric("SystemUi$NavigationBarBehavior"),
             navButtons(d) ? buttonsBehavior() : behavior(navBar(d) ? "GESTURAL_NAVIGATION" : "NO_NAVIGATION_BAR")));
+  }
+
+  static void apply(Device d) {
+    applyBehavior(d);
     // What apps and libraries read to tell the two apart (Settings.Secure.NAVIGATION_MODE: 0 buttons, 2 gestures, a
     // device's default). Written only when it changes, so a slot keeps no setting it did not need (SlotDevice keeps
     // those that differ from the defaults), and never over a --setting secure:navigation_mode=N.
@@ -236,7 +257,8 @@ final class SystemBars {
       return;
     }
     Device d = Device.current();
-    int band = barPx(d);
+    // Keep the edge gesture threshold independent of the camera inset.
+    int band = Math.round(24 * d.density());
     if (type == SimWindow.DOWN) {
       swipeEdge = 0;
       View top = topRoot(roots);

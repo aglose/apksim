@@ -422,15 +422,27 @@ final class DeviceControls {
     clipboard.setPrimaryClip(ClipData.newPlainText("Mac", text));
   }
 
-  /** The bars the device has (24 dp each), less those the app hid; dark icons and handle for light bars. */
+  /** Leave 8 dp after a camera that intersects the clock's 16..56 dp slot. */
+  private static float clockLeftDp(float density, int statusPx) {
+    Skinning.Layout layout = statusPx > 0 ? SkinShape.layout() : null;
+    int[] bounds = layout == null ? null : layout.cutout();
+    if (bounds != null && bounds[1] < statusPx && bounds[0] < 56 * density) {
+      return Math.max(16, bounds[2] / density + 8);
+    }
+    return 16;
+  }
+
+  /** The bars the device has, less those the app hid; dark icons and handle for light bars. */
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
     boolean none = bars[0] == 0 && bars[1] == 0;
     boolean[] dark = none ? new boolean[2] : darkBars();
     boolean buttons = !none && SystemBars.navButtons(Device.current());
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons);
+    float density = Device.current().density();
+    float clockLeft = clockLeftDp(density, bars[0]);
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, clockLeft);
     if (FrameStream.drawsBars()) {
-      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density());
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, density, clockLeft);
     }
   }
 

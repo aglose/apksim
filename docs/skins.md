@@ -37,7 +37,10 @@ mask.png          optional: the screen's shape (alpha), for round or notched scr
 - `kind` is `phone`, `foldable`, `tablet`, `desktop`, `tv` or `watch`; derived from `device` when absent.
 - `cutout` is optional: `type` (`hole`), and `x`, `y`, `radius` in frame pixels: the centre and radius of the camera
   hole. A `notch` or `pill` written by hand with `width` and `height` instead of `radius` is that rectangle around the
-  centre. It is what the app is told ("Drawing"); the frame image draws the camera itself.
+  centre. The app receives this bounding box. The frame image draws the camera itself.
+  For a camera in a corner, use the device’s cutout bounds, which may be larger than the visible lens.
+  When the box is equally close to two edges, the safe inset follows the shorter edge of the screen.
+  A top cutout raises the status bar to clear it.
 - `frame-land.png` is the frame for the display turned to ROTATION_90 (the device's top edge on the left), the same
   image turned and redrawn (lighting, buttons); it must be `frame.png`'s size turned, or it is not used.
 - `source` is free text shown by `skin show`, for attribution.

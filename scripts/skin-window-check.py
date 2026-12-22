@@ -102,6 +102,15 @@ def write_skin(store):
         "screen": {"x": HX, "y": HY, "width": HW, "height": HH, "cornerRadius": HR},
         "device": "phone", "cutout": {"type": "hole", "x": CX, "y": CY, "radius": CR}}))
 
+    # A square cutout touching both edges, scaled exactly 2x on the phone.
+    corner = store / "fixture-corner"
+    corner.mkdir()
+    png(corner / "frame.png", 411, 891, lambda x, y: (0, 0, 0, 0))
+    (corner / "skin.json").write_text(json.dumps({
+        "name": "fixture-corner", "title": "Corner camera", "frame": "frame.png",
+        "screen": {"x": 0, "y": 0, "width": 411, "height": 891},
+        "device": "phone", "cutout": {"type": "hole", "x": 34, "y": 34, "radius": 34}}))
+
 
 def near(a, b, tol=12):
     return all(abs(x - y) <= tol for x, y in zip(a[:3], b[:3]))
@@ -256,6 +265,16 @@ def main():
         ins = reply(out, "insets")
         check("cutout=" not in ins and "corners=" not in ins, f"no cutout or corners once the skin is off ({ins[:80]})")
         check(reply(out, "skin").startswith("off; stored: fixture"), "skin off, the fixture still listed")
+        ins = reply(drive("skin fixture-corner", "wait 500", "insets"), "insets")
+        check("safe=Insets{left=0, top=136," in ins and "DecorView Insets{left=0, top=136," in ins,
+              "a corner camera raises the status bar, without a left inset")
+        ins = reply(drive("rotate right", "wait 800", "insets"), "insets")
+        check("safe=Insets{left=136, top=0," in ins and "DecorView Insets{left=0, top=48," in ins,
+              "the corner camera rotates to the left and the status bar returns to 24 dp")
+        ins = reply(drive("rotate left", "wait 800", "rotate left", "wait 800", "insets"), "insets")
+        check("safe=Insets{left=0, top=0, right=136," in ins, "the opposite rotation moves the inset to the right")
+        ins = reply(drive("rotate right", "wait 800", "skin off", "wait 500", "insets"), "insets")
+        check("DecorView Insets{left=0, top=48," in ins and "cutout=" not in ins, "skin off restores the status bar")
         out = drive("skin fixture", "device tablet", "skin")
         check("does not frame 2560x1600" in reply(out, "device tablet") and reply(out, "skin").startswith("off"),
               "another device's shape turns the skin off")

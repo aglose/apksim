@@ -32,17 +32,17 @@ final class StreamBars {
 
   /** statusPx and navPx as SystemBars.drawn gives them (0: not drawn). Main thread. */
   static void update(int statusPx, int navPx, boolean darkStatus, boolean darkNav, boolean buttons, int width, int height,
-      float density) {
+      float density, float clockLeftDp) {
     LocalTime now = LocalTime.now(java.util.TimeZone.getDefault().toZoneId());
     String clock = now.getHour() + (now.getMinute() < 10 ? ":0" : ":") + now.getMinute();
     String key = statusPx + " " + navPx + " " + darkStatus + " " + darkNav + " " + buttons + " " + width + " " + height
-        + " " + density + " " + (statusPx > 0 ? clock : "");
+        + " " + density + " " + clockLeftDp + " " + (statusPx > 0 ? clock : "");
     if (key.equals(drawnKey)) return;
     drawnKey = key;
     byte[] top = null;
     byte[] bottom = null;
     if (statusPx > 0 && statusPx <= height) {
-      top = strip(width, statusPx, density, c -> status(c, width / density, statusPx / density, darkStatus, clock));
+      top = strip(width, statusPx, density, c -> status(c, width / density, statusPx / density, darkStatus, clock, clockLeftDp));
     }
     if (navPx > 0 && navPx <= height) {
       bottom = strip(width, navPx, density, c -> nav(c, width / density, navPx / density, darkNav, buttons));
@@ -66,7 +66,7 @@ final class StreamBars {
   }
 
   /** The status bar, w x h dp: the clock at the left, Wi-Fi and battery at the right. */
-  private static void status(Canvas c, float w, float h, boolean dark, String clock) {
+  private static void status(Canvas c, float w, float h, boolean dark, String clock, float clockLeftDp) {
     int color = dark ? 0xFF1A1A1A : 0xFFFFFFFF;
     Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     p.setColor(color);
@@ -74,7 +74,7 @@ final class StreamBars {
     p.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
     p.setFontFeatureSettings("tnum");
     Paint.FontMetrics m = p.getFontMetrics();
-    c.drawText(clock, 16, h / 2 - (m.ascent + m.descent) / 2, p);
+    c.drawText(clock, clockLeftDp, h / 2 - (m.ascent + m.descent) / 2, p);
 
     // Wi-Fi: a fan of two arcs and a dot, 15 x 11 dp.
     float x = w - 16 - 24 - 20 + 7.5f, y = h / 2 + 4.5f;
