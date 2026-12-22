@@ -29,8 +29,9 @@ PNG flagged 2 at offset 20 (a lossless 4:4:4 picture of the settled screen, crop
 sent with its header, so an odd-sized screen does not resize the page's canvas twice per settle; its own thread, nice
 10 on Linux, which ends once no subscriber asks and nothing is pending and is started again by the next `post`; a job
 that throws, an OutOfMemoryError in `Bitmap.createBitmap` say, loses that still only and is logged once; the previous
-one reused when the pixels and size are the same, dropped when an H.264 frame went out meanwhile or the subscriber is
-behind). Outside the chain everywhere: `Session.readFrames` queues it only when the tab asked (`tabStill`, set again by
+one reused when the pixels and size are the same, dropped when an H.264 frame went out meanwhile or the subscriber waits for a
+keyframe, and sent once what is queued has gone: dropped while the last refinement still waited for a busy machine to
+send it, no other came; with the sender held back 50 ms `share-check.py` failed so every time). Outside the chain everywhere: `Session.readFrames` queues it only when the tab asked (`tabStill`, set again by
 a rejoin's `still` param, under the session's lock once the hold's token matched) and nothing waits, else puts it aside
 (`asideStill`, queued by `acked` once nothing waits: a still dropped there leaves the screen at its H.264 version until
 the next change), a newer frame removes it, its ack skips the pacer and the ack round trips (`flying`'s third value;
